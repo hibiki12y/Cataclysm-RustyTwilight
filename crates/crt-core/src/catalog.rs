@@ -1012,7 +1012,10 @@ impl Sources {
                 return Ok(());
             }
             "snippet" => {
-                if crate::world::TERMINAL_TEXTS.iter().any(|c| text.contains(c)) {
+                if crate::world::TERMINAL_TEXTS
+                    .iter()
+                    .any(|c| text.contains(c))
+                {
                     self.terminal_texts.add(&serde_json::from_str(text)?);
                 }
                 if let Some(maps) = &mut self.maps {

@@ -104,15 +104,15 @@ fn block(
                 "Access is temporarily blocked for security purposes.",
             )
         } else {
-            view.access_denied.unwrap_or_else(|| {
-                tr(
-                    "오류!  접근이 거부되었습니다!",
-                    "ERROR!  Access denied!",
-                )
-            })
+            view.access_denied
+                .unwrap_or_else(|| tr("오류!  접근이 거부되었습니다!", "ERROR!  Access denied!"))
         };
         let lines = wrapped(warning).into_iter().take((PAGE - WARNING) as usize);
-        rows.extend((WARNING..).zip(lines).map(|(slot, line)| text_row(slot, line)));
+        rows.extend(
+            (WARNING..)
+                .zip(lines)
+                .map(|(slot, line)| text_row(slot, line)),
+        );
     }
     let commands = view.commands.iter();
     let commands = commands.filter(|c| u64::from(c.option) < COMMANDS);
@@ -131,7 +131,10 @@ fn block(
 fn header(language: Language, view: &TerminalView, id: u64) -> PanelRow {
     let tr = |ko, en| language.text(ko, en);
     let (cell, detail) = match view.denial {
-        Some(denial) => (tr("단말기", "Terminal").to_owned(), refusal(language, denial)),
+        Some(denial) => (
+            tr("단말기", "Terminal").to_owned(),
+            refusal(language, denial),
+        ),
         None => {
             let bracket = if view.security > 0 {
                 format!("  [{} {}]", tr("보안", "security"), view.security)
@@ -260,9 +263,7 @@ fn refusal(language: Language, denial: TerminalDenial) -> String {
 
 /// Split at the line breaks of the text first: the painter drops them.
 fn wrapped(text: &str) -> Vec<String> {
-    text.split('\n')
-        .flat_map(|line| wrap(line, ROW))
-        .collect()
+    text.split('\n').flat_map(|line| wrap(line, ROW)).collect()
 }
 
 /// The lines of a screen. The texts of the data stay English, BN's fixed
@@ -447,21 +448,36 @@ mod tests {
     #[test]
     fn the_warning_of_the_record_is_whole() {
         let bank = terminal(4, Some(WARNING_TEXT));
-        frames(&bank, None, |_| 1, |_, text| {
-            assert!(text.contains("force!"), "{text}");
-        });
-        frames(&terminal(4, None), None, |_| 1, |language, text| {
-            let default = language.text("접근이 거부되었습니다", "ERROR!  Access denied!");
-            assert!(text.contains(default), "{text}");
-        });
+        frames(
+            &bank,
+            None,
+            |_| 1,
+            |_, text| {
+                assert!(text.contains("force!"), "{text}");
+            },
+        );
+        frames(
+            &terminal(4, None),
+            None,
+            |_| 1,
+            |language, text| {
+                let default = language.text("접근이 거부되었습니다", "ERROR!  Access denied!");
+                assert!(text.contains(default), "{text}");
+            },
+        );
         let mut locked = terminal(4, Some(WARNING_TEXT));
         locked.blocked_until = Some(12_001);
         locked.commands[0].denial = Some(CommandDenial::Lockout);
-        frames(&locked, None, |rows| rows.len() - 1, |language, text| {
-            assert!(!text.contains("lethal"), "{text}");
-            let blocked = language.text("3분 동안", "3 more minutes");
-            assert!(text.contains(blocked), "{text}");
-        });
+        frames(
+            &locked,
+            None,
+            |rows| rows.len() - 1,
+            |language, text| {
+                assert!(!text.contains("lethal"), "{text}");
+                let blocked = language.text("3분 동안", "3 more minutes");
+                assert!(text.contains(blocked), "{text}");
+            },
+        );
     }
 
     /// A note as long as BN's longest one can be read to its last word, and a
@@ -472,15 +488,25 @@ mod tests {
         assert!(note.len() >= 944);
         let note = PageText::Note(Some(note));
         let view = terminal(0, None);
-        frames(&view, Some(&note), |rows| rows.len() - 1, |_, text| {
-            assert!(text.contains("words"), "{text}");
-        });
+        frames(
+            &view,
+            Some(&note),
+            |rows| rows.len() - 1,
+            |_, text| {
+                assert!(text.contains("words"), "{text}");
+            },
+        );
         let recording = PageText::Recording {
             number: 4321,
             text: String::new(),
         };
-        frames(&view, Some(&recording), |rows| rows.len() - 1, |_, text| {
-            assert!(text.contains("4321"), "{text}");
-        });
+        frames(
+            &view,
+            Some(&recording),
+            |rows| rows.len() - 1,
+            |_, text| {
+                assert!(text.contains("4321"), "{text}");
+            },
+        );
     }
 }

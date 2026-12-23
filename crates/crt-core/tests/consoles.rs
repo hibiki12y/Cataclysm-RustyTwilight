@@ -1,11 +1,9 @@
 //! BN's terminals: what the screen offers, the commands that run without
 //! hacking and what a terminal remembers.
 use crt_core::{
-    annotations::Note,
-    character::CharacterProfile,
-    overmap::SiteCatalog, Action, Calendar, Catalog, CommandDenial, GeneratedMap, MapLibrary,
-    MissingCommand, Outcome, PageText, Point, Survivor, TerminalDenial, TerminalReport, TerminalScreen, TerminalView,
-    Wave, World,
+    annotations::Note, character::CharacterProfile, overmap::SiteCatalog, Action, Calendar,
+    Catalog, CommandDenial, GeneratedMap, MapLibrary, MissingCommand, Outcome, PageText, Point,
+    Survivor, TerminalDenial, TerminalReport, TerminalScreen, TerminalView, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -57,9 +55,7 @@ impl Scene {
             rows[usize::from(at.y)][usize::from(at.x)] = symbol;
         }
         let rows: Vec<String> = rows.into_iter().map(String::from_iter).collect();
-        let terrain = |id: &str, cost: u16, flags: &[&str]| {
-            json!({"type":"terrain","id":id,"name":id,"symbol":"x","move_cost":cost,"flags":flags})
-        };
+        let terrain = |id: &str, cost: u16, flags: &[&str]| json!({"type":"terrain","id":id,"name":id,"symbol":"x","move_cost":cost,"flags":flags});
         let mut content = vec![
             terrain("floor", 2, &["TRANSPARENT"]),
             terrain("t_floor", 2, &["TRANSPARENT"]),
@@ -605,19 +601,28 @@ fn an_impossible_state_is_refused() {
         (json!([blank]), "without any change"),
         (with("zone", json!("nowhere")), "unvisited zone"),
         (with("at", json!(p(5, 5))), "no terminal was placed"),
-        (with("record", json!(1)), "commands of this terminal changed"),
+        (
+            with("record", json!(1)),
+            "commands of this terminal changed",
+        ),
         (with("security", json!(1)), "invalid security"),
         (with("opened", json!([3])), "no such command"),
         (with("spent", json!([3])), "no such command"),
         (json!([both]), "both opened and removed"),
         (with("opened", json!([2])), "without a password"),
-        (with("blocked_until", json!(270_001)), "blocked for too long"),
+        (
+            with("blocked_until", json!(270_001)),
+            "blocked for too long",
+        ),
     ];
     for (terminals, message) in cases {
         let mut saved = good.clone();
         saved["features"]["terminals"] = terminals;
         let error = restore(&data, ME, &saved).map(|_| ()).unwrap_err();
-        assert!(format!("{error:#}").contains(message), "{message}: {error:#}");
+        assert!(
+            format!("{error:#}").contains(message),
+            "{message}: {error:#}"
+        );
     }
     // The last move of the longest lock is fine.
     let mut saved = good.clone();
@@ -685,15 +690,16 @@ fn an_earlier_campaign_has_no_terminals() {
     assert!(saved.get("features").is_none());
     let load = |saved: &Value| {
         let mut next = data.seeded(ME, older, 42);
-        next.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| {
-            unreachable!()
-        })?;
+        next.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
         anyhow::Ok(save(&next))
     };
     assert_eq!(load(&saved).unwrap(), saved);
     let added = edited(&world, AT, json!({"alerts":1}));
     let error = format!("{:#}", load(&added).unwrap_err());
-    assert!(error.contains("state of terminals needs the rules"), "{error}");
+    assert!(
+        error.contains("state of terminals needs the rules"),
+        "{error}"
+    );
 }
 
 fn checkout() -> &'static (Catalog, MapLibrary) {

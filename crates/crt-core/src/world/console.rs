@@ -19,7 +19,9 @@ pub use self::commands::Missing;
 use super::{features::subsystem::Subsystem, gates, World, MOVES_PER_TURN};
 use crate::{
     annotations::{Console, ConsoleOption},
-    fingerprint::Fingerprint, random::Random, Cell, Direction, Point,
+    fingerprint::Fingerprint,
+    random::Random,
+    Cell, Direction, Point,
 };
 
 /// Snippet categories that terminals read. The catalog keeps these only.
@@ -305,9 +307,7 @@ impl<'a> World<'a> {
     fn console_square(&self, at: Point) -> bool {
         let console = |cell: Cell<'_>| {
             cell.terrain.flags.contains("CONSOLE")
-                || cell
-                    .furniture
-                    .is_some_and(|f| f.flags.contains("CONSOLE"))
+                || cell.furniture.is_some_and(|f| f.flags.contains("CONSOLE"))
         };
         self.settlement_enabled()
             && self.hp > 0
@@ -388,7 +388,11 @@ impl<'a> World<'a> {
             }
             Effect::Archive => {
                 // Three draws in this order, with or without a text.
-                let rolls = &mut trial.settlement.as_mut().context("missing settlement")?.rolls;
+                let rolls = &mut trial
+                    .settlement
+                    .as_mut()
+                    .context("missing settlement")?
+                    .rolls;
                 let number = 1 + rolls.below(9999) as u16;
                 let seed = rolls.next();
                 alerted = rolls.below(3) == 0;
