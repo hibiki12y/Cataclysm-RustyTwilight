@@ -190,7 +190,7 @@ impl Part {
                 if w.in_wave(gates::B_CRAFT_IN_PROGRESS_RESUME) {
                     i32::MAX as u64
                 } else {
-                    u64::from(seconds)
+                    seconds
                 }
             });
         for part in group {
