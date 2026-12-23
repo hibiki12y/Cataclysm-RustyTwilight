@@ -634,7 +634,10 @@ fn a_paused_cut_on_another_floor_keeps_its_time() {
     let forged = text.replace("\"total\":45000", "\"total\":11250");
     assert_ne!(forged, text);
     let why = make(serde_json::from_str(&forged).unwrap()).err().unwrap();
-    assert!(format!("{why:#}").contains("does not fit the body"), "{why:#}");
+    assert!(
+        format!("{why:#}").contains("does not fit the body"),
+        "{why:#}"
+    );
 }
 
 /// What: dressing and skinning stop a revival. Why: acceptance line 4, BN's
