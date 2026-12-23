@@ -94,7 +94,7 @@ pub struct HornState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpeakerState {
     pub on: bool,
-    /// What all of them draw while they play.
+    /// What those that play draw now.
     pub watts: u32,
     pub ready: Ready,
 }
@@ -106,6 +106,18 @@ pub(super) fn play(part: &mut VehiclePart, def: &PartDefinition) {
         .any(|kind| def.flags.contains(kind.flag()));
     if speaker && part.hp > 0 {
         part.systems.noise = Some(Playing {});
+    }
+}
+
+/// BN `install_part` switches a new stereo or chimes on when another one of
+/// the vehicle plays.
+pub(super) fn join(v: &Vehicle, new: &mut VehiclePart, data: &VehicleCatalog) {
+    let def = &data.parts()[&new.part];
+    let like = [Speaker::Stereo, Speaker::Chimes]
+        .into_iter()
+        .any(|kind| def.flags.contains(kind.flag()) && playing(v, data, kind).next().is_some());
+    if like {
+        play(new, def);
     }
 }
 
@@ -296,7 +308,11 @@ impl World<'_> {
         };
         Some(SpeakerState {
             on,
-            watts: speakers.iter().map(|(_, d)| d.epower.unsigned_abs()).sum(),
+            watts: speakers
+                .iter()
+                .filter(|(p, _)| p.systems.noise.is_some())
+                .map(|(_, d)| d.epower.unsigned_abs())
+                .fold(0, u32::saturating_add),
             ready,
         })
     }
@@ -464,17 +480,30 @@ fn load(v: &Vehicle, data: &VehicleCatalog) -> u64 {
         .sum()
 }
 
-/// What the alternators give while the vehicle idles. A drive is charged for
-/// its turns where it pays for them.
-fn supply(_: &World<'_>, v: &Vehicle, data: &VehicleCatalog, _: u64) -> Option<u64> {
-    if !v.engine_on || v.speed != 0 || !acoustics::charging(v, data) {
+/// What the alternators give while the engine idles or rolls.
+fn alternator_watts(v: &Vehicle, data: &VehicleCatalog) -> Option<u64> {
+    if !v.engine_on || !acoustics::charging(v, data) {
         return None;
     }
-    let watts: u64 = acoustics::alternators(v, data)
-        .filter(|(_, d)| d.epower > 0)
-        .map(|(_, d)| u64::from(d.epower.unsigned_abs()))
-        .sum();
-    (watts > 0).then_some(watts)
+    Some(acoustics::output(v, data)).filter(|&watts| watts > 0)
+}
+
+/// What the alternators give while the vehicle stands. A drive is charged for
+/// its turns where it pays for them, and a brake by [`coast`].
+fn supply(_: &World<'_>, v: &Vehicle, data: &VehicleCatalog, _: u64) -> Option<u64> {
+    alternator_watts(v, data).filter(|_| v.speed == 0)
+}
+
+/// The turn of a brake that leaves the vehicle rolling. It pays for no engine
+/// work, but BN charges from the alternators in every turn.
+pub(super) fn coast(world: &World<'_>, v: &mut Vehicle, data: &VehicleCatalog) {
+    if !world.in_wave(gates::VEH_NOISE) || v.speed == 0 {
+        return;
+    }
+    if let Some(watts) = alternator_watts(v, data) {
+        let capacity = v.capacity(data, world.map.catalog());
+        v.battery_j = v.battery_j.saturating_add(watts).min(capacity);
+    }
 }
 
 fn dark(v: &mut Vehicle) {
@@ -651,6 +680,21 @@ mod tests {
         assert!(!on(&w));
         let off = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         restored(&data, &off).unwrap();
+    }
+
+    /// With one of two stereos on, as an imported vehicle can have it, the
+    /// display counts only the power that is drawn.
+    #[test]
+    fn the_watts_are_those_of_the_speakers_that_play() {
+        let data = data();
+        let mut w = world(&data);
+        let mut second = w.vehicle(1).unwrap().parts[2].clone();
+        second.offset = [1, 0];
+        w.vehicle_mut(1).parts.push(second);
+        let watts = |w: &World<'_>| w.vehicle_speaker(1, Speaker::Stereo).unwrap().watts;
+        assert_eq!(watts(&w), 0);
+        play(&mut w.vehicle_mut(1).parts[2], &cars().parts()["stereo"]);
+        assert_eq!(watts(&w), 50);
     }
 
     /// A folded vehicle is stowed: its horn and loudspeakers are not offered,

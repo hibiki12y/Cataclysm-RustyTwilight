@@ -53,15 +53,17 @@ fn health(part: &VehiclePart, def: &PartDefinition) -> f64 {
 }
 
 /// The first fuel of a part that the vehicle has for it. An electric engine
-/// uses the battery of the vehicle itself, never the cables.
-fn fuel_of<'a>(v: &Vehicle, def: &'a PartDefinition) -> Option<&'a str> {
+/// uses the battery of the vehicle itself, never the cables. A liquid counts
+/// only if the catalog knows its energy, as for a drive: else it could not be
+/// billed and the engine would idle for ever.
+fn fuel_of<'a>(v: &Vehicle, def: &'a PartDefinition, data: &VehicleCatalog) -> Option<&'a str> {
     def.fuels
         .iter()
         .map(String::as_str)
         .find(|&fuel| match fuel {
             "battery" => v.battery_j > 0,
             "muscle" => true,
-            _ => v.fuel(fuel) > 0,
+            _ => data.0.fuel_j.contains_key(fuel) && v.fuel(fuel) > 0,
         })
 }
 
@@ -70,8 +72,15 @@ fn engines<'a>(
     v: &'a Vehicle,
     data: &'a VehicleCatalog,
 ) -> impl Iterator<Item = (&'a VehiclePart, &'a PartDefinition)> {
-    active(v, data)
-        .filter(move |(_, d)| d.flags.contains("ENGINE") && d.power > 0 && fuel_of(v, d).is_some())
+    mounted_engines(v, data).filter(move |(_, d)| fuel_of(v, d, data).is_some())
+}
+
+/// The engines that are switched on, with or without fuel.
+fn mounted_engines<'a>(
+    v: &'a Vehicle,
+    data: &'a VehicleCatalog,
+) -> impl Iterator<Item = (&'a VehiclePart, &'a PartDefinition)> {
+    active(v, data).filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
 }
 
 /// The power of a damaged part. BN takes the full power of a consumer.
@@ -98,8 +107,17 @@ pub(super) fn alternators<'a>(
 pub(super) fn charging(v: &Vehicle, data: &VehicleCatalog) -> bool {
     engines(v, data).any(|(_, d)| {
         d.flags.contains("E_ALTERNATOR")
-            && fuel_of(v, d).is_some_and(|f| f != "battery" && f != "muscle")
+            && fuel_of(v, d, data).is_some_and(|f| f != "battery" && f != "muscle")
     })
+}
+
+/// The watts that the turning alternators give. BN scales them by the health
+/// of the part, though not the load that they put on the engine.
+pub(super) fn output(v: &Vehicle, data: &VehicleCatalog) -> u64 {
+    alternators(v, data)
+        .filter(|(_, d)| d.epower > 0)
+        .map(|(p, d)| (f64::from(d.epower) * health(p, d)) as u64)
+        .sum()
 }
 
 /// Whether an electric engine runs.
@@ -128,7 +146,8 @@ pub(super) fn idle_load(v: &Vehicle, data: &VehicleCatalog) -> Option<u32> {
     if total + turned <= 0 {
         return None;
     }
-    let driving: i64 = engines(v, data)
+    // BN divides by every engine that is on, also one that is out of fuel.
+    let driving: i64 = mounted_engines(v, data)
         .filter(|(_, d)| d.flags.contains("E_ALTERNATOR"))
         .map(|(p, d)| power(p, d))
         .sum();
@@ -149,7 +168,7 @@ pub(in crate::world::vehicles) fn appetite(
 ) -> BTreeMap<String, u64> {
     let mut burnt = BTreeMap::new();
     for (_, def) in engines(v, data) {
-        match fuel_of(v, def) {
+        match fuel_of(v, def, data) {
             None | Some("battery" | "muscle") => {}
             Some(fuel) => *burnt.entry(fuel.to_owned()).or_insert(0) += u64::from(def.consumption),
         }
@@ -471,5 +490,46 @@ mod tests {
         v.parts.pop();
         v.parts[1].charges = 0;
         assert_eq!(idle_load(&v, &data), None);
+    }
+
+    /// `denat_alcohol` is an engine fuel of the real data whose energy is only
+    /// inherited, so no rule can bill it. When the gasoline is gone, a tank of
+    /// it must not keep the engine running for free.
+    #[test]
+    fn a_fuel_that_cannot_be_billed_does_not_run_an_engine() {
+        let data = real();
+        let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
+        assert!(data.parts()["engine_v6"]
+            .fuels
+            .iter()
+            .any(|f| f == "denat_alcohol"));
+        let mut spare = v.parts[1].clone();
+        (spare.offset, spare.fuel) = ([2, 0], Some("denat_alcohol".into()));
+        v.parts.push(spare);
+        v.parts[1].charges = 0;
+        assert_eq!(idle_load(&v, &data), None);
+        assert!(appetite(&v, &data).is_empty());
+        v.parts[2].fuel = Some("chem_ethanol".into());
+        assert_eq!(appetite(&v, &data).keys().next().unwrap(), "chem_ethanol");
+    }
+
+    /// BN divides the alternator load by the power of all engines that are
+    /// on. A second engine without fuel halves it: 15 falls to the minimum
+    /// of 10, although that engine burns nothing.
+    #[test]
+    fn a_dry_engine_still_shares_the_idle_load() {
+        let data = real();
+        let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
+        v.parts
+            .push(VehiclePart::new("alternator_truck", [0, 0], 1));
+        assert_eq!(idle_load(&v, &data), Some(15));
+        let diesel = &data.parts()["diesel_engine_v6"];
+        v.parts.push(VehiclePart::new(
+            "diesel_engine_v6",
+            [3, 0],
+            diesel.durability,
+        ));
+        assert_eq!(idle_load(&v, &data), Some(10));
+        assert_eq!(appetite(&v, &data).len(), 1);
     }
 }

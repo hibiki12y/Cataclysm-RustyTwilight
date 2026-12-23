@@ -3,13 +3,13 @@
 //! `vehicle::noise_and_smoke`, `idle`, `honk_horn`, `beeper_sound`,
 //! `play_music` and `play_chimes`.
 use crt_core::{
-    vehicles::{Ready, Speaker, VehicleAction, VehicleAction::*, VehicleCatalog},
+    vehicles::{Ready, Speaker, VehicleAction, VehicleAction::*, VehicleCatalog, VehicleWork},
     Calendar, Catalog,
     Direction::East,
     FieldKind, MapSpec, Point, Wave, World,
 };
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 const SEED: u64 = 7;
 /// Joules of one charge of gasoline in the made-up data.
@@ -70,12 +70,18 @@ fn cars(motor: &str, extra: &[(i16, i16, &str)]) -> VehicleCatalog {
             json!({"power":-100_000,"flags":["EXTRA_DRAG","WIND_TURBINE"]}),
         ),
         part("panel", json!({"flags":["CTRL_ELECTRONIC"]})),
+        part(
+            "lead",
+            json!({"item":"lead","flags":["POWER_TRANSFER"],
+                "requirements":{"removal":{}}}),
+        ),
         part("horn_car", json!({"bonus":110,"flags":["HORN"]})),
         part("horn_bicycle", json!({"bonus":55,"flags":["HORN"]})),
         part("beeper", json!({"bonus":40,"flags":["BEEPER","ODDTURN"]})),
         part(
             "stereo",
-            json!({"epower":-50,"flags":["STEREO","ENABLED_DRAINS_EPOWER"]}),
+            json!({"epower":-50,"flags":["STEREO","ENABLED_DRAINS_EPOWER"],
+                "requirements":{"install":{}}}),
         ),
         part(
             "chimes",
@@ -119,6 +125,9 @@ fn data() -> &'static Catalog {
             {"type":"terrain","id":"t_road","name":"road","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
             {"type":"MONSTER","id":"hears","hp":100,"speed":100,"melee_dice":2,"melee_dice_sides":1,
                 "aggression":10,"vision_day":0,"vision_night":0,"flags":["HEARS"]},
+            {"type":"TOOL","id":"lead","name":"lead","volume":"1 L","weight":"1 kg","symbol":"&",
+                "max_charges":3,"initial_charges":3,"use_action":"CABLE_ATTACH",
+                "flags":["CABLE_SPOOL"]},
             {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"10 kg"},
             {"type":"GENERIC","id":"tire","name":"tire","volume":"1 L","weight":"5 kg"},
             {"type":"AMMO","id":"gasoline","name":"gasoline","phase":"liquid","volume":"250 ml",
@@ -162,7 +171,7 @@ fn save(w: &World<'_>) -> Value {
 
 fn load(cars: &VehicleCatalog, saved: &Value) -> anyhow::Result<World<'static>> {
     let mut w = yard(cars, Wave::CURRENT);
-    let saved = serde_json::from_value(saved.clone()).unwrap();
+    let saved = serde_json::from_value(saved.clone())?;
     w.restore_snapshot(&saved, |_| unreachable!())?;
     Ok(w)
 }
@@ -389,9 +398,141 @@ fn idle_load_counts_drag_and_charges_the_battery() {
     assert_eq!(before - gas(&w), burnt(497_500, 15, now, now + 10));
 }
 
-/// Backfires come only below a quarter of the health. The seeded sequence of
-/// bangs, thrusts included, is the same through a save after every step and
-/// when the waits are cut differently.
+/// BN scales what an alternator gives by its health, 660 of 1320 W at half,
+/// but not the load on the engine: it still burns 15.
+#[test]
+fn a_damaged_alternator_gives_its_share() {
+    let cars = cars("v6", &[(0, 1, "dynamo")]);
+    let w = started(&cars);
+    let mut w = edit(&cars, &w, |v| {
+        let parts = v["parts"].as_array_mut().unwrap();
+        let dynamo = parts.iter_mut().find(|p| p["part"] == "dynamo").unwrap();
+        dynamo["hp"] = json!(50);
+    });
+    let battery = w.vehicle(1).unwrap().battery_j;
+    let (before, now) = (gas(&w), w.elapsed_moves() / 100);
+    w.advance_time(1000).unwrap();
+    assert_eq!(w.vehicle(1).unwrap().battery_j - battery, 6600);
+    assert_eq!(before - gas(&w), burnt(497_500, 15, now, now + 10));
+}
+
+/// A brake pays for no engine work, so the drive does not charge. The truck
+/// still rolls with its engine on, and the alternator gives its turn.
+#[test]
+fn a_brake_that_leaves_the_truck_rolling_charges() {
+    let cars = cars("v6", &[(0, 1, "dynamo")]);
+    let mut w = started(&cars);
+    for _ in 0..3 {
+        drive(&mut w, 1);
+    }
+    let v = w.vehicle(1).unwrap();
+    let (speed, battery) = (v.speed, v.battery_j);
+    assert_eq!(speed, 3);
+    act(&mut w, Brake);
+    let v = w.vehicle(1).unwrap();
+    assert_eq!((v.speed, v.battery_j - battery), (1, 1320));
+}
+
+/// BN `install_part` switches a new stereo on when another one plays, and
+/// leaves it off when none does.
+#[test]
+fn a_new_stereo_joins_the_one_that_plays() {
+    let cars = cars("v6", &[(0, 0, "panel"), (1, 0, "stereo")]);
+    for playing in [false, true] {
+        let mut w = parked(&cars);
+        if playing {
+            w.switch_speaker(1, Speaker::Stereo).unwrap();
+        }
+        w.place_single_by_id(p(10, 8), "plate").unwrap();
+        let work = VehicleWork::Install {
+            part: "stereo".into(),
+            offset: [0, 0],
+        };
+        w.vehicle_work(1, work, &Default::default(), &BTreeMap::new())
+            .unwrap();
+        let drawn = if playing { 100 } else { 0 };
+        let state = w.vehicle_speaker(1, Speaker::Stereo).unwrap();
+        assert_eq!((state.on, state.watts), (playing, drawn));
+    }
+}
+
+/// An electric truck with a flat battery, beside a second truck. Its engine
+/// takes only its own battery and stops; the horn and the stereo take power
+/// over the cable. The playing stereo is saved and loaded with the cable, and
+/// a cable end that names no vehicle is refused.
+#[test]
+fn devices_take_power_over_a_cable_but_an_engine_does_not() {
+    let cars = cars(
+        "coil",
+        &[(0, 0, "panel"), (1, 0, "stereo"), (1, 1, "horn_car")],
+    );
+    let empty = || {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec![".".repeat(40); 40],"fill_ter":"t_road"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), p(10, 9)).unwrap();
+        w.set_survivor(crt_core::Survivor::new(data())).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_environment(Calendar::default(), SEED).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_vehicles(&cars, Calendar::default()).unwrap();
+        w.enable_vehicle_cables().unwrap();
+        w
+    };
+    let restore = |saved: &Value| -> anyhow::Result<World<'static>> {
+        let mut w = empty();
+        w.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
+        Ok(w)
+    };
+    let mut w = empty();
+    w.spawn_vehicle("truck", p(10, 10), East, 50).unwrap();
+    w.spawn_vehicle("truck", p(10, 7), East, 50).unwrap();
+    let item = w
+        .give_starting_item(data().item_kind("lead").unwrap())
+        .unwrap();
+    let mut options = w.vehicle_cable_options(1).into_iter();
+    let link = options.find(|c| c.other == 2 && c.item == item).unwrap();
+    w.vehicle_cable_action(1, link).unwrap();
+    act(&mut w, Board);
+    act(&mut w, Start);
+    let mut saved = save(&w);
+    saved["vehicles"]["vehicles"][0]["battery_j"] = json!(0);
+    let mut w = restore(&saved).unwrap();
+    assert_eq!(w.vehicle_horn(1).unwrap().ready, Ready::Yes);
+    w.honk_horn(1).unwrap();
+    w.switch_speaker(1, Speaker::Stereo).unwrap();
+    assert_eq!(second(&mut w), [70]);
+    assert!(!w.vehicle(1).unwrap().engine_on);
+    assert_eq!(w.vehicle(1).unwrap().battery_j, 0);
+    let saved = save(&w);
+    assert_eq!(save(&restore(&saved).unwrap()), saved);
+    let mut forged = saved.clone();
+    let end = &mut forged["vehicles"]["cables"]["links"][0]["b"];
+    assert_eq!(*end, json!(2));
+    *end = json!(4000);
+    assert!(restore(&forged).is_err());
+}
+
+/// Every sound in the memory of the monsters, as (move, x, y, volume).
+fn sounds(w: &World<'_>) -> Vec<[u64; 4]> {
+    let saved = save(w);
+    let sounds = saved["senses"]["zones"]["valley"]["sounds"].as_array();
+    let number = |v: &Value| v.as_u64().unwrap();
+    sounds
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let at = &s["position"];
+            [&s["at"], &at["x"], &at["y"], &s["volume"]].map(number)
+        })
+        .collect()
+}
+
+/// Backfires come only below a quarter of the health. Every new sound is
+/// taken after each single action, so none is lost or counted twice. The
+/// seeded sequence, with bangs of thrusts and of idle seconds, is the same
+/// through a save after every action and when the waits are single
+/// seconds or taken two at a time (older sounds than 3 s are forgotten).
 #[test]
 fn a_damaged_engine_backfires_the_same_after_a_save() {
     let cars = cars("v6", &[]);
@@ -401,37 +542,55 @@ fn a_damaged_engine_backfires_the_same_after_a_save() {
             let parts = v["parts"].as_array_mut().unwrap();
             let motor = parts.iter_mut().find(|p| p["part"] == "v6").unwrap();
             motor["hp"] = json!(hp);
+            tank(v)["charges"] = json!(5000);
         })
     };
-    let run = |mut w: World<'static>, reload: bool| {
-        let mut bangs = vec![];
-        for step in 0..150 {
-            let at = w.elapsed_moves();
-            if step % 40 == 20 {
-                drive(&mut w, 1);
-                act(&mut w, Brake);
-            } else {
-                w.advance_time(100).unwrap();
-            }
-            let now = w.elapsed_moves();
-            for stamp in [at, now / 100 * 100] {
-                let loud = heard(&w, stamp).into_iter().filter(|s| s.2 >= 100);
-                for sound in loud {
-                    assert!((100..=140).contains(&sound.2));
-                    bangs.push((stamp, sound));
+    let run = |mut w: World<'static>, reload: bool, piece: u32| {
+        // The bangs, and whether a thrust or an idle second made each.
+        let (mut bangs, mut thrusts, mut idles) = (vec![], 0, 0);
+        let mut heard = sounds(&w);
+        for cycle in 0..200 {
+            let throttle = if cycle % 2 == 0 { 1 } else { -1 };
+            let drives = [Some(Drive { steer: 0, throttle }), Some(Brake)];
+            let waits = std::iter::repeat_n(None, (400 / piece) as usize);
+            for action in drives.into_iter().chain(waits) {
+                let at = w.elapsed_moves();
+                match action {
+                    Some(action) => act(&mut w, action),
+                    None => {
+                        w.advance_time(piece).unwrap();
+                    }
+                }
+                let mut before = std::mem::replace(&mut heard, sounds(&w));
+                for &sound in &heard {
+                    if let Some(i) = before.iter().position(|&old| old == sound) {
+                        before.remove(i);
+                    } else if sound[3] >= 100 {
+                        assert!(sound[3] <= 140);
+                        let thrust = action.is_some() && sound[0] == at;
+                        (thrusts, idles) =
+                            (thrusts + u32::from(thrust), idles + u32::from(!thrust));
+                        bangs.push(sound);
+                    }
+                }
+                if reload {
+                    w = load(&cars, &save(&w)).unwrap();
                 }
             }
-            if reload {
-                w = load(&cars, &save(&w)).unwrap();
-            }
         }
-        bangs.dedup();
-        (bangs, save(&w))
+        (bangs, thrusts, idles, save(&w))
     };
-    let (bangs, end) = run(hurt(1), false);
-    assert!(bangs.len() >= 3, "{bangs:?}");
-    assert_eq!(run(hurt(1), true), (bangs, end));
-    assert!(run(hurt(25), false).0.is_empty());
+    let end = run(hurt(1), false, 100);
+    assert!(end.1 > 0 && end.2 > 0, "thrusts {} idles {}", end.1, end.2);
+    for (reload, piece) in [(true, 100), (false, 200)] {
+        let other = run(hurt(1), reload, piece);
+        assert_eq!(other.0, end.0, "reload {reload}, piece {piece}");
+        assert!(
+            other.3 == end.3,
+            "saves differ: reload {reload}, piece {piece}"
+        );
+    }
+    assert!(run(hurt(25), false, 100).0.is_empty());
 }
 
 /// Every horn sounds from its own square at its bonus when the button is
@@ -480,29 +639,32 @@ fn cars_without() -> VehicleCatalog {
 }
 
 /// The reverse beeper of BN beeps only on even calendar seconds, only while
-/// the truck backs up and only with power. It has no switch.
+/// the truck backs up and only with power. It has no switch. A petrol truck
+/// with a flat battery drives on, so the same drives stay silent.
 #[test]
 fn a_beeper_beeps_on_even_seconds_of_reversing() {
-    let cars = cars("coil", &[(-1, 1, "beeper")]);
+    let cars = cars("v6", &[(-1, 1, "beeper")]);
+    let beeps = |w: &mut World<'_>| {
+        let mut beeps = vec![];
+        for _ in 0..4 {
+            let at = w.elapsed_moves();
+            let even = w.tank_turn() % 2 == 0;
+            drive(w, 0);
+            assert!(w.vehicle(1).unwrap().speed < 0);
+            beeps.push((even, heard(w, at).iter().any(|s| s.2 == 40)));
+        }
+        beeps
+    };
     let mut w = started(&cars);
-    let mut beeps = vec![];
     drive(&mut w, -1);
-    for _ in 0..4 {
-        let at = w.elapsed_moves();
-        let even = w.tank_turn() % 2 == 0;
-        drive(&mut w, 0);
-        beeps.push((even, heard(&w, at).iter().any(|s| s.2 == 40)));
-    }
-    assert!(
-        beeps.iter().all(|&(even, beeped)| even == beeped),
-        "{beeps:?}"
-    );
-    assert!(beeps.iter().any(|b| b.1));
     let mut dead = edit(&cars, &w, |v| v["battery_j"] = json!(0));
-    let speed = dead.vehicle(1).unwrap().speed;
-    assert!(speed < 0);
-    act(&mut dead, Brake);
-    assert!(heard(&dead, dead.elapsed_moves() - 100).is_empty());
+    let powered = beeps(&mut w);
+    assert!(
+        powered.iter().all(|&(even, beeped)| even == beeped),
+        "{powered:?}"
+    );
+    assert!(powered.iter().any(|b| b.1));
+    assert!(beeps(&mut dead).iter().all(|b| !b.1));
 }
 
 /// A stereo plays at 70 dB every second and takes 50 J. It goes off by
@@ -633,6 +795,8 @@ fn saved_noise_state_is_kept_and_checked() {
         part[key] = value;
     };
     refused(&|v| stereo(v, "hp", json!(0)));
+    refused(&|v| v["systems"] = json!({"noise":null}));
+    refused(&|v| stereo(v, "systems", json!({"noise":null})));
     refused(&|v| v["battery_j"] = json!(0));
     refused(&|v| v["parts"][0]["systems"] = json!({"noise":{}}));
     let now = w.elapsed_moves() / 100;

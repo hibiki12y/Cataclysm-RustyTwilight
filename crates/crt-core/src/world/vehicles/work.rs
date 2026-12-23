@@ -145,7 +145,7 @@ impl World<'_> {
                                 && data.parts()[&p.part].location == def.location)),
                     "mount occupied"
                 );
-                let new = VehiclePart::new(part, offset, def.durability);
+                let mut new = VehiclePart::new(part, offset, def.durability);
                 ensure!(v.supports(data, &new, true), "missing support");
                 if let Some(kind) = def.cooler_for(self.tank_liquids_enabled()) {
                     if v.cooling_parts
@@ -155,6 +155,7 @@ impl World<'_> {
                         v.cooling_parts.insert(v.parts.len());
                     }
                 }
+                super::noise::join(&v, &mut new, data);
                 v.parts.push(new);
                 ensure!(!frame || v.connected(), "detached frame");
                 requirements.components.push(vec![Component {

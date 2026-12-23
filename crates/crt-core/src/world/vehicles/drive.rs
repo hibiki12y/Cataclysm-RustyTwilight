@@ -427,6 +427,9 @@ impl World<'_> {
                 v.run_engine(self, data, source)?;
             }
         }
+        if input.is_none() {
+            super::noise::coast(self, v, data);
+        }
         if !self.wheel_hit().is_some_and(|hit| hit.exploded) {
             self.player = v.seat(data).context("driver seat lost")?;
         }
