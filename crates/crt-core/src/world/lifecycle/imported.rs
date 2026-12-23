@@ -188,7 +188,7 @@ impl Population {
             let before = first.remains.as_ref().context("a body without remains")?;
             let moved = world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
             ensure!(
-                body.shifted.is_none_or(|p| moved && map.at(p).is_some()),
+                body.shifted.map_or(true, |p| moved && map.at(p).is_some()),
                 "a body changed its place"
             );
             match (&body.remains, body.risen) {
