@@ -8,7 +8,7 @@ use super::{
     systems::{Case, System},
     tank_capacity, PartDefinition, Vehicle, VehicleCatalog, VehiclePart, World,
 };
-use crate::{overmap::LevelCoord, Catalog, Point, MOVES_PER_TURN};
+use crate::{overmap::LevelCoord, Catalog, Map, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,8 @@ pub(super) const ROW: System = System {
 const PER_CELL: u32 = 500;
 /// The fraction of a rain charge is kept in millionths.
 const MICRO: u64 = 1_000_000;
+/// The side of one overmap tile in squares.
+const SECTOR: u16 = 24;
 /// BN moves to refill a vehicle part (`veh_interact::serialize_activity`).
 const LOAD_MOVES: u32 = 1000;
 
@@ -93,7 +95,7 @@ fn output(part: &VehiclePart, def: &PartDefinition) -> u64 {
 }
 
 /// Fuel charges that the reactor of `def` holds, or zero.
-fn capacity(items: &Catalog, def: &PartDefinition) -> u32 {
+pub(super) fn capacity(items: &Catalog, def: &PartDefinition) -> u32 {
     if !burns(def) {
         return 0;
     }
@@ -194,6 +196,20 @@ fn has_flag(v: &Vehicle, data: &VehicleCatalog, flag: &str) -> bool {
         .any(|p| data.parts()[&p.part].flags.contains(flag))
 }
 
+/// BN `open_windpower` halves the wind on the overmap terrain `forest` and
+/// `forest_water`. `forest_thick` is another type and does not count.
+fn in_forest(map: &Map<'_>, at: Point) -> bool {
+    let near = |p: u16, origin: u16| p.checked_sub(origin).is_some_and(|d| d < SECTOR);
+    map.section
+        .iter()
+        .chain(map.floor_sections.iter())
+        .any(|s| {
+            matches!(s.map.as_str(), "forest" | "forest_water")
+                && near(at.x, s.origin.x)
+                && near(at.y, s.origin.y)
+        })
+}
+
 /// Working turbines under the open sky, above ground.
 fn wind_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64) -> u64 {
     let (Some(map), Some(z), Some(weather)) = (
@@ -216,12 +232,11 @@ fn wind_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64
                     .zip(at.y.checked_add_signed(dy))
                     .and_then(|(x, y)| map.at(Point { x, y }))
                     .is_some_and(|c| crate::world::items::has_flag(c, "BLOCK_WIND"));
-            // Campaign maps keep no overmap terrain, so none is a forest.
             Some(turbine_watts(
                 output(p, d),
                 weather.wind_kmh,
                 z,
-                false,
+                in_forest(map, at),
                 blocked,
             ))
         })
@@ -415,7 +430,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
 }
 
 impl World<'_> {
-    fn generators_enabled(&self) -> bool {
+    pub(super) fn generators_enabled(&self) -> bool {
         self.in_wave(crate::world::gates::VEH_GENERATORS)
     }
 
@@ -426,7 +441,8 @@ impl World<'_> {
             .then_some(room)
     }
 
-    /// Mapgen gives reactors the same share of fuel as tanks (BN `init_state`).
+    /// A spawned vehicle has reactors as full as its tanks. Mapgen rolls
+    /// them again as BN `init_state` does.
     pub(super) fn stock_reactors(&self, v: &mut Vehicle, fuel_pct: u8) {
         let Some(fleet) = self.fleet.as_ref().filter(|_| self.generators_enabled()) else {
             return;
@@ -571,6 +587,62 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{overmap::SiteSection, Calendar, Direction, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// An open pavement with one turbine, on the overmap terrain `terrain`.
+    fn mill<'a>(data: &'a Catalog, cars: &VehicleCatalog, terrain: &str, seed: u64) -> World<'a> {
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows":vec![".".repeat(40); 32],"fill_ter":"t_pavement"}),
+        )
+        .unwrap();
+        let mut map = spec.build(data).unwrap();
+        map.section = Some(SiteSection {
+            map: terrain.into(),
+            origin: Point { x: 0, y: 0 },
+            turns: 0,
+        });
+        let mut w = World::new(map, Point { x: 9, y: 9 }).unwrap();
+        let calendar = Calendar::new(45, 12, 30).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(calendar, seed).unwrap();
+        w.enable_vehicles(cars, calendar).unwrap();
+        w.spawn_vehicle("mill", Point { x: 10, y: 10 }, Direction::East, 0)
+            .unwrap();
+        w
+    }
+
+    /// Why: BN halves the wind in a forest and in a swamp, and in no other
+    /// terrain. How: the same turbine and weather on four overmap terrains.
+    #[test]
+    fn a_forest_halves_the_wind_of_a_turbine() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load_for_mission(&root).unwrap();
+        let part = |id: &str, item: &str, location: &str| {
+            json!({"type":"vehicle_part","id":id,"item":item,"location":location,
+                "durability":50,"epower":67,"flags":[]})
+        };
+        let mut turbine = part("turbine", "wind_turbine", "on_roof");
+        turbine["flags"] = json!(["WIND_TURBINE"]);
+        let rows = json!([
+            part("frame", "frame", "structure"),
+            turbine,
+            {"type":"vehicle","id":"mill","name":"mill",
+                "parts":[{"x":0,"y":0,"parts":["frame","turbine"]}]},
+        ]);
+        let cars = VehicleCatalog::from_json(&rows.to_string()).unwrap();
+        let watts = |terrain: &str, seed: u64| {
+            let w = mill(&data, &cars, terrain, seed);
+            w.vehicle_power_sources(1).unwrap().wind.unwrap()
+        };
+        let seed = (0..100).find(|&s| watts("field", s) > 1).unwrap();
+        let open = watts("field", seed);
+        for (terrain, share) in [("forest", 2), ("forest_water", 2), ("forest_thick", 1)] {
+            assert!(watts(terrain, seed).abs_diff(open / share) <= 1, "{terrain}");
+        }
+    }
 
     /// Why: BN scales a turbine by the local wind in m/s. How: 36 km/h is
     /// 10 m/s; a forest halves it, a floor above ground adds up to 8 km/h and
