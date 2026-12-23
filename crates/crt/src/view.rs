@@ -1787,7 +1787,8 @@ impl View {
                         | Mode::Vehicle
                         | Mode::Weather
                         | Mode::Panel
-                ) && !game.world.active_explosives().is_empty() =>
+                ) && !game.phase.finished()
+                    && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }
