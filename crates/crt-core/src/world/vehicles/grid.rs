@@ -594,14 +594,16 @@ impl<'a> World<'a> {
             self.elapsed_moves > 0 || cables.grid == fresh && cables.entries == lists,
             "changed original grid cable"
         );
+        // BN saves a car that has just started and not yet moved, so a cable
+        // can hang on a moving one. The next drive drops it.
         let mut unused = fresh.iter().collect::<Vec<_>>();
         for c in &cables.grid {
             let v = c
                 .vehicle
                 .checked_sub(1)
                 .and_then(|i| saved.vehicles.get(i as usize))
-                .filter(|v| v.folded_item.is_none() && v.speed == 0)
-                .context("missing or moving cable endpoint")?;
+                .filter(|v| v.folded_item.is_none())
+                .context("missing cable endpoint")?;
             let original = unused.iter().position(|o| {
                 (o.vehicle, o.mount, o.target, o.item, &o.cable)
                     == (c.vehicle, c.mount, c.target, c.item, &c.cable)

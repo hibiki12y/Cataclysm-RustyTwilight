@@ -657,9 +657,15 @@ fn stale_connector_lists_are_reported() {
 
 /// What: a car that drives off drops its grid cable and leaves the list of
 /// the connector. Why: BN's cables are `UNMOUNT_ON_MOVE`. How: the survivor
-/// starts in an electric bicycle that hangs on the grid and drives once.
+/// starts in an electric bicycle that hangs on the grid and drives once. BN can
+/// also save the car just after it started, so a moving one must load too.
 #[test]
 fn a_departing_car_drops_its_grid_cable() {
+    departs(0);
+    departs(358);
+}
+
+fn departs(velocity: i32) {
     let [x, y, z] = CONNECTOR;
     let part = |id: &str, item: &str, x, y| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
     let mut bike = json!({"type":"bicycle_electric","posx":5,"posy":5,"faceDir":0,
@@ -676,6 +682,7 @@ fn a_departing_car_drops_its_grid_cable() {
     bike["parts"][1]["passenger_id"] = json!(1);
     bike["parts"][1]["flags"] = json!(1);
     bike["parts"][6]["base"]["charges"] = json!(125);
+    bike["velocity"] = json!(velocity);
     let pivot = [-7, -7, 0];
     let tile = connector(&[pivot]);
     let files = Files::new();
@@ -703,9 +710,10 @@ fn a_departing_car_drops_its_grid_cable() {
     overmap["npcs"][0]["abs_pos"] = json!([-11, -5, 0]);
     files.write("o.-1.-1", overmap);
     let save = BnSave::load_world(&files.0.join("test.sav"), data()).unwrap();
-    let mut w = linked(&save);
+    let w = linked(&save);
     assert_eq!(w.grid_entries()[0].vehicles, [pivot]);
     let spool = w.grid_cables()[0].item;
+    let mut w = reload(&save, &w);
     let report = w
         .vehicle_action(
             1,
