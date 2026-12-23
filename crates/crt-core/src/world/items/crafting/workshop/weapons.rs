@@ -463,11 +463,12 @@ mod tests {
                 .unwrap();
         let at = crate::Point { x: 0, y: 0 };
         let mut w = World::new(spec.build(&data).unwrap(), at).unwrap();
+        let beside = crate::Point { x: 1, y: 0 };
         w.enable_wave(crate::Wave::CURRENT).unwrap();
         w.set_survivor(crate::Survivor::new(&data)).unwrap();
         w.enable_repair_outcomes(1).unwrap();
         for (name, count) in [("duct_tape", 100), ("blade", 1), ("stick_long", 1)] {
-            w.place_item_by_id(at, name, count).unwrap();
+            w.place_item_by_id(beside, name, count).unwrap();
         }
         let recipes = data.recipe_catalog().unwrap();
         let id = w.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
