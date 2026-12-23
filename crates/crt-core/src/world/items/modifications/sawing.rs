@@ -82,7 +82,10 @@ impl Refusal {
                 "개조한 총열은 자를 수 없습니다.",
                 "Can't saw off modified barrels.",
             ),
-            Self::StockSawn => ("개머리를 이미 잘랐습니다.", "The stock is already sawn-off."),
+            Self::StockSawn => (
+                "개머리를 이미 잘랐습니다.",
+                "The stock is already sawn-off.",
+            ),
             Self::StockMount => (
                 "이 개머리에서는 잘라낼 것이 없습니다.",
                 "You can't saw anything off this.",
@@ -144,7 +147,7 @@ impl World<'_> {
             .collect();
         let stats = self.fitted_gun_stats(id)?;
         let free = stats.mounts.slots.get("stock").copied().unwrap_or(0);
-        Some(check(def, gun, &fitted, free.into(), part))
+        Some(check(def, gun, &fitted, free, part))
     }
 
     /// BN opens the menu of guns from the saw.

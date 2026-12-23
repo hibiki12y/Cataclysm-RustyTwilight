@@ -241,7 +241,10 @@ mod tests {
             &json!([
                 tile("t_base", json!({"hacksaw": block, "boltcut": block})),
                 tile("t_bare", json!({"copy-from":"t_base"})),
-                tile("t_own", json!({"copy-from":"t_base","boltcut":{"result":"t_bare"}})),
+                tile(
+                    "t_own",
+                    json!({"copy-from":"t_base","boltcut":{"result":"t_bare"}})
+                ),
             ])
             .to_string(),
         )
@@ -257,10 +260,9 @@ mod tests {
             json!({"result":"t_bad","byproducts":[{"item":"missing","count":1}]}),
             json!({}),
         ] {
-            let data = Catalog::from_json(
-                &json!([tile("t_bad", json!({"oxytorch": bad}))]).to_string(),
-            )
-            .unwrap();
+            let data =
+                Catalog::from_json(&json!([tile("t_bad", json!({"oxytorch": bad}))]).to_string())
+                    .unwrap();
             let error = data.cutting_hash(1).unwrap_err().to_string();
             assert!(error.contains("t_bad"), "{error}");
         }

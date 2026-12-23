@@ -533,7 +533,8 @@ impl Catalog {
                 return Err(Duplicate);
             }
             let item = self.definition_for_item(kind).ok_or(Missing)?;
-            if matches!(item.id.as_str(), "barrel_small" | "stock_small") && !by_hand.contains(&kind)
+            if matches!(item.id.as_str(), "barrel_small" | "stock_small")
+                && !by_hand.contains(&kind)
             {
                 if let Some(slots) = gun.mounts.slots.get_mut(&part.location) {
                     *slots = slots.saturating_sub(1);

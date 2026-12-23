@@ -110,9 +110,10 @@ fn lying(w: &World<'_>, id: &str) -> u32 {
         .filter(|it| it.kind == wanted && it.position.is_some())
         .map(|it| {
             if stacks {
-                u32::from(w.loose_rounds(it.id).unwrap_or_else(|| {
-                    data().item_definition(id).unwrap().default_charges
-                }))
+                u32::from(
+                    w.loose_rounds(it.id)
+                        .unwrap_or_else(|| data().item_definition(id).unwrap().default_charges),
+                )
             } else {
                 1
             }
@@ -190,18 +191,62 @@ fn every_tool_cuts_as_bn_does() {
         &'static [(&'static str, u32, u32)],
     );
     let rows: [Row; 7] = [
-        ("hacksaw", "hacksaw", "t_chainfence_posts", ("t_dirt", None), 11_429, &[("pipe", 6, 6)]),
-        ("hacksaw", "hacksaw", "t_chainfence", ("t_dirt", None), 57_143,
-            &[("pipe", 6, 6), ("steel_chunk", 20, 20)]),
-        ("boltcutters", "bolt_cutters", "t_chainfence", ("t_chainfence_posts", None), 500,
-            &[("wire", 20, 20)]),
-        ("boltcutters", "bolt_cutters", "t_chaingate_l", ("t_chaingate_c", None), 100,
-            &[("scrap", 3, 3)]),
-        ("oxy_torch", "cutting_torch", "t_chainfence", ("t_dirt", None), 900,
-            &[("pipe", 1, 4), ("wire", 4, 16)]),
-        ("oxy_torch", "cutting_torch", "f_rack", ("t_floor", None), 100,
-            &[("steel_chunk", 2, 6)]),
-        ("oxy_torch", "cutting_torch", "f_safe_l", ("t_floor", Some("f_safe_o")), 1_500, &[]),
+        (
+            "hacksaw",
+            "hacksaw",
+            "t_chainfence_posts",
+            ("t_dirt", None),
+            11_429,
+            &[("pipe", 6, 6)],
+        ),
+        (
+            "hacksaw",
+            "hacksaw",
+            "t_chainfence",
+            ("t_dirt", None),
+            57_143,
+            &[("pipe", 6, 6), ("steel_chunk", 20, 20)],
+        ),
+        (
+            "boltcutters",
+            "bolt_cutters",
+            "t_chainfence",
+            ("t_chainfence_posts", None),
+            500,
+            &[("wire", 20, 20)],
+        ),
+        (
+            "boltcutters",
+            "bolt_cutters",
+            "t_chaingate_l",
+            ("t_chaingate_c", None),
+            100,
+            &[("scrap", 3, 3)],
+        ),
+        (
+            "oxy_torch",
+            "cutting_torch",
+            "t_chainfence",
+            ("t_dirt", None),
+            900,
+            &[("pipe", 1, 4), ("wire", 4, 16)],
+        ),
+        (
+            "oxy_torch",
+            "cutting_torch",
+            "f_rack",
+            ("t_floor", None),
+            100,
+            &[("steel_chunk", 2, 6)],
+        ),
+        (
+            "oxy_torch",
+            "cutting_torch",
+            "f_safe_l",
+            ("t_floor", Some("f_safe_o")),
+            1_500,
+            &[],
+        ),
     ];
     for (tool, job, target, after, moves, yields) in rows {
         let mut w = campaign(
@@ -209,8 +254,16 @@ fn every_tool_cuts_as_bn_does() {
             Some(Wave::CURRENT),
             &[gear(tool), gear("goggles_welding"), tank("weldtank", 240)],
         );
-        assert_eq!(start(&mut w, job, 100_000), (moves, WorkEnd::Finished), "{job} {target}");
-        assert_eq!(tile(&w), (after.0.to_owned(), after.1.map(str::to_owned)), "{job} {target}");
+        assert_eq!(
+            start(&mut w, job, 100_000),
+            (moves, WorkEnd::Finished),
+            "{job} {target}"
+        );
+        assert_eq!(
+            tile(&w),
+            (after.0.to_owned(), after.1.map(str::to_owned)),
+            "{job} {target}"
+        );
         for &(id, min, max) in yields {
             let n = lying(&w, id);
             assert!((min..=max).contains(&n), "{job} {target}: {n} {id}");
@@ -231,7 +284,11 @@ fn only_bn_blocks_are_offered() {
     let mut w = campaign(
         "t_junk_door_c",
         Some(Wave::CURRENT),
-        &[gear("oxy_torch"), gear("goggles_welding"), tank("weldtank", 240)],
+        &[
+            gear("oxy_torch"),
+            gear("goggles_welding"),
+            tank("weldtank", 240),
+        ],
     );
     assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
     assert_ne!(tile(&w).0, "t_null");
@@ -256,33 +313,54 @@ fn the_torch_burns_the_gas_of_a_tank() {
     let mut w = campaign(
         "t_chainfence",
         Some(Wave::CURRENT),
-        &[gear("oxy_torch"), gear("goggles_welding"), tank("tinyweldtank", 60)],
+        &[
+            gear("oxy_torch"),
+            gear("goggles_welding"),
+            tank("tinyweldtank", 60),
+        ],
     );
     let bottle = item(&w, "tinyweldtank");
     assert_eq!(
-        offer(&w, "cutting_torch", Target::Square(AT)).unwrap().plan.unwrap().note.unwrap().en,
+        offer(&w, "cutting_torch", Target::Square(AT))
+            .unwrap()
+            .plan
+            .unwrap()
+            .note
+            .unwrap()
+            .en,
         "18 charges"
     );
-    assert_eq!(start(&mut w, "cutting_torch", 10_000), (900, WorkEnd::Finished));
+    assert_eq!(
+        start(&mut w, "cutting_torch", 10_000),
+        (900, WorkEnd::Finished)
+    );
     assert_eq!(gas(&w, bottle), 42);
 
     let w = campaign(
         "t_chainfence",
         Some(Wave::CURRENT),
-        &[gear("oxy_torch"), gear("goggles_welding"), tank("tinyweldtank", 17)],
+        &[
+            gear("oxy_torch"),
+            gear("goggles_welding"),
+            tank("tinyweldtank", 17),
+        ],
     );
     assert_eq!(
         refusal(&w, "cutting_torch", Target::Square(AT)),
         "Not enough charges to cut this, 18 required."
     );
-    let w = game("t_chainfence", &["oxy_torch", "goggles_welding", "heavy_battery_cell"]);
+    let w = game(
+        "t_chainfence",
+        &["oxy_torch", "goggles_welding", "heavy_battery_cell"],
+    );
     assert!(refusal(&w, "cutting_torch", Target::Square(AT)).starts_with("Not enough"));
     let mut w = game("t_chainfence", &["oxy_torch"]);
     assert_eq!(
         refusal(&w, "cutting_torch", Target::Square(AT)),
         "You need welding goggles to do that."
     );
-    w.place_item(Point { x: 2, y: 2 }, kind("goggles_welding"), 1).unwrap();
+    w.place_item(Point { x: 2, y: 2 }, kind("goggles_welding"), 1)
+        .unwrap();
     assert!(refusal(&w, "cutting_torch", Target::Square(AT)).contains("goggles"));
 }
 
@@ -318,7 +396,11 @@ fn a_cut_stops_without_gas_and_goes_on_after_a_reload() {
     let mut w = campaign(
         "t_chainfence",
         Some(Wave::CURRENT),
-        &[gear("oxy_torch"), gear("goggles_welding"), tank("tinyweldtank", 60)],
+        &[
+            gear("oxy_torch"),
+            gear("goggles_welding"),
+            tank("tinyweldtank", 60),
+        ],
     );
     let bottle = item(&w, "tinyweldtank");
     assert_eq!(start(&mut w, "cutting_torch", 400), (400, WorkEnd::Spent));
@@ -348,8 +430,10 @@ fn a_cut_stops_without_gas_and_goes_on_after_a_reload() {
 /// tile, by-products, dice and time.
 #[test]
 fn a_saved_cut_ends_like_one_run() {
-    for (tool, job, total) in [("oxy_torch", "cutting_torch", 900), ("hacksaw", "hacksaw", 57_143)]
-    {
+    for (tool, job, total) in [
+        ("oxy_torch", "cutting_torch", 900),
+        ("hacksaw", "hacksaw", 57_143),
+    ] {
         let fresh = campaign(
             "t_chainfence",
             Some(Wave::CURRENT),
@@ -375,7 +459,12 @@ fn a_saved_cut_ends_like_one_run() {
 #[test]
 fn an_earlier_campaign_does_not_change() {
     let old = Wave::of_release("0.209.0");
-    let items = [gear("hacksaw"), gear("oxy_torch"), tank("weldtank", 240), gear("goggles_welding")];
+    let items = [
+        gear("hacksaw"),
+        gear("oxy_torch"),
+        tank("weldtank", 240),
+        gear("goggles_welding"),
+    ];
     let w = campaign("t_chainfence", old, &items);
     assert!(w.nearby_offers().is_empty());
     let before = saved(&w);
@@ -449,11 +538,7 @@ fn sawing_takes_the_time_of_taking_the_gun() {
         flags: Default::default(),
         ..gear("shotgun_d")
     };
-    let mut w = campaign(
-        "t_floor",
-        Some(Wave::CURRENT),
-        &[wielded, gear("hacksaw")],
-    );
+    let mut w = campaign("t_floor", Some(Wave::CURRENT), &[wielded, gear("hacksaw")]);
     let gun = item(&w, "shotgun_d");
     assert_eq!(saw(&mut w, "saw_barrel", gun), 0);
     for (position, moves) in [(HERE, 227), (Point { x: 2, y: 2 }, 327)] {
@@ -525,7 +610,13 @@ fn the_acetylene_lamp_burns_tank_gas() {
         &[gear("oxylamp"), tank("tinyweldtank", 3)],
     );
     let (lamp, bottle) = (item(&w, "oxylamp"), item(&w, "tinyweldtank"));
-    let light = |w: &World<'_>| w.item_uses().into_iter().find(|u| u.item == lamp).unwrap().slot;
+    let light = |w: &World<'_>| {
+        w.item_uses()
+            .into_iter()
+            .find(|u| u.item == lamp)
+            .unwrap()
+            .slot
+    };
     let slot = light(&w);
     w.use_item(lamp, slot).unwrap();
     assert!(w.tool_running(lamp));
@@ -562,7 +653,11 @@ fn the_acetylene_lamp_burns_tank_gas() {
 fn a_bn_save_keeps_the_gas_of_a_tool() {
     let tank = json!({"typeid":"tinyweldtank",
         "contents":{"items":[{"typeid":"oxyacetylene","charges":60}]}});
-    for (tool, active) in [("oxy_torch", false), ("oxylamp", false), ("oxylamp_on", true)] {
+    for (tool, active) in [
+        ("oxy_torch", false),
+        ("oxylamp", false),
+        ("oxylamp_on", true),
+    ] {
         let source = json!({"turn":90062,"player":{"name":"Welder","abs_pos":[-20,60,1],
             "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
             "worn":[{"typeid":"backpack"}],

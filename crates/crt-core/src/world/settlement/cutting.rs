@@ -8,12 +8,12 @@ use crate::{
     catalog::cutting::{cut, Blade, Cut},
     character::StartingItem,
     gates,
+    random::Random,
     world::{
         items::ItemDrop,
         work::{Choice, Finish, Flow, Job, Order, Pace, Plan, Target, Tool, Words, Work, Worker},
         World,
     },
-    random::Random,
     FieldKind, Item, Point,
 };
 
@@ -148,9 +148,8 @@ fn plan(world: &World<'_>, order: &Order, blade: Blade) -> Result<Plan, Words> {
             format!("Not enough charges to cut this, {need} required."),
         ));
     }
-    let note = (blade == Blade::Torch && need > 0).then(|| {
-        Words::new(format!("충전 {need}"), format!("{need} charges"))
-    });
+    let note = (blade == Blade::Torch && need > 0)
+        .then(|| Words::new(format!("충전 {need}"), format!("{need} charges")));
     Ok(Plan { moves, note })
 }
 
@@ -359,10 +358,9 @@ mod tests {
     /// not burn yet. The test tries both sides of the die.
     #[test]
     fn a_torch_lights_goods_on_half_of_its_dice() {
-        let spec: MapSpec = serde_json::from_value(
-            serde_json::json!({"rows":["...","..."],"fill_ter":"t_floor"}),
-        )
-        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...","..."],"fill_ter":"t_floor"}))
+                .unwrap();
         let here = Point { x: 0, y: 0 };
         let goods = Point { x: 1, y: 0 };
         let empty = Point { x: 1, y: 1 };

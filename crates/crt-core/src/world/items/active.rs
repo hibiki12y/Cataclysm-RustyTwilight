@@ -11,8 +11,8 @@
 
 mod drain;
 mod effects;
-mod gas;
 mod emitters;
+mod gas;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -762,7 +762,10 @@ impl World<'_> {
     /// The cell that a running tool holds, if it may.
     pub(in crate::world) fn running_cell(&self, id: u64) -> Option<(u64, u32)> {
         let cell = self.items.ammo.installed.get(&id)?;
-        let level = cell.batch.stored_charges.or_else(|| self.gas_level(cell.id));
+        let level = cell
+            .batch
+            .stored_charges
+            .or_else(|| self.gas_level(cell.id));
         self.tool_running(id)
             .then_some((cell.id, level.unwrap_or(0)))
     }
@@ -786,8 +789,7 @@ impl World<'_> {
             if takes_cell(def, cells) && draws && !self.items.ammo.installed.contains_key(&id) {
                 let cell = holder.filter(|&cell| {
                     let batch = self.items.batch(cell);
-                    cell != id
-                        && batch.is_some_and(|(_, b)| cells.contains(self.item_id(b.kind)))
+                    cell != id && batch.is_some_and(|(_, b)| cells.contains(self.item_id(b.kind)))
                 })?;
                 self.install_magazine(id, cell);
             }
@@ -932,18 +934,20 @@ mod tests {
 
     /// A restored item may run only if a switch can leave its type running.
     /// The off form of a lamp cannot, and neither can a lamp that would need
-    /// fuel which CRT cannot give.
+    /// fuel which CRT cannot give. Welding gas is such fuel only from the
+    /// wave of metal cutting on.
     #[test]
     fn only_a_type_that_a_switch_leaves_running_restores_as_running() {
-        let (w, _) = torch();
-        let check = |id: &str| {
+        let (mut w, _) = torch();
+        let check = |w: &World<'_>, id: &str| {
             let kind = data().item_kind(id).unwrap();
             w.check_running(kind, false, 0, Some(1)).is_ok()
         };
-        assert!(check("flashlight_on"));
-        for id in ["flashlight", "oxylamp_on"] {
-            assert!(!check(id), "{id}");
-        }
+        assert!(check(&w, "flashlight_on"));
+        assert!(!check(&w, "flashlight"));
+        assert!(check(&w, "oxylamp_on"));
+        w.wave = Wave::of_release("0.209.0");
+        assert!(!check(&w, "oxylamp_on"));
     }
 
     /// Every row of the two tables is a flag or an action of BN. A row that
