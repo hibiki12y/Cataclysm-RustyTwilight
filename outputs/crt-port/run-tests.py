@@ -10,7 +10,7 @@ Usage: run-tests.py [--timeout S] [cargo test selection] [FILTER...] [-- --ignor
   run-tests.py --release -- --ignored                      the extended tests of CI
 Run it in the root of a checkout. The exit code is 1 when a build or a test fails, or when nothing matches.
 """
-import argparse, concurrent.futures as cf, json, os, pathlib, re, subprocess, sys, time
+import argparse, atexit, concurrent.futures as cf, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 import jobs
@@ -111,7 +111,11 @@ def run(item):
     except subprocess.TimeoutExpired as e:
         return name, 124, f"timed out after {opt.timeout}s\n{e.stdout or ''}", time.time() - t
 
-t = time.time(); failed = ignored = 0; slow = []; spent = {}
+# Tests name their directories by the number of their process. Each command of a lane has its own process space, so the numbers come
+# again, and what a stopped run left behind would make the next one fail. So each run gets a directory of its own.
+os.environ["TMPDIR"] = own = tempfile.mkdtemp(prefix="tests-")
+atexit.register(shutil.rmtree, own, ignore_errors=True)
+t = begun = time.time(); failed = ignored = 0; slow = []; spent = {}
 with cf.ThreadPoolExecutor(opt.j) as pool:
     work = sorted((w for part in pool.map(shards, bins) for w in part), key=lambda w: -len(w[3]) * pace.get(w[0], opt.timeout if " " in w[0] else 1))
     total = sum(len(w[3]) for w in work)
@@ -131,4 +135,8 @@ if spent:
     new = PACE.with_suffix(f".{time.time_ns()}")  # not the pid: each lane has its own pid namespace
     new.write_text(json.dumps(pace | {k: round(sum(v) / len(v), 3) for k, v in spent.items()}))
     new.replace(PACE)  # atomic, because other lanes read it
+if not failed and os.environ.get("CARGO_TARGET_DIR"):  # copies of the game data that green tests leave in the target directory, up to 1 GiB
+    for path in pathlib.Path(os.environ["CARGO_TARGET_DIR"], "tmp").glob("*"):
+        if path.lstat().st_mtime >= begun:
+            shutil.rmtree(path, ignore_errors=True) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
 sys.exit(bool(failed))

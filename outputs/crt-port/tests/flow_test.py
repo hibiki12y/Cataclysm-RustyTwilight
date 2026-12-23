@@ -94,7 +94,7 @@ class Flow(unittest.TestCase):
             (flow.ROLES / f"{role}.md").write_text(f"{role} $id $x\n")
         plan.load()
         self.load, plan.load = plan.load, lambda: None  # so that a test can change the policy
-        plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "last_start": None, "last_train": None, "deadline": None}
+        plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "last_start": None, "last_train": None, "deadline": None, "take": ["crt-port/wave-02"]}
         self.base = self.git.commit()
         self.git.refs |= {"rusty-twilight": self.base, "crt-port/wave-02": self.git.commit(self.base)}
 

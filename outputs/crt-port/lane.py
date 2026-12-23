@@ -123,7 +123,9 @@ def clone(source, dest, own):
         with os.scandir(src) as entries:
             for e in entries:
                 to = dst / e.name
-                if e.is_symlink():
+                if not part and e.name == "tmp":  # what tests left behind: up to 54,000 files
+                    to.mkdir()
+                elif e.is_symlink():
                     to.symlink_to(os.readlink(e.path))
                 elif e.is_dir():
                     walk(e.path, to, part + (e.name,))
@@ -380,7 +382,8 @@ def chains(command, args):
     if command == "verify":
         # clippy with all features and check run here so that the seed holds their output for every lane.
         return [[fmt("stable"), fmt("old"), step("guard"), step("tests", *tests()), step("client-tests", *tests(*features)),
-                 step("clippy", *clippy, "--all-features", *warnings), step("check", "cargo", "check", "--locked", *everything)],
+                 step("clippy", *clippy, "--all-features", *warnings), step("check", "cargo", "check", "--locked", *everything),
+                 step("check-core", "cargo", "check", "--locked", "-p", "crt-core")],
                 [step("clippy-old", *clippy, *warnings, target="target-clippy-old", tools="old")]]
     if command == "full":
         plain = dict(target="target-old", tools="old", incremental=False)

@@ -13,11 +13,11 @@ TICK = .5           # seconds between two looks at the memory
 STOPS = 5           # how often a stopped command starts again
 SMALL, PASS = 4, 120  # a command that books less than 4 GiB may pass the first in the queue until that has waited 2 minutes
 SAMPLES, KEEP = 5, 30
-CARGO = ("check", "check-ws", "clippy", "suite", "crate", "client", "ws")
+CARGO = ("check", "check-ws", "clippy", "suite", "crate", "client", "release", "ws")
 BN_GIB = 4          # one BN test process; these scripts start one for each job
 BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 # GiB of each kind before there are SAMPLES peaks of it (measured in wave 2 and in seeded lanes)
-FIRST = {"check": 1.5, "check-ws": 3.8, "suite": 2.8, "crate": 5.5, "client": 4.6, "ws": 6.8, "clippy": 4.3, "cmake": 8, "bn": 6.8}
+FIRST = {"check": 1.5, "check-ws": 3.8, "suite": 4.5, "crate": 5.5, "client": 4.6, "release": 4.5, "ws": 6.8, "clippy": 4.3, "cmake": 8, "bn": 6.8}
 OTHER, WIDE_WS = 5, 9.8  # everything else; the tests of the workspace with more than 16 jobs
 # GiB, GiB, GiB, jobs; command_limit: seconds after which a command is ended, because one that hangs keeps its share
 LIMITS = {"reserve": 30, "shed": 22, "shed_all": 15, "cpus": 64, "command_limit": 2 * 3600, "meminfo": "/proc/meminfo"}
@@ -120,6 +120,7 @@ def sample(cfg):
     row = {"at": round(time.time()), "available": round(available_gib(cfg), 2), "own": round(sum(j["use"] for j in jobs), 2),
            "running": len(jobs), "waiting": len(queue(cfg["room"]))}
     log = cfg["room"] / "samples.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
     if not log.exists() or time.time() - log.stat().st_mtime >= 30:
         with open(log, "a") as out:
             out.write(json.dumps(row) + "\n")
@@ -150,6 +151,8 @@ def kind_of(words):
         if packages != {"crt-core"}:
             return "client"
         return "suite" if re.search(r" --(test|bin|lib|example)\b", line) else "crate"
+    if "cargo build" in line:
+        return "release" if "--release" in line else "client"
     if "cmake" in line:
         return "cmake"
     plain = r"env|timeout|nice|sh|bash|zsh|python3?|time|[\d.]+[smh]?|-\S*|\w+=\S*"
@@ -164,7 +167,8 @@ def booking(room, kind, jobs):
         for line in log.read().decode(errors="ignore").splitlines():
             with contextlib.suppress(ValueError, KeyError, TypeError):
                 row = json.loads(line)
-                if (row["kind"], row["jobs"], row["code"]) == (kind, jobs, 0) and row.get("built", True):  # a build with an error ends early
+                # A build with an error ends early. After a finished build a red test changes nothing about the peak.
+                if (row["kind"], row["jobs"]) == (kind, jobs) and (row["code"] == 0 or row.get("whole")) and row.get("built", True):
                     peaks.append(row["peak"])
     peaks = peaks[-KEEP:]
     seen = statistics.quantiles(peaks, n=4, method="inclusive")[2] if len(peaks) > 1 else sum(peaks)
@@ -292,8 +296,12 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
                     with gate(room):
                         stopped = too_much(cfg, me)
                         if stopped:
+                            free, freed = available_gib(cfg), row["use"] / 2
                             end_child()
-                            time.sleep(.2)  # until the kernel shows the memory as free
+                            until = time.time() + 1.5  # the kernel shows the memory as free a little later; else others would stop too
+                            time.sleep(.2)
+                            while available_gib(cfg) < free + freed and time.time() < until:
+                                time.sleep(.05)
                         sample(cfg)
                 else:
                     sample(cfg)
@@ -311,7 +319,8 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
                 if out and kind in CARGO:
                     with open(log, "rb") as f:
                         f.seek(begun)
-                        built = {"built": bool(re.search(rb"^\s*(Compiling|Checking) ", f.read(), re.M))}
+                        text = f.read()
+                    built = {"built": bool(re.search(rb"^\s*(Compiling|Checking) ", text, re.M)), "whole": bool(re.search(rb"^\s*Finished \S", text, re.M))}
                 with open(room / "peaks.jsonl", "a") as f:
                     f.write(json.dumps({"kind": kind, "jobs": n, "peak": peak, "book": row["book"], "seconds": round(time.time() - start), "at": round(start),
                                         "code": code if late else p.returncode, **built, "tag": tag, "cwd": str(cwd or os.getcwd()), "cmd": " ".join(cmd)[-200:]}) + "\n")

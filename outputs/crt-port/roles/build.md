@@ -4,6 +4,7 @@ Its review_notes correct the original plan and take precedence. Items refer to t
 Brief: $brief. It names the BN rules with their source lines, the places in CRT, the design and the tests. If there is none, read the BN source yourself in the same depth: callers, helpers, JSON defaults, copy-from, random ranges and their order, rounding, edge cases.
 GPT check of the brief: $gpt. If the file exists, answer every finding in brief_findings: right or wrong, with the proof from the source.
 Measured BN values: $measured. They win over the brief and over the reading of the source. If they name a commit, take it over first with git cherry-pick. If the plan entry has native_capture "new" and nothing was measured, work from the source and list this under left_out.
+From the agent before you: $previous
 
 1. Port the behaviour, not the text. When the acceptance contradicts BN, follow BN and write the difference into deviations. Such a criterion counts as met when a test shows the behaviour of BN; say so in its evidence.
 2. Put new rules in new modules (new_files). Put code that does not need World into its own file with its own unit tests. Look for an existing helper before you write one.

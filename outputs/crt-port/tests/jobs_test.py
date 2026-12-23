@@ -59,7 +59,7 @@ class Pool(unittest.TestCase):
         """The memory of a command follows from its words, so the words that agents and the old script use must map to the right kind."""
         kinds = {
             "cargo check --locked -p crt-core": "check", "timeout 235 cargo check --workspace --all-targets": "check-ws", "cargo check": "check-ws",
-            "cargo check -p crt-core --all-targets": "check-ws", "cargo clippy --workspace": "clippy", "cmake --build /x --target y": "cmake",
+            "cargo check -p crt-core --all-targets": "check-ws", "cargo clippy --workspace": "clippy", "cargo build --locked -p x --bin crt": "client", "cargo build -p x --release": "release", "cmake --build /x --target y": "cmake",
             "python3 -B /a/run-tests.py": "ws", "python3 run-tests.py -p crt-core": "crate", "python3 run-tests.py -p crt-core --test death": "suite",
             "python3 run-tests.py -p cataclysm-rusty-twilight --bin crt weather": "client", "sh -c python3 native-save-smoke.py --jobs 4": "bn",
             "env A=1 timeout 9 python3 -B /x/tool.py --fast": "other:tool.py", "/target/debug/crt --replay w": "other:crt"}
@@ -67,11 +67,11 @@ class Pool(unittest.TestCase):
 
     def test_booking(self):
         """The first value counts until there are 5 samples of the same kind and number of jobs, then their upper quartile."""
-        self.assertEqual(jobs.booking(self.room, "suite", 4), 2.8)
+        self.assertEqual(jobs.booking(self.room, "suite", 4), 4.5)
         self.peaks("suite", 4, 1, 1, 1, 9, code=1)  # builds with errors end early and say nothing
         self.peaks("suite", 8, 1, 1, 1, 1, 1)
         self.peaks("suite", 4, 1, 1.2, 1.4, 1.6)
-        self.assertEqual(jobs.booking(self.room, "suite", 4), 2.8)
+        self.assertEqual(jobs.booking(self.room, "suite", 4), 4.5)
         self.peaks("suite", 4, 6)
         self.assertEqual(jobs.booking(self.room, "suite", 4), 1.6)
         self.peaks("suite", 4, *[2] * 30)  # old samples leave
@@ -87,12 +87,12 @@ class Pool(unittest.TestCase):
         ticket = self.room / f"wait-1.0-1-{os.getpid()}"
         ticket.touch()
         ask = lambda kind, prio=1: jobs.share(jobs.config(), kind, None, prio, 1)
-        self.assertEqual([ask("suite"), ask("ws", 0), ask("bn")], [(8, 2.8), (16, 6.8), (8, 32)])
+        self.assertEqual([ask("suite"), ask("ws", 0), ask("bn")], [(8, 4.5), (16, 6.8), (8, 32)])
         jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": 1, "kind": "ws", "book": 10, "jobs": 40, "prio": 1, "use": 4})
-        self.assertEqual(ask("suite"), (4, 2.8))
-        self.show(38.7)  # 38.7 - 6 still owed - 2.8 = 29.9
+        self.assertEqual(ask("suite"), (4, 4.5))
+        self.show(40.4)  # 40.4 - 6 still owed - 4.5 = 29.9
         self.assertIsNone(ask("suite"))
-        self.show(38.9)
+        self.show(40.6)
         self.assertIsNotNone(ask("suite"))
         (self.room / "promised").write_text(f"{time.time()} 7\n{time.time() - 70} 7\n")  # a command of the version before
         self.assertIsNone(ask("suite"))
@@ -134,11 +134,11 @@ class Pool(unittest.TestCase):
         first = self.room / f"wait-{time.time() - 60:.3f}-1-{other.pid}"
         (self.room / f"wait-9.0-1-{os.getpid()}").rename(self.room / f"wait-{time.time():.3f}-1-{os.getpid()}")
         first.touch()
-        self.assertIsNotNone(ask("suite"))
+        self.assertIsNotNone(ask("check"))
         self.show(100)
         self.assertIsNone(ask("ws"), "a large command keeps its place")
         first.rename(self.room / f"wait-{time.time() - 130:.3f}-1-{other.pid}")
-        self.assertIsNone(ask("suite"))
+        self.assertIsNone(ask("check"))
 
     def test_codes_and_environment(self):
         """The old script and the checks of wave 2 rely on the exit code, the output and the three variables."""
@@ -166,6 +166,32 @@ class Pool(unittest.TestCase):
         self.assertEqual([(r["kind"], r["code"]) for r in rows], [("client", 0), ("client", 1)])
         self.assertTrue((self.room / "pace.json").exists())
 
+    def test_leftovers_of_a_stopped_run_do_no_harm(self):
+        """Tests name directories by process number, and in a lane these numbers come again after a stop. A second run must not meet the directories of the first.
+
+        The test makes its directory and leaves it, as a stopped one does. Each run has a new process space, so the number is the same."""
+        crate, tmp, target = self.room / "tiny", self.room / "tmp", self.room / "target"
+        (crate / "src").mkdir(parents=True)
+        tmp.mkdir()
+        (crate / "Cargo.toml").write_text('[package]\nname = "tiny"\nversion = "0.1.0"\nedition = "2021"\n')
+        (crate / "src/lib.rs").write_text("""#[test]
+fn a() {
+    println!("DIR {}", std::env::temp_dir().display());
+    std::fs::create_dir(std::env::temp_dir().join("x-1")).unwrap();
+    let data = std::path::Path::new(&std::env::var("CARGO_TARGET_DIR").unwrap()).join("tmp");
+    std::fs::create_dir_all(data.join("copy")).unwrap();
+}
+""")
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=crate, check=True, capture_output=True)
+        (target / "tmp/old").mkdir(parents=True)
+        os.utime(target / "tmp/old", (1, 1))
+        for _ in range(2):
+            p = subprocess.run([sys.executable, "-B", str(HERE.parent / "run-tests.py"), "-p", "tiny"], cwd=crate, capture_output=True, text=True,
+                               env=os.environ | {"TMPDIR": str(tmp), "CARGO_TARGET_DIR": str(target)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(list(tmp.iterdir()), [], "a run that ends cleans up")
+        self.assertEqual([p.name for p in (target / "tmp").iterdir()], ["old"], "only what this run left is removed")
+
     def test_run_writes_log_and_status(self):
         """lane.py follows a command through its log and its status file."""
         log, status = self.room / "log", self.room / "status"
@@ -188,11 +214,19 @@ class Pool(unittest.TestCase):
     def test_a_run_says_whether_it_built(self):
         """The booking leaves out runs that built nothing, so each run of cargo notes whether its log shows a compiled crate."""
         log = self.room / "log"
-        for line in ("Finished", "   Compiling x v0.1", "Finished"):
+        for line in ("    Finished test [optimized]", "   Compiling x v0.1", "    Finished dev [optimized]"):
             jobs.run(["sh", "-c", f"echo '{line}'"], kind="check", log=log)
         jobs.run(["true"], kind="bn", log=log)
         rows = [json.loads(x) for x in (self.room / "peaks.jsonl").read_text().splitlines()]
         self.assertEqual([r.get("built") for r in rows], [False, True, False, None])
+        self.assertEqual([r.get("whole") for r in rows], [True, False, True, None])
+
+    def test_red_tests_after_a_whole_build_count(self):
+        """Most runs of a builder have a red test. They compiled everything, so their peaks count; those of builds with an error do not."""
+        with open(self.room / "peaks.jsonl", "a") as f:
+            for whole, peak in ((False, .5), (True, 6)):
+                f.writelines(json.dumps({"kind": "suite", "jobs": 8, "peak": peak, "code": 1, "built": True, "whole": whole}) + "\n" for _ in range(5))
+        self.assertEqual(jobs.booking(self.room, "suite", 8), 6)
 
     def test_nothing_survives(self):
         """When a supervisor ends in any way, all its programs end, also detached ones, and its booking goes."""
