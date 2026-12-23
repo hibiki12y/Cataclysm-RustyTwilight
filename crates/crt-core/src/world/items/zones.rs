@@ -266,12 +266,44 @@ mod tests {
         w
     }
 
+    /// Load the save into a fresh game and check that it writes the same.
+    fn reload(w: &World) {
+        let data = crate::catalog::checkout::data();
+        let saved = w.snapshot().unwrap();
+        let mut fresh = game();
+        if w.water_sources_enabled() {
+            fresh = with_water(fresh);
+        }
+        fresh
+            .restore_snapshot(&saved, |_| Ok(floor(data, "t_floor")))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(fresh.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(saved).unwrap()
+        );
+    }
+
+    fn with_water(mut w: World<'static>) -> World<'static> {
+        w.enable_needs().unwrap();
+        w.seed_combat(42);
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+        w.enable_environment(crate::Calendar::default(), 42)
+            .unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_water_sources(42).unwrap();
+        w
+    }
+
     fn put(w: &mut World, at: Point, id: &str) -> u64 {
         w.place_single_by_id(at, id).unwrap()
     }
 
     fn pour(w: &mut World, bottle: u64, charges: u16) -> u64 {
-        let water = w.map.catalog().item_kind("water_clean").unwrap();
+        pour_of(w, "water_clean", bottle, charges)
+    }
+
+    fn pour_of(w: &mut World, liquid: &str, bottle: u64, charges: u16) -> u64 {
+        let water = w.map.catalog().item_kind(liquid).unwrap();
         w.place_liquid(bottle, water, charges).unwrap()
     }
 
@@ -320,18 +352,18 @@ mod tests {
             "bag_canvas",
             "hammer",
             "bag_zipper",
-            "screwdriver",
+            "aspirin",
             "bottle_plastic",
         ]
         .map(|id| put(&mut new, EAST, id));
-        let [sack, hammer, zipper, driver, bottle] = ids;
+        let [sack, hammer, zipper, pills, bottle] = ids;
         assert_eq!(pour(&mut new, bottle, 2), 6);
         new.update_item_state(hammer, |s| {
             s.vars.insert("item_label".into(), "Ada".into());
         })
         .unwrap();
-        new.items.portions.insert(driver, 7);
-        nest(&mut new, driver, zipper);
+        new.items.portions.insert(pills, 7);
+        nest(&mut new, pills, zipper);
         for child in [hammer, zipper, bottle] {
             nest(&mut new, child, sack);
         }
@@ -342,13 +374,14 @@ mod tests {
             [
                 row(5, 4, "hammer"),
                 row(6, 4, "bag_zipper"),
-                row(7, 6, "screwdriver"),
+                row(7, 6, "aspirin"),
                 row(8, 4, "bottle_plastic"),
             ]
         );
         assert_eq!(w.items.last_id, 9);
         assert_eq!(w.items.nested.get(8).unwrap().contents.unwrap().id, 9);
         assert!(w.items.native.same(5, 5) && w.items.portions.get(&7) == Some(&7));
+        reload(&w);
         let label = w.item_state(5).and_then(|s| s.vars.get("item_label"));
         assert_eq!(label.map(String::as_str), Some("Ada"));
         assert_eq!(total(&w, "hammer"), 2);
@@ -356,19 +389,21 @@ mod tests {
         assert_eq!(tree(&w, old_sack), [row(3, 2, "hammer")]);
     }
 
-    /// A save from an import can hold poisoned water in a bottle inside a
-    /// sack. The check of an imported world against its original must see it.
+    /// A save from an import can hold poisoned raw water in a bottle inside a
+    /// sack. The check of an imported world against its original must see it,
+    /// and the save must load.
     #[test]
     fn poisoned_water_in_a_sack_is_still_known() {
-        let mut w = game();
+        let mut w = with_water(game());
         let sack = put(&mut w, EAST, "bag_canvas");
         let bottle = put(&mut w, EAST, "bottle_plastic");
-        let water = pour(&mut w, bottle, 1);
+        let water = pour_of(&mut w, "water", bottle, 1);
         w.items.isolate(bottle).contents.as_mut().unwrap().poison = 2;
         nest(&mut w, bottle, sack);
         let found = w.contaminated_vessels();
         assert_eq!(found.keys().copied().collect::<Vec<_>>(), [bottle]);
         assert_eq!(found[&bottle].id, water);
+        reload(&w);
     }
 
     /// A saved record that names an item (a repair, an issued data card) asks
@@ -552,21 +587,23 @@ mod tests {
         }
     }
 
-    /// A mission counts types, so a filled container is not handed in and its
-    /// contents are not spent: not the box, not an objective inside a sack,
-    /// not water in a bottle inside a sack. BN would take all of these.
+    /// BN counts a mission item on every level (mission::is_complete) and
+    /// gives back the contents of a container that it takes (remove_ammo).
+    /// A filled box is handed in and its screwdriver stays with the survivor;
+    /// a hammer and water inside a sack count; the sack stays.
     #[test]
-    fn a_hand_in_takes_no_container_with_contents_and_nothing_inside_one() {
+    fn a_hand_in_takes_items_at_every_level_and_returns_contents() {
         let mut w = game();
         let filled = put(&mut w, EAST, "box_small");
         let driver = put(&mut w, EAST, "screwdriver");
         nest(&mut w, driver, filled);
-        let error = w.clone().hand_in("box_small", 1).unwrap_err();
-        assert!(error.to_string().contains("need 1 more box_small"));
-        let empty = put(&mut w, EAST, "box_small");
+        assert!(w.can_hand_in_object("box_small"));
         w.hand_in("box_small", 1).unwrap();
-        assert!(w.instance(empty).is_none() && w.instance(filled).is_some());
-        assert_eq!(tree(&w, filled), [row(driver, filled, "screwdriver")]);
+        assert!(w.instance(filled).is_none());
+        let back = w.instance(driver).expect("given back");
+        assert_eq!(back.position, None);
+        assert_eq!(total(&w, "screwdriver"), 1);
+        reload(&w);
 
         let sack = put(&mut w, EAST, "bag_canvas");
         let hammer = put(&mut w, EAST, "hammer");
@@ -574,13 +611,67 @@ mod tests {
         pour(&mut w, bottle, 2);
         nest(&mut w, hammer, sack);
         nest(&mut w, bottle, sack);
-        assert!(w.clone().hand_in("hammer", 1).is_err());
-        assert!(w.clone().hand_in("water_clean", 2).is_err());
-        let loose = put(&mut w, EAST, "bottle_plastic");
-        pour(&mut w, loose, 2);
+        assert!(w.can_hand_in_object("hammer"));
+        w.hand_in("hammer", 1).unwrap();
         w.hand_in("water_clean", 2).unwrap();
-        assert!(w.contents(loose).is_none());
-        let inside = w.items.nested.get(bottle).unwrap().contents.unwrap();
-        assert_eq!(inside.charges, 2);
+        assert!(w.kind_anywhere(hammer).is_none() && total(&w, "hammer") == 0);
+        assert!(w.items.nested.get(bottle).unwrap().contents.is_none());
+        assert_eq!(tree(&w, sack), [row(bottle, sack, "bottle_plastic")]);
+        reload(&w);
+    }
+
+    /// A box in a box of the wanted type: the inner one goes first, and the
+    /// outer one only when a second is asked, with nothing lost either way.
+    #[test]
+    fn a_hand_in_spends_the_inner_item_first() {
+        let mut w = game();
+        let outer = put(&mut w, EAST, "box_medium");
+        let inner = put(&mut w, EAST, "box_small");
+        let loose = put(&mut w, EAST, "box_small");
+        nest(&mut w, inner, outer);
+        w.hand_in("box_small", 1).unwrap();
+        assert!(w.instance(loose).is_some() && w.kind_anywhere(inner).is_none());
+        assert!(tree(&w, outer).is_empty());
+        reload(&w);
+    }
+
+    /// A campaign from before the rule hands in only outer, empty items.
+    #[test]
+    fn an_earlier_campaign_hands_in_nothing_that_is_inside() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enable_wave(Wave::of_release("0.209.0").unwrap()).unwrap();
+        let sack = put(&mut w, EAST, "bag_canvas");
+        let hammer = put(&mut w, EAST, "hammer");
+        nest(&mut w, hammer, sack);
+        assert!(!w.can_hand_in_object("hammer"));
+        assert!(!w.can_hand_in_object("bag_canvas"));
+    }
+
+    /// BN spills the solids of a bucket that is picked up (item::on_pickup)
+    /// or put into a vehicle (vehicle::add_item). Only a save from an import
+    /// can hold such a bucket.
+    #[test]
+    fn a_bucket_spills_when_it_is_picked_up_or_loaded() {
+        for load in [false, true] {
+            let mut w = game();
+            let bucket = put(&mut w, EAST, "bucket");
+            let hammer = put(&mut w, EAST, "hammer");
+            nest(&mut w, hammer, bucket);
+            if load {
+                w.store_cargo(bucket).unwrap();
+                assert!(w.cargo_item(bucket).is_some());
+            } else {
+                let outcome = w.apply(crate::Action::Pickup(bucket));
+                assert!(
+                    matches!(outcome, crate::Outcome::PickedUp(_)),
+                    "{outcome:?}"
+                );
+            }
+            assert!(tree(&w, bucket).is_empty());
+            assert!(w.instance(hammer).unwrap().position.is_some(), "{load}");
+        }
     }
 }
