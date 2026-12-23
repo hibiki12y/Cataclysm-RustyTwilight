@@ -458,6 +458,34 @@ class Flow(unittest.TestCase):
             self.call("wait", "port-a.1", 0)
         self.assertNotIn("port-a", [a["name"] for a in json.loads(self.call("up")[0])])
 
+    def test_the_last_train_takes_what_is_accepted(self):
+        """After last_train no train runs. So a few accepted packages must not wait for more when the usual wait would pass that time."""
+        plan.cfg["flow"]["last_train"] = "2026-12-24T22:15+09:00"
+        self.begin()
+        when = lambda text: flow.datetime.datetime.fromisoformat(f"2026-12-24T{text}+09:00").timestamp()
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "accepted", "accepted": when("21:50"), "commit": s["trunk"]} for k in plan.cfg["order"][:2]} | {"x": {"state": "review"}}
+            s["trained"] = when("21:50")
+        train = lambda text: flow.take_train(flow.load(), flow.machine() | {"now": when(text), "ahead": {}})
+        self.assertIsNone(train("21:52"))
+        self.assertEqual(len(train("21:56")["ids"]), 2)
+
+    def test_a_refused_branch_waits_for_a_change(self):
+        """A train that refuses a release branch must not get it again at once: the run would never end. A new commit on the branch or the trunk offers it again."""
+        self.begin()
+        self.start("trunk")
+        self.git.refs["crt-port/release-3"] = self.git.commit("crt-port/trunk")
+        self.now += 3600
+        train = self.take("trunk.1")
+        self.assertIn("crt-port/release-3", train["take"])
+        self.finish(train, report("train", commit=train["base"], merged=[], rejected=[{"id": b, "reason": "red"} for b in train["take"]]))
+        self.now += 3600
+        offered = lambda: flow.offered(flow.load(), flow.machine())
+        self.assertEqual(offered(), {})
+        self.assertIsNone(self.take("trunk.1"))
+        self.git.refs["crt-port/release-3"] = self.git.commit("crt-port/release-3")
+        self.assertIn("crt-port/release-3", offered())
+
     def wait(self, run, *places):
         return json.loads(self.call("wait", run, *places)[0].splitlines()[-1])
 

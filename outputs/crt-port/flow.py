@@ -311,6 +311,11 @@ def passengers(s, most):
     return chosen
 
 
+def offered(s, m):
+    """The branches that a train takes over now. One that a train refused comes again only when it or the trunk has changed."""
+    return {b: c for b, c in m["ahead"].items() if s.get("refused", {}).get(b) != [c, s["trunk"]]}
+
+
 def take_train(s, m):
     lim = limits()
     if any(l["role"] == "train" for l in s["leases"].values()) or m["disk"] < lim["disk_stop"] or m["now"] >= at("last_train"):
@@ -319,9 +324,11 @@ def take_train(s, m):
     waited = m["now"] - min([s["packages"][k]["accepted"] for k in ids], default=m["now"])
     idle = not in_state(s, *WORKING[:3])  # also without an agent: a review may have to wait for a place of another track
     old = m["now"] - s["trained"] >= 60 * lim["train_wait_min"]
-    if not (cut or len(ids) >= lim["train_min"] or ids and (idle or waited >= 60 * lim["train_wait_min"]) or m["ahead"] and (idle or old)):
+    last = m["now"] + 60 * lim["train_wait_min"] >= at("last_train")  # after the usual wait no train may start
+    take = offered(s, m)
+    if not (cut or len(ids) >= lim["train_min"] or ids and (idle or last or waited >= 60 * lim["train_wait_min"]) or take and (idle or old)):
         return None
-    return {"role": "train", "ids": ids, "lane": str(ROOT / "trunk"), "branch": f"{TRUNK}-next", "base": s["trunk"], "take": m["ahead"]} | ({"cut": cut} if cut else {})
+    return {"role": "train", "ids": ids, "lane": str(ROOT / "trunk"), "branch": f"{TRUNK}-next", "base": s["trunk"], "take": take} | ({"cut": cut} if cut else {})
 
 
 def take_task(s, m):
@@ -395,7 +402,7 @@ def over(s, m):
     if s["leases"] or in_state(s, *WORKING[:3]) or passengers(s, 1) or s["release"] or any("result" not in t for t in s["tasks"].values()):
         return False
     # A port track must not end while a check of another track can still send work back to it.
-    if cut_due(s, m) or m["ahead"] or take_confirm(s, m) or take_second(s, m):
+    if cut_due(s, m) or offered(s, m) or take_confirm(s, m) or take_second(s, m):
         return False
     if late(s, m):
         return True
@@ -688,6 +695,9 @@ def after_train(s, l, r):
         need(not done, "a train that is not complete merges nothing: name the packages under rejected, or leave them for the next train")
         s["red"] += 1
         s["trained"] = clock()
+    for b in set(out) & set(l["take"]):
+        s.setdefault("refused", {})[b] = [l["take"][b], s["trunk"]]
+        event("refused", branch=b, why=out[b])
     for k in set(out) & set(l["ids"]):
         s["packages"][k] |= {"state": "fixing", "findings": [{"severity": "blocker", "where": "train", "evidence": f"result of {l['token']}",
                              "problem": f"The package did not fit into the trunk. Merge {TRUNK} into its branch first, then repair this: {out[k]}"}]}
