@@ -513,8 +513,14 @@ fn field_assignment_in(
         if s.mission.world.player() == gate {
             break;
         }
+        // The burden of the clothes slows a dodge, so a zombie can grab here.
+        if s.mission.world.grabbed() {
+            s.replay("@g").unwrap();
+            continue;
+        }
         s.key('>').unwrap();
     }
+    assert_eq!(s.mission.world.player(), gate, "the gate was not reached");
     s.key('d').unwrap();
     resume(&s)
 }
