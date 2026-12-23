@@ -500,6 +500,14 @@ mod tests {
         Box::leak(Box::new(Catalog::from_json(&rows.to_string()).unwrap()))
     }
 
+    fn real() -> &'static Catalog {
+        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        DATA.get_or_init(|| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load_with_start_maps(&path).unwrap().0
+        })
+    }
+
     fn small_world(data: &'static Catalog) -> World<'static> {
         let spec: MapSpec = serde_json::from_value(serde_json::json!({
             "rows": [".......", ".......", ".......", ".......", "......."],
@@ -537,20 +545,19 @@ mod tests {
     /// takes it, BN loses all of it, not one charge.
     #[test]
     fn a_pack_of_bandages_that_fits_nowhere_is_lost_whole() {
-        let data = yard(serde_json::json!([
-            {"type":"GENERIC","id":"bandages","name":"bandage","weight":"1 g","volume":"1 ml"}
-        ]));
+        let data = real();
         let mut w = small_world(data);
-        let wall = w.map.at(p(0, 0)).map(|c| crate::Cell {
+        w.place_item_by_id(p(3, 2), "bandages", 3).unwrap();
+        // Then no square takes an item.
+        let wall = crate::Cell {
             terrain: data.terrain("t_wall").unwrap(),
-            ..c
-        });
+            furniture: None,
+        };
         for y in 0..5 {
             for x in 0..7 {
-                w.set_site_tile(p(x, y), wall.unwrap());
+                w.set_site_tile(p(x, y), wall);
             }
         }
-        w.place_item_by_id(p(3, 2), "bandages", 3).unwrap();
         let pack = w.instances().next().unwrap().id;
         assert_eq!(w.instances().count(), 1);
         assert_eq!(w.instance(pack).unwrap().count, 3);
@@ -563,11 +570,7 @@ mod tests {
     /// and the save still loads.
     #[test]
     fn a_folded_vehicle_that_fits_nowhere_stays_with_the_survivor() {
-        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
-        let data = DATA.get_or_init(|| {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-            Catalog::load_with_start_maps(&path).unwrap().0
-        });
+        let data = real();
         let fresh = || {
             let spec: MapSpec = serde_json::from_value(serde_json::json!({
                 "rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement",

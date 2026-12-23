@@ -527,9 +527,9 @@ fn check_empty_refuses_every_trap_until_it_is_removed() {
         // The floor can burn: the next condition of the fire ring.
         assert_eq!(asked(&w, "constr_firering"), "flammable construction site");
     }
-    // A wall on a trap is not asked for an empty tile.
-    let plain = catalog().construction("constr_wall_half").unwrap();
+    // A fence post does not ask for an empty tile.
+    let plain = catalog().construction("constr_fence_post").unwrap();
     assert!(!plain.check_empty);
     let w = ready(level("t_floor", "tr_rollmat"));
-    assert_ne!(asked(&w, "constr_wall_half"), trap);
+    assert_ne!(asked(&w, "constr_fence_post"), trap);
 }
