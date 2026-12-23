@@ -95,6 +95,18 @@ impl<'a> World<'a> {
             .find(|rule| rule.action == action.action && self.in_wave(rule.wave))
     }
 
+    /// Whether an item that was `origin` can be `kind` now, because uses change
+    /// the type of an item and keep its id. A record that names an item by its
+    /// id and its first type must ask this instead of comparing the types.
+    pub(in crate::world) fn can_become(&self, origin: Item, kind: Item) -> bool {
+        origin == kind
+            || self.in_wave(2)
+                && self
+                    .map
+                    .catalog()
+                    .transforms_into(self.item_id(origin), self.item_id(kind))
+    }
+
     /// Perform one action on a copy of the world. None means that CRT has no
     /// rule for it, so the menu does not offer it.
     fn attempt(&self, id: u64, action: &'a UseAction) -> Option<Result<Used<'a>, UseDenial>> {
@@ -153,6 +165,8 @@ impl<'a> World<'a> {
             next.work(moves)?;
         } else {
             next.reset_aim();
+            // The last fight names worn and held items by their old types.
+            next.clear_action_feedback();
             next.invalidate_visibility();
             next.observe();
         }

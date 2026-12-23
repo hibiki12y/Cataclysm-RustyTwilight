@@ -205,7 +205,9 @@ impl World<'_> {
         self.instances()
             .filter(|it| {
                 it.position.is_none()
-                    && (self.original_file(uid, file, it.id) == Some(it.kind)
+                    && (self
+                        .original_file(uid, file, it.id)
+                        .is_some_and(|host| self.can_become(host, it.kind))
                         || (downloaded == Some(it.id) && self.item_id(it.kind) == "usb_drive"))
             })
             .map(|it| it.id)
@@ -238,8 +240,10 @@ impl World<'_> {
             .iter()
             .find_map(|(&id, &(host, _))| {
                 let item = self.instance(id)?;
-                (item.kind == host && item.position.is_none() && self.remaining_files(id))
-                    .then_some(id)
+                (item.position.is_none()
+                    && self.can_become(host, item.kind)
+                    && self.remaining_files(id))
+                .then_some(id)
             })
     }
 
@@ -497,7 +501,9 @@ impl World<'_> {
                         *used += 1;
                         q.status == QuestStatus::Completed
                             && *used <= usize::from(count)
-                            && self.instance(*id).map_or(true, |it| it.kind == host)
+                            && self
+                                .instance(*id)
+                                .map_or(true, |it| self.can_become(host, it.kind))
                             && saved
                                 .events
                                 .as_ref()
@@ -605,7 +611,8 @@ impl World<'_> {
                                         if self.item_id(host) == file {
                                             self.consumed_native(id, &mut consumed)
                                         } else {
-                                            self.instance(id).map_or(true, |it| it.kind == host)
+                                            self.instance(id)
+                                                .map_or(true, |it| self.can_become(host, it.kind))
                                         }
                                     })
                                 })

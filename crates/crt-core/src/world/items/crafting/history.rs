@@ -89,9 +89,10 @@ impl History {
         let recipe = recipes
             .get(&self.recipe)
             .context("missing original recipe")?;
-        // A use can have changed the product into another type since.
-        let same = recipe.result == name
-            || w.in_wave(2) && w.map().catalog().transforms_into(&recipe.result, name);
+        let data = w.map().catalog();
+        let kinds = data.item_kind(&recipe.result).zip(data.item_kind(name));
+        let same =
+            recipe.result == name || kinds.is_some_and(|(made, now)| w.can_become(made, now));
         ensure!(
             depth < 12
                 && same

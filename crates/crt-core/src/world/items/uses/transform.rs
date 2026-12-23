@@ -2,7 +2,8 @@
 //!
 //! Its id, damage, contents, attachments, fit, history and `NativeItemState`
 //! remain. Items that burn or count down after the change need rules of their
-//! own, so the menu does not offer those transformations.
+//! own, so the menu does not offer those transformations. The same holds for a
+//! type that only time brings further, like a lit kiln.
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     crafting::{Quality, Requirements},
@@ -33,7 +34,11 @@ impl<'a> World<'a> {
             (_, None) => true,
         };
         let known = rule.container.is_none() && rule.random_charges.is_empty();
-        (!running && !counted && loaded && known).then_some(to)
+        let stuck = new
+            .uses
+            .values()
+            .any(|next| next.action == "delayed_transform" && self.use_rule(next).is_none());
+        (!running && !counted && loaded && known && !stuck).then_some(to)
     }
 
     pub(super) fn transform(
@@ -216,8 +221,8 @@ impl<'a> World<'a> {
 mod tests {
     use super::*;
     use crate::{
-        character::StartingItem, crafting::Alterations, world::items::crafting::History, Catalog,
-        MapSpec, Outcome, Point, Survivor, UseRule, Wave,
+        character::StartingItem, crafting::Alterations, world::items::crafting::History,
+        ArmorDamage, Catalog, CombatReport, MapSpec, Outcome, Point, Survivor, UseRule, Wave,
     };
     use serde_json::{json, Value};
     use std::{collections::BTreeMap, path::Path, sync::OnceLock};
@@ -259,6 +264,10 @@ mod tests {
                 tool("plain", json!({"type": "GENERIC"})),
                 tool("half", json!({"max_charges": 4, "initial_charges": 1})),
                 tool("big", json!({"volume": "90 L"})),
+                tool(
+                    "lighter",
+                    json!({"max_charges": 9, "charges_per_use": 1, "flags": ["FIRESTARTER"]}),
+                ),
             ];
             for (id, target, more) in [
                 (
@@ -278,6 +287,7 @@ mod tests {
             for (id, target, more) in [
                 ("held", "plain", json!({"need_wielding": true})),
                 ("dry", "plain", json!({"need_dry": true})),
+                ("fuel", "plain", json!({"need_fire": 1})),
                 ("swollen", "big", json!({})),
             ] {
                 let mut row = tool(id, to(target, more));
@@ -508,23 +518,25 @@ mod tests {
         assert_eq!(w.battery(cell).unwrap().charges, 1, "a need is no price");
     }
 
-    /// Only a carried lighter with fuel lights the kiln, and it burns one
-    /// charge for that. Under water neither the fire nor a tool that must stay
-    /// dry works, and the lighter keeps its fuel.
+    /// Only a carried lighter with fuel gives fire, and it burns one charge for
+    /// that. Under water neither the fire nor a tool that must stay dry works,
+    /// and the lighter keeps its fuel. The items are made up, because in BN
+    /// everything that needs fire goes on burning. BN's own lighter must give
+    /// fire in the same way.
     #[test]
     fn a_fire_comes_from_a_carried_lighter() {
-        let fresh = game();
+        let fresh = world(invented(), Wave::CURRENT);
         let mut w = fresh.clone();
-        let kiln = give(&mut w, "kiln_full");
-        assert_eq!(denial(&w, kiln), Some(UseDenial::NoFire));
+        let fuel = give(&mut w, "fuel");
+        assert_eq!(denial(&w, fuel), Some(UseDenial::NoFire));
         let lighter = give(&mut w, "lighter");
         w.set_initial_charge(lighter, 0).unwrap();
-        assert_eq!(denial(&w, kiln), Some(UseDenial::NoFire));
+        assert_eq!(denial(&w, fuel), Some(UseDenial::NoFire));
         w.set_initial_charge(lighter, 2).unwrap();
-        assert_eq!(denial(&w, kiln), None);
+        assert_eq!(denial(&w, fuel), None);
         assert_eq!(w.tool_charges(lighter), Some(2), "looking is free");
-        w.use_item(kiln, 0).unwrap();
-        assert_eq!(name(&w, kiln), "kiln_lit");
+        w.use_item(fuel, 0).unwrap();
+        assert_eq!(name(&w, fuel), "plain");
         assert_eq!(w.tool_charges(lighter), Some(1));
         reload(&w, fresh);
 
@@ -535,19 +547,76 @@ mod tests {
             diver["oxygen"] = json!(9);
             w.mobility = Some(serde_json::from_value(diver).unwrap());
         };
+        let mut w = world(invented(), Wave::CURRENT);
+        let fuel = give(&mut w, "fuel");
+        let dry = give(&mut w, "dry");
+        let lighter = give(&mut w, "lighter");
+        w.set_initial_charge(lighter, 2).unwrap();
+        assert_eq!(denial(&w, dry), None);
+        under(&mut w);
+        assert_eq!(denial(&w, fuel), Some(UseDenial::Underwater));
+        assert!(w.use_item(fuel, 0).is_err());
+        assert_eq!(w.tool_charges(lighter), Some(2));
+        assert_eq!(denial(&w, dry), Some(UseDenial::Underwater));
+
+        let mut w = game();
+        assert!(!w.take_fire(1));
+        let lighter = give(&mut w, "lighter");
+        for (level, left) in [(2, Some(1)), (1, Some(0)), (0, Some(0))] {
+            w.set_initial_charge(lighter, level).unwrap();
+            assert_eq!(w.take_fire(1), level > 0);
+            assert_eq!(w.tool_charges(lighter), left);
+        }
+    }
+
+    /// Only time turns a lit kiln into charcoal, and CRT has no rule for that
+    /// yet. A lit kiln would be lost, so the menu must not offer to light one,
+    /// even with a full lighter in the bag.
+    #[test]
+    fn a_kiln_is_not_lit_without_a_way_to_finish_it() {
         let mut w = game();
         let kiln = give(&mut w, "kiln_full");
         let lighter = give(&mut w, "lighter");
         w.set_initial_charge(lighter, 2).unwrap();
-        under(&mut w);
-        assert_eq!(denial(&w, kiln), Some(UseDenial::Underwater));
+        assert!(w.item_uses().iter().all(|it| it.item != kiln));
         assert!(w.use_item(kiln, 0).is_err());
+        assert_eq!(name(&w, kiln), "kiln_full");
         assert_eq!(w.tool_charges(lighter), Some(2));
-        let mut w = world(invented(), Wave::CURRENT);
-        let dry = give(&mut w, "dry");
-        assert_eq!(denial(&w, dry), None);
-        under(&mut w);
-        assert_eq!(denial(&w, dry), Some(UseDenial::Underwater));
+    }
+
+    /// The save compares the report of the last fight with the worn items. Hit
+    /// a scarf, then change it without spending time. The old report would
+    /// name the old type, so the game must still load.
+    #[test]
+    fn a_report_of_the_last_fight_does_not_block_the_save() {
+        let mut fresh = game();
+        fresh.enable_martial_arts(0, &[]).unwrap();
+        fresh.enable_martial_techniques().unwrap();
+        fresh.enable_martial_selection().unwrap();
+        fresh.enable_equipment_blocks().unwrap();
+        let mut w = fresh.clone();
+        let id = give(&mut w, "scarf");
+        if !w.instance(id).unwrap().equipped {
+            assert!(matches!(w.toggle_instance(id), Outcome::Worn(_)));
+        }
+        let item = w.instance(id).unwrap().kind;
+        w.set_armor_damage(id, 1);
+        w.combat_rules.as_mut().unwrap().report = Some(CombatReport {
+            attacks: Vec::new(),
+            armor_damage: vec![ArmorDamage {
+                id,
+                item,
+                item_id: "scarf".into(),
+                damage: 1,
+                destroyed: false,
+            }],
+        });
+        let mut w = reload(&w, fresh.clone());
+        assert!(w.combat_report().is_some());
+        let report = w.use_item(id, slot(&w, id, "transform")).unwrap();
+        assert_eq!(report.moves, 0);
+        assert_ne!(report.after, item);
+        reload(&w, fresh);
     }
 
     /// BN readies the M72 LAW with its rocket and the parts of a new one. Those
