@@ -1,7 +1,7 @@
 //! Trade several goods at once, with the prices and limits of BN
 //! (npctrade.cpp, npc::value and skill.cpp). The first half needs no world.
 use super::{events::tuition::Instructor, Npc, NpcAction, NpcReport, World, MAX_STOCK};
-use crate::{gates, random::Random, Item};
+use crate::{gates, random::Random, FoodDetails, Item};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,15 +79,15 @@ fn net_adjustment(seller: (i32, i32), buyer: (i32, i32)) -> f64 {
     (0.05 * f64::from(seller.0 - buyer.0) + price_adjustment(seller.1 - buyer.1)).max(1.0)
 }
 
-/// The price of `packs` of a line. BN keeps the price of one unit in a float
-/// and cuts the product toward zero.
-fn line_price(value: i32, charges: u16, adjust: f64, packs: u16) -> i64 {
+/// The price of `amount` units of a stack that is worth `value` and holds
+/// `units`. BN keeps the price of one unit in a float and cuts the product
+/// toward zero.
+fn line_price(value: i32, units: u32, adjust: f64, amount: u32) -> i64 {
     let mut unit = value as f32;
-    if charges > 1 {
-        unit /= f32::from(charges);
+    if units > 1 {
+        unit /= units as f32;
     }
     let unit = (f64::from(unit) * adjust) as f32;
-    let amount = u32::from(charges.max(1)) * u32::from(packs);
     (unit * amount as f32) as i64
 }
 
@@ -99,7 +99,7 @@ fn charge_price(cents: i64, charges: u32, stack: u32) -> f64 {
 /// The inputs of npc::value besides the market price.
 #[derive(Clone, Copy, Debug, Default)]
 struct Wants {
-    /// Nutrition and quench of one portion of food that the resident eats.
+    /// Nutrition and quench of one portion of food.
     food: Option<(i32, i32)>,
     missing_kcal: i32,
     thirst: i32,
@@ -167,14 +167,16 @@ impl World<'_> {
         self.barters() && def.is_some_and(|d| !d.liquid && !d.flags.contains("NO_DROP"))
     }
 
-    fn market_price(&self, name: &str) -> i32 {
+    /// item::price. Goods counted by charges are priced for the `units`
+    /// of their stack, all others per piece.
+    fn market_price(&self, name: &str, units: u32) -> i32 {
         let catalog = self.map.catalog();
         let Some(def) = catalog.item_definition(name) else {
             return 0;
         };
         let cents = def.price_postapoc.unwrap_or(def.price);
         let mut price = if def.count_by_charges {
-            charge_price(cents, def.default_charges.into(), def.stack_size)
+            charge_price(cents, units, def.stack_size)
         } else {
             cents as f64
         };
@@ -201,6 +203,42 @@ impl World<'_> {
             .map_or(1, |d| d.default_charges.max(1))
     }
 
+    /// The units of one stack of BN: all the charges of equal goods that are
+    /// counted by charges, which BN merges into one item, or one piece.
+    fn stack_units(&self, name: &str, packs: u32) -> u32 {
+        let def = self.map.catalog().item_definition(name);
+        if def.is_some_and(|d| d.count_by_charges) {
+            u32::from(self.pack_units(name)).saturating_mul(packs)
+        } else {
+            1
+        }
+    }
+
+    /// The stack of a carried item. The weapon in hand is a stack of its own.
+    fn carried_units(&self, id: u64) -> u32 {
+        let Some(item) = self.instance(id) else {
+            return 1;
+        };
+        let def = self.item_definition(item.kind);
+        if !def.is_some_and(|d| d.count_by_charges) {
+            return 1;
+        }
+        let hand = self.weapon_instance();
+        if hand == Some(id) {
+            return item.count.into();
+        }
+        self.instances()
+            .filter(|it| {
+                it.kind == item.kind
+                    && it.position.is_none()
+                    && !it.equipped
+                    && hand != Some(it.id)
+                    && self.item_state(it.id).is_none()
+            })
+            .map(|it| u32::from(it.count))
+            .sum()
+    }
+
     fn kind_named(&self, name: &str) -> Option<Item> {
         self.map.catalog().item_kind(name)
     }
@@ -211,8 +249,30 @@ impl World<'_> {
         gear.filter_map(|id| Some(self.item_id(self.cargo_item(id)?.kind)))
     }
 
-    /// npc::value of one pack.
-    fn value_for(&self, npc: &Npc, name: &str) -> i32 {
+    /// Character::will_eat without a question, for a resident without traits.
+    /// Nothing in a trade is rotten.
+    fn would_eat(&self, npc: &Npc, name: &str, food: &FoodDetails) -> bool {
+        let Some(def) = self.map.catalog().item_definition(name) else {
+            return false;
+        };
+        let (kcal, quench) = (food.serving.effective_kcal(), food.serving.quench);
+        let needs = &npc.needs;
+        let held =
+            |tool: &String| npc.stock.contains_key(tool) || self.gear_names(npc).any(|n| n == tool);
+        let eaten = i64::from(needs.stored_kcal) + i64::from(needs.stomach_kcal) + i64::from(kcal);
+        !def.flags.contains("INEDIBLE")
+            && food.edible
+            && food.tool.as_ref().map_or(true, held)
+            && !food.vitamins.contains_key("human_flesh_vitamin")
+            && !(needs.bloated_seconds > 0
+                && (kcal > 0 || quench > 0)
+                && !def.flags.contains("NO_BLOAT"))
+            && !(kcal > 0 && eaten > i64::from(needs.healthy_kcal))
+            && !(quench > 0 && needs.thirst < quench)
+    }
+
+    /// npc::value of a stack of `units`.
+    fn value_for(&self, npc: &Npc, name: &str, units: u32) -> i32 {
         let catalog = self.map.catalog();
         let (Some(def), Some(kind)) = (catalog.item_definition(name), self.kind_named(name)) else {
             return 0;
@@ -220,7 +280,7 @@ impl World<'_> {
         if def.flags.contains("DANGEROUS") || def.liquid {
             return -1000;
         }
-        let market = self.market_price(name);
+        let market = self.market_price(name, units);
         if self.is_currency(npc, name) {
             return market;
         }
@@ -231,9 +291,13 @@ impl World<'_> {
             ..Wants::default()
         };
         wants.food = catalog
-            .food_stats(kind)
-            .filter(|f| !f.unsafe_to_eat)
-            .map(|f| ((f64::from(f.kcal) / (2500.0 / 288.0)) as i32, f.quench));
+            .food_details(kind)
+            .filter(|f| matches!(f.category.as_str(), "FOOD" | "DRINK"))
+            .filter(|f| self.would_eat(npc, name, f))
+            .map(|f| {
+                let kcal = f64::from(f.serving.effective_kcal());
+                ((kcal / (2500.0 / 288.0)) as i32, f.serving.quench)
+            });
         if let Some(ammo) = catalog.ammo_stats(kind) {
             let takes = |name: &str| {
                 self.kind_named(name)
@@ -344,21 +408,28 @@ impl World<'_> {
         (if self.keeps_accounts() { credit } else { 0 }, willing)
     }
 
-    /// wants_to_sell or wants_to_buy for the goods of the resident.
-    fn shows(&self, npc: &Npc, name: &str) -> bool {
-        let value = self.value_for(npc, name);
-        self.is_ally(npc) || self.offers_up(npc, name, value) || value >= 80
+    /// The stack of a name in the stock of a resident, and what it is worth.
+    fn stocked(&self, npc: &Npc, name: &str) -> (u32, i32) {
+        let packs = npc.stock.get(name).copied().unwrap_or(0);
+        let units = self.stack_units(name, packs.into());
+        (units, self.value_for(npc, name, units))
     }
 
-    fn offers_up(&self, npc: &Npc, name: &str, value: i32) -> bool {
+    /// wants_to_sell for the goods of the resident.
+    fn offers_up(&self, npc: &Npc, name: &str, units: u32, value: i32) -> bool {
         self.template_of(npc).is_some_and(|t| t.shopkeeper)
             || self.is_ally(npc)
-            || i64::from(value) - i64::from(self.market_price(name)) <= 50
+            || i64::from(value) - i64::from(self.market_price(name, units)) <= 50
     }
 
     /// The price of `packs` from the stock. None if the resident keeps them.
     fn taken_price(&self, npc: &Npc, name: &str, packs: u16) -> Option<i64> {
-        if !self.stocks(name) || !self.shows(npc, name) {
+        if !self.stocks(name) {
+            return None;
+        }
+        let (units, value) = self.stocked(npc, name);
+        // wants_to_sell or wants_to_buy
+        if !self.offers_up(npc, name, units, value) && value < 80 {
             return None;
         }
         let adjust = if self.is_currency(npc, name) {
@@ -366,17 +437,19 @@ impl World<'_> {
         } else {
             net_adjustment(self.resident_trader(npc), self.player_trader())
         };
-        let value = self.value_for(npc, name);
-        Some(line_price(value, self.pack_units(name), adjust, packs).max(0))
+        let amount = u32::from(self.pack_units(name)) * u32::from(packs);
+        Some(line_price(value, units, adjust, amount).max(0))
     }
 
-    /// The price of a carried item. None if the resident does not buy it.
-    fn given_price(&self, npc: &Npc, id: u64) -> Option<i64> {
+    /// The price of `packs` of the stack that holds a carried item. None if
+    /// the resident does not buy it.
+    fn given_price(&self, npc: &Npc, id: u64, packs: u16) -> Option<i64> {
         if self.occupied_carrier(id) {
             return None;
         }
         let name = self.barter_item(id)?;
-        let value = self.value_for(npc, name);
+        let units = self.carried_units(id);
+        let value = self.value_for(npc, name, units);
         if value < 80 && !self.is_ally(npc) {
             return None;
         }
@@ -385,7 +458,8 @@ impl World<'_> {
         } else {
             net_adjustment(self.player_trader(), self.resident_trader(npc))
         };
-        Some(line_price(value, self.pack_units(name), adjust, 1))
+        let amount = u32::from(self.pack_units(name)) * u32::from(packs);
+        Some(line_price(value, units, adjust, amount))
     }
 
     pub(super) fn stock_price(&self, id: u32, name: &str) -> Option<i64> {
@@ -393,7 +467,7 @@ impl World<'_> {
     }
 
     pub(super) fn offer_price(&self, id: u32, item: u64) -> Option<i64> {
-        self.given_price(self.npc(id)?, item)
+        self.given_price(self.npc(id)?, item, 1)
     }
 
     /// The room that is left after the deal, in ml and mg.
@@ -472,12 +546,21 @@ impl World<'_> {
             let price = self.taken_price(npc, name, count);
             taken = taken.saturating_add(price.context("not for sale")?);
         }
-        let mut given = 0_i64;
+        // BN cuts the price of a whole line, so equal goods count together.
+        let mut lines: BTreeMap<(&str, bool), (u64, u16)> = BTreeMap::new();
         for &item in &deal.give {
-            let price = self.given_price(npc, item).filter(|_| {
-                // A stock is a count without room for a label.
-                self.item_state(item).is_none()
-            });
+            // A stock is a count without room for a label.
+            let name = self
+                .barter_item(item)
+                .filter(|_| self.item_state(item).is_none())
+                .context("cannot trade item")?;
+            let hand = self.weapon_instance() == Some(item);
+            let line = lines.entry((name, hand)).or_insert((item, 0));
+            line.1 = line.1.checked_add(1).context("too many items")?;
+        }
+        let mut given = 0_i64;
+        for (item, packs) in lines.into_values() {
+            let price = self.given_price(npc, item, packs);
             given = given.saturating_add(price.context("cannot trade item")?);
         }
         let free = self.is_ally(npc);
@@ -533,8 +616,9 @@ impl World<'_> {
         lesson: Option<NpcAction>,
         report: &mut NpcReport,
     ) -> Result<()> {
+        // BN lets a service be bought on credit, without any goods.
         ensure!(
-            !deal.take.is_empty() || !deal.give.is_empty(),
+            lesson.is_some() || !deal.take.is_empty() || !deal.give.is_empty(),
             "choose something to trade"
         );
         let lesson = match lesson {
@@ -630,8 +714,8 @@ impl World<'_> {
         Ok(())
     }
 
-    /// give_equipment of BN: any one thing that the resident would sell, on
-    /// account at its value. BN takes the value of one unit of a pack.
+    /// give_equipment of BN: any one stack that the resident would sell. All
+    /// of it is handed over, on account at the value of one of its units.
     pub(super) fn hand_out_equipment(
         &mut self,
         id: u32,
@@ -642,21 +726,31 @@ impl World<'_> {
         let offered: Vec<_> = npc
             .stock
             .keys()
-            .filter(|name| self.offers_up(npc, name, self.value_for(npc, name)))
+            .filter(|name| {
+                let (units, value) = self.stocked(npc, name);
+                self.offers_up(npc, name, units, value)
+            })
             .cloned()
             .collect();
         ensure!(!offered.is_empty(), "nothing to give");
         let pick = self.talk_rolls().below(offered.len() as u64) as usize;
         let name = offered[pick].clone();
         let npc = self.npc(id).expect("registered");
-        let value = self.value_for(npc, &name);
-        let price = value as f32 / f32::from(self.pack_units(&name));
+        let (units, value) = self.stocked(npc, &name);
+        let price = value as f32 / units.max(1) as f32;
         // BN subtracts the float from the integer balance, which cuts the sum.
         let before = npc.balance() + *change;
         *change += (before as f64 - f64::from(price)) as i64 - before;
+        // A piece leaves alone, merged charges leave together.
+        let merged = self
+            .map
+            .catalog()
+            .item_definition(&name)
+            .is_some_and(|d| d.count_by_charges);
         let stock = &mut self.npc_mut(id).stock;
         let held = stock.get_mut(&name).context("not in stock")?;
-        *held -= 1;
+        let packs = if merged { *held } else { 1 };
+        *held -= packs;
         if *held == 0 {
             stock.remove(&name);
         }
@@ -665,7 +759,10 @@ impl World<'_> {
             item: name,
             container: None,
         };
-        self.pay_gifts(&[gift], report)
+        for _ in 0..packs {
+            self.pay_gifts(std::slice::from_ref(&gift), report)?;
+        }
+        Ok(())
     }
 }
 
@@ -710,8 +807,9 @@ mod tests {
             (3000, 15, 1.30, 1, 3900),
             (80, 3, 1.30, 1, 103),
         ];
-        for (value, charges, adjust, packs, cents) in rows {
-            assert_eq!(line_price(value, charges, adjust, packs), cents, "{value}");
+        for (value, units, adjust, packs, cents) in rows {
+            let amount = units * packs;
+            assert_eq!(line_price(value, units, adjust, amount), cents, "{value}");
         }
     }
 
@@ -726,7 +824,7 @@ mod tests {
         };
         assert_eq!(resident_value(250, &jerky), 4800);
         let full = Wants {
-            missing_kcal: 0,
+            missing_kcal: 400,
             ..jerky
         };
         assert_eq!(resident_value(250, &full), 300);

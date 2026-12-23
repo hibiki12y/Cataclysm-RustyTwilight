@@ -205,7 +205,7 @@ impl Mission<'_> {
         let id = npc.id;
         let draft = menu.draft();
         ensure!(
-            !draft.take.is_empty() || !draft.give.is_empty(),
+            draft.lesson.is_some() || !draft.take.is_empty() || !draft.give.is_empty(),
             "choose something to trade"
         );
         let quote = menu.quote(&self.world, npc);

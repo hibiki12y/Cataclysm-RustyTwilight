@@ -35,6 +35,7 @@ fn rules() -> &'static CommunityCatalog {
                    "gender":"female","mission_offered":"job","mission":mission,"chat":chat})
         };
         let gift = json!({"text":"gift","topic":"TALK_GUIDE","effect":"give_equipment"});
+        let like = json!({"text":"like","topic":"TALK_GUIDE","opinion":{"trust":1}});
         let lesson = json!({"text":"Teach me?","topic":"TALK_TRAIN","condition":{"and":[
             "mission_has_generic_rewards",{"or":["npc_train_skills","npc_train_styles"]}]}});
         let rows = vec![
@@ -59,7 +60,7 @@ fn rules() -> &'static CommunityCatalog {
                    "success":"A fine rock.","success_lie":"No rock.","failure":"Oh."}}),
             json!({"type":"talk_topic","id":"TALK_MISSION_SUCCESS","responses":[lesson]}),
             json!({"type":"talk_topic","id":"TALK_GUIDE","dynamic_line":"Hello.",
-                   "responses":[gift]}),
+                   "responses":[gift, like]}),
         ];
         CommunityCatalog::from_json(&Value::Array(rows).to_string()).unwrap()
     })
@@ -219,24 +220,36 @@ fn several_goods_leave_a_debt_within_the_credit_limit() {
         .start()
         .restore_snapshot(&parsed, |_| Ok(yard()))
         .is_err());
+}
 
-    let (_, mut w) = lender(500);
-    let limit = w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit;
-    let debt = |w: &mut World<'_>, n: usize| {
-        let hammers = carry(w, "hammer", n);
-        w.trade_quote(ID, &deal(&hammers, &[("jerky", 2)]), 0)
-            .unwrap()
+/// BN accepts a deal only if the balance and the credit are above zero
+/// together. A pack of jerky costs 400 cents, so a resident that lends 400
+/// refuses it for nothing and one that lends 500 sells it.
+#[test]
+fn the_credit_limit_itself_is_refused() {
+    let offer = deal(&[], &[("jerky", 1)]);
+    let lends = |cents| {
+        (0..200)
+            .map(|seed| Setup {
+                seed,
+                ..Setup::new("guide")
+            })
+            .map(Setup::start)
+            .find(|w| w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit == cents)
+            .expect("such a resident")
     };
-    let jerky = debt(&mut w, 0).taken;
+    let mut w = lends(400);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!(
+        (quote.balance, quote.refusal),
+        (-400, Some(Refusal::Credit(400)))
+    );
     let none = state(&w);
-    let refused = jerky >= limit;
-    let result = barter(&mut w, deal(&[], &[("jerky", 2)]));
-    assert_eq!(result.is_err(), refused, "{jerky} {limit}");
-    if refused {
-        assert_eq!(state(&w), none);
-        let quote = w.trade_quote(ID, &deal(&[], &[("jerky", 2)]), 0).unwrap();
-        assert_eq!(quote.refusal, Some(Refusal::Credit(limit)));
-    }
+    assert!(barter(&mut w, offer.clone()).is_err());
+    assert_eq!(state(&w), none);
+    let mut w = lends(500);
+    barter(&mut w, offer).unwrap();
+    assert_eq!(w.npc(ID).unwrap().debt, 400);
 }
 
 /// Acceptance: a stranger owes nothing, so what the player overpays is lost,
@@ -407,4 +420,165 @@ fn an_earlier_campaign_trades_as_before() {
     w.interact_npc(ID, NpcAction::Sell(knife)).unwrap();
     assert_eq!(w.npc(ID).unwrap().credit, 762);
     setup.resume(&w);
+}
+
+/// A save of a resident that has this much stored energy, loaded again.
+fn hungry(setup: Setup, w: &World<'_>, stored: i64) -> World<'static> {
+    let mut state = state(w);
+    let needs = state.pointer_mut("/community/npcs/0/needs").unwrap();
+    needs["stored_kcal"] = json!(stored);
+    needs["hunger"] = json!(17_500 - stored);
+    let mut loaded = setup.start();
+    loaded
+        .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| Ok(yard()))
+        .unwrap();
+    loaded
+}
+
+/// npc::value adds food only if Character::will_eat succeeds. A resident born
+/// in CRT has room for 100 kcal, so jerky (250 cents, 348 kcal) is worth its
+/// price and a protein bar of 50 cents is not bought at all. With 12000 kcal
+/// stored the bar is worth 50 + 50 * (1 + (46 + 500) / 6) = 4650.
+#[test]
+fn food_counts_only_if_the_resident_would_eat_it() {
+    let setup = Setup::new("guide");
+    let mut w = setup.start();
+    let bar = carry(&mut w, "protein_bar_evac", 1)[0];
+    assert_eq!(w.npc_buy_price(ID, "jerky"), Some(400));
+    assert_eq!(w.npc_sell_price(ID, bar), None);
+    assert!(hungry(setup, &w, 12_000).npc_sell_price(ID, bar).is_some());
+}
+
+/// BN merges the packs of goods counted by charges into one item and takes
+/// npc::value once for all of them, so the food bonus of 91 points (4550
+/// cents) is shared by the two packs of the stock: both cost
+/// (500 + 4550) * 1.6 = 8080 and one costs half of that. The two packs that
+/// the survivor gives are one stack too: (500 + 4550) * 1.4 = 7070.
+#[test]
+fn a_stack_of_charges_is_valued_once() {
+    let setup = Setup::new("guide");
+    let mut w = setup.start();
+    let jerky = carry(&mut w, "jerky", 2);
+    let w = hungry(setup, &w, 12_000);
+    let price = |d: Deal| w.trade_quote(ID, &d, 0).unwrap();
+    assert_eq!(price(deal(&[], &[("jerky", 2)])).taken, 8080);
+    assert_eq!(price(deal(&[], &[("jerky", 1)])).taken, 4040);
+    assert_eq!(w.npc_buy_price(ID, "jerky"), Some(4040));
+    assert_eq!(price(deal(&jerky, &[])).given, 7070);
+    assert_eq!(w.npc_sell_price(ID, jerky[0]), Some(3535));
+}
+
+/// give_equipment of BN hands over a whole stack of merged charges and owes
+/// only the value of one of its units. The guide has two packs of jerky.
+#[test]
+fn lent_charges_leave_as_one_stack() {
+    let gift = |seed| {
+        let setup = Setup {
+            seed,
+            ..Setup::new("guide")
+        };
+        let mut w = setup.start();
+        w.interact_npc(ID, NpcAction::Open).unwrap();
+        let view = w.conversation(ID).unwrap();
+        let index = view.replies.iter().position(|r| r.text == "gift").unwrap();
+        let report = w.interact_npc(ID, NpcAction::Reply(index)).unwrap();
+        (setup, w, report)
+    };
+    let (setup, w, report) = (0..200)
+        .map(gift)
+        .find(|(_, w, _)| !w.npc(ID).unwrap().stock.contains_key("jerky"))
+        .expect("jerky is drawn");
+    assert_eq!(report.received.len(), 2);
+    let units: u32 = report
+        .received
+        .iter()
+        .map(|&id| u32::from(w.instance(id).unwrap().count))
+        .sum();
+    assert_eq!(w.npc(ID).unwrap().debt, 500_u32.div_ceil(units));
+    setup.resume(&w);
+}
+
+/// pay_npc of BN opens the trade with the fee, and the player may confirm it
+/// without any goods if the resident gives that much credit. Then the whole
+/// fee is a debt, and a save keeps it.
+#[test]
+fn a_lesson_on_credit_needs_no_goods() {
+    // Altruism 10 lends 1000 cents, and one point of trust adds 50.
+    let setup = (0..400)
+        .map(|seed| Setup {
+            seed,
+            ..Setup::new(TUTOR)
+        })
+        .find(|s| {
+            s.start()
+                .trade_quote(ID, &Deal::default(), 0)
+                .unwrap()
+                .credit_limit
+                == 1000
+        })
+        .expect("a generous teacher");
+    let mut trusting = state(&setup.start());
+    trusting["community"]["npcs"][0]["features"] =
+        json!({"talk":{"opinion":{"trust":1,"fear":0,"value":0,"anger":0}}});
+    let mut w = setup.start();
+    w.restore_snapshot(&serde_json::from_value(trusting).unwrap(), |_| Ok(yard()))
+        .unwrap();
+    assert_eq!(
+        w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit,
+        1050
+    );
+    let offer = w.private_training(ID).expect("a teacher");
+    assert!(offer.chance.is_none() && offer.blocked.is_none());
+    let (skill, fee) = w
+        .teachable_skills(ID)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.teacher > s.student && s.student == 0)
+        .map(|s| (s.id.to_owned(), i64::from(offer.price(Some(s.student)))))
+        .expect("a skill to learn");
+    assert_eq!(fee, 1000);
+    let lesson = Some(Box::new(NpcAction::PrivateLesson { skill }));
+    let deal = Deal::default();
+    w.interact_npc(ID, NpcAction::Barter { deal, lesson })
+        .unwrap();
+    assert_eq!(i64::from(w.npc(ID).unwrap().debt), fee);
+    setup.resume(&w);
+}
+
+/// An earlier campaign never wrote goods into a lesson, so a save of one that
+/// has them is forged, whatever their value.
+#[test]
+fn an_earlier_campaign_holds_no_goods_for_tuition() {
+    let setup = Setup {
+        wave: Wave::of_release("0.209.0").unwrap(),
+        ..Setup::new(TUTOR)
+    };
+    let mut w = setup.start();
+    for knife in carry(&mut w, "knife_combat", 2) {
+        w.interact_npc(ID, NpcAction::Sell(knife)).unwrap();
+    }
+    let skill = w
+        .teachable_skills(ID)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.teacher > s.student)
+        .expect("a skill to learn")
+        .id
+        .to_owned();
+    w.interact_npc(ID, NpcAction::PrivateLesson { skill })
+        .unwrap();
+    let mut forged = state(&setup.resume(&w));
+    let history = forged["community"]["events"]["history"]
+        .as_array_mut()
+        .unwrap();
+    let start = history
+        .iter_mut()
+        .find_map(|step| step.pointer_mut("/phase/private/start"))
+        .expect("the lesson");
+    start["goods"] = json!(0);
+    let parsed = serde_json::from_value(forged).unwrap();
+    assert!(setup
+        .start()
+        .restore_snapshot(&parsed, |_| Ok(yard()))
+        .is_err());
 }
