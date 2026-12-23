@@ -215,13 +215,16 @@ fn fungus_truncated_hp_preserves_death_inventory_once() {
 
 /// Legacy id 49 and the named fungicidal gas must reach the same field
 /// table. Compare a non-breathing fungus, a machine and a failed haze.
+/// All three are stunned, or the hostile neighbours would fight.
 #[test]
 fn fungus_field_ids_damage_only_their_targets() {
     let save = source(
         &[],
         json!([
-            {"typeid":"mon_ant_fungus","pos_abs":[-10,-10,0],"hp":17},
-            {"typeid":"mon_manhack","pos_abs":[-9,-10,0],"hp":10},
+            {"typeid":"mon_ant_fungus","pos_abs":[-10,-10,0],"hp":17,
+                "effects":{"stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":3,"intensity":1}}}},
+            {"typeid":"mon_manhack","pos_abs":[-9,-10,0],"hp":10,
+                "effects":{"stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":3,"intensity":1}}}},
             {"typeid":"mon_jabberwock","pos_abs":[-8,-10,0],"hp":400,
                 "effects":{"stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":3,"intensity":1}}}}
         ]),

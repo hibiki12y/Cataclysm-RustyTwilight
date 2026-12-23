@@ -191,6 +191,8 @@ pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     field_kinds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    faction_rules: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     traps: Option<super::traps::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mobility: Option<super::mobility::Mobility>,
@@ -348,6 +350,7 @@ impl<'a> World<'a> {
             settlement: self.settlement.clone(),
             environment: self.environment.clone(),
             field_kinds: self.field_kinds()?,
+            faction_rules: self.faction_rules(),
             traps: self.save_traps(),
             mobility: self.mobility.clone(),
             mounts: self.mounts,
@@ -649,6 +652,7 @@ impl<'a> World<'a> {
         );
         next.restore_environment(s.environment.as_ref())?;
         next.check_field_kinds(s.field_kinds)?;
+        next.check_faction_rules(s.faction_rules)?;
         next.restore_traps(s.traps.as_ref(), &mut ids)?;
         next.restore_timed_events(&s.timed_events)?;
         next.restore_senses(s.senses.as_ref())?;

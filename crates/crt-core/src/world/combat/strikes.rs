@@ -972,19 +972,40 @@ impl<'a> World<'a> {
         let target = &self.zombies[enemy];
         let defenses = self.monster_defenses(target);
         let penalty = defenses.as_ref().map_or(0, |s| i32::from(s.size_penalty));
+        let fights = self.faction_fights();
+        // Creature::deal_melee_attack finds an immobile target an easy one.
+        let helpless = fights && target.has_monster_flag("IMMOBILE");
         let mut report = AttackReport::new(
             Combatant::Monster(kind.id().to_owned()),
             Combatant::Monster(target.kind.id().to_owned()),
-            roll.saturating_sub(penalty),
+            roll.saturating_sub(penalty)
+                .saturating_add(if helpless { 40 } else { 0 }),
             self.dodge_roll_of(target, defenses.as_deref(), now),
         );
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
+        // BN tells nothing of a blow by a monster that is out of sight.
+        let untold = fights && report.unseen_attacker;
+        let before = self.combat_report().map_or(0, |log| log.attacks.len());
         let bash = self.roll_melee_dice(stats);
         if report.result == HitResult::Hit {
             let units = creature_damage(def, bash, disarmed);
             self.resolve_creature_damage(enemy, report, super::Impact::ordinary(&units));
         } else {
             self.combat_state().record(report);
+        }
+        if untold {
+            self.forget_attack(before);
+        }
+    }
+
+    /// Drop one record. A report without any entry does not exist.
+    fn forget_attack(&mut self, index: usize) {
+        let state = self.combat_state();
+        if let Some(log) = &mut state.report {
+            log.attacks.remove(index);
+            if log.attacks.is_empty() && log.armor_damage.is_empty() {
+                state.report = None;
+            }
         }
     }
 
