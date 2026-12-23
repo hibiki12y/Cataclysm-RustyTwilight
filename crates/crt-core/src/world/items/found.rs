@@ -64,9 +64,9 @@ impl Put {
         }
     }
 
-    /// Fill `vessel` with this liquid, if CRT can keep it there. A factory
-    /// seal is not refillable but holds its first contents.
-    fn pour(mut self, data: &Catalog, vessel: &str) -> std::result::Result<Self, Self> {
+    /// Fill `vessel` with this liquid and return true, if CRT can keep it
+    /// there. A factory seal is not refillable but holds its first contents.
+    fn pour(&mut self, data: &Catalog, vessel: &str) -> bool {
         let sealed = || {
             let def = data.item_definition(vessel)?;
             let slot = def.container.filter(|slot| slot.watertight)?;
@@ -88,13 +88,13 @@ impl Put {
             (fits && (!sealed || opens().is_some())).then_some(sealed)
         };
         let Some(sealed) = sealed() else {
-            return Err(self);
+            return false;
         };
         self.gear.container = Some(vessel.to_owned());
         if sealed {
             self.gear.flags.insert("bn_sealed".into());
         }
-        Ok(self)
+        true
     }
 }
 
@@ -119,17 +119,17 @@ fn separate(data: &Catalog, item: &FoundPiece, vessel: Option<&str>, out: &mut V
             .into_iter()
             .chain(default.filter(|_| vessel.is_some()))
         {
-            put = match put.pour(data, vessel) {
-                Ok(filled) => return out.push(filled),
-                Err(put) => put,
-            };
+            if put.pour(data, vessel) {
+                return out.push(put);
+            }
         }
         put.loose = true;
         return out.push(put);
     }
     if let [content] = &item.inside[..] {
         if is_liquid(data, content) && data.spawn_enabled(crate::SpawnKind::Item, &content.id) {
-            if let Ok(filled) = Put::new(content).pour(data, &item.id) {
+            let mut filled = Put::new(content);
+            if filled.pour(data, &item.id) {
                 return out.push(filled);
             }
         }

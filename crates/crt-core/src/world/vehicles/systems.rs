@@ -285,7 +285,7 @@ impl World<'_> {
             .rows()
             .find_map(|row| (row.ground)(self, v, map, at));
         match answer {
-            Some(Ground::Open(cost)) => Some(cost).filter(|_| self.can_lie(map, at)),
+            Some(Ground::Open(cost)) => self.can_lie(map, at).then_some(cost),
             Some(Ground::Barred) => None,
             None => map.standing_cost(at).filter(|_| super::road(map, at)),
         }

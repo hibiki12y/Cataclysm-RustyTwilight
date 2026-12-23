@@ -7,8 +7,7 @@ use crt_core::{
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 
-#[path = "common/older.rs"]
-mod older;
+use super::ailments::older;
 
 const MINUTE: u32 = 6000;
 const HOUR: i32 = 3600;

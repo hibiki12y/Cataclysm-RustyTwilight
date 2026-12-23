@@ -324,12 +324,12 @@ fn negotiation_scores_follow_the_ability_range_of_the_game() {
             let start = || {
                 conversation(revised, |w| {
                     let mut profile =
-                        CharacterProfile::valley(crate::Survivor::new(&data().data), 60);
+                        CharacterProfile::valley(crate::Survivor::new(data().data), 60);
                     profile.skills.insert("speech".into(), 10);
                     if let Some(wave) = wave {
                         w.enable_wave(wave).unwrap();
                     }
-                    w.set_survivor(profile.survivor(&data().data)).unwrap();
+                    w.set_survivor(profile.survivor(data().data)).unwrap();
                     w.enable_training(&profile).unwrap();
                     w.survivor.as_mut().unwrap().strength = ability;
                     let stats = &mut w.training.as_mut().unwrap().stats;

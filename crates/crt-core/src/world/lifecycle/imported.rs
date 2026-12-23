@@ -259,7 +259,7 @@ impl World<'_> {
                 let def = data.monster_definition(&state.monster)?;
                 // A mission can want this very object.
                 let wanted = self.items.native_tags.contains_key(&item.id);
-                Some((item.id, item.position?, state, def)).filter(|_| !wanted)
+                (!wanted).then_some((item.id, item.position?, state, def))
             })
             .collect();
         found.sort_unstable_by_key(|&(id, ..)| id);
