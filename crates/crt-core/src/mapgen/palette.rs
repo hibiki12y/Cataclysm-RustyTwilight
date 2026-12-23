@@ -9,6 +9,7 @@ use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::known::Known;
 use super::nested::Nest;
 use super::start::Fixture;
 use super::weights::{Selection, Weighted};
@@ -385,7 +386,7 @@ impl Palette {
         items.chain(monsters).chain(item).chain(monster)
     }
 
-    pub(super) fn validate(&self, catalog: &Catalog) -> Result<()> {
+    pub(super) fn validate(&self, catalog: Known) -> Result<()> {
         for (key, fixtures) in &self.fixtures {
             check_key(key)?;
             for fixture in fixtures {
@@ -402,7 +403,7 @@ impl Palette {
             if let Some(layer) = param.layer() {
                 for id in param.default.values() {
                     layer
-                        .lookup(catalog, id)
+                        .lookup(&catalog, id)
                         .with_context(|| format!("parameter {name}"))?;
                 }
             }
@@ -410,7 +411,7 @@ impl Palette {
         for (key, layer, rule) in self.rules() {
             check_key(key)?;
             for tile in rule.tiles() {
-                tile.validate(layer, catalog)
+                tile.validate(layer, &catalog)
                     .with_context(|| format!("{layer:?} key {key:?}"))?;
             }
         }
@@ -425,7 +426,7 @@ impl Palette {
 pub(crate) fn validate_palettes(catalog: &Catalog) -> Result<()> {
     for (name, palette) in &catalog.palettes {
         palette
-            .validate(catalog)
+            .validate(catalog.into())
             .with_context(|| format!("palette {name}"))?;
     }
     super::check_cycles("palette", &catalog.palettes, |entry| {
@@ -464,7 +465,7 @@ impl Palette {
         rng: &mut Random,
         extended: Option<&'a BTreeMap<String, Palette>>,
     ) -> Result<Placements<'a>> {
-        self.validate(catalog)?;
+        self.validate(catalog.into())?;
         let mut out = Placements::default();
         let mut pending = vec![(self, false)];
         // Acyclic palettes can still double the amount of work at each level by including

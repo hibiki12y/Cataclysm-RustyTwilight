@@ -19,7 +19,7 @@ fn opening(response: Value, generic: bool, enabled: bool) -> World<'static> {
         {"type":"mission_definition","id":"job","value":14400,"goal":"MGOAL_FIND_ITEM",
          "item":"rock","has_generic_rewards":generic}
     ]).to_string()).unwrap();
-    let mut w = blank(&checkout().0);
+    let mut w = blank(checkout().0);
     w.enable_community(&rules).unwrap();
     w.spawn_npc("guardian", p(1)).unwrap();
     w.enable_mission_events(None).unwrap();
@@ -237,7 +237,7 @@ fn companion_job(start: &str, end: &str, enabled: bool) -> World<'static> {
         {"type":"mission_definition","id":"job","value":14400,"goal":"MGOAL_FIND_ITEM",
          "item":"rock","start":{"effect":start},"end":{"effect":end}}
     ]).to_string()).unwrap();
-    let mut w = blank(&checkout().0);
+    let mut w = blank(checkout().0);
     w.enable_community(&rules).unwrap();
     w.spawn_npc("guardian", p(1)).unwrap();
     w.enable_mission_events(None).unwrap();

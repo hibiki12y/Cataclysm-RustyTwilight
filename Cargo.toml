@@ -24,3 +24,7 @@ unsafe_code = "forbid"
 [profile.dev]
 codegen-units = 32
 lto = "off"
+
+# The game reads 27 MB of JSON at each start, and so does nearly every test.
+[profile.dev.package.serde_json]
+opt-level = 3

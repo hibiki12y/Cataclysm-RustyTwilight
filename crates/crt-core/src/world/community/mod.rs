@@ -65,6 +65,7 @@ pub use terminal::{Analyzer, AnalyzerResult};
 mod turns;
 mod webs;
 mod worksites;
+pub(crate) use data::RECORDS;
 pub use data::{
     Assignment, Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate,
     Objective, PersonGoal,
@@ -383,9 +384,8 @@ impl World<'_> {
             .collect();
         let mut fingerprint = crate::fingerprint::Fingerprint::new();
         fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
-        for id in self.map.catalog().item_ids() {
-            let item = self.map.catalog().item_definition(id).expect("catalog key");
-            fingerprint.record(&(id, item.price_postapoc.unwrap_or(item.price)))?;
+        for item in self.map.catalog().item_definitions() {
+            fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
         }
         self.community = Some(Community {
             data: data.clone(),

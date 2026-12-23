@@ -1,22 +1,15 @@
 //! Use the normal BN catalog, mount actions, gate transfer and restore code.
 use super::*;
+use crate::catalog::checkout::data;
 use crate::{
-    character::CharacterProfile, Calendar, Catalog, Direction, FieldKind, GeneratedMap, MapSpec,
-    Outcome, Spawn, SpawnKind, Survivor,
+    character::CharacterProfile, Calendar, Direction, FieldKind, GeneratedMap, MapSpec, Outcome,
+    Spawn, SpawnKind, Survivor,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::OnceLock};
 
 const EAST: &str = "frontier/1/0";
 const HOME: Point = Point { x: 4, y: 1 };
 const FAR: Point = Point { x: 0, y: 1 };
-
-fn data() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
-    })
-}
 
 fn region(terrain: &str, animal: Option<Point>) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({

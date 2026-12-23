@@ -10,7 +10,7 @@ const CATS: &str = "MISSION_ISHERWOOD_CLAIRE_3";
 fn start(rules: &CommunityCatalog, owner: &str) -> World<'static> {
     let mut w = base(rules, owner);
     w.set_manual_pickup(true);
-    w.set_survivor(Survivor::new(&data().data)).unwrap();
+    w.set_survivor(Survivor::new(data().data)).unwrap();
     w.enable_mutations(&[]).unwrap();
     w.enable_mission_events(None).unwrap();
     w.enable_mission_rewards().unwrap();
@@ -23,9 +23,9 @@ fn job(id: &str) -> (World<'static>, Building<'static>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
-    let [b]: [_; 1] = Building::mission_route(&d.data, &d.maps, &rules, id, 42)
+    let [b]: [_; 1] = Building::mission_route(d.data, d.maps, &rules, id, 42)
         .unwrap()
         .try_into()
         .ok()
@@ -124,7 +124,7 @@ fn all_mission_chains_have_valid_followups_and_local_handins_pay_once() {
     let mut runs = 0;
     let mut local = 0;
     for id in book.missions().keys() {
-        let resolved = book.with_mission_chains(id, None, &d.data, &d.maps, 42);
+        let resolved = book.with_mission_chains(id, None, d.data, d.maps, 42);
         if matches!(id.as_str(), "MISSION_NULL" | "MISSION_RANCH_NURSE_10") {
             assert!(resolved.is_err());
             continue;
@@ -204,11 +204,11 @@ fn claire_chain_carries_the_cat_assignment_through_both_herb_rewards() {
     let d = data();
     let book = d.data.community_catalog().unwrap();
     let (legacy, _) = book
-        .with_hub_elevator(CLAIRE, None, &d.data, &d.maps, 42)
+        .with_hub_elevator(CLAIRE, None, d.data, d.maps, 42)
         .unwrap();
     assert_eq!(legacy.missions()[CATS].goal, Goal::Unsupported);
     assert!(book
-        .with_mission_chains(CLAIRE, Some("isherwood_eddie"), &d.data, &d.maps, 42)
+        .with_mission_chains(CLAIRE, Some("isherwood_eddie"), d.data, d.maps, 42)
         .is_err());
     let (initial, b) = job(CLAIRE);
     let mut w = initial.clone();
@@ -266,7 +266,7 @@ fn eddie_chain_opens_the_sealed_milk_only_on_first_use() {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_chains("MISSION_ISHERWOOD_EDDIE_1", None, &d.data, &d.maps, 42)
+        .with_mission_chains("MISSION_ISHERWOOD_EDDIE_1", None, d.data, d.maps, 42)
         .unwrap();
     let mut initial = start(&rules, owner.as_deref().unwrap());
     initial.enable_needs().unwrap();
@@ -413,12 +413,12 @@ fn hundred_zombie_chain_keeps_the_species_count_and_opens_the_tracker_offer() {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
     let map: MapSpec =
         serde_json::from_value(json!({"rows":vec!["................";16],"fill_ter":"t_floor"}))
             .unwrap();
-    let mut initial = World::new(map.build(&d.data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+    let mut initial = World::new(map.build(d.data).unwrap(), Point { x: 1, y: 1 }).unwrap();
     for y in 6..16 {
         for x in 6..16 {
             initial.spawn_monster(Point { x, y }, "mon_zombie").unwrap();

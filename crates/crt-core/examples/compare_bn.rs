@@ -1789,7 +1789,7 @@ fn compare_maps(data: &Catalog, maps: &MapLibrary, reference: &Reference) -> Res
     );
     for id in extra {
         ensure!(
-            reference.maps.contains_key(id) && maps.additional_ids().any(|key| key == id),
+            reference.maps.contains_key(id) && maps.additional_ids(data).any(|key| key == id),
             "missing extended BN map {id}"
         );
     }
@@ -2281,7 +2281,7 @@ fn compare_access(data: &Catalog, maps: &MapLibrary, r: &Reference) -> Result<()
     use std::collections::BTreeSet;
     let characters = crt_core::character::CharacterCatalog::load(Path::new("data/json"))?;
     let locations: BTreeSet<_> = characters.start_locations().collect();
-    let indexed: BTreeSet<_> = maps.ids().chain(maps.additional_ids()).collect();
+    let indexed: BTreeSet<_> = maps.ids().chain(maps.additional_ids(data)).collect();
     let mut matches = 0;
     for (id, eligible) in &r.starting_maps {
         ensure!(
@@ -2293,7 +2293,7 @@ fn compare_access(data: &Catalog, maps: &MapLibrary, r: &Reference) -> Result<()
             .filter(|s| indexed.contains(s.as_str()))
             .cloned()
             .collect();
-        let actual: BTreeSet<_> = characters.start_maps(id, maps).into_iter().collect();
+        let actual: BTreeSet<_> = characters.start_maps(id, data, maps).into_iter().collect();
         ensure!(
             actual == expected,
             "start {id}: BN {expected:?}, Rust {actual:?}"

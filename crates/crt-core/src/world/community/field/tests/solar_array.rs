@@ -33,12 +33,12 @@ fn setup() -> (World<'static>, Building<'static>) {
         .community_catalog()
         .unwrap()
         .clone()
-        .with_solar_array(Some(PANELS), &d.data)
+        .with_solar_array(Some(PANELS), d.data)
         .unwrap()
-        .with_mission_chains(PANELS, None, &d.data, &d.maps, 42)
+        .with_mission_chains(PANELS, None, d.data, d.maps, 42)
         .unwrap();
     assert_eq!(owner.as_deref(), Some("evac_merchant"));
-    let [center]: [_; 1] = Building::mission_route(&d.data, &d.maps, &rules, PANELS, 42)
+    let [center]: [_; 1] = Building::mission_route(d.data, d.maps, &rules, PANELS, 42)
         .unwrap()
         .try_into()
         .ok()
@@ -51,7 +51,7 @@ fn setup() -> (World<'static>, Building<'static>) {
     w.enable_mission_rewards().unwrap();
     w.set_survivor(Survivor {
         strength: 20,
-        ..Survivor::new(&d.data)
+        ..Survivor::new(d.data)
     })
     .unwrap();
     w.enable_settlement(noon()).unwrap();
@@ -204,13 +204,13 @@ fn solar_array_shares_the_prospectus_garage_on_every_merchant_route() {
             .community_catalog()
             .unwrap()
             .clone()
-            .with_back_bay(Some(&id), &d.data)
+            .with_back_bay(Some(&id), d.data)
             .unwrap()
-            .with_solar_array(Some(&id), &d.data)
+            .with_solar_array(Some(&id), d.data)
             .unwrap()
-            .with_mission_chains(&id, None, &d.data, &d.maps, 42)
+            .with_mission_chains(&id, None, d.data, d.maps, 42)
             .unwrap();
-        let route = Building::mission_route(&d.data, &d.maps, &rules, &id, 42).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, &id, 42).unwrap();
         assert_eq!(route.len(), 5 - first);
         let area = route.last().unwrap();
         assert_eq!(area.id, "evac_center_8");
@@ -236,7 +236,7 @@ fn solar_array_rejects_wrong_roof_lines_before_acceptance() {
     job.site.solar_update.as_mut().unwrap()[1]["set"][0]["y2"] = json!(15);
     assert!(rules
         .clone()
-        .with_solar_array(Some(PANELS), &d.data)
+        .with_solar_array(Some(PANELS), d.data)
         .is_err());
-    assert!(rules.with_solar_array(Some(JARS), &d.data).is_ok());
+    assert!(rules.with_solar_array(Some(JARS), d.data).is_ok());
 }

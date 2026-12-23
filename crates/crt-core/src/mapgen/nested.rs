@@ -2,26 +2,27 @@
 //! used palette key can be resolved. Cyclic or context-dependent chunks never
 //! enter the table and therefore cannot be selected by a lucky seed.
 
+mod chunks;
 mod rooms;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::known::Known;
 use super::paint::{index, points, rotate, Canvas, Paint, Size, Tile};
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::start::{self, Fixture};
 use super::weights::{weighted_ids, Weighted};
 use super::{palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
+pub(super) use chunks::Library;
+use chunks::Lookup;
 
 const MAX_DEPTH: usize = 16;
-type Chunks = BTreeMap<String, Arc<Weighted<Template>>>;
-type Pending = BTreeMap<String, Option<Vec<(Template, u32)>>>;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +47,7 @@ impl Nest {
         }
     }
 
-    fn fits(&self, at: Option<Point>, size: Size, chunks: &Chunks, clip: bool) -> bool {
+    fn fits(&self, at: Option<Point>, size: Size, chunks: &Lookup, clip: bool) -> bool {
         let Some((x, y)) = self.position(at) else {
             return false;
         };
@@ -62,7 +63,7 @@ impl Nest {
         max <= 4
             && self.chunks.values().all(|id| {
                 id == "null"
-                    || chunks.get(id).is_some_and(|variants| {
+                    || chunks(id).is_some_and(|variants| {
                         variants.values().all(|v| {
                             (min..=max).all(|rotation| {
                                 let (w, h) = v.size;
@@ -205,8 +206,8 @@ impl Template {
     /// Preflight all alternatives, including the ones on a zero-chance spawn.
     fn supported(
         &self,
-        catalog: &Catalog,
-        chunks: &Chunks,
+        catalog: Known,
+        chunks: &Lookup,
         palettes: &BTreeMap<String, Palette>,
     ) -> bool {
         let Some(keys) = self.spec.palette.all_overlays(palettes) else {
@@ -217,7 +218,7 @@ impl Template {
             .iter()
             .any(|f| f.check(Some(self.size), catalog).is_err())
             || self.radiation.iter().any(|s| s.check(self.size).is_err())
-            || self.ops.paint.check(self.size, catalog).is_err()
+            || self.ops.paint.check(self.size, &catalog).is_err()
             || self.spec.palette.validate(catalog).is_err()
             || self
                 .spec
@@ -260,117 +261,20 @@ impl Template {
     }
 }
 
-#[derive(Default, Debug)]
-pub(super) struct Library {
-    pending: Pending,
-    wing_pending: Pending,
-    wing: Chunks,
-    chunks: Chunks,
-    pub(super) palettes: Option<BTreeMap<String, Palette>>,
-}
-
 impl Library {
-    pub(super) fn add(&mut self, id: &str, value: Value, weight: u32) {
-        if self.palettes.is_some() && rooms::extended(id) {
-            Self::insert(&mut self.wing_pending, id, weight, || {
-                rooms::read(value.clone())
-            });
-        }
-        Self::insert(&mut self.pending, id, weight, || {
-            Template::read(value, None, self.palettes.is_some())
-        });
-    }
-
-    fn insert(
-        pending: &mut Pending,
-        id: &str,
-        weight: u32,
-        read: impl FnOnce() -> Option<Template>,
-    ) {
-        let slot = pending
-            .entry(id.to_owned())
-            .or_insert_with(|| Some(Vec::new()));
-        if let Some(variants) = slot {
-            if let Some(template) = read() {
-                variants.push((template, weight));
-            } else {
-                // Do not change the distribution by dropping just one variant.
-                *slot = None;
-            }
-        }
-    }
-
-    pub(super) fn finish(&mut self, catalog: &Catalog) {
-        if let Some(palettes) = &mut self.palettes {
-            palettes.retain(|_, palette| palette.validate(catalog).is_ok());
-        }
-        let palettes = self.palettes.as_ref().unwrap_or(&catalog.palettes);
-        Self::resolve(
-            catalog,
-            palettes,
-            &mut self.chunks,
-            std::mem::take(&mut self.pending),
-        );
-        if !self.wing_pending.is_empty() {
-            // Keep the standard table frozen for earlier campaign revisions.
-            self.wing = self.chunks.clone();
-            Self::resolve(
-                catalog,
-                palettes,
-                &mut self.wing,
-                std::mem::take(&mut self.wing_pending),
-            );
-        }
-    }
-
-    fn resolve(
-        catalog: &Catalog,
-        palettes: &BTreeMap<String, Palette>,
-        chunks: &mut Chunks,
-        pending: Pending,
-    ) {
-        let mut pending = pending
-            .into_iter()
-            .filter_map(|(id, variants)| Some((id, variants?)))
-            .collect::<Vec<_>>();
-        for _ in 0..MAX_DEPTH {
-            let mut next = Vec::new();
-            let mut ready = Vec::new();
-            for (id, variants) in pending {
-                if variants
-                    .iter()
-                    .all(|(t, _)| t.supported(catalog, chunks, palettes))
-                {
-                    ready.push((
-                        id,
-                        Arc::new(Weighted::from_counts(variants).expect("positive chunk weights")),
-                    ));
-                } else {
-                    next.push((id, variants));
-                }
-            }
-            if ready.is_empty() {
-                break;
-            }
-            chunks.extend(ready);
-            pending = next;
-        }
-    }
-
     /// Project only the available side rooms of a laboratory. Keep the
     /// outer walls, paths and all independent encounters in the parent.
-    pub(super) fn security_projection(&self, root: &mut Template) {
+    pub(super) fn security_projection(&self, catalog: &Catalog, root: &mut Template) {
+        let chunks = |id: &str| self.chunk(catalog, id);
         root.ops
             .place_nested
-            .retain(|n| n.fits(None, root.size, &self.chunks, root.clip));
+            .retain(|n| n.fits(None, root.size, &chunks, root.clip));
     }
 
-    pub(super) fn supports(&self, catalog: &Catalog, root: &Template) -> bool {
-        root.supported(
-            catalog,
-            &self.chunks,
-            self.palettes.as_ref().unwrap_or(&catalog.palettes),
-        )
+    /// `known` only concerns the map itself. Its chunks never use later ids.
+    pub(super) fn supports(&self, known: Known, root: &Template) -> bool {
+        let chunks = |id: &str| self.chunk(&known, id);
+        root.supported(known, &chunks, self.palettes(&known))
     }
 
     pub(super) fn generate<'a>(
@@ -379,7 +283,7 @@ impl Library {
         catalog: &'a Catalog,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
-        self.generate_with(root, catalog, seed, &self.chunks)
+        self.generate_with(root, catalog, seed, &|id| self.chunk(catalog, id))
     }
 
     pub(super) fn generate_wing<'a>(
@@ -390,36 +294,31 @@ impl Library {
     ) -> Result<(GeneratedMap<'a>, u16)> {
         // The western corridor extends past its independent 24×24 section.
         root.clip = true;
+        let wing = |id: &str| self.wing(catalog, id);
         for n in &root.ops.place_nested {
-            if !n.fits(None, root.size, &self.wing, root.clip) {
+            if !n.fits(None, root.size, &wing, root.clip) {
                 anyhow::bail!("unavailable security room {:?}", n);
             }
         }
         ensure!(
-            root.supported(
-                catalog,
-                &self.wing,
-                self.palettes
-                    .as_ref()
-                    .context("missing projected palettes")?
-            ),
+            root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
-        self.generate_with(&root, catalog, seed, &self.wing)
+        self.generate_with(&root, catalog, seed, &wing)
     }
 
-    fn generate_with<'a>(
-        &self,
+    fn generate_with<'a: 'b, 'b>(
+        &'b self,
         root: &Template,
         catalog: &'a Catalog,
         seed: u64,
-        chunks: &Chunks,
+        chunks: &'b Lookup<'b>,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
         let mut run = Run {
             chunks,
-            palettes: self.palettes.as_ref().unwrap_or(&catalog.palettes),
+            palettes: self.palettes(catalog),
             rng: Random(seed),
             radiation: Random(seed ^ 0x7261_6469_6174_696f),
             radiation_budget: 1 << 20,
@@ -509,7 +408,7 @@ impl Library {
 }
 
 struct Run<'a> {
-    chunks: &'a Chunks,
+    chunks: &'a Lookup<'a>,
     palettes: &'a BTreeMap<String, Palette>,
     rng: Random,
     fixtures: Random,
@@ -631,7 +530,9 @@ impl Run<'_> {
                 }
                 let clip = template.clip;
                 let parent_fill = spec.fill_ter.as_deref().and_then(|id| catalog.terrain(id));
-                let template = self.chunks[id].pick(&mut self.rng);
+                let template = (self.chunks)(id)
+                    .with_context(|| format!("unknown nested map {id}"))?
+                    .pick(&mut self.rng);
                 let origin = Point {
                     x: x.pick(&mut self.rng),
                     y: y.pick(&mut self.rng),

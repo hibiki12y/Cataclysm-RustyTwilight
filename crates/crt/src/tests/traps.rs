@@ -13,13 +13,7 @@ use std::{
 };
 
 fn checkout() -> &'static (Catalog, MapLibrary) {
-    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load_with_start_maps(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
-        )
-        .unwrap()
-    })
+    crate::client::tests::checkout()
 }
 
 pub(crate) fn imported(id: &str, seed: u64) -> Session<'static> {

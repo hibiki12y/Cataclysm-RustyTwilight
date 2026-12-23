@@ -451,9 +451,9 @@ impl Start<'_> {
                 }
                 let library = maps.context("missing campaign maps")?;
                 start_maps = if self.campaign_rules >= CampaignRules::Levels {
-                    characters.projected_start_maps(&profile.location, library)
+                    characters.projected_start_maps(&profile.location, data, library)
                 } else {
-                    characters.start_maps(&profile.location, library)
+                    characters.start_maps(&profile.location, data, library)
                 };
                 let player = self
                     .survivor

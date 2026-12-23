@@ -3,8 +3,12 @@
 
 #[cfg(feature = "lua")]
 mod callbacks;
+mod definitions;
+mod members;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -15,6 +19,7 @@ use super::{
     ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
 };
 use crate::Item;
+pub(super) use members::{Members, Row};
 
 /// The placement parameters of an inactive robot, inherited together as
 /// a single item action. Other users of place_monster include cloning vats.
@@ -311,7 +316,7 @@ pub(super) struct ItemCatalog {
     pub(super) food: BTreeMap<Item, super::FoodStats>,
     pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
-    definitions: BTreeMap<Item, ItemDefinition>,
+    definitions: definitions::Definitions,
     /// Sparse index for the fast path between global charging ticks.
     timed_cells: Vec<(Item, u64)>,
     #[cfg(feature = "lua")]
@@ -361,9 +366,9 @@ impl Catalog {
     pub fn load_spellbooks(&mut self, path: &Path) -> Result<usize> {
         let rows: Vec<Value> = serde_json::from_str(&super::read_data_file(path)?)?;
         let mut sources = Sources::default();
-        for (index, row) in rows.iter().enumerate() {
+        for (index, row) in rows.into_iter().enumerate() {
             if self.arcana_enabled() && row.get("abstract").is_some() && row["type"] == "GENERIC" {
-                sources.add(&row.to_string(), path, index)?;
+                sources.add(row, path, index)?;
                 continue;
             }
             let Some(id) = row["id"].as_str() else {
@@ -385,7 +390,7 @@ impl Catalog {
                 continue;
             }
             ensure!(self.item_kind(id).is_none(), "duplicate spellbook {id}");
-            sources.add(&row.to_string(), path, index)?;
+            sources.add(row, path, index)?;
         }
         self.append_magic_items(sources, self.arcana_enabled())
     }
@@ -393,7 +398,7 @@ impl Catalog {
     pub(super) fn load_conjurations(&mut self, path: &Path, ids: &BTreeSet<String>) -> Result<()> {
         let rows: Vec<Value> = serde_json::from_str(&super::read_data_file(path)?)?;
         let mut sources = Sources::default();
-        for (index, row) in rows.iter().enumerate() {
+        for (index, row) in rows.into_iter().enumerate() {
             let Some(id) = row["id"].as_str() else {
                 continue;
             };
@@ -405,7 +410,7 @@ impl Catalog {
             {
                 continue;
             }
-            sources.add(&row.to_string(), path, index)?;
+            sources.add(row, path, index)?;
         }
         self.append_magic_items(sources, true)?;
         Ok(())
@@ -418,7 +423,7 @@ impl Catalog {
         start
             .checked_add(u32::try_from(count)?)
             .context("spellbook key overflow")?;
-        for (i, (old, def)) in extra.definitions.into_iter().enumerate() {
+        for (i, (old, def)) in extra.definitions.into_entries().enumerate() {
             let key = Item::Dynamic(start + i as u32);
             // Legacy standalone books were registered as generic items only.
             if equipment {
@@ -447,7 +452,9 @@ impl Catalog {
                     self.items.profiles.insert(key, profile);
                 }
             }
-            self.items.kinds.insert(def.id.clone(), key);
+            if self.items.kinds.insert(def.id.clone(), key).is_none() {
+                self.late.items.insert(def.id.clone());
+            }
             self.items.definitions.insert(key, def);
         }
         Ok(count)
@@ -461,6 +468,17 @@ impl Catalog {
     /// Concrete BN ids in lexical order, including the built-in mission types.
     pub fn item_ids(&self) -> impl ExactSizeIterator<Item = &str> {
         self.items.kinds.keys().map(String::as_str)
+    }
+
+    /// Concrete items with their keys, in the order of their BN ids.
+    pub(crate) fn item_entries(&self) -> impl Iterator<Item = (Item, &ItemDefinition)> {
+        let kinds = self.items.kinds.values();
+        kinds.filter_map(|&item| Some((item, self.definition_for_item(item)?)))
+    }
+
+    /// Concrete item definitions, sorted by their BN ids.
+    pub fn item_definitions(&self) -> impl Iterator<Item = &ItemDefinition> {
+        self.item_entries().map(|(_, def)| def)
     }
 
     /// The compact key is local to this catalog. Use the BN id for persistence.
@@ -487,7 +505,29 @@ impl Catalog {
     }
 
     pub fn definition_for_item(&self, item: Item) -> Option<&ItemDefinition> {
-        self.items.definitions.get(&item)
+        self.items.definitions.get(item)
+    }
+}
+
+/// Where an item was defined. Only an error spells it out.
+#[derive(Clone)]
+struct Location {
+    file: Arc<Path>,
+    index: usize,
+}
+
+impl Default for Location {
+    fn default() -> Self {
+        Self {
+            file: Path::new("").into(),
+            index: 0,
+        }
+    }
+}
+
+impl fmt::Display for Location {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{} entry {}", self.file.display(), self.index)
     }
 }
 
@@ -498,7 +538,7 @@ struct Source {
     template: bool,
     parent: Option<String>,
     record: Value,
-    location: String,
+    location: Location,
 }
 
 #[derive(Clone, Default)]
@@ -521,7 +561,7 @@ struct Loaded {
     min_damage: Option<i32>,
     // Armor, medicine and magazine fields resolved before final validation.
     slot: Value,
-    location: String,
+    location: Location,
 }
 
 #[derive(Default)]
@@ -529,9 +569,10 @@ pub(super) struct Sources {
     pub(super) overlay: bool,
     pub(super) ranged: ranged::Rules,
     pub(super) materials: weapon::Materials,
-    concrete: BTreeMap<String, Loaded>,
-    templates: BTreeMap<String, Loaded>,
+    concrete: BTreeMap<String, Box<Loaded>>,
+    templates: BTreeMap<String, Box<Loaded>>,
     deferred: Vec<Source>,
+    file: Option<Arc<Path>>,
 }
 
 fn money(value: &Value) -> Option<i64> {
@@ -570,8 +611,7 @@ fn builtin(id: &str) -> Option<Item> {
 }
 
 impl Sources {
-    pub(super) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
-        let record: Value = serde_json::from_str(text)?;
+    pub(super) fn add(&mut self, record: Value, file: &Path, index: usize) -> Result<()> {
         let (id, template) = match (record.get("id"), record.get("abstract")) {
             (Some(id), None) => (identifier(id)?, false),
             (None, Some(id)) => (identifier(id)?, true),
@@ -582,14 +622,23 @@ impl Sources {
             .map(identifier)
             .transpose()
             .with_context(|| format!("{id} copy-from"))?;
+        let path = self.file(file);
         self.load(Source {
             id,
             obsolete: !self.overlay && file.parent().is_some_and(|p| p.ends_with("obsoletion")),
             template,
             parent,
             record,
-            location: format!("{} entry {index}", file.display()),
+            location: Location { file: path, index },
         })
+    }
+
+    /// Records of one file follow each other and share its path.
+    fn file(&mut self, path: &Path) -> Arc<Path> {
+        match &self.file {
+            Some(file) if file.as_os_str() == path.as_os_str() => Arc::clone(file),
+            _ => Arc::clone(self.file.insert(path.into())),
+        }
     }
 
     fn load(&mut self, source: Source) -> Result<()> {
@@ -604,7 +653,7 @@ impl Sources {
             };
             base.clone()
         } else {
-            Loaded::default()
+            Box::default()
         };
         let Source {
             id,
@@ -621,7 +670,7 @@ impl Sources {
             bail!("{location}: duplicate {kind} {id}");
         }
         loaded
-            .apply(&record, &id, kind)
+            .apply(Members::new(&record), &id, kind)
             .with_context(|| format!("{location}: {kind} {id}"))?;
         // BN uses the live robot action even when an older entry in
         // obsoletion repeats its id without ALLOWS_REMOTE_USE. Preserve
@@ -949,7 +998,9 @@ impl Sources {
                 catalog.callback_stick = callbacks::near_stick(def);
             }
             catalog.kinds.insert(id, item);
-            catalog.definitions.insert(item, loaded.definition);
+            catalog
+                .definitions
+                .insert(item, Box::new(loaded.definition));
         }
         catalog.ranged.finish(&catalog.kinds);
         Ok(catalog)
@@ -1032,7 +1083,7 @@ impl Loaded {
             .unwrap_or(&self.definition.flags)
     }
 
-    fn apply(&mut self, record: &Value, id: &str, kind: &str) -> Result<()> {
+    fn apply(&mut self, record: Members, id: &str, kind: &str) -> Result<()> {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
@@ -1105,12 +1156,12 @@ impl Loaded {
         };
         ensure!(!name.chars().any(char::is_control), "invalid item name");
         name.clone_into(&mut def.name);
-        if let Some(n) = assigned(record, "price", def.price, money)? {
+        if let Some(n) = assigned(&record, "price", def.price, money)? {
             ensure!(n >= 0, "negative price");
             def.price = n;
         }
         if let Some(n) = assigned(
-            record,
+            &record,
             "price_postapoc",
             def.price_postapoc.unwrap_or_default(),
             money,
@@ -1132,20 +1183,20 @@ impl Loaded {
                 ensure!(value.is_object(), "invalid {key} object");
             }
         }
-        if let Some(n) = assigned(record, "warmth", i64::from(def.warmth), Value::as_i64)? {
+        if let Some(n) = assigned(&record, "warmth", i64::from(def.warmth), Value::as_i64)? {
             def.warmth = i16::try_from(n).context("invalid warmth")?;
         }
-        if let Some(mg) = assigned(record, "weight", def.weight_mg, weapon::mass_mg)? {
+        if let Some(mg) = assigned(&record, "weight", def.weight_mg, weapon::mass_mg)? {
             ensure!(mg >= 0, "negative weight");
             def.weight_mg = mg;
             self.has_weight = true;
         }
-        if let Some(ml) = assigned(record, "volume", def.volume_ml, weapon::volume_ml)? {
+        if let Some(ml) = assigned(&record, "volume", def.volume_ml, weapon::volume_ml)? {
             ensure!(ml >= 0, "negative volume");
             def.volume_ml = ml;
             self.has_volume = true;
         }
-        if let Some(ml) = assigned(record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
+        if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
         }
         if let Some(spill) = record.get("spill_field") {
@@ -1188,14 +1239,15 @@ impl Loaded {
                 seals: false,
             });
             if kind == "CONTAINER" {
-                slot.apply(record)?;
+                slot.apply(record.row)?;
             }
             if let Some(data) = record.get("container_data") {
                 ensure!(data.is_object(), "invalid container_data object");
                 slot.apply(data).context("container_data")?;
             }
         }
-        for slot in std::iter::once(record).chain(record.get("container_data")) {
+        let nested = record.get("container_data").map(Members::new);
+        for slot in std::iter::once(record).chain(nested) {
             if let Some(preserves) = slot.get("preserves") {
                 def.preserves = preserves
                     .as_bool()
@@ -1211,17 +1263,17 @@ impl Loaded {
         if let Some(vars) = record.get("item_vars") {
             def.item_vars = BTreeMap::deserialize(vars).context("invalid item_vars")?;
         }
-        tags(record, "petfood", &mut def.petfood)?;
-        if [record, &record["extend"], &record["delete"]]
-            .iter()
-            .any(|r| r.get("qualities").is_some())
+        tags(&record, "petfood", &mut def.petfood)?;
+        if record.get("qualities").is_some()
+            || record.edit("extend", "qualities").is_some()
+            || record.edit("delete", "qualities").is_some()
         {
             let inherited = if def.shear_quality > 0 {
                 vec![("SHEAR".into(), def.shear_quality as i16)]
             } else {
                 Vec::new()
             };
-            def.shear_quality = crate::crafting::quality_edits(record, inherited)?
+            def.shear_quality = crate::crafting::quality_edits(record.row, inherited)?
                 .into_iter()
                 .filter(|(q, _)| q == "SHEAR")
                 .map(|(_, n)| n.max(0) as u16)
@@ -1274,7 +1326,7 @@ impl Loaded {
                 ("max_charges", &mut def.tool_capacity),
                 ("initial_charges", &mut def.tool_initial),
             ] {
-                if let Some(n) = assigned(record, key, i64::from(*target), Value::as_i64)? {
+                if let Some(n) = assigned(&record, key, i64::from(*target), Value::as_i64)? {
                     *target = u32::try_from(n).with_context(|| format!("invalid {key}"))?;
                 }
             }
@@ -1286,7 +1338,7 @@ impl Loaded {
             def.count_by_charges = true;
             let field = if kind == "AMMO" { "count" } else { "charges" };
             let base = i64::from(def.default_charges.max(1));
-            if let Some(n) = assigned(record, field, base, Value::as_i64)? {
+            if let Some(n) = assigned(&record, field, base, Value::as_i64)? {
                 ensure!(n > 0, "expected positive {field}");
                 def.default_charges = u16::try_from(n).context("too many initial charges")?;
                 if kind == "COMESTIBLE" {
@@ -1296,7 +1348,7 @@ impl Loaded {
                 }
             }
             if let Some(n) = assigned(
-                record,
+                &record,
                 "stack_size",
                 i64::from(def.stack_size),
                 Value::as_i64,
@@ -1310,18 +1362,18 @@ impl Loaded {
             ("cutting", &mut def.cutting),
             ("to_hit", &mut def.to_hit),
         ] {
-            if let Some(n) = assigned(record, key, i64::from(*stat), Value::as_i64)? {
+            if let Some(n) = assigned(&record, key, i64::from(*stat), Value::as_i64)? {
                 ensure!(key == "to_hit" || n >= 0, "negative {key}");
                 *stat = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
             }
         }
-        tags(record, "flags", &mut def.flags)?;
+        tags(&record, "flags", &mut def.flags)?;
         if let Some(flags) = &mut self.placement_flags {
-            tags(record, "flags", flags)?;
+            tags(&record, "flags", flags)?;
         }
-        tags(record, "techniques", &mut def.techniques)?;
-        tags(record, "weapon_category", &mut def.weapon_categories)?;
-        def.edit_attacks(record)?;
+        tags(&record, "techniques", &mut def.techniques)?;
+        tags(&record, "weapon_category", &mut def.weapon_categories)?;
+        def.edit_attacks(record.row)?;
         if kind == "COMESTIBLE" {
             self.food.apply(record)?;
             if let Some(action) = record.get("use_action") {
@@ -1334,7 +1386,7 @@ impl Loaded {
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
         if kind == "PET_ARMOR" || record.get("pet_armor_data").is_some() {
-            let slot = record.get("pet_armor_data").unwrap_or(record);
+            let slot = record.get("pet_armor_data").unwrap_or(record.row);
             for key in ["min_pet_vol", "max_pet_vol"] {
                 let base = self.slot[key].as_i64().unwrap_or_default();
                 if let Some(n) = assigned(slot, key, base, weapon::volume_ml)? {
@@ -1376,8 +1428,11 @@ impl Loaded {
             ]
         };
         for &key in slot_fields {
+            if !record.touches(key) {
+                continue;
+            }
             let base = self.slot[key].as_i64().unwrap_or_default();
-            if let Some(n) = assigned(record, key, base, Value::as_i64)? {
+            if let Some(n) = assigned(&record, key, base, Value::as_i64)? {
                 self.slot[key] = n.into();
             }
         }
@@ -1399,21 +1454,21 @@ impl Loaded {
 /// BN's assign overloads apply exactly one operation per field, with relative
 /// taking precedence. Convert to base units before scaling and truncate once.
 pub(super) fn assigned(
-    record: &Value,
+    record: &impl Row,
     key: &str,
     base: i64,
     parse: fn(&Value) -> Option<i64>,
 ) -> Result<Option<i64>> {
-    let value = if let Some(delta) = record["relative"].get(key) {
+    let value = if let Some(delta) = record.edit("relative", key) {
         parse(delta).and_then(|n| base.checked_add(n))
-    } else if let Some(scale) = record["proportional"].get(key) {
+    } else if let Some(scale) = record.edit("proportional", key) {
         let factor = scale
             .as_f64()
             .filter(|&x| x > 0.0 && x != 1.0)
             .with_context(|| format!("invalid proportional {key}"))?;
         let scaled = (base as f64 * factor).trunc();
         (scaled >= i64::MIN as f64 && scaled < -(i64::MIN as f64)).then_some(scaled as i64)
-    } else if let Some(value) = record.get(key) {
+    } else if let Some(value) = record.member(key) {
         parse(value)
     } else {
         return Ok(None);
@@ -1423,10 +1478,10 @@ pub(super) fn assigned(
         .with_context(|| format!("invalid or overflowing {key}"))
 }
 
-pub(super) fn tags(record: &Value, key: &str, output: &mut BTreeSet<String>) -> Result<()> {
-    let extra = record["extend"].get(key);
-    let remove = record["delete"].get(key);
-    if let Some(value) = record.get(key) {
+pub(super) fn tags(record: &impl Row, key: &str, output: &mut BTreeSet<String>) -> Result<()> {
+    let extra = record.edit("extend", key);
+    let remove = record.edit("delete", key);
+    if let Some(value) = record.member(key) {
         ensure!(
             extra.is_none() && remove.is_none(),
             "both replaces and edits {key}"

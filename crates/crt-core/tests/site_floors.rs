@@ -11,12 +11,9 @@ fn checkout() -> &'static (Catalog, MapLibrary, SiteCatalog, CharacterCatalog) {
     DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
-        (
-            data,
-            maps,
-            SiteCatalog::load(&root).unwrap(),
-            CharacterCatalog::load(&root).unwrap(),
-        )
+        let sites = data.site_catalog().unwrap();
+        let characters = data.character_catalog().unwrap();
+        (data, maps, sites, characters)
     })
 }
 
@@ -147,7 +144,7 @@ fn exercise(seed: u64, extended: bool) {
         {
             continue;
         }
-        let ids = chars.projected_start_maps(loc, maps);
+        let ids = chars.projected_start_maps(loc, data, maps);
         let mut w = initial.clone();
         let start = sites
             .prepare_start(&mut w, &region, maps, loc, &ids)
@@ -312,7 +309,7 @@ fn a_house_basement_is_not_the_shelter() {
     let region = Overmap::new(43);
     let home = region.landmark(Site::Shelter).unwrap();
     let loc = "sloc_basement_meth";
-    let ids = chars.projected_start_maps(loc, maps);
+    let ids = chars.projected_start_maps(loc, data, maps);
     let fresh = || {
         let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
         let start = sites

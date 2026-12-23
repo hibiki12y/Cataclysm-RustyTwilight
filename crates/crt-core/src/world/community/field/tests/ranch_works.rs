@@ -16,14 +16,13 @@ fn rules(id: &str) -> (CommunityCatalog, String) {
     let jobs = d.data.community_catalog().unwrap().clone();
     chain(
         id,
-        jobs.with_ranch_works(Some(id), &d.data, &d.maps, 42)
-            .unwrap(),
+        jobs.with_ranch_works(Some(id), d.data, d.maps, 42).unwrap(),
     )
 }
 fn chain(id: &str, jobs: CommunityCatalog) -> (CommunityCatalog, String) {
     let d = data();
     let (c, owner) = jobs
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
     (c, owner.unwrap())
 }
@@ -35,7 +34,7 @@ fn start_with(
     (c, owner): (CommunityCatalog, String),
 ) -> (World<'static>, Building<'static>) {
     let d = data();
-    let mut route = Building::mission_route(&d.data, &d.maps, &c, id, 42).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &c, id, 42).unwrap();
     assert_eq!(route.len(), 1);
     let area = route.pop().unwrap();
     let mut w = base(&c, &owner);
@@ -140,10 +139,10 @@ fn ranch_works_cover_the_three_tacoma_lines_and_reject_bad_offsets() {
         .unwrap()[0]["place_nested"][0]["x"] = json!(23);
     assert!(modified
         .clone()
-        .with_ranch_works(Some(FIRST), &d.data, &d.maps, 42)
+        .with_ranch_works(Some(FIRST), d.data, d.maps, 42)
         .is_err());
     modified
-        .with_ranch_works(Some(LAST), &d.data, &d.maps, 42)
+        .with_ranch_works(Some(LAST), d.data, d.maps, 42)
         .unwrap();
 }
 

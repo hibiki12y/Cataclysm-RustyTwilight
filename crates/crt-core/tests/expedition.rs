@@ -11,12 +11,9 @@ fn checkout() -> &'static (Catalog, MapLibrary, SiteCatalog, CharacterCatalog) {
     DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
-        (
-            data,
-            maps,
-            SiteCatalog::load(&root).unwrap(),
-            CharacterCatalog::load(&root).unwrap(),
-        )
+        let sites = data.site_catalog().unwrap();
+        let characters = data.character_catalog().unwrap();
+        (data, maps, sites, characters)
     })
 }
 
@@ -29,7 +26,7 @@ fn fresh(seed: u64, loc: &str) -> (World<'static>, SiteStart, Point) {
     let region = Overmap::new(seed);
     let home = region.landmark(Site::Shelter).unwrap();
     let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
-    let ids = chars.projected_start_maps(loc, maps);
+    let ids = chars.projected_start_maps(loc, data, maps);
     let start = sites
         .prepare_expedition(&mut w, &region, maps, loc, &ids)
         .unwrap();
@@ -217,7 +214,7 @@ fn forage_after_leaving_the_basement() {
         )
         .unwrap();
     let region = Overmap::new(seed);
-    let ids = chars.projected_start_maps(&profile.location, maps);
+    let ids = chars.projected_start_maps(&profile.location, data, maps);
     let mut w = World::new(
         region.generate_layered(data).unwrap(),
         region.landmark(Site::Shelter).unwrap(),

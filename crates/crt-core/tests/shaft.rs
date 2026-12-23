@@ -13,7 +13,8 @@ fn checkout() -> &'static (Catalog, MapLibrary, SiteCatalog) {
     DATA.get_or_init(|| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&path).unwrap();
-        (data, maps, SiteCatalog::load(&path).unwrap())
+        let sites = data.site_catalog().unwrap();
+        (data, maps, sites)
     })
 }
 

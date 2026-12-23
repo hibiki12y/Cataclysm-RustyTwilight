@@ -65,7 +65,7 @@ pub(super) struct Creator {
 impl Creator {
     pub fn load(root: &Path) -> Result<Self> {
         let (data, maps) = Catalog::load_with_start_maps(root)?;
-        let characters = CharacterCatalog::load(root)?;
+        let characters = data.character_catalog()?;
         let scenarios: Vec<_> = characters
             .scenarios
             .values()

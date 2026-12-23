@@ -16,9 +16,9 @@ fn setup(job: &str) -> (World<'static>, Vec<Building<'static>>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_lab_routes(job, None, &d.data, &d.maps, 42)
+        .with_lab_routes(job, None, d.data, d.maps, 42)
         .unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &book, job, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &book, job, 42).unwrap();
     let mut w = base(&book, giver.as_deref().unwrap());
     w.enable_settlement(Default::default()).unwrap();
     w.enable_mission_events(None).unwrap();

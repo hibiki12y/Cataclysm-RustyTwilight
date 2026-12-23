@@ -2,6 +2,7 @@
 //! terrain spells of Magical Nights.
 use super::bursts::{at, Arena, CENTER};
 use super::*;
+use crate::catalog::checkout::arcana as magic;
 use crate::{Calendar, Survivor};
 
 fn state(w: &World) -> Value {
@@ -84,18 +85,6 @@ fn a_world_without_permanent_edits_keeps_its_cover() {
     let shelf = w.map().at(Point { x: 4, y: 2 }).unwrap();
     assert_eq!(shelf.furniture.unwrap().id, "f_bookcase");
     resume(setup(), &w);
-}
-
-fn magic() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let mut data = Catalog::load(&root.join("json")).unwrap();
-        let mods = root.join("mods/MagicalNights");
-        data.load_spells(&mods.join("Spells")).unwrap();
-        data.enable_arcana(&mods).unwrap();
-        data
-    })
 }
 
 /// The bookcase the caster stands beside, on a wooden floor.

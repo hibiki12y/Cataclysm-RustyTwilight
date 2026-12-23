@@ -21,6 +21,7 @@ use std::collections::hash_map::RandomState;
 use std::env;
 use std::hash::BuildHasher;
 use std::io::{self, IsTerminal, Write};
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -1528,11 +1529,11 @@ fn main() -> Result<()> {
         }
         Command::ListMaps => {
             ensure!(seed.is_none(), "--list-maps does not take a seed");
-            let (_, maps) = load_maps()?;
+            let (data, maps) = load_maps()?;
             if expanded {
                 let ids = maps
                     .ids()
-                    .chain(maps.additional_ids())
+                    .chain(maps.additional_ids(&data))
                     .collect::<std::collections::BTreeSet<_>>();
                 print_ids(ids.into_iter())?;
             } else {
@@ -1557,8 +1558,8 @@ fn main() -> Result<()> {
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
             suffix.push_str(&format!(
                 " additional_maps={} additional_ids={}",
-                maps.additional_record_count(),
-                maps.additional_ids().len()
+                maps.additional_record_count(&data),
+                maps.additional_ids(&data).len()
             ));
             if let Some(id) = mission.sector_id() {
                 suffix.push_str(&format!(" sector={id}"));
@@ -1748,7 +1749,7 @@ fn main() -> Result<()> {
                 )?;
             }
             let approved = compatibility.lua.as_deref().unwrap_or_default();
-            let (mut data, maps) = if campaign
+            let (data, maps) = if campaign
                 || sector.is_some()
                 || encounter.is_some()
                 || saved
@@ -1773,6 +1774,10 @@ fn main() -> Result<()> {
             } else {
                 (load()?, None)
             };
+            // They live until the process ends, so nobody has to take them apart.
+            let mut data = ManuallyDrop::new(data);
+            let maps = maps.map(ManuallyDrop::new);
+            let maps = maps.as_deref();
             saved.as_ref().map_or(powers, |s| s.powers).load(
                 &mut data,
                 &data_dir,
@@ -1790,22 +1795,20 @@ fn main() -> Result<()> {
             }
             mod_notice::print(&data, approved, language);
             let mut session = match saved {
-                Some(saved) => {
-                    checkpoint::restore_authorized(saved, &data, maps.as_ref(), approved)
-                        .with_context(|| {
-                            format!(
-                                "loading {}",
-                                load_path.as_ref().expect("save path").display()
-                            )
-                        })?
-                }
+                Some(saved) => checkpoint::restore_authorized(saved, &data, maps, approved)
+                    .with_context(|| {
+                        format!(
+                            "loading {}",
+                            load_path.as_ref().expect("save path").display()
+                        )
+                    })?,
                 None => {
                     let imported = compatibility.read_import(&data)?;
                     let mut game = Start {
                         bn_import: imported.as_ref(),
                         ..start(&data)
                     }
-                    .prepare(&data, maps.as_ref())?;
+                    .prepare(&data, maps)?;
                     if let Some(save) = &imported {
                         for warning in save.warnings() {
                             eprintln!("BN import: {warning}");
@@ -1840,7 +1843,7 @@ fn main() -> Result<()> {
                 let mut storage = client::slots::Storage {
                     manual: &slot,
                     autosave: &mut autosave,
-                    maps: maps.as_ref(),
+                    maps,
                     load: load_path.as_deref(),
                 };
                 if graphics {

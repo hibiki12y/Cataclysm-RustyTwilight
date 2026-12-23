@@ -101,7 +101,7 @@ fn generated(job: &str, seed: u64) -> World<'static> {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_chains(job, None, &d.data, &d.maps, 42)
+        .with_mission_chains(job, None, d.data, d.maps, 42)
         .unwrap();
     speaker(&catalog, owner.as_deref().unwrap(), seed, false)
 }
@@ -109,11 +109,11 @@ fn generated(job: &str, seed: u64) -> World<'static> {
 fn speaker(catalog: &CommunityCatalog, owner: &str, seed: u64, guaranteed: bool) -> World<'static> {
     let d = data();
     let mut w = base(catalog, owner);
-    let mut profile = CharacterProfile::valley(Survivor::new(&d.data), 0);
+    let mut profile = CharacterProfile::valley(Survivor::new(d.data), 0);
     if guaranteed {
         profile.traits.insert("DEBUG_MIND_CONTROL".into());
     }
-    w.set_survivor(profile.survivor(&d.data)).unwrap();
+    w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
     w.enable_mutations(&[]).unwrap();
     rules(&mut w, None, seed);
@@ -281,11 +281,11 @@ fn mission_claim_defers_an_unvisited_bay_without_fabricating_kills() {
         .community_catalog()
         .unwrap()
         .clone()
-        .with_back_bay(Some(job), &d.data)
+        .with_back_bay(Some(job), d.data)
         .unwrap()
-        .with_mission_chains(job, None, &d.data, &d.maps, 42)
+        .with_mission_chains(job, None, d.data, d.maps, 42)
         .unwrap();
-    let bay = Building::mission_route(&d.data, &d.maps, &catalog, job, 42)
+    let bay = Building::mission_route(d.data, d.maps, &catalog, job, 42)
         .unwrap()
         .remove(0);
     let mut start = speaker(&catalog, owner.as_deref().unwrap(), 1, true);
@@ -323,9 +323,9 @@ fn mission_claim_preserves_the_parked_assassination_target() {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_chains(job, None, &d.data, &d.maps, 42)
+        .with_mission_chains(job, None, d.data, d.maps, 42)
         .unwrap();
-    let camp = Building::mission_route(&d.data, &d.maps, &catalog, job, 42)
+    let camp = Building::mission_route(d.data, d.maps, &catalog, job, 42)
         .unwrap()
         .remove(0);
     for guaranteed in [true, false] {

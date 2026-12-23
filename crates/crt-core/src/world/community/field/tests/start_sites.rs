@@ -12,13 +12,13 @@ fn scene(id: &str, modern: bool) -> (World<'static>, Building<'static>, World<'s
     let mut catalog = d.data.community_catalog().unwrap().clone();
     if modern {
         catalog = catalog
-            .with_mission_start_sites(Some(id), &d.data, &d.maps, 42)
+            .with_mission_start_sites(Some(id), d.data, d.maps, 42)
             .unwrap();
     }
     let (rules, owner) = catalog
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
-    let site = Building::mission_route(&d.data, &d.maps, &rules, id, 42)
+    let site = Building::mission_route(d.data, d.maps, &rules, id, 42)
         .unwrap()
         .remove(0);
     let mut initial = base(&rules, owner.as_deref().unwrap());
@@ -183,7 +183,7 @@ fn mission_start_sites_reject_unhandled_layers_before_preparing_the_route() {
         layers[0]["place_items"] = json!([{"item":"cannedfood","x":4,"y":2}]);
         assert!(
             catalog
-                .with_mission_start_sites(Some(id), &d.data, &d.maps, 42)
+                .with_mission_start_sites(Some(id), d.data, d.maps, 42)
                 .is_err(),
             "{id}"
         );

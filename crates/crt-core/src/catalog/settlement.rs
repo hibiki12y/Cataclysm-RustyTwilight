@@ -340,9 +340,9 @@ impl Catalog {
                 hash.record(&(name, &entry.site, &entry.roof, entry.cost, &entry.flags))?;
             }
         }
-        for name in self.item_ids() {
-            if let Some(seed) = self.item_definition(name).and_then(|d| d.seed.as_ref()) {
-                hash.record(&(name, seed))?;
+        for def in self.item_definitions() {
+            if let Some(seed) = &def.seed {
+                hash.record(&(&def.id, seed))?;
             }
         }
         Ok(hash.finish())

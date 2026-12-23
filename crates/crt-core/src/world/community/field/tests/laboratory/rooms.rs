@@ -7,13 +7,13 @@ fn start(seed: u64) -> (World<'static>, Building<'static>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_lab_rooms(FILES, None, &d.data, &d.maps, seed)
+        .with_lab_rooms(FILES, None, d.data, d.maps, seed)
         .unwrap();
-    let mut route = Building::mission_route(&d.data, &d.maps, &book, FILES, seed).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &book, FILES, seed).unwrap();
     let mut w = base(&book, owner.as_deref().unwrap());
-    let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(&d.data), 1);
+    let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(d.data), 1);
     profile.skills.insert("computer".into(), 10);
-    w.set_survivor(profile.survivor(&d.data)).unwrap();
+    w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
     w.enable_settlement(Default::default()).unwrap();
     w.enable_mission_events(None).unwrap();

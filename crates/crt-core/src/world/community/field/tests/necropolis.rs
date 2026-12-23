@@ -19,13 +19,13 @@ fn expedition(job: &str, traits: &[&str]) -> World<'static> {
         .data
         .community_catalog()
         .unwrap()
-        .with_necropolis(job, None, &d.data, &d.maps, 42)
+        .with_necropolis(job, None, d.data, d.maps, 42)
         .unwrap();
     let mut w = base(&rules, owner.as_deref().unwrap_or(CAPTAIN));
-    let mut profile = CharacterProfile::valley(Survivor::new(&d.data), 0);
+    let mut profile = CharacterProfile::valley(Survivor::new(d.data), 0);
     profile.skills.insert("electronics".into(), 5);
     profile.skills.insert("fabrication".into(), 5);
-    w.set_survivor(profile.survivor(&d.data)).unwrap();
+    w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
     w.enable_mutations(traits).unwrap();
     w.enable_mission_events(None).unwrap();
@@ -59,16 +59,14 @@ fn necropolis_requires_clearance_and_the_real_officers() {
     let book = d.data.community_catalog().unwrap();
     for id in [LINK, LOCATE, CULL, REPEATER] {
         assert!(book
-            .with_necropolis(id, Some("evac_broker"), &d.data, &d.maps, 42)
+            .with_necropolis(id, Some("evac_broker"), d.data, d.maps, 42)
             .is_err());
-        let (rules, owner) = book
-            .with_necropolis(id, None, &d.data, &d.maps, 42)
-            .unwrap();
+        let (rules, owner) = book.with_necropolis(id, None, d.data, d.maps, 42).unwrap();
         assert_eq!(owner.as_deref(), (id == LINK).then_some("old_guard_rep"));
         assert!(rules.missions()[id].uses_mission_route());
         if id != LOCATE {
             assert!(book
-                .with_mission_encounters(id, None, &d.data, &d.maps, 42)
+                .with_mission_encounters(id, None, d.data, d.maps, 42)
                 .is_err());
         }
     }
@@ -173,7 +171,7 @@ fn necropolis_fabricates_and_delivers_one_repeater() {
     let mut field = rules.radio_assignment().unwrap();
     for i in 2..=4 {
         assert_eq!(w.npc_quest(commo).unwrap().id, field.id);
-        let task = Building::assignment(&d.data, &d.maps, &d.sites, field, 42).unwrap();
+        let task = Building::assignment(d.data, d.maps, &d.sites, field, 42).unwrap();
         let issued = w.interact_npc(commo, NpcAction::Accept).unwrap();
         if i > 2 {
             assert_eq!(issued.received.len(), 1);
@@ -222,7 +220,7 @@ fn necropolis_retains_four_floors_and_twenty_confirmed_kills() {
     let d = data();
     let initial = expedition(LINK, &["PROF_FED"]);
     let rules = &initial.community.as_ref().unwrap().data;
-    let mut route = Building::mission_route(&d.data, &d.maps, rules, LINK, 42).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, rules, LINK, 42).unwrap();
     assert_eq!(
         route.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
         [
@@ -328,7 +326,7 @@ fn necropolis_has_a_round_trip_from_the_surface_to_twenty_targets() {
     let d = data();
     let floor = |z| {
         d.sites
-            .build_floor(&d.data, &d.maps, "Necropolis", z, 42)
+            .build_floor(d.data, d.maps, "Necropolis", z, 42)
             .unwrap()
             .generated
     };

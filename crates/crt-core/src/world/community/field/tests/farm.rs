@@ -22,12 +22,12 @@ pub(super) fn start_with(
         .community_catalog()
         .unwrap()
         .clone()
-        .with_farm_worksites(Some(id), &d.data, &d.maps, 42)
+        .with_farm_worksites(Some(id), d.data, d.maps, 42)
         .unwrap();
     let (rules, owner) = later(rules)
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
-    let mut route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
     let field = route.pop().unwrap();
     if id == CARLOS {
         assert_eq!(field.id, FARM);
@@ -199,12 +199,12 @@ fn farm_updates_reject_bad_positions_and_skip_unearned_work() {
     job.site.farm_update.as_mut().unwrap()[0]["set"][0]["x"] = json!(24);
     assert!(source
         .clone()
-        .with_farm_worksites(Some(CARLOS), &d.data, &d.maps, 42)
+        .with_farm_worksites(Some(CARLOS), d.data, d.maps, 42)
         .is_err());
     for id in ["MISSION_ISHERWOOD_CARLOS_2", "MISSION_ISHERWOOD_EDDIE_2"] {
         let rules = source
             .clone()
-            .with_farm_worksites(Some(id), &d.data, &d.maps, 42)
+            .with_farm_worksites(Some(id), d.data, d.maps, 42)
             .unwrap();
         assert!(rules
             .missions()

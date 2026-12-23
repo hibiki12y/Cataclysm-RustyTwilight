@@ -300,12 +300,8 @@ fn self_projectiles_require_a_spell_even_without_a_block() {
 /// expire one move after the hit and restore the record after it has vanished.
 #[test]
 fn a_conjured_shield_can_expire_during_the_same_cast() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let mut data = Catalog::load(&root.join("json")).unwrap();
-    let pack = root.join("mods/MagicalNights");
-    data.load_spells(&pack.join("Spells")).unwrap();
-    data.enable_arcana(&pack).unwrap();
-    let mut fresh = configured(&data, 3, true, None);
+    let data = crate::catalog::checkout::arcana();
+    let mut fresh = configured(data, 3, true, None);
     let mut w = fresh.clone();
     assert!(w.cast_spell("ice_shield", ORIGIN).unwrap().success);
     let id = w.shield_instance().unwrap();

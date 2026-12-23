@@ -1,13 +1,12 @@
 //! Exercise conversation, orders and trade through normal terminal keys.
 
 use super::*;
-use crt_core::community::{CommunityCatalog, Duty, QuestStatus};
+use crt_core::community::{Duty, QuestStatus};
 
 fn neighbors(templates: &[&str]) -> Session<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
-    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
-    let catalog = COMMUNITY.get_or_init(|| CommunityCatalog::load(data.source().unwrap()).unwrap());
+    let catalog = data.community_catalog().unwrap();
     let map: MapSpec = serde_json::from_value(serde_json::json!({
         "rows":[".....",".....",".....",".....","....."], "fill_ter":"t_floor"
     }))
@@ -355,8 +354,7 @@ fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
 /// both languages and check that accepting the offer opens the eastern exit.
 #[test]
 fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let (data, maps) = populated_catalog();
     let mut s = Session::new(
         Start {
             campaign: true,
@@ -384,8 +382,7 @@ fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
 /// including the minimum-width Korean and English quest panels.
 #[test]
 fn office_tower_panel_names_the_accounts_and_the_real_building() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let (data, maps) = populated_catalog();
     let mut s = Session::new(
         Start {
             campaign: true,

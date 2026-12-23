@@ -147,9 +147,9 @@ impl Default for MutationModifiers {
 }
 impl Mutation {
     pub(super) fn read_extras(&mut self, row: &Value) -> Result<()> {
-        let mut e: MutationModifiers = serde_json::from_value(row.clone())?;
+        let mut e = MutationModifiers::deserialize(row)?;
         let flags = super::super::string_set(&row["flags"]).unwrap_or_default();
-        self.natural = serde_json::from_value(row.clone())?;
+        self.natural = super::NaturalAttack::deserialize(row)?;
         if let Some(range) = self.natural.rand_cut_bonus {
             ensure!(range.min <= range.max, "invalid natural cut damage");
         }
@@ -221,11 +221,7 @@ impl Catalog {
         for m in self.mutations() {
             h.record(&(&m.id, m.non_thresh, m.threshold_tier, m.modifiers))?;
         }
-        for d in self
-            .item_ids()
-            .filter_map(|id| self.item_definition(id))
-            .filter(|d| d.injection.is_some())
-        {
+        for d in self.item_definitions().filter(|d| d.injection.is_some()) {
             h.record(&(&d.id, &d.injection))?;
         }
         Ok(h.finish())

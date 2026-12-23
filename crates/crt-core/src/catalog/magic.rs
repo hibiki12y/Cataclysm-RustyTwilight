@@ -375,7 +375,7 @@ impl Catalog {
             "load spells before enabling progression"
         );
         let mut entries = BTreeMap::new();
-        for row in super::optional::load(root, &["SPELL"])? {
+        for row in super::optional::load(root, &super::optional::all(&["SPELL"]))? {
             let s = Spell::read(&row)?;
             entries.insert(s.id.clone(), s);
         }
@@ -399,8 +399,7 @@ impl Catalog {
             }
         }
         for book in self
-            .item_ids()
-            .filter_map(|id| self.item_definition(id))
+            .item_definitions()
             .filter(|it| !it.teaches_spells.is_empty())
         {
             h.record(&(&book.id, &book.teaches_spells))?;

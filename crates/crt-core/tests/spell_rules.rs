@@ -2,9 +2,8 @@
 //! `tests/rusty_twilight/sm_spell_rules_test.cpp`. Numbers in a comment
 //! without another source come from that test.
 use crt_core::{
-    community::CommunityCatalog, Calendar, Catalog, CombatCondition, DamageType, FieldKind,
-    MapSpec, Monster, MonsterAttitude, Point, Rite, RiteMutation, SpellEffect, SpellReport,
-    Survivor, Wave, World, ZombieStats,
+    Calendar, Catalog, CombatCondition, DamageType, FieldKind, MapSpec, Monster, MonsterAttitude,
+    Point, Rite, RiteMutation, SpellEffect, SpellReport, Survivor, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
@@ -594,11 +593,10 @@ fn a_spell_accepts_only_its_own_targets() {
 /// the vines grow around the same person.
 #[test]
 fn a_survivor_is_an_ally() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let community = CommunityCatalog::load(&root).unwrap();
+    let community = data().community_catalog().unwrap();
     let start = || {
         let mut w = game(&["gravity_well", "druid_veggrasp", "light_healing"]);
-        w.enable_community(&community).unwrap();
+        w.enable_community(community).unwrap();
         w.spawn_npc("survivor_camper", at(5, 0)).unwrap();
         dummy(&mut w, at(6, 0), 3000);
         w

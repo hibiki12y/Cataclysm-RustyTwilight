@@ -1,7 +1,9 @@
 //! Index standalone BN maps and their supported nested dependencies.
 
 mod collapsed;
+mod index;
 mod levels;
+mod source;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +12,11 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{nested, start, weights::Weighted, GeneratedMap, MapSpec, NamedPalette};
+use index::Index;
+pub(super) use source::Body;
+
+use super::{nested, weights::Weighted, GeneratedMap, MapSpec};
+use crate::catalog::optional::Row;
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -42,16 +48,9 @@ struct Section {
     origin: Point,
 }
 
-#[derive(Debug)]
-struct Extra {
-    file: PathBuf,
-    index: usize,
-    spec: nested::Template,
-    weight: u32,
-    locations: Vec<(String, Point)>,
-}
-
 /// A record can describe several 24×24 sections, and an id can have several variants.
+/// Maps are checked on demand and the results are kept. Always pass the catalog
+/// that was loaded together with this library.
 #[derive(Debug, Default)]
 pub struct MapLibrary {
     records: Vec<Record>,
@@ -67,14 +66,6 @@ pub struct MapLibrary {
     collapsed: BTreeMap<i8, (Targets, Value)>,
 }
 
-#[derive(Default, Debug)]
-struct Index {
-    extra: Vec<Extra>,
-    additional: BTreeMap<String, Vec<(Section, u32)>>,
-    special: BTreeMap<String, Vec<(Section, u32)>>,
-    nested: nested::Library,
-}
-
 impl MapLibrary {
     /// Count source objects once, regardless of how many ids each one supplies.
     pub fn record_count(&self) -> usize {
@@ -87,56 +78,66 @@ impl MapLibrary {
     }
 
     /// Additional records that supply at least one id absent from the original index.
-    pub fn additional_record_count(&self) -> usize {
-        self.extended.extra.len()
+    pub fn additional_record_count(&self, catalog: &Catalog) -> usize {
+        self.extended.supported(catalog).count()
     }
 
     /// Keep the original list and variant weights stable for saves and seeded selection.
-    pub fn additional_ids(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.extended.additional.keys().map(String::as_str)
+    /// This checks every additional map, so ask `has_map` about a single id.
+    pub fn additional_ids<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+    ) -> impl ExactSizeIterator<Item = &'a str> {
+        self.extended.ids(catalog).collect::<Vec<_>>().into_iter()
+    }
+
+    /// Whether `build` can generate this id.
+    pub fn has_map(&self, catalog: &Catalog, id: &str) -> bool {
+        self.sections.contains_key(id) || self.extended.variants(catalog, id).next().is_some()
+    }
+
+    /// All ids that `has_map` could accept, in the order of the two lists.
+    pub(crate) fn candidates(&self) -> impl Iterator<Item = &str> {
+        self.ids().chain(self.extended.candidates())
+    }
+
+    pub(crate) fn start_candidates(&self) -> impl Iterator<Item = &str> {
+        self.starts.iter().flat_map(Index::candidates)
+    }
+
+    /// Whether `build_start` can generate this id.
+    pub fn has_start(&self, catalog: &Catalog, id: &str) -> bool {
+        self.starts
+            .as_ref()
+            .is_some_and(|starts| starts.variants(catalog, id).next().is_some())
     }
 
     pub(crate) fn with_start_maps() -> Self {
-        let mut index = Index::default();
-        index.nested.palettes = Some(BTreeMap::new());
         Self {
-            starts: Some(index),
+            starts: Some(Index::projection()),
             ..Self::default()
         }
     }
 
-    pub(crate) fn add_start_palette(&mut self, text: &str) -> Result<()> {
+    pub(crate) fn add_start_palette(&mut self, row: &Row) -> Result<()> {
         if let Some(index) = &mut self.starts {
-            let mut value = serde_json::from_str(text)?;
-            let Some(fixtures) = start::project(&mut value).filter(|f| f.coordinates.is_empty())
-            else {
-                return Ok(());
-            };
-            if let Ok(palette) = serde_json::from_value::<NamedPalette>(value) {
-                let (id, mut palette) = palette.into_parts();
-                palette.fixtures = fixtures.symbols;
-                if let Some(palettes) = &mut index.nested.palettes {
-                    palettes.insert(id, palette);
-                }
-            }
+            index.nested.add_palette(Body::palette(row)?);
         }
         Ok(())
     }
 
+    /// All files are read. The maps themselves are checked when they are used.
     pub(crate) fn finish(&mut self, catalog: &Catalog) {
-        self.extended.finish(catalog, &self.sections, |record| {
-            self.levels.keep_base(record)
-        });
+        self.extended.finish(catalog, &self.sections);
         if let Some(index) = &mut self.starts {
-            index.finish(catalog, &BTreeMap::new(), |_| {});
+            index.finish(catalog, &BTreeMap::<String, ()>::new());
         }
     }
 
     /// Scenario-only JSON projections. These may omit e.g. vehicles and NPCs.
-    pub fn start_ids(&self) -> impl Iterator<Item = &str> {
-        self.starts
-            .iter()
-            .flat_map(|s| s.additional.keys().map(String::as_str))
+    /// This checks every projection, so ask `has_start` about a single id.
+    pub fn start_ids<'a>(&'a self, catalog: &'a Catalog) -> impl Iterator<Item = &'a str> {
+        self.starts.iter().flat_map(|index| index.ids(catalog))
     }
 
     /// Generate a scenario map from the separate index and crop its selected footprint.
@@ -201,9 +202,9 @@ impl MapLibrary {
         if rooms && !training {
             return nested.generate_wing(template, data, seed);
         }
-        nested.security_projection(&mut template);
+        nested.security_projection(data, &mut template);
         ensure!(
-            nested.supports(data, &template),
+            nested.supports(data.into(), &template),
             "missing security wing dependencies"
         );
         let (mut g, turns) = nested.generate(&template, data, seed)?;
@@ -223,7 +224,7 @@ impl MapLibrary {
         let template = nested::Template::read(body, Some((SECTOR_SIZE, SECTOR_SIZE)), true)
             .context("invalid procedural template")?;
         ensure!(
-            index.nested.supports(data, &template),
+            index.nested.supports(data.into(), &template),
             "missing procedural map dependencies"
         );
         index.nested.generate(&template, data, seed).map(|(g, _)| g)
@@ -237,16 +238,17 @@ impl MapLibrary {
         special: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let index = self.starts.as_ref().context("start map index not loaded")?;
-        let variants = index
-            .additional
-            .get(id)
-            .or_else(|| if special { index.special.get(id) } else { None })
-            .with_context(|| format!("unknown or unsupported start map {id:?}"))?;
-        let choices =
-            Weighted::from_counts(variants.iter().copied()).map_err(anyhow::Error::msg)?;
+        let mut variants: Vec<_> = index.variants(catalog, id).collect();
+        if variants.is_empty() && special {
+            variants.extend(index.special(catalog, id));
+        }
+        ensure!(
+            !variants.is_empty(),
+            "unknown or unsupported start map {id:?}"
+        );
+        let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         let section = choices.pick(&mut Random(!seed));
-        let (mut generated, turns) =
-            index.generate_extra(&index.extra[section.record], catalog, seed)?;
+        let (mut generated, turns) = index.generate(section.record, catalog, seed)?;
         Self::crop(&mut generated, section.origin)?;
         nested::rotate_section(&mut generated, turns)?;
         generated.map.section_seed = Some(seed);
@@ -262,8 +264,8 @@ impl MapLibrary {
         for record in &self.records {
             record.build(catalog, 0)?;
         }
-        for record in &self.extended.extra {
-            self.extended.generate_extra(record, catalog, 0)?;
+        for record in self.extended.supported(catalog) {
+            self.extended.generate(record, catalog, 0)?;
         }
         Ok(())
     }
@@ -281,20 +283,22 @@ impl MapLibrary {
         id: &str,
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
-        let variants = self
-            .sections
-            .get(id)
-            .or_else(|| self.extended.additional.get(id))
-            .with_context(|| format!("unknown or unsupported mapgen id {id:?}"))?;
-        let choices =
-            Weighted::from_counts(variants.iter().copied()).map_err(anyhow::Error::msg)?;
+        let strict = self.sections.get(id);
+        let variants = strict.map_or_else(
+            || self.extended.variants(catalog, id).collect(),
+            Clone::clone,
+        );
+        ensure!(
+            !variants.is_empty(),
+            "unknown or unsupported mapgen id {id:?}"
+        );
+        let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         // Variant selection must not consume the first tile roll of the map itself.
         let section = choices.pick(&mut Random(!seed));
-        let (mut result, turns) = if self.sections.contains_key(id) {
+        let (mut result, turns) = if strict.is_some() {
             (self.records[section.record].build(catalog, seed)?, 0)
         } else {
-            self.extended
-                .generate_extra(&self.extended.extra[section.record], catalog, seed)?
+            self.extended.generate(section.record, catalog, seed)?
         };
         Self::crop(&mut result, section.origin)?;
         nested::rotate_section(&mut result, turns)?;
@@ -352,8 +356,8 @@ impl MapLibrary {
         Ok(())
     }
 
-    pub(crate) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
-        let mut entry: Value = serde_json::from_str(text)?;
+    pub(crate) fn add(&mut self, row: &Row, file: &Path, index: usize) -> Result<()> {
+        let (mut entry, body) = Body::split(row)?;
         if self.starts.is_some() && entry["method"] == "lua" && entry["disabled"] != true {
             for id in entry["om_terrain"]
                 .as_array()
@@ -380,14 +384,13 @@ impl MapLibrary {
                 | "cardboard_castle_1_roof"),
             ) = entry["update_mapgen_id"].as_str()
             {
-                self.mission_updates
-                    .insert(id.into(), entry["object"].clone());
+                self.mission_updates.insert(id.into(), body.value());
             }
             if let Some(
                 id @ ("microlab_portal_elevator_physics_shift" | "microlab_nether_glass_shift"),
             ) = entry["update_mapgen_id"].as_str()
             {
-                self.shifts.insert(id.to_owned(), entry["object"].clone());
+                self.shifts.insert(id.to_owned(), body.value());
             }
         }
         if entry["om_terrain"].is_null() && !entry["nested_mapgen_id"].is_string() {
@@ -405,7 +408,6 @@ impl MapLibrary {
         if entry["om_terrain"].is_null() {
             if let Some(id) = entry["nested_mapgen_id"].take().as_str() {
                 if let Some(index) = &mut self.starts {
-                    let mut body = entry["object"].clone();
                     // The start projection omits NPC and vehicle placement. Retain
                     // the matching source for mission-triggered placements.
                     if matches!(
@@ -431,12 +433,14 @@ impl MapLibrary {
                             | "robofac_radio_leech"
                     ) || id.starts_with("tacoma_commune_")
                     {
-                        self.mission_chunks.insert(id.to_owned(), body.clone());
+                        self.mission_chunks.insert(id.to_owned(), body.value());
                     }
                     // This one palette puts the battery's state on an item group rule.
                     // Keep its physical battery in the same id/count model as other loot.
+                    let mut projected = body.share();
                     if id == "lab_finale_loot_ice" {
-                        if let Some(rules) = body
+                        let mut value = body.value();
+                        if let Some(rules) = value
                             .pointer_mut("/mapping/R/items")
                             .and_then(Value::as_array_mut)
                         {
@@ -448,10 +452,12 @@ impl MapLibrary {
                                 }
                             }
                         }
+                        projected = Body::Value(value);
                     }
-                    index.nested.add(id, body, weight);
+                    index.nested.add_wing(id, projected.share(), weight);
+                    index.nested.add(id, projected, weight);
                 }
-                self.extended.nested.add(id, entry["object"].take(), weight);
+                self.extended.nested.add(id, body, weight);
             }
             return Ok(());
         }
@@ -472,7 +478,7 @@ impl MapLibrary {
                         | "underground_lab_central_-5E"
                 )
             }) {
-                self.security.insert(id.to_owned(), entry["object"].clone());
+                self.security.insert(id.to_owned(), body.value());
             }
         }
         let targets: Targets = serde_json::from_value(entry["om_terrain"].take())
@@ -485,62 +491,39 @@ impl MapLibrary {
                     _ => None,
                 };
                 if let Some(z) = z {
-                    self.collapsed
-                        .insert(z, (targets.clone(), entry["object"].clone()));
+                    self.collapsed.insert(z, (targets.clone(), body.value()));
                 }
             }
         }
-        let Some(object) = entry["object"].as_object() else {
+        if !body.is_object() {
             return Ok(());
-        };
+        }
         if let Some(starts) = &mut self.starts {
-            let value = entry["object"].clone();
             // Skip invalid projections without making strictly supported maps unloadable.
-            if let Ok(Some(record)) = Extra::read(value, targets.clone(), file, index, weight, true)
-            {
-                starts.extra.push(record);
+            if let Some(size) = targets.size().ok().filter(|&s| targets.check(s).is_ok()) {
+                let source = (file, index);
+                starts.add(body.share(), targets.clone(), size, weight, source);
             }
         }
         // Keep this list frozen: previously indexed row maps use the
         // original variant weights and random stream even if new variants exist.
-        if !object.contains_key("rows")
-            || object
-                .get("mapping")
-                .and_then(Value::as_object)
-                .is_some_and(|keys| keys.values().any(|pieces| pieces.get("nested").is_some()))
-            || object.keys().any(|key| {
-                !matches!(
-                    key.as_str(),
-                    "rows"
-                        | "fill_ter"
-                        | "palettes"
-                        | "parameters"
-                        | "terrain"
-                        | "furniture"
-                        | "mapping"
-                        | "item"
-                        | "monster"
-                        | "place_item"
-                        | "place_monster"
-                        | "items"
-                        | "monsters"
-                        | "place_items"
-                        | "place_loot"
-                        | "place_monsters"
-                )
-            })
-        {
-            if let Some(record) =
-                Extra::read(entry["object"].take(), targets, file, index, weight, false)?
-            {
-                self.extended.extra.push(record);
+        if !body.is_strict() {
+            let size = targets.size()?;
+            if targets.check(size).is_err() || !body.has_size(size) {
+                // Only a readable map reports targets that do not match it.
+                let Some(spec) = nested::Template::read(body.value(), Some(size), false) else {
+                    return Ok(());
+                };
+                targets.check(spec.size())?;
             }
+            let source = (file, index);
+            self.extended.add(body, targets, size, weight, source);
             return Ok(());
         }
-        let spec: MapSpec = serde_json::from_value(entry["object"].take())?;
-        let (width, height) = spec.dimensions()?;
-        let locations = targets.locations(width, height)?;
-        for (id, origin) in locations {
+        let spec = body.spec()?;
+        let size = spec.dimensions()?;
+        targets.check(size)?;
+        for (id, origin) in targets.origins() {
             if id != "null" {
                 let section = Section {
                     record: self.records.len(),
@@ -555,128 +538,6 @@ impl MapLibrary {
             spec,
         });
         Ok(())
-    }
-}
-
-impl Extra {
-    fn read(
-        value: Value,
-        targets: Targets,
-        file: &Path,
-        index: usize,
-        weight: u32,
-        projected: bool,
-    ) -> Result<Option<Self>> {
-        let Some(spec) = nested::Template::read(value, Some(targets.size()?), projected) else {
-            return Ok(None);
-        };
-        let (width, height) = spec.size();
-        let locations = targets.locations(width, height)?;
-        Ok(Some(Self {
-            file: file.to_owned(),
-            index,
-            spec,
-            weight,
-            locations,
-        }))
-    }
-}
-
-impl Index {
-    fn finish(
-        &mut self,
-        catalog: &Catalog,
-        excluded: &BTreeMap<String, Vec<(Section, u32)>>,
-        mut unsupported: impl FnMut(Extra),
-    ) {
-        self.nested.finish(catalog);
-        for mut record in std::mem::take(&mut self.extra) {
-            record
-                .locations
-                .retain(|(id, _)| id != "null" && !excluded.contains_key(id));
-            if record.locations.is_empty() {
-                continue;
-            }
-            let projected = self.nested.palettes.is_some();
-            let ice = projected
-                && record
-                    .locations
-                    .iter()
-                    .all(|(id, _)| id == "lab_finale_1level_ice");
-            // Two Necropolis templates contain markers wholly below the
-            // declared OMT grid. BN loads only placements inside a sibling.
-            let vault = projected
-                && record.locations.iter().all(|(id, _)| {
-                    matches!(
-                        id.as_str(),
-                        "necropolis_a_1"
-                            | "necropolis_a_2"
-                            | "necropolis_a_3"
-                            | "necropolis_a_10"
-                            | "necropolis_a_11"
-                            | "necropolis_a_12"
-                            | "necropolis_d_79"
-                            | "necropolis_d_80"
-                            | "necropolis_d_81"
-                    )
-                });
-            if !ice && self.nested.supports(catalog, &record.spec) {
-                self.extra.push(record);
-            } else if ice
-                || vault
-                || projected
-                    && record.locations.iter().all(|(id, _)| {
-                        matches!(
-                            id.as_str(),
-                            "island_sand"
-                                | "mi-go_camp1"
-                                | "mi-go_camp2"
-                                | "loffice_tower_13"
-                                | "loffice_tower_14"
-                                | "loffice_tower_15"
-                                | "loffice_tower_16"
-                        )
-                    })
-            {
-                if vault {
-                    record.spec.omit_external_rows();
-                }
-                record.spec.clip = !ice && !vault;
-                if self.nested.supports(catalog, &record.spec) {
-                    for (id, origin) in record.locations.drain(..) {
-                        self.special.entry(id).or_default().push((
-                            Section {
-                                record: self.extra.len(),
-                                origin,
-                            },
-                            record.weight,
-                        ));
-                    }
-                    self.extra.push(record);
-                }
-            } else {
-                unsupported(record);
-            }
-        }
-        for (record, entry) in self.extra.iter_mut().enumerate() {
-            for (id, origin) in entry.locations.drain(..) {
-                self.additional
-                    .entry(id)
-                    .or_default()
-                    .push((Section { record, origin }, entry.weight));
-            }
-        }
-    }
-
-    fn generate_extra<'a>(
-        &self,
-        record: &Extra,
-        catalog: &'a Catalog,
-        seed: u64,
-    ) -> Result<(GeneratedMap<'a>, u16)> {
-        self.nested
-            .generate(&record.spec, catalog, seed)
-            .with_context(|| format!("{}: mapgen entry {}", record.file.display(), record.index))
     }
 }
 
@@ -696,8 +557,7 @@ impl Targets {
         Ok((span(rows.first().map_or(0, Vec::len))?, span(rows.len())?))
     }
 
-    fn locations(self, width: u16, height: u16) -> Result<Vec<(String, Point)>> {
-        let mut locations = Vec::new();
+    fn check(&self, (width, height): (u16, u16)) -> Result<()> {
         match self {
             Self::Grid(rows) => {
                 let side = usize::from(SECTOR_SIZE);
@@ -708,35 +568,57 @@ impl Targets {
                             .all(|row| row.len() * side == usize::from(width)),
                     "om_terrain grid does not match {width}x{height} rows"
                 );
-                for (y, row) in rows.into_iter().enumerate() {
-                    for (x, id) in row.into_iter().enumerate() {
-                        locations.push((
-                            id,
-                            Point {
-                                x: x as u16 * SECTOR_SIZE,
-                                y: y as u16 * SECTOR_SIZE,
-                            },
-                        ));
-                    }
-                }
             }
-            Self::Single(id) => return Self::Shared(vec![id]).locations(width, height),
-            Self::Shared(ids) => {
-                ensure!(!ids.is_empty(), "empty om_terrain list");
+            Self::Single(_) | Self::Shared(_) => {
+                ensure!(self.ids().next().is_some(), "empty om_terrain list");
                 ensure!(
                     width == SECTOR_SIZE && height == SECTOR_SIZE,
                     "expected a 24x24 mapgen object, got {width}x{height}"
                 );
-                locations.extend(ids.into_iter().map(|id| (id, Point { x: 0, y: 0 })));
             }
         }
-        for (id, _) in &locations {
+        for id in self.ids() {
             ensure!(
                 !id.is_empty() && !id.chars().any(char::is_control),
                 "invalid mapgen id {id:?}"
             );
         }
-        Ok(locations)
+        Ok(())
+    }
+
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        let (single, shared, grid) = match self {
+            Self::Single(id) => (Some(id), None, None),
+            Self::Shared(ids) => (None, Some(ids), None),
+            Self::Grid(rows) => (None, None, Some(rows)),
+        };
+        let grid = grid.into_iter().flatten().flatten();
+        single
+            .into_iter()
+            .chain(shared.into_iter().flatten())
+            .chain(grid)
+    }
+
+    /// The section of each id. The grid must have passed `check`.
+    fn origins(self) -> Vec<(String, Point)> {
+        let origin = Point { x: 0, y: 0 };
+        match self {
+            Self::Single(id) => vec![(id, origin)],
+            Self::Shared(ids) => ids.into_iter().map(|id| (id, origin)).collect(),
+            Self::Grid(rows) => rows
+                .into_iter()
+                .enumerate()
+                .flat_map(|(y, row)| {
+                    row.into_iter().enumerate().map(move |(x, id)| {
+                        let origin = Point {
+                            x: x as u16 * SECTOR_SIZE,
+                            y: y as u16 * SECTOR_SIZE,
+                        };
+                        (id, origin)
+                    })
+                })
+                .collect(),
+        }
     }
 }
 
@@ -754,3 +636,6 @@ impl MapLibrary {
         self.special_section(data, id, seed).map(|(g, _)| g)
     }
 }
+
+#[cfg(test)]
+mod tests;

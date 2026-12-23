@@ -15,18 +15,21 @@ use crt_core::{
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
 
-fn checkout() -> &'static (Catalog, VehicleCatalog, RecipeCatalog, MapLibrary) {
-    static DATA: OnceLock<(Catalog, VehicleCatalog, RecipeCatalog, MapLibrary)> = OnceLock::new();
-    DATA.get_or_init(|| {
+type Checkout = (
+    &'static Catalog,
+    &'static VehicleCatalog,
+    &'static RecipeCatalog,
+    &'static MapLibrary,
+);
+
+fn checkout() -> Checkout {
+    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+    let (data, maps) = DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
-        (
-            data,
-            VehicleCatalog::load(&root).unwrap(),
-            RecipeCatalog::load(&root).unwrap(),
-            maps,
-        )
-    })
+        Catalog::load_with_start_maps(&root).unwrap()
+    });
+    let vehicles = data.vehicle_catalog().unwrap();
+    (data, vehicles, data.recipe_catalog().unwrap(), maps)
 }
 fn p(x: u16, y: u16) -> Point {
     Point { x, y }
@@ -43,7 +46,7 @@ fn square(size: usize, player: Point, wall: Option<Point>) -> World<'static> {
         json!({"rows":rows,"fill_ter":"t_pavement","terrain":{"#":"t_wall"}}),
     )
     .unwrap();
-    let data = &checkout().0;
+    let data = checkout().0;
     let mut w = World::new(spec.build(data).unwrap(), player).unwrap();
     w.set_manual_pickup(true);
     w.set_survivor(Survivor::new(data)).unwrap();
@@ -51,7 +54,7 @@ fn square(size: usize, player: Point, wall: Option<Point>) -> World<'static> {
 }
 fn game() -> World<'static> {
     let mut w = plain(p(9, 9), None);
-    w.enable_vehicles(&checkout().1, Calendar::default())
+    w.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     w
 }
@@ -87,7 +90,7 @@ fn reject(w: &mut World<'_>, id: u32, action: VehicleAction) {
 /// that each nonempty vehicle can be saved and restored on a clear road.
 #[test]
 fn checkout_models_round_trip() {
-    let data = &checkout().1;
+    let data = checkout().1;
     assert_eq!(
         (
             data.parts().len(),
@@ -125,7 +128,7 @@ fn checkout_models_round_trip() {
 /// volumes, generated shapes, an explicit zero and a malformed value.
 #[test]
 fn folded_volume_sets_the_flag_after_inheritance() {
-    let data = &checkout().1;
+    let data = checkout().1;
     for id in [
         "engine_electric",
         "frame_plastic_vertical_2",
@@ -187,7 +190,7 @@ fn pedal_turn_reverse_brake_and_exit() {
 fn wheel_collision_repair_and_skill_gate() {
     let mut fresh = plain(p(9, 9), Some(p(14, 10)));
     fresh
-        .enable_vehicles(&checkout().1, Calendar::default())
+        .enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let mut w = fresh.clone();
     let id = spawn(&mut w, "bicycle", 0);
@@ -216,12 +219,12 @@ fn wheel_collision_repair_and_skill_gate() {
         .unwrap();
     let before = bytes(&w);
     assert!(w
-        .vehicle_work(id, Repair(wheel), &checkout().2, &BTreeMap::new())
+        .vehicle_work(id, Repair(wheel), checkout().2, &BTreeMap::new())
         .is_err());
     assert_eq!(bytes(&w), before);
     let skills = BTreeMap::from([("mechanics".to_owned(), 2)]);
     let report = w
-        .vehicle_work(id, Repair(wheel), &checkout().2, &skills)
+        .vehicle_work(id, Repair(wheel), checkout().2, &skills)
         .unwrap();
     assert_eq!(report.elapsed, 90000);
     assert_eq!(w.vehicle(id).unwrap().parts[wheel].hp, 40);
@@ -399,7 +402,7 @@ fn battery_lighting_solar_and_parked_zones() {
 fn vehicle_work_reuses_crafting_allocations() {
     let mut w = game();
     let id = spawn(&mut w, "bicycle", 0);
-    let recipes = &checkout().2;
+    let recipes = checkout().2;
     let skills = BTreeMap::new();
     let before = bytes(&w);
     assert!(w.vehicle_work(id, Remove(2), recipes, &skills).is_err());
@@ -516,7 +519,7 @@ fn collision_preserves_kill_history() {
 fn car_to_vehicle_impact() {
     let mut fresh = plain(p(10, 8), None);
     fresh
-        .enable_vehicles(&checkout().1, Calendar::default())
+        .enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let mut w = fresh.clone();
     let id = spawn(&mut w, "car", 80);
@@ -557,7 +560,7 @@ fn invalid_assembly_data() {
 
 fn road_world() -> World<'static> {
     let mut w = square(120, p(117, 58), Some(p(113, 60)));
-    w.enable_vehicles(&checkout().1, Calendar::default())
+    w.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let people = CommunityCatalog::from_json(
         &json!([
@@ -609,13 +612,13 @@ fn passengers_cargo_and_power_cross_a_road_twice() {
     start(&mut w, id);
     assert!(w.is_vehicle_passenger(passenger));
     let rider_hp = w.npc(passenger).unwrap().hp;
-    let collision = plan.drive_vehicle(&mut w, &checkout().3, 0, -1).unwrap();
+    let collision = plan.drive_vehicle(&mut w, checkout().3, 0, -1).unwrap();
     assert!(collision.collision);
     assert_eq!(w.npc(passenger).unwrap().hp, rider_hp - 1);
     w.vehicle_action(id, Start).unwrap();
     let before = w.vehicle(id).unwrap().clone();
     let hp = |v: &crt_core::vehicles::Vehicle| v.parts.iter().map(|p| p.hp).collect::<Vec<_>>();
-    let report = plan.drive_vehicle(&mut w, &checkout().3, 0, 1).unwrap();
+    let report = plan.drive_vehicle(&mut w, checkout().3, 0, 1).unwrap();
     assert_eq!(
         (report.edge, report.moved, report.elapsed),
         (Some(East), 6, 600)
@@ -649,7 +652,7 @@ fn passengers_cargo_and_power_cross_a_road_twice() {
     assert_eq!(bytes(&fresh), original);
     w.vehicle_action(id, Brake).unwrap();
     let fuel = w.vehicle(id).unwrap().fuel("gasoline");
-    let report = plan.drive_vehicle(&mut w, &checkout().3, 0, -1).unwrap();
+    let report = plan.drive_vehicle(&mut w, checkout().3, 0, -1).unwrap();
     assert_eq!(report.edge, Some(West));
     assert_eq!(w.player(), p(117, 60));
     assert_eq!(w.active_zone(), "valley");
@@ -697,7 +700,7 @@ fn blocked_arrivals_restore_the_entire_previous_world() {
         let id = w.spawn_vehicle("car", p(117, 60), East, 50).unwrap();
         start(&mut w, id);
         let saved = bytes(&w);
-        let e = plan.drive_vehicle(&mut w, &checkout().3, 0, 1).unwrap_err();
+        let e = plan.drive_vehicle(&mut w, checkout().3, 0, 1).unwrap_err();
         assert!(e.to_string().contains("blocked vehicle entrance"), "{e:#}");
         assert_eq!(bytes(&w), saved);
     }
@@ -713,19 +716,19 @@ fn first_arrival_uses_the_seeded_frontier() {
         .spawn_vehicle("bicycle_electric", p(118, 59), East, 80)
         .unwrap();
     start(&mut w, id);
-    assert!(plan.drive_vehicle(&mut w, &checkout().3, 0, 1).is_err());
+    assert!(plan.drive_vehicle(&mut w, checkout().3, 0, 1).is_err());
     let mut w = square(120, p(118, 59), None);
-    w.enable_vehicles(&checkout().1, Calendar::default())
+    w.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let mut fresh = w.clone();
     let id = w
         .spawn_vehicle("bicycle_electric", p(118, 60), East, 80)
         .unwrap();
     start(&mut w, id);
-    let report = plan.drive_vehicle(&mut w, &checkout().3, 0, 1).unwrap();
+    let report = plan.drive_vehicle(&mut w, checkout().3, 0, 1).unwrap();
     let dest = RegionCoord::new(1, 0);
     assert_eq!(w.active_zone(), dest.zone_id());
-    let generated = plan.generate(&checkout().0, &checkout().3, dest).unwrap();
+    let generated = plan.generate(checkout().0, checkout().3, dest).unwrap();
     assert_eq!(
         report.new_region.as_deref(),
         Some(generated.map_id.as_str())
@@ -740,12 +743,11 @@ fn first_arrival_uses_the_seeded_frontier() {
         .unwrap();
     assert_eq!(bytes(&fresh), bytes(&w));
     fresh.vehicle_action(id, Brake).unwrap();
-    plan.drive_vehicle(&mut fresh, &checkout().3, 0, -1)
-        .unwrap();
+    plan.drive_vehicle(&mut fresh, checkout().3, 0, -1).unwrap();
     assert_eq!(fresh.active_zone(), "valley");
     fresh.vehicle_action(id, Brake).unwrap();
     assert!(plan
-        .drive_vehicle(&mut fresh, &checkout().3, 0, 1)
+        .drive_vehicle(&mut fresh, checkout().3, 0, 1)
         .unwrap()
         .new_region
         .is_none());
@@ -761,12 +763,12 @@ fn diagonal_mounts_and_stopping_distance() {
     let mut w = game();
     let id = spawn(&mut w, "bicycle_electric", 90);
     start(&mut w, id);
-    plan.drive_vehicle(&mut w, &checkout().3, 1, 1).unwrap();
+    plan.drive_vehicle(&mut w, checkout().3, 1, 1).unwrap();
     assert_eq!(w.boarded_vehicle().unwrap().facing, SouthEast);
     assert_eq!(w.player(), p(11, 11));
     let mut w = resume(game(), &w);
     for _ in 0..3 {
-        plan.drive_vehicle(&mut w, &checkout().3, 0, 1).unwrap();
+        plan.drive_vehicle(&mut w, checkout().3, 0, 1).unwrap();
     }
     let charge = w.vehicle(id).unwrap().battery_j;
     assert_eq!(w.vehicle_action(id, Brake).unwrap().moved, 2);
@@ -794,7 +796,7 @@ fn diagonal_mounts_and_stopping_distance() {
         );
     }
     let mut edge = plain(p(61, 9), None);
-    edge.enable_vehicles(&checkout().1, Calendar::default())
+    edge.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let id = edge.spawn_vehicle("bicycle", p(62, 10), East, 0).unwrap();
     start(&mut edge, id);
@@ -809,7 +811,7 @@ fn diagonal_mounts_and_stopping_distance() {
 #[test]
 fn working_headlamps_and_panels_affect_rays() {
     let mut w = plain(p(9, 9), Some(p(14, 10)));
-    w.enable_vehicles(&checkout().1, Calendar::default())
+    w.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let id = spawn(&mut w, "bicycle_electric", 50);
     assert!(!w.vehicle_illuminates(p(13, 10)));
@@ -839,12 +841,12 @@ fn working_headlamps_and_panels_affect_rays() {
 #[test]
 fn diagonal_steering_cannot_clip_a_wall() {
     let mut w = plain(p(9, 9), Some(p(12, 11)));
-    w.enable_vehicles(&checkout().1, Calendar::default())
+    w.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let id = spawn(&mut w, "bicycle", 0);
     start(&mut w, id);
     let report = Frontier::new(42)
-        .drive_vehicle(&mut w, &checkout().3, 1, 1)
+        .drive_vehicle(&mut w, checkout().3, 1, 1)
         .unwrap();
     assert!(report.collision);
     assert_eq!(report.moved, 0);
@@ -859,7 +861,7 @@ fn diagonal_steering_cannot_clip_a_wall() {
 fn insufficient_fuel_cannot_commit_a_partial_crossing() {
     let plan = Frontier::new(42);
     let mut w = square(120, p(118, 59), None);
-    w.enable_vehicles(&checkout().1, Calendar::default())
+    w.enable_vehicles(checkout().1, Calendar::default())
         .unwrap();
     let id = w
         .spawn_vehicle("motorcycle_cross", p(118, 60), East, 0)
@@ -877,7 +879,7 @@ fn insufficient_fuel_cannot_commit_a_partial_crossing() {
     .unwrap();
     start(&mut w, id);
     let before = bytes(&w);
-    let err = plan.drive_vehicle(&mut w, &checkout().3, 0, 1).unwrap_err();
+    let err = plan.drive_vehicle(&mut w, checkout().3, 0, 1).unwrap_err();
     assert!(err.to_string().contains("insufficient fuel"), "{err:#}");
     assert_eq!(bytes(&w), before);
     assert_eq!(w.visited_zones().count(), 1);
@@ -895,7 +897,7 @@ fn seeded_road_vehicle_sweep() {
     for seed in 0..32 {
         let plan = Frontier::new(seed);
         let initial = plan
-            .generate(&checkout().0, &checkout().3, RegionCoord::VALLEY)
+            .generate(checkout().0, checkout().3, RegionCoord::VALLEY)
             .unwrap();
         for (dir, back) in [(East, West), (North, South), (West, East), (South, North)] {
             let map = &initial.generated.map;
@@ -911,7 +913,7 @@ fn seeded_road_vehicle_sweep() {
                 continue;
             };
             let mut w = World::new(map.clone(), at).unwrap();
-            w.enable_vehicles(&checkout().1, Calendar::default())
+            w.enable_vehicles(checkout().1, Calendar::default())
                 .unwrap();
             let Ok(id) = w.spawn_vehicle("bicycle_electric", centre, dir, 90) else {
                 continue;
@@ -919,7 +921,7 @@ fn seeded_road_vehicle_sweep() {
             attempted += 1;
             start(&mut w, id);
             let before = bytes(&w);
-            let report = match plan.drive_vehicle(&mut w, &checkout().3, 0, 1) {
+            let report = match plan.drive_vehicle(&mut w, checkout().3, 0, 1) {
                 Ok(report) => report,
                 Err(e) => {
                     let message = e.to_string();
@@ -935,7 +937,7 @@ fn seeded_road_vehicle_sweep() {
             assert_eq!(w.visited_zones().count(), 2);
             w.vehicle_action(id, Brake).unwrap();
             let saved = bytes(&w);
-            let Ok(report) = plan.drive_vehicle(&mut w, &checkout().3, 0, -1) else {
+            let Ok(report) = plan.drive_vehicle(&mut w, checkout().3, 0, -1) else {
                 assert_eq!(bytes(&w), saved);
                 continue;
             };
@@ -1004,7 +1006,7 @@ fn rotated_sibling_vehicles_keep_their_mounts() {
 fn headlights_change_real_sight_and_memory() {
     let clock = Calendar::new(15, 0, 91).unwrap();
     let mut w = plain(p(9, 9), None);
-    w.enable_vehicles(&checkout().1, clock).unwrap();
+    w.enable_vehicles(checkout().1, clock).unwrap();
     let id = spawn(&mut w, "bicycle_electric", 70);
     w.enable_senses(clock).unwrap();
     let ahead = p(21, 10);
@@ -1020,10 +1022,10 @@ fn headlights_change_real_sight_and_memory() {
 /// absent east gate. The stopped transfer must preserve every vehicle bit.
 #[test]
 fn hospital_has_no_vehicle_entrance_on_its_east_side() {
-    use crt_core::overmap::{Building, SiteCatalog};
-    let (data, maps) = Catalog::load_with_start_maps(checkout().0.source().unwrap()).unwrap();
-    let sites = SiteCatalog::load(data.source().unwrap()).unwrap();
-    let hospital = Building::new(&sites, &data, &maps, "hospital", 42).unwrap();
+    use crt_core::overmap::Building;
+    let (data, _, _, maps) = checkout();
+    let sites = data.site_catalog().unwrap();
+    let hospital = Building::new(&sites, data, maps, "hospital", 42).unwrap();
     assert!(hospital.gate(East).is_none());
     let plan = Frontier::new(42);
     let coord = RegionCoord::new(2, 0);
@@ -1042,11 +1044,11 @@ fn hospital_has_no_vehicle_entrance_on_its_east_side() {
     start(&mut w, id);
     let before = bytes(&w);
     let err = plan
-        .drive_with_site(&mut w, &maps, Some(&hospital), drive(0, 1))
+        .drive_with_site(&mut w, maps, Some(&hospital), drive(0, 1))
         .unwrap_err();
     assert!(err.to_string().contains("blocked road entrance"), "{err}");
     assert_eq!(bytes(&w), before);
-    let report = plan.drive_vehicle(&mut w, &maps, 0, 1).unwrap();
+    let report = plan.drive_vehicle(&mut w, maps, 0, 1).unwrap();
     assert_eq!(report.edge, Some(West));
 }
 
@@ -1064,7 +1066,7 @@ fn workshop() -> World<'static> {
 #[test]
 fn start_and_extend_a_chassis_from_real_frames() {
     let mut w = workshop();
-    let recipes = &checkout().2;
+    let recipes = checkout().2;
     let skills = BTreeMap::from([("mechanics".into(), 2)]);
     let sites = [p(10, 9), p(10, 10)];
     let bench = p(8, 9);
@@ -1189,7 +1191,7 @@ fn reject_rigid_folds_or_forged_assembly_snapshots() {
     let mut w = workshop();
     w.place_single_by_id(p(8, 9), "foldframe").unwrap();
     let (id, _) = w
-        .build_vehicle(p(10, 9), "folding_frame", &checkout().2, &BTreeMap::new())
+        .build_vehicle(p(10, 9), "folding_frame", checkout().2, &BTreeMap::new())
         .unwrap();
     let item = w.fold_vehicle(id).unwrap().produced[0];
     let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
@@ -1226,7 +1228,7 @@ fn folded_chassis_uses_real_cargo_space() {
     let bag = w.place_single_by_id(p(8, 9), "duffelbag").unwrap();
     w.place_single_by_id(p(8, 9), "foldframe").unwrap();
     let (id, _) = w
-        .build_vehicle(p(9, 8), "folding_frame", &checkout().2, &BTreeMap::new())
+        .build_vehicle(p(9, 8), "folding_frame", checkout().2, &BTreeMap::new())
         .unwrap();
     let item = w.fold_vehicle(id).unwrap().produced[0];
     let pack = w.instance(item).unwrap();
@@ -1267,7 +1269,7 @@ fn custom_frame_damage_survives_folding_until_repaired() {
     let battery = w.place_single_by_id(bench, "medium_battery_cell").unwrap();
     w.set_initial_charge(battery, 100).unwrap();
     let skills = BTreeMap::from([("mechanics".into(), 3)]);
-    let recipes = &checkout().2;
+    let recipes = checkout().2;
     let (id, _) = w
         .build_vehicle(p(10, 9), "folding_frame", recipes, &skills)
         .unwrap();

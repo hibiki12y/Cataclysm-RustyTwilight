@@ -9,9 +9,9 @@ fn setup(id: &str, owner: Option<&str>) -> (World<'static>, Vec<Building<'static
         .data
         .community_catalog()
         .unwrap()
-        .with_hospital_blood(id, owner, &d.data, &d.maps, 42)
+        .with_hospital_blood(id, owner, d.data, d.maps, 42)
         .unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
     let mut w = base(&rules, giver.as_deref().unwrap());
     w.enable_mission_events(None).unwrap();
     w.enable_mission_rewards().unwrap();
@@ -206,12 +206,12 @@ fn hospital_blood_rejects_clutter_missing_drive_and_forged_history() {
 fn hospital_blood_doctor_software_followup_is_class_bound() {
     let d = data();
     let c = d.data.community_catalog().unwrap();
-    assert!(c.with_supply_drop(JOB, None, &d.data, &d.maps, 42).is_err());
+    assert!(c.with_supply_drop(JOB, None, d.data, d.maps, 42).is_err());
     assert!(c
-        .with_hospital_blood(JOB, Some("evac_merchant"), &d.data, &d.maps, 42)
+        .with_hospital_blood(JOB, Some("evac_merchant"), d.data, d.maps, 42)
         .is_err());
     let (generic, _) = c
-        .with_hospital_blood("MISSION_GET_SOFTWARE", None, &d.data, &d.maps, 42)
+        .with_hospital_blood("MISSION_GET_SOFTWARE", None, d.data, d.maps, 42)
         .unwrap();
     assert!(generic.missions()["MISSION_GET_SOFTWARE"]
         .followup

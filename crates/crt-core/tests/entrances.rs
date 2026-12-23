@@ -14,12 +14,9 @@ fn checkout() -> &'static (Catalog, MapLibrary, SiteCatalog, CharacterCatalog) {
     DATA.get_or_init(|| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&path).unwrap();
-        (
-            data,
-            maps,
-            SiteCatalog::load(&path).unwrap(),
-            CharacterCatalog::load(&path).unwrap(),
-        )
+        let sites = data.site_catalog().unwrap();
+        let characters = data.character_catalog().unwrap();
+        (data, maps, sites, characters)
     })
 }
 fn p(x: u16, y: u16) -> Point {
@@ -148,7 +145,7 @@ fn all_expedition_locations() {
                 assert_eq!(b.sections(-1).unwrap()[0].map, "water_tower_-1zl");
                 w.validate_layered_zones().unwrap();
             } else {
-                let ids = chars.projected_start_maps(loc, maps);
+                let ids = chars.projected_start_maps(loc, data, maps);
                 let start = sites
                     .prepare_expedition(&mut w, &region, maps, loc, &ids)
                     .unwrap();

@@ -68,9 +68,9 @@ fn legacy_variants_keep_their_original_weights() {
         root(json!("old"), json!({"fill_ter":"b"})),
     ]);
     assert_eq!(maps.ids().collect::<Vec<_>>(), ["old"]);
-    assert_eq!(maps.additional_ids().collect::<Vec<_>>(), ["new"]);
+    assert_eq!(maps.additional_ids(&data).collect::<Vec<_>>(), ["new"]);
     assert_eq!(
-        (maps.record_count(), maps.additional_record_count()),
+        (maps.record_count(), maps.additional_record_count(&data)),
         (1, 1)
     );
     for seed in [0, 1, 42, u64::MAX] {
@@ -118,7 +118,7 @@ fn rectangular_overlays_rotate_their_tiles_and_spawns() {
             }),
         ),
     ]);
-    assert_eq!(maps.additional_ids().collect::<Vec<_>>(), ["east"]);
+    assert_eq!(maps.additional_ids(&data).collect::<Vec<_>>(), ["east"]);
     let sample = maps.build_populated(&data, "east", 42).unwrap();
     let tile = |at| {
         let cell = sample.map.at(at).unwrap();
@@ -206,7 +206,7 @@ fn named_and_inline_overlay_keys_stack_in_order() {
             json!({"mapgensize":[1,1],"place_furniture":[{"furn":"chair","x":0,"y":0}]}),
         ),
     ]);
-    assert_eq!(maps.additional_ids().collect::<Vec<_>>(), ["valid"]);
+    assert_eq!(maps.additional_ids(&data).collect::<Vec<_>>(), ["valid"]);
     let sample = maps.build_populated(&data, "valid", 0).unwrap();
     let cell = sample.map.at(p(2, 1)).unwrap();
     assert_eq!(cell.terrain.id, "b");
@@ -329,8 +329,8 @@ fn unsupported_dependencies_do_not_enter_the_index() {
         ));
     }
     let (data, maps) = fixture(records);
-    assert_eq!(maps.additional_ids().len(), 0);
-    assert_eq!(maps.additional_record_count(), 0);
+    assert_eq!(maps.additional_ids(&data).len(), 0);
+    assert_eq!(maps.additional_record_count(&data), 0);
     assert!(maps.build(&data, "loop", 0).is_err());
 }
 
@@ -363,9 +363,12 @@ fn repeated_null_placements_share_the_work_budget() {
 fn checkout_extends_the_index_without_changing_old_ids() {
     let (data, maps) = checkout();
     let old = maps.ids().collect::<BTreeSet<_>>();
-    let extra = maps.additional_ids().collect::<Vec<_>>();
+    let extra = maps.additional_ids(data).collect::<Vec<_>>();
     assert_eq!((maps.record_count(), old.len()), (1281, 2261));
-    assert_eq!((maps.additional_record_count(), extra.len()), (232, 240));
+    assert_eq!(
+        (maps.additional_record_count(data), extra.len()),
+        (232, 240)
+    );
     assert!(extra.windows(2).all(|w| w[0] < w[1]));
     assert!(extra.iter().all(|id| *id != "null" && !old.contains(id)));
     let jewelry = maps.build(data, "s_jewelry_roof", 0).unwrap();
@@ -390,7 +393,7 @@ fn additional_mapgen_id_sweep() {
     let (data, maps) = checkout();
     let mut sections = [0; 2];
     let mut placements = [0; 2];
-    for id in maps.additional_ids() {
+    for id in maps.additional_ids(data) {
         for seed in [0, 1, 42, u64::MAX] {
             let sample = maps
                 .build_populated(data, id, seed)

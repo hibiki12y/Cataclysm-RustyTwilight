@@ -59,7 +59,7 @@ impl Catalog {
         );
         let used: BTreeSet<_> = self.spells().filter_map(|s| s.lesson_class()).collect();
         let mut classes = BTreeMap::new();
-        for row in optional::load(&root.join("traits"), &["mutation"])? {
+        for row in optional::load(&root.join("traits"), &optional::all(&["mutation"]))? {
             let id = optional::id(&row)?;
             if used.contains(id) {
                 let class = SpellClass::read(&row, self)?;

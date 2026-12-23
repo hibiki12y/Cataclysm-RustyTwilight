@@ -339,17 +339,12 @@ impl Catalog {
                 &rules.immune_traits,
             ))?;
         }
-        for id in self.item_ids() {
-            let Some(item) = self.item_kind(id) else {
-                continue;
-            };
+        for (item, def) in self.item_entries() {
+            let id = &def.id;
             if let Some((stats, profile)) = self.radiation_suit(item) {
                 hash.record(&(id, stats.suit_contact, profile))?;
             }
-            if let Some(def) = self
-                .item_definition(id)
-                .filter(|d| d.use_actions.contains("ANTIFUNGAL"))
-            {
+            if def.use_actions.contains("ANTIFUNGAL") {
                 hash.record(&(id, def.default_charges))?;
             }
         }
@@ -362,19 +357,13 @@ impl Catalog {
     pub(crate) fn thermal_hash(&self, legacy: u64) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&legacy)?;
-        for id in self.item_ids() {
-            let Some(item) = self.item_kind(id) else {
-                continue;
-            };
-            let Some(def) = self.item_definition(id) else {
-                continue;
-            };
+        for (item, def) in self.item_entries() {
             if self.combat_armor_stats(item).is_some()
                 || self.mask(item).is_some()
                 || self.extremity_gear(item).is_some()
             {
                 hash.record(&(
-                    id,
+                    &def.id,
                     def.wet_loss,
                     def.wind_resist,
                     &def.flags,
@@ -388,17 +377,16 @@ impl Catalog {
     pub(crate) fn environment_hash(&self, calendar: Calendar, seed: u64) -> Result<u64> {
         let mut out = Fingerprint::new();
         out.record(&(calendar, seed, &self.climate))?;
-        for id in self.item_ids() {
-            if let Some(mask) = self.item_kind(id).and_then(|i| self.mask(i)) {
+        for (item, def) in self.item_entries() {
+            let id = &def.id;
+            if let Some(mask) = self.mask(item) {
                 out.record(&(id, mask))?;
             }
-            if let Some(def) = self.item_definition(id) {
-                if def.firestarter_moves.is_some() || def.flags.contains("FIREWOOD") {
-                    out.record(&(id, def.firestarter_moves, def.charges_per_use, &def.flags))?;
-                }
-                if def.warmth != 0 {
-                    out.record(&(id, def.warmth))?;
-                }
+            if def.firestarter_moves.is_some() || def.flags.contains("FIREWOOD") {
+                out.record(&(id, def.firestarter_moves, def.charges_per_use, &def.flags))?;
+            }
+            if def.warmth != 0 {
+                out.record(&(id, def.warmth))?;
             }
         }
         for (id, t) in &self.terrain.entries {

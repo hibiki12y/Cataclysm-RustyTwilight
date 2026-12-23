@@ -261,7 +261,9 @@ mod tests {
         let catalog = CommunityCatalog::load(&root).unwrap();
         assert_eq!(catalog.0.skills.len(), 27);
         assert!(!catalog.0.skills.contains_key("weapon"));
-        let rows = crate::catalog::optional::load(&root, &["npc_class"]).unwrap();
+        let rows =
+            crate::catalog::optional::load(&root, &crate::catalog::optional::all(&["npc_class"]))
+                .unwrap();
         assert_eq!(rows.len(), 99);
         let mut total = 0;
         let mut random = Random(42);

@@ -563,19 +563,17 @@ mod tests {
     #[test]
     fn tactics_checkpoint_checks_the_restored_menu_and_feedback() {
         use crate::mission::Start;
-        use std::path::Path;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
         let start = Start {
             campaign: true,
             seed: Some(42),
-            survivor: Some(crt_core::Survivor::new(&data)),
+            survivor: Some(crt_core::Survivor::new(data)),
             ..Default::default()
         };
-        let mut session = Session::new(start.build(&data, Some(&maps)).unwrap());
+        let mut session = Session::new(start.build(data, Some(maps)).unwrap());
         session.replay("@s1.@m").unwrap();
-        let bytes = checkpoint::encode(&data, &session).unwrap();
-        assert!(checkpoint::decode_with_maps(&bytes, &data, &maps).is_ok());
+        let bytes = checkpoint::encode(data, &session).unwrap();
+        assert!(checkpoint::decode_with_maps(&bytes, data, maps).is_ok());
         for edit in [
             (|c: &mut Checkpoint| c.tactics.as_mut().unwrap().index = usize::MAX)
                 as fn(&mut Checkpoint),
@@ -595,12 +593,10 @@ mod tests {
             let mut file: FileContents = serde_json::from_slice(&bytes).unwrap();
             edit(&mut file.game);
             file.checksum = checksum(&serde_json::to_vec(&file.game).unwrap());
-            assert!(checkpoint::decode_with_maps(
-                &serde_json::to_vec(&file).unwrap(),
-                &data,
-                &maps
-            )
-            .is_err());
+            assert!(
+                checkpoint::decode_with_maps(&serde_json::to_vec(&file).unwrap(), data, maps)
+                    .is_err()
+            );
         }
     }
 
@@ -609,16 +605,14 @@ mod tests {
     #[test]
     fn horde_choice_and_seeded_roster_must_agree() {
         use crate::mission::{CampaignRules, Start};
-        use std::path::Path;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
         let start = Start {
             campaign: true,
             seed: Some(42),
-            survivor: Some(crt_core::Survivor::new(&data)),
+            survivor: Some(crt_core::Survivor::new(data)),
             ..Default::default()
         };
-        let open = |s: Start| Session::new(s.build(&data, Some(&maps)).unwrap());
+        let open = |s: Start| Session::new(s.build(data, Some(maps)).unwrap());
         for (rules, enabled) in [
             (CampaignRules::Traps, false),
             (CampaignRules::Hordes, false),
@@ -629,11 +623,11 @@ mod tests {
                 wandering_hordes: enabled,
                 ..start
             });
-            let bytes = checkpoint::encode(&data, &session).unwrap();
-            let load = |b: &[u8]| checkpoint::decode_with_maps(b, &data, &maps);
+            let bytes = checkpoint::encode(data, &session).unwrap();
+            let load = |b: &[u8]| checkpoint::decode_with_maps(b, data, maps);
             let restored = load(&bytes).unwrap();
             assert_eq!(restored.mission.world.hordes_enabled(), enabled);
-            assert_eq!(checkpoint::encode(&data, &restored).unwrap(), bytes);
+            assert_eq!(checkpoint::encode(data, &restored).unwrap(), bytes);
             for edit in 0..if enabled { 4 } else { 1 } {
                 let mut raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 let game = &mut raw["game"];
@@ -656,7 +650,7 @@ mod tests {
             wandering_hordes: true,
             ..start
         }
-        .build(&data, Some(&maps))
+        .build(data, Some(maps))
         .is_err());
     }
 

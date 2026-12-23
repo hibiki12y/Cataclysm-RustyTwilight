@@ -9,12 +9,12 @@ fn start(id: &str) -> (World<'static>, Building<'static>) {
     let d = data();
     let source = d.data.community_catalog().unwrap().clone();
     let (rules, owner) = source
-        .with_camp_upgrades(Some(id), &d.data, &d.maps)
+        .with_camp_upgrades(Some(id), d.data, d.maps)
         .unwrap()
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
     assert_eq!(owner.as_deref(), Some("NPC_homeless_broker"));
-    let mut route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
     assert_eq!(route.len(), 1);
     let camp = route.pop().unwrap();
     assert_eq!(camp.id, "homelesscamp");
@@ -170,10 +170,10 @@ fn camp_upgrades_validate_only_the_selected_chain() {
     first.site.camp_update.as_mut().unwrap()["place_nested"][0]["x"] = json!(1);
     assert!(rules
         .clone()
-        .with_camp_upgrades(Some(SHOVEL), &d.data, &d.maps)
+        .with_camp_upgrades(Some(SHOVEL), d.data, d.maps)
         .is_err());
     assert!(rules
-        .with_camp_upgrades(Some(SMOKER), &d.data, &d.maps)
+        .with_camp_upgrades(Some(SMOKER), d.data, d.maps)
         .is_ok());
 }
 
@@ -296,12 +296,12 @@ fn camp_upgrades_append_one_camp_to_the_broker_hunting_route() {
             .community_catalog()
             .unwrap()
             .clone()
-            .with_camp_upgrades(Some(id), &d.data, &d.maps)
+            .with_camp_upgrades(Some(id), d.data, d.maps)
             .unwrap()
-            .with_mission_chains(id, None, &d.data, &d.maps, 42)
+            .with_mission_chains(id, None, d.data, d.maps, 42)
             .unwrap();
         assert_eq!(owner.as_deref(), Some("NPC_homeless_broker"));
-        let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
         assert_eq!(route.len(), fields + 1);
         assert!(route[..fields].iter().all(|b| b.id == "field"));
         assert_eq!(route[fields].id, "homelesscamp");

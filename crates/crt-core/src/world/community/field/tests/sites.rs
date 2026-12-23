@@ -11,9 +11,9 @@ fn start(id: &str) -> (World<'static>, Vec<Building<'static>>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_sites(id, None, &d.data, &d.maps, 42)
+        .with_mission_sites(id, None, d.data, d.maps, 42)
         .unwrap_or_else(|error| panic!("{id}: {error}"));
-    let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42)
+    let route = Building::mission_route(d.data, d.maps, &rules, id, 42)
         .unwrap_or_else(|error| panic!("{id}: {error:#}"));
     let mut w = base(&rules, owner.as_deref().unwrap_or(OPENER));
     if owner.is_none() {
@@ -187,8 +187,8 @@ fn mission_sites_validate_the_issuer_and_reveal_real_map_choices() {
         .with_mission_sites(
             "MISSION_HEIST_DRIVER",
             Some(OPENER),
-            &data().data,
-            &data().maps,
+            data().data,
+            data().maps,
             42
         )
         .is_err());
@@ -196,8 +196,8 @@ fn mission_sites_validate_the_issuer_and_reveal_real_map_choices() {
         .with_mission_sites(
             "MISSION_RECRUIT_TRACKER",
             Some("evac_broker"),
-            &data().data,
-            &data().maps,
+            data().data,
+            data().maps,
             42
         )
         .is_err());

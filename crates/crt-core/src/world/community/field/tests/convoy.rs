@@ -17,17 +17,17 @@ pub(super) fn setup_with(
 ) -> (World<'static>, Vec<Area>) {
     let d = data();
     let (rules, issuer) = jobs
-        .with_robofac_convoy(JOB, None, &d.data, &d.maps, seed)
+        .with_robofac_convoy(JOB, None, d.data, d.maps, seed)
         .unwrap();
     assert_eq!(issuer.as_deref(), Some("robofac_intercom"));
-    let route = Building::mission_route(&d.data, &d.maps, &rules, JOB, seed).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, JOB, seed).unwrap();
     let spec: MapSpec =
         serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
             .unwrap();
-    let mut w = World::new(spec.build(&d.data).unwrap(), Point { x: 2, y: 1 }).unwrap();
-    let mut profile = CharacterProfile::valley(Survivor::new(&d.data), 1);
+    let mut w = World::new(spec.build(d.data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+    let mut profile = CharacterProfile::valley(Survivor::new(d.data), 1);
     profile.skills.insert("firstaid".into(), firstaid);
-    w.set_survivor(profile.survivor(&d.data)).unwrap();
+    w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
     w.enable_community(&rules).unwrap();
     w.spawn_npc("robofac_intercom", Point { x: 3, y: 1 })
@@ -85,20 +85,20 @@ fn convoy_routes_keep_the_old_field_and_reserve_actual_wrecks() {
     let d = data();
     let jobs = d.data.community_catalog().unwrap();
     let old = jobs
-        .with_mission_encounters(PREVIOUS, None, &d.data, &d.maps, 42)
+        .with_mission_encounters(PREVIOUS, None, d.data, d.maps, 42)
         .unwrap()
         .0;
     assert_eq!(
-        Building::mission_route(&d.data, &d.maps, &old, PREVIOUS, 42)
+        Building::mission_route(d.data, d.maps, &old, PREVIOUS, 42)
             .unwrap()
             .len(),
         1
     );
     assert!(jobs
-        .with_mission_encounters(JOB, None, &d.data, &d.maps, 42)
+        .with_mission_encounters(JOB, None, d.data, d.maps, 42)
         .is_err());
     assert!(jobs
-        .with_robofac_convoy(JOB, Some("evac_broker"), &d.data, &d.maps, 42)
+        .with_robofac_convoy(JOB, Some("evac_broker"), d.data, d.maps, 42)
         .is_err());
     for seed in [0, 1, 42, 73, u64::MAX] {
         let (mut w, route) = setup(seed, 0);

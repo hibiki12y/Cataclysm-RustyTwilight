@@ -13,9 +13,15 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{catalog::optional, mapgen::ItemGroups, Calendar, Catalog, Survivor};
+use crate::{
+    catalog::optional::{self, Layers, Selection},
+    mapgen::ItemGroups,
+    Calendar, Catalog, MapLibrary, Survivor,
+};
 pub use gear::{NativeItemState, RobotItemState, StartingItem};
 pub use select::{Attributes, CharacterOptions, Points};
+
+pub(crate) const RECORDS: Selection = optional::all(KINDS);
 
 const KINDS: &[&str] = &[
     "start_location",
@@ -224,12 +230,11 @@ impl CharacterCatalog {
 
     /// Resolve exact overmap ids and the distinct BN terrain match modes.
     /// PREFIX consumes the base token and requires the following underscore.
-    pub fn start_maps(&self, location: &str, maps: &crate::MapLibrary) -> Vec<String> {
+    pub fn start_maps(&self, location: &str, catalog: &Catalog, maps: &MapLibrary) -> Vec<String> {
         let Some(targets) = self.locations.get(location) else {
             return Vec::new();
         };
-        maps.ids()
-            .chain(maps.additional_ids())
+        maps.candidates()
             .filter(|id| {
                 targets.iter().any(|entry| {
                     if let Some(exact) = entry.as_str() {
@@ -251,17 +256,23 @@ impl CharacterCatalog {
                     }
                 })
             })
+            .filter(|id| maps.has_map(catalog, id))
             .map(str::to_owned)
             .collect()
     }
 
     /// Resolve the scenario projections independently of the frozen preview index.
     /// BN PREFIX includes the base and requires an underscore before any suffix.
-    pub fn projected_start_maps(&self, location: &str, maps: &crate::MapLibrary) -> Vec<String> {
+    pub fn projected_start_maps(
+        &self,
+        location: &str,
+        catalog: &Catalog,
+        maps: &MapLibrary,
+    ) -> Vec<String> {
         let Some(targets) = self.locations.get(location) else {
             return Vec::new();
         };
-        maps.start_ids()
+        maps.start_candidates()
             .filter(|&id| {
                 targets.iter().any(|entry| {
                     let Some(base) = entry.as_str().or_else(|| entry["om_terrain"].as_str()) else {
@@ -280,16 +291,17 @@ impl CharacterCatalog {
                     }
                 })
             })
+            .filter(|id| maps.has_start(catalog, id))
             .map(str::to_owned)
             .collect()
     }
 
-    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
-        let (rows, base_len) = optional::rows_and_base_len(root, extra, KINDS)?;
+    pub(crate) fn load_layers(data: Layers) -> Result<Self> {
+        let (rows, base_len) = data.rows_and_base_len(&RECORDS)?;
         Self::build_layers(rows, base_len)
     }
     pub fn load(root: &Path) -> Result<Self> {
-        Self::build(optional::load(root, KINDS)?)
+        Self::build(optional::load(root, &RECORDS)?)
     }
 
     pub fn from_json(text: &str) -> Result<Self> {

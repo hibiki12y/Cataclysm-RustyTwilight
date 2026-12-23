@@ -12,10 +12,10 @@ fn supply(seed: u64) -> (World<'static>, World<'static>, Building<'static>, u32)
         .data
         .community_catalog()
         .unwrap()
-        .with_supply_drop(JOB, None, &d.data, &d.maps, seed)
+        .with_supply_drop(JOB, None, d.data, d.maps, seed)
         .unwrap();
     assert_eq!(owner.as_deref(), Some("science_rep"));
-    let mut route = Building::mission_route(&d.data, &d.maps, &rules, JOB, seed).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &rules, JOB, seed).unwrap();
     assert_eq!(
         route
             .iter()
@@ -169,10 +169,10 @@ fn supply_drop_preserves_the_original_issuer() {
     let d = data();
     let rules = d.data.community_catalog().unwrap();
     assert!(rules
-        .with_ranch_prospectus(JOB, None, &d.data, &d.maps, 42)
+        .with_ranch_prospectus(JOB, None, d.data, d.maps, 42)
         .is_err());
     assert!(rules
-        .with_supply_drop(JOB, Some("evac_merchant"), &d.data, &d.maps, 42)
+        .with_supply_drop(JOB, Some("evac_merchant"), d.data, d.maps, 42)
         .is_err());
 }
 
@@ -183,12 +183,12 @@ fn conversation(
     let d = data();
     let book = d.data.community_catalog().unwrap();
     let (rules, _) = if revised {
-        book.with_dialogue_modifiers(JOB, None, &d.data, &d.maps, 1)
+        book.with_dialogue_modifiers(JOB, None, d.data, d.maps, 1)
     } else {
-        book.with_supply_drop(JOB, None, &d.data, &d.maps, 1)
+        book.with_supply_drop(JOB, None, d.data, d.maps, 1)
     }
     .unwrap();
-    let b = Building::mission_route(&d.data, &d.maps, &rules, JOB, 1)
+    let b = Building::mission_route(d.data, d.maps, &rules, JOB, 1)
         .unwrap()
         .remove(0);
     let mut initial = base(&rules, "science_rep");
@@ -215,7 +215,7 @@ fn conversation(
 #[test]
 fn dialogue_modifiers_traits_and_implants_have_signed_persistent_scores() {
     let prepare = |w: &mut World<'static>| {
-        w.set_survivor(crate::Survivor::new(&data().data)).unwrap();
+        w.set_survivor(crate::Survivor::new(data().data)).unwrap();
         w.enable_mutations(&["SNARL", "SPIRITUAL"]).unwrap();
         w.enable_bionics(&["bio_voice"], 0).unwrap();
     };
@@ -247,7 +247,7 @@ fn dialogue_modifiers_traits_and_implants_have_signed_persistent_scores() {
 #[test]
 fn dialogue_modifiers_use_cut_stab_and_the_current_stimulant_threshold() {
     let prepare = |w: &mut World<'static>| {
-        w.set_survivor(crate::Survivor::new(&data().data)).unwrap();
+        w.set_survivor(crate::Survivor::new(data().data)).unwrap();
         w.enable_needs().unwrap();
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
@@ -294,7 +294,7 @@ fn dialogue_modifiers_drunk_penalty_expires_on_the_native_clock() {
         for part in crate::BodyPart::MAIN {
             save["player"]["body"][part.id()] = json!({"hp_cur":84,"hp_max":84});
         }
-        let source = crate::BnSave::parse(&format!("# version 30\n{save}"), &data().data).unwrap();
+        let source = crate::BnSave::parse(&format!("# version 30\n{save}"), data().data).unwrap();
         w.import_bn_save(&source).unwrap();
     };
     let (mut old, _, _, id) = conversation(false, prepare);

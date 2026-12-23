@@ -14,7 +14,8 @@ fn checkout() -> &'static (Catalog, MapLibrary, CharacterCatalog) {
     DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
-        (data, maps, CharacterCatalog::load(&root).unwrap())
+        let characters = data.character_catalog().unwrap();
+        (data, maps, characters)
     })
 }
 
@@ -31,31 +32,36 @@ fn preview_and_scenario_pools_are_distinct() {
         (
             maps.record_count(),
             maps.ids().len(),
-            maps.additional_record_count(),
-            maps.additional_ids().len()
+            maps.additional_record_count(data),
+            maps.additional_ids(data).len()
         ),
         (1281, 2261, 232, 240)
     );
-    assert!(chars.start_maps("sloc_hospital", maps).is_empty());
-    let hospital = chars.projected_start_maps("sloc_hospital", maps);
+    assert!(chars.start_maps("sloc_hospital", data, maps).is_empty());
+    let hospital = chars.projected_start_maps("sloc_hospital", data, maps);
     assert_eq!(hospital.len(), 18);
     assert!(hospital.contains(&"hospital_4".to_owned()));
     assert!(maps.build_populated(data, "hospital_4", 42).is_err());
     assert!(maps.build_start(data, "hospital_4", 42).is_ok());
-    let house = chars.projected_start_maps("sloc_house", maps);
+    let house = chars.projected_start_maps("sloc_house", data, maps);
     assert!(house.contains(&"house_01".to_owned()));
     assert_eq!(
         house,
-        chars.projected_start_maps("sloc_house_boarded", maps)
+        chars.projected_start_maps("sloc_house_boarded", data, maps)
     );
     assert!(chars
-        .projected_start_maps("sloc_cemetery", maps)
+        .projected_start_maps("sloc_cemetery", data, maps)
         .contains(&"cemetery_small".to_owned()));
-    assert_eq!(chars.projected_start_maps("sloc_school", maps).len(), 36);
+    assert_eq!(
+        chars.projected_start_maps("sloc_school", data, maps).len(),
+        36
+    );
     assert!(chars
-        .projected_start_maps("sloc_police", maps)
+        .projected_start_maps("sloc_police", data, maps)
         .contains(&"police".to_owned()));
-    assert!(chars.projected_start_maps("sloc_missing", maps).is_empty());
+    assert!(chars
+        .projected_start_maps("sloc_missing", data, maps)
+        .is_empty());
 }
 
 fn projected_fixture() -> (Catalog, MapLibrary) {
@@ -105,16 +111,19 @@ fn rotated_footprint_preserves_each_fixture_and_its_inventory() {
         {"type":"start_location","id":"contains","name":"hospital","terrain":[{"om_terrain":"pitali","om_terrain_match_type":"CONTAINS"}]}
     ]).to_string()).unwrap();
     assert_eq!(
-        chars.projected_start_maps("prefix", &maps),
+        chars.projected_start_maps("prefix", &catalog, &maps),
         ["hospital", "hospital_east", "hospital_ward"]
     );
     assert_eq!(
-        chars.projected_start_maps("type", &maps),
+        chars.projected_start_maps("type", &catalog, &maps),
         ["hospital", "hospital_east"]
     );
-    assert_eq!(chars.projected_start_maps("exact", &maps), ["hospital"]);
     assert_eq!(
-        chars.projected_start_maps("contains", &maps),
+        chars.projected_start_maps("exact", &catalog, &maps),
+        ["hospital"]
+    );
+    assert_eq!(
+        chars.projected_start_maps("contains", &catalog, &maps),
         ["hospitality"]
     );
     for id in ["null", "bad", "unknown"] {
@@ -168,7 +177,7 @@ fn installs_resources_without_covering_earlier_placements() {
     let home = region.landmark(Site::Shelter).unwrap();
     let fresh = World::new(region.generate(data).unwrap(), home).unwrap();
     let loc = "sloc_hospital";
-    let ids = chars.projected_start_maps(loc, maps);
+    let ids = chars.projected_start_maps(loc, data, maps);
     let mut unoccupied = fresh.clone();
     let first = unoccupied
         .start_at_location(&region, maps, loc, &ids)
@@ -226,7 +235,7 @@ fn all_projected_starts_are_reachable_and_restorable() {
     let (data, maps, chars) = checkout();
     let sites: Vec<_> = chars
         .start_locations()
-        .map(|loc| (loc, chars.projected_start_maps(loc, maps)))
+        .map(|loc| (loc, chars.projected_start_maps(loc, data, maps)))
         .collect();
     assert_eq!(sites.len(), 92);
     let indexed = sites.iter().filter(|(_, ids)| !ids.is_empty()).count();
@@ -234,7 +243,7 @@ fn all_projected_starts_are_reachable_and_restorable() {
     eprintln!(
         "{} indexed locations, {} projected maps",
         indexed,
-        maps.start_ids().count()
+        maps.start_ids(data).count()
     );
     for seed in [0, 42, 12345, u64::MAX] {
         let region = Overmap::new(seed);
@@ -297,8 +306,8 @@ fn all_projected_starts_are_reachable_and_restorable() {
 #[ignore = "extended scenario map index check"]
 fn projected_mapgen_id_sweep() {
     let (data, maps, _) = checkout();
-    assert_eq!(maps.start_ids().count(), 5661);
-    for id in maps.start_ids() {
+    assert_eq!(maps.start_ids(data).count(), 5661);
+    for id in maps.start_ids(data) {
         let map = maps
             .build_start(data, id, 42)
             .unwrap_or_else(|e| panic!("{id}: {e:#}"));

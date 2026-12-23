@@ -46,9 +46,8 @@ impl World<'_> {
         );
         let data = self.map.catalog();
         let kinds = data
-            .item_ids()
-            .filter_map(|id| {
-                let def = data.item_definition(id)?;
+            .item_entries()
+            .filter_map(|(item, def)| {
                 if def.kind != "GENERIC" || def.flags.contains("LITCIG") {
                     return None;
                 }
@@ -58,7 +57,7 @@ impl World<'_> {
                     .filter_map(|flag| flag.strip_prefix("LIGHT_")?.parse::<u16>().ok())
                     .filter(|&power| power > 0)
                     .max()?;
-                Some((data.item_kind(id)?, power))
+                Some((item, power))
             })
             .collect();
         senses.passive = Some(Lights { kinds });
