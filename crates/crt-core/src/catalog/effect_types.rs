@@ -99,7 +99,10 @@ mod tests {
             &json!({"id": "c", "copy-from": "a", "name": [{"str_sp": "z"}]}),
         );
         assert!(table["c"].permanent && table["c"].names == ["z"]);
-        assert_eq!((table["c"].max_intensity, table["c"].intensity_period), (3, 21_600));
+        assert_eq!(
+            (table["c"].max_intensity, table["c"].intensity_period),
+            (3, 21_600)
+        );
         load(&mut table, &json!({"id": "a", "name": ["new"]}));
         assert!(!table["a"].permanent && table["a"].names == ["new"]);
         assert_eq!((table["a"].max_intensity, table["a"].decay_step), (1, -1));

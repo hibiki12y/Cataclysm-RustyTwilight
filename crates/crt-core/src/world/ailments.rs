@@ -59,12 +59,7 @@ pub(super) struct Fading {
 impl Fading {
     /// The level `age` seconds after the effect had `seconds` left at
     /// `intensity`. `start` is the calendar second of that moment.
-    pub(super) fn level(
-        &self,
-        (seconds, intensity): (u32, u16),
-        start: u64,
-        age: u64,
-    ) -> u16 {
+    pub(super) fn level(&self, (seconds, intensity): (u32, u16), start: u64, age: u64) -> u16 {
         // BN deserializes the saved intensity verbatim. The first duration
         // change replaces it for effects with an intensity-duration factor.
         if age == 0 {

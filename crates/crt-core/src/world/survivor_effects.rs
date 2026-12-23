@@ -91,8 +91,8 @@ impl Dormant {
                 && !Self::thermal(&e.id)
         }) && list.iter().map(|e| &e.id).collect::<BTreeSet<_>>().len() <= MOST_IDS
             && list
-            .windows(2)
-            .all(|w| (&w[0].id, &w[0].part) < (&w[1].id, &w[1].part))
+                .windows(2)
+                .all(|w| (&w[0].id, &w[0].part) < (&w[1].id, &w[1].part))
     }
 }
 

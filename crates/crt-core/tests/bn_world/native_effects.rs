@@ -224,13 +224,31 @@ fn save_with(rows: Vec<(String, Value)>) -> BnSave {
 #[test]
 fn effects_that_bn_builds_from_values_get_no_entry() {
     let from_values = [
-        "pkill", "happy", "sad", "irradiated", "stim", "depressants", "stim_overdose",
-        "thirsty", "sleep_deprived",
+        "pkill",
+        "happy",
+        "sad",
+        "irradiated",
+        "stim",
+        "depressants",
+        "stim_overdose",
+        "thirsty",
+        "sleep_deprived",
     ];
-    let save = save_with(from_values.iter().map(|id| row(id, 12, "num_bp", 12, 1)).collect());
+    let save = save_with(
+        from_values
+            .iter()
+            .map(|id| row(id, 12, "num_bp", 12, 1))
+            .collect(),
+    );
     assert!(listed(&start(&save)).is_empty());
     assert!(!save.warnings().contains(OMITTED) && !save.warnings().contains(KEPT));
-    for id in ["cold", "hot", "hot_speed", "frostbite", "frostbite_recovery"] {
+    for id in [
+        "cold",
+        "hot",
+        "hot_speed",
+        "frostbite",
+        "frostbite_recovery",
+    ] {
         let save = save_with(vec![row(id, 0, "torso", 1, 1)]);
         assert!(listed(&start(&save)).is_empty(), "{id}");
         assert!(save.warnings().contains(OMITTED), "{id}");
@@ -244,7 +262,10 @@ fn the_accumulated_mutagen_is_kept_but_hidden() {
     let save = save_with(vec![row("accumulated_mutagen", 12, "num_bp", 345_600, 2)]);
     let mut world = start(&save);
     world.advance_time(10 * SECOND).unwrap();
-    assert_eq!(listed(&world), [entry("accumulated_mutagen", "num_bp", 2, None)]);
+    assert_eq!(
+        listed(&world),
+        [entry("accumulated_mutagen", "num_bp", 2, None)]
+    );
     assert!(world.dormant_effects().all(|e| e.hidden));
     let stored = serde_json::to_value(&save).unwrap();
     assert_eq!(stored["actors"]["dormant"][0]["seconds"], 345_600);
@@ -260,9 +281,8 @@ fn the_level_follows_the_time_that_is_left() {
         row("deaf", 12, "num_bp", 250, 3),
     ]);
     let mut world = start(&save);
-    let levels = |world: &World<'_>| -> Vec<u16> {
-        world.dormant_effects().map(|e| e.intensity).collect()
-    };
+    let levels =
+        |world: &World<'_>| -> Vec<u16> { world.dormant_effects().map(|e| e.intensity).collect() };
     assert_eq!(levels(&world), [3, 2]);
     world.advance_time(SECOND).unwrap();
     assert_eq!(levels(&world), [3, 1]);
@@ -272,10 +292,19 @@ fn the_level_follows_the_time_that_is_left() {
     let stored = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
     let mut resumed = start(&save);
     resumed
-        .restore_snapshot(&serde_json::from_slice(&stored).unwrap(), |_| unreachable!())
+        .restore_snapshot(
+            &serde_json::from_slice(&stored).unwrap(),
+            |_| unreachable!(),
+        )
         .unwrap();
     assert_eq!(levels(&resumed), [2, 1]);
-    assert_eq!(resumed.dormant_effects().map(|e| e.name).collect::<Vec<_>>(), names);
+    assert_eq!(
+        resumed
+            .dormant_effects()
+            .map(|e| e.name)
+            .collect::<Vec<_>>(),
+        names
+    );
 }
 
 /// CRT can start a painkiller in play, so an imported one is a row of the
@@ -287,20 +316,41 @@ fn an_imported_painkiller_is_extended_by_the_next_dose() {
     assert!(!save.warnings().contains(KEPT) && !save.warnings().contains(OMITTED));
     let mut world = start(&save);
     assert!(listed(&world).is_empty());
-    assert_eq!(world.native_modifiers().filter(|m| m.id == "pkill1").count(), 1);
+    assert_eq!(
+        world
+            .native_modifiers()
+            .filter(|m| m.id == "pkill1")
+            .count(),
+        1
+    );
     let dose = crt_core::Dose {
         id: "pkill1",
         seconds: 100,
         ..Default::default()
     };
-    assert_eq!(world.take_dose(dose).unwrap(), crt_core::DoseOutcome::Extended);
-    assert_eq!(world.native_modifiers().filter(|m| m.id == "pkill1").count(), 1);
+    assert_eq!(
+        world.take_dose(dose).unwrap(),
+        crt_core::DoseOutcome::Extended
+    );
+    assert_eq!(
+        world
+            .native_modifiers()
+            .filter(|m| m.id == "pkill1")
+            .count(),
+        1
+    );
     let stored = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
     let mut resumed = start(&save);
     resumed
-        .restore_snapshot(&serde_json::from_slice(&stored).unwrap(), |_| unreachable!())
+        .restore_snapshot(
+            &serde_json::from_slice(&stored).unwrap(),
+            |_| unreachable!(),
+        )
         .unwrap();
-    assert_eq!(serde_json::to_vec(&resumed.snapshot().unwrap()).unwrap(), stored);
+    assert_eq!(
+        serde_json::to_vec(&resumed.snapshot().unwrap()).unwrap(),
+        stored
+    );
 }
 
 /// BN drops an effect that no effect type has, for example from a removed mod.
@@ -318,11 +368,15 @@ fn an_unknown_effect_is_omitted() {
 /// has other entries without behaviour: another time, level or none at all.
 #[test]
 fn a_save_refuses_an_import_with_other_entries() {
-    let hallu = |seconds, intensity| save_with(vec![row("hallu", 12, "num_bp", seconds, intensity)]);
+    let hallu =
+        |seconds, intensity| save_with(vec![row("hallu", 12, "num_bp", seconds, intensity)]);
     let stored = serde_json::to_vec(&start(&hallu(30, 1)).snapshot().unwrap()).unwrap();
     for other in [hallu(31, 1), hallu(30, 2), save_with(vec![])] {
         assert!(start(&other)
-            .restore_snapshot(&serde_json::from_slice(&stored).unwrap(), |_| unreachable!())
+            .restore_snapshot(
+                &serde_json::from_slice(&stored).unwrap(),
+                |_| unreachable!()
+            )
             .is_err());
     }
 }
