@@ -1579,7 +1579,11 @@ fn filled_vessels_and_goods_of_the_resident_are_listed() {
         } else {
             vec![theirs("knife_combat")]
         };
-        expected.push(if is_new { theirs("knife_combat") } else { theirs("jerky") });
+        expected.push(if is_new {
+            theirs("knife_combat")
+        } else {
+            theirs("jerky")
+        });
         expected.push("Bye.".to_owned());
         assert_eq!(texts(&w), expected);
         setup.resume(&w);
