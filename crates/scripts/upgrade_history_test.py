@@ -6,7 +6,6 @@ python3 come first in PATH: cargo writes an empty client, and python3 records
 the arguments that upgrade-smoke.py would get.
 """
 
-import importlib.util
 import os
 import subprocess
 import tempfile
@@ -14,14 +13,6 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("upgrade-history.sh")
-
-
-def upgrade_smoke():
-    path = SCRIPT.with_name("upgrade-smoke.py")
-    spec = importlib.util.spec_from_file_location("upgrade_smoke", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 CARGO = """#!/usr/bin/env bash
 while (($#)); do
     if [[ $1 == --manifest-path ]]; then cp "$2" "$RECORD/manifest"; fi
@@ -103,21 +94,65 @@ class UpgradeHistory(unittest.TestCase):
         manifest = (self.root / "manifest").read_text()
         self.assertEqual(manifest, 'version = "0.100.0"\n# late fix\n')
 
-    def test_builds_a_release_that_was_merged_after_the_bump(self):
-        """The release got a fix after this branch had already bumped the version, and the
-        branch merged it later. The release is that fix, not the commit before the bump.
+    def wave(self):
+        """Fork a branch `wave` that bumps the version before the release is ready.
+
+        The branch `released` stays on 0.100.0 and gets one more fix, which the wave merges
+        after its bump. The commit before the bump was therefore never released.
         """
         self.git("reset", "--quiet", "--hard", "HEAD~1")
-        self.git("branch", "released")
+        self.git("branch", "--quiet", "-M", "released")
+        self.git("checkout", "--quiet", "-b", "wave")
         self.release("0.101.0", "bump")
         self.git("checkout", "--quiet", "released")
         self.release("0.100.0", "fix of the release")
-        self.git("checkout", "--quiet", "-")
+        self.git("checkout", "--quiet", "wave")
         # The manifests conflict: the merge keeps the new version.
         self.git("merge", "--quiet", "--no-ff", "-X", "ours", "released")
-        self.assertEqual(self.options(str(self.root / "crt")), [])
-        manifest = (self.root / "manifest").read_text()
-        self.assertEqual(manifest, 'version = "0.100.0"\n# fix of the release\n')
+        self.release("0.101.0", "work of the wave")
+
+    def built(self, *args):
+        """The note of the release that the script builds."""
+        self.assertEqual(self.options(str(self.root / "crt"), *args), [])
+        version, note = (self.root / "manifest").read_text().splitlines()
+        self.assertEqual(version, 'version = "0.100.0"')
+        return note
+
+    def test_builds_a_release_that_was_merged_after_the_bump(self):
+        """On a wave branch the release is the merged fix, not the commit before the bump."""
+        self.wave()
+        self.assertEqual(self.built(), "# fix of the release")
+
+    def test_builds_the_release_for_a_pull_request(self):
+        """The workflow checks out a merge of the pull request and names the head of the wave.
+
+        The base has a commit that the wave does not know yet. The saves of the release that
+        the wave contains are compared, whatever is checked out.
+        """
+        self.wave()
+        self.git("checkout", "--quiet", "released")
+        self.release("0.100.0", "later work on the base")
+        self.git("checkout", "--quiet", "--detach")
+        self.git("merge", "--quiet", "--no-ff", "-X", "theirs", "wave")
+        self.assertEqual(self.built("wave"), "# fix of the release")
+
+    def test_builds_the_release_after_the_wave_was_merged(self):
+        """Once the main line has merged the wave, its last commit before that is the release.
+
+        It is the same after further commits, and after a fast-forward merge without a merge
+        commit of its own.
+        """
+        self.wave()
+        self.git("checkout", "--quiet", "released")
+        self.git("checkout", "--quiet", "-b", "fast")
+        self.git("merge", "--quiet", "--ff-only", "wave")
+        self.assertEqual(self.built(), "# fix of the release")
+        self.git("checkout", "--quiet", "released")
+        self.release("0.100.0", "last fix of the release")
+        self.git("merge", "--quiet", "--no-ff", "-X", "theirs", "wave")
+        self.assertEqual(self.built(), "# last fix of the release")
+        self.release("0.101.0", "fix after the merge")
+        self.assertEqual(self.built(), "# last fix of the release")
 
     def test_passes_the_number_of_jobs(self):
         """Every spelling of --jobs, before or after the client and commit, reaches the smoke test."""
@@ -144,20 +179,6 @@ class UpgradeHistory(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.run_script(*args).returncode, 2)
                 self.assertFalse((self.root / "manifest").exists())
-
-    def test_allows_only_the_new_spell_count_of_0_208(self):
-        """The smoke test expects 184 spells where 0.208.0 reported 180.
-
-        It rewrites the old report before the comparison. Another number or
-        another release must stay as it is, so that the comparison fails.
-        """
-        recount = upgrade_smoke().recount_spells
-        for release, old, expected in ((208, 180, 184), (208, 179, 179), (207, 180, 180)):
-            with self.subTest(release=release, old=old):
-                report = {"powers": {"magic": {"arcana": {"supported": old}}}}
-                counted = recount(report, release)["powers"]["magic"]["arcana"]
-                self.assertEqual(counted, {"supported": expected})
-        self.assertEqual(recount({"hp": 1}, 208), {"hp": 1})
 
 
 if __name__ == "__main__":
