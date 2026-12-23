@@ -19,7 +19,9 @@ impl Row<'_> {
     /// BN thousandths. Negative damage is a reinforcement.
     fn damage(&self) -> Result<i32> {
         // Older saves have `damage` in whole steps, which wins over `damaged`.
-        if let Some(steps) = self.raw.get("damage").filter(|_| upkeep()) {
+        // Only guns and their mods read it so; other items keep the old rule.
+        let gun = upkeep() && matches!(self.def.kind.as_str(), "GUN" | "GUNMOD");
+        if let Some(steps) = self.raw.get("damage").filter(|_| gun) {
             let steps: f64 =
                 serde_json::from_value(steps.clone()).context("invalid BN item damage")?;
             let most = self.def.gun_durability.map_or(4, |d| d.max_damage);

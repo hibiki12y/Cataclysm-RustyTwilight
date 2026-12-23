@@ -89,12 +89,8 @@ impl Inventory<'_> {
             // magazine. BN never reads the mark.
             "magazine_converted" => true,
             // CRT cannot fire some guns, and then neither has a meaning.
-            "item::mode" => row.def.kind == "GUN" || self.data.gun_stats(row.kind).is_some(),
-            // From the wave of the gun repair a gun that CRT cannot fire keeps
-            // its dirt for the fault that goes with it.
-            "dirt" => {
-                !super::wear::upkeep() && row.def.kind == "GUN"
-                    || self.data.gun_stats(row.kind).is_some()
+            "item::mode" | "dirt" => {
+                row.def.kind == "GUN" || self.data.gun_stats(row.kind).is_some()
             }
             "gas_absorbed" | "overwrite_env_resist" => {
                 self.data.gas_mask_filter(row.kind).is_some()
