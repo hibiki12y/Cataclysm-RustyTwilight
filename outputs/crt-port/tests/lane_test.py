@@ -13,6 +13,7 @@ REAL = "crt-port/wave-02"  # the newest state of the game with rule waves
 LANE = str(HERE.parent / "lane.py")
 SLEEP = f"7{os.getpid()}"  # finds the processes of this run
 HOME = pathlib.Path(tempfile.mkdtemp(prefix="lane-test-"))
+unittest.addModuleCleanup(shutil.rmtree, HOME, ignore_errors=True)
 ROOT, REPO = HOME / "root", HOME / "repo"
 MEMORY = HOME / "meminfo"
 os.environ.update(CRT_FLOW_ROOT=str(ROOT), CRT_FLOW_REPO=str(REPO), CRT_LANE_WAIT="60",
@@ -97,10 +98,6 @@ class Lanes(unittest.TestCase):
         assert "DONE code=0" in out, out
         assert "seed/" in call("main:trunk", "seed")
         cls.seed = next(lane.SEEDS.glob("[0-9a-f]*"))
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(HOME, ignore_errors=True)
 
     def lane(self, name):
         self.assertIn("(none)", call(f"main:{name}", "open"))
