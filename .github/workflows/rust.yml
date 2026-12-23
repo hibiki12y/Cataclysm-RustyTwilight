@@ -54,6 +54,9 @@ jobs:
       - name: Verify BN mission sites and detect changes to the source data
         if: matrix.rust == 'stable'
         run: python3 crates/scripts/check-mission-mapgen.py --self-test
+      - name: Test the choice of the previous release and its options
+        if: matrix.rust == 'stable'
+        run: python3 crates/scripts/upgrade_history_test.py
 
   upgrade:
     runs-on: ubuntu-24.04
