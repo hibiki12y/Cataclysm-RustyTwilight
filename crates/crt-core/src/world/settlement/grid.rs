@@ -4,7 +4,7 @@
 //! their configured kJ per interval, and watchers switch on at min_power.
 
 use super::{index, point, Device, Site, World, SECOND};
-use crate::{Calendar, Map, Point};
+use crate::{catalog::Special, Calendar, Map, Point};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
@@ -29,6 +29,13 @@ impl Site {
                 let tile = map.at(p).expect("map cell");
                 if let Some(device) = tile.furniture.and_then(|f| f.site.device.as_ref()) {
                     site.devices.insert(index(map, p), device.clone());
+                }
+                let countdown = tile
+                    .furniture
+                    .and_then(|f| f.site.special.as_ref())
+                    .filter(|s| matches!(s, Special::Countdown { .. }));
+                if let Some(countdown) = countdown {
+                    site.countdowns.insert(index(map, p), countdown.clone());
                 }
             }
         }

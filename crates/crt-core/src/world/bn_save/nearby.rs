@@ -326,6 +326,7 @@ impl Nearby {
         };
         let mut conditions = Conditions::default();
         let mut extras = extras::Extras::default();
+        let mut tiles = vec![];
         for y in oy / 24..oy / 24 + 5 {
             for x in ox / 24..ox / 24 + 5 {
                 let path = format!(
@@ -349,7 +350,14 @@ impl Nearby {
                     let at = area
                         .local([sx * 12, sy * 12, z])
                         .context("BN submap outside import")?;
-                    conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
+                    conditions.read_submap(
+                        at,
+                        &sm.fields,
+                        &sm.active_furniture,
+                        sm.version,
+                        &mut tiles,
+                        inventory,
+                    )?;
                     extras.read_submap(at, sm.extras)?;
                     let terrain = sm
                         .terrain
@@ -398,6 +406,7 @@ impl Nearby {
         if !starting && area.chunks.is_empty() {
             return Ok(None);
         }
+        area.resolve_active_tiles(tiles, inventory)?;
         area.resolve_vehicle_cables(inventory)?;
         area.validate(player, starting)?;
         if area.chunks.len() < 100 {

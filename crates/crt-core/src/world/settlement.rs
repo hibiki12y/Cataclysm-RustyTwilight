@@ -30,8 +30,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{items::has_flag, World};
+use super::{gates, items::has_flag, World};
 use crate::{
+    catalog::Special,
     crafting::{Consumption, RecipeCatalog},
     random::Random,
     Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
@@ -78,6 +79,16 @@ struct Site {
     /// Whether those squares of an imported map lay under the open sky before.
     #[serde(skip)]
     ceilings: BTreeMap<u32, bool>,
+    /// Elapsed second at which the countdown of a square ends.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    timers: BTreeMap<u32, u64>,
+    /// The countdown furniture of the floor.
+    #[serde(skip)]
+    countdowns: BTreeMap<u32, Special>,
+    /// The deadlines that the import gave. A saved rest can be longer than
+    /// the timer of the definition.
+    #[serde(skip)]
+    start_timers: BTreeMap<u32, u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -254,6 +265,15 @@ impl Site {
     fn update_fixture(&mut self, i: u32, old: Cell<'_>, cell: Cell<'_>) {
         if old.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id) {
             self.tanks.remove(&i);
+            self.timers.remove(&i);
+            self.countdowns.remove(&i);
+            let countdown = cell
+                .furniture
+                .and_then(|f| f.site.special.as_ref())
+                .filter(|s| matches!(s, Special::Countdown { .. }));
+            if let Some(countdown) = countdown {
+                self.countdowns.insert(i, countdown.clone());
+            }
         }
         self.devices.remove(&i);
         if let Some(d) = cell.furniture.and_then(|f| f.site.device.as_ref()) {
@@ -462,8 +482,49 @@ impl<'a> World<'a> {
         });
     }
 
+    /// Countdown furniture changes when its time is up, on every floor, by
+    /// the global clock. Only imported grids run them. Returns whether the
+    /// active floor changed.
+    fn advance_tile_timers(&mut self, start: u64) -> bool {
+        if !self.in_wave(gates::B_ACTIVE_TILES) || !self.has_native_networks() {
+            return false;
+        }
+        let now = self.elapsed_moves / SECOND;
+        let active = self.active_zone().to_owned();
+        let mut due = Vec::new();
+        for (id, site) in &mut self.settlement.as_mut().expect("native grid").zones {
+            for (&i, countdown) in &site.countdowns {
+                if let Special::Countdown { seconds, next } = countdown {
+                    let end = *site
+                        .timers
+                        .entry(i)
+                        .or_insert(start / SECOND + u64::from(*seconds));
+                    if end <= now {
+                        due.push((id.clone(), i, next.clone()));
+                    }
+                }
+            }
+        }
+        let mut changed = false;
+        for (id, i, next) in due {
+            let next = next.and_then(|name| self.map.catalog().furniture(&name));
+            let Some(map) = self.zone_map(&id) else {
+                continue;
+            };
+            let p = point(map, i);
+            let Some(mut cell) = map.at(p) else {
+                continue;
+            };
+            cell.furniture = next;
+            changed |= id == active;
+            self.edit_floor(&id, p, cell).expect("visited zone");
+        }
+        changed
+    }
+
     pub(super) fn advance_settlement(&mut self, start: u64) {
         let mut changed = self.settle_floor();
+        changed |= self.advance_tile_timers(start);
         changed |= self.advance_networks(start);
         if self.food_temperature_enabled()
             && start / (60 * SECOND) != self.elapsed_moves / (60 * SECOND)

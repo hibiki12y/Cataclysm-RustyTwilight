@@ -292,7 +292,25 @@ impl BnSave {
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet, start.boarding.as_ref())?;
         if let Some(wiring) = &self.wiring {
-            w.enable_native_networks(wiring)?;
+            // Forest halves the wind of a turbine.
+            let forest = self
+                .native_areas()
+                .flat_map(|area| {
+                    let [x, y, z] = area.origin;
+                    area.actors
+                        .labels
+                        .iter()
+                        .filter(|(_, id)| matches!(id.as_str(), "forest" | "forest_water"))
+                        .map(move |(&i, _)| {
+                            [
+                                x.div_euclid(24) + i32::from(i % 5),
+                                y.div_euclid(24) + i32::from(i / 5),
+                                z,
+                            ]
+                        })
+                })
+                .collect();
+            w.enable_native_networks(wiring, forest)?;
         }
         if self.includes_floors() {
             w.validate_native_floors()?;

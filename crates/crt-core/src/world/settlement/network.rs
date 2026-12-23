@@ -1,7 +1,20 @@
 //! BN stores electricity in individual furniture batteries, never on a
 //! connected component. Joining or splitting a network changes reachability
 //! only. The charged banks stay on their original squares and floors.
+//!
+//! Imported worlds under the active tile rule first bring every device from
+//! the clock that BN saved to the turn of the save, one device at a time in
+//! BN's order, and switch furniture after the last grid. Running minutes keep
+//! the released order instead (sources, consumers, chargers, switches), at the
+//! boundaries of BN's calendar.
+use super::tiles::{self, Span, Wind};
 use super::{index, point, Device, GridPower, Map, Point, Settlement, Site, World, SECOND};
+use crate::{
+    catalog::Special,
+    map::conditions::{ActiveTile, TileState},
+    world::gates,
+    Calendar, Weather,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -48,6 +61,9 @@ pub(super) struct Networks {
     links: Vec<Edge>,
     #[serde(skip)]
     roots: Arc<BTreeMap<Node, Node>>,
+    /// Overmap tiles whose forest halves the wind.
+    #[serde(skip)]
+    forest: Arc<BTreeSet<Node>>,
 }
 
 impl Networks {
@@ -76,6 +92,7 @@ impl Networks {
         Ok(Self {
             links: wiring.links,
             roots: Arc::new(roots),
+            forest: Arc::default(),
         })
     }
 
@@ -92,11 +109,12 @@ impl Networks {
             elapsed > 0 || original.links == updated.links,
             "changed initial power links"
         );
-        Self::build(Wiring {
+        let mut restored = Self::build(Wiring {
             nodes: original.roots.keys().copied().collect(),
             links: updated.links.clone(),
-        })
-        .map(Some)
+        })?;
+        restored.forest = original.forest.clone();
+        Ok(Some(restored))
     }
 
     fn node(&self, map: &Map<'_>, p: Point) -> Option<Node> {
@@ -122,7 +140,15 @@ impl Site {
         banks
     }
 
-    pub(super) fn validate_banks(&self, map: &Map<'_>, native: bool, elapsed: u64) -> Result<()> {
+    /// `caught_up` banks differ from the import at the start. They are
+    /// compared with the fresh world instead.
+    pub(super) fn validate_banks(
+        &self,
+        map: &Map<'_>,
+        native: bool,
+        elapsed: u64,
+        caught_up: bool,
+    ) -> Result<()> {
         ensure!(
             self.banks.is_some() == native,
             "missing or unexpected power banks"
@@ -134,7 +160,7 @@ impl Site {
         ensure!(
             self.stored_kj == 0
                 && expected.keys().eq(banks.keys())
-                && (elapsed > 0 || *banks == expected)
+                && (elapsed > 0 || caught_up || *banks == expected)
                 && banks.iter().all(
                     |(i, n)| matches!(&self.devices[i],Device::Battery{capacity} if n<=capacity)
                 ),
@@ -161,6 +187,10 @@ struct Circuit {
     banks: Vec<Bank>,
     devices: Vec<(String, u32, Device)>,
     chargers: Vec<(String, Point, u32)>,
+    /// Rated watts of each panel and current watts of each turbine. BN
+    /// rounds them one by one.
+    panels: Vec<u32>,
+    turbines: Vec<u64>,
 }
 
 impl Circuit {
@@ -173,7 +203,8 @@ impl Circuit {
         });
     }
 
-    fn transfer(&mut self, settlement: &mut Settlement, amount: u64, charge: bool) {
+    /// Returns what did not fit, or what the banks could not pay.
+    fn transfer(&mut self, settlement: &mut Settlement, amount: u64, charge: bool) -> u64 {
         let mut left = amount;
         for b in &mut self.banks {
             if left == 0 {
@@ -205,6 +236,7 @@ impl Circuit {
                 .expect("native banks")
                 .insert(b.tile, b.stored_kj);
         }
+        left
     }
 
     fn tick(
@@ -231,6 +263,52 @@ impl Circuit {
             }
         }
         self.transfer(settlement, production, true);
+        self.consume(settlement, ticks, switches);
+    }
+
+    /// One calendar minute of the active tile rule, over (`from`, `to`].
+    fn calendar_tick(
+        &mut self,
+        settlement: &mut Settlement,
+        from: u64,
+        to: u64,
+        sunlight: f32,
+        switches: &mut Vec<(String, u32, String)>,
+    ) {
+        let calendar = settlement.calendar;
+        let ticks = |period: u32| calendar.ticks_between(from, to, u64::from(period));
+        let mut production = 0;
+        if ticks(600) > 0 {
+            production += self
+                .panels
+                .iter()
+                .map(|&w| tiles::solar_kj(w, sunlight))
+                .sum::<u64>();
+        }
+        if ticks(300) > 0 {
+            production += self
+                .turbines
+                .iter()
+                .map(|&w| tiles::wind_kj(w, 1))
+                .sum::<u64>();
+        }
+        for (_, _, d) in &self.devices {
+            if let Device::Steady { kj, period, .. } = d {
+                if *kj < 0 {
+                    production += u64::from(kj.unsigned_abs()) * ticks(*period);
+                }
+            }
+        }
+        self.transfer(settlement, production, true);
+        self.consume(settlement, ticks, switches);
+    }
+
+    fn consume(
+        &mut self,
+        settlement: &mut Settlement,
+        ticks: impl Fn(u32) -> u64,
+        switches: &mut Vec<(String, u32, String)>,
+    ) {
         for (zone, i, device) in std::mem::take(&mut self.devices) {
             match device {
                 Device::Steady {
@@ -256,7 +334,12 @@ impl Circuit {
 }
 
 impl World<'_> {
-    pub(in crate::world) fn enable_native_networks(&mut self, wiring: &Wiring) -> Result<()> {
+    pub(in crate::world) fn enable_native_networks(
+        &mut self,
+        wiring: &Wiring,
+        forest: BTreeSet<Node>,
+    ) -> Result<()> {
+        let modern = self.in_wave(gates::B_ACTIVE_TILES);
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -267,7 +350,12 @@ impl World<'_> {
         let mut hash = crate::fingerprint::Fingerprint::new();
         hash.record(&(s.rules, wiring))?;
         s.rules = hash.finish();
-        s.networks = Some(Networks::build(wiring.clone())?);
+        if modern {
+            s.rules = self.map.catalog().tile_hash(s.rules)?;
+        }
+        let mut networks = Networks::build(wiring.clone())?;
+        networks.forest = Arc::new(forest);
+        s.networks = Some(networks);
         let active = self.zones.active.as_deref().unwrap_or("valley");
         for (id, site) in &mut s.zones {
             let map = if id == active {
@@ -278,7 +366,225 @@ impl World<'_> {
             site.banks = Some(site.initial_banks(map));
             site.stored_kj = 0;
         }
+        if modern {
+            self.catch_up_tiles();
+        }
         Ok(())
+    }
+
+    /// Sum of BN's sunlight samples over the turns (`from`, `to`), with the
+    /// weather of this campaign.
+    fn sunlight_between(&self, from: i64, to: i64) -> f32 {
+        let s = self.settlement.as_ref().expect("settlement");
+        let data = self.map.catalog();
+        // Absolute time: turn zero is the start of the first spring.
+        let Ok(absolute) = Calendar::new(0, 0, s.calendar.season_days()) else {
+            return 0.0;
+        };
+        tiles::sunlight(from, to, |turn| {
+            let Some(moves) = u64::try_from(turn)
+                .ok()
+                .and_then(|t| t.checked_mul(SECOND))
+            else {
+                return 0.0;
+            };
+            let modifier = self.environment.as_ref().map_or(0.0, |e| {
+                f32::from(data.weather_at(absolute, e.seed, moves).light_modifier)
+            });
+            absolute.at(moves).solar_light + modifier
+        })
+    }
+
+    /// The wind that a turbine on this square sees.
+    fn wind_at(
+        &self,
+        map: &Map<'_>,
+        p: Point,
+        node: Node,
+        weather: Option<&Weather>,
+    ) -> Wind {
+        let blocked = weather.is_some_and(|w| {
+            let upwind = crate::Direction::ALL[((usize::from(w.wind_degrees) + 22) / 45) % 8];
+            p.neighbor(upwind)
+                .and_then(|p| map.at(p))
+                .is_some_and(|c| crate::world::items::has_flag(c, "BLOCK_WIND"))
+        });
+        Wind {
+            global: weather.map_or(1.0, |w| f64::from(w.wind_kmh) / 3.6),
+            z: node[2],
+            forest: self.networks().is_some_and(|n| n.forest.contains(&node)),
+            blocked,
+        }
+    }
+
+    /// BN's first update after the load: every device runs once from its
+    /// saved clock to the turn of the save, with its saved parameters. A
+    /// square without a record was never behind.
+    fn catch_up_tiles(&mut self) {
+        type Key = (i32, i32, i32, i32, i32);
+        let calendar = self.settlement.as_ref().expect("settlement").calendar;
+        let now = calendar.seconds(0) as i64;
+        let weather = self
+            .environment
+            .as_ref()
+            .map(|e| self.map.catalog().weather_at(calendar, e.seed, 0));
+        let mut rows = self.circuits(0);
+        let mut grids = BTreeMap::<Node, Vec<(Key, String, u32)>>::new();
+        let s = self.settlement.as_ref().expect("settlement");
+        let net = s.networks.as_ref().expect("native networks");
+        for (id, site) in &s.zones {
+            let map = self.zone_map(id).expect("registered floor");
+            for &i in site.devices.keys().chain(site.countdowns.keys()) {
+                let p = point(map, i);
+                let Some(node) = net.node(map, p) else {
+                    continue;
+                };
+                let [x, y, z] = map.absolute_position(p).expect("native square");
+                let key = (x.div_euclid(12), y.div_euclid(12), z, x, y);
+                grids
+                    .entry(net.roots[&node])
+                    .or_default()
+                    .push((key, id.clone(), i));
+            }
+        }
+        let mut samples = BTreeMap::new();
+        let mut switches = Vec::<(String, u32, Option<String>)>::new();
+        for (root, mut devices) in grids {
+            devices.sort();
+            let circuit = rows.entry(root).or_default();
+            for (_, zone, i) in devices {
+                let map = self.zone_map(&zone).expect("registered floor");
+                let p = point(map, i);
+                let record = map.conditions.as_ref().and_then(|c| {
+                    let at = c
+                        .devices
+                        .binary_search_by_key(&(p.y, p.x), |t| (t.position.y, t.position.x))
+                        .ok()?;
+                    Some(c.devices[at].clone())
+                });
+                let site = &self.settlement.as_ref().expect("settlement").zones[&zone];
+                let record = record.or_else(|| {
+                    let state = match (site.devices.get(&i), site.countdowns.get(&i)) {
+                        (Some(Device::Watcher { min_kj, powered }), _) => TileState::Watcher {
+                            min_power: i32::try_from(*min_kj).unwrap_or(i32::MAX),
+                            next: Some(powered.clone()),
+                        },
+                        (None, Some(Special::Countdown { seconds, next })) => {
+                            TileState::Countdown {
+                                ticks: -1,
+                                timer: *seconds,
+                                next: next.clone(),
+                            }
+                        }
+                        _ => return None,
+                    };
+                    Some(ActiveTile {
+                        position: p,
+                        last: i32::try_from(now).unwrap_or(i32::MAX),
+                        state,
+                    })
+                });
+                let Some(ActiveTile { last, state, .. }) = record else {
+                    continue;
+                };
+                let span = Span {
+                    last: i64::from(last),
+                    now,
+                };
+                let node = self
+                    .networks()
+                    .and_then(|n| n.node(map, p))
+                    .expect("connected square");
+                match state {
+                    TileState::Solar { power } => {
+                        if let Some((from, to)) = span.solar() {
+                            let sun = *samples
+                                .entry(from)
+                                .or_insert_with(|| self.sunlight_between(from, to));
+                            let kj = tiles::solar_kj(power, sun);
+                            circuit.transfer(self.settlement.as_mut().expect("grid"), kj, true);
+                        }
+                    }
+                    TileState::Wind { power } => {
+                        let wind = self.wind_at(map, p, node, weather.as_ref());
+                        let kj = tiles::wind_kj(tiles::wind_watts(power, wind), span.ticks(300));
+                        circuit.transfer(self.settlement.as_mut().expect("grid"), kj, true);
+                    }
+                    TileState::Charger { power } => {
+                        let limit = tiles::charger_kj(power, now - span.last)
+                            .min(circuit.power.stored_kj);
+                        let used = self.charge_ground_cells(&zone, p, limit);
+                        circuit.transfer(self.settlement.as_mut().expect("grid"), used, false);
+                    }
+                    TileState::Steady { power, every, next } => {
+                        let amount = i64::from(power).saturating_mul(span.ticks(i64::from(every)));
+                        let rest = circuit.transfer(
+                            self.settlement.as_mut().expect("grid"),
+                            amount.unsigned_abs(),
+                            amount < 0,
+                        );
+                        if rest > 0 && next.is_some() {
+                            switches.push((zone, i, next));
+                        }
+                    }
+                    TileState::Watcher { min_power, next } => {
+                        if next.is_some()
+                            && circuit.power.stored_kj as i64 >= i64::from(min_power)
+                        {
+                            switches.push((zone, i, next));
+                        }
+                    }
+                    TileState::Countdown { ticks, timer, next } => {
+                        let left = tiles::remaining(ticks, timer, now - span.last);
+                        if left <= 0 {
+                            switches.push((zone, i, next));
+                        } else {
+                            let site = self
+                                .settlement
+                                .as_mut()
+                                .and_then(|s| s.zones.get_mut(&zone))
+                                .expect("registered site");
+                            site.timers.insert(i, left as u64);
+                            site.start_timers.insert(i, left as u64);
+                        }
+                    }
+                    // Vehicles and other grids are out of reach.
+                    TileState::Connector { .. }
+                    | TileState::GridLink { .. }
+                    | TileState::Portal { .. } => {}
+                }
+            }
+        }
+        let active = self.zones.active.as_deref().unwrap_or("valley").to_owned();
+        let mut changed = false;
+        for (id, i, name) in switches {
+            let map = if id == active {
+                changed = true;
+                &mut self.map
+            } else {
+                &mut Arc::make_mut(self.zones.parked.get_mut(&id).expect("registered floor")).map
+            };
+            let next = match name.as_deref() {
+                None | Some("f_null") => None,
+                Some(name) => match map.catalog().furniture(name) {
+                    Some(next) => Some(next),
+                    None => continue,
+                },
+            };
+            let p = point(map, i);
+            let mut cell = map.at(p).expect("device square");
+            cell.furniture = next;
+            // The start of the game, not work of the player: no edit.
+            let old = map.rebuild_tile(p, cell);
+            self.settlement
+                .as_mut()
+                .and_then(|s| s.zones.get_mut(&id))
+                .expect("registered site")
+                .update_fixture(i, old, cell);
+        }
+        if changed {
+            self.refresh_senses();
+        }
     }
 
     fn networks(&self) -> Option<&Networks> {
@@ -298,6 +604,7 @@ impl World<'_> {
             .as_ref()
             .map(|e| self.map.catalog().weather_at(s.calendar, e.seed, now));
         let sun = s.calendar.at(now).solar_light;
+        let modern = self.in_wave(gates::B_ACTIVE_TILES);
         for (id, site) in &s.zones {
             let map = self.zone_map(id).expect("registered floor");
             for (&i, d) in &site.devices {
@@ -306,7 +613,25 @@ impl World<'_> {
                     continue;
                 };
                 let c = rows.entry(wiring.roots[&node]).or_default();
-                c.power.observe(map, p, d, sun, weather.as_ref());
+                match d {
+                    // BN asks for no open sky.
+                    Device::Solar { watts } if modern => {
+                        c.panels.push(*watts);
+                        let light = if sun > 0.0 {
+                            (sun + weather.as_ref().map_or(0.0, |w| f32::from(w.light_modifier))).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        c.power.solar_watts += (*watts as f32 * light / 100.0) as u64;
+                    }
+                    Device::Wind { watts } if modern => {
+                        let wind = self.wind_at(map, p, node, weather.as_ref());
+                        let now = tiles::wind_watts(*watts, wind);
+                        c.turbines.push(now);
+                        c.power.wind_watts += now;
+                    }
+                    _ => c.power.observe(map, p, d, sun, weather.as_ref()),
+                }
                 match d {
                     Device::Battery { capacity } => {
                         let stored = site.banks.as_ref().expect("native bank")[&i];
@@ -384,16 +709,46 @@ impl World<'_> {
         if !self.has_native_networks() {
             return false;
         }
+        let minute_moves = 60 * SECOND;
+        let calendar = self.settlement.as_ref().expect("settlement").calendar;
+        let modern = self.in_wave(gates::B_ACTIVE_TILES);
         let mut changed = false;
-        for minute in start / (60 * SECOND) + 1..=self.elapsed_moves / (60 * SECOND) {
-            let mut rows = self.circuits(minute * 60 * SECOND);
+        let mut time = start;
+        loop {
+            // Chargers count elapsed minutes. Under the active tile rule
+            // everything else follows the minutes of the calendar.
+            let elapsed = (time / minute_moves + 1) * minute_moves;
+            let boundary = modern.then(|| calendar.next_tick(time, 60)).flatten();
+            time = boundary.map_or(elapsed, |b| b.min(elapsed));
+            if time > self.elapsed_moves {
+                break;
+            }
+            let minute = time / minute_moves;
+            let mut rows = self.circuits(time);
             let mut switches = vec![];
+            // Every panel of this boundary shares one sum.
+            let sunlight = (boundary == Some(time) && calendar.seconds(time) % 600 == 0)
+                .then(|| {
+                    let to = calendar.seconds(time) as i64;
+                    self.sunlight_between(to - 600, to)
+                })
+                .unwrap_or(0.0);
             for c in rows.values_mut() {
-                c.tick(
-                    self.settlement.as_mut().expect("native settlement"),
-                    minute,
-                    &mut switches,
-                );
+                let settlement = self.settlement.as_mut().expect("native settlement");
+                if !modern {
+                    c.tick(settlement, minute, &mut switches);
+                } else if boundary == Some(time) {
+                    c.calendar_tick(
+                        settlement,
+                        time.saturating_sub(minute_moves),
+                        time,
+                        sunlight,
+                        &mut switches,
+                    );
+                }
+                if time != elapsed {
+                    continue;
+                }
                 for (zone, p, watts) in std::mem::take(&mut c.chargers) {
                     // Carry fractional kJ across minute boundaries without
                     // adding a separate serializable timer for each tile.

@@ -212,6 +212,63 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// Active furniture that has no device. Bound by `Catalog::tile_hash`,
+    /// outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) special: Option<Special>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum Special {
+    Connector,
+    /// A missing next furniture removes the square's furniture.
+    Countdown {
+        seconds: u32,
+        next: Option<String>,
+    },
+    GridLink,
+    Portal,
+}
+
+impl Special {
+    fn read(active: &Value) -> Option<Self> {
+        let v = &active[1];
+        Some(match active[0].as_str()? {
+            "vehicle_connector" => Self::Connector,
+            "countdown" => Self::Countdown {
+                seconds: v
+                    .get("timer")
+                    .map_or(Some(5), duration)
+                    .and_then(|n| u32::try_from(n).ok())?,
+                next: v["transform"]["id"]
+                    .as_str()
+                    .filter(|&id| !id.is_empty() && id != "f_null")
+                    .map(str::to_owned),
+            },
+            "grid_link" => Self::GridLink,
+            "portal" => Self::Portal,
+            _ => return None,
+        })
+    }
+}
+
+impl SiteRules {
+    /// The BN type name of the active data of this furniture.
+    pub(crate) fn active_kind(&self) -> Option<&'static str> {
+        Some(match (&self.device, &self.special) {
+            (Some(Device::Battery { .. }), _) => "battery",
+            (Some(Device::Solar { .. }), _) => "solar",
+            (Some(Device::Wind { .. }), _) => "wind",
+            (Some(Device::Charger { .. }), _) => "charger",
+            (Some(Device::Steady { .. }), _) => "steady_consumer",
+            (Some(Device::Watcher { .. }), _) => "charge_watcher",
+            (None, Some(Special::Connector)) => "vehicle_connector",
+            (None, Some(Special::Countdown { .. })) => "countdown",
+            (None, Some(Special::GridLink)) => "grid_link",
+            (None, Some(Special::Portal)) => "portal",
+            (None, None) => return None,
+        })
+    }
 }
 
 impl SiteRules {
@@ -245,6 +302,7 @@ impl SiteRules {
         }
         if let Some(active) = &s.active {
             self.device = Device::read(active);
+            self.special = Special::read(active);
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
@@ -370,6 +428,18 @@ impl Catalog {
 }
 
 impl Catalog {
+    /// Extend the site rules by the active furniture without a device.
+    pub(crate) fn tile_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("active_tiles", site))?;
+        for (name, entry) in &self.furniture.entries {
+            if let Some(special) = &entry.site.special {
+                hash.record(&(name, special))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+
     /// Extend the site rules by what rule wave 2 reads of a tile that breaks.
     /// Older games neither use nor record it.
     pub(crate) fn smash_hash(&self, site: u64) -> Result<u64> {
