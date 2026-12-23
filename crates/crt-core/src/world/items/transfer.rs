@@ -798,17 +798,19 @@ mod state_tests {
             s.vars.insert("item_label".into(), "Ada".into());
         })
         .unwrap();
-        let report = w.transfer(
-            TransferPlace::Ground(HERE),
-            TransferWhat::Everything,
-            TransferPlace::Bag,
-        )
-        .unwrap();
+        let report = w
+            .transfer(
+                TransferPlace::Ground(HERE),
+                TransferWhat::Everything,
+                TransferPlace::Bag,
+            )
+            .unwrap();
         assert_eq!(report.moved, 1);
         let snapshot = w.snapshot().unwrap();
         let mut copy = world();
         copy.set_manual_pickup(false);
-        copy.restore_snapshot(&snapshot, |_| unreachable!()).unwrap();
+        copy.restore_snapshot(&snapshot, |_| unreachable!())
+            .unwrap();
         assert!(copy.instance(rock).unwrap().position.is_none());
     }
 

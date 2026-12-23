@@ -507,7 +507,8 @@ mod tests {
         world.place_item_by_id(at, "water", 1).unwrap();
         assert_eq!(chosen_on(world, at).unwrap(), Place::Ground(at));
         game.open_panel(PANEL.id).unwrap();
-        game.choose(PANEL.id, row(ids[0]), Deed::Square(at)).unwrap();
+        game.choose(PANEL.id, row(ids[0]), Deed::Square(at))
+            .unwrap();
         let world = &game.mission.world;
         assert_eq!(world.instance(ids[0]).unwrap().position, Some(at));
     }

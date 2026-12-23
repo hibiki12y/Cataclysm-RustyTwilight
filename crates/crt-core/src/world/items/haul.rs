@@ -304,7 +304,10 @@ impl World<'_> {
         let mut credit = 0;
         for (index, &id) in ids.iter().enumerate() {
             // The time of an earlier item can end this one. BN skips it.
-            if self.instance(id).map_or(true, |it| it.position != Some(old)) {
+            if self
+                .instance(id)
+                .map_or(true, |it| it.position != Some(old))
+            {
                 continue;
             }
             let cost = self.haul_cost(id);
@@ -453,10 +456,9 @@ mod tests {
     /// The survivor on the second square of `row` of the checkout's terrain.
     fn world(row: &str, terrain: serde_json::Value) -> World<'static> {
         let data = checkout::data();
-        let spec: MapSpec = serde_json::from_value(
-            json!({"rows":[row],"fill_ter":"t_floor","terrain":terrain}),
-        )
-        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":[row],"fill_ter":"t_floor","terrain":terrain}))
+                .unwrap();
         let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
         w.set_survivor(Survivor::new(data)).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
@@ -507,7 +509,8 @@ mod tests {
         let mut w = world("...........", json!({}));
         w.enable_injuries().unwrap();
         w.enable_needs().unwrap();
-        w.spawn_monster(Point { x: 10, y: 0 }, "mon_zombie").unwrap();
+        w.spawn_monster(Point { x: 10, y: 0 }, "mon_zombie")
+            .unwrap();
         let symptoms = crate::world::EffectSymptoms::new(1, 0, 0);
         let mut raw = serde_json::to_value(symptoms).unwrap();
         raw["pending_sleep_seconds"] = json!(60);
