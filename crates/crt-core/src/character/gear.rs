@@ -107,6 +107,13 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub magazine: Option<Box<NativeItemState>>,
+    /// Whose dead body the item is.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub corpse: Option<CorpseState>,
 }
 
 impl NativeItemState {
@@ -144,6 +151,81 @@ impl NativeItemState {
                 .magazine
                 .as_ref()
                 .map_or(true, |m| m.magazine.is_none() && m.valid())
+            && self.corpse.as_ref().map_or(true, CorpseState::valid)
+    }
+}
+
+/// A dead body at the time of the BN save.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorpseState {
+    pub monster: String,
+    /// Seconds since the death.
+    pub age: u32,
+    /// Accumulated rot in equivalent seconds at 18°C.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rot: u32,
+    /// Raw BN item damage, 0 to 4000. A pulped body has all of it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub damage: u32,
+    /// How long fire has fed on the body.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub burnt: u32,
+    /// The BN item tags among [`CorpseState::MARKS`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub marks: BTreeSet<String>,
+}
+
+impl CorpseState {
+    pub const MAX_DAMAGE: u32 = 4000;
+    /// The tags that decide whether a body rises and how much of it is left.
+    pub const MARKS: [&'static str; 7] = [
+        "FIELD_DRESS",
+        "FIELD_DRESS_FAILED",
+        "GIBBED",
+        "PULPED",
+        "QUARTERED",
+        "REVIVE_SPECIAL",
+        "SKINNED",
+    ];
+
+    pub fn valid(&self) -> bool {
+        !self.monster.is_empty()
+            && self.damage <= Self::MAX_DAMAGE
+            && self.rot <= i32::MAX as u32
+            && self.burnt <= i32::MAX as u32
+            && self.marks.iter().all(|m| Self::MARKS.contains(&m.as_str()))
+    }
+
+    pub fn marked(&self, mark: &str) -> bool {
+        self.marks.contains(mark)
+    }
+
+    pub fn pulped(&self) -> bool {
+        self.damage >= Self::MAX_DAMAGE || self.marked("PULPED")
+    }
+
+    /// BN's item::damage_level(4), from 0 for a sound body to 4.
+    pub fn damage_level(&self) -> u8 {
+        match self.damage.min(Self::MAX_DAMAGE) {
+            0 => 0,
+            n => (3 * (n - 1) / (Self::MAX_DAMAGE - 1) + 1) as u8,
+        }
+    }
+
+    /// What cutting has left of a body of this weight or volume.
+    pub fn share(&self, whole: u64) -> u64 {
+        let part = |n: u64, marks: &[&str], (num, den): (u64, u64)| {
+            if marks.iter().any(|mark| self.marked(mark)) {
+                n / den * num + n % den * num / den
+            } else {
+                n
+            }
+        };
+        let n = part(whole, &["FIELD_DRESS", "FIELD_DRESS_FAILED"], (3, 4));
+        let n = part(n, &["QUARTERED"], (1, 4));
+        let n = part(n, &["GIBBED"], (17, 20));
+        part(n, &["SKINNED"], (17, 20))
     }
 }
 

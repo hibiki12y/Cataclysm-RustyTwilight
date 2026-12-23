@@ -1,6 +1,8 @@
 //! Exercise the ordinary session input, timing and replay against the BN
 //! catalog. Only spatial layout and starting equipment are fixed here.
 
+mod corpses;
+
 use super::*;
 use crate::controls::{TacticsMenu, TacticsPage};
 

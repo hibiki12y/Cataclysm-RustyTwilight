@@ -394,6 +394,7 @@ impl BnSave {
         let mut inventory = Inventory {
             turn,
             native_world,
+            cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,
             remaining: 4096,
@@ -424,6 +425,9 @@ impl BnSave {
                 items.len(),
                 &mut cages,
             )?);
+        }
+        if items::any_corpse(&items) {
+            warnings.insert("A carried corpse stays an object and does not rise.".into());
         }
         let stamina = player.stamina.min(data.stamina_rules().maximum);
         if stamina != player.stamina {
@@ -683,6 +687,7 @@ impl BnSave {
                             && item.container.is_none())
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && s.valid()
+                            && (s.corpse.is_none() || save.in_wave(2))
                             && (s.magazine.is_none() || item.magazine.is_some()))
                         && (item.shield_side.is_none()
                             || (native

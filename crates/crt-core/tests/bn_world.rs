@@ -41,6 +41,8 @@ mod fungus;
 mod native_animals;
 #[path = "bn_world/native_city.rs"]
 mod native_city;
+#[path = "bn_world/native_corpses.rs"]
+mod native_corpses;
 #[path = "bn_world/native_dogs.rs"]
 mod native_dogs;
 #[path = "bn_world/native_items.rs"]

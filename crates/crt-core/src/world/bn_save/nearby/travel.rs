@@ -79,6 +79,7 @@ impl Candidate {
         let mut probe = Inventory {
             turn: inv.turn,
             native_world: inv.native_world,
+            cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,
             remaining: super::MAX_ITEMS,

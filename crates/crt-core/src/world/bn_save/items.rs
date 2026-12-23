@@ -8,14 +8,17 @@
 //! - `timers`: active items, countdowns, gas masks and the relic clock.
 //! - `food`: rot, poisoned water and unsafe food.
 //! - `vessels`: contained liquids, opened packages and nested solid items.
+//! - `corpses`: whose body a corpse is, and what was done to it.
 //! - `vars`: `item_vars`, and what no other module reads.
 //!
 //! The walk itself and the loaded parts of guns are in this file.
+mod corpses;
 mod food;
 mod timers;
 mod vars;
 mod vessels;
 mod wear;
+pub(super) use corpses::any_corpse;
 pub(super) use vars::MAX_STATE_BYTES;
 pub(super) use wear::read_shield_side;
 
@@ -32,6 +35,8 @@ use vars::Vars;
 pub(super) struct Inventory<'a> {
     pub(super) turn: u32,
     pub(super) native_world: bool,
+    /// BN leaves the birthday out of an item that is as old as the cataclysm.
+    pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
     pub(super) warnings: &'a mut BTreeSet<String>,
     pub(super) remaining: usize,
@@ -153,6 +158,10 @@ impl Inventory<'_> {
             native: self.unread_state(&row),
             ..Default::default()
         };
+        if self.read_corpse(&row, &mut gear)? {
+            self.read_package(&row, &mut gear)?;
+            return Ok(gear);
+        }
         self.read_wear(&row, &mut gear)?;
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;

@@ -1,6 +1,6 @@
 //! Charged flesh and bones go through the usual physical product path.
 
-use super::{distance, ensure, Context, Corpse, Result, World, MOVES_PER_TURN};
+use super::{distance, ensure, Context, Corpse, Result, SlotRange, World, MOVES_PER_TURN};
 use crate::crafting::RecipeCatalog;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -23,13 +23,14 @@ impl World<'_> {
 
     pub(in crate::world) fn body_mut(&mut self, slot: usize) -> Result<&mut Option<Corpse>> {
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        Ok(&mut self
-            .lifecycle
+        self.lifecycle
             .as_mut()
             .and_then(|s| s.zones.get_mut(id))
-            .and_then(|z| z.changed.get_mut(&slot))
-            .context("unknown body")?
-            .remains)
+            .and_then(|z| match SlotRange::of(slot) {
+                SlotRange::Bodies => z.imported_remains(slot),
+                _ => z.changed.get_mut(&slot).map(|fate| &mut fate.remains),
+            })
+            .context("unknown body")
     }
 
     pub fn pulp_corpse(&mut self, slot: usize) -> Result<()> {
@@ -58,6 +59,7 @@ impl World<'_> {
         let def = data
             .monster_definition(&body.monster)
             .context("unknown species")?;
+        let weight = self.body_share(slot, def.life.weight_mg);
         let harvest = def
             .life
             .harvest
@@ -89,7 +91,7 @@ impl World<'_> {
             } else {
                 1
             };
-            let count = u128::from(def.life.weight_mg)
+            let count = u128::from(weight)
                 * u128::from(entry.ratio_millionths)
                 * efficiency
                 * u128::from(units)
@@ -102,7 +104,7 @@ impl World<'_> {
             }
         }
         ensure!(!outputs.is_empty(), "no recoverable material");
-        let time = (60 + def.life.weight_mg / 250_000).min(3600) as u32 * MOVES_PER_TURN;
+        let time = (60 + weight / 250_000).min(3600) as u32 * MOVES_PER_TURN;
         let mut trial = self.clone();
         trial.reset_aim();
         trial.running = false;

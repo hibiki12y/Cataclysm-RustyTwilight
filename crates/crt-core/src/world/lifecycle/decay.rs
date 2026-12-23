@@ -1,6 +1,6 @@
 //! Decay is independent of the resurrection timer. A blocked zombie can
 //! still rise even when its meat has spoiled. Pulping cancels that exception.
-use super::{Corpse, Fate, World, MOVES_PER_TURN};
+use super::{Corpse, World, MOVES_PER_TURN};
 use crate::{fingerprint::Fingerprint, random::Random, SpawnKind};
 use anyhow::{ensure, Context, Result};
 
@@ -16,8 +16,14 @@ impl Corpse {
         self.age_seconds.is_some_and(|n| n > DAY)
     }
 
-    fn rotted_away(&self) -> bool {
+    pub(super) fn rotted_away(&self) -> bool {
         self.revive_at.is_none() && self.age_seconds.is_some_and(|n| n > 10 * DAY)
+    }
+
+    /// Rot in units that no rate of decay rounds.
+    pub(super) fn exact_age(&self) -> Option<u128> {
+        let seconds = u128::from(self.age_seconds?);
+        Some(seconds * SCALE + u128::from(self.rot_remainder))
     }
 
     fn age(&mut self, moves: u64, rate: u16) {
@@ -70,6 +76,7 @@ impl World<'_> {
     /// BN mapbuffer::handle_decayed_corpse uses one residual mass roll
     /// for the whole body. Key it to the death so visiting a map, saving
     /// or splitting a wait cannot reroll the material or affect combat.
+    /// BN takes the weight of the species here, also for a body that was cut.
     fn scatter_remains(&mut self, seed: u64, zone: &str, body: &Corpse) {
         let data = self.map.catalog();
         let Some(def) = data.monster_definition(&body.monster) else {
@@ -120,9 +127,9 @@ impl World<'_> {
     }
 
     /// Replace a body that has rotted away by what is left of it.
-    pub(super) fn clear_rotted(&mut self, seed: u64, zone: &str, fate: &mut Fate) {
-        if fate.remains.as_ref().is_some_and(Corpse::rotted_away) {
-            if let Some(body) = fate.remains.take() {
+    pub(super) fn clear_rotted(&mut self, seed: u64, zone: &str, remains: &mut Option<Corpse>) {
+        if remains.as_ref().is_some_and(Corpse::rotted_away) {
+            if let Some(body) = remains.take() {
                 self.scatter_remains(seed, zone, &body);
             }
         }
@@ -134,24 +141,30 @@ impl World<'_> {
         if !self.corpse_decay_enabled() {
             return;
         }
+        let rot = |world: &Self, zone: &str, body: &mut Corpse, from: u64| {
+            let rate = if world.food_temperature_enabled() {
+                world
+                    .food_temperature_at(zone, Some(body.position), false)
+                    .rot_per_hour
+            } else {
+                3600
+            };
+            let from = start.max(body.died_at).max(from);
+            body.age(world.elapsed_moves.saturating_sub(from), rate);
+        };
         let mut state = self.lifecycle.take().expect("enabled");
         for (zone, pop) in &mut state.zones {
             for fate in pop.changed.values_mut() {
-                let Some(body) = &mut fate.remains else {
-                    continue;
-                };
-                if body.age_seconds.is_none() {
-                    continue;
+                if let Some(body) = fate.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
+                    rot(self, zone, body, fate.rots_from);
+                    self.clear_rotted(state.seed, zone, &mut fate.remains);
                 }
-                let rate = if self.food_temperature_enabled() {
-                    self.food_temperature_at(zone, Some(body.position), false)
-                        .rot_per_hour
-                } else {
-                    3600
-                };
-                let from = start.max(body.died_at).max(fate.rots_from);
-                body.age(self.elapsed_moves.saturating_sub(from), rate);
-                self.clear_rotted(state.seed, zone, fate);
+            }
+            for found in &mut pop.bodies {
+                if let Some(body) = found.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
+                    rot(self, zone, body, 0);
+                    self.clear_rotted(state.seed, zone, &mut found.remains);
+                }
             }
         }
         self.lifecycle = Some(state);

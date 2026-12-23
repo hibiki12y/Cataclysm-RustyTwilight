@@ -534,6 +534,7 @@ impl BnSave {
         let mut inventory = Inventory {
             turn: save.turn,
             native_world: true,
+            cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,
             remaining: MAX_ITEMS,
