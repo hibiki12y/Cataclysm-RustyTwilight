@@ -167,7 +167,9 @@ impl World<'_> {
         if self.shop_group(npc).is_none() {
             return;
         }
-        let next = self.elapsed_moves + period(self.map.catalog());
+        let next = self
+            .elapsed_moves
+            .saturating_add(period(self.map.catalog()));
         self.npc_mut(id).features.restock = Some(Restock {
             seed,
             next,
@@ -179,7 +181,9 @@ impl World<'_> {
     /// An imported shop keeps its saved goods until `due`, the time on the
     /// clock of this world. Without such a time it is due at once.
     pub(super) fn resume_shop(&mut self, id: u32, due: Option<u64>) {
-        let longest = period(self.map.catalog());
+        let longest = self
+            .elapsed_moves
+            .saturating_add(period(self.map.catalog()));
         let due = due.filter(|&t| t > self.elapsed_moves);
         let Some(state) = self.npc_mut(id).features.restock.as_mut() else {
             return;
@@ -199,10 +203,12 @@ impl World<'_> {
             let Some(state) = self.npc_mut(id).features.restock.as_mut() else {
                 return;
             };
-            if now < state.next {
+            // The clock of the world stops at its largest value. No further
+            // delivery fits behind it.
+            let Some(next) = state.next.checked_add(step).filter(|_| now >= state.next) else {
                 return;
-            }
-            state.next = state.next.saturating_add(step);
+            };
+            state.next = next;
             state.count = state.count.saturating_add(1);
             self.bring_goods(id);
         }
