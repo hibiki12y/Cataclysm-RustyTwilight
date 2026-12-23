@@ -98,16 +98,18 @@ pub struct SetTransformed {
 pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>> {
     use crate::ToolEffect;
     let relic = record.get("relic_data");
-    let active = relic.is_some_and(|relic| {
+    // Whether an effect that needs the running item changes what it sees.
+    let sight = relic.and_then(|relic| {
         let effects = relic["passive_effects"].as_array().into_iter().flatten();
-        effects.into_iter().any(|e| {
+        let active = effects.filter(|e| {
             let conditions = e.get("conditions").or_else(|| e.get("condition"));
             conditions.is_some_and(|c| {
                 c.as_str() == Some("ACTIVE")
                     || c.as_array()
                         .is_some_and(|a| a.iter().any(|v| v == "ACTIVE"))
             })
-        })
+        });
+        active.map(|e| e.get("special_vision").is_some()).max()
     });
     let emits = record["emits"].as_array().is_some_and(|a| !a.is_empty());
     let dropped = record.get("drop_action").is_some();
@@ -116,7 +118,10 @@ pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>>
     } else if dropped {
         Some(ToolEffect::Explosion)
     } else {
-        active.then_some(ToolEffect::NightSight)
+        sight.map(|sight| match sight {
+            true => ToolEffect::NightSight,
+            false => ToolEffect::Other,
+        })
     };
     (effect.is_some() || relic.is_some() || record.get("emits").is_some()).then_some(effect)
 }

@@ -4,7 +4,9 @@
 //!
 //! A running tool has `NativeItemState::running`, and a tool that takes a
 //! detachable cell holds that cell while it runs. Time passes for the items on
-//! this floor, in vehicles and on the survivor, as for loaded submaps in BN.
+//! this floor, in vehicles and on the survivor. Items on a parked floor stand
+//! still until the survivor returns; BN goes on with them in every loaded
+//! submap, on all levels.
 //! What can run is decided by one table, [`refusal`].
 
 mod drain;
@@ -48,17 +50,15 @@ pub enum ToolEffect {
 /// Flags of a type that stand for an effect without a rule. The owner of each
 /// line is named.
 const FLAGS: &[(&str, ToolEffect)] = &[
-    ("GRENADE_INC_ACT", ToolEffect::Fire),   // combat-incendiaries
-    ("MOLOTOV_LIT", ToolEffect::Fire),       // combat-incendiaries
-    ("WATER_DISABLE", ToolEffect::Saw),      // combat-tools
-    ("MP3_ON", ToolEffect::Music),           // sm-recreation
-    ("USE_UPS", ToolEffect::Ups),            // items-ups
-    ("GNV_EFFECT", ToolEffect::NightSight),  // sm-senses
-    ("GNVE_EFFECT", ToolEffect::NightSight), // sm-senses
-    ("REBREATHER", ToolEffect::Diving),      // sm-diving
-    ("FOODPERSON", ToolEffect::Other),       // nobody
+    ("WATER_DISABLE", ToolEffect::Saw),        // combat-tools
+    ("MP3_ON", ToolEffect::Music),             // sm-recreation
+    ("USE_UPS", ToolEffect::Ups),              // items-ups
+    ("GNV_EFFECT", ToolEffect::NightSight),    // sm-senses
+    ("GNVE_EFFECT", ToolEffect::NightSight),   // sm-senses
+    ("REBREATHER", ToolEffect::Diving),        // sm-diving
+    ("FOODPERSON", ToolEffect::Other),         // nobody
     ("DIMENSIONAL_ANCHOR", ToolEffect::Other), // nobody
-    ("LITCIG", ToolEffect::Other),           // b-active-tools
+    ("LITCIG", ToolEffect::Other),             // b-active-tools
 ];
 
 /// The only actions that a running type may have. All of them do nothing on a
@@ -86,6 +86,7 @@ pub(in crate::world) fn refusal(def: &ItemDefinition) -> Option<ToolEffect> {
         .find(|a| !ACTIONS.contains(&a.action.as_str()))?;
     Some(match unknown.action.as_str() {
         "explosion" => ToolEffect::Explosion,
+        "GRENADE_INC_ACT" | "MOLOTOV_LIT" => ToolEffect::Fire, // combat-incendiaries
         "MP3_ON" => ToolEffect::Music,
         _ => ToolEffect::Other,
     })
@@ -684,5 +685,224 @@ impl World<'_> {
         }
         ground.sort_unstable_by_key(|&(p, power)| (p.x, p.y, power));
         (carried, ground)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeSet, path::Path};
+
+    use super::*;
+    use crate::Catalog;
+
+    /// Every tool of the BN files that a switch can leave running, sorted by
+    /// why it is refused. A line lost from the tables, or a new type of BN,
+    /// changes a set. A package that adds an effect moves its ids to `None`.
+    #[test]
+    fn the_refused_switches_of_bn_are_these() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let rules = data.item_definitions().flat_map(|def| def.uses.values());
+        let targets = rules.filter_map(|a| {
+            let rule = match &a.rule {
+                UseRule::Transform(rule) => &**rule,
+                UseRule::SetTransform(set) => &set.change,
+                UseRule::SetTransformed(set) => &set.change,
+                UseRule::Untyped | UseRule::Invalid(_) => return None,
+            };
+            let to = data.item_definition(&rule.target)?;
+            (rule.active && is_tool(to)).then_some(to)
+        });
+        let found: Vec<_> = targets.map(|to| (to.id.as_str(), refusal(to))).collect();
+        let of = |effect| -> BTreeSet<&str> {
+            let same = found.iter().filter(|it| it.1 == effect);
+            same.map(|it| it.0).collect()
+        };
+        let expected: &[(Option<ToolEffect>, &[&str])] = &[
+            (
+                None,
+                &[
+                    "afs_atomic_smartphone_flashlight",
+                    "army_powered_earmuffs_on",
+                    "battletorch_lit",
+                    "candle_lit",
+                    "cell_phone_flashlight",
+                    "closed_loop_extractor_large_on",
+                    "closed_loop_extractor_small_on",
+                    "control_laptop_screen_lit",
+                    "electric_blanket_on",
+                    "electric_lantern_on",
+                    "flashlight_on",
+                    "gasoline_lantern_on",
+                    "glowstick_lit",
+                    "handflare_lit",
+                    "heavy_flashlight_on",
+                    "l-stick_on",
+                    "laptop_screen_lit",
+                    "lightstrip",
+                    "miner_hat_on",
+                    "oil_lamp_on",
+                    "oxylamp_on",
+                    "plastic_jack_o_lantern_lit",
+                    "powered_earmuffs_on",
+                    "reading_light_on",
+                    "ref_lighter_on",
+                    "shock_epee_on",
+                    "shock_foil_on",
+                    "shock_rapier_on",
+                    "shock_sabre_on",
+                    "shock_staff_on",
+                    "shocktonfa_on",
+                    "smart_lamp_on",
+                    "smart_phone_flashlight",
+                    "sparkledogsuit_on",
+                    "survivor_light_on",
+                    "thermal_gloves_on",
+                    "thermal_mask_on",
+                    "thermal_outfit_on",
+                    "thermal_socks_on",
+                    "thermal_suit_on",
+                    "tinderbox_on",
+                    "torch_lit",
+                    "vac_pump_on",
+                    "wearable_atomic_light",
+                    "wearable_light_on",
+                ],
+            ),
+            (
+                Some(ToolEffect::Explosion),
+                &[
+                    "EMPbomb_act",
+                    "aerial_bomb_armed",
+                    "c4_breaching_armed",
+                    "c4armed",
+                    "can_bomb_act",
+                    "dynamite_act",
+                    "dynamite_bomb_act",
+                    "fertilizer_bomb_act",
+                    "flashbang_act",
+                    "fragment_bomb_act",
+                    "gasbomb_makeshift_act",
+                    "grenade_act",
+                    "grenade_emp_act",
+                    "improvised_demolition_charge_act",
+                    "improvised_grenade_act",
+                    "improvised_pipebomb_act",
+                    "makeshift_grenade_act",
+                    "matchbomb_act",
+                    "mininuke_act",
+                    "nail_bomb_act",
+                    "pipebomb_act",
+                    "scrambler_act",
+                    "tear_gas_payload_act",
+                    "tool_anfo_charge_act",
+                    "tool_black_powder_charge_act",
+                    "tool_improvised_barrel_bomb_act",
+                    "tool_rdx_charge_act",
+                    "tool_rdx_sand_bomb_act",
+                    "tool_rocket_candy_act",
+                    "tool_small_improvised_fragmentation_device_act",
+                    "unstable_grub_bomb_act",
+                ],
+            ),
+            (Some(ToolEffect::Fire), &["grenade_inc_act", "molotov_lit"]),
+            (
+                Some(ToolEffect::Saw),
+                &[
+                    "carver_on",
+                    "chainsaw_on",
+                    "circsaw_on",
+                    "combatsaw_on",
+                    "cs_lajatang_on",
+                    "e_combatsaw_on",
+                    "ecs_lajatang_on",
+                    "elec_chainsaw_on",
+                    "masonrysaw_on",
+                    "trimmer_on",
+                ],
+            ),
+            (
+                Some(ToolEffect::Music),
+                &[
+                    "afs_atomic_smartphone_music",
+                    "control_laptop_music",
+                    "laptop_music",
+                    "mp3_on",
+                    "smart_phone_music",
+                ],
+            ),
+            (
+                Some(ToolEffect::Ups),
+                &[
+                    "depowered_plating_on",
+                    "exosuit_industrial_on",
+                    "exosuit_military_on",
+                    "exosuit_survivor_on",
+                    "optical_cloak_on",
+                    "power_armor_basic_on",
+                    "power_armor_exo_1_on",
+                    "power_armor_exo_2_on",
+                    "power_armor_exo_3_on",
+                    "power_armor_heavy_on",
+                    "power_armor_helmet_basic_on",
+                    "power_armor_helmet_heavy_on",
+                    "power_armor_helmet_light_on",
+                    "power_armor_light_on",
+                    "power_armor_plating_1_on",
+                    "power_armor_plating_2_on",
+                    "power_armor_plating_3_on",
+                    "wrist_comp_budget_flashlight",
+                    "wrist_comp_budget_music",
+                    "wrist_comp_control_flashlight",
+                    "wrist_comp_control_music",
+                ],
+            ),
+            (
+                Some(ToolEffect::NightSight),
+                &[
+                    "goggles_ir_on",
+                    "goggles_nv_enhanced_on",
+                    "goggles_nv_on",
+                    "mil_scouter_nv_on",
+                    "phase_immersion_suit_on",
+                    "scouter_nv_on",
+                ],
+            ),
+            (
+                Some(ToolEffect::Diving),
+                &["mask_h20survivor_on", "rebreather_on", "rebreather_xl_on"],
+            ),
+            (
+                Some(ToolEffect::Heat),
+                &["large_space_heater_on", "small_space_heater_on"],
+            ),
+            (
+                Some(ToolEffect::Other),
+                &[
+                    "bionic_scanner_on",
+                    "bullet_vibrator_on",
+                    "debug_active_relic_test_on",
+                    "dimensional_anchor_on",
+                    "foodperson_mask_on",
+                    "rm13_armor_on",
+                    "thermal_cooling_mask_on",
+                    "thermal_cooling_on",
+                    "thermal_cooling_suit_on",
+                    "vac_oven_small_on",
+                ],
+            ),
+        ];
+        let mut wrong = String::new();
+        for &(effect, ids) in expected {
+            let ids: BTreeSet<_> = ids.iter().copied().collect();
+            let changed: Vec<_> = of(effect).symmetric_difference(&ids).copied().collect();
+            if !changed.is_empty() {
+                wrong += &format!("{effect:?}: {changed:?}\n");
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+        let listed: usize = expected.iter().map(|it| it.1.len()).sum();
+        let distinct: BTreeSet<_> = found.iter().map(|it| it.0).collect();
+        assert_eq!(listed, distinct.len());
     }
 }
