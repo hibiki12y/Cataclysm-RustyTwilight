@@ -874,8 +874,15 @@ fn a_forged_cleaning_report_is_refused() {
     game.replay(";/pipe_cleaner.l").unwrap();
     shows(&game, &[("흑색화약 세척", "Clean blackpowder")]);
     game.key('.').unwrap();
+    // The long job stops now and then, and the same keys go on with it.
+    for _ in 0..40 {
+        if game.mission.work_report().unwrap().completed {
+            break;
+        }
+        game.replay(";/pipe_cleaner.l.").unwrap();
+    }
     let report = game.mission.work_report().unwrap().clone();
-    assert!(report.completed);
+    assert!(report.completed, "{report:?}");
     assert!(accepts(&game, report.clone()));
     let mut forged = report.clone();
     let kind = data.item_kind("pipe_cleaner").unwrap();
