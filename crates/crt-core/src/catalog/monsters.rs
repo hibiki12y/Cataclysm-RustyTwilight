@@ -10,6 +10,7 @@ use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
 mod guns;
+mod traits;
 pub(crate) use guns::{Firearm, GunAttack, MonsterGuns, Round};
 
 use super::combat::MonsterSource;
@@ -193,6 +194,8 @@ pub struct MonsterDefinition {
     #[serde(skip)]
     pub(crate) fear_triggers: BTreeSet<String>,
     #[serde(skip)]
+    pub(crate) traits: traits::MonsterTraits,
+    #[serde(skip)]
     pub tactics: super::Tactics,
     #[cfg(feature = "lua")]
     #[serde(skip)]
@@ -261,6 +264,7 @@ impl MonsterDefinition {
             guns: Vec::new(),
             pet_training: None,
             fear_triggers: BTreeSet::new(),
+            traits: Default::default(),
             tactics: super::Tactics::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),

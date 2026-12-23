@@ -74,6 +74,7 @@ pub use world::{
     MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP, YOUR_FOLLOWERS, ZONE_FILTER_LIMIT,
     ZONE_NAME_LIMIT,
 };
+pub use world::{AttackNotice, AttackText};
 pub use world::{ItemUse, UseDenial, UseReport};
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

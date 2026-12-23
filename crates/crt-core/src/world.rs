@@ -43,6 +43,7 @@ mod suffer;
 mod survivor;
 mod symptoms;
 pub use symptoms::EffectSymptoms;
+pub use tactics::{AttackNotice, AttackText};
 mod tactics;
 pub use tactics::CombatCondition;
 mod timed_events;
@@ -748,6 +749,7 @@ impl<'a> World<'a> {
         if let Some(t) = &mut self.tactics {
             t.last = None;
             t.last_attacker = None;
+            t.notices.clear();
         }
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
