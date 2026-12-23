@@ -587,7 +587,10 @@ fn folded_vehicles_of_a_bn_world_import_and_reload() {
     for (pack, floor) in [
         (json!([bike("[]")]), json!([])),
         (json!([]), json!([bike(parts)])),
-        (json!([bike(parts), bike(parts)]), json!([bike(parts), bike(parts)])),
+        (
+            json!([bike(parts), bike(parts)]),
+            json!([bike(parts), bike(parts)]),
+        ),
         (json!([bare_item]), json!([bare_item, bare_item])),
         (
             json!([{"typeid":"backpack","contents":{"items":[bike(parts)]}}]),
@@ -604,7 +607,10 @@ fn folded_vehicles_of_a_bn_world_import_and_reload() {
             s["player"]["inv"] = pack.clone();
         });
         let save = files.load().unwrap();
-        assert!(save.warnings().iter().any(|w| w.contains("cannot be unfolded")));
+        assert!(save
+            .warnings()
+            .iter()
+            .any(|w| w.contains("cannot be unfolded")));
         let start = || {
             let mut w = save.build_nearby(data())?;
             w.import_bn_save(&save)?;

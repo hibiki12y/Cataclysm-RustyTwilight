@@ -201,10 +201,10 @@ impl World<'_> {
         ensure!(
             imported
                 || !self
-                .items
-                .nested
-                .batches()
-                .any(|(_, b)| self.item_id(b.kind) == "generic_folded_vehicle"),
+                    .items
+                    .nested
+                    .batches()
+                    .any(|(_, b)| self.item_id(b.kind) == "generic_folded_vehicle"),
             "invalid vehicle package"
         );
         let parked = self
