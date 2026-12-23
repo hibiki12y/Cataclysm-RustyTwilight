@@ -73,7 +73,10 @@ fn dummy(w: &mut World) {
 fn strike(w: &mut World) {
     let hit = (0..50).any(|_| {
         let outcome = w.apply(Action::Step(crt_core::Direction::East));
-        assert!(matches!(outcome, Outcome::Hit | Outcome::Missed), "{outcome:?}");
+        assert!(
+            matches!(outcome, Outcome::Hit | Outcome::Missed),
+            "{outcome:?}"
+        );
         outcome == Outcome::Hit
     });
     assert!(hit);
@@ -108,7 +111,10 @@ fn restore(start: &World<'static>, w: &World) -> World<'static> {
 #[test]
 fn a_bat_is_reinforced_like_a_garment() {
     let (_, recipes) = data();
-    for (seed, outcome) in [(61, RepairOutcome::Reinforced), (42, RepairOutcome::Unchanged)] {
+    for (seed, outcome) in [
+        (61, RepairOutcome::Reinforced),
+        (42, RepairOutcome::Unchanged),
+    ] {
         let mut start = smith(Wave::CURRENT, seed, 6);
         let bat = start.give_starting_item(Item::Bat).unwrap();
         kit(&mut start);

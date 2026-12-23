@@ -90,11 +90,7 @@ impl Inventory<'_> {
             return Ok(Some(n as u32));
         }
         // A stick is counted by charges, but BN wears its stack.
-        if n < 0
-            || max == 0
-            || (row.def.count_by_charges && !row.def.stackable)
-            || row.def.liquid
-        {
+        if n < 0 || max == 0 || (row.def.count_by_charges && !row.def.stackable) || row.def.liquid {
             self.warnings
                 .insert("Unsupported item wear or reinforcement was omitted.".into());
             return Ok(None);

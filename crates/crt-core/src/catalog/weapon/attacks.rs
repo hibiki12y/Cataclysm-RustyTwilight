@@ -204,8 +204,9 @@ impl Catalog {
                 return found;
             };
             let volume = |id: &str, count: i32| {
-                self.item_definition(id)
-                    .map_or(0, |d| d.volume_for(u16::try_from(count).unwrap_or(u16::MAX)))
+                self.item_definition(id).map_or(0, |d| {
+                    d.volume_for(u16::try_from(count).unwrap_or(u16::MAX))
+                })
             };
             for recipe in recipes.reversible.iter().filter_map(|id| recipes.get(id)) {
                 if !self

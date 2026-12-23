@@ -810,7 +810,10 @@ fn a_broken_halberd_names_its_parts() {
         world.give_starting_item(kind).unwrap();
     }
     let recipes = data.recipe_catalog().unwrap();
-    let id = world.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
+    let id = world
+        .craft(recipes, "makeshift_halberd", 1)
+        .unwrap()
+        .produced[0];
     if world.instance(id).unwrap().position.is_some() {
         world.apply(crt_core::Action::Pickup(id));
     }

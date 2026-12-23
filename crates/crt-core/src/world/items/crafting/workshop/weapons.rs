@@ -174,10 +174,7 @@ impl World<'_> {
     }
 
     /// Stats of a part that only a broken weapon can put into the hand.
-    pub(in crate::world) fn held_part(
-        &self,
-        kind: Item,
-    ) -> Option<(WeaponStats, DurabilityStats)> {
+    pub(in crate::world) fn held_part(&self, kind: Item) -> Option<(WeaponStats, DurabilityStats)> {
         if !self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
             return None;
         }

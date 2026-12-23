@@ -3,7 +3,6 @@
 mod learning;
 mod maintenance;
 mod weapons;
-pub use weapons::{Breakage, BrokenPart, PartFate};
 use super::{history::Part, World};
 use crate::{
     crafting::{
@@ -16,6 +15,7 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+pub use weapons::{Breakage, BrokenPart, PartFate};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
