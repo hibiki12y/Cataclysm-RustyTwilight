@@ -563,7 +563,7 @@ fn debris_has_the_charges_of_the_drop_group() {
             .unwrap();
         assert_eq!(nails(&restored), nails(&w));
     }
-    assert!(!populated(&d, "heap", 1).instances().next().is_none());
+    assert!(populated(&d, "heap", 1).instances().next().is_some());
 }
 
 /// A tank that takes only diesel stays empty when its model names another fuel. With liquid
