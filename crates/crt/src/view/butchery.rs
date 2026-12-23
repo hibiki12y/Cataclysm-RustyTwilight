@@ -148,7 +148,10 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
         .and_then(|r| world.butcher_level(r).ok())
         .map(|level| match level {
             Some(quality) => format!("BUTCHER {quality}"),
-            None => tr("발톱", "Claws").to_owned(),
+            None if world.mutation_modifiers().butchering_quality > 0 => {
+                tr("발톱", "Claws").to_owned()
+            }
+            None => tr("접어 둔 임플란트", "Retracted implant").to_owned(),
         });
     let view = View {
         language,
@@ -179,23 +182,28 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
         ];
         let asks = entry.deliberate.as_ref().is_some_and(|d| d.plan.is_ok());
         let mut row = PanelRow::new(offer.row(), cells);
-        row.enabled = offer.plan.is_ok() || asks;
+        // Paused work goes on without the checks of a new start.
+        let starts = resume || offer.plan.is_ok();
+        let asks = asks && !resume;
+        row.enabled = starts || asks;
+        let details = |note: Option<&Words>| {
+            let mut parts: Vec<String> = tool.iter().chain(&time).cloned().collect();
+            parts.push(about(offer.job.id, language).to_owned());
+            parts.extend(note.map(said));
+            parts.join(" · ")
+        };
         row.detail = match &offer.plan {
-            Ok(plan) => {
-                let mut parts: Vec<String> = tool.iter().chain(&time).cloned().collect();
-                parts.push(about(offer.job.id, language).to_owned());
-                parts.extend(plan.note.as_ref().map(said));
-                parts.join(" · ")
-            }
+            _ if resume => details(None),
+            Ok(plan) => details(plan.note.as_ref()),
             Err(why) if asks => format!("{} Y {}", said(why), tr("그래도 해체", "Do it anyway")),
             Err(why) => said(why),
         };
         list.rows.push(row);
-        if chosen == Some(offer.row()) && offer.plan.is_ok() {
+        if chosen == Some(offer.row()) && starts {
             list.action('.', tr("시작", "Start"));
         }
         if chosen == Some(offer.row()) && asks {
-            if offer.plan.is_err() {
+            if !starts {
                 list.action('.', tr("시작", "Start"));
             }
             list.action('y', tr("그래도 해체", "Do it anyway"));
@@ -220,7 +228,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         _ => bail!("no such action"),
     };
     if let Err(why) = &offer.plan {
-        bail!(why.clone());
+        if paused(game, &offer).is_none() {
+            bail!(why.clone());
+        }
     }
     let slot = entry.slot;
     let world = &mut game.mission.world;
@@ -228,29 +238,28 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let report = world.start_work(offer.job.id, offer.order, u32::MAX)?;
     let mut said = report.said;
     let mut tone = Tone::Good;
-    match report.end {
-        WorkEnd::Finished | WorkEnd::Spent => {}
-        WorkEnd::Disturbed => {
-            tone = Tone::Warn;
+    let there = world
+        .corpses()
+        .any(|c| c.slot == slot && Some(c.died_at) == died);
+    let why = match report.end {
+        WorkEnd::Finished | WorkEnd::Spent => None,
+        WorkEnd::Disturbed => Some(Words::new(
+            "작업이 중단되었습니다.",
+            "Your work is interrupted.",
+        )),
+        WorkEnd::Stopped(why) => Some(why),
+    };
+    if let Some(why) = why {
+        tone = Tone::Warn;
+        if there {
+            said.push(why);
+        } else {
+            // The body can rise or rot under the knife. BN ends the work then.
+            world.cancel_work();
             said.push(Words::new(
-                "작업이 중단되었습니다.",
-                "Your work is interrupted.",
+                "시체가 없습니다.",
+                "There's no corpse to butcher!",
             ));
-        }
-        WorkEnd::Stopped(why) => {
-            tone = Tone::Warn;
-            let there = world
-                .corpses()
-                .any(|c| c.slot == slot && Some(c.died_at) == died);
-            if there {
-                said.push(why);
-            } else {
-                world.cancel_work();
-                said.push(Words::new(
-                    "시체가 없습니다.",
-                    "There's no corpse to butcher!",
-                ));
-            }
         }
     }
     if world.hp() == 0 {
@@ -358,6 +367,64 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What: paused work whose new start is refused. Why: BN asks the tool of
+    /// one's own, light and morale only when the work begins. How: pause a
+    /// dismembering, drop the knife beside, then go on from the list.
+    #[test]
+    fn paused_work_goes_on_when_a_new_start_is_refused() {
+        let mut game = Session::new(game());
+        kill(&mut game);
+        let world = &mut game.mission.world;
+        let slot = world.corpses().next().unwrap().slot;
+        let offers = world.work_offers(Worker::Survivor, &Target::Corpse(slot));
+        let offer = offers.into_iter().find(|o| o.job.id == "dismember");
+        let order = offer.unwrap().order;
+        world.start_work("dismember", order, 1_000).unwrap();
+        let knife = world.instances().find(|i| i.position.is_none()).unwrap().id;
+        let position = world.player();
+        world.apply(crt_core::Action::Drop {
+            id: knife,
+            count: 1,
+            position,
+        });
+        let entry = entries(&game).into_iter();
+        let entry = entry.filter(|e| e.shown.job.id == "dismember").last();
+        let entry = entry.unwrap();
+        assert!(entry.shown.plan.is_err(), "a new start must be refused");
+        let row = entry.shown.row();
+        game.open_panel(PANEL.id).unwrap();
+        let shown = Snapshot::new(&game, Status::default(), Language::En)
+            .list
+            .unwrap();
+        let line = shown.rows.iter().find(|r| r.id == row).unwrap();
+        assert!(
+            line.enabled && line.cells[1].starts_with("Resume"),
+            "{line:?}"
+        );
+        choose(&mut game, row, &Deed::Act('.')).unwrap();
+        assert!(game.mission.world.corpses().all(|c| c.slot != slot));
+        assert!(game.mission.world.current_work().is_none());
+    }
+
+    /// What: a body that rises under the knife. Why: BN ends the work, and no
+    /// paused record may stay for a body that is gone. How: wait until the
+    /// zombie is about to rise, then cut it.
+    #[test]
+    fn work_on_a_body_that_rises_ends() {
+        let mut game = Session::new(game());
+        kill(&mut game);
+        let world = &mut game.mission.world;
+        let body = world.corpses().next().unwrap().clone();
+        let wait = body.revive_at.unwrap() - world.elapsed_moves() - 500;
+        world.advance_time(u32::try_from(wait).unwrap()).unwrap();
+        let entry = entries(&game).into_iter();
+        let entry = entry.filter(|e| e.shown.job.id == "dismember").last();
+        choose(&mut game, entry.unwrap().shown.row(), &Deed::Act('.')).unwrap();
+        let world = &game.mission.world;
+        assert_eq!(world.corpses().count(), 0, "the zombie did not rise");
+        assert!(world.current_work().is_none());
     }
 
     /// What: the list of ways, by JSON commands alone. Why: it is the only way
