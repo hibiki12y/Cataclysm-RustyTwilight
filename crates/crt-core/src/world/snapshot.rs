@@ -31,6 +31,8 @@ struct Feedback {
     last_hit: Option<(BodyPart, u16)>,
     target: Option<Kind>,
     pickups: Vec<(String, u16)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_pickups: Vec<u64>,
     wear: Option<(u64, String, bool)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rust: Vec<u64>,
@@ -344,6 +346,7 @@ impl<'a> World<'a> {
                     .iter()
                     .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
                     .collect(),
+                own_pickups: self.own_pickups.clone(),
                 rust: self.last_rust.clone(),
                 faded: self
                     .faded
@@ -810,6 +813,13 @@ impl<'a> World<'a> {
                 Ok((resolve(data, id)?, *n))
             })
             .collect::<Result<_>>()?;
+        ensure!(
+            (f.own_pickups.is_empty() || self.in_wave(1))
+                && f.own_pickups.len() <= f.pickups.iter().map(|p| usize::from(p.1)).sum()
+                && f.own_pickups.iter().all(|id| (1..=last).contains(id)),
+            "invalid record of items picked up"
+        );
+        self.own_pickups.clone_from(&f.own_pickups);
         ensure!(
             f.rust.windows(2).all(|ids| ids[0] < ids[1])
                 && f.rust.iter().all(|&id| self.valid_rust(id)),

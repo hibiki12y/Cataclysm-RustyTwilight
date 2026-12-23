@@ -74,6 +74,24 @@ fn a_search_finds_an_item_by_its_label() {
     assert_eq!(found(&s), [ada]);
 }
 
+/// Put three hammers on the ground and take them back one by one. The report
+/// below the map has to tell them apart as the lists do, also after a reload.
+#[test]
+fn the_report_of_a_pickup_shows_the_label() {
+    let mut s = hammers("pickup");
+    let ids = [0, 1, 2].map(|nth| id_of(&s, "hammer", nth));
+    for id in ids {
+        s.replay(&format!(";{id}.")).unwrap();
+    }
+    for (id, name) in ids.into_iter().zip(["Ada", "hammer", "*hammer*"]) {
+        s.replay(&format!(",{id}.")).unwrap();
+        let report = format!(" {name} × 1");
+        shows(&s, &[(report.as_str(), report.as_str())]);
+        s = reload(&s);
+        shows(&s, &[(report.as_str(), report.as_str())]);
+    }
+}
+
 /// A label can hold signs that turn the direction of writing. One of them
 /// would reverse the rest of the row on a terminal, so no screen may hold it.
 #[test]

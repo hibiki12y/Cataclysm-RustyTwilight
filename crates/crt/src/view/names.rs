@@ -1,7 +1,7 @@
 //! The name of one physical item, which can differ from that of its type.
 use std::fmt;
 
-use crt_core::{ItemInstance, World};
+use crt_core::{Item, ItemInstance, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -14,6 +14,7 @@ use crate::mission::Mission;
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ItemName {
     name: String,
     /// The time left and the sign of a note. They stay when the name is cut.
@@ -27,6 +28,13 @@ impl fmt::Display for ItemName {
 }
 
 impl ItemName {
+    fn plain(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            tail: String::new(),
+        }
+    }
+
     pub fn width(&self) -> usize {
         self.name.width() + self.tail.width()
     }
@@ -59,7 +67,59 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     [item, robot].into_iter().flatten().find_map(written)
 }
 
+/// One entry in the report of a pickup.
+pub(super) struct Pickup {
+    pub kind: Item,
+    /// Unlike others of its type, for example with a label.
+    pub own: bool,
+    pub symbol: char,
+    pub name: ItemName,
+    pub count: u16,
+}
+
 impl View {
+    /// What the last action picked up. Items that a list tells apart have an
+    /// entry each, and the others of the type follow as one.
+    pub(super) fn pickups(&self, game: &Mission) -> Vec<Pickup> {
+        let world = &game.world;
+        let ids = world.own_pickups().iter();
+        let mut named: Vec<_> = ids.filter_map(|&id| world.instance(id)).collect();
+        let mut all: Vec<Pickup> = Vec::new();
+        for &(kind, count) in world.last_pickups() {
+            let (symbol, name) = self.item(game, kind);
+            let plain = ItemName::plain(name);
+            let mut left = count;
+            named.retain(|it| {
+                let name = self.instance_name(game, *it);
+                if it.kind != kind || it.count > left || name == plain {
+                    return true;
+                }
+                left -= it.count;
+                match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
+                    Some(same) => same.count += it.count,
+                    None => all.push(Pickup {
+                        kind,
+                        own: true,
+                        symbol,
+                        name,
+                        count: it.count,
+                    }),
+                }
+                false
+            });
+            if left > 0 {
+                all.push(Pickup {
+                    kind,
+                    own: false,
+                    symbol,
+                    name: plain,
+                    count: left,
+                });
+            }
+        }
+        all
+    }
+
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
         self.own_name(&game.world, it.id, self.item(game, it.kind).1)
     }

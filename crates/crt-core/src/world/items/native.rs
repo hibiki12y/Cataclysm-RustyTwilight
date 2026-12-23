@@ -199,7 +199,9 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{world::items::ItemDrop, Catalog, MapSpec, Outcome, Point, Survivor, Wave};
+    use crate::{
+        world::items::ItemDrop, Action, Catalog, Direction, MapSpec, Outcome, Point, Survivor, Wave,
+    };
     use serde_json::json;
     use std::{path::Path, sync::OnceLock};
 
@@ -450,6 +452,59 @@ mod tests {
             assert!(w.instance(id).is_none());
             assert_eq!(w.faded_items().len(), records);
         }
+    }
+
+    /// A report has to name a labelled item that was picked up. Take a plain
+    /// and a labelled hammer by hand, and then by a step onto their square:
+    /// only the labelled one is on record, a snapshot keeps the record, and
+    /// the next action clears it. An older campaign has no such record.
+    #[test]
+    fn a_pickup_records_the_items_with_a_state() {
+        let hammer = |text| StartingItem {
+            charges: None,
+            ..pack("hammer", 1, text)
+        };
+        let mut w = game();
+        let ids = w
+            .place_bn_stack(HERE, &[hammer(""), hammer("Ada")])
+            .unwrap();
+        for (id, own) in [(ids[0], &[][..]), (ids[1], &ids[1..])] {
+            assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+            assert_eq!(w.own_pickups(), own);
+        }
+
+        let mut w = game();
+        w.set_manual_pickup(false);
+        let start = w.clone();
+        let ids = w
+            .place_bn_stack(THERE, &[hammer(""), hammer("Ada")])
+            .unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.last_pickups().iter().map(|p| p.1).sum::<u16>(), 2);
+        assert_eq!(w.own_pickups(), &ids[1..]);
+
+        let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let load = |saved: &serde_json::Value| {
+            let mut copy = start.clone();
+            let saved = serde_json::from_value(saved.clone()).unwrap();
+            copy.restore_snapshot(&saved, |_| unreachable!())?;
+            anyhow::Ok(copy)
+        };
+        assert_eq!(load(&saved).unwrap().own_pickups(), &ids[1..]);
+        for wrong in [json!([99]), json!([0]), json!([1, 1, 1])] {
+            saved["feedback"]["own_pickups"] = wrong;
+            let error = format!("{:#}", load(&saved).unwrap_err());
+            assert!(error.contains("invalid record of items"), "{error}");
+        }
+        w.apply(Action::Wait);
+        assert!(w.own_pickups().is_empty());
+
+        let mut old = campaign(None);
+        let rock = old.map.catalog().item_kind("rock").unwrap();
+        let id = old.give_starting_item(rock).unwrap();
+        old.items.native.insert(id, labeled("Ada").unwrap());
+        old.note_own_pickups([id]);
+        assert!(old.own_pickups().is_empty());
     }
 
     /// A row stands for one object. Reject a count above one and the state

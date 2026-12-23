@@ -433,6 +433,8 @@ pub struct World<'a> {
     charger: Option<Point>,
     items: items::Items,
     last_pickups: Vec<(Item, u16)>,
+    /// See [`World::own_pickups`].
+    own_pickups: Vec<u64>,
     healed: u16,
     combat: Random,
     combat_rules: Option<combat::CombatState>,
@@ -532,6 +534,7 @@ impl<'a> World<'a> {
             charger: None,
             items: items::Items::default(),
             last_pickups: Vec::new(),
+            own_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
             combat_rules: None,
@@ -746,6 +749,7 @@ impl<'a> World<'a> {
         self.blocked_damage = 0;
         self.last_hit = None;
         self.last_pickups.clear();
+        self.own_pickups.clear();
         self.healed = 0;
         self.last_treated = None;
         self.stopped_running = false;
