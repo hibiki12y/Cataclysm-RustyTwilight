@@ -9,6 +9,8 @@ mod checkout;
 mod collapse;
 #[path = "../consoles.rs"]
 mod consoles;
+#[path = "../emissions.rs"]
+mod emissions;
 #[path = "../entrances.rs"]
 mod entrances;
 #[path = "../environment.rs"]

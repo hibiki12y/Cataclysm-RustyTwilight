@@ -146,6 +146,11 @@ impl Fields {
         }
     }
 
+    /// BN `mod_field_intensity`: more of a field that keeps its age.
+    pub(super) fn pour(&mut self, map: &Map<'_>, p: Point, kind: FieldKind, intensity: u8) {
+        self.stack(map, p, kind, Cloud { intensity, age: 0 });
+    }
+
     fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
         let cloud = self
             .cells

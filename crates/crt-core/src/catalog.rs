@@ -74,6 +74,7 @@ pub(crate) use bionics::joules;
 pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub use emit::Emission;
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
@@ -239,6 +240,9 @@ pub struct Definition {
     pub roof: Option<String>,
     #[serde(skip)]
     pub light_emitted: u16,
+    /// BN `emissions`: the `emit` rows that furniture puffs.
+    #[serde(skip)]
+    pub emissions: BTreeSet<String>,
     #[serde(skip)]
     pub site: SiteRules,
     /// Bound by the opt-in trap rules, outside the legacy terrain checksum.
@@ -310,6 +314,7 @@ pub struct Catalog {
     needs: NeedsRates,
     healing_rate: f32,
     pub(crate) climate: environment::Climate,
+    emissions: emit::Emissions,
     builds: BTreeMap<String, Construction>,
     takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
@@ -794,6 +799,8 @@ fn unused_site_member(key: &str) -> bool {
 struct Changes {
     #[serde(default, deserialize_with = "read_strings")]
     flags: Option<BTreeSet<String>>,
+    #[serde(default, deserialize_with = "read_strings")]
+    emissions: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -811,6 +818,8 @@ struct Source {
     trap: Option<String>,
     digging_results: Option<serde_json::Value>,
     light_emitted: Option<u16>,
+    #[serde(default, deserialize_with = "read_strings")]
+    emissions: Option<BTreeSet<String>>,
     max_volume: Option<serde_json::Value>,
     #[serde(flatten)]
     site: settlement::Source,
@@ -865,6 +874,7 @@ struct Sources {
     needs: food::Options,
     healing_rate: Option<f32>,
     climate: environment::Climate,
+    emissions: emit::Emissions,
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, serde_json::Value>,
@@ -950,6 +960,7 @@ impl Sources {
                 return self.items.add(record, file, index);
             }
             "base_weather" | "weather_type" | "field_type" => return self.climate.add(kind, text),
+            "emit" => return self.emissions.add(text),
             "monster_attack" => {
                 let row: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = row["id"].as_str() {
@@ -1278,6 +1289,7 @@ impl Sources {
             healing_rate: self.healing_rate.unwrap_or(0.0002),
             options,
             climate: self.climate,
+            emissions: self.emissions,
             builds,
             takedown,
             gates: self.gates,
@@ -1360,6 +1372,7 @@ struct Fields {
     trap: Option<String>,
     diggable: bool,
     light_emitted: u16,
+    emissions: BTreeSet<String>,
     max_volume: Option<serde_json::Value>,
     site: SiteRules,
     cost: Option<i16>,
@@ -1393,6 +1406,15 @@ impl Fields {
         }
         if let Some(level) = source.light_emitted {
             self.light_emitted = level;
+        }
+        if let Some(ids) = &source.emissions {
+            self.emissions.clone_from(ids);
+        }
+        if let Some(extra) = &source.extend.emissions {
+            self.emissions.extend(extra.iter().cloned());
+        }
+        if let Some(remove) = &source.delete.emissions {
+            self.emissions.retain(|id| !remove.contains(id));
         }
         if let Some(volume) = &source.max_volume {
             self.max_volume = Some(volume.clone());
@@ -1458,6 +1480,7 @@ impl Fields {
             trap: self.trap,
             diggable: self.diggable,
             light_emitted: self.light_emitted,
+            emissions: self.emissions,
             site: self.site,
             open: self.open,
             close: self.close,
