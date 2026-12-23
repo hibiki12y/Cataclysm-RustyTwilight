@@ -8,7 +8,7 @@ const CITY: &str = "aeddva g>>>>>>>>d";
 /// fight. Reaching a gate and actually leaving must be separate actions.
 #[test]
 fn combat_interrupts_navigation_and_boundaries_need_a_step() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let interrupted = crt.replay(&["--campaign", "--replay", "g>"]);
     assert_eq!(interrupted["player"], json!([102, 82]));
     assert_eq!(interrupted["active_zone"], "valley");
@@ -45,7 +45,7 @@ fn combat_interrupts_navigation_and_boundaries_need_a_step() {
 /// opposite side. Reload in each area and verify the position and the id.
 #[test]
 fn opposite_entries_keep_city_loot_and_the_valley_clock() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let city = crt.replay(&[
         "--campaign",
         "--replay",
@@ -130,7 +130,7 @@ fn opposite_entries_keep_city_loot_and_the_valley_clock() {
 /// A display-only map cannot move the player or expose winning keys.
 #[test]
 fn campaign_flags_and_exit_selection_are_checked() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for args in [
         vec!["--campaign", "--campaign"],
         vec!["--campaign", "--demo"],

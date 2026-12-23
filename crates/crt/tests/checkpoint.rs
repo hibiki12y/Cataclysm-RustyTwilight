@@ -42,6 +42,8 @@ mod native_transport;
 mod native_travel;
 #[path = "checkpoint/needs.rs"]
 mod needs;
+#[path = "common/pinned.rs"]
+mod pinned;
 #[path = "checkpoint/powers.rs"]
 mod powers;
 #[path = "checkpoint/senses.rs"]
@@ -65,6 +67,8 @@ const SAVE: &str = "mission slot.json";
 struct Sandbox {
     dir: PathBuf,
     data: PathBuf,
+    /// Start new campaigns with the rules of [`pinned::PINNED_RELEASE`].
+    pinned: bool,
 }
 
 impl Sandbox {
@@ -79,7 +83,19 @@ impl Sandbox {
         let data = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../data/json")
             .join(data);
-        Self { dir, data }
+        Self {
+            dir,
+            data,
+            pinned: false,
+        }
+    }
+
+    /// For a fixed key script with exact numbers whose subject is not a rule
+    /// of the open wave. Loaded and imported games are not changed.
+    fn pinned(data: &str) -> Self {
+        let mut crt = Self::new(data);
+        crt.pinned = true;
+        crt
     }
 
     fn with_local_tiles() -> Self {
@@ -97,7 +113,17 @@ impl Sandbox {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        let new_campaign = args.contains(&"--campaign")
+            && !["--load", "--import-bn", "--import-bn-world", "--rules"]
+                .iter()
+                .any(|flag| args.contains(flag));
+        let rules: &[&str] = if self.pinned && new_campaign {
+            &["--rules", pinned::PINNED_RELEASE]
+        } else {
+            &[]
+        };
         Command::new(env!("CARGO_BIN_EXE_crt"))
+            .args(rules)
             .current_dir(&self.dir)
             .arg("--data-dir")
             .arg(&self.data)
