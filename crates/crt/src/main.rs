@@ -2811,6 +2811,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 result["powers"]["implant_fuel"] = json!(fuels);
                 result["powers"]["implant_heat"] = json!(w.implant_heat());
             }
+            if let Some(sign) = w.implant_sign() {
+                result["powers"]["implant_sign"] = json!(sign);
+            }
             if w.surgery_enabled() {
                 result["powers"]["surgery"] = json!({
                     "autodoc":w.at_autodoc(),

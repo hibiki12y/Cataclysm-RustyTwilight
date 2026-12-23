@@ -5,7 +5,7 @@ use crt_core::{AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
-    controls::{messages::ERASE, Notice, PanelMenu, Session},
+    controls::{extraction, messages::ERASE, Notice, PanelMenu, Session},
     messages::Message,
     mission::Mission,
 };
@@ -244,6 +244,9 @@ fn events(session: &Session) -> Vec<Message> {
     news.extend(both(Tone::Plain, |view| {
         let [line, _] = view.storm_news(session)?;
         Some(line)
+    }));
+    news.extend(both(Tone::Warn, |view| {
+        extraction::news(session, view.language).map(str::to_owned)
     }));
     news
 }
