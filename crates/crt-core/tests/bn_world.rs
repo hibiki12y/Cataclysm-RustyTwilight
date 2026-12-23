@@ -410,6 +410,13 @@ fn native_fields_and_storage_are_live_after_reload() {
         .restore_snapshot(&snapshot, |_| unreachable!())
         .unwrap();
     assert_eq!(resumed.grid(), w.grid());
+    {
+        let mut t = w.clone();
+        for i in 0..61 {
+            eprintln!("DBG {i} age {:?} {} me {:?} npcs {:?} mon {}", t.signed_field_age_at(Point { x: 66, y: 66 }, Fire), t.field_at(Point { x: 66, y: 66 }, Fire), t.player(), t.npcs().map(|n| (n.position, n.zone.clone(), n.hp)).collect::<Vec<_>>(), t.monsters().len());
+            t.advance_time(100).unwrap();
+        }
+    }
     for world in [&mut w, &mut resumed] {
         world.advance_time(6000).unwrap();
         let age = world
