@@ -49,7 +49,10 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
-    #[serde(default, skip_serializing_if = "super::generators::Generator::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "super::generators::Generator::is_empty"
+    )]
     pub(super) generator: super::generators::Generator,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]

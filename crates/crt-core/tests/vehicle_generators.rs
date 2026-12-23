@@ -22,8 +22,8 @@ fn data() -> &'static Catalog {
 fn cars() -> &'static VehicleCatalog {
     static C: OnceLock<VehicleCatalog> = OnceLock::new();
     C.get_or_init(|| {
-        let cables = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../data/json/vehicleparts/cables.json");
+        let cables =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/vehicleparts/cables.json");
         let cables: Value =
             serde_json::from_str(&std::fs::read_to_string(cables).unwrap()).unwrap();
         let jumper = cables
@@ -50,24 +50,56 @@ fn cars() -> &'static VehicleCatalog {
             jumper,
             part("frame", "frame", "structure", json!({})),
             part("cell", "storage_battery", "fuel_source", json!({})),
-            part("turbine", "wind_turbine", "on_roof",
-                json!({"epower":67,"flags":["WIND_TURBINE"]})),
-            part("wheel", "water_wheel", "center",
-                json!({"epower":240,"flags":["WATER_WHEEL"]})),
-            part("minireactor", "minireactor", "engine_block",
-                json!({"epower":100000,"power":100,"fuel_type":"plut_cell","flags":["REACTOR"]})),
-            part("plut_generator", "plut_generator_item", "center",
-                json!({"epower":333,"power":100,"fuel_type":"plut_cell","flags":["PERPETUAL"]})),
-            part("lamp", "frame", "armor", json!({"epower":-10,"flags":["CONE_LIGHT"]})),
-            part("funnel", "funnel", "on_roof", json!({"size":"75 L","flags":["FUNNEL"]})),
+            part(
+                "turbine",
+                "wind_turbine",
+                "on_roof",
+                json!({"epower":67,"flags":["WIND_TURBINE"]})
+            ),
+            part(
+                "wheel",
+                "water_wheel",
+                "center",
+                json!({"epower":240,"flags":["WATER_WHEEL"]})
+            ),
+            part(
+                "minireactor",
+                "minireactor",
+                "engine_block",
+                json!({"epower":100000,"power":100,"fuel_type":"plut_cell","flags":["REACTOR"]})
+            ),
+            part(
+                "plut_generator",
+                "plut_generator_item",
+                "center",
+                json!({"epower":333,"power":100,"fuel_type":"plut_cell","flags":["PERPETUAL"]})
+            ),
+            part(
+                "lamp",
+                "frame",
+                "armor",
+                json!({"epower":-10,"flags":["CONE_LIGHT"]})
+            ),
+            part(
+                "funnel",
+                "funnel",
+                "on_roof",
+                json!({"size":"75 L","flags":["FUNNEL"]})
+            ),
             part("tank", "jerrycan", "center", json!({"flags":["FLUIDTANK"]})),
             car("mill", json!(["turbine"])),
             car("boat", json!(["wheel"])),
             car("atomic", json!(["minireactor", "lamp"])),
             car("sealed", json!(["plut_generator"])),
             car("barrel", json!(["funnel", "tank"])),
-            car("fuelled", json!(["funnel", {"part":"tank","fuel":"gasoline"}])),
-            car("clean", json!(["funnel", {"part":"tank","fuel":"water_clean"}])),
+            car(
+                "fuelled",
+                json!(["funnel", {"part":"tank","fuel":"gasoline"}])
+            ),
+            car(
+                "clean",
+                json!(["funnel", {"part":"tank","fuel":"water_clean"}])
+            ),
             car("plain", json!([])),
         ]);
         VehicleCatalog::from_json(&rows.to_string()).unwrap()
@@ -174,7 +206,10 @@ fn a_turbine_follows_the_wind_of_each_minute_also_in_absence() {
     away.enter_zone("town", Some(map())).unwrap();
     advance(&mut away, 300);
     assert_eq!(joules(&away), expected);
-    assert_eq!(long.vehicle_power_sources(1).unwrap().wind, Some(turbine(seed, 300)));
+    assert_eq!(
+        long.vehicle_power_sources(1).unwrap().wind,
+        Some(turbine(seed, 300))
+    );
 }
 
 /// What: a turbine under a roof gives nothing. Why: BN asks `is_outside`.
@@ -249,7 +284,11 @@ fn a_reactor_burns_fuel_only_for_a_short_battery() {
     advance(&mut w, 30_000);
     let w = resume(&w, seed);
     assert_eq!(joules(&w), full);
-    assert!((before - fuel(&w)).abs_diff(3) <= 1, "{}", before - fuel(&w));
+    assert!(
+        (before - fuel(&w)).abs_diff(3) <= 1,
+        "{}",
+        before - fuel(&w)
+    );
     assert!(w.vehicle(1).unwrap().lights_on);
 }
 
@@ -273,7 +312,9 @@ fn an_empty_or_broken_reactor_stops() {
     saved["vehicles"]["vehicles"][0]["battery_j"] = json!(0);
     let hurt = &mut saved["vehicles"]["vehicles"][0]["parts"][part];
     hurt["hp"] = json!(0);
-    hurt.as_object_mut().unwrap().insert("systems".into(), json!({"generator":{"on":true}}));
+    hurt.as_object_mut()
+        .unwrap()
+        .insert("systems".into(), json!({"generator":{"on":true}}));
     hurt["fuel"] = Value::Null;
     hurt["charges"] = json!(0);
     let mut w = load(saved, Wave::CURRENT, seed).unwrap();
@@ -314,7 +355,10 @@ fn a_reactor_charges_a_connected_vehicle() {
     advance(&mut w, 2000);
     assert_eq!(joules(&w), full);
     assert_eq!(w.vehicle(2).unwrap().battery_j, full);
-    assert_eq!(w.vehicle_reactors(1)[0].charges, 2500 - (2 * full / 100_000) as u32);
+    assert_eq!(
+        w.vehicle_reactors(1)[0].charges,
+        2500 - (2 * full / 100_000) as u32
+    );
     advance(&mut halves, 17);
     let mut halves = resume(&halves, seed);
     advance(&mut halves, 1983);
@@ -409,7 +453,11 @@ fn an_earlier_campaign_has_no_generators() {
         w.spawn_vehicle(car, at, East, 0).unwrap();
         let parts = w.vehicle(1).unwrap().parts.clone();
         advance(&mut w, 600);
-        assert_eq!((joules(&w), &w.vehicle(1).unwrap().parts), (0, &parts), "{car}");
+        assert_eq!(
+            (joules(&w), &w.vehicle(1).unwrap().parts),
+            (0, &parts),
+            "{car}"
+        );
         assert!(w.vehicle_power_sources(1).is_none());
         assert!(w.toggle_reactors(1).is_err());
         assert!(!state(&w).to_string().contains("generator\":"));

@@ -271,8 +271,11 @@ impl Fleet {
                         made = made.saturating_add(given);
                         let order = self.state.power_order(id);
                         let charge = given.saturating_sub(short);
-                        let left =
-                            Flow::Store(&capacities).apply(&mut self.state.vehicles, &order, charge);
+                        let left = Flow::Store(&capacities).apply(
+                            &mut self.state.vehicles,
+                            &order,
+                            charge,
+                        );
                         reserve = reserve.saturating_add(charge - left);
                     }
                     if reserve == 0 && !loads.is_empty() && (made == 0 || made < short) {

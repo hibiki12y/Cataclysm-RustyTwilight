@@ -71,7 +71,8 @@ pub(super) const FUEL: Device = Device {
     },
     act: |game, id, part, deed| {
         ensure!(*deed == Deed::Act('.'), "no such action");
-        game.world.load_reactor(id, part.context("a reactor is a part")?)?;
+        game.world
+            .load_reactor(id, part.context("a reactor is a part")?)?;
         Ok(Step::Changed)
     },
 };
@@ -80,10 +81,7 @@ pub(super) const FUEL: Device = Device {
 mod tests {
     use super::*;
     use crate::{
-        client::{
-            tests::Table,
-            Command,
-        },
+        client::{tests::Table, Command},
         controls::panels::tests::{frames, replayed},
         view::panels,
     };
@@ -134,7 +132,10 @@ mod tests {
             row,
             action: '.',
         };
-        for (lang, name) in [(Language::Ko, "원자로 연료"), (Language::En, "Reactor fuel")] {
+        for (lang, name) in [
+            (Language::Ko, "원자로 연료"),
+            (Language::En, "Reactor fuel"),
+        ] {
             let cells = row(&game, lang, name).cells.join(" ");
             assert!(cells.contains("plut_cell 0/10000"), "{cells}");
         }

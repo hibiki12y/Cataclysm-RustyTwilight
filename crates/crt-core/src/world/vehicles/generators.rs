@@ -211,12 +211,11 @@ fn wind_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64
         .filter(|(_, d)| d.flags.contains("WIND_TURBINE"))
         .filter_map(|(p, d)| {
             let at = v.position(p.offset).filter(|&at| map.outdoors(at))?;
-            let blocked = at
-                .x
-                .checked_add_signed(dx)
-                .zip(at.y.checked_add_signed(dy))
-                .and_then(|(x, y)| map.at(Point { x, y }))
-                .is_some_and(|c| crate::world::items::has_flag(c, "BLOCK_WIND"));
+            let blocked =
+                at.x.checked_add_signed(dx)
+                    .zip(at.y.checked_add_signed(dy))
+                    .and_then(|(x, y)| map.at(Point { x, y }))
+                    .is_some_and(|c| crate::world::items::has_flag(c, "BLOCK_WIND"));
             // Campaign maps keep no overmap terrain, so none is a forest.
             Some(turbine_watts(
                 output(p, d),
@@ -532,9 +531,11 @@ impl World<'_> {
         }
         let part = &mut next.vehicle_mut(id).parts[part];
         part.fuel = Some(reactor.fuel);
-        part.charges = reactor
-            .capacity
-            .min(reactor.charges.saturating_add(used.saturating_mul(per_item)));
+        part.charges = reactor.capacity.min(
+            reactor
+                .charges
+                .saturating_add(used.saturating_mul(per_item)),
+        );
         next.work(LOAD_MOVES)?;
         *self = next;
         Ok(used)
@@ -548,9 +549,7 @@ impl World<'_> {
         let minute = seconds / 60 * 60;
         let solar = has_flag(v, data, "SOLAR_PANEL").then(|| {
             let calendar = self.fleet.as_ref().expect("enabled").calendar;
-            let light = calendar
-                .at(minute * u64::from(MOVES_PER_TURN))
-                .solar_light;
+            let light = calendar.at(minute * u64::from(MOVES_PER_TURN)).solar_light;
             (v.panel_watts(self, data) as f64 * f64::from(light) / 100.).round() as u64
         });
         let reactor = v
