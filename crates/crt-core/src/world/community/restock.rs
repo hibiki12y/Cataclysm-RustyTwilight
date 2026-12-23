@@ -218,11 +218,17 @@ impl World<'_> {
 }
 
 /// Every shop of these rules has a clock, and the clock fits the time played.
-/// The goods are not drawn again: trade changes them and leaves no list.
+/// A starting resident has one as in the starting game: a game can get its
+/// rules after its first residents. The goods are not drawn again, because
+/// trade changes them and leaves no list.
 fn check(case: &Case<'_, '_>) -> Result<()> {
     let world = case.world;
     let state = case.npc.features.restock.as_ref();
-    let shop = world.in_wave(gates::NPC_TRADE_RESTOCK) && world.shop_group(case.npc).is_some();
+    let first = case.start.map(|n| n.features.restock.as_ref());
+    let shop = first.map_or_else(
+        || world.in_wave(gates::NPC_TRADE_RESTOCK) && world.shop_group(case.npc).is_some(),
+        |first| first.is_some(),
+    );
     ensure!(state.is_some() == shop, "invalid restock");
     let Some(state) = state else {
         return Ok(());
@@ -231,7 +237,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     let pending = state.next.checked_sub(now);
     let kept = pending.is_some_and(|left| left > 0 && left <= step);
     let since = |count: u32| u64::from(count).checked_mul(step);
-    let explained = match case.start.and_then(|n| n.features.restock.as_ref()) {
+    let explained = match first.flatten() {
         Some(first) => {
             let due = state.count.checked_sub(first.count).and_then(since);
             state.seed == first.seed

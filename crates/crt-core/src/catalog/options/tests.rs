@@ -326,7 +326,9 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
     for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
         let loaded = small(&[row(name, "string", json!("fast"))]);
         if lenient.contains(name) {
-            assert_eq!(loaded.unwrap().options().get(name), None);
+            let options = loaded.unwrap();
+            assert_eq!(options.options().bool(name), None);
+            assert_eq!(options.options().number(name), None);
             continue;
         }
         let error = loaded.unwrap_err();
