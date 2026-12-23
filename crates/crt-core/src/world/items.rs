@@ -5,6 +5,8 @@ mod ammunition;
 mod armor;
 mod auto_pickup;
 mod batteries;
+#[cfg(test)]
+mod blast_tests;
 mod cash;
 mod clothing_mods;
 mod combat_tools;
@@ -1353,6 +1355,9 @@ impl World<'_> {
 pub(in crate::world) struct Load {
     pub(in crate::world) kind: Item,
     pub(in crate::world) count: u16,
+    /// Birth and temperature change of food in a vessel. A liquid that
+    /// spills stays as old as it was.
+    pub(in crate::world) age: Option<(i128, i128)>,
 }
 
 /// What a blast finds inside an item. Rounds that a gun or tool holds itself
@@ -1387,6 +1392,11 @@ impl World<'_> {
         if self.garment_reinforced(id) {
             return (-1000, 4000);
         }
+        // Consumable gun mods already count in thousandths.
+        let mod_wear = self.map.catalog().gun_mod_stats(batch.kind);
+        if let Some(part) = mod_wear.and_then(|p| p.wear) {
+            return (i64::from(batch.damage), i64::from(part.max_damage));
+        }
         let step = i64::from(self.wear_step(batch.kind));
         let limit = match self.wreck_limit(batch.kind) {
             Some(limit) => i64::from(limit),
@@ -1406,6 +1416,7 @@ impl World<'_> {
             storage.loads.get(&holder).map(|l| Load {
                 kind: l.ammo,
                 count: l.rounds,
+                age: None,
             })
         };
         let magazine = storage
@@ -1417,9 +1428,26 @@ impl World<'_> {
             .catalog()
             .magazine_stats(batch.kind)
             .and_then(|_| load(id));
-        let liquid = batch.contents.map(|c| Load {
-            kind: c.kind,
-            count: c.charges,
+        let liquid = batch.contents.map(|c| {
+            // A factory seal pauses the clock of what it holds.
+            let sealed = self.tracks_seals()
+                && self.item_definition(batch.kind).is_some_and(|d| {
+                    d.preserves
+                        && d.unseals_into
+                            .as_deref()
+                            .is_some_and(|n| self.map.catalog().item_kind(n).is_some())
+                });
+            let paused = if sealed {
+                i128::from(self.elapsed_moves)
+            } else {
+                0
+            };
+            let ages = self.needs.is_some() && self.map.catalog().food_stats(c.kind).is_some();
+            Load {
+                kind: c.kind,
+                count: c.charges,
+                age: ages.then_some((batch.born_at + paused, batch.rot_delta)),
+            }
         });
         Held {
             magazine,
@@ -1439,7 +1467,15 @@ impl World<'_> {
         }
         if def.liquid {
             // A full stack of one kind loses the rest, as in a blast.
-            let _ = self.place_loose_liquid(at, load.kind, load.count, None);
+            let born = load.age.map(|(born, _)| born);
+            let Ok(ids) = self.place_loose_liquid(at, load.kind, load.count, born) else {
+                return;
+            };
+            if let Some((born, delta)) = load.age {
+                for (_, batch) in self.items.batches.range_mut(ids) {
+                    (batch.born_at, batch.rot_delta) = (born, delta);
+                }
+            }
             return;
         }
         let packs = load.count.div_ceil(size);
