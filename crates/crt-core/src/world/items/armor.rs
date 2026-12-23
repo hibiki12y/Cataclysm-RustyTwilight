@@ -96,7 +96,7 @@ impl World<'_> {
             }
         }
         if self.keen_senses() {
-            if let Some((_, profile)) = self.map.catalog().ear_gear(item) {
+            if let Some((_, profile)) = self.map.catalog().sense_gear(item) {
                 return Some(profile);
             }
         }

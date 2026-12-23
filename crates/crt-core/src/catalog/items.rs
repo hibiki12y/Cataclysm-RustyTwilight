@@ -179,7 +179,7 @@ pub struct ItemDefinition {
     /// The type that a tool becomes when its power is gone.
     #[serde(skip)]
     pub(crate) revert_to: Option<String>,
-    /// BN hearing_protection and hearing_protection_advanced, in dB.
+    /// BN hearing_protection and adv_hearing_protection, in dB.
     #[serde(skip)]
     pub(crate) hearing: Option<(u8, u8)>,
     /// An effect of a running tool that only its data names.
@@ -389,7 +389,7 @@ pub(super) struct ItemCatalog {
     pub(super) split: BTreeMap<Item, super::SplitArmor>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
-    ear_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
+    sense_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
     pub(super) battery_capacity: Option<u16>,
@@ -407,8 +407,8 @@ impl Catalog {
             .collect()
     }
 
-    pub(crate) fn ear_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
-        self.items.ear_gear.get(&item).copied()
+    pub(crate) fn sense_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.sense_gear.get(&item).copied()
     }
 
     pub(crate) fn filter_hood(&self, item: Item) -> Option<(ArmorStats, ArmorProfile, u16)> {
@@ -505,8 +505,8 @@ impl Catalog {
             }
             // Legacy standalone books were registered as generic items only.
             if equipment {
-                if let Some(piece) = extra.ear_gear.remove(&old) {
-                    self.items.ear_gear.insert(key, piece);
+                if let Some(piece) = extra.sense_gear.remove(&old) {
+                    self.items.sense_gear.insert(key, piece);
                 }
                 if let Some(piece) = extra.blockers.remove(&old) {
                     self.items.blockers.insert(key, piece);
@@ -1000,10 +1000,10 @@ impl Sources {
                 let taken = armor.is_some()
                     || catalog.blockers.contains_key(&item)
                     || catalog.extremities.contains_key(&item);
-                if let Some(stats) = ArmorStats::ear_gear(def, &loaded.slot).filter(|_| !taken) {
+                if let Some(stats) = ArmorStats::sense_gear(def, &loaded.slot).filter(|_| !taken) {
                     let max = loaded.max_damage.unwrap_or(4);
                     if let Ok(profile) = ArmorProfile::read(stats, def, &loaded.slot, &cloth, max) {
-                        catalog.ear_gear.insert(item, (stats, profile));
+                        catalog.sense_gear.insert(item, (stats, profile));
                     }
                 }
             }
@@ -1527,7 +1527,7 @@ impl Loaded {
             let mut declared = def.hearing.is_some();
             for (key, target) in [
                 ("hearing_protection", &mut passive),
-                ("hearing_protection_advanced", &mut active),
+                ("adv_hearing_protection", &mut active),
             ] {
                 // Earlier releases did not read these members.
                 match assigned(&record, key, i64::from(*target), Value::as_i64) {

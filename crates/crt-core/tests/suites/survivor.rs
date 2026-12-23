@@ -9,6 +9,8 @@ mod arcana;
 mod bionics;
 #[path = "../character.rs"]
 mod character;
+#[path = "../hearing.rs"]
+mod hearing;
 #[path = "../implants.rs"]
 mod implants;
 #[path = "../magic.rs"]

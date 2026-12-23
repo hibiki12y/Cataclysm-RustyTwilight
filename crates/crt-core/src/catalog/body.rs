@@ -480,10 +480,22 @@ impl ArmorStats {
 
     /// Plain single-coverage clothing can use the existing hit targets. Leave
     /// mounted plates, segmented armor and specialty equipment as ordinary loot.
-    /// Gear that protects the hearing and that no other table holds, such as
-    /// ear plugs. BN gives it no cover of a part that `covers` does not name.
-    pub(super) fn ear_gear(def: &ItemDefinition, record: &Value) -> Option<Self> {
-        def.hearing?;
+    /// Gear for the ears or the head that no other table holds, such as ear
+    /// plugs and goggles. BN gives no cover of a part that `covers` does not
+    /// name.
+    pub(super) fn sense_gear(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        // Goggles cover the head or the eyes, and some cover nothing while
+        // they are switched off.
+        let on_head = record.get("covers").map_or(true, |parts| {
+            parts.as_array().is_some_and(|parts| {
+                parts
+                    .iter()
+                    .all(|p| matches!(p.as_str(), Some("head" | "eyes" | "mouth")))
+            })
+        });
+        if def.hearing.is_none() && !(def.kind == "TOOL_ARMOR" && on_head) {
+            return None;
+        }
         if record.get("armor_portion_data").is_some()
             || modular(def)
             || def.flags.contains("POWERARMOR_EXO")
