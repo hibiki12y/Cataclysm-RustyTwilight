@@ -120,10 +120,15 @@ fn unexplained(game: &Mission) -> u16 {
     game.world.damage_taken().saturating_sub(blows)
 }
 
-/// The loss that no blow accounts for comes from a wound that bleeds.
+/// The loss that no blow accounts for comes from a wound that bleeds. Debris,
+/// a trap or a fall in the same action could be the cause as well.
 fn bleeding(game: &Mission) -> bool {
     let injuries = game.world.injuries();
-    game.world.environmental_harm().is_none()
+    let buried = game.world.last_collapse().is_some_and(|c| c.buried);
+    let struck = buried || game.world.trap_event().is_some();
+    !struck
+        && game.world.last_mount_fall().is_none()
+        && game.world.environmental_harm().is_none()
         && injuries.is_some_and(|i| i.parts().any(|(_, part)| part.bleeding > 0))
 }
 

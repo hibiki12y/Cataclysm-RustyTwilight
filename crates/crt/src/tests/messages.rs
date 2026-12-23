@@ -458,6 +458,17 @@ fn bleeding_is_named_and_counted_once() {
         assert_eq!(all[0].0, format!("{word} -{hp} HP"), "{all:?}");
         assert!(all.iter().all(|(text, _)| !text.contains(other)), "{all:?}");
     }
+    // Under falling debris the same loss is not blamed on the old cut.
+    let mut state = serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap();
+    state["feedback"]["collapse"] = json!({"buried": true});
+    let mut buried = self::game();
+    let state = serde_json::from_value(state).unwrap();
+    let world = &mut buried.mission.world;
+    world.restore_snapshot(&state, |_| unreachable!()).unwrap();
+    let news = crate::view::messages::news(&buried, true, false);
+    let texts: Vec<_> = news.iter().map(|it| it.text(Language::En)).collect();
+    assert!(texts.contains(&&*format!("You -{hp} HP")), "{texts:?}");
+    assert!(texts.iter().all(|text| !text.contains("Bleeding")));
 }
 
 /// The newest line of a dead survivor's log tells of the death. Stand in a
