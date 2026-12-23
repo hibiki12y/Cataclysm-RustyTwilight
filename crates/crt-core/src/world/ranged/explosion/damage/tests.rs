@@ -287,17 +287,19 @@ fn dynamite_reaches_three_squares() {
 #[test]
 fn an_earlier_campaign_keeps_its_blasts() {
     let tiles = [(at(0, -1), "t_wall", None), (at(0, 4), "t_wall", None)];
-    let old = Wave::of_release("0.209.0").unwrap();
-    let mut w = yard(old, &tiles);
-    w.place_item_by_id(at(1, 0), "bottle_glass", 5).unwrap();
-    w.spawn_npc("friend", at(0, 2)).unwrap();
-    let hp = w.npcs().next().unwrap().hp;
-    set_off(&mut w, "dynamite_act");
-    assert_eq!(count(&w, at(1, 0), "bottle_glass"), 5);
-    assert_eq!(w.npcs().next().unwrap().hp, hp);
-    assert_eq!(terrain(&w, at(-1, 0)), "t_dirt");
-    assert!(w.blast_toll().is_none());
-    reload(&w, yard(old, &tiles));
+    for release in ["0.207.0", "0.208.0", "0.209.0"] {
+        let old = Wave::of_release(release).unwrap();
+        let mut w = yard(old, &tiles);
+        w.place_item_by_id(at(1, 0), "bottle_glass", 5).unwrap();
+        w.spawn_npc("friend", at(0, 2)).unwrap();
+        let hp = w.npcs().next().unwrap().hp;
+        set_off(&mut w, "dynamite_act");
+        assert_eq!(count(&w, at(1, 0), "bottle_glass"), 5);
+        assert_eq!(w.npcs().next().unwrap().hp, hp);
+        assert_eq!(terrain(&w, at(-1, 0)), "t_dirt");
+        assert!(w.blast_toll().is_none());
+        reload(&w, yard(old, &tiles));
+    }
 }
 
 /// The items of the BN capture: nails and bandages cannot break, a hammer and
