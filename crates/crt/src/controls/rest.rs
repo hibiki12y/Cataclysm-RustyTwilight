@@ -577,7 +577,7 @@ mod tests {
         // on the list of monsters.
         let quest = Some("MISSION_FREE_MERCHANTS_EVAC_2");
         let mut game = campaign(CampaignRules::default(), quest);
-        game.replay("\"a.aeddvag>>>>>>>>d").unwrap();
+        game.replay("\"a.aeddvag>>>>>>>>>>>>d").unwrap();
         let waited = wait(&mut game, WEATHER);
         told(&game, Some((hostile.0, hostile.1, waited)));
         told(&reload(&game), Some((hostile.0, hostile.1, waited)));

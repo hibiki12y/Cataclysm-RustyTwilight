@@ -225,7 +225,7 @@ fn arrival_gate_and_selected_direction_survive_a_round_trip() {
     let initial = frame(&game, Language::En);
     // A guard interrupts the initial walk. Equip the bat and jacket, then
     // resume after each contact until the east gate is reachable.
-    game.replay("aeddvag>>>>>>>>").unwrap();
+    game.replay("aeddvag>>>>>>>>>>>>").unwrap();
     screens(&game, |lang, screen| {
         assert!(
             screen.contains(lang.text("[D] → 도시", "[D] → City")),
@@ -273,7 +273,7 @@ fn arrival_gate_and_selected_direction_survive_a_round_trip() {
 #[test]
 fn a_third_region_keeps_previous_visits_and_marks_trails() {
     let mut game = campaign(None);
-    game.replay("aeddvag>>>>>>>>d>d").unwrap();
+    game.replay("aeddvag>>>>>>>>>>>>d>d").unwrap();
     screens(&game, |lang, screen| {
         assert!(
             screen.contains(lang.text("도로  (2,0)", "Road  (2,0)")),

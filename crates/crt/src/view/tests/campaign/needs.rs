@@ -304,7 +304,7 @@ fn water_source_and_treatment_use_the_selected_bottle() {
         .build(data, Some(maps))
         .unwrap(),
     );
-    game.replay("aeddvawssssssssssssss;58!|4f").unwrap();
+    game.replay("aeddvawsssssssssssssss;58!|4f").unwrap();
     shows(
         &game,
         &[("오염 확률 1/3", "Poison risk 1/3"), ("#58", "#58")],

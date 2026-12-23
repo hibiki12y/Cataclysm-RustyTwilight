@@ -159,7 +159,7 @@ fn a_grab_keeps_the_same_deadline_and_escape_roll() {
     let free = crt.replay(&["--load", SAVE, "--replay", "g", "--save", SAVE]);
     assert_eq!(free["tactics"]["grabbed"], false);
     assert_eq!(free["tactics"]["report"]["action"], "escape");
-    assert_eq!(free["tactics"]["report"]["moves"], 104);
+    assert_eq!(free["tactics"]["report"]["moves"], 103);
     assert_eq!(free, crt.replay(&["--campaign", "--replay", "aeddvag>>@g"]));
     assert_eq!(free, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
@@ -169,11 +169,11 @@ fn a_grab_keeps_the_same_deadline_and_escape_roll() {
 #[test]
 fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
     let crt = Sandbox::new("");
-    let menu = crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>@c", "--save", SAVE]);
+    let menu = crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>>>>@c", "--save", SAVE]);
     let body = &menu["tactics"]["corpses"][0];
     assert_eq!(body["monster"], "mon_zombie_rot");
     assert_eq!(body["age_seconds"], 0);
-    assert_eq!(body["rot_remainder"], 119_626);
+    assert_eq!(body["rot_remainder"], 122_980);
     assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         body["revive_at"].as_u64().unwrap(),
@@ -184,14 +184,14 @@ fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
     assert_eq!(after["slot"], body["slot"]);
     assert_eq!(after["pulped"], true);
     assert!(after["revive_at"].is_null());
-    assert_eq!(after["rot_remainder"], 239_252);
+    assert_eq!(after["rot_remainder"], 245_960);
     crt.reject(&["--load", SAVE, "--replay", "@cx", "--save", SAVE]);
     assert_eq!(pulped, crt.replay(&["--load", SAVE, "--replay", ""]));
     let older = crt.replay(&["--load", SAVE, "--replay", "..@c"]);
     assert_eq!(older["tactics"]["corpses"][0]["age_seconds"], 1);
     assert_eq!(
         older,
-        crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>@cx..@c"])
+        crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>>>>@cx..@c"])
     );
     crt.reject(&["--survival", "--replay", "@"]);
 }

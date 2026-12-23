@@ -208,7 +208,7 @@ fn companion_car_crosses_and_returns_from_a_moving_save() {
     let mut game = start(4);
     game.replay(concat!(
         "aeddva\"f.88888888874444111221121222112222122222122222222222221323222111",
-        "....88....22222....88....221....$l$b$ew....."
+        "....88....222222....88....221....$l$b$ew....."
     ))
     .unwrap();
     let mut game = resume(&game);

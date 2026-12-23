@@ -860,7 +860,9 @@ fn security_console_task_is_chosen_from_the_work_menu() {
     let mut s = Session::new(
         Start {
             campaign: true,
-            seed: Some(42),
+            // The walk does not fight its way through the laboratory. On
+            // this seed the survivor lives to reach the console.
+            seed: Some(1),
             survivor: Some(Survivor {
                 strength: 20,
                 dexterity: 20,

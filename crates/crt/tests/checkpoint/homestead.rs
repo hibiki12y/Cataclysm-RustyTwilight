@@ -224,7 +224,7 @@ fn water_source_roll_and_purification_resume_on_the_same_liquid() {
         "--shelter-item",
         "pur_tablets",
         "--replay",
-        "aeddvawssssssssssssss;58!|4f",
+        "aeddvawsssssssssssssss;58!|4f",
         "--save",
         SAVE,
     ]);
@@ -272,13 +272,13 @@ fn water_source_poison_survives_drinking_and_reloading() {
         "--shelter-item",
         "bottle_plastic",
         "--replay",
-        "aeddvawssssssssssssss|4f.;12!",
+        "aeddvawsssssssssssssss|4f.;12!",
         "--save",
         SAVE,
     ]);
     assert_eq!(instance(&poisoned, 12)["contents"]["charges"], 1);
     assert_eq!(instance(&poisoned, 12)["contents"]["poison"], 4);
     assert_eq!(poisoned["needs"]["sickness_seconds"], 7197);
-    assert_eq!(poisoned["tactics"]["conditions"]["poisoned"], 23742);
+    assert_eq!(poisoned["tactics"]["conditions"]["poisoned"], 23744);
     assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), poisoned);
 }

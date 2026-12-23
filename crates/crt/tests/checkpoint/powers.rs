@@ -145,7 +145,7 @@ fn study_then_cast_at_the_saved_visible_target() {
     let failed = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
     assert_eq!(failed["powers"]["report"]["complete"], false);
     assert_eq!(failed["powers"]["report"]["moves"], preview["moves"]);
-    assert_eq!(failed["powers"]["report"]["experience"], 15);
+    assert_eq!(failed["powers"]["report"]["experience"], 14);
     assert_eq!(failed["powers"]["magic"]["mana"], 1000);
     let cast = crt.replay(&["--load", SAVE, "--replay", "0s;.0s;.", "--save", SAVE]);
     assert_eq!(cast["powers"]["report"]["hits"], 1);

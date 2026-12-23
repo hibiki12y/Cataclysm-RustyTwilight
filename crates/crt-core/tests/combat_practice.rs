@@ -44,9 +44,12 @@ impl Game {
         if self.wall.is_some() {
             rows[1] = "...#...".into();
         }
+        let furniture = self.wall.filter(|w| w.starts_with("f_"));
+        let terrain = self.wall.filter(|w| !w.starts_with("f_"));
         let spec: MapSpec = serde_json::from_value(json!({
             "rows": rows, "fill_ter": "t_floor",
-            "terrain": {"#": self.wall.unwrap_or("t_wall")},
+            "terrain": {"#": terrain.unwrap_or("t_floor")},
+            "furniture": furniture.map_or(json!({}), |f| json!({"#": f})),
         }))
         .unwrap();
         let mut w = World::new(spec.build(data()).unwrap(), AT).unwrap();
@@ -164,12 +167,12 @@ fn a_full_skill_list_stays_loadable() {
     resume(&game, &w);
 }
 
-/// A blow at a wall that holds or a window that breaks teaches melee by
+/// A blow at a wall that holds, a window that breaks or a chair teaches melee by
 /// rng(0,1) * rng(0,1), but only to a survivor without the skill and only in
 /// a campaign with the rule.
 #[test]
 fn a_blow_at_terrain_teaches_the_untrained() {
-    for wall in ["t_wall", "t_window"] {
+    for wall in ["t_wall", "t_window", "f_chair"] {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..64 {
             let game = Game {

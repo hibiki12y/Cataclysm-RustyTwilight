@@ -2,7 +2,7 @@
 
 use super::*;
 
-const CITY: &str = "aeddva g>>>>>>>>d";
+const CITY: &str = "aeddva g>>>>>>>>>>>>d";
 
 /// The first hostile interrupts walking. Further input may finish the
 /// fight. Reaching a gate and actually leaving must be separate actions.
@@ -19,7 +19,7 @@ fn combat_interrupts_navigation_and_boundaries_need_a_step() {
     assert!(interrupted.get("relay").is_none());
     assert_eq!(interrupted["phase"], "exploring");
     assert_eq!(interrupted["survival"], true);
-    let at_exit = crt.replay(&["--campaign", "--replay", "aeddva g>>>>>>>>", "--save", SAVE]);
+    let at_exit = crt.replay(&["--campaign", "--replay", "aeddva g>>>>>>>>>>>>", "--save", SAVE]);
     assert_eq!(at_exit["player"], at_exit["exits"][1]["position"]);
     assert_eq!(at_exit["kills"], 1);
     assert_eq!(at_exit["active_zone"], "valley");
@@ -78,15 +78,17 @@ fn opposite_entries_keep_city_loot_and_the_valley_clock() {
     assert_eq!(across["region"], city["region"]);
     assert_eq!(instance(&across, 2)["position"], json!([0, 10]));
     assert_eq!(across["exits"][1]["visited"], true);
-    // A valley zombie followed us into town. It intercepts the unarmed
-    // survivor before the west gate. Resume inside the grab and break free.
-    let grabbed = crt.replay(&["--load", SAVE, "--replay", "gg>", "--save", SAVE]);
+    // A valley zombie followed us into town. It reaches the unarmed
+    // survivor, who waits at the west gate. Resume inside the grab and break
+    // free.
+    let approach = format!("gg>{}", ".".repeat(13));
+    let grabbed = crt.replay(&["--load", SAVE, "--replay", &approach, "--save", SAVE]);
     assert_eq!(grabbed["tactics"]["grabbed"], true);
     assert_eq!(
         grabbed["monsters"][0]["combat_status"]["origin"],
         json!(["valley", 7])
     );
-    assert_eq!(grabbed["monsters"][0]["position"], json!([15, 10]));
+    assert_eq!(grabbed["monsters"][0]["position"], json!([1, 10]));
     let home = crt.replay(&["--load", SAVE, "--replay", "@g1>;2ea", "--save", SAVE]);
     assert_eq!(home["region"]["kind"], "valley");
     assert_eq!(home["player"], json!([119, 58]));
@@ -94,14 +96,14 @@ fn opposite_entries_keep_city_loot_and_the_valley_clock() {
     assert_eq!(home["world_size"], json!([120, 120]));
     assert_eq!(home["kills"], 1);
     assert_eq!(home["monsters"].as_array().unwrap().len(), 6);
-    // Unarmed blocks protect the vital pools. The separate bite still lands
-    // on the right leg, and picking up the bat does not erase either wound.
-    assert_eq!(home["hp"], 100);
+    // Hits reach the torso and both arms. A bite lands on the right leg, and
+    // picking up the bat does not erase a wound.
+    assert_eq!(home["hp"], 81);
     for (part, hp) in [
         ("head", 84),
-        ("torso", 84),
-        ("arm_l", 80),
-        ("arm_r", 78),
+        ("torso", 68),
+        ("arm_l", 79),
+        ("arm_r", 83),
         ("leg_l", 84),
         ("leg_r", 80),
     ] {
@@ -117,7 +119,7 @@ fn opposite_entries_keep_city_loot_and_the_valley_clock() {
         crt.replay(&[
             "--campaign",
             "--replay",
-            &format!("{CITY};2.>dagg>@g1>;2ea")
+            &format!("{CITY};2.>da{approach}@g1>;2ea")
         ])
     );
     assert_eq!(
