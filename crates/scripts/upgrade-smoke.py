@@ -891,6 +891,18 @@ def keys(name):
     )
 
 
+def recount_spells(report, before):
+    """Expect the new spell count in a report of a 0.208.0 binary.
+
+    Since 0.209 the arcana report of the same save counts 184 playable spells
+    where 0.208.0 counted 180. Only this number of this release may differ.
+    """
+    arcana = report.get("powers", {}).get("magic", {}).get("arcana")
+    if before == 208 and arcana and arcana["supported"] == 180:
+        arcana["supported"] = 184
+    return report
+
+
 def compare(label, old, new):
     if new != old:
         changed = sorted(
@@ -955,6 +967,8 @@ def flushed(line):
 
 
 def verify(folder, data, old, new, case, options, first, second, log=flushed):
+    before = version(old)
+
     def replay(app, args, keys, save=None):
         command = [app, "--data-dir", data, *args, "--replay", keys]
         if save:
@@ -970,7 +984,8 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
             raise RuntimeError(
                 f"{case} failed for {app.name} and {keys!r}: {result.stderr.decode(errors='replace')}"
             )
-        return json.loads(result.stdout)
+        report = json.loads(result.stdout)
+        return recount_spells(report, before) if app == old else report
 
     def refuse(app, slot, keys, output, reason):
         before = {path: path.read_bytes() for path in {slot, output}}
