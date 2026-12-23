@@ -240,14 +240,18 @@ POSITIONS = (("{0}({1})", rf"\b(in_wave|reaches)\(\s*{VALUE}"),
              ("fn wave {0}", rf"\bfn\s+wave\s*\([^)]*\)\s*->\s*u16\s*\{{\s*{VALUE}\s*\}}"),
              ("{0}", r"(?<!const )\b(FIRST_DOSE)\b"))  # the wave of every imported effect
 PLAYED = re.compile(r"\bconst\s+PLAYED\b[^=]*=\s*&?\[(.*?)\];", re.S)  # catalog/status.rs: rows (id, wave)
-TEST_MODULE = re.compile(r"^([ \t]*)#\[cfg\(test\)\]\s*?\n\1(?:pub(?:\([^)]*\))? )?mod \w+ \{\n.*?^\1\}", re.M | re.S)
+# catalog/magic/coverage.rs: the wave from which a spell effect is cast
+SINCE = re.compile(r"^([ \t]*)(?:pub(?:\([^)]*\))? )?fn since\b[^{;]*Option<u16>\s*\{(.*?)^\1\}", re.M | re.S)
+# A module or function for tests only, on one line or up to the brace at the indentation of its attribute.
+TEST_ITEM = re.compile(r"^([ \t]*)#\[cfg\((?:test|all\(test\b[^\n]*\))\)\]\s*?(?:\n\1#\[[^\n]*\])*\s+(?:pub(?:\([^)]*\))? )?(?:mod|(?:const |async )?fn) \w+[^{;]*"
+                       r"\{(?:[^\n]*\}$|\n.*?^\1\})", re.M | re.S)
 
 
 def wave_uses(text, gates, number, package, asked):
-    """{use: count} of the places in one file that name a wave otherwise than through gates.rs, outside its test modules.
+    """{use: count} of the places in one file that name a wave otherwise than through gates.rs, outside its test code.
 
     number says whether a number is wrong here, asked whether the code asks a wave with a constant of this name."""
-    text = TEST_MODULE.sub("", re.sub(r"//.*", "", text))
+    text = TEST_ITEM.sub("", re.sub(r"//.*", "", text))
 
     def wrong(value):
         if value[0].isdigit():
@@ -268,6 +272,10 @@ def wave_uses(text, gates, number, package, asked):
         for row, value in re.findall(rf'\(\s*("[^"]*")\s*,\s*{VALUE}', body):
             if value := wrong(value):
                 found[f"PLAYED ({row}, {value})"] += 1
+    for _, body in SINCE.findall(text):
+        for value in re.findall(rf"\bSome\(\s*{VALUE}", body):
+            if value := wrong(value):
+                found[f"since Some({value})"] += 1
     for name, value in re.findall(rf"\bconst\s+(\w+)\s*:\s*u16\s*=\s*({NUMBER})\s*;", text):
         if (value := wrong(value)) and asked(name):
             found[f"const {name}: u16 = {value}"] += 1
@@ -286,13 +294,12 @@ def guard(lane, base, package=True):
     was, now, errors = gates_of(old[0]), gates_of(new[0]), []
     wave = was.get("OPEN", "")
     for name, value in was.items():
-        allowed = {value, str(int(wave) + 1)} if name == "OPEN" else {value, wave} if value == "OPEN" else {value}
-        if now.get(name) not in allowed:
+        if now.get(name) != value:
             errors.append(f"{GATES}: {name} was {value} and is {now.get(name, 'gone')}. Only a release changes gates, and this run cuts none.")
     errors += [f"{GATES}: the new gate {name} must be OPEN" for name, value in now.items() if name not in was and was and value != "OPEN"]
     before, after = releases_of(old[1]), releases_of(new[1])
-    if after[:len(before)] != before:
-        errors.append(f"{RULES}: a released row of RELEASES changed")
+    if after != before:
+        errors.append(f"{RULES}: RELEASES changed. Only a release changes it, and this run cuts none.")
     # Rules must not name a wave by number or by an old constant, in a call, a table row or a constant: the open wave moves on with the next release.
     number = lambda n: package or n >= int(wave or 0)
 

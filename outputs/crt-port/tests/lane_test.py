@@ -280,6 +280,10 @@ class Lanes(unittest.TestCase):
         self.assertIn("must be OPEN", after(gates, "/// Dreams", "pub const NEW: u16 = 3;\n/// Dreams"))
         self.assertEqual(after(gates, "/// Dreams", "pub const NEW: u16 = OPEN;\n/// Dreams"), "")
         self.assertIn("RELEASES", after(rules, '"0.209.0", 2', '"0.209.0", 1'))
+        for package in (True, False):  # nothing of a release cut: no new open wave, no number in a gate, no new row
+            self.assertIn("OPEN was 3 and is 4", after(gates, "OPEN: u16 = 3", "OPEN: u16 = 4", package))
+            self.assertIn("SM_DIET was OPEN and is 3", after(gates, "SM_DIET: u16 = OPEN", "SM_DIET: u16 = 3", package))
+            self.assertIn("RELEASES", after(rules, '("0.210.0", 3)', '("0.210.0", 3), ("0.211.0", 4)', package))
         self.assertIn("old.json", after(checkout / "crates/crt-core/tests/fixtures/old.json", "{}", "[]"))
 
     def test_the_guard_on_the_real_trunk(self):
@@ -342,6 +346,18 @@ class Lanes(unittest.TestCase):
         tests = "#[cfg(test)]\nmod more_tests {\n    fn t(w: &World<'_>) -> bool {\n        w.in_wave(1)\n    }\n}\n"
         (core / "world/new_rule.rs").write_text(tests)
         self.assertEqual(found(), [], "test code")
+        for form in ("#[cfg(test)]\nfn t(w: &World<'_>) -> bool {\n    w.in_wave(1)\n}\n",
+                     "#[cfg(test)]\n#[allow(dead_code)]\nmod more {\n    fn t(w: &World<'_>) {\n        w.in_wave(1);\n    }\n}\n",
+                     "#[cfg(all(test, feature = \"lua\"))]\nmod more {\n    fn t(w: &World<'_>) {\n        w.in_wave(1);\n    }\n}\n",
+                     "#[cfg(test)] mod more { fn t(w: &World<'_>) -> bool { w.in_wave(1) } }\n"):
+            with self.subTest(form):
+                (core / "world/new_rule.rs").write_text(form + "fn kept() {}\n")
+                self.assertEqual(found(), [], "test code")
+                (core / "world/new_rule.rs").write_text(form + rule.replace("ASK", "w.in_wave(1)"))
+                self.assertEqual(found(), ["in_wave(1)"], "code after it")
+        for value, shown in (("3", "3"), ("RULES", "RULES")):  # the wave from which a spell effect is cast
+            self.assertEqual(added("catalog/magic/coverage.rs", "| Self::Charm => None,", f"| Self::Charm => Some({value}),"), [f"since Some({shown})"])
+        self.assertEqual(added("catalog/magic/coverage.rs", "| Self::Charm => None,", f"| Self::Charm => Some(crate::world::gates::{gate}),"), [])
         (core / "world/new_rule.rs").write_text(tests + rule.replace("ASK", "w.in_wave(1)"))
         self.assertEqual(found(), ["in_wave(1)"], "code after a test module")
 
