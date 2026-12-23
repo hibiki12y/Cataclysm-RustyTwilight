@@ -666,6 +666,33 @@ fn a_long_list_keeps_the_chosen_row_in_sight() {
     }
 }
 
+/// A cut chosen row is written out below the list, and then comes its detail.
+/// An empty column must not leave a separator at the end of the written row,
+/// and a detail that breaks between parts that are three spaces apart must not
+/// indent the next line. Try the break at each of the three spaces.
+#[test]
+fn the_lines_below_a_list_have_no_loose_ends() {
+    let width = 54;
+    for before in width - 3..=width {
+        let mut list = ListPanel::new("test-ends", "title");
+        let cells = ["12:09".to_owned(), "가".repeat(40), String::new()];
+        let mut row = PanelRow::new(1, cells);
+        row.detail = format!("{}   next   last", "a".repeat(before));
+        row.selected = true;
+        list.rows.push(row);
+        let shown: Vec<_> = rows(&list, 56, 17)
+            .iter()
+            .map(|row| plain(&row.line))
+            .collect();
+        let text = shown.join("\n");
+        // The written row is the line above the detail.
+        let detail = shown.iter().position(|l| l.starts_with(" aaa")).unwrap();
+        assert!(!shown[detail - 1].trim_end().ends_with('·'), "{text}");
+        let next = shown.iter().find(|l| l.contains("next")).unwrap();
+        assert!(next.starts_with(" next"), "{before}: {text}");
+    }
+}
+
 /// A variation selector (U+FE0F) makes the sign before it wider without a
 /// width of its own. Fill every text of a list with such signs, also the open
 /// text field. The painter must not panic, and each row must fit the screen.

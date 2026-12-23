@@ -354,8 +354,15 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         let mut both = cells.iter().zip(&sizes);
         both.any(|(cell, &size)| cell.width() > size)
     });
-    let full = full.map_or(Vec::new(), |cells| wrap(&cells.join(" · "), width));
+    let full = full.map_or(Vec::new(), |cells| {
+        let written = cells.iter().filter(|cell| !cell.is_empty());
+        wrap(&written.cloned().collect::<Vec<_>>().join(" · "), width)
+    });
     let mut detail = chosen.map_or(Vec::new(), |i| wrap(&list.rows[i].detail, width));
+    // A break between parts of a detail leaves some of the spaces behind.
+    detail
+        .iter_mut()
+        .for_each(|line| *line = line.trim().into());
     detail.retain(|line| !line.is_empty());
     detail.truncate(3);
     let below: Vec<_> = if let Some(edit) = &list.edit {
