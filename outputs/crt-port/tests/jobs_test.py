@@ -88,7 +88,7 @@ class Pool(unittest.TestCase):
         ticket.touch()
         ask = lambda kind, prio=1: jobs.share(jobs.config(), kind, None, prio, 1)
         self.assertEqual([ask("suite"), ask("ws", 0), ask("bn")], [(8, 4.5), (16, 6.8), (8, 32)])
-        jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": 1, "kind": "ws", "book": 10, "jobs": 40, "prio": 1, "use": 4})
+        jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": time.time(), "kind": "ws", "book": 10, "jobs": 40, "prio": 1, "use": 4})
         self.assertEqual(ask("suite"), (4, 4.5))
         self.show(40.4)  # 40.4 - 6 still owed - 4.5 = 29.9
         self.assertIsNone(ask("suite"))
@@ -96,7 +96,7 @@ class Pool(unittest.TestCase):
         self.assertIsNotNone(ask("suite"))
         (self.room / "promised").write_text(f"{time.time()} 7\n{time.time() - 70} 7\n")  # a command of the version before
         self.assertIsNone(ask("suite"))
-        jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": 1, "kind": "ws", "book": 1, "jobs": 61, "prio": 1, "use": 4})
+        jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": time.time(), "kind": "ws", "book": 1, "jobs": 61, "prio": 1, "use": 4})
         self.show(100)
         self.assertIsNone(ask("suite"), "no jobs are left")
 
@@ -155,6 +155,15 @@ class Pool(unittest.TestCase):
         self.show(35)
         jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": 1, "kind": "x", "book": 3, "jobs": 4, "prio": 1, "use": 3})
         self.assertIsNone(ask(), "the first one can start when ours ends")
+
+    def test_a_long_run_gives_half_of_its_booking_back(self):
+        """A run that uses little for minutes must not keep the memory of its peak from all others. A young one counts in full, for its peak is still to come."""
+        (self.room / f"wait-{time.time():.3f}-1-{os.getpid()}").touch()
+        ask = lambda age: (jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": time.time() - age, "kind": "bn", "book": 8, "jobs": 1, "prio": 1, "use": 0}),
+                           jobs.share(jobs.config(), "suite", None, 1, 9))[1]
+        self.show(40)
+        self.assertIsNone(ask(5))
+        self.assertIsNotNone(ask(300))
 
     def test_codes_and_environment(self):
         """The old script and the checks of wave 2 rely on the exit code, the output and the three variables."""
