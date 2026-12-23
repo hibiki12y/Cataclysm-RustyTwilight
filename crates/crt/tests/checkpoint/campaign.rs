@@ -19,7 +19,13 @@ fn combat_interrupts_navigation_and_boundaries_need_a_step() {
     assert!(interrupted.get("relay").is_none());
     assert_eq!(interrupted["phase"], "exploring");
     assert_eq!(interrupted["survival"], true);
-    let at_exit = crt.replay(&["--campaign", "--replay", "aeddva g>>>>>>>>>>>>", "--save", SAVE]);
+    let at_exit = crt.replay(&[
+        "--campaign",
+        "--replay",
+        "aeddva g>>>>>>>>>>>>",
+        "--save",
+        SAVE,
+    ]);
     assert_eq!(at_exit["player"], at_exit["exits"][1]["position"]);
     assert_eq!(at_exit["kills"], 1);
     assert_eq!(at_exit["active_zone"], "valley");

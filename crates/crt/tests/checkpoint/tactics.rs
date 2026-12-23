@@ -169,7 +169,13 @@ fn a_grab_keeps_the_same_deadline_and_escape_roll() {
 #[test]
 fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
     let crt = Sandbox::new("");
-    let menu = crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>>>>@c", "--save", SAVE]);
+    let menu = crt.replay(&[
+        "--campaign",
+        "--replay",
+        "aeddvag>>>>>>>>>>@c",
+        "--save",
+        SAVE,
+    ]);
     let body = &menu["tactics"]["corpses"][0];
     assert_eq!(body["monster"], "mon_zombie_rot");
     assert_eq!(body["age_seconds"], 0);
