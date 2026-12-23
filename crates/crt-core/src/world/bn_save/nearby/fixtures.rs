@@ -38,7 +38,10 @@ impl super::BnSave {
             .native_areas()
             .filter_map(|area| area.conditions.as_ref())
             .collect::<Vec<_>>();
-        let records = conditions.iter().any(|c| !c.devices.is_empty());
+        let records = conditions.iter().any(|c| !c.devices.is_empty())
+            || self
+                .native_areas()
+                .any(|area| area.fleet.iter().any(|v| v.has_grid_cables()));
         (!records || self.in_wave(gates::B_ACTIVE_TILES) && self.wiring.is_some())
             && (self.in_wave(1) || !conditions.iter().any(|c| c.has_wave_1_fields()))
     }
@@ -355,10 +358,6 @@ impl super::Nearby {
                     "Portals and links to other grids are kept as records only. They do not work."
                         .into(),
                 );
-            }
-            if matches!(state, TileState::Connector { .. }) {
-                inv.warnings
-                    .insert("Grid connectors are kept as records only. They do not work.".into());
             }
             conditions.devices.push(ActiveTile {
                 position: raw.position,

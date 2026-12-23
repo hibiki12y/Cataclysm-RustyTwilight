@@ -7,7 +7,10 @@ mod autodrive;
 mod autopilot;
 mod boarding;
 mod cables;
+mod grid;
 pub use cables::{CableOption, VehicleCable};
+pub(in crate::world) use grid::{Banks, Links, Pool, Step, Store};
+pub use grid::{GridCable, GridEntry};
 mod comfort;
 mod damage;
 pub use damage::BrokenPart;
@@ -167,6 +170,8 @@ pub(super) struct Fleet {
     /// Only the starting passenger may occupy a non-driving position until exit.
     native_passenger: Option<NativePassenger>,
     breakage: damage::Breakage,
+    /// Grid cables that the import placed.
+    imported_grid: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -320,6 +325,7 @@ impl World<'_> {
             data.record_extra(&mut hash, &reads)?;
         }
         self.fleet = Some(Fleet {
+            imported_grid: 0,
             data: data.clone(),
             calendar,
             sight: Default::default(),

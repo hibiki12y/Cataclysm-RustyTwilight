@@ -64,6 +64,9 @@ pub(in crate::world::bn_save) struct Parked {
     clips: Vec<cables::Clip>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cables: Vec<cables::Cable>,
+    /// Cables to the stationary grid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    grid_cables: Vec<cables::GridClip>,
     pub(in crate::world::bn_save) cargo: Vec<StartingItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cargo_parts: Vec<usize>,
@@ -122,6 +125,7 @@ impl RawVehicle {
             battery_j: 0,
             clips: vec![],
             cables: vec![],
+            grid_cables: vec![],
             cargo: vec![],
             cargo_parts: vec![],
             cooling_parts: vec![],
@@ -170,7 +174,9 @@ impl RawVehicle {
             let mut part = VehiclePart::new(p.id, offset, hp);
             let contents = children(&p.base)?;
             if def.flags.contains("POWER_TRANSFER") {
-                if p.flags & 32 != 0 {
+                // A broken or carried grid cable does not conduct.
+                let grid = p.flags & 32 != 0;
+                if grid && (hp == 0 || p.flags & 4 != 0) {
                     inventory
                         .warnings
                         .insert("Vehicle cables to the stationary grid are inactive.".into());
@@ -192,6 +198,7 @@ impl RawVehicle {
                         base["charges"] = item.tool_capacity.into();
                         if let Some(spool) = inventory.lasting_item(&base, None)? {
                             result.clips.push(cables::Clip {
+                                grid,
                                 mount: part.offset,
                                 remote,
                                 pivot,

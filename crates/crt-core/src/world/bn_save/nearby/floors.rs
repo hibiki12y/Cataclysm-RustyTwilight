@@ -291,6 +291,7 @@ impl BnSave {
         }
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet, start.boarding.as_ref())?;
+        w.import_grid_entries();
         if let Some(wiring) = &self.wiring {
             // Forest halves the wind of a turbine.
             let forest = self

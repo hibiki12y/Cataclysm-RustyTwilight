@@ -237,7 +237,9 @@ impl MissionState {
                                         .world
                                         .boarded_vehicle()
                                         .is_some_and(|v| v.id == report.id)
-                                    && report.produced < game.world.vehicles().count(),
+                                    && report.produced
+                                        < game.world.vehicles().count()
+                                            + game.world.imported_grid_cables(),
                             VehicleInput::Remove | VehicleInput::Fold | VehicleInput::Cables =>
                                 report.produced == 1,
                             _ => false,

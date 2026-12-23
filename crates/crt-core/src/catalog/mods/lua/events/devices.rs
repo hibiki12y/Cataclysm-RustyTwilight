@@ -675,7 +675,7 @@ impl Session {
                 here,
                 world
                     .grid()
-                    .map_or(0, |g| g.stored_kj)
+                    .map_or(0, |g| g.available_kj())
                     .min(u64::from(rates.price()) * directory::MAX_ENTRIES as u64),
             )?)
         } else {

@@ -1,7 +1,7 @@
 //! BN saves a clock and the parameters of every active furniture tile. An
 //! import carries each one on from there.
 use super::*;
-use crt_core::mods::ModIndex;
+use crt_core::{mods::ModIndex, vehicles::VehicleAction};
 use std::{path::Path, sync::OnceLock};
 
 const NOON: u32 = 43_200;
@@ -385,4 +385,354 @@ fn earlier_imports_do_not_catch_up() {
         .map_err(anyhow::Error::from)
         .and_then(|save| save.build_nearby(data()).map(drop))
         .is_err());
+}
+
+/// The vehicle of the cable tests stands next to the player on this square.
+const CAR: [i32; 3] = [-6, -7, 0];
+/// The absolute square of the first device.
+const CONNECTOR: [i32; 3] = [-10, -10, 0];
+
+fn connector(vehicles: &[[i32; 3]]) -> (&'static str, Value) {
+    (
+        "f_cable_connector",
+        json!(["vehicle_connector", {"last_updated": NOON, "connected_vehicles": vehicles}]),
+    )
+}
+
+/// A chassis with a battery of this charge, a headlight and, as asked, a
+/// cable to the grid at `CONNECTOR`.
+fn car(charge: u32, cables: usize) -> Value {
+    let [x, y, z] = CONNECTOR;
+    let mut parts = vec![
+        json!({"id":"frame_vertical","base":{"typeid":"frame"},"mount_dx":0,"mount_dy":0}),
+        json!({"id":"storage_battery","mount_dx":0,"mount_dy":0,
+            "base":{"typeid":"storage_battery","contents":{"items":[{"typeid":"battery","charges":charge}]}}}),
+        json!({"id":"headlight","base":{"typeid":"car_headlight"},"mount_dx":0,"mount_dy":0}),
+    ];
+    for _ in 0..cables {
+        parts.push(
+            json!({"id":"jumper_cable","base":{"typeid":"jumper_cable","charges":3,"active":true},
+            "mount_dx":0,"mount_dy":0,"flags":32,
+            "target_first_x":x,"target_first_y":y,"target_first_z":z,
+            "target_second_x":x,"target_second_y":y,"target_second_z":z}),
+        );
+    }
+    json!({"type":"none","posx":6,"posy":5,"faceDir":0,"parts":parts})
+}
+
+/// One submap with furniture on (2,2), (3,2)... and vehicles.
+fn parked(tiles: &[(&str, Value)], vehicles: &[Value]) -> BnSave {
+    let files = Files::new();
+    let mut input = map();
+    input[0]["items"] = json!([]);
+    input[0]["vehicles"] = json!(vehicles);
+    let mut furniture = vec![];
+    let mut active = vec![];
+    for (x, (id, tile)) in (2..).zip(tiles) {
+        furniture.push(json!([x, 2, id]));
+        active.extend([json!([x, 2]), tile.clone()]);
+    }
+    input[0]["furniture"] = json!(furniture);
+    input[0]["active_furniture"] = json!(active);
+    files.map(&input);
+    edit_native(&files, "test.sav", |s| {
+        s["turn"] = json!(NOON);
+        s["active_monsters"] = json!([]);
+    });
+    BnSave::load_world(&files.0.join("test.sav"), data()).unwrap()
+}
+
+/// `still` with the vehicle rules that cables need.
+fn linked(save: &BnSave) -> World<'static> {
+    rigged(save, false)
+}
+
+/// The same with the weather and the food clock of a real campaign, which
+/// make vehicles and grids take turns.
+fn living(save: &BnSave) -> World<'static> {
+    rigged(save, true)
+}
+
+fn rigged(save: &BnSave, weather: bool) -> World<'static> {
+    let mut w = save.build_nearby(data()).unwrap();
+    w.import_bn_save(save).unwrap();
+    w.enable_settlement(save.calendar()).unwrap();
+    w.enable_lifecycle(81).unwrap();
+    if weather {
+        w.enable_environment(save.calendar(), 81).unwrap();
+        w.enable_food_temperature().unwrap();
+    }
+    w.enable_senses(save.calendar()).unwrap();
+    w.enable_layered_floors(None).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    w.enable_vehicle_assembly().unwrap();
+    if weather {
+        w.enable_vehicle_refrigeration().unwrap();
+    }
+    w.enable_vehicle_cables().unwrap();
+    save.populate_nearby(&mut w).unwrap();
+    w.populate_residents(None, 81).unwrap();
+    w.finish_start_observation().unwrap();
+    w
+}
+
+/// Restores into a fresh world and checks that it saves the same bytes.
+fn reload(save: &BnSave, w: &World) -> World<'static> {
+    let value = saved(w);
+    let mut fresh = rigged(save, w.vehicle_refrigeration_enabled());
+    fresh
+        .restore_snapshot(
+            &serde_json::from_value(value.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(saved(&fresh), value);
+    fresh
+}
+
+fn charge(w: &World) -> u64 {
+    w.vehicle(1).unwrap().battery_j
+}
+
+/// What: a connector feeds the grid from its vehicle and fills the vehicle
+/// with what the banks cannot take. Why: BN's `distribution_grid::mod_resource`
+/// draws the banks first and then the connected vehicle. How: a lamp that is
+/// 12 kJ behind on 5 kJ of bank, and a panel tick on a full bank.
+#[test]
+fn a_connector_draws_from_and_fills_its_vehicle() {
+    let discharge = [battery(5), lamp(i64::from(NOON - 1200)), connector(&[CAR])];
+    let save = parked(&discharge, &[car(100, 0)]);
+    let w = linked(&save);
+    assert_eq!((stored(&w), charge(&w)), (0, 93_000));
+    assert_eq!(furniture(&w, 63), Some("f_floor_lamp_on"));
+    assert_eq!(w.grid().unwrap().available_kj(), 93);
+    reload(&save, &w);
+    // Without the list the car stays full and the lamp goes out.
+    let loose = [battery(5), lamp(i64::from(NOON - 1200)), connector(&[])];
+    let w = linked(&parked(&loose, &[car(100, 0)]));
+    assert_eq!((stored(&w), charge(&w)), (0, 100_000));
+    assert_eq!(furniture(&w, 63), Some("f_floor_lamp"));
+
+    let full = [
+        battery(10_000),
+        solar(i64::from(NOON - 1)),
+        connector(&[CAR]),
+    ];
+    let save = parked(&full, &[car(100, 0)]);
+    let w = linked(&save);
+    assert_eq!((stored(&w), charge(&w)), (10_000, 148_000));
+    reload(&save, &w);
+}
+
+/// What: the grid cable of a vehicle reaches the batteries of the grid, with
+/// no entry at the connector, and the energy is exact. Why: BN's two
+/// relations are independent. How: an empty car with its headlight on for a
+/// minute, in one action and in sixty, with a reload between.
+#[test]
+fn a_grid_cable_powers_the_lights_of_an_empty_car() {
+    let tiles = [connector(&[]), battery(100)];
+    let save = parked(&tiles, &[car(0, 1)]);
+    let mut w = living(&save);
+    assert_eq!(w.grid_cables().len(), 1);
+    assert_eq!(w.vehicle_network_charge_j(1), Some(100_000));
+    // The grid has no entry, so it sees its banks alone.
+    assert_eq!(w.grid().unwrap().available_kj(), 100);
+    w.vehicle_action(1, VehicleAction::ToggleLights).unwrap();
+    let watts = {
+        let before = w.vehicle_network_charge_j(1).unwrap();
+        w.advance_time(100).unwrap();
+        before - w.vehicle_network_charge_j(1).unwrap()
+    };
+    assert!(watts > 0);
+    let start = w.vehicle_network_charge_j(1).unwrap();
+    let mut long = w.clone();
+    long.advance_time(6_000).unwrap();
+    assert_eq!(long.vehicle_network_charge_j(1), Some(start - 60 * watts));
+    assert!(long.vehicle(1).unwrap().lights_on);
+    let mut short = w;
+    for i in 0..60 {
+        short.advance_time(100).unwrap();
+        if i == 30 {
+            short = reload(&save, &short);
+        }
+    }
+    assert_eq!(
+        saved(&short)["vehicles"]["cables"],
+        saved(&long)["vehicles"]["cables"]
+    );
+    assert_eq!(stored(&short), stored(&long));
+    assert_eq!(charge(&short), charge(&long));
+    reload(&save, &long);
+}
+
+/// What: the player sees each grid cable and can unplug it. Why: the spool is
+/// the player's item. How: two cables between one car and one connector; one
+/// is taken off, with one entry, and the other one keeps working.
+#[test]
+fn a_grid_cable_is_listed_and_unplugged() {
+    let tiles = [connector(&[CAR, CAR]), battery(100)];
+    let save = parked(&tiles, &[car(100, 2)]);
+    let mut w = linked(&save);
+    let options = w.vehicle_cable_options(1);
+    assert_eq!(options.len(), 2);
+    let choice = options[0].clone();
+    assert_eq!(
+        (choice.other, choice.disconnect, choice.cable.as_str()),
+        (1, true, "jumper_cable")
+    );
+    let report = w.vehicle_cable_action(1, choice.clone()).unwrap();
+    assert_eq!((report.elapsed, report.produced), (500, vec![choice.item]));
+    assert_eq!(w.instance(choice.item).unwrap().position, None);
+    assert_eq!(w.tool_charges(choice.item), Some(3));
+    assert_eq!(w.grid_cables().len(), 1);
+    assert_eq!(w.grid_entries()[0].vehicles, [CAR]);
+    let mut w = reload(&save, &w);
+    let rest = w.vehicle_cable_options(1);
+    let last = rest.into_iter().find(|o| o.disconnect).unwrap();
+    w.vehicle_cable_action(1, last).unwrap();
+    assert!(w.grid_cables().is_empty() && w.grid_entries().is_empty());
+    assert_eq!(w.vehicle_network_charge_j(1), Some(100_000));
+    reload(&save, &w);
+}
+
+/// What: forged cable state is refused. Why: a checkpoint must not make
+/// energy or cables. How: one edit at a time on an accepted snapshot.
+#[test]
+fn grid_cables_cannot_be_forged() {
+    let tiles = [connector(&[CAR]), battery(100)];
+    let save = parked(&tiles, &[car(100, 1)]);
+    let w = linked(&save);
+    let good = saved(&reload(&save, &w));
+    for (pointer, value) in [
+        ("/vehicles/cables/grid/0/carry_j", json!(1000)),
+        ("/vehicles/cables/grid/0/target", json!([0, 0, 0])),
+        ("/vehicles/cables/grid/0/item", json!(0)),
+        ("/vehicles/cables/grid/0/vehicle", json!(2)),
+        (
+            "/vehicles/cables/entries/0/vehicles",
+            json!([[-6, -7, 0], [-6, -7, 0]]),
+        ),
+        ("/vehicles/cables/entries/0/connector", json!([0, 0, 0])),
+        ("/vehicles/vehicles/0/battery_j", json!(100_001)),
+    ] {
+        let mut changed = good.clone();
+        match changed.pointer_mut(pointer) {
+            Some(slot) => *slot = value,
+            None => changed["vehicles"]["cables"]["grid"][0]["carry_j"] = value,
+        }
+        let mut copy = linked(&save);
+        let result = copy.restore_snapshot(
+            &serde_json::from_value(changed).unwrap(),
+            |_| unreachable!(),
+        );
+        assert!(result.is_err(), "accepted {pointer}");
+    }
+    let mut old = serde_json::to_value(&save).unwrap();
+    rewind(&mut old, "0.209.0");
+    old["nearby"]["conditions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("devices");
+    assert!(serde_json::from_value::<BnSave>(old)
+        .map_err(anyhow::Error::from)
+        .and_then(|save| save.build_nearby(data()).map(drop))
+        .is_err());
+}
+
+/// What: a connector whose vehicle is gone, and a cable that hangs on no
+/// connector. Why: BN leaves both behind when a cable is damaged. How: the
+/// import says so for the first; the second keeps its grid.
+#[test]
+fn stale_connector_lists_are_reported() {
+    let tiles = [battery(100), connector(&[[0, 0, 0]])];
+    let save = parked(&tiles, &[car(100, 0)]);
+    assert!(save
+        .warnings()
+        .contains("A grid connector without its saved vehicle was left disconnected."));
+    let w = linked(&save);
+    assert_eq!(w.grid().unwrap().available_kj(), 100);
+    reload(&save, &w);
+}
+
+/// What: a car that drives off drops its grid cable and leaves the list of
+/// the connector. Why: BN's cables are `UNMOUNT_ON_MOVE`. How: the survivor
+/// starts in an electric bicycle that hangs on the grid and drives once.
+#[test]
+fn a_departing_car_drops_its_grid_cable() {
+    let [x, y, z] = CONNECTOR;
+    let part = |id: &str, item: &str, x, y| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
+    let mut bike = json!({"type":"bicycle_electric","posx":5,"posy":5,"faceDir":0,
+        "pivot":[3,1,0],"engine_on":true,
+        "parts":[part("xlframe_vertical_2","xlframe",3,1),part("saddle_pedal","saddle",3,1),
+            part("foot_pedals","foot_crank",3,1),part("wheel_bicycle","wheel_bicycle",4,1),
+            part("wheel_bicycle_rear","wheel_bicycle",2,1),
+            part("engine_electric_tiny","motor_tiny",3,1),
+            part("small_storage_battery","small_storage_battery",3,1),
+            {"id":"jumper_cable","base":{"typeid":"jumper_cable","charges":3,"active":true},
+                "mount_dx":3,"mount_dy":1,"flags":32,
+                "target_first_x":x,"target_first_y":y,"target_first_z":z,
+                "target_second_x":x,"target_second_y":y,"target_second_z":z}]});
+    bike["parts"][1]["passenger_id"] = json!(1);
+    bike["parts"][1]["flags"] = json!(1);
+    bike["parts"][6]["base"]["charges"] = json!(125);
+    let pivot = [-7, -7, 0];
+    let tile = connector(&[pivot]);
+    let files = Files::new();
+    let mut input = map();
+    input[0]["items"] = json!([]);
+    input[0]["vehicles"] = json!([bike]);
+    input[0]["furniture"] = json!([[2, 2, tile.0]]);
+    input[0]["active_furniture"] = json!([[2, 2], tile.1]);
+    files.map(&input);
+    edit_native(&files, "test.sav", |s| {
+        s["turn"] = json!(NOON);
+        s["active_monsters"] = json!([]);
+        s["player"]["in_vehicle"] = json!(true);
+        s["player"]["controlling_vehicle"] = json!(true);
+    });
+    // The neighbor of the fixture stands where the rear wheel is.
+    let mut overmap: Value = serde_json::from_str(
+        std::fs::read_to_string(files.0.join("o.-1.-1"))
+            .unwrap()
+            .split_once('\n')
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    overmap["npcs"][0]["abs_pos"] = json!([-11, -5, 0]);
+    files.write("o.-1.-1", overmap);
+    let save = BnSave::load_world(&files.0.join("test.sav"), data()).unwrap();
+    let mut w = linked(&save);
+    assert_eq!(w.grid_entries()[0].vehicles, [pivot]);
+    let spool = w.grid_cables()[0].item;
+    let report = w
+        .vehicle_action(
+            1,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(report.produced, [spool]);
+    assert!(w.grid_cables().is_empty() && w.grid_entries().is_empty());
+    assert!(w.instance(spool).unwrap().position.is_some());
+    assert_eq!(w.imported_grid_cables(), 1);
+    reload(&save, &w);
+}
+
+/// What: the charge that a grid reads is the sum that a walk from its first
+/// vehicle reaches. Why: BN measured 1630 kJ for a bank of 100 next to a
+/// cabled car of 1530, and `get_resource` reads the car alone without the
+/// cable. How: the same bank and car, with and without the cable.
+#[test]
+fn a_grid_reads_the_charge_that_its_vehicle_reaches() {
+    let tiles = [connector(&[CAR]), battery(100)];
+    for (cables, available) in [(1, 1630), (0, 1530)] {
+        let save = parked(&tiles, &[car(1530, cables)]);
+        let w = linked(&save);
+        let grid = w.grid().unwrap();
+        assert_eq!((grid.stored_kj, grid.available_kj()), (100, available));
+    }
 }

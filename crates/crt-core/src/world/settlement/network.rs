@@ -12,7 +12,10 @@ use super::{index, point, Device, GridPower, Map, Point, Settlement, Site, World
 use crate::{
     catalog::Special,
     map::conditions::{ActiveTile, TileState},
-    world::gates,
+    world::{
+        gates,
+        vehicles::{Banks, Fleet, Links, Pool, Step, Store},
+    },
     Calendar, Weather,
 };
 use anyhow::{ensure, Context, Result};
@@ -64,6 +67,9 @@ pub(super) struct Networks {
     /// Overmap tiles whose forest halves the wind.
     #[serde(skip)]
     forest: Arc<BTreeSet<Node>>,
+    /// Elapsed moves up to which the vehicle power step has run the grids.
+    #[serde(skip)]
+    paid: u64,
 }
 
 impl Networks {
@@ -93,6 +99,7 @@ impl Networks {
             links: wiring.links,
             roots: Arc::new(roots),
             forest: Arc::default(),
+            paid: 0,
         })
     }
 
@@ -182,7 +189,7 @@ struct Bank {
 }
 
 #[derive(Debug, Default)]
-struct Circuit {
+pub(in crate::world) struct Circuit {
     power: GridPower,
     banks: Vec<Bank>,
     devices: Vec<(String, u32, Device)>,
@@ -204,7 +211,7 @@ impl Circuit {
     }
 
     /// Returns what did not fit, or what the banks could not pay.
-    fn transfer(&mut self, settlement: &mut Settlement, amount: u64, charge: bool) -> u64 {
+    fn shift(&mut self, amount: u64, charge: bool) -> u64 {
         let mut left = amount;
         for b in &mut self.banks {
             if left == 0 {
@@ -216,9 +223,6 @@ impl Circuit {
                 b.stored_kj
             };
             let used = left.min(u64::from(free)) as u32;
-            if used == 0 {
-                continue;
-            }
             if charge {
                 b.stored_kj += used;
                 self.power.stored_kj += u64::from(used);
@@ -227,6 +231,12 @@ impl Circuit {
                 self.power.stored_kj -= u64::from(used);
             }
             left -= u64::from(used);
+        }
+        left
+    }
+
+    fn commit(&self, settlement: &mut Settlement) {
+        for b in &self.banks {
             settlement
                 .zones
                 .get_mut(&b.zone)
@@ -236,80 +246,196 @@ impl Circuit {
                 .expect("native banks")
                 .insert(b.tile, b.stored_kj);
         }
+    }
+}
+
+pub(in crate::world) type Circuits = BTreeMap<Node, Circuit>;
+
+impl Banks for Circuits {
+    fn stored(&self, root: Node) -> u64 {
+        self.get(&root).map_or(0, |c| c.power.stored_kj)
+    }
+
+    fn free(&self, root: Node) -> u64 {
+        self.get(&root).map_or(0, |c| {
+            c.banks
+                .iter()
+                .map(|b| u64::from(b.capacity_kj - b.stored_kj))
+                .sum()
+        })
+    }
+
+    fn shift(&mut self, root: Node, kj: u64, charge: bool) {
+        if let Some(c) = self.get_mut(&root) {
+            c.shift(kj, charge);
+        }
+    }
+}
+
+/// The grids of one moment together with the vehicles that hang on them.
+/// Without a cable and a connector list every path is the banks alone.
+struct Grids {
+    rows: Circuits,
+    links: Links,
+    capacities: Vec<u64>,
+}
+
+impl Grids {
+    /// The walk from the vehicle through which this grid draws and stores.
+    fn outside(&self, root: Node) -> Option<Vec<Step>> {
+        let front = self.links.front(root)?;
+        Some(self.links.walk(Store::Vehicle(front)))
+    }
+
+    fn pool<'p>(&'p mut self, fleet: &'p mut Fleet) -> Pool<'p> {
+        Pool::over(fleet, &self.capacities, &mut self.rows)
+    }
+
+    /// Joules beyond the own banks that a walk can reach, or take in.
+    fn beyond(&mut self, fleet: Option<&mut Fleet>, root: Node, charge: bool) -> u64 {
+        let Some((mut order, fleet)) = self.outside(root).zip(fleet) else {
+            return 0;
+        };
+        order.retain(|s| s.0 != Store::Grid(root));
+        let pool = self.pool(fleet);
+        if charge {
+            pool.room(&order)
+        } else {
+            pool.reach(&order)
+        }
+    }
+
+    /// The most that a draw on this grid can get.
+    fn payable(&mut self, fleet: Option<&mut Fleet>, root: Node) -> u64 {
+        self.rows.stored(root) + self.beyond(fleet, root, false) / 1000
+    }
+
+    /// What BN's `get_resource` reads: once a vehicle is found, the sum
+    /// that a walk from it reaches, also when that is less than the banks.
+    fn available(&mut self, fleet: Option<&mut Fleet>, root: Node) -> u64 {
+        match self.outside(root).zip(fleet) {
+            Some((order, fleet)) => self.pool(fleet).reach(&order) / 1000,
+            None => self.rows.stored(root),
+        }
+    }
+
+    /// The banks first, then the vehicles. Returns the rest.
+    fn transfer(
+        &mut self,
+        settlement: &mut Settlement,
+        fleet: Option<&mut Fleet>,
+        root: Node,
+        amount: u64,
+        charge: bool,
+    ) -> u64 {
+        let Some(row) = self.rows.get_mut(&root) else {
+            return amount;
+        };
+        let mut left = row.shift(amount, charge);
+        row.commit(settlement);
+        let Some((mut order, fleet)) = self.outside(root).zip(fleet).filter(|_| left > 0) else {
+            return left;
+        };
+        order.retain(|s| s.0 != Store::Grid(root));
+        let mut pool = self.pool(fleet);
+        if charge {
+            let kj = left.min(pool.room(&order) / 1000);
+            pool.store(&order, kj * 1000);
+            left -= kj;
+        } else {
+            let kj = left.min(pool.reach(&order) / 1000);
+            pool.draw(&order, kj * 1000);
+            left -= kj;
+        }
+        for &(store, _) in &order {
+            if let Store::Grid(other) = store {
+                if let Some(c) = self.rows.get(&other) {
+                    c.commit(settlement);
+                }
+            }
+        }
         left
     }
 
     fn tick(
         &mut self,
         settlement: &mut Settlement,
+        fleet: Option<&mut Fleet>,
+        root: Node,
         minute: u64,
         switches: &mut Vec<(String, u32, String)>,
     ) {
         let now = minute * 60 * SECOND;
         let calendar = settlement.calendar;
         let ticks = |period: u32| calendar.ticks_between(now - 60 * SECOND, now, u64::from(period));
+        let c = &self.rows[&root];
         let mut production = 0;
         if minute % 10 == 0 {
-            production += self.power.solar_watts * 600 / 1000;
+            production += c.power.solar_watts * 600 / 1000;
         }
         if minute % 5 == 0 {
-            production += self.power.wind_watts * 300 / 1000;
+            production += c.power.wind_watts * 300 / 1000;
         }
-        for (_, _, d) in &self.devices {
+        for (_, _, d) in &c.devices {
             if let Device::Steady { kj, period, .. } = d {
                 if *kj < 0 {
                     production += u64::from(kj.unsigned_abs()) * ticks(*period);
                 }
             }
         }
-        self.transfer(settlement, production, true);
-        self.consume(settlement, ticks, switches);
+        self.consume(settlement, fleet, root, production, ticks, switches);
     }
 
     /// One calendar minute of the active tile rule, over (`from`, `to`].
     fn calendar_tick(
         &mut self,
         settlement: &mut Settlement,
-        from: u64,
-        to: u64,
+        fleet: Option<&mut Fleet>,
+        root: Node,
+        (from, to): (u64, u64),
         sunlight: f32,
         switches: &mut Vec<(String, u32, String)>,
     ) {
         let calendar = settlement.calendar;
         let ticks = |period: u32| calendar.ticks_between(from, to, u64::from(period));
+        let c = &self.rows[&root];
         let mut production = 0;
         if ticks(600) > 0 {
-            production += self
+            production += c
                 .panels
                 .iter()
                 .map(|&w| tiles::solar_kj(w, sunlight))
                 .sum::<u64>();
         }
         if ticks(300) > 0 {
-            production += self
+            production += c
                 .turbines
                 .iter()
                 .map(|&w| tiles::wind_kj(w, 1))
                 .sum::<u64>();
         }
-        for (_, _, d) in &self.devices {
+        for (_, _, d) in &c.devices {
             if let Device::Steady { kj, period, .. } = d {
                 if *kj < 0 {
                     production += u64::from(kj.unsigned_abs()) * ticks(*period);
                 }
             }
         }
-        self.transfer(settlement, production, true);
-        self.consume(settlement, ticks, switches);
+        self.consume(settlement, fleet, root, production, ticks, switches);
     }
 
     fn consume(
         &mut self,
         settlement: &mut Settlement,
+        mut fleet: Option<&mut Fleet>,
+        root: Node,
+        production: u64,
         ticks: impl Fn(u32) -> u64,
         switches: &mut Vec<(String, u32, String)>,
     ) {
-        for (zone, i, device) in std::mem::take(&mut self.devices) {
+        self.transfer(settlement, fleet.as_deref_mut(), root, production, true);
+        let devices = std::mem::take(&mut self.rows.get_mut(&root).expect("grid").devices);
+        for (zone, i, device) in devices {
             match device {
                 Device::Steady {
                     kj,
@@ -317,13 +443,14 @@ impl Circuit {
                     on_empty,
                 } if kj > 0 => {
                     let cost = kj as u64 * ticks(period);
-                    if let Some(name) = on_empty.filter(|_| self.power.stored_kj < cost) {
+                    let paid = self.payable(fleet.as_deref_mut(), root);
+                    if let Some(name) = on_empty.filter(|_| paid < cost) {
                         switches.push((zone, i, name));
                     }
-                    self.transfer(settlement, cost, false);
+                    self.transfer(settlement, fleet.as_deref_mut(), root, cost, false);
                 }
                 Device::Watcher { min_kj, powered }
-                    if self.power.stored_kj >= u64::from(min_kj) =>
+                    if self.available(fleet.as_deref_mut(), root) >= u64::from(min_kj) =>
                 {
                     switches.push((zone, i, powered));
                 }
@@ -419,7 +546,7 @@ impl World<'_> {
             .environment
             .as_ref()
             .map(|e| self.map.catalog().weather_at(calendar, e.seed, 0));
-        let mut rows = self.circuits(0);
+        let mut all = self.grids(0);
         let mut grids = BTreeMap::<Node, Vec<(Key, String, u32)>>::new();
         let s = self.settlement.as_ref().expect("settlement");
         let net = s.networks.as_ref().expect("native networks");
@@ -442,7 +569,7 @@ impl World<'_> {
         let mut switches = Vec::<(String, u32, Option<String>)>::new();
         for (root, mut devices) in grids {
             devices.sort();
-            let circuit = rows.entry(root).or_default();
+            all.rows.entry(root).or_default();
             for (_, zone, i) in devices {
                 let map = self.zone_map(&zone).expect("registered floor");
                 let p = point(map, i);
@@ -493,34 +620,31 @@ impl World<'_> {
                                 .entry(from)
                                 .or_insert_with(|| self.sunlight_between(from, to));
                             let kj = tiles::solar_kj(power, sun);
-                            circuit.transfer(self.settlement.as_mut().expect("grid"), kj, true);
+                            self.grid_transfer(&mut all, root, kj, true);
                         }
                     }
                     TileState::Wind { power } => {
                         let wind = self.wind_at(map, p, node, weather.as_ref());
                         let kj = tiles::wind_kj(tiles::wind_watts(power, wind), span.ticks(300));
-                        circuit.transfer(self.settlement.as_mut().expect("grid"), kj, true);
+                        self.grid_transfer(&mut all, root, kj, true);
                     }
                     TileState::Charger { power } => {
-                        let limit =
-                            tiles::charger_kj(power, now - span.last).min(circuit.power.stored_kj);
+                        let paid = all.payable(self.fleet.as_mut(), root);
+                        let limit = tiles::charger_kj(power, now - span.last).min(paid);
                         let used = self.charge_ground_cells(&zone, p, limit);
-                        circuit.transfer(self.settlement.as_mut().expect("grid"), used, false);
+                        self.grid_transfer(&mut all, root, used, false);
                     }
                     TileState::Steady { power, every, next } => {
                         let amount = i64::from(power).saturating_mul(span.ticks(i64::from(every)));
-                        let rest = circuit.transfer(
-                            self.settlement.as_mut().expect("grid"),
-                            amount.unsigned_abs(),
-                            amount < 0,
-                        );
+                        let rest =
+                            self.grid_transfer(&mut all, root, amount.unsigned_abs(), amount < 0);
                         if rest > 0 && next.is_some() {
                             switches.push((zone, i, next));
                         }
                     }
                     TileState::Watcher { min_power, next } => {
-                        if next.is_some() && circuit.power.stored_kj as i64 >= i64::from(min_power)
-                        {
+                        let there = all.available(self.fleet.as_mut(), root);
+                        if next.is_some() && there as i64 >= i64::from(min_power) {
                             switches.push((zone, i, next));
                         }
                     }
@@ -572,8 +696,53 @@ impl World<'_> {
                 .expect("registered site")
                 .update_fixture(i, old, cell);
         }
+        self.reconcile_vehicle_power();
         if changed {
             self.refresh_senses();
+        }
+    }
+
+    /// The absolute overmap tile of a BN square, joined to its grid.
+    pub(in crate::world) fn grid_root(&self, [x, y, z]: [i32; 3]) -> Option<Node> {
+        let node = [x.div_euclid(24), y.div_euclid(24), z];
+        self.networks()?.roots.get(&node).copied()
+    }
+
+    pub(in crate::world) fn grid_energy(&self, root: Node) -> Option<(u64, u64)> {
+        let power = self.circuits(self.elapsed_moves).get(&root)?.power;
+        Some((power.stored_kj, power.capacity_kj))
+    }
+
+    fn grids(&self, now: u64) -> Grids {
+        let links = self
+            .fleet
+            .as_ref()
+            .filter(|_| self.has_grid_links())
+            .map(|f| self.resolve_links(&f.state));
+        let capacities = links
+            .as_ref()
+            .map_or_else(Vec::new, |_| self.battery_capacities());
+        Grids {
+            rows: self.circuits(now),
+            links: links.unwrap_or_default(),
+            capacities,
+        }
+    }
+
+    fn grid_transfer(&mut self, grids: &mut Grids, root: Node, amount: u64, charge: bool) -> u64 {
+        grids.transfer(
+            self.settlement.as_mut().expect("native grid"),
+            self.fleet.as_mut(),
+            root,
+            amount,
+            charge,
+        )
+    }
+
+    pub(in crate::world) fn commit_banks(&mut self, rows: &Circuits) {
+        let settlement = self.settlement.as_mut().expect("native grid");
+        for row in rows.values() {
+            row.commit(settlement);
         }
     }
 
@@ -585,7 +754,7 @@ impl World<'_> {
         self.networks().is_some()
     }
 
-    fn circuits(&self, now: u64) -> BTreeMap<Node, Circuit> {
+    pub(in crate::world) fn circuits(&self, now: u64) -> Circuits {
         let mut rows = BTreeMap::<Node, Circuit>::new();
         let s = self.settlement.as_ref().expect("active settlement");
         let wiring = s.networks.as_ref().expect("native networks");
@@ -652,28 +821,33 @@ impl World<'_> {
         rows
     }
 
-    fn circuit_in(&self, zone: &str, at: Point) -> Option<(Node, Node, Circuit)> {
+    fn grid_node(&self, zone: &str, at: Point) -> Option<(Node, Node)> {
         let net = self.networks()?;
         let node = net.node(self.zone_map(zone)?, at)?;
-        let root = net.roots[&node];
-        Some((
-            node,
-            root,
-            self.circuits(self.elapsed_moves)
-                .remove(&root)
-                .unwrap_or_default(),
-        ))
+        Some((node, net.roots[&node]))
     }
 
     pub(super) fn native_power(&self, zone: &str, at: Point) -> Option<GridPower> {
-        self.circuit_in(zone, at).map(|(_, _, c)| c.power)
+        let (_, root) = self.grid_node(zone, at)?;
+        let mut grids = self.grids(self.elapsed_moves);
+        let mut power = grids.rows.entry(root).or_default().power;
+        if grids.links.front(root).is_some() {
+            let order = grids.outside(root).expect("front vehicle");
+            let state = &self.fleet.as_ref().expect("linked").state;
+            power.vehicles_kj = Some(self.walk_charge_j(state, &grids.rows, &order) / 1000);
+        }
+        Some(power)
     }
 
     /// Coordinates of nodes are absolute overmap tiles. Individual batteries
     /// use absolute map squares so that separate banks on one tile retain ids.
     pub fn network_info(&self, at: Point) -> Option<serde_json::Value> {
         let net = self.networks()?;
-        let (node, root, c) = self.circuit_in(self.active_zone(), at)?;
+        let (node, root) = self.grid_node(self.active_zone(), at)?;
+        let c = self
+            .circuits(self.elapsed_moves)
+            .remove(&root)
+            .unwrap_or_default();
         let members = net
             .roots
             .iter()
@@ -685,23 +859,39 @@ impl World<'_> {
     }
 
     pub(super) fn draw_native(&mut self, zone: Option<&str>, p: Point, amount: u32) {
-        let (_, _, mut c) = self
-            .circuit_in(zone.unwrap_or_else(|| self.active_zone()), p)
+        let (_, root) = self
+            .grid_node(zone.unwrap_or_else(|| self.active_zone()), p)
             .expect("connected device");
-        debug_assert!(u64::from(amount) <= c.power.stored_kj);
-        c.transfer(
-            self.settlement.as_mut().expect("active settlement"),
-            u64::from(amount),
-            false,
-        );
+        let mut grids = self.grids(self.elapsed_moves);
+        let rest = self.grid_transfer(&mut grids, root, u64::from(amount), false);
+        debug_assert_eq!(rest, 0);
+        if self.has_grid_links() {
+            self.reconcile_vehicle_power();
+        }
     }
 
     /// Connected parked floors must advance now. Re-entering a dormant floor
     /// cannot generate the same energy again or consume the same fuel twice.
     pub(super) fn advance_networks(&mut self, start: u64) -> bool {
-        if !self.has_native_networks() {
+        let Some(paid) = self.networks().map(|n| n.paid) else {
             return false;
+        };
+        self.run_networks(start.max(paid), self.elapsed_moves)
+    }
+
+    /// The grid minutes of the vehicle power step, which the settlement step
+    /// then skips.
+    pub(in crate::world) fn advance_linked_grids(&mut self, start: u64, end: u64) {
+        if self.run_networks(start, end) {
+            self.refresh_senses();
         }
+        self.reconcile_vehicle_power();
+        if let Some(net) = self.settlement.as_mut().and_then(|s| s.networks.as_mut()) {
+            net.paid = end;
+        }
+    }
+
+    fn run_networks(&mut self, start: u64, end: u64) -> bool {
         let minute_moves = 60 * SECOND;
         let calendar = self.settlement.as_ref().expect("settlement").calendar;
         let modern = self.in_wave(gates::B_ACTIVE_TILES);
@@ -713,11 +903,11 @@ impl World<'_> {
             let elapsed = (time / minute_moves + 1) * minute_moves;
             let boundary = modern.then(|| calendar.next_tick(time, 60)).flatten();
             time = boundary.map_or(elapsed, |b| b.min(elapsed));
-            if time > self.elapsed_moves {
+            if time > end {
                 break;
             }
             let minute = time / minute_moves;
-            let mut rows = self.circuits(time);
+            let mut grids = self.grids(time);
             let mut switches = vec![];
             // Every panel of this boundary shares one sum.
             let sunlight = if boundary == Some(time) && calendar.seconds(time) % 600 == 0 {
@@ -726,15 +916,18 @@ impl World<'_> {
             } else {
                 0.0
             };
-            for c in rows.values_mut() {
+            let roots = grids.rows.keys().copied().collect::<Vec<_>>();
+            for root in roots {
                 let settlement = self.settlement.as_mut().expect("native settlement");
+                let fleet = self.fleet.as_mut();
                 if !modern {
-                    c.tick(settlement, minute, &mut switches);
+                    grids.tick(settlement, fleet, root, minute, &mut switches);
                 } else if boundary == Some(time) {
-                    c.calendar_tick(
+                    grids.calendar_tick(
                         settlement,
-                        time.saturating_sub(minute_moves),
-                        time,
+                        fleet,
+                        root,
+                        (time.saturating_sub(minute_moves), time),
                         sunlight,
                         &mut switches,
                     );
@@ -742,17 +935,16 @@ impl World<'_> {
                 if time != elapsed {
                     continue;
                 }
-                for (zone, p, watts) in std::mem::take(&mut c.chargers) {
+                let chargers =
+                    std::mem::take(&mut grids.rows.get_mut(&root).expect("grid").chargers);
+                for (zone, p, watts) in chargers {
                     // Carry fractional kJ across minute boundaries without
                     // adding a separate serializable timer for each tile.
                     let energy = |m| u128::from(m) * u128::from(watts) * 60 / 1000;
                     let limit = (energy(minute) - energy(minute - 1)) as u64;
-                    let used = self.charge_ground_cells(&zone, p, limit.min(c.power.stored_kj));
-                    c.transfer(
-                        self.settlement.as_mut().expect("native settlement"),
-                        used,
-                        false,
-                    );
+                    let paid = grids.payable(self.fleet.as_mut(), root);
+                    let used = self.charge_ground_cells(&zone, p, limit.min(paid));
+                    self.grid_transfer(&mut grids, root, used, false);
                 }
             }
             let settlement = self.settlement.as_mut().expect("native settlement");
@@ -871,7 +1063,10 @@ impl World<'_> {
             nodes: net.roots.keys().copied().collect(),
             links,
         };
-        next.settlement.as_mut().expect("settlement").networks = Some(Networks::build(wiring)?);
+        let mut networks = Networks::build(wiring)?;
+        networks.forest = net.forest.clone();
+        next.settlement.as_mut().expect("settlement").networks = Some(networks);
+        next.reconcile_vehicle_power();
         next.work(next.elapsed_cost(crate::MOVES_PER_TURN))?;
         *self = next;
         Ok(())

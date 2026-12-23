@@ -634,6 +634,10 @@ impl BnSave {
             preview.enable_tank_liquids()?;
         }
         save.populate_nearby(&mut preview)?;
+        let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
+        for warning in preview.unlinked_grid_warnings(&nodes.unwrap_or_default()) {
+            save.warnings.insert(warning.into());
+        }
         Ok(save)
     }
     pub fn has_world(&self) -> bool {

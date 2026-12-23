@@ -15,6 +15,17 @@ pub struct GridPower {
     pub solar_watts: u64,
     pub wind_watts: u64,
     pub chargers: u32,
+    /// What BN reads for a grid that found a vehicle: the sum that a walk
+    /// from that vehicle reaches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicles_kj: Option<u64>,
+}
+
+impl GridPower {
+    /// The energy that the checks of devices and tools see.
+    pub fn available_kj(&self) -> u64 {
+        self.vehicles_kj.unwrap_or(self.stored_kj)
+    }
 }
 
 impl Site {
@@ -59,6 +70,7 @@ impl Site {
             solar_watts: 0,
             wind_watts: 0,
             chargers: 0,
+            vehicles_kj: None,
         };
         let weather = seed.map(|n| map.catalog().weather_at(clock, n, now));
         let sun = clock.at(now).solar_light;
@@ -186,7 +198,7 @@ impl World<'_> {
             && matches!(target.site.device,Some(Device::Steady {kj,..}) if kj>0)
         {
             anyhow::ensure!(
-                self.grid_at(p).is_some_and(|grid| grid.stored_kj > 0),
+                self.grid_at(p).is_some_and(|grid| grid.available_kj() > 0),
                 "appliance has no power"
             );
         }
@@ -207,7 +219,7 @@ impl World<'_> {
                     return None;
                 }
                 let stored = if native {
-                    self.grid_at(p)?.stored_kj
+                    self.grid_at(p)?.available_kj()
                 } else {
                     site.stored_kj
                 };

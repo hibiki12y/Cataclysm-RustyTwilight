@@ -110,7 +110,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
     ("Vehicle cables to the stationary grid are inactive.", "고정 전력망에 이은 차량 케이블은 작동하지 않습니다."),
     ("Portals and links to other grids are kept as records only. They do not work.", "포털과 원격 전력망 연결은 기록으로만 보관합니다. 작동하지 않습니다."),
-    ("Grid connectors are kept as records only. They do not work.", "전력망 차량 연결기는 기록으로만 보관합니다. 작동하지 않습니다."),
+    ("A grid connector without its saved vehicle was left disconnected.", "저장된 차량을 찾지 못한 전력망 연결기는 끊긴 채로 두었습니다."),
     ("Some grid devices use the values of the current data.", "일부 전력 장치는 현재 데이터의 값을 씁니다."),
     ("A BN cable without a saved connection is inactive.", "저장된 연결이 없는 BN 케이블은 작동하지 않습니다."),
     ("A power cable beyond this BN area was left disconnected.", "이 BN 구역을 벗어나는 전력 케이블은 끊긴 채로 두었습니다."),

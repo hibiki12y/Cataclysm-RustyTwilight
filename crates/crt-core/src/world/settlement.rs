@@ -18,7 +18,7 @@ mod grid;
 mod network;
 mod overhead;
 pub use network::WirePlan;
-pub(super) use network::Wiring;
+pub(super) use network::{Circuits, Wiring};
 mod processing;
 mod save;
 mod sites;
@@ -385,7 +385,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         ensure!(
             self.grid_in_zone(zone, base)
-                .is_some_and(|g| g.stored_kj >= u64::from(kj)),
+                .is_some_and(|g| g.available_kj() >= u64::from(kj)),
             "insufficient grid charge"
         );
         let active = zone == self.active_zone();
@@ -523,6 +523,7 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn advance_settlement(&mut self, start: u64) {
+        self.prune_grid_entries();
         let mut changed = self.settle_floor();
         changed |= self.advance_tile_timers(start);
         changed |= self.advance_networks(start);
