@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::{catalog::checkout::data as checkout, character::CharacterProfile, Calendar, Map, Survivor, Wave};
+use crate::{
+    catalog::checkout::data as checkout, character::CharacterProfile, Calendar, Map, Survivor, Wave,
+};
 
 const TARGET: Point = Point { x: 3, y: 2 };
 const SIDE: u16 = 7;
@@ -149,23 +151,14 @@ fn fixed_pieces_follow_the_bn_data() {
         (
             None,
             "t_nanofab_body",
-            &[
-                ("cable", 15),
-                ("nanofab_body_item", 1),
-                ("power_supply", 1),
-            ],
+            &[("cable", 15), ("nanofab_body_item", 1), ("power_supply", 1)],
         ),
     ];
     for (furniture, terrain, expected) in rows {
         let mut w = floor(tile(terrain, furniture), Some(Wave::CURRENT));
-        let done = w
-            .take_apart(TARGET, plan("constr_deconstruct"))
-            .unwrap();
+        let done = w.take_apart(TARGET, plan("constr_deconstruct")).unwrap();
         let got = amounts(&done);
-        let want: BTreeMap<_, _> = expected
-            .iter()
-            .map(|&(id, n)| (id.to_owned(), n))
-            .collect();
+        let want: BTreeMap<_, _> = expected.iter().map(|&(id, n)| (id.to_owned(), n)).collect();
         assert_eq!(got, want, "{furniture:?} {terrain}");
     }
 }
@@ -243,7 +236,11 @@ fn the_later_plan_of_a_group_wins() {
         w.takedown_here(TARGET).map(|p| p.id.as_str()),
         Some("constr_remove_nanofab_portable")
     );
-    let skills = [("fabrication".to_owned(), 10), ("electronics".to_owned(), 10)].into();
+    let skills = [
+        ("fabrication".to_owned(), 10),
+        ("electronics".to_owned(), 10),
+    ]
+    .into();
     let error = w
         .takedown_start(
             TARGET,
@@ -328,5 +325,8 @@ fn a_taken_sign_stays_erased() {
     w.map.rebuild_tile(TARGET, tile("t_dirt", Some("f_sign")));
     assert!(w.map.sign_at(TARGET).is_none());
     let saved = serde_json::to_value(w.settlement.as_ref().unwrap()).unwrap();
-    assert_eq!(saved["zones"]["valley"]["erased"][0], u64::from(TARGET.y * SIDE + TARGET.x));
+    assert_eq!(
+        saved["zones"]["valley"]["erased"][0],
+        u64::from(TARGET.y * SIDE + TARGET.x)
+    );
 }

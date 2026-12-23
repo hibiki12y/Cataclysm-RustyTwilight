@@ -1360,7 +1360,8 @@ fn run() -> Result<()> {
                 "{}",
                 match language {
                     view::Language::Ko => format!("건설 {excluded}개는 아직 지원하지 않습니다."),
-                    view::Language::En => format!("{excluded} constructions are not supported yet."),
+                    view::Language::En =>
+                        format!("{excluded} constructions are not supported yet."),
                 }
             );
         }

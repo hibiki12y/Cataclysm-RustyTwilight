@@ -108,9 +108,15 @@ impl<'a> World<'a> {
             map.rebuild_tile(p, tile);
         }
         site.restore_overhead(map, collapses)?;
-        ensure!(takedowns || site.erased.is_empty(), "erased sign before its rules");
+        ensure!(
+            takedowns || site.erased.is_empty(),
+            "erased sign before its rules"
+        );
         for &i in &site.erased {
-            ensure!(i < len && map.erase_sign(point(map, i)), "invalid erased sign");
+            ensure!(
+                i < len && map.erase_sign(point(map, i)),
+                "invalid erased sign"
+            );
         }
         if takedowns {
             for (&i, overhead) in &site.overhead {

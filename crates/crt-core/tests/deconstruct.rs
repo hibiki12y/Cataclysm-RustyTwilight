@@ -1,8 +1,6 @@
 //! Taking a chair apart through the public controls of a game.
 
-use crt_core::{
-    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
-};
+use crt_core::{Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
 
@@ -61,10 +59,9 @@ fn a_saved_job_resumes_and_leaves_the_same_world() {
     assert!(!work(&mut whole, 60_000).completed);
     let mut loaded = game(Wave::CURRENT);
     loaded
-        .restore_snapshot(
-            &serde_json::from_value(saved(&half)).unwrap(),
-            |_| Ok(bare(Wave::CURRENT)),
-        )
+        .restore_snapshot(&serde_json::from_value(saved(&half)).unwrap(), |_| {
+            Ok(bare(Wave::CURRENT))
+        })
         .unwrap();
     let done = work(&mut loaded, u32::MAX);
     work(&mut whole, u32::MAX);
@@ -84,10 +81,9 @@ fn a_saved_job_resumes_and_leaves_the_same_world() {
     assert_eq!(saved(&loaded), saved(&whole));
     let mut again = game(Wave::CURRENT);
     again
-        .restore_snapshot(
-            &serde_json::from_value(saved(&loaded)).unwrap(),
-            |_| Ok(bare(Wave::CURRENT)),
-        )
+        .restore_snapshot(&serde_json::from_value(saved(&loaded)).unwrap(), |_| {
+            Ok(bare(Wave::CURRENT))
+        })
         .unwrap();
     assert_eq!(saved(&again), saved(&loaded));
 }

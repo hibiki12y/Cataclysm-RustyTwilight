@@ -6,7 +6,7 @@ mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Construction, Direction, ItemInstance, Point};
+use crt_core::{Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Notice, Session};

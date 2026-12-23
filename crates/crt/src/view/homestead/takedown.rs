@@ -8,10 +8,7 @@ use crate::controls::{Session, TakedownNote};
 pub(crate) fn takedown_block_text(block: TakedownBlock, lang: Language) -> &'static str {
     use TakedownBlock::*;
     match block {
-        NotPossible => lang.text(
-            "해체할 수 없는 대상입니다.",
-            "You cannot take this apart.",
-        ),
+        NotPossible => lang.text("해체할 수 없는 대상입니다.", "You cannot take this apart."),
         Quicker => lang.text(
             "더 간단한 해체 방법이 있습니다.",
             "There is a simpler way to take this apart.",

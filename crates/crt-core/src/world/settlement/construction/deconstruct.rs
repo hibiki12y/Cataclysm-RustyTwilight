@@ -11,11 +11,11 @@ use super::super::{
     index, overhead::Overhead, smash::Hurt, smash::Spot, BuildActivity, BuildReport, World,
 };
 use crate::{
+    character::StartingItem,
     crafting::{Consumption, RecipeCatalog},
     overmap::{LevelCoord, Vertical},
     random::Random,
     world::{gates, items::ItemDrop, senses::square},
-    character::StartingItem,
     Cell, Deconstruct, Definition, Point, Takedown,
 };
 
@@ -285,7 +285,12 @@ impl<'a> World<'a> {
         block.furniture.as_deref().and_then(|id| data.furniture(id))
     }
 
-    fn takedown_terrain(&self, block: &Deconstruct, zone: &str, p: Point) -> Option<&'a Definition> {
+    fn takedown_terrain(
+        &self,
+        block: &Deconstruct,
+        zone: &str,
+        p: Point,
+    ) -> Option<&'a Definition> {
         match block.terrain.as_deref()? {
             "t_null" => self.bared_floor(zone, p),
             id => self.map.catalog().terrain(id),
@@ -321,16 +326,16 @@ impl<'a> World<'a> {
             };
             let (landing, _) = self.footing_below(&Spot { zone: below, at: p });
             let parked = self.zones.parked.get(&zone);
-            let stuck = self
-                .actors(&zone)
-                .iter()
-                .any(|m| m.position == p && !(parked.is_some() && self.can_drop(m, &zone, &landing)));
+            let stuck = self.actors(&zone).iter().any(|m| {
+                m.position == p && !(parked.is_some() && self.can_drop(m, &zone, &landing))
+            });
             let held = self.npc_in_zone(&zone, p).is_some()
                 || self.vehicle_in_zone(&zone, p).is_some()
                 || self.camps().any(|c| c.zone == zone && c.position == p)
                 || !self.bodies_can_fall(&zone, p)
                 || stuck
-                || parked.is_some_and(|z| z.player == p && self.takedown_refuge(&zone, p).is_none());
+                || parked
+                    .is_some_and(|z| z.player == p && self.takedown_refuge(&zone, p).is_none());
             if held {
                 return Err(TakedownBlock::Held.into());
             }
@@ -532,7 +537,9 @@ impl<'a> World<'a> {
         if block.above {
             if let Some(zone) = self.takedown_above(&spot.zone)? {
                 let upper = Spot { zone, at: spot.at };
-                let over = self.zone_map(&upper.zone).and_then(|m| m.resident(upper.at));
+                let over = self
+                    .zone_map(&upper.zone)
+                    .and_then(|m| m.resident(upper.at));
                 if over.is_some_and(|c| c.furniture.is_some()) {
                     return Ok(Some(TakedownFailure::FurnitureAbove));
                 }
@@ -579,8 +586,7 @@ impl<'a> World<'a> {
         let accepts = |q: Point| {
             map.resident(q).is_some_and(|c| {
                 let put = |f: &str| {
-                    c.terrain.flags.contains(f)
-                        || c.furniture.is_some_and(|d| d.flags.contains(f))
+                    c.terrain.flags.contains(f) || c.furniture.is_some_and(|d| d.flags.contains(f))
                 };
                 !put("NOITEM") && !put("SEALED") && c.terrain.id != "t_open_air"
             })

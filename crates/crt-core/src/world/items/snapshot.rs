@@ -628,9 +628,10 @@ impl World<'_> {
                                 .food_stats(batch.kind)
                                 .is_some_and(|s| rounds <= s.portions))
                         || (batch.kind != Item::Bandage
-                            && data.definition_for_item(batch.kind).is_some_and(|d| d
-                                .count_by_charges
-                                && (taken || rounds <= d.default_charges))))
+                            && data
+                                .definition_for_item(batch.kind)
+                                .is_some_and(|d| d.count_by_charges
+                                    && (taken || rounds <= d.default_charges))))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
                 "invalid remaining charges"

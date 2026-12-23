@@ -737,11 +737,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key)
-        || matches!(
-            key,
-            "harvest_by_season" | "oxytorch" | "pry"
-        )
+    described(key) || matches!(key, "harvest_by_season" | "oxytorch" | "pry")
 }
 
 #[derive(Default, Deserialize)]

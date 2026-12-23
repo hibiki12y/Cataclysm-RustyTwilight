@@ -84,18 +84,23 @@ impl Takedowns {
     fn read_with(&mut self, raw: &Value, handlers: &Handlers) -> Result<()> {
         let pre = raw["pre_special"].as_str();
         let post = raw["post_special"].as_str();
-        if raw.get("abstract").is_some() || post.is_none() && matches!(pre, None | Some("check_empty"))
+        if raw.get("abstract").is_some()
+            || post.is_none() && matches!(pre, None | Some("check_empty"))
         {
             return Ok(());
         }
-        let id = raw["id"].as_str().context("construction without id")?.to_owned();
+        let id = raw["id"]
+            .as_str()
+            .context("construction without id")?
+            .to_owned();
         let special = handlers
             .iter()
             .find(|row| Some(row.0) == pre && Some(row.1) == post)
             .map(|row| row.2);
         let Some(special) = special else {
             let handler = post.or(pre).unwrap_or_default().to_owned();
-            self.excluded.insert(id.clone(), ExcludedBuild { id, handler });
+            self.excluded
+                .insert(id.clone(), ExcludedBuild { id, handler });
             return Ok(());
         };
         ensure!(
@@ -103,7 +108,8 @@ impl Takedowns {
             "{id}: {} cannot have a result of its own",
             post.unwrap_or_default()
         );
-        let plan = read_takedown(&id, raw, special).with_context(|| format!("construction {id}"))?;
+        let plan =
+            read_takedown(&id, raw, special).with_context(|| format!("construction {id}"))?;
         self.plans.insert(id, plan);
         Ok(())
     }
@@ -116,7 +122,9 @@ fn read_takedown(id: &str, raw: &Value, special: Special) -> Result<Takedown> {
         .context("invalid duration")?;
     let mut skills = BTreeMap::new();
     for row in raw["required_skills"].as_array().into_iter().flatten() {
-        let level = row[1].as_u64().context("invalid construction skill level")?;
+        let level = row[1]
+            .as_u64()
+            .context("invalid construction skill level")?;
         skills.insert(
             row[0].as_str().context("invalid skill")?.to_owned(),
             u8::try_from(level)?,
@@ -170,7 +178,10 @@ fn read_drop(v: &Value, migrations: &[(String, String)]) -> Result<Option<Drop>>
     for key in object.keys() {
         ensure!(
             key.starts_with("//")
-                || matches!(key.as_str(), "item" | "group" | "count" | "charges" | "prob"),
+                || matches!(
+                    key.as_str(),
+                    "item" | "group" | "count" | "charges" | "prob"
+                ),
             "unknown deconstruct item member {key:?}"
         );
     }
@@ -184,7 +195,10 @@ fn read_drop(v: &Value, migrations: &[(String, String)]) -> Result<Option<Drop>>
         }
     }
     let group = text("group");
-    ensure!(item.is_some() != group.is_some(), "expected an item or a group");
+    ensure!(
+        item.is_some() != group.is_some(),
+        "expected an item or a group"
+    );
     let probability = v.get("prob").map_or(Some(100), Value::as_i64);
     let probability = probability.context("invalid probability")?.clamp(0, 100) as u8;
     let drop = Drop {
@@ -287,7 +301,11 @@ impl Deconstruct {
     pub fn ranges(&self, data: &Catalog) -> Vec<(String, u32, u32)> {
         let mut rows = Vec::new();
         for drop in &self.drops {
-            let least = if drop.probability < 100 { 0 } else { drop.count[0] };
+            let least = if drop.probability < 100 {
+                0
+            } else {
+                drop.count[0]
+            };
             if let Some(group) = &drop.group {
                 for id in data.item_groups.members(group).unwrap_or_default() {
                     rows.push((id, 0, drop.count[1]));
@@ -336,10 +354,14 @@ impl Catalog {
                 b.terrain
                     .as_deref()
                     .map_or(true, |t| t == "t_null" || self.terrain(t).is_some())
-                    && b.furniture.as_deref().map_or(true, |f| self.furniture(f).is_some())
+                    && b.furniture
+                        .as_deref()
+                        .map_or(true, |f| self.furniture(f).is_some())
                     && b.drops.iter().all(|d| {
                         d.item.as_deref().map_or(true, |i| self.has_item(i))
-                            && d.group.as_deref().map_or(true, |g| self.item_groups.contains(g))
+                            && d.group
+                                .as_deref()
+                                .map_or(true, |g| self.item_groups.contains(g))
                     })
             });
             let Some(block) = known else {
@@ -404,7 +426,9 @@ impl Catalog {
             // A few fixed draws stand for the weights of the group.
             for seed in 0..32 {
                 let mut budget = usize::from(u16::MAX);
-                let drawn = self.item_groups.roll(name, &mut Random(seed), &mut budget)?;
+                let drawn = self
+                    .item_groups
+                    .roll(name, &mut Random(seed), &mut budget)?;
                 hash.record(&(name, seed, drawn))?;
             }
             items.extend(members);
@@ -412,9 +436,23 @@ impl Catalog {
         for id in &items {
             if let Some(d) = self.item_definition(id) {
                 hash.record(&(
-                    (id, d.count_by_charges, d.default_charges, d.tool_capacity, d.tool_initial),
-                    (d.volume_ml, d.stack_size, d.liquid, d.flags.contains("NO_DROP")),
-                    (&d.default_container, self.spawn_enabled(SpawnKind::Item, id)),
+                    (
+                        id,
+                        d.count_by_charges,
+                        d.default_charges,
+                        d.tool_capacity,
+                        d.tool_initial,
+                    ),
+                    (
+                        d.volume_ml,
+                        d.stack_size,
+                        d.liquid,
+                        d.flags.contains("NO_DROP"),
+                    ),
+                    (
+                        &d.default_container,
+                        self.spawn_enabled(SpawnKind::Item, id),
+                    ),
                 ))?;
             }
         }

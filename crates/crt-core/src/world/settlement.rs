@@ -37,7 +37,9 @@ use crate::{
     Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
-pub use construction::{BuildReport, Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
+pub use construction::{
+    BuildReport, Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned,
+};
 pub use crops::{Crop, CropStage};
 pub use grid::GridPower;
 pub use smash::Collapse;
