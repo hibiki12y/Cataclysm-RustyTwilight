@@ -737,10 +737,12 @@ fn the_filter_is_free_and_works_in_both_languages() {
     table.type_keys("/zzz", &mut game);
     table.press(Input::Enter, &mut game);
     assert!(data::visible(&game).is_empty());
-    // An empty list still offers the filter, and its actions have no row.
+    // An empty list still offers the filter. Its actions have no row, and
+    // Enter, which confirms a row, is not offered.
     let shown = Snapshot::new(&game, Status::default(), Language::En);
     assert!(shown.navigation.iter().any(|item| item.key == Some('/')));
-    assert_eq!(shown.actions[0].pick, act(0, '.'));
+    assert_eq!(shown.actions[0].pick, act(0, 'd'));
+    assert!(shown.actions.iter().all(|item| item.key != Some('.')));
     assert_eq!((game.commands(), game.action_number()), ("", 0));
 }
 

@@ -184,6 +184,10 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         row,
         action,
     };
+    // Enter confirms a row. Without one it would do nothing.
+    if list.rows.is_empty() {
+        list.actions.retain(|item| item.key != Some('.'));
+    }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
     clean(&mut list.title);
     for row in &mut list.rows {

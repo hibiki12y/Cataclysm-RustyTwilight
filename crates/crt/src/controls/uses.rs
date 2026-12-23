@@ -201,6 +201,40 @@ mod tests {
         assert_same(&game, &copy, "replayed");
     }
 
+    /// Without a row there is nothing to use, so the menu offers no Enter: not
+    /// with an empty bag, and not when the filter finds nothing. Read the
+    /// frames and the actions that a client gets in both cases.
+    #[test]
+    fn an_empty_use_menu_offers_no_enter() {
+        let (mut empty, _) = game(CampaignRules::default(), &[]);
+        empty.open_panel(PANEL.id).unwrap();
+        let (mut filtered, _) = game(CampaignRules::default(), &["baton"]);
+        filtered.open_panel(PANEL.id).unwrap();
+        let mut table = Table::new(&filtered);
+        for command in [
+            json!({"cmd": "key", "key": "/"}),
+            json!({"cmd": "text", "text": "zzz"}),
+            json!({"cmd": "key", "key": "\n"}),
+        ] {
+            send(&mut table, command, &mut filtered);
+        }
+        for game in [&empty, &filtered] {
+            for language in [Language::Ko, Language::En] {
+                let list = current(game, language).unwrap();
+                assert!(list.rows.is_empty() && list.actions.is_empty());
+                for (cols, rows) in [(56, 21), (80, 24)] {
+                    let view = View {
+                        language,
+                        color: false,
+                    };
+                    let frame = view.frame(game, cols, rows);
+                    let enter = language.text("Enter 사용", "Enter Use");
+                    assert!(!frame.contains(enter), "{frame}");
+                }
+            }
+        }
+    }
+
     /// An impossible use stays in the list with its reason. It cannot be
     /// chosen, and neither can a row that is not there.
     #[test]
