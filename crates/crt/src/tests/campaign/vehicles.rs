@@ -289,3 +289,105 @@ fn other_news_after_a_wheel_contact_can_be_saved() {
     run.tell(Message::new(Tone::Good, "알림", "News"));
     assert_eq!(resume(&run).report, run.report);
 }
+
+/// A survivor on pavement with a trunk door of two linked leaves south of him.
+fn at_a_trunk(rules: CampaignRules, turn: u32) -> Session<'static> {
+    let mount = |id: &str, item: &str, y: i32| json!({"id":id,"base":{"typeid":item},"mount_dx":0,"mount_dy":y});
+    let parts = [0, 1].map(|y| {
+        [
+            mount("xlframe_vertical_2", "xlframe", y),
+            mount("door_trunk", "frame", y),
+        ]
+    });
+    parked_vehicles(
+        rules,
+        turn,
+        json!([]),
+        json!([{"type":"none","posx":5,"posy":6,"faceDir":0,"parts":parts.concat()}]),
+    )
+}
+
+/// Open the trunk with `o`, walk in, save and replay, and be told why a
+/// second open fails. Why: the commands are the old ones, so a checkpoint must
+/// read back the same, and the warning is part of it.
+#[test]
+fn a_door_opens_by_key_and_a_refusal_is_kept() {
+    let mut game = at_a_trunk(CampaignRules::default(), 43200);
+    let door = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::South)
+        .unwrap();
+    assert_eq!(game.mission.world.vehicle_door(door), Some(false));
+    game.replay("c2").unwrap();
+    panel(&game, &[("이미 닫혀", "already closed")]);
+    let game_again = resume(&game);
+    panel(&game_again, &[("이미 닫혀", "already closed")]);
+    assert_eq!(game_again.mission.world.elapsed_moves(), 0);
+
+    game.replay("o2").unwrap();
+    assert_eq!(game.mission.world.vehicle_door(door), Some(true));
+    game.replay("2").unwrap();
+    assert_eq!(game.mission.world.player(), door);
+    let mut game = resume(&game);
+    game.replay("o2").unwrap();
+    panel(&game, &[("이미 열려", "already open")]);
+}
+
+/// A click behind the closed trunk walks through it: the route lists the
+/// opening once for both leaves. Why: a second opening step would move the
+/// survivor instead.
+#[test]
+fn auto_walk_opens_a_trunk_and_arrives() {
+    let mut game = at_a_trunk(CampaignRules::default(), 43200);
+    let from = game.mission.world.player();
+    let target = crt_core::Point {
+        x: from.x,
+        y: from.y + 2,
+    };
+    let mut walk = crate::client::walk::Walk::plan(&game, target).unwrap();
+    for _ in 0..8 {
+        let Some(key) = walk.next(&game) else { break };
+        game.key(key).unwrap();
+        if !walk.advance(&game) {
+            break;
+        }
+    }
+    assert_eq!(game.mission.world.player(), target);
+    assert_eq!(game.mission.world.vehicle_door(target), Some(true));
+}
+
+/// The map data marks an open door that is seen and says nothing of one out
+/// of sight. Why: a hidden vehicle must not be told to the player.
+#[test]
+fn only_a_seen_open_door_is_in_the_snapshot() {
+    let snapshot = |game: &Session| {
+        let view = crate::view::snapshot::Snapshot::new(
+            game,
+            crate::client::status::Status::default(),
+            Language::En,
+        );
+        serde_json::to_string(&view).unwrap()
+    };
+    // Midnight: what is more than a few squares away is dark.
+    let mut game = at_a_trunk(CampaignRules::default(), 0);
+    game.replay("o2").unwrap();
+    assert!(snapshot(&game).contains("\"open\":true"));
+    game.replay("888888888888").unwrap();
+    assert!(!snapshot(&game).contains("\"open\":true"));
+}
+
+/// A campaign of 0.209.0 keeps the vehicle shut and says nothing new about
+/// it, so its checkpoint holds no warning. Why: released saves must replay
+/// unchanged.
+#[test]
+fn an_older_campaign_gets_no_door_warning() {
+    let rules = CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap());
+    let mut game = at_a_trunk(rules, 43200);
+    for keys in ["o2", "c2", "2"] {
+        game.replay(keys).unwrap();
+        assert!(game.report.is_none(), "{keys}");
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}

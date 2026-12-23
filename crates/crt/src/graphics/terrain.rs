@@ -371,7 +371,14 @@ impl Display<'_, '_> {
                 &id,
                 dst,
                 variant(pos),
-                (if part.broken { "broken" } else { "" }, rotation),
+                (
+                    match (part.open, part.broken) {
+                        (true, _) => "open",
+                        (_, true) => "broken",
+                        _ => "",
+                    },
+                    rotation,
+                ),
             )?;
         }
         if !drew {

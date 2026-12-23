@@ -28,20 +28,15 @@ impl Walk {
             return None;
         }
         let mut steps = VecDeque::new();
-        let mut opened = None;
-        for dir in world.walking_route(target)?.steps {
+        let route = world.walking_route(target)?;
+        // The route lists a door twice, first to open it.
+        for (dir, after) in route.steps.into_iter().zip(route.squares) {
             let next = here.neighbor(dir)?;
             if !known(next) {
                 return None;
             }
             steps.push_back((dir, next));
-            // The pathfinder lists a closed door twice, first to open it.
-            if opened != Some(next) && world.map().standing_cost(next).is_none() {
-                opened = Some(next);
-            } else {
-                here = next;
-                opened = None;
-            }
+            here = after;
         }
         (here == target).then_some(Self {
             target,
@@ -66,7 +61,11 @@ impl Walk {
             || world.radiation_at(pos).is_some_and(|n| n > 0)
             || world.map().at(pos)?.terrain.flags.contains("DEEP_WATER")
             || world.npc_at(pos).is_some()
+            // A vehicle square stops the walk only if it can be neither
+            // entered nor opened.
             || world.vehicle_at(pos).is_some()
+                && world.walk_cost(world.player(), pos).is_none()
+                && world.vehicle_door(pos) != Some(false)
             || world.monsters().iter().any(|m| {
                 m.position != world.player()
                     && (m

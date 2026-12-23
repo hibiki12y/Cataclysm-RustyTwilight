@@ -50,9 +50,14 @@ pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
-use crt_core::{Action, BodyPart, Direction, Item, Outcome};
+use crt_core::{vehicles::DoorRefusal, Action, BodyPart, Direction, Item, Outcome, World};
 
-use crate::{client::Question, messages::Told, mission::Mission};
+use crate::{
+    client::Question,
+    messages::{Message, Told},
+    mission::Mission,
+    view::marks::Tone,
+};
 
 /// The causes of the mood that two columns hold on the smallest screen.
 const MOOD_PLACES: usize = 10;
@@ -70,6 +75,40 @@ pub(crate) const PANELS: &[&PanelDef] = &joined::<_, { panel_list::PANELS.len() 
 
 /// `list` and then `more`. Entries that only tests have stay out of the files
 /// that list the others.
+
+/// Why a vehicle door did not move. Games without vehicle doors never get a
+/// reason, so their checkpoints do not change.
+fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let (direction, open) = match action {
+        Action::Open(direction) => (direction, true),
+        Action::Close(direction) => (direction, false),
+        _ => return None,
+    };
+    let at = world.player().neighbor(direction)?;
+    let (ko, en) = match world.door_refusal(world.player(), at, open)? {
+        DoorRefusal::Occupied(_) => ("누가 서 있어 닫을 수 없습니다.", "Someone is in the way."),
+        DoorRefusal::InsideOnly if open => {
+            ("차 안에서만 열 수 있습니다.", "It only opens from the inside.")
+        }
+        DoorRefusal::InsideOnly => (
+            "차 안에서만 닫을 수 있습니다.",
+            "It only closes from the inside.",
+        ),
+        DoorRefusal::AlreadyOpen => ("이미 열려 있습니다.", "It is already open."),
+        DoorRefusal::AlreadyClosed => ("이미 닫혀 있습니다.", "It is already closed."),
+        DoorRefusal::Nothing => ("여닫을 문이 없습니다.", "There is no door here."),
+        DoorRefusal::Riding => (
+            "이 탈것에 탄 채로는 문을 다룰 수 없습니다.",
+            "You can't use doors on this mount.",
+        ),
+        DoorRefusal::Moving => (
+            "달리는 동안에는 문을 다룰 수 없습니다.",
+            "Not while the vehicle moves.",
+        ),
+    };
+    Some(Message::new(Tone::Warn, ko, en))
+}
+
 #[cfg(test)]
 const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
     assert!(list.len() + more.len() == N);
@@ -550,6 +589,11 @@ impl<'a> Session<'a> {
                 }
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
+            }
+            if outcome == Outcome::Blocked {
+                if let Some(message) = door_warning(&self.mission.world, action) {
+                    self.tell(message);
+                }
             }
             if cost == 0
                 && !matches!(

@@ -151,6 +151,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .map(|part| Part {
                     id: self.id(&part.part),
                     broken: part.hp == 0,
+                    open: part.systems.is_open(),
                 })
                 .collect(),
             origin: at == v.origin,

@@ -1697,7 +1697,12 @@ impl View {
                 } else if let Some(field) = field {
                     row.push_str(&field);
                 } else if vehicle {
-                    row.push_str(&self.paint(WATER, 'V'));
+                    let symbol = match game.world.vehicle_door(pos) {
+                        Some(true) => '\'',
+                        Some(false) => '+',
+                        None => 'V',
+                    };
+                    row.push_str(&self.paint(WATER, symbol));
                 } else if body {
                     row.push_str(&self.paint(PINK, '%'));
                 } else if let Some(exit) = exit {

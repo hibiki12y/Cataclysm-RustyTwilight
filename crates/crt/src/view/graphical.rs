@@ -78,8 +78,13 @@ impl View {
             let thing = if let Some(body) = world.corpses().find(|c| c.position == pos) {
                 Some(format!("{}  {}", tr("시체", "Corpse"), body.monster))
             } else if let Some(v) = world.vehicle_at(pos) {
+                let door = match world.vehicle_door(pos) {
+                    Some(true) => tr("  열린 문", "  open door"),
+                    Some(false) => tr("  닫힌 문", "  closed door"),
+                    None => "",
+                };
                 Some(format!(
-                    "{}  {}  #{}",
+                    "{}  {}  #{}{door}",
                     tr("차량", "Vehicle"),
                     v.prototype,
                     v.id
