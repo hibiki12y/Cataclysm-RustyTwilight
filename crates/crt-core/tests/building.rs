@@ -878,5 +878,5 @@ fn an_older_build_saves_what_it_saved_before() {
     assert_eq!(fnv(&serde_json::to_vec(&saved(&w)).unwrap()), OLDER);
 }
 
-const LIST: u64 = 0;
-const OLDER: u64 = 0;
+const LIST: u64 = 0x4c75198a038a0d22;
+const OLDER: u64 = 0x76fcb427f501f5b;
