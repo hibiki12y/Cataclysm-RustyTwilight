@@ -1,6 +1,8 @@
 //! What a fight teaches, as BN melee_train, on_dodge and on_hit do it.
 use super::super::World;
-use crate::{catalog::BuffEvent, world::gates, DamageType, ItemDefinition, MeleeAttack, SpecialAttack};
+use crate::{
+    catalog::BuffEvent, world::gates, DamageType, ItemDefinition, MeleeAttack, SpecialAttack,
+};
 
 /// What one swing can teach.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

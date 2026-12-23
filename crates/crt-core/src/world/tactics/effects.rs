@@ -513,10 +513,7 @@ impl World<'_> {
         let held = self.zombies[index].timers.holding_until > now;
         if kind == GrabDrag && held && self.combat_practice_enabled() {
             let kind = self.zombies[index].kind.id().to_owned();
-            let mut report = AttackReport::landed(
-                Combatant::Monster(kind),
-                Combatant::Player,
-            );
+            let mut report = AttackReport::landed(Combatant::Monster(kind), Combatant::Player);
             report.unseen_attacker = self.attacker_unseen(from);
             self.record_blow(report);
         } else if !self.monster_strike(index, now, Some(kind)) || self.hp == 0 {
