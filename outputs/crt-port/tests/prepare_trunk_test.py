@@ -34,6 +34,10 @@ class Prepared(unittest.TestCase):
     def git(self, *command):
         return run("git", *command, cwd=self.root).stdout
 
+    def compile(self, *command):
+        if os.environ.get("CRT_COMPILE"):
+            return run(sys.executable, "-B", str(TOOL.with_name("jobs.py")), "cargo", *command, "--locked", cwd=self.root).stdout
+
     def prepare(self, *plan, check=True):
         return run(sys.executable, "-B", str(TOOL), str(self.root), *plan, cwd=REPO, check=check)
 
@@ -45,10 +49,70 @@ class Prepared(unittest.TestCase):
         self.assertEqual(text.count(old), 1, f"{old!r} in {name}")
         (self.root / name).write_text(text.replace(old, new))
 
-    def test_a_second_run_changes_nothing_and_the_code_is_formatted(self):
+    def fresh_clone(self):
+        """The commit alone. A file that Git left out is still in the checkout, so only a clone shows that it is missing."""
+        clone = self.root.with_name("clone")
+        run("git", "clone", "-q", "--shared", str(self.root), str(clone), cwd=self.root)
+        return clone
+
+    def test_a_second_run_changes_nothing_and_a_clone_has_every_file(self):
+        """rustfmt follows the `mod` lines, so it refuses a module without its file."""
         self.assertIn(" 0 files written", self.prepare().stdout)
-        self.assertEqual(self.git("status", "--short"), "")
-        run("cargo", "fmt", "--all", "--check", cwd=self.root)
+        self.assertEqual(self.git("status", "--short", "--ignored"), "")
+        run("cargo", "fmt", "--all", "--check", cwd=self.fresh_clone())
+
+    def test_a_planned_file_that_git_ignores_is_refused(self):
+        """The .gitignore of BN has names like `build.*` and `stage`. The first has an exception for the crates."""
+        name = f"{CORE}/world/stage/part.rs"
+        plan = self.root.parent / "plan.json"
+        for files, code in (([f"{CORE}/world/build.rs", f"{CORE}/world/build/part.rs"], 0), ([name], 1)):
+            plan.write_text(json.dumps({"packages": {f"new-{code}": {"status": "todo", "needs": [], "items": [], "new_files": files}}}))
+            before = self.git("status", "--short", "--ignored", "-uall")
+            done = self.prepare(str(plan), check=False)
+            self.assertEqual(done.returncode, code, done.stdout)
+            now = self.git("status", "--short", "--ignored", "-uall")
+            if code:
+                self.assertIn(name, done.stdout)
+                self.assertEqual(now, before)
+            for file in files if not code else []:
+                self.assertIn(f"?? {file}\n", now)
+
+    def test_a_module_that_a_package_removed_stays_away(self):
+        """The plan still calls the package open. Its gate shows that it had its modules, so the run only names the file."""
+        name = next(f for f in self.git("grep", "-l", "^//! Planned for the package", "--", f"{CORE}/world/*.rs").split()
+                    if f.count("/") == 4 and re.search(rf"^mod {pathlib.PurePath(f).stem};", self.read(f"{CORE}/world.rs"), re.M))
+        (self.root / name).unlink()
+        self.edit(f"{CORE}/world.rs", f"\nmod {pathlib.PurePath(name).stem};\n", "\n")
+        done = self.prepare().stdout
+        self.assertIn(" 0 files written", done)
+        self.assertIn(f"absent: {name}, named by ", done)
+
+    def test_a_shared_file_that_nobody_plans_is_named(self):
+        """Otherwise each package that shares it would create it."""
+        plan, name = self.root.parent / "plan.json", f"{CORE}/world/nobody.rs"
+        entry = {"status": "todo", "needs": [], "items": [], "new_files": [], "seam_files": [name, f"{CORE}/world.rs"]}
+        plan.write_text(json.dumps({"packages": {"one": entry, "two": entry}}))
+        self.assertIn(f"absent: {name}, named by one, two\n", self.prepare(str(plan)).stdout)
+
+    def test_exports_keep_the_meaning_of_their_paths(self):
+        """The list is one module deeper, so `self` and `super` change there and `crate` does not. A path that may start
+        with another crate or an item of the file stays where it is."""
+        self.edit(f"{CORE}/world.rs", "\npub use exports::*;\n", """
+pub use exports::*;
+pub use crate::catalog::ItemDefinition as ItemAlias;
+pub use self::needs::{self as needs_alias, Needs as NeedsAlias};
+pub use super::map::Map as MapAlias;
+pub use std::fmt::Debug as DebugAlias;
+pub use Needs as SecondAlias;
+""")
+        self.edit(f"{CORE}/lib.rs", "\npub use exports::*;\n", "\npub use exports::*;\npub use crate::world::Needs as Needs2;\n")
+        self.prepare()
+        rows = self.read(f"{CORE}/world/exports.rs").splitlines()
+        for row in ("crate::catalog::ItemDefinition as ItemAlias", "super::needs as needs_alias", "super::needs::Needs as NeedsAlias", "super::super::map::Map as MapAlias"):
+            self.assertIn(f"pub use {row};", rows)
+        self.assertIn("pub use crate::world::Needs as Needs2;\n", self.read(f"{CORE}/exports.rs"))
+        self.assertIn("\npub use std::fmt::Debug as DebugAlias;\npub use Needs as SecondAlias;\n", self.read(f"{CORE}/world.rs"))
+        self.compile("check", "-p", "crt-core")
 
     def test_a_run_after_a_release_keeps_its_numbers(self):
         """A cut writes numbers for merged packages, and authors fill the planned files."""
@@ -127,12 +191,12 @@ class Prepared(unittest.TestCase):
             for file in ("panel_list.rs", "vehicles/device_list.rs", "mobility/companions/action_list.rs"):
                 self.assertEqual(self.read(f"{CONTROLS}/{file}").count(f"&{module}::"), 1, file)
         run("cargo", "fmt", "--all", cwd=self.root)
-        if os.environ.get("CRT_COMPILE"):
-            jobs = [sys.executable, "-B", str(TOOL.with_name("jobs.py"))]
-            run(*jobs, "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked", cwd=self.root)
-            for package, only in (("crt-core", "no_gate_is"), ("cataclysm-rusty-twilight", "have_unique")):
-                done = run(*jobs, "cargo", "test", "--locked", "-p", package, "--lib" if package == "crt-core" else "--bins", only, cwd=self.root)
-                self.assertRegex(done.stdout, r"test result: ok\. [1-9]")
+        self.git("commit", "-qam", "the order of the merged lines", "--allow-empty")
+        self.root = self.fresh_clone()
+        self.compile("check", "--workspace", "--all-targets", "--all-features")
+        for package, target, only in (("crt-core", "--lib", "no_gate_is"), ("cataclysm-rusty-twilight", "--bins", "have_unique")):
+            if done := self.compile("test", "-p", package, target, only):
+                self.assertRegex(done, r"test result: ok\. [1-9]")
 
 
 RULE = """//! A rule behind the gate of its package.

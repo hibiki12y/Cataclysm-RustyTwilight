@@ -9,8 +9,11 @@ Usage: prepare-trunk.py CHECKOUT [PLAN]     PLAN is wide/packages.wide.json in t
 4. The exports of lib.rs and world.rs and the lists of the client are files with one entry on each line. Git keeps
    the lines of both branches there (merge=union in .gitattributes).
 
-A second run changes nothing. A run after a merge adds only what is missing, for example for a package that was reopened,
-and moves new `pub use` lines to the exports. All files are written at the end, so an error leaves the checkout as it was.
+A second run changes nothing. A run after a merge adds only what is new: gates and modules of a package without a gate, for
+example one that was reopened, and `pub use` lines, which move to the exports. A package with a gate had its modules before,
+so one that is gone was removed on purpose. The run names every source file that open packages plan or share and that is
+absent: correct the plan there. All files are written at the end, so an error leaves the checkout as it was. A planned file
+that .gitignore covers is an error, because git add would leave it out without a word.
 rustfmt has to be in PATH. After a union merge run cargo fmt: Git does not sort the lines that it keeps.
 """
 import json, pathlib, re, subprocess, sys
@@ -52,8 +55,12 @@ class Tree:
             sys.exit(f"{name}: expected exactly once, found {text.count(old)} times:\n{old}")
         self.write(name, text.replace(old, new))
 
-    def save(self):
+    def save(self, planned):
         changed = [n for n, t in sorted(self.files.items()) if not (self.root / n).is_file() or (self.root / n).read_text() != t]
+        # Git answers 1 when it ignores none of the names. It never names a file that is tracked.
+        asked = subprocess.run(["git", "check-ignore", "--stdin"], cwd=self.root, input="\n".join({*changed, *planned}) + "\n", text=True, stdout=subprocess.PIPE)
+        if asked.returncode != 1:
+            sys.exit("Git ignores these planned files. Add an exception to .gitignore:\n" + asked.stdout if asked.stdout else "git check-ignore failed")
         for name in changed:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,14 +139,20 @@ def plan_module(tree, name, doc):
     declare(tree, name)
 
 
-def modules(tree, packages):
-    owners = {}
+def sources(packages, *fields):
+    """Each source module that the packages name in these fields, with the names of the packages."""
+    found = {}
     for package, entry in packages.items():
-        for name in entry["new_files"]:
-            if re.fullmatch(r"crates/[^/]+/src/.+\.rs", name):
-                owners.setdefault(name, package)
+        for name in dict.fromkeys(name for field in fields for name in entry.get(field, [])):
+            if re.fullmatch(r"crates/[^/]+/src/[^*]+\.rs", name):
+                found.setdefault(name, []).append(package)
+    return found
+
+
+def modules(tree, packages):
+    owners = sources(packages, "new_files")
     for name in sorted(owners):  # a parent sorts before its children: "a.rs" < "a/b.rs"
-        plan_module(tree, name, f"Planned for the package `{owners[name]}`.")
+        plan_module(tree, name, f"Planned for the package `{owners[name][0]}`.")
 
 
 # Gates and the release
@@ -164,6 +177,7 @@ def gate_name(package):
 
 
 def gates(tree, packages):
+    """Add the missing gates and return the packages that got one."""
     text = tree.read(GATES) if tree.has(GATES) else f"{GATES_DOC}pub const OPEN: u16 = {WAVE};\n\n"
     head, rows = [], []
     for line in text.splitlines():
@@ -176,6 +190,7 @@ def gates(tree, packages):
     if len(rows) > len(known):  # Leave the order alone when nothing is new.
         tree.write(GATES, "\n".join(head).rstrip("\n") + "\n\n" + "\n".join(sorted(rows)) + "\n")
     declare(tree, GATES, public=True)
+    return {package: entry for package, entry in packages.items() if gate_name(package) not in known}
 
 
 RULES = f"{CORE}/world/rules.rs"
@@ -249,7 +264,7 @@ def release(tree):
 
 def leaves(path):
     """Split "a::{b, c::{self, D}}" into a::b, a::c and a::c::D."""
-    path = path.strip()
+    path = " ".join(path.split())
     if "{" not in path:
         return [path.removesuffix("::self")]
     head, body = path[:path.index("{")], path[path.index("{") + 1:path.rindex("}")]
@@ -259,26 +274,37 @@ def leaves(path):
         if c == "," and not depth:
             parts.append(body[start:i])
             start = i + 1
-    return [head + leaf if leaf != "self" else head.removesuffix("::") for part in parts if part.strip() for leaf in leaves(part)]
+    return [head.removesuffix("::") + leaf[4:] if re.match(r"self( as |$)", leaf) else head + leaf for part in parts if part.strip() for leaf in leaves(part)]
+
+
+def seen_from_child(path, module, declared):
+    """The path of a module as its child `exports` writes it, or None when it may start with another crate or an item."""
+    first = re.split("::| as ", path)[0]
+    if first == "crate" or path.startswith("::"):
+        return path
+    if first == "self":
+        return module + path[4:]
+    return f"{module}::{path}" if first == "super" or first in declared else None
 
 
 def exports(tree, module, target, start, doc):
-    """Move the plain `pub use` items of `module` to `target`. One with an attribute or a comment stays where it is."""
-    moved = []
+    """Move the plain `pub use` items of `module` to `target`. One with an attribute, a comment or an unknown start stays."""
+    moved, declared = [], {m[1] for m in map(MOD.match, tree.read(module).split("\n")) if m}
 
     def take(match):
-        if match[1] or "//" in match[2]:
+        paths = [] if match[1] or "//" in match[2] else [seen_from_child(leaf, start, declared) for leaf in leaves(match[2])]
+        if not paths or None in paths:
             return match[0]
-        moved.extend(leaves(match[2]))
+        moved.extend(paths)
         return ""
 
     text = re.sub(r"^((?:(?:#\[|//).*\n)*)pub use ((?!exports::)[^;]+);\n", take, tree.read(module), flags=re.M)
     tree.write(module, re.sub(r"\n{3,}", "\n\n", text) if moved else text)
     if module == f"{CORE}/lib.rs":
-        moved.append("world::gates")
+        moved.append("crate::world::gates")
     old = tree.read(target) if tree.has(target) else doc
     rows = old.splitlines()
-    rows += [row for leaf in dict.fromkeys(moved) if (row := f"pub use {start}::{leaf};") not in rows]
+    rows += [row for leaf in dict.fromkeys(moved) if (row := f"pub use {leaf};") not in rows]
     if rows != old.splitlines():
         tree.write(target, formatted(target, "\n".join(rows) + "\n"))
     declare(tree, target)
@@ -379,15 +405,18 @@ def main():
         sys.exit(f"{tree.root} is not a checkout of CRT")
     default = lambda: pathlib.Path(json.loads((HERE / "packages.json").read_text())["policy"]["root"]) / "wide/packages.wide.json"
     packages = open_packages(json.loads(pathlib.Path(sys.argv[2] if len(sys.argv) == 3 else default()).read_text()))
-    gates(tree, packages)
+    new = gates(tree, packages)
     release(tree)
     for target, (module, start, doc) in EXPORTS.items():
         exports(tree, module, target, start, f"//! {doc}\n{MERGED}\n\n")
     for target, spec in LISTS.items():
         client_list(tree, target, spec)
-    modules(tree, packages)
+    modules(tree, new)
     attributes(tree, [GATES, *EXPORTS, *LISTS])
-    changed = tree.save()
+    changed = tree.save([name for entry in packages.values() for name in entry["new_files"]])
+    for name, users in sorted(sources(packages, "new_files", "seam_files", "exclusive_files").items()):
+        if not tree.has(name) and not tree.has(name.removesuffix(".rs") + "/mod.rs"):
+            print(f"absent: {name}, named by {', '.join(users)}")
     print(f"{len(packages)} open packages, {len(changed)} files written")
 
 
