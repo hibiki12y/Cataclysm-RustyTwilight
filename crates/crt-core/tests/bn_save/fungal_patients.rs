@@ -313,7 +313,7 @@ fn fungal_morale_ages_on_native_calendar_boundaries() {
         assert_eq!(bytes(&all), bytes(&resume(&start, &copy)));
         let saved: Value = serde_json::from_slice(&bytes(&copy)).unwrap();
         assert_eq!(
-            saved["training"].get("fungicide_morale").is_none(),
+            saved["training"]["ledger"].get("entries").is_none(),
             minutes == 719
         );
     }

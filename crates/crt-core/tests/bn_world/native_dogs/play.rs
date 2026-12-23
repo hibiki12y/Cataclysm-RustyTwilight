@@ -227,6 +227,14 @@ fn pet_play_applies_temperament_to_each_entry_before_combining_morale() {
                  "bonus":5,"duration":18000,"decay_start":1500,"age":0}]);
         });
         let s = f.load().unwrap();
+        let w = copy(&s, &game(&s));
+        assert_eq!(w.training().unwrap().effective_morale(), expected);
+        // Before wave 2 the import held the same row in a field of its own.
+        let mut old = serde_json::to_value(&s).unwrap();
+        old["actors"].as_object_mut().unwrap().remove("ledger");
+        rewind(&mut old, "0.208.0");
+        old["actors"]["pet_play_morale"] = json!({"bonus":5,"age_minutes":0});
+        let s = serde_json::from_value(old).unwrap();
         assert_eq!(
             feeding::game(&s).training().unwrap().effective_morale(),
             legacy

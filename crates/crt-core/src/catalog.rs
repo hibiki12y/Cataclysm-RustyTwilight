@@ -13,6 +13,7 @@ mod magic;
 mod martial;
 pub mod mods;
 mod monsters;
+mod morale;
 mod mutations;
 pub(crate) mod optional;
 mod options;
@@ -58,6 +59,8 @@ pub use martial::{
 pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
 pub(crate) use monsters::{Firearm, MonsterGuns, Round};
+pub(crate) use morale::EffectMood;
+pub use morale::MoraleType;
 pub use mutations::{
     AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
 };
@@ -238,6 +241,7 @@ pub struct Catalog {
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
     status: BTreeMap<String, ModifierRule>,
+    moods: morale::Moods,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
     options: GameOptions,
@@ -659,6 +663,7 @@ struct Sources {
     implants: bionics::Implants,
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
+    moods: morale::Moods,
     options: options::Loader,
     stamina: stamina::Options,
     needs: food::Options,
@@ -785,8 +790,10 @@ impl Sources {
             "effect_type" => {
                 let row = serde_json::from_str(text)?;
                 ModifierRule::load(&mut self.status, &row)?;
+                self.moods.add_effect(&row)?;
                 return self.injuries.add_effect(&row);
             }
+            "morale_type" => return self.moods.add_type(text),
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
             "MIGRATION" if self.layer > 0 => {
                 let row: serde_json::Value = serde_json::from_str(text)?;
@@ -943,6 +950,7 @@ impl Sources {
             monsters,
             injuries: injuries.rules,
             status: self.status,
+            moods: self.moods,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
             items,
