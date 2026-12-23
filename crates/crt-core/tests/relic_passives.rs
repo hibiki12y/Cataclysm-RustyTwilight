@@ -319,6 +319,9 @@ fn a_positive_armor_value_raises_the_damage() {
     resumed.enable_injuries().unwrap();
     resumed.enable_combat().unwrap();
     resumed
+        .spawn_monster(Point { x: 2, y: 0 }, "brute")
+        .unwrap();
+    resumed
         .restore_snapshot(&state, |_| unreachable!())
         .unwrap();
     assert_eq!(resumed.combat_report(), w.combat_report());
