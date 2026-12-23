@@ -220,8 +220,18 @@ impl Inventory<'_> {
             // BN omits a zero charge count. The catalog initial_charges
             // apply to a newly spawned tool, not to a depleted saved one.
             let fuel = gear.charges.unwrap_or(0);
-            ensure!(fuel <= row.def.tool_capacity, "tool over capacity");
-            gear.charges = Some(fuel);
+            let capacity = self.fitted_capacity(&row, &gear);
+            if capacity == 0 {
+                // Only Lua or an edited save keeps a charge beside an adaptor.
+                if fuel > 0 {
+                    self.warnings
+                        .insert(format!("{}: built-in charge omitted", row.id));
+                }
+                gear.charges = None;
+            } else {
+                ensure!(fuel <= capacity, "tool over capacity");
+                gear.charges = Some(fuel);
+            }
         }
         Ok(gear)
     }

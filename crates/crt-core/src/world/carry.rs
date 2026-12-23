@@ -111,6 +111,7 @@ impl World<'_> {
             base.0 = base.0.saturating_add(self.carried_cat_weight(id, count));
         }
         self.add_contents(id, kind, &mut base);
+        self.add_toolmods(id, kind, &mut base);
         self.ammunition_dimensions(id, kind, base)
     }
 

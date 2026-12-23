@@ -39,6 +39,7 @@ impl World<'_> {
                 && !self.needs_container(it.kind)
                 && it.position.map_or(true, |p| self.can_access_items(p))
         }) && !self.holds_items(id)
+            && self.toolmods(id).is_empty()
             && self.caged_cat(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)

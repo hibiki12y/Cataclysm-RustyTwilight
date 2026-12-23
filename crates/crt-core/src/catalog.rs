@@ -77,6 +77,7 @@ pub(crate) use food::duration;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub(crate) use items::RobotUse;
+pub(crate) use items::FittedTool;
 pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
     SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,

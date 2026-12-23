@@ -171,14 +171,14 @@ impl World<'_> {
             }
             let battery = if def.count_by_charges {
                 (self.pack_charges(it.id)? >= charges).then_some(None)?
-            } else if def.tool_capacity > 0 {
+            } else if self.tool_capacity(it.id) > 0 {
                 (self.tool_charges(it.id)? >= n).then_some(None)?
             } else {
                 Some(
                     self.instances()
                         .find(|cell| {
                             cell.position.is_none()
-                                && def.tool_cells.contains(self.item_id(cell.kind))
+                                && self.tool_takes(it.id, cell.kind)
                                 && self.battery(cell.id).is_some_and(|b| b.charges >= n)
                         })?
                         .id,

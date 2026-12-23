@@ -9,6 +9,7 @@ mod definitions;
 mod firestarter;
 mod members;
 mod toolmods;
+pub(crate) use toolmods::{FittedTool, ToolMod};
 pub use actions::{
     DrugUse, EffectDose, Instrument, SetTransform, SetTransformed, SkillPractice, Transform,
     UseAction, UseActions, UseRule,
@@ -202,6 +203,18 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// All ammunition types of a tool.
+    #[serde(skip)]
+    pub(crate) tool_ammo: BTreeSet<String>,
+    /// `tool_cells` with the magazines that are like them.
+    #[serde(skip)]
+    pub(crate) own_cells: BTreeSet<String>,
+    /// The magazine that this one can replace.
+    #[serde(skip)]
+    pub(crate) reloads_like: Option<String>,
+    /// Present for a TOOLMOD.
+    #[serde(skip)]
+    pub(crate) tool_mod: Option<Box<ToolMod>>,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -1090,6 +1103,7 @@ impl Sources {
                 .insert(item, Box::new(loaded.definition));
         }
         catalog.ranged.finish(&catalog.kinds);
+        toolmods::finish(&mut catalog.definitions);
         Ok(catalog)
     }
 }
@@ -1374,6 +1388,7 @@ impl Loaded {
                 .collect();
         }
         tags(&record, "petfood", &mut def.petfood)?;
+        toolmods::apply(&record, kind, def);
         if record.get("qualities").is_some()
             || record.edit("extend", "qualities").is_some()
             || record.edit("delete", "qualities").is_some()

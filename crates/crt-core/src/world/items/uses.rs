@@ -270,9 +270,7 @@ impl<'a> World<'a> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
-        let cells = &self
-            .item_definition(self.items.batch(id)?.1.kind)?
-            .tool_cells;
+        let cells = self.tool_cells(id)?;
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
@@ -339,7 +337,7 @@ impl<'a> World<'a> {
     fn strike_light(&mut self, id: u64, charges: u32) -> bool {
         let kind = self.items.batch(id).expect("carried tool").1.kind;
         let def = self.item_definition(kind).expect("checked tool");
-        if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+        if self.tool_capacity(id) == 0 && self.tool_cells(id).map_or(true, |c| c.is_empty()) {
             return def.firestarter_moves.is_some();
         }
         self.power(id)

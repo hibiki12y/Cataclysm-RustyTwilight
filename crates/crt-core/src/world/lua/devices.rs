@@ -246,7 +246,7 @@ impl World<'_> {
                     .instances()
                     .find(|it| {
                         it.position.is_none()
-                            && def.tool_cells.contains(self.item_id(it.kind))
+                            && self.tool_takes(tool.id, it.kind)
                             && self.battery(it.id).is_some_and(|b| b.charges >= n)
                     })
                     .context("need a charged compatible battery")?;

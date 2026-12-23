@@ -1,6 +1,7 @@
 //! What an item contains: one liquid in a vessel, or solid items that CRT
 //! places next to their container.
-use super::{Inventory, Row, StartingItem};
+use super::{children, Inventory, Row, StartingItem};
+use crate::character::FittedToolMod;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -88,6 +89,9 @@ impl Inventory<'_> {
             gear.id.clone_from(opened);
         }
         for child in row.contents {
+            if self.read_toolmod(row, child, gear)? {
+                continue;
+            }
             let mut item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
             if !self.stored_file(row, child) {
                 self.warnings
@@ -99,6 +103,52 @@ impl Inventory<'_> {
             gear.contents.push(item);
         }
         Ok(())
+    }
+
+    /// A toolmod inside a tool stays fitted. One that is conjured, ethereal or
+    /// holds something is read like any other item.
+    fn read_toolmod(
+        &mut self,
+        tool: &Row<'_>,
+        child: &Value,
+        gear: &mut StartingItem,
+    ) -> Result<bool> {
+        let data = self.data;
+        let id = child["typeid"].as_str().unwrap_or_default();
+        let fitted = matches!(tool.def.kind.as_str(), "TOOL" | "TOOL_ARMOR")
+            && data
+                .item_definition(id)
+                .is_some_and(|def| def.tool_mod.is_some())
+            && children(child)?.is_empty();
+        if !fitted {
+            return Ok(false);
+        }
+        let row = Row::read(child, data, self.native_world, tool.depth + 1)?;
+        if row.conjured().is_some() || row.tagged(&["ETHEREAL_ITEM"]) {
+            return Ok(false);
+        }
+        let fixed = row.tagged(&["IRREMOVABLE"]);
+        let part = self.item(child, None, tool.depth + 1)?;
+        gear.native
+            .get_or_insert_with(Default::default)
+            .toolmods
+            .push(FittedToolMod {
+                id: part.id,
+                fixed,
+                damage: part.damage.unwrap_or(0),
+                vars: part.native.map(|state| state.vars).unwrap_or_default(),
+            });
+        Ok(true)
+    }
+
+    /// The built-in charge that the tool holds with the mods that were read.
+    pub(super) fn fitted_capacity(&self, tool: &Row<'_>, gear: &StartingItem) -> u32 {
+        let parts = gear.native.as_ref().map_or(&[][..], |s| &s.toolmods);
+        let parts: Vec<_> = parts
+            .iter()
+            .filter_map(|part| self.data.item_definition(&part.id))
+            .collect();
+        tool.def.fitted_tool(&parts, false).capacity
     }
 
     /// A mission file stays on its medium and has no physical number.

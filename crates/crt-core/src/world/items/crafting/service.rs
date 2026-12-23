@@ -263,6 +263,7 @@ impl World<'_> {
             count,
             recoverable: false,
         });
+        self.release_toolmods(id, false, pos)?;
         self.apply_consumption(&source);
         report.consumption = self.consume_requirements(recipes, &needs, 1)?;
         report.consumption.components.extend(source.components);

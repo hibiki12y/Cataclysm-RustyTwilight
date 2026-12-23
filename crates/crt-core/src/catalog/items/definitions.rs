@@ -32,6 +32,15 @@ impl Definitions {
         *slot = Some(definition);
     }
 
+    pub(super) fn values(&self) -> impl Iterator<Item = &ItemDefinition> {
+        self.builtin.iter().chain(&self.dynamic).flatten().map(Box::as_ref)
+    }
+
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut ItemDefinition> {
+        let all = self.builtin.iter_mut().chain(&mut self.dynamic).flatten();
+        all.map(Box::as_mut)
+    }
+
     pub(super) fn len(&self) -> usize {
         self.builtin.iter().chain(&self.dynamic).flatten().count()
     }

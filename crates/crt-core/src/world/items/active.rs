@@ -129,11 +129,6 @@ pub(in crate::world) fn timed(def: &ItemDefinition) -> bool {
     def.power_draw > 0 || def.turns_per_charge > 0 || def.revert_to.is_some()
 }
 
-/// Whether running takes power from a detachable cell.
-pub(in crate::world) fn takes_cell(def: &ItemDefinition) -> bool {
-    def.tool_capacity == 0 && !def.tool_cells.is_empty()
-}
-
 /// The flag of the main piece that a restricted part must have.
 fn dependency(def: &ItemDefinition) -> Option<&str> {
     def.uses.values().find_map(|a| match &a.rule {
@@ -294,8 +289,9 @@ impl World<'_> {
             Some((_, batch)) => batch.stored_charges,
             None => self.items.cargo.get(&id)?.stored_charges,
         };
-        (def.tool_capacity > 0)
-            .then(|| stored.unwrap_or(def.tool_initial.min(def.tool_capacity)))
+        let capacity = self.tool_capacity(id);
+        (capacity > 0)
+            .then(|| stored.unwrap_or(def.tool_initial.min(capacity)))
             .or(Some(0))
     }
 
@@ -620,7 +616,8 @@ impl World<'_> {
     /// Change the type of a tool wherever it is, as item::convert. The charge
     /// stays up to the capacity of the new type.
     fn retype(&mut self, id: u64, to: Item) {
-        let capacity = self.item_definition(to).map_or(0, |d| d.tool_capacity);
+        let fitted = self.fitted_kind(to, self.toolmods(id));
+        let capacity = fitted.map_or(0, |tool| tool.capacity);
         let level = self.running_charges(id).unwrap_or(0);
         let limit = self.damage_limit(to);
         // A full count cannot take one more. The tool keeps its type, off.
@@ -749,6 +746,12 @@ impl World<'_> {
         self.items.batches.insert(cell, batch);
     }
 
+    /// Whether running takes power from a detachable cell, with the mods of
+    /// this copy.
+    pub(in crate::world) fn holds_cell(&self, id: u64) -> bool {
+        self.tool_capacity(id) == 0 && self.tool_cells(id).is_some_and(|c| !c.is_empty())
+    }
+
     /// The cell that a running tool holds, if it may.
     pub(in crate::world) fn running_cell(&self, id: u64) -> Option<(u64, u32)> {
         let cell = self.items.ammo.installed.get(&id)?;
@@ -771,11 +774,11 @@ impl World<'_> {
         if active && tool {
             let used = was.map_or(0, |(used, _)| used);
             let draws = def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0;
-            if takes_cell(def) && draws && !self.items.ammo.installed.contains_key(&id) {
+            if self.holds_cell(id) && draws && !self.items.ammo.installed.contains_key(&id) {
                 let cell = holder.filter(|&cell| {
                     let batch = self.items.batch(cell);
                     cell != id
-                        && batch.is_some_and(|(_, b)| def.tool_cells.contains(self.item_id(b.kind)))
+                        && batch.is_some_and(|(_, b)| self.tool_takes(id, b.kind))
                 })?;
                 self.install_magazine(id, cell);
             }
@@ -816,7 +819,7 @@ impl World<'_> {
                 light(def),
                 dims,
                 self.running_charges(id).unwrap_or(0),
-                def.tool_capacity,
+                self.tool_capacity(id),
             );
             if power == 0 {
                 continue;
