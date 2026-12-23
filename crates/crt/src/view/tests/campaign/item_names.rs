@@ -50,6 +50,20 @@ fn a_label_a_note_and_the_time_left_show_in_the_lists() {
     shows(&s, &[("메모: Lent by Bo", "Note: Lent by Bo")]);
 }
 
+/// A label can hold signs that turn the direction of writing. One of them
+/// would reverse the rest of the row on a terminal, so no screen may hold it.
+#[test]
+fn a_label_cannot_turn_the_direction_of_a_row() {
+    let mut s = hammers_and("direction", |save| {
+        save["player"]["inv"][0]["item_vars"]["item_label"] = json!("RTL \u{202e}abc");
+    });
+    for key in [';', 'i'] {
+        s.key(key).unwrap();
+        shows(&s, &[("RTL abc", "RTL abc")]);
+        s.cancel();
+    }
+}
+
 /// A neighbor buys the plain hammer only. The list must say which items of
 /// the pack it leaves out for their own label or note, and the plain one is
 /// not among them.

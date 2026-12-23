@@ -4,7 +4,11 @@ use std::fmt;
 use crt_core::{ItemInstance, World};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, View};
+use super::{
+    fit_name,
+    screen::{turns, unprintable},
+    View,
+};
 use crate::mission::Mission;
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
@@ -40,7 +44,8 @@ fn written(text: &str) -> Option<String> {
     let line: String = text
         .chars()
         .take(LETTERS)
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .filter(|&ch| !turns(ch))
+        .map(|ch| if unprintable(ch) { ' ' } else { ch })
         .collect();
     Some(line.trim().to_owned()).filter(|line| !line.is_empty())
 }
@@ -113,6 +118,11 @@ mod tests {
         assert!((0..40).all(|room| item.fit(room).width() <= room));
         assert_eq!(written(" Ada\n\u{1b}B "), Some("Ada  B".into()));
         assert_eq!(written(" \n"), None);
+        assert_eq!(written("\u{202e}\u{2069}"), None);
+        assert_eq!(
+            written("RTL \u{202e}abc\u{2028}d"),
+            Some("RTL abc d".into())
+        );
         assert_eq!(written(&"x".repeat(1 << 20)).unwrap().len(), LETTERS);
     }
 }
