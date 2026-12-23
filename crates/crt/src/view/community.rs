@@ -11,8 +11,8 @@ use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHin
 use crate::mission::Mission;
 use crt_core::{
     community::{
-        Duty, Goal, NativeObjective, Npc, Objective, PersonGoal, QuestStatus, TrainingBlock,
-        TrainingOffer, TrainingRoute,
+        Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
+        ResidentEffect, TrainingBlock, TrainingOffer, TrainingRoute,
     },
     Point, World,
 };
@@ -406,6 +406,52 @@ fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String
     lines
 }
 
+/// The worst hurt body part of a resident and how many others are hurt.
+fn hurt_note(lang: Language, parts: &Parts) -> Option<(u8, String)> {
+    let hurt: Vec<_> = parts.iter().filter(|(_, p)| p.hp < p.max).collect();
+    // The lowest share of health comes first, the first part of a tie.
+    let (part, pool) = *hurt.iter().min_by(|(_, a), (_, b)| {
+        (u32::from(a.hp) * u32::from(b.max)).cmp(&(u32::from(b.hp) * u32::from(a.max)))
+    })?;
+    let mut note = format!(
+        "{} {} {}/{}",
+        lang.text("부상", "Hurt"),
+        lang.body_part(part),
+        pool.hp,
+        pool.max
+    );
+    if pool.broken {
+        note.push_str(lang.text(" 부러짐", " broken"));
+    }
+    if hurt.len() > 1 {
+        note.push_str(&format!(" +{}", hurt.len() - 1));
+    }
+    Some((if pool.broken { DANGER } else { AMBER }, note))
+}
+
+/// Up to two effects that BN shows and rates, then the number of the others.
+/// Their names are BN text, which is not translated.
+fn effects_note(lang: Language, effects: &[ResidentEffect<'_>]) -> Option<String> {
+    let named: Vec<_> = effects
+        .iter()
+        .filter(|e| e.rated)
+        .filter_map(|e| {
+            let name = e.name?;
+            Some(if e.single_name && e.level > 1 {
+                format!("{name} {}", e.level)
+            } else {
+                name.to_owned()
+            })
+        })
+        .collect();
+    let shown = named.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+    let mut note = format!("{} {shown}", lang.text("효과", "Effects"));
+    if named.len() > 2 {
+        note.push_str(&format!(", +{}", named.len() - 2));
+    }
+    (!named.is_empty()).then_some(note)
+}
+
 impl View {
     pub(super) fn visible_npc(&self, game: &Mission, p: Point, visible: bool) -> Option<bool> {
         if !visible || p == game.world.player() {
@@ -434,6 +480,10 @@ impl View {
             let note = format!("{} {}s", lang.combat_condition(kind), seconds(left));
             notes.push((AMBER, note));
         }
+        let parts = npc.profile().and_then(|p| p.parts.as_ref());
+        notes.extend(parts.and_then(|p| hurt_note(lang, p)));
+        let effects = effects_note(lang, &world.resident_effects(npc.id));
+        notes.extend(effects.map(|note| (PALE, note)));
         let changes = world.mission_rewards();
         if let Some(status) = changes.and_then(|r| r.residents.get(&npc.id)) {
             if status.infection {
@@ -2043,5 +2093,78 @@ mod tests {
         assert_eq!(wrap("t:", two, 8, 2), ["t: #1 #2"]);
         assert_eq!(wrap("t:", two, 7, 2), ["t: #1", "  #2"]);
         assert_eq!(wrap("t:", two, 7, 1), ["t: +2"]);
+    }
+
+    /// The talk screen names the worst hurt part of a resident, in both
+    /// languages and within a narrow screen. A whole resident gets no note.
+    #[test]
+    fn a_hurt_part_is_noted_with_the_number_of_the_others() {
+        use crt_core::community::ResidentPart;
+        let part = |hp, broken| ResidentPart {
+            hp,
+            max: 84,
+            broken,
+        };
+        let parts = |arm, broken| {
+            Parts::new([
+                part(43, false),
+                part(84, false),
+                part(arm, broken),
+                part(84, false),
+                part(12, false),
+                part(84, false),
+            ])
+        };
+        for (lang, broken, plain) in [
+            (
+                Language::Ko,
+                "부상 왼팔 0/84 부러짐 +2",
+                "부상 왼다리 12/84 +1",
+            ),
+            (
+                Language::En,
+                "Hurt L arm 0/84 broken +2",
+                "Hurt L leg 12/84 +1",
+            ),
+        ] {
+            let note = hurt_note(lang, &parts(0, true)).unwrap();
+            assert_eq!(note, (DANGER, broken.to_owned()));
+            assert!(note.1.width() <= 54);
+            let note = hurt_note(lang, &parts(84, false)).unwrap();
+            assert_eq!(note, (AMBER, plain.to_owned()));
+        }
+        let whole = Parts::new([part(84, false); 6]);
+        assert_eq!(hurt_note(Language::En, &whole), None);
+    }
+
+    /// Only rated effects with a BN name appear: two by name, then a count. A
+    /// level is shown when one name serves all levels.
+    #[test]
+    fn effects_are_noted_by_name_and_level() {
+        let effect = |name, level, single_name, rated| ResidentEffect {
+            id: "x",
+            part: "num_bp",
+            seconds: None,
+            level,
+            name,
+            single_name,
+            rated,
+        };
+        let effects = [
+            effect(Some("Following"), 1, true, false),
+            effect(Some("Bandaged"), 4, true, true),
+            effect(None, 2, true, true),
+            effect(Some("Deep Bite"), 2, false, true),
+            effect(Some("Infected"), 1, true, true),
+        ];
+        for (lang, expected) in [
+            (Language::Ko, "효과 Bandaged 4, Deep Bite, +1"),
+            (Language::En, "Effects Bandaged 4, Deep Bite, +1"),
+        ] {
+            let note = effects_note(lang, &effects).unwrap();
+            assert_eq!(note, expected);
+            assert!(note.width() <= 54);
+        }
+        assert_eq!(effects_note(Language::En, &effects[..1]), None);
     }
 }
