@@ -6,16 +6,12 @@
 //! positions of that area. A further kind of record adds one field to both
 //! structs and its checks to [`Extras::validate`]. A field stays out of the
 //! save while it is empty.
-use super::{offset, Abs, BnSave};
+use super::{offset, Abs, BnSave, Budget, ImportLimit};
 use crate::{world::SaveFault, Point};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-
-/// Limit for the extras of all areas together, counted as JSON text. Item
-/// state can take half of a checkpoint, and this adds an eighth.
-const MAX_BYTES: usize = 4 << 20;
 
 /// The named texts that BN code and mods attach to the furniture or to the
 /// terrain of a square: the work of a multicooker, a label, a paint colour.
@@ -106,12 +102,10 @@ impl BnSave {
     }
 
     pub(in crate::world::bn_save) fn validate_extras(&self) -> Result<()> {
-        let mut left = MAX_BYTES;
+        let mut left = Budget::new(ImportLimit::TileText);
         for extras in self.extras() {
             ensure!(self.in_wave(2), "BN extras need the rules of wave 2");
-            left = left
-                .checked_sub(serde_json::to_string(extras)?.len())
-                .ok_or(SaveFault::TileVarsTooLong)?;
+            left.take(serde_json::to_string(extras)?.len())?;
         }
         Ok(())
     }

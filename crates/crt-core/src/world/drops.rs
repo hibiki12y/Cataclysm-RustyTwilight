@@ -219,7 +219,7 @@ mod tests {
         let loot = [(wood, 2), (stone, 1)];
         assert!(world.drop_monster_loot(dest, &loot).is_err());
         assert!(world.items_at(dest).is_empty());
-        assert_eq!(world.items_at(other), [(stone, u16::MAX)]);
+        assert_eq!(world.items_at(other), [(stone, u32::from(u16::MAX))]);
         assert!(world.drop_monster_loot(player, &[(wood, 1)]).is_err());
         world
             .drop_monster_loot(dest, &[(wood, 2), (wood, 1)])
@@ -287,11 +287,7 @@ mod tests {
                 let mut world = World::new(map.clone(), Point { x: 0, y: 0 }).unwrap();
                 world.drop_monster_loot(position, &loot).unwrap();
                 let count: u32 = loot.iter().map(|(_, n)| u32::from(*n)).sum();
-                let placed: u32 = world
-                    .items_at(position)
-                    .iter()
-                    .map(|(_, n)| u32::from(*n))
-                    .sum();
+                let placed: u32 = world.items_at(position).iter().map(|(_, n)| *n).sum();
                 assert_eq!(count, placed, "{} seed {seed}", monster.id);
             }
         }

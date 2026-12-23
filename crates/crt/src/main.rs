@@ -473,13 +473,12 @@ fn replay_file(path: &Path) -> Result<String> {
         .with_context(|| format!("cannot open replay {}", path.display()))?;
     ensure!(file.metadata()?.is_file(), "expected a regular replay file");
     let mut text = String::new();
-    file.take(checkpoint::MAX_BYTES + 1)
+    // A replay holds only actions, so it stays much smaller than a checkpoint.
+    const MAX_REPLAY: u64 = 32 * 1024 * 1024;
+    file.take(MAX_REPLAY + 1)
         .read_to_string(&mut text)
         .with_context(|| format!("cannot read UTF-8 replay {}", path.display()))?;
-    ensure!(
-        text.len() as u64 <= checkpoint::MAX_BYTES,
-        "replay file too large"
-    );
+    ensure!(text.len() as u64 <= MAX_REPLAY, "replay file too large");
     if text.starts_with('\u{feff}') {
         text.remove(0);
     }

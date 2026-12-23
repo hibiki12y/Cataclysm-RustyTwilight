@@ -11,6 +11,7 @@ pub use super::bn_save::NativeLesson;
 pub use super::bn_save::NativeSpellPractice;
 pub use super::bn_save::NativeSpellStudy;
 pub use super::bn_save::NativeStairPush;
+pub use super::bn_save::{ImportLimit, LimitExceeded};
 pub use super::carry::Load;
 pub use super::combat::ArmorDamage;
 pub use super::combat::AttackPath;

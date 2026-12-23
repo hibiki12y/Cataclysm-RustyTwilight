@@ -172,7 +172,8 @@ impl<'a> World<'a> {
                 new.prepare_gun_mods()?;
             }
             new.settle_found(self)?;
-            let ground = self.items.register_ground(new.items)?;
+            let limit = self.quantity_limit();
+            let ground = self.items.register_ground(new.items, limit)?;
             #[cfg(feature = "lua")]
             {
                 self.lua_session = session;

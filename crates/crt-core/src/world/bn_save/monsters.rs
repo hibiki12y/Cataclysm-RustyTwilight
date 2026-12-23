@@ -1414,6 +1414,7 @@ impl NativeMonster {
 mod named_tests {
     use super::*;
     use crate::catalog::AttackDeclaration;
+    use crate::world::bn_save::nearby::{Budget, ImportLimit};
     use serde_json::json;
 
     /// One species that declares an attack with a rule (the test fuse of
@@ -1448,7 +1449,8 @@ mod named_tests {
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,
-            remaining: 16,
+            items: Budget::of(ImportLimit::WorldItems, 16),
+            read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
         };
         let state = raw

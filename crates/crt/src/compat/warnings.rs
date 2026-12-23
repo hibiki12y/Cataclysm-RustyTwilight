@@ -73,6 +73,8 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
     ("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.", "걸어서 넘을 수 있는 경계나 서로 맞는 계단과 사다리로 이어진 저장 구역만 가져옵니다. 월드의 역사와 이미 알아낸 함정은 제외합니다. 전력은 저장된 양방향 연결로만 오버맵 칸을 넘습니다."),
     ("Only the first {} connected BN areas were imported.", "연결된 BN 구역 중 처음 {}곳만 가져왔습니다."),
+    ("Liquid beyond 65535 charges in one vessel was omitted.", "한 용기에 담긴 액체는 65535회분까지만 가져왔습니다."),
+    ("An endless BN stack was imported as a finite one.", "BN의 무한 묶음은 유한한 수량으로 가져왔습니다."),
     ("Stairs without a saved destination are blocked.", "저장된 도착지가 없는 계단은 막혀 있습니다."),
     ("Stairs without a matching return in the same overmap tile are blocked.", "같은 오버맵 칸에 돌아오는 계단이 없는 계단은 막혀 있습니다."),
     ("Unsupported field types were omitted.", "지원하지 않는 필드는 제외했습니다."),

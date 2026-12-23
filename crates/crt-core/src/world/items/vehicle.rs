@@ -46,13 +46,14 @@ impl World<'_> {
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {
-            self.items.remove_ground(p, batch.kind, batch.count);
+            self.items
+                .remove_ground(p, batch.kind, u32::from(batch.count));
         } else {
             self.items
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("item")
-                .carried -= batch.count;
+                .carried -= u32::from(batch.count);
         }
         self.items.cargo.insert(id, batch);
         Ok(())
@@ -78,7 +79,7 @@ impl World<'_> {
         ensure!(self.items.last_id < u64::MAX, "item instance ids exhausted");
         ensure!(
             batch.kind == crate::Item::Bandage
-                || self.items.quantities[&batch.kind].total < u16::MAX,
+                || self.items.quantities[&batch.kind].total < self.quantity_limit(),
             "too many packs"
         );
         Ok(available)
@@ -98,7 +99,7 @@ impl World<'_> {
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("carried pack")
-                .carried -= count;
+                .carried -= u32::from(count);
             batch.count = count;
         } else {
             let q = self
@@ -134,7 +135,8 @@ impl World<'_> {
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);
-        self.items.add_ground(self.player, batch.kind, batch.count);
+        self.items
+            .add_ground(self.player, batch.kind, u32::from(batch.count));
         self.items.batches.insert(id, batch);
         ensure!(
             matches!(self.pickup(id), Outcome::PickedUp(_)),
@@ -261,7 +263,7 @@ impl World<'_> {
             super::Items::add_to_stacks(
                 stacks.entry(position).or_default(),
                 batch.kind,
-                batch.count,
+                u32::from(batch.count),
             );
             batches.insert(id, batch);
         }

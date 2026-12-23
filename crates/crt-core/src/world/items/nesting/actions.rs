@@ -248,13 +248,13 @@ impl<'a> World<'a> {
         self.items.isolate(item);
         let mut batch = self.items.batches.remove(&item).expect("isolated item");
         match batch.position.take() {
-            Some(at) => self.items.remove_ground(at, batch.kind, batch.count),
+            Some(at) => self.items.remove_ground(at, batch.kind, u32::from(batch.count)),
             None => {
                 self.items
                     .quantities
                     .get_mut(&batch.kind)
                     .expect("carried item")
-                    .carried -= batch.count;
+                    .carried -= u32::from(batch.count);
             }
         }
         let root = self.items.nested.root(into);
@@ -317,7 +317,7 @@ impl<'a> World<'a> {
         for child in children {
             let mut batch = self.items.nested.remove(child);
             batch.position = Some(at);
-            self.items.add_ground(at, batch.kind, batch.count);
+            self.items.add_ground(at, batch.kind, u32::from(batch.count));
             self.items.batches.insert(child, batch);
             let drop = self.settle_overflowing(at, &[child], false);
             if matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
@@ -353,7 +353,7 @@ impl<'a> World<'a> {
             .and_then(|def| def.unseals_into.as_deref())
             .and_then(|name| self.map.catalog().item_kind(name));
         if let Some(opened) = opened {
-            if self.items.quantities.get(&opened).map_or(0, |q| q.total) == u16::MAX {
+            if self.items.quantities.get(&opened).map_or(0, |q| q.total) >= self.quantity_limit() {
                 return Err(NestDenial::TooMany);
             }
             self.open_vessel(parent);
@@ -373,7 +373,7 @@ impl<'a> World<'a> {
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("nested item")
-                .carried += batch.count;
+                .carried += u32::from(batch.count);
             self.items.batches.insert(item, batch);
             // A bucket spills when it is picked up.
             if bucket && self.holds_solids(item) && (!self.can_drop_at(at) || !self.spill(item, at))
@@ -387,7 +387,7 @@ impl<'a> World<'a> {
         }
         let mut batch = batch;
         batch.position = Some(at);
-        self.items.add_ground(at, batch.kind, batch.count);
+        self.items.add_ground(at, batch.kind, u32::from(batch.count));
         self.items.batches.insert(item, batch);
         Ok(true)
     }
@@ -525,7 +525,7 @@ mod tests {
         w.give_starting_item(kind).unwrap()
     }
 
-    fn kind_total(w: &World, id: &str) -> u16 {
+    fn kind_total(w: &World, id: &str) -> u32 {
         let kind = w.map.catalog().item_kind(id).unwrap();
         w.items.quantities.get(&kind).map_or(0, |q| q.total)
     }
@@ -598,7 +598,7 @@ mod tests {
         for id in [floor.0, floor.2] {
             let batch = w.items.isolate(id);
             batch.position = Some(HERE);
-            let (kind, count) = (batch.kind, batch.count);
+            let (kind, count) = (batch.kind, u32::from(batch.count));
             w.items.quantities.get_mut(&kind).unwrap().carried -= count;
             w.items.add_ground(HERE, kind, count);
         }

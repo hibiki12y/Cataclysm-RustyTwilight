@@ -1,8 +1,9 @@
 //! A saved stair is usable only when its opposite exists in the same 24×24
 //! overmap tile. A stair never moves the player to another horizontal area.
 use super::{
-    travel::{name, MAX_AREAS},
-    BnSave, Catalog, Map, Nearby, Point, World, SIDE,
+    limits::{MAX_MONSTERS, MAX_RESIDENTS, MAX_VEHICLES},
+    travel::name,
+    BnSave, Budget, Catalog, ImportLimit, Map, Nearby, Point, World, MAX_AREAS, SIDE,
 };
 use crate::{
     overmap::{levels::closest, Vertical},
@@ -218,10 +219,15 @@ impl BnSave {
             }
             vehicles += area.fleet.len();
             monsters += area.actors.monsters.len();
-            ensure!(
-                vehicles <= 256 && monsters <= 4096 && residents.len() <= 256,
-                "too many native actors"
-            );
+            for (count, max, limit) in [
+                (vehicles, MAX_VEHICLES, ImportLimit::Vehicles),
+                (monsters, MAX_MONSTERS, ImportLimit::Monsters),
+                (residents.len(), MAX_RESIDENTS, ImportLimit::Residents),
+            ] {
+                if count > max {
+                    return Err(Budget::of(limit, max).exceeded().into());
+                }
+            }
         }
         Ok(())
     }
@@ -284,7 +290,9 @@ impl BnSave {
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.enter_zone(&id, Some(other))?;
+                w.check_new_objects(w.items.last_id)?;
                 w.place_bn_residents(&area.actors.residents, self.missions.as_ref())?;
+                w.check_new_objects(w.items.last_id)?;
                 w.populate_residents(Some(&[]), 0)?;
             }
         }
@@ -299,6 +307,7 @@ impl BnSave {
         if self.includes_floors() {
             w.validate_native_floors()?;
         }
+        w.check_new_objects(w.items.last_id)?;
         Ok(())
     }
 }

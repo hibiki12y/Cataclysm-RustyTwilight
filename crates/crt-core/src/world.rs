@@ -437,7 +437,7 @@ pub struct World<'a> {
     dangerous_pickups: bool,
     charger: Option<Point>,
     items: items::Items,
-    last_pickups: Vec<(Item, u16)>,
+    last_pickups: Vec<(Item, u32)>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,

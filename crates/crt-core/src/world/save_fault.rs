@@ -6,7 +6,6 @@ use std::{error::Error, fmt};
 pub enum SaveFault {
     TileVarsTwice,
     TileVarsTruncated,
-    TileVarsTooLong,
     /// The variables of a square of a saved game, against its map.
     TileVarsMisplaced,
     TileVarPosition(serde_json::Error),
@@ -25,7 +24,6 @@ impl fmt::Display for SaveFault {
         let text = match self {
             Self::TileVarsTwice => "duplicate BN tile variables",
             Self::TileVarsTruncated => "truncated BN tile variables",
-            Self::TileVarsTooLong => "BN tile variables are too long",
             Self::TileVarsMisplaced => "invalid or duplicate BN tile variables",
             Self::TileVarPosition(_) => "invalid BN tile variable position",
             Self::TileVarValue(_) => "invalid BN tile variables",

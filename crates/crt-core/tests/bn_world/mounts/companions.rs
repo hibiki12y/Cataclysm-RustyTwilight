@@ -317,8 +317,11 @@ fn frame(kind: &str, charges: u32) -> Value {
     let m = &mut raw["active_monsters"][0];
     m["typeid"] = json!(kind);
     m["hp"] = json!(150);
+    // BN writes no battery into an empty cell: it gives a stack without
+    // charges the default amount when it loads it.
+    let stack = (charges > 0).then(|| json!({"typeid":"battery","charges":charges}));
     m["battery_item"] =
-        json!({"typeid":CELL,"contents":{"items":[{"typeid":"battery","charges":charges}]}});
+        json!({"typeid":CELL,"contents":{"items":stack.into_iter().collect::<Vec<_>>()}});
     if kind != "mon_mech_lifter" {
         let gun = if kind == "mon_mech_recon" {
             "recon_mech_laser"
@@ -711,7 +714,7 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
         assert!(w
             .items_at(w.player())
             .iter()
-            .any(|&(item, n)| item == kind && n >= count));
+            .any(|&(item, n)| item == kind && n >= u32::from(count)));
     }
     assert_eq!(ids(&w, CELL), [pack]);
     assert_eq!(w.battery(pack).unwrap().charges, 90001);

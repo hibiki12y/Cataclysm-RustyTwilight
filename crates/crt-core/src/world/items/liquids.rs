@@ -124,6 +124,11 @@ impl World<'_> {
             return;
         };
         let preserved = def.preserves;
+        // The liquid is already withdrawn. A full opened kind leaves the can
+        // sealed instead of passing the limit of this game.
+        if self.items.quantities.get(&opened).map_or(0, |q| q.total) >= self.quantity_limit() {
+            return;
+        }
         let q = self
             .items
             .quantities
@@ -312,6 +317,7 @@ impl World<'_> {
             .last_id
             .checked_add(1)
             .context("item instance ids exhausted")?;
+        self.check_new_objects(id)?;
         let host = self.items.isolate(container);
         if self.needs.is_some() {
             host.born_at = i128::from(self.elapsed_moves);

@@ -4,7 +4,8 @@ use std::{fmt, path::Path};
 use anyhow::anyhow;
 use crt_core::{
     mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
-    Ability, AbilityOutOfRange, OptionFault, OptionMisfit, SaveFault, Wanted,
+    Ability, AbilityOutOfRange, ImportLimit, LimitExceeded, OptionFault, OptionMisfit, SaveFault,
+    Wanted,
 };
 
 use super::world_mods::CORE;
@@ -66,6 +67,11 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
     if let Some(fault) = error.downcast_ref::<SaveFault>() {
         return reworded::<SaveFault>(&error, save_fault(fault));
     }
+    if let Some(refused) = error.downcast_ref::<LimitExceeded>() {
+        // The reason alone: the title screen shows only the outermost text.
+        let text = import_limit(refused);
+        return error.context(text);
+    }
     let text = if let Some(broken) = error.downcast_ref::<BrokenFile>() {
         let (id, file) = (&broken.mod_id, broken.file.display());
         format!("모드 {id}의 {file}을(를) 읽을 수 없습니다")
@@ -108,7 +114,6 @@ fn save_fault(fault: &SaveFault) -> String {
     let text = match fault {
         SaveFault::TileVarsTwice => "BN 타일 변수가 중복됩니다",
         SaveFault::TileVarsTruncated => "BN 타일 변수가 중간에 끊겼습니다",
-        SaveFault::TileVarsTooLong => "BN 타일 변수가 너무 깁니다",
         SaveFault::TileVarsMisplaced => "BN 타일 변수가 잘못되었거나 중복됩니다",
         SaveFault::TileVarPosition(_) => "BN 타일 변수의 위치가 올바르지 않습니다",
         SaveFault::TileVarValue(_) => "BN 타일 변수가 올바르지 않습니다",
@@ -123,6 +128,29 @@ fn save_fault(fault: &SaveFault) -> String {
         }
     };
     text.into()
+}
+
+/// The Korean text for an import that is larger than a cap of CRT.
+fn import_limit(refused: &LimitExceeded) -> String {
+    use ImportLimit::*;
+    let (n, mib) = (refused.max, refused.max >> 20);
+    match refused.limit {
+        SaveBytes => format!("BN 저장 파일이 {mib} MiB보다 큽니다"),
+        RecordBytes => format!("BN 월드 기록 하나가 {mib} MiB보다 큽니다"),
+        TotalBytes => format!("연결된 BN 월드가 {mib} MiB보다 큽니다"),
+        RecordValues => format!("BN 기록 하나에 JSON 값이 {n}개보다 많습니다"),
+        TileText => format!("BN 칸 변수가 {mib} MiB보다 큽니다"),
+        ItemState => format!("BN 물품 변수가 {mib} MiB보다 큽니다"),
+        WorldItems => format!("BN 월드의 물품이 {n}개보다 많습니다"),
+        ReadRecords => {
+            format!("읽은 BN 구역의 물품·차량 부품·출현 지점이 {n}개보다 많습니다")
+        }
+        CarriedItems => format!("BN 생존자의 소지품이 {n}개보다 많습니다"),
+        Objects => format!("BN 월드의 물품 묶음이 {n}개보다 많습니다"),
+        Vehicles => format!("BN 월드의 차량이 {n}대보다 많습니다"),
+        Residents => format!("BN 월드의 주민이 {n}명보다 많습니다"),
+        Monsters => format!("BN 월드의 몬스터가 {n}마리보다 많습니다"),
+    }
 }
 
 /// The Korean text for an ability that no survivor can have.
@@ -326,6 +354,45 @@ impl Searched<'_> {
                 "Choose other mods with --mods",
             )),
             _ => reason,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: every import limit has a Korean text with its number. Why: the
+    /// title screen shows only this text. How: translate each limit; English
+    /// keeps the text of the core.
+    #[test]
+    fn every_import_limit_has_a_korean_text() {
+        use ImportLimit::*;
+        for (limit, max, number) in [
+            (SaveBytes, 32 << 20, "32 MiB"),
+            (RecordBytes, 8 << 20, "8 MiB"),
+            (TotalBytes, 256 << 20, "256 MiB"),
+            (RecordValues, 1 << 23, "8388608"),
+            (TileText, 16 << 20, "16 MiB"),
+            (ItemState, 4 << 20, "4 MiB"),
+            (WorldItems, 1 << 18, "262144"),
+            (ReadRecords, 1 << 19, "524288"),
+            (CarriedItems, 1 << 15, "32768"),
+            (Objects, 1 << 19, "524288"),
+            (Vehicles, 2048, "2048"),
+            (Residents, 2048, "2048"),
+            (Monsters, 1 << 15, "32768"),
+        ] {
+            let refused = LimitExceeded { limit, max };
+            let english = refused.to_string();
+            let korean = translate(refused.clone().into(), Language::Ko).to_string();
+            assert!(
+                korean.contains(number) && !korean.ends_with('.'),
+                "{korean}"
+            );
+            assert!(korean.contains("BN"), "{korean}");
+            let same = translate(refused.into(), Language::En).to_string();
+            assert_eq!(same, english);
         }
     }
 }
