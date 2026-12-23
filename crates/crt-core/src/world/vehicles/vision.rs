@@ -101,4 +101,13 @@ impl World<'_> {
                 .or_else(|| self.vehicle_at(self.player))
                 .is_some_and(|v| self.vehicle_cover(v, self.player))
     }
+
+    /// Out of the weather. BN asks no boardable part for that, only cover.
+    pub(in crate::world) fn under_vehicle_cover(&self) -> bool {
+        self.inside_vehicle()
+            || self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
+                && self
+                    .vehicle_at(self.player)
+                    .is_some_and(|v| self.vehicle_cover(v, self.player))
+    }
 }

@@ -1244,10 +1244,6 @@ fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
             "이 탈것에 탄 채로는 문을 다룰 수 없습니다.",
             "You can't use doors on this mount.",
         ),
-        DoorRefusal::Moving => (
-            "달리는 동안에는 문을 다룰 수 없습니다.",
-            "Not while the vehicle moves.",
-        ),
     };
     Some(Message::new(Tone::Warn, ko, en))
 }

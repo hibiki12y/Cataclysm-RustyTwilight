@@ -36,7 +36,6 @@ pub enum DoorRefusal {
     Occupied(Point),
     /// The animal cannot work a door.
     Riding,
-    Moving,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -123,12 +122,22 @@ impl Vehicle {
     }
 
     /// Whether a broken door on this mount no longer decides, so that another
-    /// part blocks around somebody who got in through it.
+    /// part blocks around somebody who got in through it. With that door whole
+    /// and open the mount was free.
     pub(super) fn left_behind_a_door(&self, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
         let door = |i| self.flag(data, i, "OPENABLE") && self.flag(data, i, "OBSTACLE");
-        (0..self.parts.len())
-            .any(|i| self.parts[i].offset == offset && !self.available(i) && door(i))
-            && !self.decider(data, offset).is_some_and(door)
+        let broken: Vec<_> = (0..self.parts.len())
+            .filter(|&i| self.parts[i].offset == offset && !self.available(i) && door(i))
+            .collect();
+        if broken.is_empty() || self.decider(data, offset).is_some_and(door) {
+            return false;
+        }
+        let mut whole = self.clone();
+        for i in broken {
+            whole.parts[i].hp = 1;
+            whole.parts[i].systems.set_open(true);
+        }
+        whole.tread(data, offset).is_some()
     }
 
     /// Whether a slanted wall counts this mount as closed.
@@ -368,6 +377,17 @@ impl World<'_> {
     /// a closed obstacle on each of the four neighbour mounts.
     pub(super) fn vehicle_cover(&self, v: &Vehicle, at: Point) -> bool {
         let data = self.parts_data();
+        // BN asks the part installed last on the square, and a broken one is
+        // outside whatever roof is above it.
+        if self.doors()
+            && v.parts
+                .iter()
+                .rev()
+                .find(|p| v.position(p.offset) == Some(at))
+                .is_some_and(|p| p.hp == 0)
+        {
+            return false;
+        }
         let Some([x, y]) = v.working(data).find_map(|(p, d)| {
             (d.flags.contains("ROOF") && v.position(p.offset) == Some(at)).then_some(p.offset)
         }) else {
@@ -394,10 +414,8 @@ impl World<'_> {
 
     fn door_check(&self, from: Point, at: Point, open: bool, actor: Walker) -> Option<DoorRefusal> {
         use DoorRefusal::*;
+        // BN also works the doors of a vehicle that rolls.
         let v = self.vehicle_at(at).filter(|_| self.doors())?;
-        if v.speed != 0 {
-            return Some(Moving);
-        }
         if actor == Walker::Player
             && self
                 .ridden_animal()

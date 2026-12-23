@@ -298,7 +298,7 @@ impl World<'_> {
             0
         };
         let cell = self.map.at(self.player).expect("player terrain");
-        let shallow = self.boarded_vehicle().is_none() && cell.terrain.flags.contains("SWIMMABLE");
+        let shallow = !self.in_vehicle() && cell.terrain.flags.contains("SWIMMABLE");
         let deep = shallow && cell.terrain.flags.contains("DEEP_WATER");
         let (fire, offset, local_heat) = if self.hazard_fields_enabled() {
             let (fire, fahrenheit) = self.field_temperature(true);

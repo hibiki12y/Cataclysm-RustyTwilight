@@ -31,14 +31,15 @@ impl World<'_> {
         };
         // A follower who has walked onto a spare seat keeps it. Nobody else
         // sits down on a seat where somebody stands.
-        for n in self.npcs().filter(rides) {
+        let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+        for n in self.npcs().filter(rides).filter(|_| doors) {
             if let Some(&(offset, _)) = seats.iter().find(|(_, at)| *at == n.position) {
                 assignments.insert(n.id, offset);
                 seats.retain(|(other, _)| *other != offset);
             }
         }
         seats.retain(|&(_, at)| {
-            self.npc_at(at).is_none() && !self.zombies.iter().any(|z| z.position == at)
+            !doors || self.npc_at(at).is_none() && !self.zombies.iter().any(|z| z.position == at)
         });
         for n in self
             .npcs()
