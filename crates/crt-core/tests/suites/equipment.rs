@@ -1,6 +1,8 @@
 //! Items: definitions, containers, clothes, tools, gun mods, power, food, loot, carrying and crafting.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../active_tools.rs"]
+mod active_tools;
 #[path = "../batteries.rs"]
 mod batteries;
 #[path = "../battery_definitions.rs"]

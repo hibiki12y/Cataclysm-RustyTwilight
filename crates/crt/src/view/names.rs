@@ -2,6 +2,7 @@
 
 mod korean;
 
+use crt_core::ToolStop;
 use std::fmt;
 
 use crt_core::{Item, ItemInstance, World};
@@ -160,6 +161,33 @@ impl View {
         note.and_then(written).map_or_else(String::new, |text| {
             format!("   {}: {text}", self.language.text("메모", "Note"))
         })
+    }
+
+    /// The carried tools that went out after `turn`, the last one first.
+    pub(super) fn stopped(&self, game: &Mission, turn: u64) -> Option<String> {
+        let news = game
+            .world
+            .stopped_tools()
+            .iter()
+            .filter(|it| it.turn > turn);
+        let mut news: Vec<_> = news.collect();
+        let last = news.pop()?;
+        let data = game.world.map().catalog();
+        let name = data
+            .item_kind(&last.item)
+            .map_or(last.item.as_str(), |kind| self.item(game, kind).1);
+        let more = match news.len() {
+            0 => String::new(),
+            n => format!(" +{n}"),
+        };
+        let (ko, en) = match last.cause {
+            ToolStop::Empty => ("방전", "ran out"),
+            ToolStop::Water => ("물에 꺼짐", "doused"),
+            ToolStop::Rain => ("비에 꺼짐", "rained out"),
+            ToolStop::Wind => ("바람에 꺼짐", "blown out"),
+        };
+        let cause = self.language.text(ko, en);
+        Some(format!("  {}{more} {cause}", fit_name(name, 16)))
     }
 
     /// Name the conjured items that vanished from the pack after `turn`.

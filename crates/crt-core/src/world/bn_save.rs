@@ -697,6 +697,8 @@ impl BnSave {
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
+                            // The importer resumes no running tool yet.
+                            && s.running.is_none()
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (s.magazine.is_none() || item.magazine.is_some()))
                         && (item.shield_side.is_none()

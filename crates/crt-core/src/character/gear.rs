@@ -116,6 +116,14 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub magazine: Option<Box<NativeItemState>>,
+    /// A running tool, and what it has used of the next charge: turns for
+    /// `turns_per_charge`, else milliwatt-seconds.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub running: Option<u32>,
     /// Whose dead body the item is.
     #[serde(
         default,

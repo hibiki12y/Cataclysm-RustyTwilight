@@ -349,8 +349,9 @@ impl World<'_> {
                 let spoiled = self
                     .food(id)
                     .is_some_and(|f| f.freshness == Freshness::Rotten);
-                let loaded =
-                    self.items.ammo.loads.contains_key(&id) || self.items.ammo.has_attachments(id);
+                let loaded = self.items.ammo.loads.contains_key(&id)
+                    || self.items.ammo.has_attachments(id)
+                    || self.tool_running(id);
                 let component = !self.items.equipped(id)
                     && self.caged_cat(id).is_none()
                     && self.conjured_seconds(id).is_none()

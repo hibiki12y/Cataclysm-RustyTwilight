@@ -1,6 +1,6 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
-mod active;
+pub(in crate::world) mod active;
 mod ammunition;
 mod armor;
 mod auto_pickup;
@@ -918,7 +918,9 @@ impl World<'_> {
     }
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
-        match self.pickup_preview(id) {
+        let preview = self.pickup_preview(id);
+        let worn = matches!(preview, Outcome::Worn(_));
+        match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
             Outcome::Worn(kind) => {
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
@@ -928,6 +930,9 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
+        if worn {
+            self.put_on(id);
+        }
         self.last_pickups.push((item.kind, item.count));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
@@ -979,6 +984,18 @@ impl World<'_> {
     pub(super) fn drop_item(&mut self, id: u64, count: u16, position: Point) -> Outcome {
         if !self.can_drop_at(position) {
             return Outcome::Blocked;
+        }
+        self.place_carried_and_leave(id, count, position)
+    }
+
+    /// Callers validate reach for a drop or the flight path for a throw.
+    fn place_carried_and_leave(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        let worn = self.worn_armor_ids().any(|it| it == id);
+        // BN item::on_takeoff switches a part off while the survivor still has
+        // it. A worn garment is one item, so placing it cannot fail after this.
+        if worn {
+            self.items.worn.remove(id);
+            self.took_off(id);
         }
         self.place_carried(id, count, position)
     }
@@ -1129,10 +1146,20 @@ impl World<'_> {
             }
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
+                let before: Vec<_> = self.worn_armor_ids().collect();
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                for old in before {
+                    if !self.worn_armor_ids().any(|it| it == old) {
+                        self.took_off(old);
+                    }
+                }
+                self.put_on(id);
             }
             Outcome::Stowed(_) => self.items.equip_weapon(None),
-            Outcome::Removed(_) => self.items.worn.remove(id),
+            Outcome::Removed(_) => {
+                self.items.worn.remove(id);
+                self.took_off(id);
+            }
             _ => {}
         }
         outcome
@@ -1340,10 +1367,10 @@ impl World<'_> {
     /// A body change forces the garment off even if there is no pocket
     /// space. On a NOITEM tile keep it in hand luggage until it can be dropped.
     pub(super) fn push_off_armor(&mut self, id: u64) {
+        self.items.worn.remove(id);
+        self.took_off(id);
         if self.can_drop_at(self.player) {
             self.place_carried(id, 1, self.player);
-        } else {
-            self.items.worn.remove(id);
         }
     }
 }

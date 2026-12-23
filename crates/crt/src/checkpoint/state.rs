@@ -52,10 +52,13 @@ pub(super) struct MissionState {
     committed: usize,
 }
 
-/// Whether the world holds news with a time of its own: a storm or a conjured
-/// item that vanished. The screen tells of them if they came with the last action.
+/// Whether the world holds news with a time of its own: a storm, a conjured
+/// item that vanished or a tool that went out. The screen tells of them if they
+/// came with the last action.
 fn dated(world: &crt_core::World) -> bool {
-    world.storm_report().is_some() || !world.faded_items().is_empty()
+    world.storm_report().is_some()
+        || !world.faded_items().is_empty()
+        || !world.stopped_tools().is_empty()
 }
 
 /// The resident can offer a successor immediately after either response.

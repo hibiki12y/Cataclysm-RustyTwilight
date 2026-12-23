@@ -59,6 +59,7 @@ pub use super::environment::ThermalPart;
 pub use super::injuries::Injuries;
 pub use super::injuries::InjuryKind;
 pub use super::injuries::PartHealth;
+pub use super::items::active::{StoppedTool, ToolEffect, ToolStop};
 pub use super::items::BatteryState;
 pub use super::items::CellRecharge;
 pub use super::items::FoodState;

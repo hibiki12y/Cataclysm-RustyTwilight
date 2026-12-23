@@ -46,7 +46,10 @@ impl OwnState {
         );
         if let Some(state) = &self.native {
             ensure!(
-                state.valid() && state.magazine.is_none() && state.conjured.is_none(),
+                state.valid()
+                    && state.magazine.is_none()
+                    && state.conjured.is_none()
+                    && state.running.is_none(),
                 "invalid item state"
             );
         }
