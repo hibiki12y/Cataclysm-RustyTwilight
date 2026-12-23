@@ -739,9 +739,8 @@ fn cut_deer(more: Value) -> std::collections::BTreeMap<String, u32> {
 fn native_corpses_give_less_after_earlier_work() {
     let plain = cut_deer(json!({}));
     let tagged = |tag: &str| cut_deer(json!({"item_tags":[tag]}));
-    let of = |got: &std::collections::BTreeMap<String, u32>, id: &str| {
-        got.get(id).copied().unwrap_or(0)
-    };
+    let of =
+        |got: &std::collections::BTreeMap<String, u32>, id: &str| got.get(id).copied().unwrap_or(0);
     for part in ["meat", "bone", "liver", "raw_leather"] {
         assert!(of(&plain, part) > 0, "{part} {plain:?}");
     }
@@ -791,7 +790,10 @@ fn native_corpses_of_an_earlier_game_ignore_bled() {
         let save: BnSave = serde_json::from_value(old).unwrap();
         let w = play(&save);
         let found = state(&resume(&save, &w));
-        (corpse(&w, 1, 0).unwrap().revive_at, found["lifecycle"].clone())
+        (
+            corpse(&w, 1, 0).unwrap().revive_at,
+            found["lifecycle"].clone(),
+        )
     };
     let bare = import(json!([]));
     assert!(!bare.1.is_null());

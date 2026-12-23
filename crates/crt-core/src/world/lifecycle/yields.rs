@@ -542,8 +542,8 @@ impl World<'_> {
 mod tests {
     use super::*;
     use crate::{
-        catalog::checkout, Action, BodyPart, Calendar, Cell, DamageType, Map, Outcome,
-        Survivor, Wave,
+        catalog::checkout, Action, BodyPart, Calendar, Cell, DamageType, Map, Outcome, Survivor,
+        Wave,
     };
 
     const AT: Point = Point { x: 10, y: 10 };
@@ -664,7 +664,12 @@ mod tests {
         ));
         w.spawn_monster(Point { x: 1, y: 1 }, "mon_zombie_radiation_1")
             .unwrap();
-        let limbs = [BodyPart::ArmL, BodyPart::ArmR, BodyPart::LegL, BodyPart::LegR];
+        let limbs = [
+            BodyPart::ArmL,
+            BodyPart::ArmR,
+            BodyPart::LegL,
+            BodyPart::LegR,
+        ];
         for limb in limbs {
             w.receive_units(limb, [(DamageType::Bash, 1000)], false);
         }
@@ -676,7 +681,10 @@ mod tests {
             trial.last_hit = None;
             let before = trial.exposure().unwrap().radiation;
             trial.monster_strike(0, 0, None);
-            if trial.last_hit.is_some_and(|(part, _)| limbs.contains(&part)) {
+            if trial
+                .last_hit
+                .is_some_and(|(part, _)| limbs.contains(&part))
+            {
                 dose += u32::from(trial.exposure().unwrap().radiation - before);
             }
         }
