@@ -66,7 +66,12 @@ fn written(text: &str) -> Option<String> {
 /// takes the place of the type name in every list, so a search and the order
 /// by name have to use it as well.
 pub(crate) fn label(world: &World, id: u64) -> Option<String> {
-    let item = world.item_state(id).and_then(|s| s.label());
+    let state = world.item_state(id);
+    // BN names an unfinished item before it looks for a label.
+    if state.is_some_and(|s| s.craft.is_some()) {
+        return None;
+    }
+    let item = state.and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
 }

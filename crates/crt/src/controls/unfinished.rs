@@ -265,24 +265,50 @@ mod tests {
         }
     }
 
-    /// What: the item is named as BN names it. Why: acceptance 3. How: a
-    /// batch of two in the use of the list of items.
+    /// What: the inventory names the item as BN does, also with a label.
+    /// Why: acceptance 4, and item::tname asks is_craft before the label.
+    /// How: a batch of two, read from the frame of the inventory.
     #[test]
     fn an_unfinished_item_is_named_as_in_bn() {
         let mut state = half_done("pointy_stick", 2);
         state.batch = 2;
         state.needed = [("stick".into(), 2)].into();
-        let (game, _) = with_item(state);
-        let craft = |language: Language| {
-            let world = &game.mission.world;
-            let state = world
-                .instances()
-                .find_map(|it| world.item_state(it.id)?.craft.as_deref())
-                .unwrap();
-            language.unfinished_name(world, state)
-        };
-        assert_eq!(craft(Language::En), "in progress pointy stick (2) (50%)");
-        assert_eq!(craft(Language::Ko), "뾰족한 막대기 (2) (제작 중 50%)");
+        let (mut game, id) = with_item(state);
+        game.mission
+            .world
+            .update_item_state(id, |s| {
+                s.vars.insert("item_label".into(), "keepsake".into());
+            })
+            .unwrap();
+        let mut table = Table::new(&game);
+        send(&mut table, json!({"cmd": "open", "key": "i"}), &mut game);
+        for (language, name) in [
+            (Language::En, "in progress pointy stick (2) (50%)"),
+            (Language::Ko, "뾰족한 막대기 (2) (제작 중 50%)"),
+        ] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let frame = view.frame(&game, 120, 40);
+            assert!(frame.contains(name), "{frame}");
+            assert!(!frame.contains("keepsake"), "{frame}");
+        }
+    }
+
+    /// What: a gun inside weighs and bulks what the loose gun does. Why: BN
+    /// adds item::weight and item::volume of the parts, built-in mods and
+    /// their factors included. How: hk_mp5k with its folding stock and grip.
+    #[test]
+    fn a_gun_inside_keeps_its_size() {
+        let mut state = half_done("briefcase_smg", 1);
+        state.parts[0].id = "hk_mp5k".into();
+        let (mut game, id) = with_item(state);
+        let gun = give(&mut game, "hk_mp5k");
+        let world = &game.mission.world;
+        let size = |id| world.dimensions(world.instance(id).unwrap());
+        assert_eq!(size(id), size(gun));
+        assert_eq!((size(id).0 / 1_000, size(id).1), (2_428, 1_293));
     }
 
     /// What: a campaign of 0.209.0 has no such list, not even in a replay.
