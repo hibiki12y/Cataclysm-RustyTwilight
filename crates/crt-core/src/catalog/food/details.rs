@@ -31,6 +31,8 @@ pub struct FoodDetails {
     pub monotony_penalty: i32,
     pub tool: Option<String>,
     pub materials: BTreeSet<String>,
+    /// Every material of the type can be eaten (Character::can_eat).
+    pub edible: bool,
     /// Without zeros.
     pub vitamins: BTreeMap<String, i32>,
     /// `ALLERGEN_*`, `CARNIVORE_OK` and `URSINE_HONEY`. BN keeps these flags
@@ -332,6 +334,10 @@ impl Nutrition {
             material.is_some_and(|m| m.edible != Some(true))
         });
         let taste: i32 = def.flags.iter().filter_map(|f| self.tastes.get(f)).sum();
+        let edible = def.materials.iter().all(|id| {
+            let material = self.materials.get(id);
+            material.is_some_and(|m| m.edible == Some(true))
+        });
         Some(FoodDetails {
             category: slot.category.clone(),
             serving: slot.stats(def),
@@ -341,6 +347,7 @@ impl Nutrition {
             monotony_penalty: slot.monotony.unwrap_or(2),
             tool: slot.tool.clone(),
             materials,
+            edible,
             vitamins,
             allergens,
             inedible,

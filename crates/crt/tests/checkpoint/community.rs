@@ -32,37 +32,43 @@ fn resident_reference_matches_the_offer() {
     }
 }
 
-/// Sell a particular bat, save on the battery row, and confirm in a
-/// separate process. Empty credit and out-of-range rows must be atomic.
+/// Offer a particular bat and take the battery in one deal, save the unfinished
+/// deal and confirm it in a separate process. A stranger keeps no credit, so
+/// the first confirmation only asks. Keys that are refused must be atomic.
 #[test]
 fn trade_preserves_credit_and_row_identity() {
     let crt = Sandbox::pinned("");
     let sell = crt.replay(&["--campaign", "--replay", "ws\"s1", "--save", SAVE]);
     assert_eq!(sell["community"]["goods"][0]["physical"], 12);
-    assert_eq!(sell["community"]["goods"][0]["price"], 1500);
+    assert_eq!(sell["community"]["goods"][0]["price"], 2625);
+    assert_eq!(sell["community"]["deal"]["chosen"]["give"], json!([12]));
     let before = fs::read(crt.dir.join(SAVE)).unwrap();
-    for keys in ["b.", "b9", "t."] {
+    for keys in ["h.", "hblh."] {
         crt.reject(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
     }
     assert_eq!(before, fs::read(crt.dir.join(SAVE)).unwrap());
-    let buy = crt.replay(&["--load", SAVE, "--replay", ".\"b4", "--save", SAVE]);
-    assert_eq!(buy["npcs"][0]["credit"], 1500);
-    assert_eq!(buy["community"]["index"], 3);
+    let buy = crt.replay(&["--load", SAVE, "--replay", "bjj1", "--save", SAVE]);
+    assert_eq!(buy["npcs"][0]["credit"], 0);
+    assert_eq!(buy["community"]["index"], 2);
     assert_eq!(
-        buy["community"]["goods"][3]["name"],
+        buy["community"]["goods"][2]["name"],
         "light_disposable_cell"
     );
-    assert_eq!(buy["community"]["goods"][3]["price"], 240);
+    assert_eq!(buy["community"]["deal"]["chosen"]["give"], json!([12]));
     assert_eq!(
         buy,
         crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE])
     );
+    let asked = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(asked["community"]["deal"]["chosen"]["warned"], true);
+    assert_eq!(asked["elapsed_moves"], buy["elapsed_moves"]);
+    assert_eq!(asked["npcs"], buy["npcs"]);
     let done = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
-    assert_eq!(done["npcs"][0]["credit"], 1260);
+    assert_eq!(done["npcs"][0]["credit"], 0);
     assert!(done["npcs"][0]["stock"]
         .get("light_disposable_cell")
         .is_none());
-    assert_eq!(done["elapsed_moves"], 400);
+    assert_eq!(done["elapsed_moves"], 300);
     let items = done["item_instances"].as_array().unwrap();
     assert!(items.iter().all(|it| it["instance"] != 12));
     assert_eq!(instance(&done, 13)["id"], "bat_metal_bolted");
@@ -71,7 +77,7 @@ fn trade_preserves_credit_and_row_identity() {
         && it["battery"]["charges"].as_u64().unwrap() > 0));
     assert_eq!(
         done,
-        crt.replay(&["--campaign", "--replay", "ws\"s1.\"b4."])
+        crt.replay(&["--campaign", "--replay", "ws\"s1bjj1.."])
     );
 }
 

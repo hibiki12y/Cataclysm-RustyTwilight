@@ -149,6 +149,15 @@ impl ManualNoise {
     }
 }
 
+/// What a resident weighs when it values a book (npc::value).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BookValue {
+    pub skill: String,
+    pub level: i32,
+    pub required: i32,
+    pub fun: i32,
+}
+
 /// Shared data for one concrete item type. Charged items specify mass per
 /// charge but volume per stack, independently of the initial charge count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -347,6 +356,9 @@ pub struct ItemDefinition {
     /// Counted by charges, but BN still wears and repairs each stack.
     #[serde(skip)]
     pub(crate) stackable: bool,
+    /// Bound for the price a resident pays, outside every item fingerprint.
+    #[serde(skip)]
+    pub book: Option<BookValue>,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
@@ -1321,6 +1333,18 @@ impl Loaded {
                 .collect();
         }
         let book = &record["book_data"];
+        let read = |key: &str| book.get(key).or_else(|| record.get(key));
+        if def.kind == "BOOK" || book.is_object() {
+            let number = |key: &str| read(key).and_then(Value::as_i64);
+            let clamp = |n: i64| n.clamp(-1000, 1000) as i32;
+            let value = def.book.get_or_insert_with(BookValue::default);
+            if let Some(skill) = read("skill").and_then(Value::as_str) {
+                value.skill = skill.to_owned();
+            }
+            value.level = number("max_level").map_or(value.level, clamp);
+            value.required = number("required_level").map_or(value.required, clamp);
+            value.fun = number("fun").map_or(value.fun, clamp);
+        }
         if let Some(style) = book
             .get("martial_art")
             .or_else(|| record.get("martial_art"))

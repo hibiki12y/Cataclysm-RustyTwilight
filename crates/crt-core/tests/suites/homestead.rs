@@ -3,6 +3,8 @@
 
 #[path = "../building.rs"]
 mod building;
+#[path = "../barter.rs"]
+mod barter;
 #[path = "../community.rs"]
 mod community;
 #[path = "../deconstruct.rs"]

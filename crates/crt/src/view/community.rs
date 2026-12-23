@@ -814,6 +814,9 @@ impl View {
                 close,
             ];
         }
+        if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
+            return self.draft_panel(session, npc, cols, rows);
+        }
         if !menu.field && matches!(menu.input, Talk | Dave(_)) {
             if let Some((npc, scene)) = menu
                 .selected(world)
@@ -1453,14 +1456,25 @@ impl View {
                     )),
                 ));
                 if fee.is_some_and(|n| n > npc.credit) {
-                    lines.push(self.paint(
-                        DANGER,
-                        line(tr(
+                    // With goods the same action can pay and begin.
+                    let barter = crate::controls::deals(world);
+                    let text = if barter {
+                        tr(
+                            "신용이 부족합니다. S로 물품을 내고 배우세요.",
+                            "Not enough credit. S pays with goods.",
+                        )
+                    } else {
+                        tr(
                             "신용이 부족합니다. S로 물품을 판매하세요.",
                             "Not enough credit. Press S to sell items.",
-                        )),
-                    ));
-                    tr("S 판매   Y 목록", "S sell   Y list")
+                        )
+                    };
+                    lines.push(self.paint(DANGER, line(text)));
+                    if barter {
+                        tr("S 물품   Y 목록", "S goods   Y list")
+                    } else {
+                        tr("S 판매   Y 목록", "S sell   Y list")
+                    }
                 } else {
                     let text = if list.skill(menu.index).is_some_and(|r| r.student >= 10) {
                         tr("이미 최고 레벨입니다.", "Already at the skill limit.")

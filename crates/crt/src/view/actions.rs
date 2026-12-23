@@ -637,6 +637,18 @@ impl Language {
                     ('y', tr("기술 목록", "Skill list")),
                 ]
             }
+            Mode::Community if game.community.drafting(world) => vec![
+                ('i', tr("대화", "Talk")),
+                ('m', tr("의뢰", "Mission")),
+                ('b', tr("구매", "Buy")),
+                ('s', tr("판매", "Sell")),
+                ('d', tr("기부", "Donate")),
+                ('j', tr("다음 줄", "Next line")),
+                ('k', tr("이전 줄", "Previous line")),
+                ('l', tr("전부", "All")),
+                ('h', tr("없음", "None")),
+                ('.', tr("확정", "Confirm")),
+            ],
             Mode::Community if game.community.input.lists_lessons() => {
                 let training = game.community.input == crate::controls::CommunityInput::Train;
                 let actor = game.community.selected(world);
