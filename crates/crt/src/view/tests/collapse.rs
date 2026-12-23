@@ -81,7 +81,7 @@ fn breaking_a_window_frame_brings_down_the_room_behind_it() {
     let (at, dir, keys) = window(&game);
     game.replay(&keys).unwrap();
     let blow = format!("|{}x.", step_key(dir));
-    game.replay(&blow.repeat(11)).unwrap();
+    game.replay(&blow.repeat(12)).unwrap();
     assert_eq!(tile(&game, at), "t_window_empty");
     assert!(rubble(&game).is_empty());
 

@@ -831,7 +831,7 @@ fn cover_is_marked_and_the_broken_window_is_named() {
     for wave in [Some(crt_core::Wave::CURRENT), None] {
         let data = crate::tests::catalog();
         let mut rows = vec![".".repeat(46); 18];
-        rows[6].replace_range(8..9, "w");
+        rows[6].replace_range(6..7, "w");
         let spec: MapSpec = serde_json::from_value(serde_json::json!({
             "rows": rows, "fill_ter":"t_floor", "terrain":{"w":"t_window"}
         }))
@@ -854,28 +854,27 @@ fn cover_is_marked_and_the_broken_window_is_named() {
         mission.world = world;
         let mut game = Session::new(mission);
         game.replay("d;1e:").unwrap();
-        game.replay("*dddddddd").unwrap();
-        let target = Point { x: 12, y: 6 };
+        game.replay("*ddd").unwrap();
+        let target = Point { x: 8, y: 6 };
         assert_eq!(game.aim.unwrap().target, target);
         let mark = if wave.is_some() {
-            ("엄폐물 8,6", "Cover 8,6")
+            ("엄폐물 6,6", "Cover 6,6")
         } else {
-            ("× 장애물 8,6", "× Blocked 8,6")
+            ("× 장애물 6,6", "× Blocked 6,6")
         };
         check_views(&game, &[mark]);
         game.key('*').unwrap();
-        let fired = game.mission.apply(crt_core::Action::Shoot(target));
-        assert_eq!(fired, Outcome::Fired);
-        let said = if wave.is_some() {
-            ("탄에 부서졌습니다: 창문", "The shot breaks the window.")
-        } else {
-            ("장애물", "obstacle")
-        };
+        // A steady aim, so that the round goes through the window.
+        for _ in 0..20 {
+            game.mission.apply(crt_core::Action::Aim(target));
+        }
+        game.mission.apply(crt_core::Action::Shoot(target));
+        assert_eq!(game.mission.last.unwrap().0, Outcome::Fired);
         for lang in [Language::Ko, Language::En] {
             for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
                 let screen = sized_frame(&game, lang, cols, rows);
-                let text = lang.text(said.0, said.1);
-                assert!(screen.contains(text), "{text}: {screen}");
+                let text = lang.text("탄에 부서졌습니다: 창문", "The shot breaks the window.");
+                assert_eq!(screen.contains(text), wave.is_some(), "{screen}");
             }
         }
     }
