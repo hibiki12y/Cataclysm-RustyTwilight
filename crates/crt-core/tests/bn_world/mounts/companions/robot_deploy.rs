@@ -752,3 +752,46 @@ fn imported_payloads_require_the_matching_drone_and_revision() {
         assert!(edited.build_nearby(data()).is_err(), "{kind} {payload}");
     }
 }
+
+/// The record of a robot keeps the intelligence that programmed it. Activate
+/// one with 35 and reload it. The same number in a campaign before the common
+/// limit of 100 is refused, because its survivor could not have it.
+#[test]
+fn a_robot_programmed_with_a_high_intelligence_survives_a_reload() {
+    let mut raw = empty_yard(json!([{"typeid":"bot_haulerbot"}]));
+    raw["player"]["int_max"] = json!(35);
+    let new = native(raw).unwrap();
+    let w = activated(&new);
+    assert_eq!(recorded(&w), 35);
+    reloaded(&new, &w);
+
+    let average = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut raw = serde_json::to_value(average).unwrap();
+    rewind(&mut raw, "0.208.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let w = activated(&old);
+    assert_eq!(recorded(&w), 8);
+    reloaded(&old, &w);
+    let mut edited = state(&w);
+    *record(&mut edited) = json!(21);
+    let error = reloading(&old)
+        .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("invalid robot origin"));
+}
+
+fn activated(save: &BnSave) -> World<'static> {
+    let mut w = reloading(save);
+    let id = ids(&w, "bot_haulerbot")[0];
+    w.deploy_robot(id, Some(East)).unwrap().unwrap();
+    w
+}
+
+fn recorded(w: &World) -> u64 {
+    record(&mut state(w)).as_u64().unwrap()
+}
+
+fn record(saved: &mut Value) -> &mut Value {
+    let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
+    &mut zones.values_mut().next().unwrap()["deployments"][0]["intelligence"]
+}

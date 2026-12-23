@@ -164,6 +164,10 @@ struct Target {
 }
 
 impl Input {
+    pub(super) fn abilities(&self) -> [u8; 2] {
+        [self.intelligence, self.perception]
+    }
+
     pub(super) fn valid_target(&self, state: &State, mission: &str, goal: &Goal) -> bool {
         let Some(t) = self.target else { return true };
         let Goal::Assignment(task) = goal else {

@@ -30,7 +30,7 @@ pub(super) struct NativeReading {
         deserialize_with = "crate::present",
         skip_serializing_if = "Option::is_none"
     )]
-    practice: Option<super::practice::Record>,
+    pub(super) practice: Option<super::practice::Record>,
 }
 
 impl NativeReading {

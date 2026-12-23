@@ -33,28 +33,29 @@ pub(super) fn creature_damage(
     units
 }
 
-/// Character::crit_chance with the active survivor's perception.
-fn critical(
-    rolls: &mut Random,
+/// Character::crit_chance with the active survivor's perception. A `clean`
+/// hit beats the dodge roll by half and needs only two of the three chances.
+/// The sum is a probability only while none of the three exceeds one.
+fn critical_chance(
     survivor: Survivor,
     perception: u8,
     weapon_stats: Weapon<'_>,
-    accuracy: f32,
-    dodge: i32,
-) -> bool {
+    clean: bool,
+) -> f64 {
     let weapon = (0.5 + 0.1 * f64::from(weapon_stats.to_hit)).clamp(0.0, 1.0);
-    let stat = 0.25 + 0.01 * f64::from(survivor.dexterity) + 0.02 * f64::from(perception);
+    let stat =
+        (0.25 + 0.01 * f64::from(survivor.dexterity) + 0.02 * f64::from(perception)).min(1.0);
     let skill = (0.25
         + 0.025
             * ((f64::from(survivor.melee) / 2.5).floor() + f64::from(weapon_stats.attack_skill)))
     .min(1.0);
     let triple = weapon * stat * skill;
-    let extra = if hit_roll(rolls, accuracy) > dodge as f32 * 1.5 {
+    let extra = if clean {
         0.5 * (weapon * stat + stat * skill + weapon * skill - 3.0 * triple)
     } else {
         0.0
     };
-    rolls.uniform() < triple + extra
+    triple + extra
 }
 
 #[derive(Clone, Copy, Default)]
@@ -684,14 +685,9 @@ impl<'a> World<'a> {
         let mut blasts = Default::default();
         let primary = cost.is_some();
         let outcome = if report.result == HitResult::Hit {
-            let crit = critical(
-                &mut rolls,
-                survivor,
-                self.perception(),
-                weapon,
-                accuracy,
-                dodge,
-            );
+            let clean = hit_roll(&mut rolls, accuracy) > dodge as f32 * 1.5;
+            let chance = critical_chance(survivor, self.perception(), weapon, clean);
+            let crit = rolls.uniform() < chance;
             if crit {
                 report.result = HitResult::Critical;
             }
@@ -1120,5 +1116,55 @@ impl<'a> World<'a> {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bare fist without skill has a weapon chance of 50% and a skill chance
+    /// of 25%. Compare the total with BN, where the chance from dexterity and
+    /// perception stops at 100%. Higher abilities then change nothing.
+    #[test]
+    fn critical_chance_stops_growing_with_the_abilities() {
+        let fist = Weapon {
+            profile: None,
+            level: 0,
+            attack_skill: 0,
+            bash_skill: 0,
+            cut_skill: 0,
+            stab_skill: 0,
+            to_hit: 0,
+            bash: 0,
+            edge: DamageType::Cut,
+            cutting: 0,
+            piercing: 0,
+            unarmed: true,
+            empty: true,
+            natural: NaturalDamage::default(),
+            condition_multiplier: 1.,
+        };
+        for (dexterity, perception, glancing, clean) in [
+            (8, 8, 0.06125, 0.215625),
+            (20, 20, 0.10625, 0.328125),
+            (25, 25, 0.125, 0.375),
+            (45, 35, 0.125, 0.375),
+            (100, 100, 0.125, 0.375),
+        ] {
+            let survivor = Survivor {
+                strength: 8,
+                dexterity,
+                melee: 0,
+                stamina: 0,
+            };
+            for (hit, expected) in [(false, glancing), (true, clean)] {
+                let chance = critical_chance(survivor, perception, fist, hit);
+                assert!(
+                    (chance - expected).abs() < 1e-12,
+                    "{dexterity}/{perception} {hit}: {chance}"
+                );
+            }
+        }
     }
 }

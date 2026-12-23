@@ -114,6 +114,14 @@ impl Enrollment {
             .map(|s| s * MOVES_PER_TURN)
     }
 
+    /// The intelligence that set the length of a spell course.
+    pub(super) fn intelligence(&self) -> Option<u8> {
+        match self {
+            Self::Spell(course) => Some(course.intelligence),
+            Self::Skill { .. } | Self::Style { .. } => None,
+        }
+    }
+
     pub(super) fn matches_student(&self, training: Option<&Training>) -> bool {
         training.is_some_and(|t| match self {
             Self::Skill { student, skill, .. } => *student <= t.level(skill),
@@ -141,6 +149,12 @@ impl Enrollment {
 }
 
 impl Study {
+    pub(super) fn abilities(self) -> impl Iterator<Item = u8> {
+        [Some(self.intelligence), self.spell.map(|s| s.intelligence)]
+            .into_iter()
+            .flatten()
+    }
+
     /// No supported action reduces a learned skill. A completed lesson must
     /// still be represented by exercise or a promotion, even if the teacher
     /// has since offered another job.

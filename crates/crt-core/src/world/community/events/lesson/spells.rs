@@ -27,7 +27,7 @@ pub(in crate::world::community) struct SpellCourse {
     #[serde(deserialize_with = "Option::deserialize")]
     student: Option<u8>,
     difficulty: u8,
-    intelligence: u8,
+    pub(super) intelligence: u8,
     pub(super) practice_skill: String,
     pub(super) proficiency: u8,
 }
@@ -39,7 +39,7 @@ pub(in crate::world::community) struct SpellCourse {
 pub(super) struct SpellFinish {
     #[serde(deserialize_with = "Option::deserialize")]
     previous: Option<u32>,
-    intelligence: u8,
+    pub(super) intelligence: u8,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

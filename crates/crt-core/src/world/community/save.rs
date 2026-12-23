@@ -53,6 +53,7 @@ impl World<'_> {
         let community = self.community.as_ref().expect("enabled");
         let data = &community.data;
         saved.validate_rescues()?;
+        saved.check_abilities(&self.stat_range())?;
         saved.check_cat_cages(self)?;
         self.validate_native_actions(saved)?;
         self.validate_scenario(saved)?;

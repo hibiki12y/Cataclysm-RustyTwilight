@@ -51,6 +51,15 @@ pub(super) struct Mobility {
     pub(super) job: Option<BuildActivity>,
 }
 
+/// iexamine::chainfence charges 400 moves and gives back ten for each point
+/// of dexterity. More than 40 points also pay for the `landing` behind the
+/// fence. BN even returns the moves beyond that. Here a climb takes time.
+pub(super) fn climbing_cost(dexterity: u8, landing: u32) -> u32 {
+    (400 + landing)
+        .saturating_sub(10 * u32::from(dexterity))
+        .max(1)
+}
+
 impl World<'_> {
     pub fn enable_mobility(&mut self, swimming: u8) -> Result<()> {
         ensure!(
@@ -359,7 +368,7 @@ impl World<'_> {
         let cost = if simple || vault {
             300
         } else {
-            400_u32.saturating_sub(u32::from(s.dexterity) * 10)
+            climbing_cost(s.dexterity, 0)
         };
         self.move_with_effort(target, cost);
         Ok(())

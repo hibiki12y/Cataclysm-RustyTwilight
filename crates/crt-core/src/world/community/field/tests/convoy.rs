@@ -140,6 +140,36 @@ fn convoy_routes_keep_the_old_field_and_reserve_actual_wrecks() {
     }
 }
 
+/// A dexterity of 35 brings the recording down to the 30 minutes that BN
+/// always charges. Stop after ten of them and reload, because the recording
+/// keeps the dexterity. A game before the common limit of 100 refuses 21.
+#[test]
+fn convoy_recording_keeps_a_dexterity_above_twenty() {
+    for (dexterity, moves) in [(35, 30 * 6000), (8, 170 * 6000)] {
+        let (mut initial, route) = setup(42, 0);
+        if dexterity > 20 {
+            initial.enable_wave(crate::Wave::CURRENT).unwrap();
+        }
+        initial.survivor.as_mut().unwrap().dexterity = dexterity;
+        let mut w = initial.clone();
+        accept(&mut w);
+        approach_scene(&mut w, &route);
+        assert_eq!(w.convoy_status().unwrap().moves, moves);
+        w.interact_field().unwrap();
+        restore(&w, &route[0], &initial);
+        let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let recorded = &mut saved["community"]["convoy"]["recording"]["dexterity"];
+        assert_eq!(*recorded, dexterity);
+        *recorded = json!(21);
+        let result = initial
+            .clone()
+            .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| {
+                route[0].fresh(0)
+            });
+        assert_eq!(result.is_ok(), dexterity > 20);
+    }
+}
+
 /// A second data card may be selected. Save after ten minutes, reject a
 /// forged download and turn in only the selected card and original kit.
 #[test]

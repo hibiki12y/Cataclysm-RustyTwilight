@@ -199,6 +199,10 @@ impl Practice {
 }
 
 impl Record {
+    pub(super) fn abilities(&self) -> impl Iterator<Item = u8> + '_ {
+        self.periods.iter().map(|p| p.intelligence)
+    }
+
     pub(super) fn complete(&self) -> bool {
         self.end == End::Finished
     }

@@ -159,6 +159,61 @@ fn costs_never_drop_below_zero_at_the_limit() {
     assert_eq!(w.player().x, at.x + 2);
 }
 
+/// BN makes a shot less exact while perception or dexterity is below 20.
+/// Above that neither helps any more, so three such shooters compare equal.
+#[test]
+fn a_shot_gains_nothing_from_perception_above_twenty() {
+    let spread = |dexterity, perception| {
+        let w = outside(&yard([8, dexterity, 8, perception]));
+        let at = w.player();
+        let target = Point {
+            x: at.x,
+            y: at.y + 4,
+        };
+        w.shot_preview(target).unwrap().dispersion
+    };
+    let best = spread(20, 20);
+    assert!(spread(20, 19) > best);
+    assert!(spread(18, 20) > best);
+    for (dexterity, perception) in [(20, 21), (20, 35), (20, 100), (35, 20), (100, 100)] {
+        assert_eq!(spread(dexterity, perception), best);
+    }
+}
+
+/// Climb a fence of 400 moves with ten moves less for each point of dexterity.
+/// With the settlement rules the floor behind it costs another 100, and a
+/// survivor beyond 40 gets the rest off that. No climb is entirely free.
+#[test]
+fn a_quick_climber_saves_moves_behind_the_fence_too() {
+    let climb = |dexterity, settled| {
+        let save = yard([8, dexterity, 8, 8]);
+        let begin = || {
+            if settled {
+                return outside(&save);
+            }
+            let mut w = start(&save);
+            w.enable_mobility(0).unwrap();
+            w
+        };
+        let mut w = begin();
+        let x = w.player().x;
+        w.climb(East).unwrap();
+        assert_eq!(w.player().x, x + 2);
+        resume(begin(), &w);
+        w.elapsed_moves()
+    };
+    for (dexterity, settled, alone) in [
+        (20, 300, 200),
+        (40, 100, 1),
+        (45, 50, 1),
+        (50, 1, 1),
+        (100, 1, 1),
+    ] {
+        assert_eq!(climb(dexterity, true), settled, "{dexterity}");
+        assert_eq!(climb(dexterity, false), alone, "{dexterity}");
+    }
+}
+
 /// Pay for a class, stop before it begins and learn with an intelligence of
 /// 35. The class records that number, so a save after it must load as well.
 #[test]
@@ -249,5 +304,29 @@ fn a_new_character_still_stops_at_twenty() {
             assert_eq!(s.validate(data()).is_ok(), allowed, "{value}");
             assert_eq!(w.set_survivor(s).is_ok(), allowed, "{value}");
         }
+    }
+}
+
+/// Take the same class before and after the common limit and change the
+/// recorded intelligence to 21. Only the new campaign can contain that.
+#[test]
+fn an_earlier_campaign_refuses_a_recorded_ability_above_twenty() {
+    let new = training::teacher_with("TALK_REFUGEE_Uyen_1", 1800, 0, |_| {});
+    for (save, allowed) in [(older(&new, "0.208.0"), false), (stored(&new), true)] {
+        let mut w = training::start_class(&save);
+        w.interact_npc(1, training::study()).unwrap();
+        w.interact_npc(1, NpcAction::ResumeLesson).unwrap();
+        let mut w = training::reload(&w, &save);
+        w.advance_time(100).unwrap();
+        let saved = String::from_utf8(bytes(&w)).unwrap();
+        let study = r#","intelligence":8,"level""#;
+        assert!(saved.contains(study));
+        let forged = saved.replace(study, r#","intelligence":21,"level""#);
+        let result = training::start_class(&save)
+            .restore_snapshot(&serde_json::from_str(&forged).unwrap(), |_| unreachable!());
+        let range = result
+            .err()
+            .is_some_and(|e| format!("{e:#}").contains("ability outside"));
+        assert_eq!(range, !allowed);
     }
 }

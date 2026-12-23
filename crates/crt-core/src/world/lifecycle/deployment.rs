@@ -7,7 +7,7 @@ use crate::{
     character::RobotItemState,
     fingerprint::Fingerprint,
     random::Random,
-    world::{items::snapshot::Ids, mounts::Allegiance, STATS},
+    world::{items::snapshot::Ids, mounts::Allegiance},
     Catalog, Direction, ItemDefinition, MonsterDefinition, Outcome, Point, SpawnKind,
 };
 use anyhow::{ensure, Context, Result};
@@ -171,8 +171,7 @@ impl Birth {
             .context("missing robot item")?;
         let (rule, def) = robot(data, item).context("unknown robot deployment")?;
         ensure!(
-            STATS.contains(&self.intelligence)
-                && u64::from(self.skill) <= 10 * rule.skills.len() as u64
+            u64::from(self.skill) <= 10 * rule.skills.len() as u64
                 && self
                     .state
                     .as_ref()
@@ -380,7 +379,8 @@ impl<'a> World<'a> {
                         && times.insert(birth.at)
                         && zone.map.at(birth.center).is_some()
                         && zone.map.at(birth.position).is_some()
-                        && super::distance(birth.center, birth.position) == 1,
+                        && super::distance(birth.center, birth.position) == 1
+                        && self.stat_range().contains(&birth.intelligence),
                     "invalid robot origin"
                 );
                 earliest = birth.at + 1;

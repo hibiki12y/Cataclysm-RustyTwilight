@@ -5,7 +5,10 @@ use super::{
     finish, CommunityCatalog, EventState, Goal, Npc, Objective, Phase, Quest, QuestStatus,
 };
 use anyhow::{ensure, Context, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+};
 
 fn initial(saved: &Npc, source: Option<&Npc>, catalog: &CommunityCatalog) -> Npc {
     let mut n = saved.clone();
@@ -23,7 +26,41 @@ fn initial(saved: &Npc, source: Option<&Npc>, catalog: &CommunityCatalog) -> Npc
     n
 }
 
+impl EventState {
+    /// Every ability of the survivor that this journal keeps. The replay
+    /// has no world, so it only refuses what no campaign can contain.
+    fn abilities(&self) -> impl Iterator<Item = u8> + '_ {
+        let steps = self.history.iter().flat_map(|step| {
+            let claim = step.claim.iter().flat_map(|c| c.abilities());
+            let study = match step.phase {
+                Phase::Study(work) => Some(work),
+                _ => None,
+            };
+            let course = step.lesson.iter().filter_map(|l| l.intelligence());
+            claim
+                .chain(study.into_iter().flat_map(|w| w.abilities()))
+                .chain(course)
+        });
+        steps.chain(self.spell_training.iter().flat_map(|t| t.abilities()))
+    }
+}
+
 impl State {
+    /// Games before a wider range of abilities never recorded one beyond theirs.
+    pub(in crate::world::community) fn check_abilities(
+        &self,
+        range: &RangeInclusive<u8>,
+    ) -> Result<()> {
+        ensure!(
+            self.events
+                .iter()
+                .flat_map(EventState::abilities)
+                .all(|n| range.contains(&n)),
+            "recorded ability outside {range:?}"
+        );
+        Ok(())
+    }
+
     pub(in crate::world::community) fn recruited(&self, id: u32) -> bool {
         self.events.as_ref().is_some_and(|e| e.allies.contains(&id))
     }

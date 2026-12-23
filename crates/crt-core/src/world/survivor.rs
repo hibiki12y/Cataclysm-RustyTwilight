@@ -12,7 +12,8 @@ use crate::{ArmorStats, BodyPart, Catalog, Side, WeaponStats};
 const NEW_STATS: RangeInclusive<u8> = 1..=20;
 
 /// The same abilities in a game. BN only limits them while a character is
-/// created and has no upper bound later. This one keeps every formula exact.
+/// created and has no upper bound later. This one leaves room for the sums
+/// and products of a byte. A formula that BN stops earlier has its own limit.
 /// A record that knows its world asks [`World::stat_range`] instead.
 pub(crate) const STATS: RangeInclusive<u8> = 1..=100;
 

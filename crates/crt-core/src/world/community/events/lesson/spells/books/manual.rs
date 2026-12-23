@@ -17,7 +17,7 @@ pub(super) struct Session {
     spell: String,
     previous: u32,
     duration: SpellPracticeDuration,
-    record: Record,
+    pub(super) record: Record,
 }
 
 fn begin(
