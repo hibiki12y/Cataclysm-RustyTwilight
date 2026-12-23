@@ -19,6 +19,7 @@ pub use super::combat::AttackSource;
 pub use super::combat::CombatReport;
 pub use super::combat::Combatant;
 pub use super::combat::DamageReport;
+pub use super::combat::{CoverEffect, CoverHit, CoverKind};
 pub use super::combat::EquipmentBlock;
 pub use super::combat::Gunshot;
 pub use super::combat::HitResult;

@@ -334,12 +334,18 @@ fn validate_path(
                 }
                 Combatant::Resident(_) => attack.part.is_some() == hit && attack.block.is_none(),
             };
+            // From the cover rules on a shot at a vehicle is one blow at one
+            // part of the mount, stab or heat.
+            let at_part = world.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE)
+                && matches!(attack.defender, Combatant::Vehicle(_))
+                && matches!(attack.damage.as_slice(), [row]
+                    if matches!(row.kind, crate::DamageType::Stab | crate::DamageType::Heat));
             ensure!(
                 gun.shots_at(world.distance_to(origin, aim)).is_some()
                     && target_ok
-                    && (!hit || attack.damage.len() == round.shot.damage.len())
+                    && (!hit || at_part || attack.damage.len() == round.shot.damage.len())
                     && (attack.result != HitResult::Critical || !gun.no_crits)
-                    && attack
+                    && (at_part || attack
                         .damage
                         .iter()
                         .zip(&round.shot.damage)
@@ -348,7 +354,7 @@ fn validate_path(
                             let cap = if gun.no_crits { 1.1 } else { 1.5 };
                             row.kind == u.kind
                                 && row.raw <= (f64::from(u.amount) * cap).round() as u16
-                        }),
+                        })),
                 "invalid firearm projectile"
             );
             round.shot.range
@@ -550,6 +556,19 @@ pub(super) fn validate_ranged(
                 && report.thrown.map_or(true, |id| id > 0 && id <= last_id),
             "invalid projectile report"
         );
+        if let Some(hit) = &report.cover {
+            use crate::CoverKind;
+            ensure!(
+                w.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE)
+                    && report.path.contains(&hit.at)
+                    && match hit.kind {
+                        CoverKind::Terrain => data.terrain(&hit.id).is_some(),
+                        CoverKind::Furniture => data.furniture(&hit.id).is_some(),
+                        CoverKind::Vehicle => w.vehicle_part_item(&hit.id).is_some(),
+                    },
+                "invalid cover report"
+            );
+        }
     }
     Ok(())
 }

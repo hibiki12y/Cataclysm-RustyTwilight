@@ -37,6 +37,8 @@ pub struct RangedPreview {
     pub move_cost: u32,
     pub aim_cost: u32,
     pub blocked_at: Option<Point>,
+    /// The first square on the way that can take part of the shot.
+    pub cover_at: Option<Point>,
     /// Shots possible with the current load, distinct from pellets per shot.
     pub shots: u16,
     pub burst_penalty: u32,
@@ -67,6 +69,13 @@ pub struct RangedReport {
     pub thrown: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst: Option<BurstReport>,
+    /// What the first projectile broke or went through.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cover: Option<crate::CoverHit>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
@@ -474,6 +483,7 @@ impl World<'_> {
             burst_penalty,
             move_cost,
             blocked_at: self.blocked_at(target),
+            cover_at: self.cover_at(target),
             dispersion: dispersion.maximum(),
         };
         Ok(Shot {
@@ -571,6 +581,7 @@ impl World<'_> {
             aim_cost: 0,
             dispersion: u32::try_from(dispersion).unwrap_or(u32::MAX),
             blocked_at: self.blocked_at(target),
+            cover_at: self.cover_at(target),
         })
     }
 

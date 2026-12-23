@@ -10,6 +10,7 @@ mod cables;
 pub use cables::{CableOption, VehicleCable};
 mod comfort;
 mod damage;
+pub(in crate::world) use damage::PartShot;
 pub use damage::BrokenPart;
 mod data;
 mod drive;
@@ -315,7 +316,11 @@ impl World<'_> {
                 hash.record(&(&part.item, item.battery, item.container))?;
             }
         }
-        let reads = self.systems().reads();
+        let mut reads = self.systems().reads();
+        // Shots read the stab and heat resistance and find rotors.
+        if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
+            reads.extend(["damage_reduction", "rotor_diameter"]);
+        }
         if !reads.is_empty() {
             data.record_extra(&mut hash, &reads)?;
         }
@@ -370,6 +375,11 @@ impl World<'_> {
             aisle |= def.flags.contains("AISLE");
         }
         aisle
+    }
+    /// The item of a part that the vehicle rules of this game have.
+    pub(in crate::world) fn vehicle_part_item(&self, id: &str) -> Option<&str> {
+        let part = self.fleet.as_ref()?.data.parts().get(id)?;
+        Some(&part.item)
     }
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
         self.vehicle_mount_flag(p, "OBSTACLE")

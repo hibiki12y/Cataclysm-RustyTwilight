@@ -4,14 +4,16 @@
 mod payloads;
 
 use super::{
-    AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random, Target,
+    line_beyond, AttackPath, AttackReport, AttackSource, Combatant, DamageReport, Gunshot,
+    HitResult, Impact, Passed, Random, Reach, Target,
 };
-use crate::catalog::{Firearm, Round};
+use crate::catalog::{Energy, Firearm, FlightTags, Round};
 use crate::{
     world::ranged::{
         angle,
         flight::{normal_dispersion, partial_dodge},
     },
+    world::gates,
     BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
     MOVES_PER_TURN,
 };
@@ -64,36 +66,7 @@ impl Shot<'_> {
         let extend = !matches!(self.special(), Some(Acid | Boomer));
         let mut path = Vec::new();
         if self.error < 1.0 {
-            path.extend(self.origin.line_to(self.aim));
-            if extend {
-                // Continue along the same line. Computing a new endpoint
-                // from a circular radius can turn a square-distance shot
-                // back toward the shooter or bend it at the map edge.
-                let dx = self.aim.x as i32 - self.origin.x as i32;
-                let dy = self.aim.y as i32 - self.origin.y as i32;
-                let mut repetition = 1;
-                'ray: while path.len() < usize::from(self.range) {
-                    for p in self.origin.line_to(self.aim) {
-                        let x = i32::from(p.x) + dx * repetition;
-                        let y = i32::from(p.y) + dy * repetition;
-                        if !(0..i32::from(w.map.width())).contains(&x)
-                            || !(0..i32::from(w.map.height())).contains(&y)
-                        {
-                            break 'ray;
-                        }
-                        let q = Point {
-                            x: x as u16,
-                            y: y as u16,
-                        };
-                        if w.distance_to(self.origin, q) > self.range {
-                            break 'ray;
-                        }
-                        path.push(q);
-                    }
-                    repetition += 1;
-                }
-            }
-            return path;
+            return line_beyond(w, self.origin, self.aim, self.range, extend);
         }
         let sign = if self.special().is_none() {
             self.delta.signum()
@@ -355,6 +328,12 @@ impl World<'_> {
         if let (true, Combatant::Monster(id)) = (mounted, &report.defender) {
             report.aimed_mount = Some(id.clone());
         }
+        // The spray of a boomer goes on as before: it is no projectile that
+        // loses anything to what it crosses.
+        if kind != Some(Boomer) && self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            self.fly_monster_shot(&shot, path, report, steps, now);
+            return;
+        }
         // Residents and vehicles stop every shot, but only an aimed one hits them.
         let stopper = matches!(shot.defender, Target::Resident(_) | Target::Vehicle { .. })
             .then_some(shot.aim);
@@ -433,7 +412,8 @@ impl World<'_> {
         let landing = path.landing;
         report.trajectory = Some(path);
         if let Some((defender, error)) = contact {
-            self.projectile_contact(&shot, report, defender, error, now);
+            let left = (None, Vec::new());
+            self.projectile_contact(&shot, report, defender, error, now, left);
         } else {
             self.record_blow(report);
         }
@@ -442,6 +422,159 @@ impl World<'_> {
         }
     }
 
+    /// The flight of a monster's projectile from the cover rules on: each
+    /// square takes what it takes, and every body on the way is reported.
+    fn fly_monster_shot(
+        &mut self,
+        shot: &Shot<'_>,
+        mut path: AttackPath,
+        missed: AttackReport,
+        steps: Vec<Point>,
+        now: u64,
+    ) {
+        let kind = shot.special();
+        let mut energy = match shot.payload {
+            Payload::Bullet { round, .. } => Energy::of_shot(&round.shot),
+            Payload::Special { damage, .. } => Energy::of_units(
+                &[DamageUnit {
+                    kind: DamageType::Acid,
+                    amount: damage,
+                    penetration: 0,
+                }],
+                FlightTags {
+                    no_overshoot: true,
+                    ..Default::default()
+                },
+            ),
+        };
+        let mut report = missed.clone();
+        let mut reported = false;
+        let mut before = shot.origin;
+        let mut reach = Reach::new(steps.len(), energy.tire());
+        let mut moving = true;
+        let at_vehicle = matches!(shot.defender, Target::Vehicle { .. });
+        for (i, p) in steps.into_iter().enumerate() {
+            if !reach.covers(i)
+                || !(moving || energy.tags.stream)
+                || self.map.resident(p).is_none()
+            {
+                break;
+            }
+            path.path.push(p);
+            // Residents stop every shot, but only an aimed one hits them.
+            let resident = self.npc_at(p).is_some();
+            if resident && !(matches!(shot.defender, Target::Resident(_)) && p == shot.aim) {
+                break;
+            }
+            before = std::mem::replace(&mut path.landing, p);
+            // A deflected friendly shot also stops short of a protected actor.
+            if matches!(shot.payload, Payload::Bullet { friendly: true, .. })
+                && self.protected_square(p)
+            {
+                break;
+            }
+            let creature = if p == shot.aim {
+                (!at_vehicle).then(|| (shot.defender, shot.size, shot.miss()))
+            } else if let Some(other @ Target::Monster(_)) = self.target_at(p) {
+                let size = self.defender_size(other);
+                let random = self.combat_state().rolls.uniform();
+                let miss = ((0.1 + random * (1.4 - shot.miss())) / size).max(0.4);
+                Some((other, size, miss))
+            } else {
+                None
+            };
+            if let Some((mut defender, size, miss)) = creature.filter(|c| c.2 < 1.0) {
+                if p == shot.aim
+                    && report.aimed_mount.is_some()
+                    && self
+                        .rider_hit_denominator()
+                        .is_some_and(|n| self.combat_state().rolls.below(n) == 0)
+                {
+                    defender = Target::Player;
+                }
+                let dodge = self.projectile_dodge(defender, now);
+                let total = miss + partial_dodge(dodge, shot.speed(), &mut self.combat_state().rolls);
+                let dodged = total >= 1.0;
+                if !dodged || p == shot.aim {
+                    report.defender = self.combatant(defender);
+                    report.attack_roll = (1000. * size) as i32;
+                    report.dodge_roll = (1000. * total * size) as i32;
+                }
+                if dodged {
+                    if p == shot.aim {
+                        report.result = HitResult::Dodge;
+                    }
+                } else {
+                    let mut hit = report.clone();
+                    hit.result = HitResult::Hit;
+                    hit.trajectory = Some(path.clone());
+                    let base = match shot.payload {
+                        Payload::Bullet { round, .. } => Some(energy.shot(&round.shot)),
+                        Payload::Special { .. } => None,
+                    };
+                    let units = energy.units();
+                    let passed =
+                        self.projectile_contact(shot, hit, defender, total, now, (base, units));
+                    reported = true;
+                    let Some(passed) = passed else {
+                        break;
+                    };
+                    energy.through_body(passed.scale, passed.passed);
+                    moving = energy.total() > 0.0 && !energy.tags.stops;
+                    reach.tired(&mut energy);
+                }
+                continue;
+            }
+            let total = energy.total();
+            let mut rolls = self.combat_state().rolls;
+            let met = self.shoot_square(shot.origin, p, &mut energy, p == shot.aim, &mut rolls);
+            self.combat_state().rolls = rolls;
+            if let (Target::Vehicle { .. }, true, Some(part)) =
+                (shot.defender, p == shot.aim, met.part)
+            {
+                // The one blow at the mount is the report of the hit.
+                let mut hit = report.clone();
+                hit.result = HitResult::Hit;
+                hit.damage.push(DamageReport {
+                    kind: part.kind,
+                    raw: part.amount,
+                    blocked: part.amount - part.lost,
+                    dealt: part.lost,
+                });
+                hit.trajectory = Some(path.clone());
+                self.record_blow(hit);
+                reported = true;
+            }
+            let left = energy.total();
+            moving = left > 0.0 || energy.tags.no_damage && !self.shot_solid(p);
+            if left < total {
+                reach.tired(&mut energy);
+            }
+            if !moving
+                && self.shot_solid(p)
+                && !self
+                    .map
+                    .resident(p)
+                    .is_some_and(|c| c.terrain.flags.contains("THIN_OBSTACLE"))
+            {
+                break;
+            }
+        }
+        if path.landing != shot.origin && self.shot_solid(path.landing) {
+            path.landing = before;
+        }
+        let landing = path.landing;
+        if !reported {
+            report.trajectory = Some(path);
+            self.record_blow(report);
+        }
+        if kind == Some(Acid) && self.hazard_fields_enabled() {
+            self.acid_splash(landing);
+        }
+    }
+
+    /// Deliver a hit. `now_left` is what a projectile still carries after what
+    /// it crossed: its cartridge and damage. Returns what the body let through.
     fn projectile_contact(
         &mut self,
         shot: &Shot<'_>,
@@ -449,17 +582,20 @@ impl World<'_> {
         defender: Target,
         error: f64,
         now: u64,
-    ) {
+        now_left: (Option<crate::ShotStats>, Vec<DamageUnit>),
+    ) -> Option<Passed> {
         let kind = shot.special();
         if kind == Some(Boomer) {
             if defender == Target::Player && self.combat_effects_enabled() {
                 self.inflict(CombatCondition::Blinded, now, 12);
             }
             self.combat_state().record(report);
-            return;
+            return None;
         }
         let part = hit_location(error, &mut self.combat_state().rolls);
         let mut scale = severity(error);
+        let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
+        let (left_shot, left_units) = now_left;
         let (mut units, cartridge) = match shot.payload {
             Payload::Bullet { gun, round, .. } => {
                 if gun.no_crits {
@@ -469,16 +605,22 @@ impl World<'_> {
                 } else if error <= 0.1 {
                     report.result = HitResult::Critical;
                 }
-                (round.shot.damage.clone(), Some(&round.shot))
+                let cartridge = left_shot.as_ref().unwrap_or(&round.shot);
+                (cartridge.damage.clone(), Some(cartridge))
             }
             Payload::Special { damage, .. } => {
                 if kind == Some(AcidAccurate) {
                     scale = 1.0;
                 }
+                let amount = if cover {
+                    left_units.first().map_or(0, |u| u.amount)
+                } else {
+                    damage
+                };
                 (
                     vec![DamageUnit {
                         kind: DamageType::Acid,
-                        amount: damage,
+                        amount,
                         penetration: 0,
                     }],
                     None,
@@ -489,6 +631,7 @@ impl World<'_> {
         {
             scale = scale.min(1.25);
         }
+        let grade = scale as f32;
         if error > 0.8 {
             for unit in &mut units {
                 unit.amount = (f64::from(unit.amount) * scale).round() as u16;
@@ -506,9 +649,12 @@ impl World<'_> {
             Target::Resident(id) => {
                 report.part = Some(part);
                 self.hit_resident(id, report, impact);
-                return;
+                return self.passed(grade);
             }
-            Target::Vehicle { id, part } => return self.hit_vehicle(id, part, report, impact),
+            Target::Vehicle { id, part } => {
+                self.hit_vehicle(id, part, report, impact);
+                return None;
+            }
         };
         if let Some(slot) = slot {
             let i = self.monster_index(slot).expect("struck monster");
@@ -528,7 +674,7 @@ impl World<'_> {
                         .min(now.saturating_add(1800 * u64::from(MOVES_PER_TURN)));
                 }
             }
-            return;
+            return self.passed(grade);
         }
         let buffs = self.martial_bonuses(self.weapon(), now);
         let guard = self.incoming_guard(now, part, impact.units, &buffs, true);
@@ -560,6 +706,20 @@ impl World<'_> {
             };
             self.inflict(CombatCondition::Blinded, now, duration as u16);
         }
+        self.passed(grade)
+    }
+
+    /// What armor let through of the blow that was recorded last.
+    fn passed(&mut self, scale: f32) -> Option<Passed> {
+        let report = self.combat_state().report.as_ref()?;
+        let rows = &report.attacks.last()?.damage;
+        Some(Passed {
+            scale,
+            passed: rows
+                .iter()
+                .map(|row| u32::from(row.raw.saturating_sub(row.blocked)))
+                .sum(),
+        })
     }
 
     fn acid_splash(&mut self, center: Point) {

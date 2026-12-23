@@ -21,7 +21,9 @@ use crate::{
     overmap::{LevelCoord, Vertical},
     random::Random,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
-    Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, InjuryKind, Point, MOVES_PER_TURN,
+    character::StartingItem, Bash, BodyPart, Cell, DamageType, DamageUnit, Definition,
+    InjuryKind, ItemSource, Point,
+    MOVES_PER_TURN,
 };
 
 /// The rule wave that lets a broken support bring down what it carried.
@@ -43,6 +45,13 @@ pub struct Collapse {
     pub vehicle: bool,
 }
 
+/// One layer of a square.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::world) enum Layer {
+    Furniture,
+    Terrain,
+}
+
 /// What hits a tile.
 #[derive(Clone, Copy)]
 enum Blow {
@@ -50,6 +59,8 @@ enum Blow {
     Force(u16),
     /// A blast, which only has to reach the lowest resistance.
     Pressure(u16),
+    /// A shot that breaks one layer without a resistance roll.
+    Certain(Layer),
 }
 
 /// One square of one visited floor.
@@ -184,17 +195,59 @@ impl<'a> World<'a> {
     /// resistance, debris, collapse.
     fn smash(&mut self, p: Point, blow: Blow, rolls: &mut Random) -> Result<Wreck> {
         let pressure = matches!(blow, Blow::Pressure(_));
-        let (cell, bash) = self.bash_result(p, pressure)?;
-        let [low, high] = self.resistance(p, bash);
+        // A full stack is lost in a blast or a shot.
+        let lossy = !matches!(blow, Blow::Force(_));
+        let (cell, bash) = match blow {
+            Blow::Certain(Layer::Terrain) => {
+                let mut bare = self.map.at(p).context("outside the map")?;
+                let furniture = bare.furniture.take();
+                let (mut cell, bash) = self.wreckage(self.active_zone(), p, bare, false)?;
+                cell.furniture = furniture;
+                (cell, bash)
+            }
+            _ => self.bash_result(p, pressure)?,
+        };
         let broken = match blow {
-            Blow::Force(n) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
-            Blow::Pressure(n) => n >= low,
+            Blow::Certain(_) => true,
+            Blow::Force(n) | Blow::Pressure(n) => {
+                let [low, high] = self.resistance(p, bash);
+                match blow {
+                    Blow::Force(_) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
+                    _ => n >= low,
+                }
+            }
         };
         if !broken {
             return Ok(Wreck::default());
         }
-        let carried = self.map.at(p).is_some_and(|c| supports(c.terrain));
-        let drops = debris(bash, rolls);
+        let before = self.map.at(p).context("outside the map")?;
+        let carried = supports(before.terrain);
+        // From the cover rules on a tile drops its whole item group.
+        let grouped = self.in_wave(super::gates::COMBAT_COVER_DAMAGE);
+        let pieces = if grouped {
+            let layer = match blow {
+                Blow::Certain(layer) => layer,
+                _ if before
+                    .furniture
+                    .is_some_and(|f| self.bash_rule(f).is_some()) =>
+                {
+                    Layer::Furniture
+                }
+                _ => Layer::Terrain,
+            };
+            let def = match layer {
+                Layer::Furniture => before.furniture.context("no furniture")?,
+                Layer::Terrain => before.terrain,
+            };
+            self.tile_drops(def, rolls)?
+        } else {
+            Vec::new()
+        };
+        let drops = if grouped {
+            Vec::new()
+        } else {
+            debris(bash, rolls)
+        };
         let i = index(&self.map, p);
         self.site_mut().crops.remove(&i);
         self.edit_site(p, cell);
@@ -209,6 +262,12 @@ impl<'a> World<'a> {
                 }
             }
         }
+        for item in pieces {
+            let placed = self.place_overflowing(p, std::slice::from_ref(&item), true);
+            if !lossy {
+                placed?;
+            }
+        }
         let mut hurts = Vec::new();
         if self.in_wave(WAVE) && carried && !supports(cell.terrain) {
             let zone = self.active_zone().to_owned();
@@ -216,6 +275,129 @@ impl<'a> World<'a> {
             self.refresh_senses();
         }
         Ok(Wreck { broken, hurts })
+    }
+
+    /// The items that a broken tile leaves, drawn from its item group.
+    fn tile_drops(&self, def: &Definition, rolls: &mut Random) -> Result<Vec<StartingItem>> {
+        let Some(group) = def.site.whole.drops.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let catalog = self.map.catalog();
+        Ok(ItemSource::try_from(group.clone())?
+            .pieces(catalog, rolls)?
+            .into_iter()
+            .filter(|piece| {
+                catalog.item_kind(&piece.id).is_some()
+                    && catalog.spawn_enabled(crate::SpawnKind::Item, &piece.id)
+            })
+            .map(|piece| StartingItem {
+                count: piece
+                    .charges
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(1)
+                    .max(1),
+                id: piece.id,
+                ..Default::default()
+            })
+            .collect())
+    }
+
+    /// The layer breaks for certain, as a shot breaks cover. An error means
+    /// that it cannot break, for example under stairs.
+    pub(in crate::world) fn shatter(
+        &mut self,
+        p: Point,
+        layer: Layer,
+        rolls: &mut Random,
+    ) -> Result<()> {
+        if self.settlement.is_none() {
+            return Ok(());
+        }
+        let cell = self.map.at(p).context("outside the map")?;
+        let def = match layer {
+            Layer::Furniture => cell.furniture.context("no furniture")?,
+            Layer::Terrain => cell.terrain,
+        };
+        let max = self.bash_rule(def).context("nothing to bash")?.max;
+        let wreck = self.smash(p, Blow::Certain(layer), rolls)?;
+        self.deal(wreck.hurts);
+        if let Some(volume) = def.site.whole.noise(max).filter(|_| wreck.broken) {
+            self.noise(p, volume, self.elapsed_moves);
+        }
+        Ok(())
+    }
+
+    /// BN `bash( p, force )` as a shot gives it, with the dice of the shot.
+    /// True if a tile broke.
+    pub(in crate::world) fn shot_bash(&mut self, p: Point, force: u16, rolls: &mut Random) -> bool {
+        let Some(cell) = self.map.resident(p) else {
+            return false;
+        };
+        // A sealed tile is hit first and keeps its contents.
+        let sealed = has_flag(cell, "SEALED");
+        let mut broke = sealed && self.ordinary_blow(p, force, rolls);
+        let mut solid = self.tear_web(p) > 0;
+        // The glass rule of blasts goes here.
+        if self.vehicle_at(p).is_some() {
+            self.shoot_vehicle(p, force, DamageType::Bash, true, rolls);
+            self.noise(p, 70, self.elapsed_moves);
+            solid = true;
+        }
+        if !sealed && !solid {
+            broke = self.ordinary_blow(p, force, rolls);
+        }
+        broke
+    }
+
+    fn ordinary_blow(&mut self, p: Point, force: u16, rolls: &mut Random) -> bool {
+        let (Some(cell), true) = (self.map.resident(p), self.settlement.is_some()) else {
+            return false;
+        };
+        let def = cell
+            .furniture
+            .filter(|f| self.bash_rule(f).is_some())
+            .unwrap_or(cell.terrain);
+        let at = self.elapsed_moves;
+        match self.smash(p, Blow::Force(force), rolls) {
+            Ok(wreck) if wreck.broken => {
+                self.deal(wreck.hurts);
+                if let Some(volume) = def.site.whole.noise(force) {
+                    self.noise(p, volume, at);
+                }
+                true
+            }
+            Ok(_) => {
+                let volume = def.site.whole.fail_volume.unwrap_or(70).min(120);
+                self.noise(p, volume, at);
+                self.turn_over(p, force, rolls);
+                false
+            }
+            Err(_) => {
+                if self.shot_solid(p) {
+                    self.noise(p, 80, at);
+                }
+                false
+            }
+        }
+    }
+
+    /// BN BASH_TRANSFORM: furniture that holds can turn into another one.
+    fn turn_over(&mut self, p: Point, force: u16, rolls: &mut Random) {
+        let Some(mut cell) = self.map.resident(p) else {
+            return;
+        };
+        let Some(furniture) = cell.furniture.filter(|f| f.flags.contains("BASH_TRANSFORM")) else {
+            return;
+        };
+        let max = u64::from(self.bash_rule(furniture).map_or(0, |b| b.max)).max(1);
+        if rolls.below(100) + 1 > u64::from(force) * 100 / max {
+            return;
+        }
+        let next = furniture.site.transforms_into.as_deref();
+        if let Some(next) = next.and_then(|id| self.map.catalog().furniture(id)) {
+            cell.furniture = Some(next);
+            self.edit_site(p, cell);
+        }
     }
 
     /// Resolve a data-defined transition before changing the map or rolling
@@ -267,11 +449,11 @@ impl<'a> World<'a> {
         mut cell: Cell<'a>,
         collapse: bool,
     ) -> Result<(Cell<'a>, &'a Bash)> {
-        if let Some(bash) = cell.furniture.and_then(|f| f.site.bash.as_ref()) {
+        if let Some(bash) = cell.furniture.and_then(|f| self.bash_rule(f)) {
             cell.furniture = self.broken_furniture(bash)?;
             return Ok((cell, bash));
         }
-        let rule = cell.terrain.site.bash.as_ref();
+        let rule = self.bash_rule(cell.terrain);
         let bash = rule.context("nothing to bash")?;
         ensure!(collapse || !bash.below, "nothing to bash");
         cell.terrain = match bash.terrain.as_deref().filter(|&id| id != "t_null") {

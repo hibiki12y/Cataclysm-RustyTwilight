@@ -22,7 +22,7 @@ pub(super) use network::Wiring;
 mod processing;
 mod save;
 mod sites;
-mod smash;
+pub(in crate::world) mod smash;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{items::has_flag, World};
+use super::{gates, items::has_flag, World};
 use crate::{
     crafting::{Consumption, RecipeCatalog},
     random::Random,
@@ -284,6 +284,9 @@ impl<'a> World<'a> {
         let mut rules = data.site_hash(calendar)?;
         if self.in_wave(smash::WAVE) {
             rules = data.smash_hash(rules)?;
+        }
+        if self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            rules = data.cover_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,

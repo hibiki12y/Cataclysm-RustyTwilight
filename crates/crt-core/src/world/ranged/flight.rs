@@ -3,8 +3,14 @@
 
 use super::{angle, Dispersion, RangedReport, MAX_RECOIL};
 use crate::{
-    random::Random, world::combat::Impact, AttackReport, AttackSource, Combatant, DamageUnit,
-    HitResult, Outcome, Point, ShotStats, Side, World,
+    catalog::{Energy, FlightTags},
+    random::Random,
+    world::{
+        combat::{line_beyond, CoverHit, Impact, Passed, Reach},
+        gates,
+    },
+    AttackReport, AttackSource, Combatant, DamageUnit, HitResult, MonsterAttitude, Outcome, Point,
+    ShotStats, Side, World,
 };
 
 impl Dispersion {
@@ -60,6 +66,36 @@ struct Flight {
     landing: Point,
     /// A projectile can pass several dodging creatures before the first hit.
     contacts: Vec<Contact>,
+    cover: Option<CoverHit>,
+}
+
+/// One projectile under way.
+struct Flying<'a> {
+    target: Point,
+    delta: f64,
+    wide: bool,
+    speed: u16,
+    /// The range of a gun. A throw ends at its target.
+    range: Option<u16>,
+    /// Whether the end point is aimed at, which a thrown item never is.
+    aimed: bool,
+    /// It carries an item that can stick in a body.
+    carries: bool,
+    energy: Energy,
+    base: Option<&'a ShotStats>,
+}
+
+impl Flying<'_> {
+    /// The damage as it is now, with the cartridge behind it for a gun.
+    fn round(&self) -> (Vec<DamageUnit>, Option<ShotStats>) {
+        match self.base {
+            Some(base) => {
+                let shot = self.energy.shot(base);
+                (shot.damage.clone(), Some(shot))
+            }
+            None => (self.energy.units(), None),
+        }
+    }
 }
 
 struct Contact {
@@ -91,6 +127,36 @@ impl World<'_> {
         self.vehicle_opaque(p) || self.map.at(p).and_then(|c| c.move_cost()).is_none()
     }
 
+    /// The squares that the preview draws: from the cover rules on up to the
+    /// first square that no shot can get through.
+    pub fn shot_path(&self, target: Point) -> Vec<Point> {
+        if !self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            return self.projectile_path(target);
+        }
+        if target == self.player || self.map.at(target).is_none() {
+            return Vec::new();
+        }
+        let mut path = Vec::new();
+        for p in self.player.line_to(target) {
+            path.push(p);
+            if self.shot_wall_for_sure(p) {
+                break;
+            }
+        }
+        path
+    }
+
+    /// The first square before the end of the preview that can take part of a
+    /// shot, so that its aim is not clear.
+    pub(super) fn cover_at(&self, target: Point) -> Option<Point> {
+        if !self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            return None;
+        }
+        self.shot_path(target)
+            .into_iter()
+            .find(|&p| self.shot_cover(p))
+    }
+
     /// Include the first solid obstacle. A transparent window can stop a shot,
     /// and an opaque, walkable square does not necessarily stop one.
     pub fn projectile_path(&self, target: Point) -> Vec<Point> {
@@ -108,7 +174,14 @@ impl World<'_> {
     }
 
     pub(super) fn blocked_at(&self, target: Point) -> Option<Point> {
-        self.player.line_to(target).find(|&p| self.obstacle(p))
+        let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
+        self.player.line_to(target).find(|&p| {
+            if cover {
+                self.shot_wall_for_sure(p)
+            } else {
+                self.obstacle(p)
+            }
+        })
     }
 
     pub(in crate::world) fn target_size(&self, index: usize, wide: bool) -> f64 {
@@ -126,14 +199,8 @@ impl World<'_> {
         [0.05, 0.1, 0.25, 0.5, 0.75, 1.0][rank - harder]
     }
 
-    fn flight(
-        &self,
-        target: Point,
-        delta: f64,
-        wide: bool,
-        speed: u16,
-        rolls: &mut Random,
-    ) -> Flight {
+    /// How far off the shot is at the target, and where it goes.
+    fn aimed_square(&self, target: Point, delta: f64) -> (f64, Point) {
         let from = self.player;
         let distance = f64::from(self.distance_to(from, target));
         let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
@@ -152,11 +219,25 @@ impl World<'_> {
                 y: y.min(self.map.height() - 1),
             }
         };
+        (error, end)
+    }
+
+    fn flight(
+        &self,
+        target: Point,
+        delta: f64,
+        wide: bool,
+        speed: u16,
+        rolls: &mut Random,
+    ) -> Flight {
+        let from = self.player;
+        let (error, end) = self.aimed_square(target, delta);
         let mut flight = Flight {
             path: Vec::new(),
             impact: from,
             landing: from,
             contacts: Vec::new(),
+            cover: None,
         };
         for point in self.projectile_path(end) {
             flight.path.push(point);
@@ -209,12 +290,149 @@ impl World<'_> {
         flight
     }
 
+    /// The flight of one projectile from the cover rules on: every square
+    /// takes what it takes, and creatures are hit on the way.
+    fn fly(&mut self, shell: &mut Flying<'_>, rolls: &mut Random) -> Flight {
+        let from = self.player;
+        let target = shell.target;
+        let (error, end) = self.aimed_square(target, shell.delta);
+        let tags = shell.energy.tags;
+        let open = self.zombies.iter().all(|m| m.position != target) && !self.shot_solid(target);
+        let extend = shell.range.filter(|_| error < 1.0 && !tags.no_overshoot && !open);
+        let squares = match extend {
+            Some(range) => line_beyond(self, from, end, range, true),
+            None => from.line_to(end).collect(),
+        };
+        let range = shell.range.unwrap_or_else(|| self.distance_to(from, target));
+        let squares: Vec<_> = squares
+            .into_iter()
+            .take_while(|&p| self.distance_to(from, p) <= range)
+            .collect();
+        let target_size = self
+            .zombies
+            .iter()
+            .position(|m| m.position == target)
+            .map(|i| self.target_size(i, shell.wide));
+        let miss_by = (error / target_size.unwrap_or(1.0)).min(1.0);
+        let mut flight = Flight {
+            path: Vec::new(),
+            impact: from,
+            landing: from,
+            contacts: Vec::new(),
+            cover: None,
+        };
+        let mut before = from;
+        let mut reach = Reach::new(squares.len(), shell.energy.tire());
+        let mut moving = true;
+        for (i, &p) in squares.iter().enumerate() {
+            if !reach.covers(i) || !(moving || tags.stream) || self.map.resident(p).is_none() {
+                break;
+            }
+            before = flight.landing;
+            flight.path.push(p);
+            flight.impact = p;
+            flight.landing = p;
+            // The corner of a turned vehicle is shot at here.
+            let creature = self.zombies.iter().position(|m| m.position == p).filter(|&i| {
+                self.zombies[i].attitude(from) != MonsterAttitude::Friend
+                    || self.distance_to(from, p) > 1
+            });
+            if let Some(index) = creature {
+                let size = self.target_size(index, shell.wide);
+                let mut offset = if p == target {
+                    error
+                } else {
+                    ((0.1 + rolls.uniform() * (1.4 - miss_by)) / size).max(0.4) * size
+                };
+                let mut result = HitResult::Miss;
+                if offset < size {
+                    let dodge = self
+                        .monster_definition(self.zombies[index].kind)
+                        .map_or(0., |def| {
+                            self.zombies[index].trained_dodge(def.combat.dodge)
+                        });
+                    offset += size * partial_dodge(dodge, shell.speed, rolls);
+                    result = if offset >= size {
+                        HitResult::Dodge
+                    } else {
+                        HitResult::Hit
+                    };
+                }
+                if result != HitResult::Miss || p == target {
+                    let contact = Contact {
+                        actor: index,
+                        result,
+                        size: (1000.0 * size) as i32,
+                        error: (1000.0 * offset) as i32,
+                    };
+                    let (damage, stats) = shell.round();
+                    // The hit can draw from the same dice.
+                    self.ranged_state().rolls = *rolls;
+                    let passed = self.projectile_hit(&contact, &damage, stats.as_ref());
+                    *rolls = self.ranged_state().rolls;
+                    flight.contacts.push(contact);
+                    if let Some(passed) = passed {
+                        shell.energy.through_body(passed.scale, passed.passed);
+                        moving = shell.energy.total() > 0.0 && !tags.stops;
+                        reach.tired(&mut shell.energy);
+                        if shell.carries
+                            && rolls.below(100) + 1 > shell.energy.total().max(0.0) as u64
+                        {
+                            break;
+                        }
+                    }
+                }
+                // A dodge keeps the square behind the creature safe.
+                if result != HitResult::Miss {
+                    continue;
+                }
+            }
+            let total = shell.energy.total();
+            let met = self.shoot_square(from, p, &mut shell.energy, shell.aimed && p == end, rolls);
+            CoverHit::keep(&mut flight.cover, met.cover);
+            let left = shell.energy.total();
+            moving = left > 0.0 || tags.no_damage && !self.shot_solid(p);
+            if left < total {
+                reach.tired(&mut shell.energy);
+            }
+            if !moving
+                && self.shot_solid(p)
+                && !self
+                    .map
+                    .resident(p)
+                    .is_some_and(|c| c.terrain.flags.contains("THIN_OBSTACLE"))
+            {
+                break;
+            }
+        }
+        if flight.landing != from && self.shot_solid(flight.landing) {
+            flight.landing = before;
+        }
+        // A wild shot never reached the square that was aimed at.
+        if !flight.path.contains(&target) && end != target && self.sees(from, target) {
+            if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
+                let contact = Contact {
+                    actor: index,
+                    result: HitResult::Miss,
+                    size: (1000.0 * self.target_size(index, shell.wide)) as i32,
+                    error: (1000.0 * error) as i32,
+                };
+                self.ranged_state().rolls = *rolls;
+                self.projectile_hit(&contact, &[], None);
+                *rolls = self.ranged_state().rolls;
+                flight.contacts.push(contact);
+            }
+        }
+        flight
+    }
+
+    /// Report one creature on the line. A hit says what armor let through.
     fn projectile_hit(
         &mut self,
         contact: &Contact,
         damage: &[DamageUnit],
         stats: Option<&ShotStats>,
-    ) {
+    ) -> Option<Passed> {
         let index = contact.actor;
         let actor = &self.zombies[index];
         let mut report = AttackReport {
@@ -236,6 +454,7 @@ impl World<'_> {
             damage: Vec::new(),
         };
         let mut blasts = Default::default();
+        let mut passed = None;
         if contact.result == HitResult::Hit {
             self.monster_hit_units(
                 index,
@@ -246,6 +465,15 @@ impl World<'_> {
                     shot: stats,
                 },
             );
+            // What armor let through, not cut to the health.
+            passed = Some(Passed {
+                scale: 1.0,
+                passed: report
+                    .damage
+                    .iter()
+                    .map(|row| u32::from(row.raw.saturating_sub(row.blocked)))
+                    .sum(),
+            });
             if self.damage_monster(index, &mut report, &mut blasts) == Outcome::Blocked {
                 for row in &mut report.damage {
                     row.dealt = 0;
@@ -254,6 +482,7 @@ impl World<'_> {
         }
         self.combat_state().record(report);
         blasts.resolve(self);
+        passed
     }
 
     pub(super) fn fire(&mut self, target: Point) -> Result<(Outcome, u32), Outcome> {
@@ -360,8 +589,21 @@ impl World<'_> {
     fn fire_shell(&mut self, target: Point, shot: &super::Shot, first: bool) -> bool {
         let mut hit = false;
         let catalog = self.map.catalog();
+        let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
         let deviation = shot.dispersion.roll(&mut self.ranged_state().rolls);
         let pellets = shot.stats.pellets.max(1);
+        let chance = catalog
+            .ammo_stats(shot.ammo)
+            .map_or(1, |a| a.dont_recover_one_in);
+        // BN decides before the flight whether the round can be recovered,
+        // and such a round can stick in the body that it hits.
+        let tags = shot.stats.flight;
+        let recovered = cover
+            && pellets == 1
+            && !tags.no_recovery
+            && shot.stats.explosion.is_none()
+            && chance > 1
+            && self.ranged_state().rolls.below(u64::from(chance)) != 0;
         for pellet in 0..pellets {
             let spread = if pellets > 1 {
                 (2.0 * self.ranged_state().rolls.uniform() - 1.0)
@@ -370,17 +612,34 @@ impl World<'_> {
                 0.0
             };
             let mut rolls = self.ranged_state().rolls;
-            let flight = self.flight(
-                target,
-                deviation + spread,
-                pellets > 1,
-                shot.stats.speed,
-                &mut rolls,
-            );
+            let flight = if cover {
+                let mut shell = Flying {
+                    target,
+                    delta: deviation + spread,
+                    wide: pellets > 1,
+                    speed: shot.stats.speed,
+                    range: Some(shot.stats.range),
+                    aimed: true,
+                    carries: recovered || tags.leaves_item,
+                    energy: Energy::of_shot(&shot.stats),
+                    base: Some(&shot.stats),
+                };
+                self.fly(&mut shell, &mut rolls)
+            } else {
+                self.flight(
+                    target,
+                    deviation + spread,
+                    pellets > 1,
+                    shot.stats.speed,
+                    &mut rolls,
+                )
+            };
             self.ranged_state().rolls = rolls;
             for contact in &flight.contacts {
                 hit |= contact.result == HitResult::Hit;
-                self.projectile_hit(contact, &shot.stats.damage, Some(&shot.stats));
+                if !cover {
+                    self.projectile_hit(contact, &shot.stats.damage, Some(&shot.stats));
+                }
             }
             if first && pellet == 0 {
                 self.ranged_state().report = Some(RangedReport {
@@ -392,24 +651,38 @@ impl World<'_> {
                     explosion_radius: shot.stats.explosion.map_or(0, |e| e.radius),
                     thrown: None,
                     burst: None,
+                    cover: flight.cover,
                 });
             }
             if let Some(stats) = shot.stats.explosion {
                 self.blast(flight.landing, stats);
-            } else if pellets == 1 {
-                let chance = catalog
-                    .ammo_stats(shot.ammo)
-                    .map_or(1, |a| a.dont_recover_one_in);
-                if chance > 1 && self.ranged_state().rolls.below(u64::from(chance)) != 0 {
-                    // A recoverable projectile is lost if the tile cannot hold another item.
-                    self.recover_projectile(flight.landing, shot.ammo);
-                }
+            } else if pellets == 1
+                && (recovered
+                    || !cover
+                        && chance > 1
+                        && self.ranged_state().rolls.below(u64::from(chance)) != 0)
+            {
+                // A recoverable projectile is lost if the tile cannot hold another item.
+                self.recover_projectile(flight.landing, shot.ammo);
             }
         }
         hit
     }
 
+    /// From the cover rules on a throw breaks things on its way, and only
+    /// then shows where the item lands. A landing that refuses it therefore
+    /// undoes the whole throw.
     pub(super) fn throw_item(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
+        if !self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            return self.throw_along(id, target);
+        }
+        let mut next = self.clone();
+        let cost = next.throw_along(id, target)?;
+        *self = next;
+        Ok(cost)
+    }
+
+    fn throw_along(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
         let preview = self.throw_preview(id, target)?;
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
@@ -429,13 +702,29 @@ impl World<'_> {
         };
         let mut rolls = self.ranged_state().rolls;
         let speed = strength.ilog2() as u16;
-        let flight = self.flight(
-            target,
-            dispersion.roll(&mut rolls),
-            false,
-            speed,
-            &mut rolls,
-        );
+        let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
+        let delta = dispersion.roll(&mut rolls);
+        let flight = if cover {
+            let def = self.item_definition(item.kind);
+            let tags = FlightTags {
+                no_damage: def.is_some_and(|d| d.flags.contains("NO_DAMAGE")),
+                ..Default::default()
+            };
+            let mut shell = Flying {
+                target,
+                delta,
+                wide: def.is_some_and(|d| d.volume_ml > 500),
+                speed,
+                range: None,
+                aimed: false,
+                carries: true,
+                energy: Energy::of_throw(&damage, self.skill("throw"), tags),
+                base: None,
+            };
+            self.fly(&mut shell, &mut rolls)
+        } else {
+            self.flight(target, delta, false, speed, &mut rolls)
+        };
         let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
         let released = if burning {
@@ -453,8 +742,10 @@ impl World<'_> {
             self.survivor.as_mut().expect("ranged survivor").stamina =
                 survivor.stamina.saturating_sub(stamina);
         }
-        for contact in &flight.contacts {
-            self.projectile_hit(contact, &damage, None);
+        if !cover {
+            for contact in &flight.contacts {
+                self.projectile_hit(contact, &damage, None);
+            }
         }
         let projectile = self.item_id(item.kind).to_owned();
         self.ranged_state().report = Some(RangedReport {
@@ -466,6 +757,7 @@ impl World<'_> {
             explosion_radius: explosive.map_or(0, |e| e.radius),
             thrown: Some(id),
             burst: None,
+            cover: flight.cover,
         });
         if let Some(stats) = explosive.filter(|_| !burning) {
             self.arm_explosive(projectile, flight.landing, stats, None);

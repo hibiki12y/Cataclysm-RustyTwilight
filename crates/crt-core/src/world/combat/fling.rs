@@ -163,7 +163,7 @@ impl World<'_> {
                 speed -= force;
             } else if self.vehicle_obstacle(p) || tile.move_cost().is_none() {
                 let vehicle = self.vehicle_obstacle(p);
-                let bash = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref();
+                let bash = self.bash_rule(tile.furniture.unwrap_or(tile.terrain));
                 let force = if vehicle {
                     speed.saturating_sub(2)
                 } else {
@@ -230,7 +230,10 @@ impl World<'_> {
                 && self
                     .map
                     .at(landing)
-                    .is_some_and(|tile| tile.furniture.unwrap_or(tile.terrain).site.bash.is_some())
+                    .is_some_and(|tile| {
+                        self.bash_rule(tile.furniture.unwrap_or(tile.terrain))
+                            .is_some()
+                    })
             {
                 let strength = self
                     .fling_strength(index, speed)

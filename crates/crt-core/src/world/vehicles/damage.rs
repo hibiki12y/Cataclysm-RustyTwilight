@@ -2,7 +2,7 @@
 //! `damage_direct` and `mod_hp`. Crashes, wheels on a trap, blasts and every
 //! later cause end in [`Vehicle::strike`]. A part that breaks is reported once.
 use super::{PartDefinition, TankLiquid, Vehicle, VehicleCatalog, World};
-use crate::{DamageType, Point};
+use crate::{random::Random, DamageType, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -62,6 +62,23 @@ pub struct BrokenPart {
     pub charges: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub liquid: Option<TankLiquid>,
+}
+
+/// What one shot did to the parts of a mount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::world) struct PartShot {
+    pub vehicle: u32,
+    /// The part that was picked, and its id.
+    pub part: usize,
+    pub id: String,
+    pub kind: DamageType,
+    /// What arrived and what flies on.
+    pub amount: u16,
+    pub left: u16,
+    /// Health that the picked part lost.
+    pub lost: u16,
+    /// The picked part or the armor broke.
+    pub broken: bool,
 }
 
 /// A blow from outside: aimed at one chosen part, or with no kind a crash
@@ -228,6 +245,83 @@ impl World<'_> {
             kind: Some(kind),
             amount,
         }))
+    }
+
+    /// BN `vehicle::damage` for a shot at a square. A blow that is not aimed
+    /// passes a mount without an obstacle. It hits one part of the mount at
+    /// random, a rotor at the front first. `None` means that nothing here
+    /// stops the shot, and then nothing was drawn.
+    ///
+    /// Working armor on the mount decides what flies on. A part that is
+    /// already broken lets everything pass, because CRT tears no part off.
+    pub(in crate::world) fn shoot_vehicle(
+        &mut self,
+        p: Point,
+        amount: u16,
+        kind: DamageType,
+        aimed: bool,
+        rolls: &mut Random,
+    ) -> Option<PartShot> {
+        if amount == 0 {
+            return None;
+        }
+        let data = self.fleet.as_ref()?.data.clone();
+        let v = self.vehicle_at(p)?;
+        let def = |i: usize| &data.parts()[&v.parts[i].part];
+        let mount: Vec<_> = (0..v.parts.len())
+            .filter(|&i| v.position(v.parts[i].offset) == Some(p))
+            .collect();
+        if !aimed && !mount.iter().any(|&i| def(i).flags.contains("OBSTACLE")) {
+            return None;
+        }
+        let first = *mount.first()?;
+        let rotor = def(first)
+            .extra
+            .get::<i64>("rotor_diameter")
+            .ok()
+            .flatten()
+            .is_some_and(|n| n > 0);
+        let part = if rotor && rolls.below(2) == 0 {
+            first
+        } else {
+            mount[rolls.below(mount.len() as u64) as usize]
+        };
+        let armor = mount
+            .iter()
+            .copied()
+            .find(|&i| v.parts[i].hp > 0 && def(i).flags.contains("ARMOR"));
+        let through = Blow::new(kind, amount, 0);
+        let taker = armor.unwrap_or(part);
+        let left = match v.parts[taker].hp {
+            0 => amount,
+            hp => through.against(def(taker)).saturating_sub(hp),
+        };
+        let exposed = def(part).flags.contains("ROOF") || def(part).location == "on_roof";
+        let rest = match armor {
+            Some(a) if !exposed => amount.saturating_sub(def(a).resist(kind)),
+            _ => amount,
+        };
+        let breaks = |i: usize, blow: u16| {
+            let hp = v.parts[i].hp;
+            hp > 0 && Blow::new(kind, blow, 0).against(def(i)) >= hp
+        };
+        let lost = Blow::new(kind, rest, 0)
+            .against(def(part))
+            .min(v.parts[part].hp);
+        let broken = breaks(part, rest) || armor.is_some_and(|a| breaks(a, amount));
+        let shot = PartShot {
+            vehicle: v.id,
+            part,
+            id: v.parts[part].part.clone(),
+            kind,
+            amount,
+            left,
+            lost,
+            broken,
+        };
+        self.damage_vehicle_part(shot.vehicle, part, kind, amount)
+            .ok()?;
+        Some(shot)
     }
 
     /// Crash into the mount of an existing part from outside, as a closing

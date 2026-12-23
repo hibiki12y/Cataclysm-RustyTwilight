@@ -1,0 +1,419 @@
+use std::sync::OnceLock;
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::{
+    catalog::FlightTags, vehicles::VehicleCatalog, Calendar, Catalog, Cell, DamageUnit, Direction,
+    Map, Wave,
+};
+
+std::thread_local! {
+    pub(super) static ALARMS: std::cell::RefCell<Vec<Point>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+const AT: Point = Point { x: 5, y: 2 };
+const FAR: Point = Point { x: 0, y: 2 };
+const NEAR: Point = Point { x: 4, y: 2 };
+
+fn tile(id: &str, cost: u16, flags: Value, bash: Value) -> Value {
+    let mut t = json!({"type":"terrain","id":id,"name":id,"symbol":".","move_cost":cost,"flags":flags});
+    if !bash.is_null() {
+        t["bash"] = bash;
+    }
+    t
+}
+
+fn bash(min: u16, max: u16, to: &str, ranged: Value) -> Value {
+    let mut b = json!({"str_min":min,"str_max":max,"ter_set":to});
+    if !ranged.is_null() {
+        b["ranged"] = ranged;
+    }
+    b
+}
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let see = || json!(["TRANSPARENT", "FLAT"]);
+        let glass = json!({"reduction":[1,3],"reduction_laser":[0,5],"destroy_threshold":3});
+        let door = json!({"reduction":[10,10],"destroy_threshold":80});
+        let wall = json!({"reduction":[8,16],"destroy_threshold":210});
+        let furniture = |id: &str, flags: Value, bash: Value| {
+            json!({"type":"furniture","id":id,"name":id,"symbol":"f","move_cost_mod":-10,
+                "required_str":-1,"flags":flags,"bash":bash})
+        };
+        let cover = |r: u16, t: u16, c: &str| {
+            json!({"reduction":[r,r],"destroy_threshold":t,"block_unaimed_chance":c})
+        };
+        let item = |id: &str| json!({"type":"GENERIC","id":id,"weight":"1 g","volume":"5 ml"});
+        let mut rows = vec![
+            tile("t_dirt", 2, see(), Value::Null),
+            tile("t_frame", 2, see(), Value::Null),
+            tile("t_window", 0, see(), bash(3, 6, "t_frame", glass)),
+            // Only the force is inherited, `ranged` is replaced as a whole.
+            json!({"type":"terrain","id":"t_window_domestic","copy-from":"t_window",
+                "bash":{"sound":"glass"}}),
+            json!({"type":"terrain","id":"t_window_open","copy-from":"t_window",
+                "bash":{"ranged":{"block_unaimed_chance":"100%"}}}),
+            tile("t_door", 0, json!([]), bash(10, 80, "t_dirt", door)),
+            tile("t_wall", 0, json!([]), bash(40, 210, "t_dirt", wall)),
+            tile("t_chainfence", 0, see(), bash(10, 150, "t_dirt", Value::Null)),
+            furniture("f_table", json!(["TRANSPARENT","BASH_TRANSFORM"]),
+                json!({"str_min":12,"str_max":50,"ranged":cover(12, 50, "25%")})),
+            furniture("f_dresser", json!(["TRANSPARENT"]),
+                json!({"str_min":12,"str_max":40,"ranged":cover(12, 40, "100%")})),
+            furniture("f_bookcase", json!([]),
+                json!({"str_min":6,"str_max":40,"ranged":cover(6, 40, "100%"),
+                    "items":[{"item":"splinter","charges":[3,3]}]})),
+            furniture("f_table_flipped", json!(["TRANSPARENT"]), Value::Null),
+            item("splinter"),
+            item("plate"),
+        ];
+        rows[8]["transforms_into"] = json!("f_table_flipped");
+        Catalog::from_json(&Value::from(rows).to_string()).unwrap()
+    })
+}
+
+fn cars() -> VehicleCatalog {
+    let part = |id: &str, location: &str, durability: u16, flags: Value, armor: u16| {
+        json!({"type":"vehicle_part","id":id,"item":"plate","symbol":"#","durability":durability,
+            "location":location,"flags":flags,"damage_reduction":{"all":armor},
+            "folded_volume":"1 L","requirements":{"install":{"time":100},"removal":{"time":100}}})
+    };
+    let model = |id: &str, parts: Value| {
+        json!({"type":"vehicle","id":id,"name":id,"parts":[{"x":0,"y":0,"parts":parts}]})
+    };
+    let rows = json!([
+        part("windshield", "center", 50, json!(["OBSTACLE"]), 0),
+        part("plating", "armor", 660, json!(["ARMOR"]), 56),
+        part("panel", "on_roof", 20, json!([]), 0),
+        part("frame", "structure", 400, json!(["MOUNTABLE"]), 52),
+        model("glass", json!(["windshield"])),
+        model("roofed", json!(["panel", "plating"])),
+    ]);
+    VehicleCatalog::from_json(&rows.to_string()).unwrap()
+}
+
+/// A lit strip of road with the given tiles at `AT` and every rule on.
+fn world(terrain: &str, furniture: Option<&str>) -> World<'static> {
+    let dirt = Cell {
+        terrain: data().terrain("t_dirt").unwrap(),
+        furniture: None,
+    };
+    let mut cells = vec![dirt; 12 * 5];
+    cells[2 * 12 + 5] = Cell {
+        terrain: data().terrain(terrain).unwrap(),
+        furniture: furniture.map(|id| data().furniture(id).unwrap()),
+    };
+    let mut w = World::new(Map::from_cells(data(), 12, 5, cells), FAR).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_vehicles(&cars(), Calendar::default()).unwrap();
+    w
+}
+
+fn energy(amount: u16, penetration: u16, tags: &[&str]) -> Energy {
+    let tags = tags.iter().map(|&t| t.to_owned()).collect();
+    let unit = DamageUnit {
+        kind: DamageType::Bullet,
+        amount,
+        penetration,
+    };
+    Energy::of_units(&[unit], FlightTags::from_tags(&tags))
+}
+
+struct Left {
+    dam: f32,
+    pen: f32,
+    ter: String,
+    furn: Option<String>,
+}
+
+fn shoot(
+    w: &mut World<'static>,
+    from: Point,
+    mut shot: Energy,
+    aimed: bool,
+    seed: u64,
+) -> Left {
+    let mut rolls = Random(seed);
+    w.shoot_square(from, AT, &mut shot, aimed, &mut rolls);
+    let cell = w.map.at(AT).unwrap();
+    Left {
+        dam: shot.total(),
+        pen: shot.penetration(),
+        ter: cell.terrain.id.clone(),
+        furn: cell.furniture.map(|f| f.id.clone()),
+    }
+}
+
+/// Many shots of one round at a fresh tile, as the BN capture counts them.
+fn volley(
+    terrain: &str,
+    furniture: Option<&str>,
+    amount: u16,
+    pen: u16,
+    aimed: bool,
+    tags: &[&str],
+) -> Vec<Left> {
+    let base = world(terrain, furniture);
+    (0..200)
+        .map(|seed| {
+            let mut w = base.clone();
+            shoot(&mut w, FAR, energy(amount, pen, tags), aimed, seed)
+        })
+        .collect()
+}
+
+fn range(rows: &[Left], of: impl Fn(&Left) -> f32) -> (i32, i32) {
+    let all = rows.iter().map(|r| of(r).round() as i32);
+    (all.clone().min().unwrap(), all.max().unwrap())
+}
+
+/// Checks the windows against the BN capture: 200 shots of each 9mm round at
+/// a window and at a house window, whose `bash` is inherited member by
+/// member. The penetrating round loses only penetration.
+#[test]
+fn a_window_breaks_and_the_round_flies_on() {
+    for id in ["t_window", "t_window_domestic"] {
+        let fmj = volley(id, None, 24, 11, false, &[]);
+        assert!(fmj.iter().all(|r| r.ter == "t_frame"));
+        assert_eq!(range(&fmj, |r| r.dam), (24, 24));
+        assert_eq!(range(&fmj, |r| r.pen), (8, 10));
+        let soft = volley(id, None, 30, 0, false, &[]);
+        assert!(soft.iter().all(|r| r.ter == "t_frame"));
+        assert_eq!(range(&soft, |r| r.dam), (27, 29));
+    }
+}
+
+/// Checks that a written `ranged` replaces the inherited one: an open window
+/// has no reduction, so a shot passes it unchanged and it never breaks.
+#[test]
+fn an_open_window_takes_nothing() {
+    let rows = volley("t_window_open", None, 24, 11, false, &[]);
+    assert!(rows.iter().all(|r| r.ter == "t_window_open"));
+    assert_eq!(range(&rows, |r| r.dam), (24, 24));
+    assert_eq!(range(&rows, |r| r.pen), (11, 11));
+}
+
+/// Checks a door and a wall: they stay standing and the rest of the shot goes
+/// through. Numbers as BN: door 30/0 keeps 20, 24/11 keeps 24/1, wall 30/0
+/// keeps 14 to 22, a .308 keeps 8 to 16 penetration.
+#[test]
+fn standing_doors_and_walls_are_shot_through() {
+    for from in [FAR, NEAR] {
+        let mut w = world("t_door", None);
+        let left = shoot(&mut w, from, energy(30, 0, &[]), false, 1);
+        assert_eq!((left.dam.round(), left.ter.as_str()), (20.0, "t_door"));
+    }
+    let door = volley("t_door", None, 24, 11, false, &[]);
+    assert_eq!(range(&door, |r| r.dam), (24, 24));
+    assert_eq!(range(&door, |r| r.pen), (1, 1));
+    let wall = volley("t_wall", None, 30, 0, false, &[]);
+    assert_eq!(range(&wall, |r| r.dam), (14, 22));
+    assert!(wall.iter().all(|r| r.ter == "t_wall"));
+    let rifle = volley("t_wall", None, 55, 24, false, &[]);
+    assert_eq!(range(&rifle, |r| r.dam), (55, 55));
+    assert_eq!(range(&rifle, |r| r.pen), (8, 16));
+}
+
+/// Checks the breaching roll of shot pellets: at one square the destroy roll
+/// is 7.5 times the damage, so a door breaks, farther away it cannot.
+#[test]
+fn shot_breaches_a_door_only_at_close_range() {
+    let mut w = world("t_door", None);
+    let near = shoot(&mut w, NEAR, energy(22, 24, &["SHOT"]), false, 1);
+    assert_eq!(near.ter, "t_dirt");
+    let far = volley("t_door", None, 22, 24, false, &["SHOT"]);
+    assert!(far.iter().all(|r| r.ter == "t_door"));
+}
+
+/// Checks opaque furniture on a plain floor: a weak round always stops there,
+/// sometimes it also knocks the bookcase down. A rifle round breaks it and
+/// keeps 55/18.
+#[test]
+fn a_bookcase_stops_weak_rounds_only() {
+    let weak = volley("t_dirt", Some("f_bookcase"), 24, 11, false, &[]);
+    assert!(weak.iter().all(|r| r.dam == 0.0));
+    let fell = weak.iter().filter(|r| r.furn.is_none()).count();
+    // BN breaks it in 19 of 35 draws of the force 6 to 40.
+    assert!((80..140).contains(&fell), "{fell}");
+    let strong = volley("t_dirt", Some("f_bookcase"), 55, 24, false, &[]);
+    assert!(strong.iter().all(|r| r.furn.is_none()));
+    assert_eq!(range(&strong, |r| r.dam), (55, 55));
+    assert_eq!(range(&strong, |r| r.pen), (18, 18));
+}
+
+/// Checks furniture with a chance to be flown over: a quarter of the shots not
+/// aimed at a table meet it, none at point blank and all aimed ones.
+#[test]
+fn a_table_is_often_flown_over() {
+    let met = volley("t_dirt", Some("f_table"), 30, 0, false, &[]);
+    let taken = met.iter().filter(|r| r.dam < 30.0).count();
+    assert!((30..75).contains(&taken), "{taken}");
+    assert!(volley("t_dirt", Some("f_table"), 30, 0, true, &[])
+        .iter()
+        .all(|r| r.dam == 18.0));
+    for seed in 0..50 {
+        let mut w = world("t_dirt", Some("f_table"));
+        assert_eq!(shoot(&mut w, NEAR, energy(30, 0, &[]), false, seed).dam, 30.0);
+    }
+}
+
+/// Checks both layers of a square: the dresser breaks and takes its 12 from
+/// the penetration, then the wall takes the rest of it.
+#[test]
+fn furniture_and_terrain_are_met_in_turn() {
+    let rows = volley("t_wall", Some("f_dresser"), 55, 24, false, &[]);
+    assert!(rows.iter().all(|r| r.furn.is_none() && r.ter == "t_wall"));
+    let (low, high) = range(&rows, |r| r.dam);
+    assert!((51..=55).contains(&low) && high == 55, "{low} {high}");
+}
+
+/// Checks that transparent terrain without cover values does nothing and draws
+/// nothing: the random state stays as it was.
+#[test]
+fn a_chain_fence_does_not_touch_a_shot() {
+    let mut w = world("t_chainfence", None);
+    let mut shot = energy(30, 0, &[]);
+    let mut rolls = Random(7);
+    w.shoot_square(FAR, AT, &mut shot, false, &mut rolls);
+    assert_eq!((shot.total(), rolls.0), (30.0, Random(7).0));
+}
+
+/// Checks a round that penetrates nothing: it strikes the tile with an
+/// ordinary blow and nothing flies on, whether the tile breaks or not.
+#[test]
+fn non_penetrating_rounds_stop_at_terrain() {
+    for seed in 0..50 {
+        let mut w = world("t_window", None);
+        let shot = energy(3, 0, &["NO_PENETRATE_OBSTACLES"]);
+        assert_eq!(shoot(&mut w, FAR, shot, false, seed).dam, 0.0);
+        let mut w = world("t_wall", None);
+        let shot = energy(150, 69, &["NO_PENETRATE_OBSTACLES"]);
+        assert_eq!(shoot(&mut w, FAR, shot, false, seed).dam, 0.0);
+    }
+}
+
+/// Checks a laser: it loses 0 to 5 damage at glass and never breaks it.
+#[test]
+fn a_laser_never_breaks_glass() {
+    let rows = volley("t_window", None, 25, 4, false, &["LASER"]);
+    assert!(rows.iter().all(|r| r.ter == "t_window"));
+    assert_eq!(range(&rows, |r| r.dam), (24, 25));
+}
+
+/// Checks the table of an ordinary blow: a table that a weak round does not
+/// break can turn over, as `bash_rule` and BASH_TRANSFORM say.
+#[test]
+fn an_ordinary_blow_can_turn_a_table_over() {
+    let mut turned = 0;
+    for seed in 0..400 {
+        let mut w = world("t_dirt", Some("f_table"));
+        let mut rolls = Random(seed);
+        assert!(!w.shot_bash(AT, 3, &mut rolls));
+        let furniture = w.map.at(AT).unwrap().furniture.unwrap();
+        turned += u32::from(furniture.id == "f_table_flipped");
+    }
+    // 3 * 100 / 50 = 6 of 100.
+    assert!((8..45).contains(&turned), "{turned}");
+}
+
+/// Checks that a shot wakes the alarm hook once for a square with two layers,
+/// also when the shot flies over the furniture, and not behind a stop.
+#[test]
+fn the_alarm_hook_runs_once_for_each_square_that_is_shot() {
+    let mut w = world("t_window", Some("f_table"));
+    ALARMS.with(|a| a.borrow_mut().clear());
+    shoot(&mut w, FAR, energy(24, 0, &[]), false, 3);
+    assert_eq!(ALARMS.with(|a| a.borrow().clone()), [AT]);
+}
+
+/// Checks the dice of one layer: not aimed and far off, the destroy roll comes
+/// first, then the chance to fly over, then the reduction.
+#[test]
+fn a_layer_draws_in_the_order_of_bn() {
+    let cover = Cover {
+        reduction: [8, 16],
+        laser: None,
+        threshold: 10,
+        flammable: false,
+        block_percent: 100,
+    };
+    let meeting = Meeting {
+        cover: &cover,
+        aimed: false,
+        close: false,
+        tags: FlightTags::default(),
+    };
+    let (mut dam, mut pen) = (30.0, 0.0);
+    let mut rolls = Random(11);
+    let verdict = meet(&meeting, &mut dam, &mut pen, 1.0, &mut rolls);
+    let mut same = Random(11);
+    same.uniform();
+    same.below(100);
+    let take = 8 + same.below(9);
+    assert_eq!(dam, 30.0 - take as f32);
+    assert_eq!(rolls.0, same.0);
+    assert!(matches!(verdict, Verdict::Through { broken: true, .. }));
+}
+
+/// A vehicle one square long at `AT`.
+fn parked(model: &str) -> World<'static> {
+    let mut w = world("t_dirt", None);
+    w.spawn_vehicle(model, AT, Direction::East, 0).unwrap();
+    w
+}
+
+fn hp(w: &World<'_>, part: usize) -> u16 {
+    w.vehicle(1).unwrap().parts[part].hp
+}
+
+/// Checks a windshield hit four times with 24 stab, as BN: health 26, 2 and 0,
+/// then nothing is left to stop the next blow.
+#[test]
+fn a_windshield_takes_its_damage_before_anything_flies_on() {
+    let mut w = parked("glass");
+    let mut rolls = Random(1);
+    let mut left = vec![];
+    for _ in 0..4 {
+        let shot = w
+            .shoot_vehicle(AT, 24, DamageType::Stab, false, &mut rolls)
+            .unwrap();
+        left.push((hp(&w, 0), shot.left));
+    }
+    assert_eq!(left, [(26, 0), (2, 0), (0, 22), (0, 24)]);
+}
+
+/// Checks that armor on the mount decides what flies on also for a part on the
+/// roof: the panel is destroyed by the full blow, the armor lets nothing pass.
+#[test]
+fn armor_decides_what_passes_also_under_a_roof_panel() {
+    for seed in 0..40 {
+        let mut w = parked("roofed");
+        let mut rolls = Random(seed);
+        let Some(shot) = w.shoot_vehicle(AT, 24, DamageType::Stab, true, &mut rolls) else {
+            panic!("aimed shots always meet a part");
+        };
+        assert_eq!(shot.left, 0);
+        if shot.id == "panel" {
+            assert!(shot.broken);
+            assert_eq!(hp(&w, shot.part), 0);
+            return;
+        }
+    }
+    panic!("the panel was never picked");
+}
+
+/// Checks that an unaimed shot passes a mount without an obstacle and draws
+/// nothing.
+#[test]
+fn an_unaimed_shot_passes_a_mount_without_obstacle() {
+    let mut w = parked("roofed");
+    let mut rolls = Random(5);
+    assert!(w
+        .shoot_vehicle(AT, 24, DamageType::Stab, false, &mut rolls)
+        .is_none());
+    assert_eq!(rolls.0, Random(5).0);
+}

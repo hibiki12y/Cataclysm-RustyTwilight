@@ -98,7 +98,11 @@ impl<'a> World<'a> {
                 && !self.monster_guns_enabled(),
             "monster guns require a new campaign with weapon attacks"
         );
-        let hash = self.map.catalog().monster_guns()?.rules;
+        let data = self.map.catalog();
+        let mut hash = data.monster_guns()?.rules;
+        if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
+            hash = data.cover_hash(hash)?;
+        }
         self.tactics.as_mut().expect("weapon attacks").gun_rules = Some(hash);
         Ok(())
     }
