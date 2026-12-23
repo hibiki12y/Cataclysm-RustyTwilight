@@ -164,10 +164,7 @@ impl World<'_> {
                 .interval(d.flags.contains("ANIMAL"), scaling, season)
         });
         let (short, long) = all.fold((u64::MAX, 0), |(a, b), n| (a.min(n), b.max(n)));
-        (
-            short.saturating_mul(SECOND),
-            long.saturating_mul(SECOND),
-        )
+        (short.saturating_mul(SECOND), long.saturating_mul(SECOND))
     }
 
     fn breeding_parents(&self) -> Vec<Parent> {
@@ -394,7 +391,10 @@ impl Subsystem for State {
         let (shortest, longest) = world.breeding_intervals();
         let latest = world.elapsed_moves.saturating_add(longest);
         for (home, dates) in &self.next {
-            let population = life.zones.get(home).context("date on a map never visited")?;
+            let population = life
+                .zones
+                .get(home)
+                .context("date on a map never visited")?;
             let births = super::SlotRange::Births.start();
             ensure!(
                 dates.iter().all(|(&slot, &next)| {
@@ -420,12 +420,8 @@ impl Subsystem for State {
             };
             for m in monsters {
                 let slot = m.spawn_index;
-                let (home, original, born) = migration::origin(
-                    &population.visitors,
-                    zone,
-                    slot,
-                    population.born(slot),
-                );
+                let (home, original, born) =
+                    migration::origin(&population.visitors, zone, slot, population.born(slot));
                 let born = m.mission_pet.as_ref().map_or(born, |p| p.at);
                 ensure!(
                     self.next

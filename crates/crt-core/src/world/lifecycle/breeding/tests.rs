@@ -398,10 +398,7 @@ fn a_laid_egg_is_as_old_as_its_date() {
         let due = first_date(&w);
         let midnight = night(&w, due + 3 * DAYS);
         reach(&mut w, midnight);
-        for egg in w
-            .instances()
-            .filter(|i| w.item_id(i.kind) == "egg_chicken")
-        {
+        for egg in w.instances().filter(|i| w.item_id(i.kind) == "egg_chicken") {
             let born = born_at(&save(&w), egg.id).expect("saved egg");
             // The age is whole seconds, measured in the second that ends here.
             assert!(born.abs_diff(due as i64) < SECOND, "{born} {due}");
