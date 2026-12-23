@@ -283,7 +283,7 @@ const world = async () => {
     'Cargo.toml': '[workspace]\nmembers = ["crates/crt-core", "crates/crt"]\nresolver = "2"\n\n[workspace.package]\nversion = "0.210.0"\nedition = "2021"\n',
     [`${core}/Cargo.toml`]: '[package]\nname = "crt-core"\nversion.workspace = true\nedition.workspace = true\n\n[features]\nlua = []\nbn-sqlite = []\n',
     [`${core}/src/lib.rs`]: [...ids.map(module), 'clash', 'shared', 'world'].sort().map(m => `pub mod ${m};\n`).join(''),
-    [`${core}/src/world.rs`]: 'pub mod gates;\npub mod rules;\npub fn in_wave(_: u16) -> bool {\n    true\n}\n',
+    [`${core}/src/world.rs`]: 'pub mod gates;\npub mod rules;\npub fn in_wave(_: u16) -> bool {\n    true\n}\n\n#[test]\nfn library() {}\n',
     [`${core}/src/world/gates.rs`]: `pub const OPEN: u16 = 3;\n${ids.map(id => `pub const ${gate(id)}: u16 = OPEN;\n`).join('')}`,
     [`${core}/src/world/rules.rs`]: 'pub const RELEASES: &[(&str, u16)] = &[("0.209.0", 2), ("0.210.0", 3)];\n',
     [`${core}/src/clash.rs`]: 'pub const LIST: &[&str] = &["start"];\n',

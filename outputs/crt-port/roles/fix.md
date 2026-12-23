@@ -9,7 +9,7 @@ Report of the author before you: $previous
 3. Every repaired finding gets a test that fails without the repair, if none exists. For stored values this is a save-and-reload test; before a value is refused on import, check in the BN source which values BN really writes.
 4. Stay in the write set: exclusive_files, new_files and the functions named in "regions". For a failure of a train or of a check of the trunk, change only what the failure needs. A rule that is already released gets a new gate instead of a change.
 5. If a train rejected the package because of a conflict or a failure together with other packages, first run `git merge $trunk`, and resolve as the author of this package: keep both sides of registration lines, and compare each conflicted file with both parents afterwards.
-6. Commit atomically. Then run `$x ready SELECTION , SELECTION ...` with all tests that the package can affect, as for a first submission, not only those of the repair.
+6. Commit atomically. Then run `$x ready`, as for a first submission. It runs all tests of both crates, so no selection is needed; add one only for tests that need a feature or `--ignored`.
 If a finding cannot be reproduced or solved, say so and return partial.
 
 Result: {"status": "complete|partial|blocked", "summary": "the whole package after the repair, and the answer to each finding", "commit": "HEAD", "acceptance": [{"criterion": "", "met": true, "evidence": ""}], "tests": "selections and results", "unplanned_files": [""], "deviations": [""], "left_out": [""], "brief_findings": [{"finding": "each finding above", "right": true, "why": ""}]}

@@ -7,8 +7,8 @@ test [SELECTION]      run-tests.py, for example: test -p crt-core --test reach, 
 clippy [ARGS]         clippy with warnings as errors
 client [ARGS]         build the client; it is then $CARGO_TARGET_DIR/debug/crt inside "sh". With --release: release/crt
 sh SCRIPT             any other command in the checkout, for example a script that plays the client
-ready SEL [, SEL]...  the last check of a package on its clean commit: fmt, gates, clippy and the given test selections.
-                      A change of an existing save fixture needs --fixture-reason TEXT in front
+ready [SEL [, SEL]..] the last check of a package on its clean commit: fmt, gates, clippy and all tests of both crates. Give a selection
+                      only for tests outside them (--features, --ignored). A change of an existing save fixture needs --fixture-reason TEXT in front
 verify                the check of a train: everything in ready for the whole workspace, clients, clippy 1.75
 full                  all tests, for the checks of the main session: 1.75 without incremental data, extended tests, doc tests, features, clippy
 bn [--in CHECKOUT] build [TARGET] | capture NAME CASE... | sh SCRIPT     the C++ side, in ROOT/integration or CHECKOUT
@@ -374,9 +374,9 @@ def chains(command, args):
         parts, selections = [[]], []
         for word in args:
             parts.append([]) if word == "," else parts[-1].append(word)
-        selections = [p for p in parts if p]
-        if not selections:
-            sys.exit("ready needs the tests that this change can affect, for example: ready -p crt-core --test reach , -p cataclysm-rusty-twilight --bin crt campaign::")
+        # Authors chose too few tests in half of the first packages, so nobody chooses. In parts, a build needs less memory at once.
+        selections = [["-p", "crt-core", "--lib"], ["-p", "crt-core", "--test", "*"], ["-p", CLIENT],
+                      *(p for p in parts if {"--features", "--all-features", "--ignored", "--include-ignored"} & set(p))]
         return [[fmt("stable"), step("guard"), step("clippy", *clippy, "--all-features", *warnings),
                  *(step(f"test-{i}", *tests(*s)) for i, s in enumerate(selections, 1))]]
     if command == "verify":

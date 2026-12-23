@@ -26,7 +26,7 @@ FILES = {
     "Cargo.toml": '[workspace]\nmembers = ["crates/crt-core", "crates/crt"]\nresolver = "2"\n\n[workspace.package]\nversion = "0.210.0"\nedition = "2021"\n',
     ".gitignore": "/target\n",
     "crates/crt-core/Cargo.toml": '[package]\nname = "crt-core"\nversion.workspace = true\nedition.workspace = true\n\n[features]\nlua = []\nbn-sqlite = []\n',
-    "crates/crt-core/src/lib.rs": "pub mod number;\npub mod world;\n",
+    "crates/crt-core/src/lib.rs": "pub mod number;\npub mod world;\n\n#[test]\nfn library() {}\n",
     "crates/crt-core/src/number.rs": "pub fn number() -> u32 {\n    1\n}\n",
     "crates/crt-core/src/world.rs": "pub mod gates;\npub mod rules;\npub fn in_wave(_: u16) -> bool {\n    true\n}\npub fn diet() -> bool {\n    in_wave(gates::SM_DIET)\n}\n",
     "crates/crt-core/src/world/gates.rs": "pub const OPEN: u16 = 3;\n/// Diet\npub const SM_DIET: u16 = OPEN;\n/// Dreams\npub const SM_DREAMS: u16 = OPEN;\n/// Released\npub const SM_OLD: u16 = 2;\n",
@@ -231,16 +231,15 @@ class Lanes(unittest.TestCase):
         """flow.py believes only the record of ready. It must exist for exactly the commit that passed, and say so when a test fails."""
         checkout = self.lane("done")
         edit(checkout, 2, commit=False)
-        selection = ["-p", "crt-core", "--test", "death", ",", "-p", "cataclysm-rusty-twilight", "--bin", "crt"]
-        self.assertIn("uncommitted changes", call("main:done", "ready", *selection))
+        self.assertIn("uncommitted changes", call("main:done", "ready"))
         sh("git", "commit", "-qam", "two", cwd=checkout)
-        out = call("main:done", "ready", *selection)
+        out = call("main:done", "ready")
         self.assertIn("DONE code=0", out)
         record = lane.read(lane.RUN / "ready/done.json")
         self.assertEqual((record["commit"], record["passed"]), (sh("git", "rev-parse", "HEAD", cwd=checkout), True))
-        self.assertEqual([s["step"] for s in record["steps"]], ["fmt-stable", "guard", "clippy", "test-1", "test-2"])
+        self.assertEqual([s["step"] for s in record["steps"]], ["fmt-stable", "guard", "clippy", "test-1", "test-2", "test-3"])
         edit(checkout, 10)
-        out = call("main:done", "ready", "-p", "crt-core", "--test", "death")
+        out = call("main:done", "ready", "-p", "crt-core", "--lib")  # a narrow selection changes nothing
         self.assertIn("panicked at", out)
         self.assertLess(len(out.encode()), 8500)
         self.assertTrue(out.strip().endswith("DONE code=1"))
