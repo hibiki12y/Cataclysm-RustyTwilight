@@ -287,11 +287,7 @@ mod tests {
                 let mut world = World::new(map.clone(), Point { x: 0, y: 0 }).unwrap();
                 world.drop_monster_loot(position, &loot).unwrap();
                 let count: u32 = loot.iter().map(|(_, n)| u32::from(*n)).sum();
-                let placed: u32 = world
-                    .items_at(position)
-                    .iter()
-                    .map(|(_, n)| *n)
-                    .sum();
+                let placed: u32 = world.items_at(position).iter().map(|(_, n)| *n).sum();
                 assert_eq!(count, placed, "{} seed {seed}", monster.id);
             }
         }
