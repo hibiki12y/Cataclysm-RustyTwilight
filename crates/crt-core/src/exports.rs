@@ -149,6 +149,7 @@ pub use crate::world::AttackNotice;
 pub use crate::world::AttackPath;
 pub use crate::world::AttackReport;
 pub use crate::world::AttackSource;
+pub use crate::world::MutationStrike;
 pub use crate::world::AttackSupport;
 pub use crate::world::AttackText;
 pub use crate::world::BatteryState;

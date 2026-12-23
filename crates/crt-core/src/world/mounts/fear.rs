@@ -1,7 +1,7 @@
 //! BN checks a mount's willingness before moving and its fear once per
 //! calendar turn. Previews share the threat calculation without rolling.
 use super::{Fingerprint, Monster, Point, Posture, World, MOVES_PER_TURN};
-use crate::{
+use crate::{BodySite, 
     random::Random, BodyPart, CombatCondition, DamageType, DamageUnit, Direction, InjuryKind,
     MonsterAttitude, Side,
 };
@@ -284,7 +284,8 @@ impl World<'_> {
             + self.mutation_effects().dodge_modifier
             // The cached penalty still applies during forced_dismount.
             - self.mounted_dodge_penalty() as f32
-            - self.combat_accuracy_penalty(now))
+            - self.combat_accuracy_penalty(now)
+            - self.dodge_burden())
         .max(0.);
         dodge *= (s.stamina_ratio(self.stamina_max()) * 2.).min(1.);
         if self.grabbed() {
@@ -311,26 +312,36 @@ impl World<'_> {
         };
         let mut incoming = raw;
         if self.combat_enabled() {
-            let added = if foot {
+            let worn = if foot {
                 let side = if part == BodyPart::LegL {
                     Side::Left
                 } else {
                     Side::Right
                 };
                 let mut rolls = self.combat_state().armor;
-                let added = self.protect_layers(&mut unit, 100, &mut rolls, |armor, _| {
+                let worn = self.protect_layers(&mut unit, 100, &mut rolls, |armor, _| {
                     armor.covers_foot(side).then(|| armor.coverage_foot(side))
                 });
                 self.combat_state().armor = rolls;
-                added
+                worn
             } else {
                 self.protect(part, &mut unit, None, 100)
             };
-            incoming = raw.saturating_add(added);
-            self.implant_protect(part, &mut unit, 100);
-            self.shell_protect(part, &mut unit, 100);
-            unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
-            unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
+            incoming = raw.saturating_add(worn.added);
+            if self.natural_body() {
+                let site = match (foot, part) {
+                    (true, BodyPart::LegL) => BodySite::FootL,
+                    (true, _) => BodySite::FootR,
+                    _ => part.into(),
+                };
+                let left = self.passive_protect(site, part, &unit, worn.left, 100);
+                unit.amount = left as u16;
+            } else {
+                self.implant_protect(part, &mut unit, 100);
+                self.shell_protect(part, &mut unit, 100);
+                unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
+                unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
+            }
         }
         let prevented = incoming.saturating_sub(unit.amount);
         self.blocked_damage = self.blocked_damage.saturating_add(prevented);

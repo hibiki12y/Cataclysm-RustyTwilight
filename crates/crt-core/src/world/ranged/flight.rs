@@ -233,6 +233,7 @@ impl World<'_> {
             result: contact.result,
             part: None,
             retaliation: false,
+            mutation: None,
             attack_roll: contact.size,
             dodge_roll: contact.error,
             damage: Vec::new(),

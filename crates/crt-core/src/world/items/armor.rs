@@ -6,8 +6,11 @@ mod layers;
 mod powered;
 
 use super::{Item, ItemInstance, Outcome, World};
+use crate::crafting::GarmentSize;
 use crate::world::gates;
-use crate::{ArmorProfile, ArmorStats, BodyPart, CoverPart, Side, SplitArmor};
+use crate::{
+    ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, SplitArmor,
+};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
@@ -179,7 +182,17 @@ impl World<'_> {
         self.items.consume_one(id);
     }
 
+    /// The burden of a part: worn items, and in a game with the natural
+    /// body also mutations and athletics.
     pub fn clothing_encumbrance(&self, part: BodyPart) -> u32 {
+        if self.natural_body() {
+            self.site_encumbrance(part.into())
+        } else {
+            self.worn_burden(part)
+        }
+    }
+
+    fn worn_burden(&self, part: BodyPart) -> u32 {
         self.items
             .worn
             .clothing()
@@ -210,7 +223,10 @@ impl World<'_> {
 
     pub fn arm_encumbrance(&self, side: Side) -> u32 {
         let part = arm(side);
-        self.clothing_encumbrance(part)
+        if self.natural_body() {
+            return self.site_encumbrance(part.into());
+        }
+        self.worn_burden(part)
             + self
                 .shield_stats()
                 .filter(|a| a.covers_on(part, self.shield_side()))
@@ -218,6 +234,12 @@ impl World<'_> {
     }
 
     pub fn hand_encumbrance(&self, side: Side) -> u32 {
+        if self.natural_body() {
+            return self.site_encumbrance(match side {
+                Side::Left => BodySite::HandL,
+                Side::Right => BodySite::HandR,
+            });
+        }
         [self.glove_stats(), self.shield_stats()]
             .into_iter()
             .flatten()
@@ -230,11 +252,112 @@ impl World<'_> {
                 .sum::<u32>()
     }
 
+    /// The burden of one worn copy on one of the twelve parts, or `None` if
+    /// the copy does not cover it.
+    fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
+        use BodySite as Site;
+        let kind = self.instance(id)?.kind;
+        let armor = self.armor_instance_stats(id)?;
+        let side = self.shield_side();
+        let whole = u32::from(armor.encumbrance);
+        let main = |part| {
+            armor
+                .covers_on(part, side)
+                .then(|| armor.encumbrance_on(part))
+        };
+        let hand = |hand| {
+            (armor.covers_hand(hand, side) || armor.suit_contact[0]).then(|| {
+                if armor.is_split() {
+                    armor.encumbrance_hand(hand)
+                } else {
+                    whole
+                }
+            })
+        };
+        let foot = |foot| {
+            (armor.covers_foot(foot) || armor.suit_contact[1]).then(|| {
+                if armor.is_split() {
+                    armor.encumbrance_foot(foot)
+                } else {
+                    whole
+                }
+            })
+        };
+        match site {
+            Site::Torso => main(BodyPart::Torso),
+            Site::Head => main(BodyPart::Head),
+            Site::Eyes => main(BodyPart::Eyes),
+            Site::ArmL => main(BodyPart::ArmL),
+            Site::ArmR => main(BodyPart::ArmR),
+            Site::LegL => main(BodyPart::LegL),
+            Site::LegR => main(BodyPart::LegR),
+            Site::HandL => hand(Side::Left),
+            Site::HandR => hand(Side::Right),
+            Site::FootL => foot(Side::Left),
+            Site::FootR => foot(Side::Right),
+            Site::Mouth => (armor.covers_mouth() || self.respirator(kind).is_some()).then(|| {
+                if armor.is_split() {
+                    armor.encumbrance_mouth()
+                } else {
+                    whole
+                }
+            }),
+        }
+    }
+
+    /// Whether a worn item without `flag` covers the part
+    /// (BN `exclusive_flag_coverage`). An altered copy is oversized by its
+    /// present size.
+    pub(in crate::world) fn flag_covers(&self, site: BodySite, flag: &str) -> bool {
+        self.worn_armor_ids().any(|id| {
+            if self.site_cover(id, site).is_none() {
+                return false;
+            }
+            if flag == "OVERSIZE" && self.garment_sizing_enabled() {
+                return self.garment_adjustments(id).and_then(|a| a.size)
+                    != Some(GarmentSize::Oversize);
+            }
+            !self
+                .instance(id)
+                .and_then(|it| self.item_definition(it.kind))
+                .is_some_and(|def| def.flags.contains(flag))
+        })
+    }
+
+    /// The burden of one of the twelve parts in a game with the natural body:
+    /// all worn copies that cover it, mutations and athletics, each once.
+    pub fn site_encumbrance(&self, site: BodySite) -> u32 {
+        let worn: u32 = self
+            .worn_armor_ids()
+            .filter_map(|id| self.site_cover(id, site))
+            .sum();
+        if !self.natural_body() {
+            return worn;
+        }
+        // `calc_encumbrance` takes the present athletics skill from the total.
+        let athletics = if self.training().is_some() {
+            self.skill("swimming")
+        } else {
+            self.swimming_level()
+        };
+        (i64::from(worn) + i64::from(self.mutation_burden(site)) - i64::from(athletics))
+            .clamp(0, i64::from(u32::MAX)) as u32
+    }
+
+    /// Dodge lost to the burden of the legs and the torso.
+    pub(in crate::world) fn dodge_burden(&self) -> f32 {
+        if !self.natural_body() {
+            return 0.;
+        }
+        let burden = |site| self.site_encumbrance(site) as f32;
+        (burden(BodySite::LegL) + burden(BodySite::LegR)) / 20. + burden(BodySite::Torso) / 10.
+    }
+
     /// BN chooses the side with the lower existing burden on the parts
     /// the new item covers. Do not include a shield that is being replaced.
     fn preferred_side(&self, shield: ArmorStats) -> Side {
         let burden = |side| {
-            let arm_cost = self.clothing_encumbrance(arm(side));
+            let arm_cost = self.worn_burden(arm(side));
             let hand_cost = self
                 .glove_stats()
                 .filter(|a| shield.covers_hand(side, None) && a.covers_hand(side, None))

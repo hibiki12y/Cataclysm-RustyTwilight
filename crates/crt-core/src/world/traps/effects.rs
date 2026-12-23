@@ -53,6 +53,7 @@ fn report(defender: Combatant) -> AttackReport {
         attack_roll: 0,
         dodge_roll: 0,
         retaliation: false,
+        mutation: None,
         damage: Vec::new(),
     }
 }

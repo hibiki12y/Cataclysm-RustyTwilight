@@ -16,6 +16,7 @@ mod reactions;
 mod strikes;
 mod targets;
 mod venom;
+pub(in crate::world) use strikes::hit_roll;
 pub(in crate::world) use targets::Target;
 
 use anyhow::{ensure, Result};
@@ -95,6 +96,27 @@ impl DamageReport {
             dealt,
         }
     }
+
+    /// BN keeps the damage fractional through every layer of the body and
+    /// truncates it once. `raw` and `left` are both before the scale of a
+    /// projectile, which rounds as above.
+    pub(in crate::world) fn absorbed(kind: DamageType, raw: f64, left: f32, scale: f64) -> Self {
+        let whole = |n: f64| {
+            if scale == 1.0 {
+                n as u16
+            } else {
+                (n * scale).round() as u16
+            }
+        };
+        let dealt = whole(f64::from(left));
+        let raw = whole(raw).max(dealt);
+        Self {
+            kind,
+            raw,
+            blocked: raw - dealt,
+            dealt,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, Default)]
@@ -160,6 +182,14 @@ pub struct AttackPath {
     pub landing: crate::Point,
 }
 
+/// The extra strike of a mutation: which mutation and which of its attacks.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MutationStrike {
+    pub id: String,
+    pub attack: u16,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttackReport {
@@ -200,6 +230,12 @@ pub struct AttackReport {
     pub attack_roll: i32,
     pub dodge_roll: i32,
     pub retaliation: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mutation: Option<MutationStrike>,
     pub damage: Vec<DamageReport>,
 }
 
@@ -245,6 +281,7 @@ impl AttackReport {
             attack_roll,
             dodge_roll,
             retaliation: false,
+            mutation: None,
             damage: Vec::new(),
         }
     }

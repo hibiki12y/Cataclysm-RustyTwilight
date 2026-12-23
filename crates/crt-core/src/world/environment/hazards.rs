@@ -183,6 +183,10 @@ impl World<'_> {
                 }
             }
         }
+        if self.natural_body() {
+            let skin = self.mutation_resistance(part.site(), DamageType::Acid);
+            acid = acid.saturating_add(skin as u16);
+        }
         (acid, env)
     }
 
@@ -308,12 +312,17 @@ impl World<'_> {
             amount,
             penetration: 0,
         };
-        self.protect_layers(&mut unit, 100, rng, |stats, shield| {
+        let worn = self.protect_layers(&mut unit, 100, rng, |stats, shield| {
             region.contact(stats, shield).then(|| region.cover(stats))
         });
-        self.implant_protect(part, &mut unit, 100);
-        self.shell_protect(part, &mut unit, 100);
-        unit.mitigate(u32::from(self.mutation_armor(kind)));
+        if self.natural_body() {
+            let left = self.passive_protect(region.site(), part, &unit, worn.left, 100);
+            unit.amount = left as u16;
+        } else {
+            self.implant_protect(part, &mut unit, 100);
+            self.shell_protect(part, &mut unit, 100);
+            unit.mitigate(u32::from(self.mutation_armor(kind)));
+        }
         let lost = unit
             .amount
             .min(self.injuries().expect("combat").part(part).hp);

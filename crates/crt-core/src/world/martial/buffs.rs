@@ -231,6 +231,22 @@ impl<'a> World<'a> {
     pub(in crate::world) fn current_bonuses(&self) -> Bonuses {
         self.martial_bonuses(self.weapon(), self.elapsed_moves)
     }
+    /// Calculate with the buffs that a hit gives now, and take them back.
+    /// BN has applied them before the natural attacks of the same blow.
+    pub(in crate::world) fn with_hit_buffs<T>(
+        &mut self,
+        now: u64,
+        calculate: impl FnOnce(&Self) -> T,
+    ) -> T {
+        let saved = self.arts.as_ref().map(|arts| arts.buffs.clone());
+        self.trigger_buffs(BuffEvent::Hit, now, now + 1);
+        let result = calculate(self);
+        if let (Some(arts), Some(saved)) = (self.arts.as_mut(), saved) {
+            arts.buffs = saved;
+        }
+        result
+    }
+
     /// Check prerequisites against one snapshot, before applying any matching
     /// effect. A move cannot satisfy its own chained movement requirement.
     pub(in crate::world) fn trigger_buffs(&mut self, event: BuffEvent, now: u64, completion: u64) {

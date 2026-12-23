@@ -201,14 +201,22 @@ impl World<'_> {
                 amount: (effective * roll as f64 / 100.) as u16,
                 penetration: 0,
             };
+            let mut fraction = None;
             if self.combat_enabled() {
-                self.protect(part, &mut damage, None, armor.round() as u16);
+                let percent = armor.round() as u16;
+                let worn = self.protect(part, &mut damage, None, percent);
+                if self.natural_body() {
+                    let left =
+                        self.passive_protect(part.into(), part, &damage, worn.left, percent);
+                    fraction = Some(left);
+                }
             }
-            self.receive_damage(
-                part,
-                (f64::from(damage.amount) * modifier).round() as u16,
-                InjuryKind::Bash,
-            );
+            // BN truncates once, after the multiplier.
+            let lost = match fraction {
+                Some(left) => (f64::from(left) * modifier) as u16,
+                None => (f64::from(damage.amount) * modifier).round() as u16,
+            };
+            self.receive_damage(part, lost, InjuryKind::Bash);
             if self.hp == 0 || self.injuries().is_none() {
                 break;
             }

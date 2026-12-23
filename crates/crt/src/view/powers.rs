@@ -38,6 +38,15 @@ fn tally(names: &[String]) -> String {
     rows.collect::<Vec<_>>().join(", ")
 }
 
+/// Whether the mutation has natural armor, an attack or a burden.
+fn shapes_body(m: &crt_core::Mutation) -> bool {
+    let t = &m.traits;
+    !t.armor.is_empty()
+        || !t.attacks.is_empty()
+        || !t.encumbrance_always.is_empty()
+        || !t.encumbrance_covered.is_empty()
+}
+
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
@@ -606,7 +615,9 @@ impl View {
                         tr("임계점", "Threshold")
                     } else if w.mutation_powers_enabled() && m.power.is_some() {
                         tr("A 능동 변이", "A ability")
-                    } else if m.supported() || w.mutation_progression() && m.progression_supported()
+                    } else if m.supported()
+                        || w.mutation_progression() && m.progression_supported()
+                        || w.natural_body() && shapes_body(m)
                     {
                         tr("효과 적용", "Effective")
                     } else {
@@ -661,11 +672,19 @@ impl View {
                         ),
                         MutationAction::Shell {
                             bash, cut, bullet, ..
-                        } => format!(
-                            "{} {bash}/{cut}/{bullet} · {}",
-                            tr("방어", "Armor"),
-                            tr("움직일 수 없음", "Immobilizes")
-                        ),
+                        } => {
+                            // With the natural body the armor of the shell
+                            // is always there and the switch gives none.
+                            if w.natural_body() {
+                                tr("움직일 수 없음", "Immobilizes").into()
+                            } else {
+                                format!(
+                                    "{} {bash}/{cut}/{bullet} · {}",
+                                    tr("방어", "Armor"),
+                                    tr("움직일 수 없음", "Immobilizes")
+                                )
+                            }
+                        }
                         MutationAction::Web => {
                             tr("밟은 칸에 거미줄을 칩니다.", "Spin webs to slow pursuers.").into()
                         }

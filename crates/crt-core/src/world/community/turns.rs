@@ -143,8 +143,22 @@ impl World<'_> {
         } else {
             (Combatant::Player, combined(&[], self.attack_damage()))
         };
-        let blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
-        self.damage_dealt = self.hit_resident(id, blow, Impact::ordinary(&units));
+        let mut blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
+        // Fangs and horns come after the blow hits and before its damage.
+        let (natural, landed) = self.natural_attacks_on_resident(id);
+        if self.resident(id).alive() {
+            self.damage_dealt =
+                natural.saturating_add(self.hit_resident(id, blow, Impact::ordinary(&units)));
+        } else {
+            // The resident is dead: the record stays, without damage.
+            blow.damage.extend(Impact::ordinary(&units).unarmored());
+            blow.cap_damage(0);
+            self.record_blow(blow);
+            self.damage_dealt = natural;
+        }
+        if let Some(practice) = landed {
+            self.practice("unarmed", practice, 10);
+        }
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
@@ -154,6 +168,32 @@ impl World<'_> {
             }
             Outcome::Killed
         }
+    }
+
+    /// The natural attacks of the survivor on a resident. Returns the health
+    /// that was lost and the practice if any attack landed.
+    fn natural_attacks_on_resident(&mut self, id: u32) -> (u16, Option<u32>) {
+        if !self.natural_body() || !self.combat_enabled() || self.piloting_mech() {
+            return (0, None);
+        }
+        let mut rolls = self.combat_state().rolls;
+        let selected = self.natural_attacks(&mut rolls);
+        let mut lost = 0_u16;
+        let mut landed = false;
+        for attack in selected {
+            if !self.resident(id).alive() {
+                break;
+            }
+            let target = self.combatant(Target::Resident(id));
+            let mut report = AttackReport::landed(Combatant::Player, target);
+            report.mutation = Some(attack.strike());
+            let units = attack.units();
+            lost = lost.saturating_add(self.hit_resident(id, report, Impact::ordinary(&units)));
+            landed = true;
+        }
+        let practice = landed.then(|| rolls.below(11) as u32);
+        self.combat_state().rolls = rolls;
+        (lost, practice)
     }
 
     /// An adjacent survivor can be attacked even while the player is outside
@@ -400,7 +440,22 @@ impl World<'_> {
             return None;
         }
         self.npc_mut(id).moves -= MOVES_PER_TURN;
-        let damage = strength.saturating_sub(self.mutation_physical_armor(DamageType::Bash));
+        // Worn armor does not count here yet: the NPC combat packages add it.
+        let (raw, damage) = if self.natural_body() {
+            let unit = DamageUnit {
+                kind: DamageType::Bash,
+                amount: strength,
+                penetration: 0,
+            };
+            let part = BodyPart::Torso;
+            let left = self.passive_protect(part.into(), part, &unit, f32::from(strength), 100);
+            let raw = f64::from(strength) * self.bone_factor(unit.kind);
+            let row = DamageReport::absorbed(unit.kind, raw, left, 1.0);
+            (row.raw, row.dealt)
+        } else {
+            let armor = self.mutation_physical_armor(DamageType::Bash);
+            (strength, strength.saturating_sub(armor))
+        };
         let mut blow = AttackReport::landed(Combatant::Resident(id), Combatant::Player);
         blow.unseen_attacker = self.attacker_unseen(at);
         blow.part = Some(BodyPart::Torso);
@@ -408,8 +463,8 @@ impl World<'_> {
         self.receive_damage(BodyPart::Torso, damage, InjuryKind::Bash);
         let row = DamageReport {
             kind: DamageType::Bash,
-            raw: strength,
-            blocked: strength - damage,
+            raw,
+            blocked: raw - damage,
             dealt: damage,
         };
         blow.damage.push(row);

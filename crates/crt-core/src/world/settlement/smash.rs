@@ -894,7 +894,11 @@ impl<'a> World<'a> {
                 continue;
             }
             if self.combat_enabled() {
-                self.protect(part, &mut unit, None, 100);
+                let worn = self.protect(part, &mut unit, None, 100);
+                if self.natural_body() {
+                    let left = self.passive_protect(part.into(), part, &unit, worn.left, 100);
+                    unit.amount = left as u16;
+                }
             }
             self.receive_damage(part, unit.amount, InjuryKind::Bash);
         }

@@ -16,6 +16,7 @@ pub use super::combat::ArmorDamage;
 pub use super::combat::AttackPath;
 pub use super::combat::AttackReport;
 pub use super::combat::AttackSource;
+pub use super::combat::MutationStrike;
 pub use super::combat::CombatReport;
 pub use super::combat::Combatant;
 pub use super::combat::DamageReport;

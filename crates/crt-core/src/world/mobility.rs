@@ -126,6 +126,11 @@ impl World<'_> {
             .is_some_and(|c| has_flag(c, "DEEP_WATER") && has_flag(c, "SWIMMABLE"))
     }
 
+    /// The athletics skill at the start, for a game without training.
+    pub(in crate::world) fn swimming_level(&self) -> u8 {
+        self.mobility.as_ref().map_or(0, |m| m.swimming)
+    }
+
     pub fn swimming(&self) -> bool {
         self.mobility_enabled() && self.deep(self.player)
     }

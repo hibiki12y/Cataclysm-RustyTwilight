@@ -76,7 +76,8 @@ impl World<'_> {
                     || r.melee_types.contains(&first.kind)
                     || spell.flags.contains("ADD_MELEE_DAM");
                 matches!(r.shape, SpellShape::Blast | SpellShape::Projectile)
-                    && (adds_melee || f64::from(first.raw) <= limit.round())
+                    && (adds_melee
+                        || f64::from(first.raw) <= limit.round() * self.bone_bound(hit, first.kind))
                     && spell.targets.contains("self")
                     && spell.effect == Some(SpellEffect::Attack(first.kind))
                     && self.knows_effect_source(id, 0)
@@ -90,7 +91,9 @@ impl World<'_> {
                     && id.starts_with("spell_trap_")
                     && spell.trap_damage() == Some(first.kind)
                     && hit.damage.len() == 1
-                    && (min.clamp(0, 65535)..=max.clamp(0, 65535)).contains(&i32::from(first.raw))
+                    && i32::from(first.raw) >= min.clamp(0, 65535)
+                    && f64::from(first.raw)
+                        <= f64::from(max.clamp(0, 65535)) * self.bone_bound(hit, first.kind)
                     && data.traps().any(|t| {
                         t.action == "spell"
                             && t.spell_data.as_ref().and_then(|s| s["id"].as_str()) == Some(id)

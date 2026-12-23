@@ -312,6 +312,12 @@ impl ArmorStats {
             .map_or(0, |p| u32::from(p.encumbrance(CoverPart::Foot(foot))))
     }
 
+    /// The burden of a split item on the mouth.
+    pub(crate) fn encumbrance_mouth(self) -> u32 {
+        self.portions
+            .map_or(0, |p| u32::from(p.encumbrance(CoverPart::Mouth)))
+    }
+
     /// The percentage that a hit on this part rolls against.
     pub fn coverage_on(self, part: BodyPart) -> u8 {
         match self.portions {

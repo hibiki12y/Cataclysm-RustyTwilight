@@ -2,13 +2,14 @@
 
 use super::{combined, AttackReport, Combatant, DamageReport, HitResult};
 use crate::world::enchantments::MeleeRelic;
+use crate::world::mutations::attacks::Combo;
 use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
     random::Random, BodyPart, DamageType, Item, MonsterCombat, Outcome, Survivor, World,
     MOVES_PER_TURN,
 };
 
-pub(super) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
+pub(in crate::world) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
 
@@ -469,13 +470,31 @@ impl<'a> World<'a> {
 
     fn melee_accuracy(&self, weapon: Weapon<'_>, buffs: &Bonuses, now: u64) -> f32 {
         let survivor = self.survivor.expect("combat survivor");
+        self.accuracy_with(survivor.dexterity, weapon, buffs, now)
+    }
+
+    /// The weapon of a natural attack is what the style uses now, with the
+    /// first of its attacks and the effective dexterity.
+    pub(in crate::world) fn unbuffed_natural_accuracy(&self, now: u64) -> f32 {
+        let item = self.martial_weapon(self.weapon());
+        let profile = item
+            .filter(|_| self.weapon_attacks_enabled())
+            .and_then(|kind| self.map.catalog().definition_for_item(kind))
+            .and_then(|def| def.default_melee_attack());
+        let buffs = self.martial_bonuses(self.weapon(), now);
+        let dexterity = self.spell_survivor().expect("combat survivor").dexterity;
+        self.accuracy_with(dexterity, self.melee_weapon(item, profile), &buffs, now)
+    }
+
+    fn accuracy_with(&self, dexterity: u8, weapon: Weapon<'_>, buffs: &Bonuses, now: u64) -> f32 {
+        let survivor = self.survivor.expect("combat survivor");
         let torso = self.clothing_encumbrance(BodyPart::Torso);
         let skill = if weapon.unarmed {
             weapon.bash_skill
         } else {
             weapon.attack_skill
         };
-        (f32::from(survivor.dexterity) / 4.0
+        (f32::from(dexterity) / 4.0
             + f32::from(survivor.melee) / 2.0
             + weapon.to_hit as f32
             + buffs.hit
@@ -696,6 +715,7 @@ impl<'a> World<'a> {
             });
         }
         let mut extra = Vec::new();
+        let mut combo = Combo::default();
         let mut blasts = Default::default();
         let primary = cost.is_some();
         let outcome = if report.result == HitResult::Hit {
@@ -745,7 +765,13 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            // Only the blow that the survivor paid for brings fangs and
+            // horns along, not a counter or a sweep.
+            if primary && self.natural_body() {
+                let accuracy = self.natural_accuracy(now);
+                combo = self.natural_strikes(index, accuracy, dodge, &mut rolls);
+            }
+            self.damage_with_combo(index, &mut report, &combo, &mut blasts)
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
@@ -810,8 +836,26 @@ impl<'a> World<'a> {
             self.trigger_buffs(BuffEvent::Attack, now, completion);
             let state = self.combat_state();
             state.rolls = rolls;
+            let landed = combo
+                .reports
+                .iter()
+                .filter(|r| r.result == HitResult::Hit)
+                .count();
+            // BN makes the natural attacks before the damage of the blow.
+            for natural in combo.reports {
+                state.record(natural);
+            }
             state.record(report);
+            if combo.landed {
+                self.practice("unarmed", combo.practice, 10);
+            }
             blasts.resolve(self);
+            // Each natural hit can shock or splash, as the main blow does.
+            for _ in 0..landed {
+                if self.hp > 0 {
+                    self.contact_retaliation();
+                }
+            }
             if !extra.is_empty() && self.hp > 0 {
                 self.additional_strikes(&extra);
             }
@@ -830,6 +874,37 @@ impl<'a> World<'a> {
         report.cap_damage(self.zombies[index].hp);
         let result = self.strike_in(index, damage, blasts);
         if result == Outcome::Hit {
+            self.bleed_from_hit(index, &report.damage);
+        }
+        result
+    }
+
+    /// The natural attacks and then the blow, committed as one loss of health
+    /// so that a refused death drop takes back all of them.
+    fn damage_with_combo(
+        &mut self,
+        index: usize,
+        report: &mut AttackReport,
+        combo: &Combo,
+        blasts: &mut crate::world::ranged::BlastQueue,
+    ) -> Outcome {
+        if combo.reports.is_empty() {
+            return self.damage_monster(index, report, blasts);
+        }
+        let hp = self.zombies[index].hp;
+        let left = hp - combo.damage.min(u32::from(hp)) as u16;
+        // A target that fangs or horns have killed takes nothing from the blow.
+        let damage = combo.damage.saturating_add(if left > 0 {
+            report.impact_damage()
+        } else {
+            0
+        });
+        report.cap_damage(left);
+        let result = self.strike_in(index, damage, blasts);
+        if result == Outcome::Hit {
+            for natural in &combo.reports {
+                self.bleed_from_hit(index, &natural.damage);
+            }
             self.bleed_from_hit(index, &report.damage);
         }
         result
@@ -910,7 +985,8 @@ impl<'a> World<'a> {
             + f32::from(self.skill("dodge"))
             + self.mutation_effects().dodge_modifier
             - self.mounted_dodge_penalty() as f32
-            - self.combat_accuracy_penalty(now))
+            - self.combat_accuracy_penalty(now)
+            - self.dodge_burden())
         .max(0.)
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
         let state = self.combat_state();
