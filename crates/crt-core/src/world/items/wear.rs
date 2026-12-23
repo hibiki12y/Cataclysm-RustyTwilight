@@ -204,7 +204,9 @@ impl World<'_> {
     pub(in crate::world) fn valid_rust(&self, id: u64) -> bool {
         self.gun_wear_enabled()
             && self.items.batch(id).is_some_and(|(_, b)| {
-                (b.damage > 0 || self.spent_accuracy(id, b.kind))
+                (b.damage > 0
+                    || self.spent_accuracy(id, b.kind)
+                    || self.lost_reinforcement(id, b.kind))
                     && b.position.is_none()
                     && !self.items.equipped(id)
                     && self
@@ -269,10 +271,17 @@ impl World<'_> {
         }
         self.wear_rolls = rolls;
         for (id, damage) in rust {
-            let accurized = self.gun_upkeep() && self.garment_reinforced(id);
+            // In BN the rust takes the accurized or reinforced level first.
+            let raised = (self.gun_upkeep()
+                || self.in_wave(super::super::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                && self.garment_reinforced(id);
             let item = self.items.isolate(id);
-            if accurized {
+            if raised {
                 self.absorb_reinforcement(id, 1);
+                #[cfg(feature = "lua")]
+                if let Some((_, batch)) = self.items.batch(id) {
+                    self.lua_reinforcement_lost(batch.kind);
+                }
             } else {
                 item.damage = damage;
             }

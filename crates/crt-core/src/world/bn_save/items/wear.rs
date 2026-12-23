@@ -55,8 +55,10 @@ impl Inventory<'_> {
             self.warnings
                 .insert("Unsupported item wear or reinforcement was omitted.".into());
         }
-        if gun && n < 0 {
-            // An accurized gun. CRT has the one step that BN's kit gives.
+        // BN writes an accurized gun and a reinforced weapon as negative
+        // damage, -1000 for the one step that its kits give.
+        let weapon = !row.robot && self.data.weapon_reinforceable(row.kind);
+        if n < 0 && (gun || weapon) {
             if n != -1000 {
                 self.warnings
                     .insert("Partial item wear was rounded to whole CRT increments.".into());
@@ -114,7 +116,8 @@ impl Inventory<'_> {
             ensure!(n as u32 <= part.max_damage, "excessive BN gunmod damage");
             return Ok(Some(n as u32));
         }
-        if n < 0 || max == 0 || row.def.count_by_charges || row.def.liquid {
+        // A stick is counted by charges, but BN wears its stack.
+        if n < 0 || max == 0 || (row.def.count_by_charges && !row.def.stackable) || row.def.liquid {
             self.warnings
                 .insert("Unsupported item wear or reinforcement was omitted.".into());
             return Ok(None);

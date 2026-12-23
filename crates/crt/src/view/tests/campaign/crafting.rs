@@ -1343,3 +1343,115 @@ fn a_forged_gun_repair_payment_is_refused() {
         assert!(!accepts(&game, forged), "forgery {n}");
     }
 }
+
+/// The item menu offers to reinforce an intact bat, then tells the result of
+/// the attempt in the words for a weapon, in both languages and sizes.
+#[test]
+fn an_intact_bat_offers_reinforcement_in_the_item_menu() {
+    let mut game = shelter();
+    // Reinforcing needs better light than mending, as in BN.
+    let lamp = populated_catalog().0.item_kind("atomic_lamp").unwrap();
+    game.mission.world.give_starting_item(lamp).unwrap();
+    game.replay("aed;2").unwrap();
+    let preview = game.mission.world.repair_preview(
+        populated_catalog().0.recipe_catalog().unwrap(),
+        2,
+        &Default::default(),
+    );
+    assert!(preview.is_ok(), "{preview:?}");
+    screens(&game, |lang, screen| {
+        for hint in [lang.text("M 보강", "M reinforce"), "splinter"] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    game.key('m').unwrap();
+    let done = game.mission.world.reinforced(2);
+    screens(&game, |lang, screen| {
+        let result = if done {
+            lang.text("보강 완료", "Reinforced")
+        } else {
+            lang.text("보강 실패, 변화 없음", "Not reinforced")
+        };
+        assert!(screen.contains(result), "{screen}");
+        if done {
+            let status = lang.text("보강 손상 0/4", "Reinforced Wear 0/4");
+            assert!(screen.contains(status), "{screen}");
+        }
+    });
+}
+
+/// A crafted halberd that breaks in a fight reports the held stick and how
+/// many parts lie on the floor or are lost, at both minimum sizes.
+#[test]
+fn a_broken_halberd_names_its_parts() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        combat: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let world = &mut game.mission.world;
+    let at = world.player();
+    for name in ["duct_tape", "blade", "stick_long"] {
+        let kind = data.item_kind(name).unwrap();
+        world.give_starting_item(kind).unwrap();
+    }
+    let recipes = data.recipe_catalog().unwrap();
+    let id = world
+        .craft(recipes, "makeshift_halberd", 1)
+        .unwrap()
+        .produced[0];
+    if world.instance(id).unwrap().position.is_some() {
+        world.apply(crt_core::Action::Pickup(id));
+    }
+    if let Some(other) = world.weapon_instance().filter(|&other| other != id) {
+        world.apply(crt_core::Action::ToggleInstance(other));
+    }
+    if world.weapon_instance() != Some(id) {
+        world.apply(crt_core::Action::ToggleInstance(id));
+    }
+    assert_eq!(world.weapon_instance(), Some(id));
+    let zombie = crt_core::ZombieStats {
+        hp: 500,
+        speed: 1,
+        vision_night: 2,
+        melee_dice: 1,
+        melee_dice_sides: 1,
+        attack_cost: 100,
+    };
+    let toward = crt_core::Direction::ALL
+        .into_iter()
+        .find(|&d| {
+            at.neighbor(d)
+                .is_some_and(|p| world.spawn_zombie(p, zombie).is_ok())
+        })
+        .expect("free square");
+    world.set_weapon_wear(crt_core::WeaponWear::Always);
+    world.seed_combat(1);
+    for _ in 0..100 {
+        if world.instance(id).is_none() {
+            break;
+        }
+        world.apply(crt_core::Action::Step(toward));
+    }
+    let parts = world.last_weapon_parts().to_vec();
+    assert!(!parts.is_empty());
+    let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+    let floor = count(crt_core::PartFate::Dropped);
+    let lost = count(crt_core::PartFate::Destroyed);
+    let held = count(crt_core::PartFate::Held) == 1;
+    assert!(held, "the seed leaves the stick in hand: {parts:?}");
+    screens(&game, |lang, screen| {
+        let line = format!(
+            "{}  {} {floor}  {} {lost}  {}",
+            lang.text("무기가 부서져 흩어짐", "Weapon broke apart"),
+            lang.text("바닥", "floor"),
+            lang.text("소실", "lost"),
+            lang.text("쥠", "holding"),
+        );
+        assert!(screen.contains(&line), "{line}\n{screen}");
+    });
+}

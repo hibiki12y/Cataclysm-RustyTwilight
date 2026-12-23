@@ -425,7 +425,8 @@ impl View {
         let tailoring = selected
             .filter(|it| {
                 world.tailoring_enabled()
-                    && world.armor_damage(it.id) == Some(0)
+                    && (world.armor_damage(it.id) == Some(0)
+                        || world.weapon_condition(it.id).is_some_and(|c| c.damage == 0))
                     && !menu.editing
                     && !menu.aiming
                     && menu.pour_from.is_none()
@@ -892,7 +893,12 @@ impl View {
                 "B 한 장 읽기   Z 종이로 분해",
                 "B read a chapter   Z dismantle into paper",
             )
-        } else if let Some((t, c)) = &tailoring {
+        } else if let Some((t, c)) = tailoring.as_ref().filter(|_| {
+            // A refused equip key matters more than reinforcing a weapon.
+            !(show_gear_hint
+                && gear == Some(Outcome::HandsBusy)
+                && selected.is_some_and(|it| world.armor_damage(it.id).is_none()))
+        }) {
             use crt_core::crafting::Adjustment;
             let action = match t.action {
                 Adjustment::Refit => tr("맞춤", "fit"),

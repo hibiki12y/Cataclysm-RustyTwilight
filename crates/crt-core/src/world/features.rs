@@ -23,4 +23,5 @@ subsystems! {
     work: super::work::engine::Record,
     tools: super::items::active::Tools,
     terminals: super::console::Terminals,
+    broken_weapon: super::items::Breakage,
 }

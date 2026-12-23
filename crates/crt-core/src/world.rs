@@ -778,6 +778,7 @@ impl<'a> World<'a> {
         self.healed = 0;
         self.last_treated = None;
         self.stopped_running = false;
+        self.features.broken_weapon = None;
     }
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
@@ -1136,12 +1137,7 @@ impl<'a> World<'a> {
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.
         if matches!(result, Outcome::Hit | Outcome::Killed) {
-            if self.combat_enabled() && self.last_target.is_some() {
-                self.contact_retaliation();
-            }
-            if reach || !self.force_unarmed() {
-                self.wear_after_strike();
-            }
+            self.after_blow(reach, reach || !self.force_unarmed());
         }
         if self.hp > 0
             && (!self.zombies.is_empty()

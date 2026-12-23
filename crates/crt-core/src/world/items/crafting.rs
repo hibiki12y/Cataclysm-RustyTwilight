@@ -12,6 +12,7 @@ mod workshop;
 pub(super) use history::History;
 pub(in crate::world) use outcome::Unfinished;
 pub(super) use workshop::Workshop;
+pub use workshop::{Breakage, BrokenPart, PartFate};
 mod planner;
 mod service;
 

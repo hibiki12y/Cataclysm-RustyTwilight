@@ -115,8 +115,10 @@ impl World<'_> {
             && !def.flags.contains("FIT")
             && (matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
                 || self.armor_stats(kind).is_some());
+        // A stick is counted by charges, but BN reinforces its stack.
+        let sturdy = a.reinforced && self.can_reinforce_weapon(kind);
         (a.fitted || a.reinforced || a.size.is_some())
-            && !def.count_by_charges
+            && (!def.count_by_charges || (sturdy && !a.fitted && a.size.is_none()))
             && (a.size.is_none()
                 || (self.garment_sizing_enabled()
                     && matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
@@ -126,7 +128,7 @@ impl World<'_> {
             && (!a.reinforced
                 || (damage == 0
                     && !def.flags.contains("NO_REPAIR")
-                    && self.armor_stats(kind).is_some()
+                    && (self.armor_stats(kind).is_some() || sturdy)
                     && def.reinforceable
                     && (!variable || a.fitted)
                     && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")))
@@ -176,6 +178,9 @@ impl World<'_> {
     }
 
     pub(super) fn next_adjustment(&self, id: u64) -> Option<(Adjustment, u16, u16)> {
+        if let Some(action) = self.weapon_adjustment(id) {
+            return Some((action, 0, 0));
+        }
         if !self.tailoring_enabled() || self.armor_damage(id)? != 0 {
             return None;
         }

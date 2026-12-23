@@ -133,7 +133,11 @@ impl Part {
                 part.kind == first.kind
                     && part.recoverable == first.recoverable
                     && part.count > 0
-                    && if def.count_by_charges {
+                    && if def.count_by_charges
+                        && !(def.stackable
+                            && part.count == 1
+                            && w.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                    {
                         part.count <= u32::from(u16::MAX)
                             && part.damage == 0
                             && part.charges.is_none()
@@ -205,6 +209,36 @@ impl History {
             Part::validate_group(group, w, recipes, depth + 1)?;
         }
         Ok(())
+    }
+
+    /// The inputs as BN stores them: a whole object, or one stack for all
+    /// charges of a component group. `UNRECOVERABLE` inputs are included.
+    pub(super) fn pieces(&self, w: &World) -> Vec<Vec<Part>> {
+        let mut pieces = Vec::new();
+        for group in &self.parts {
+            let stacked = group.first().is_some_and(|p| {
+                w.map()
+                    .catalog()
+                    .item_definition(&p.kind)
+                    .is_some_and(|d| d.count_by_charges)
+            });
+            if stacked {
+                pieces.push(group.clone());
+            } else {
+                pieces.extend(group.iter().map(|p| vec![p.clone()]));
+            }
+        }
+        pieces
+    }
+
+    /// Every input kind of this craft and of the crafts inside it.
+    pub(super) fn kinds<'a>(&'a self, names: &mut Vec<&'a str>) {
+        for part in self.parts.iter().flatten() {
+            names.push(&part.kind);
+            if let Some(prior) = &part.prior {
+                prior.kinds(names);
+            }
+        }
     }
 
     pub(super) fn recoverable(&self, w: &World) -> Vec<Part> {
@@ -309,6 +343,18 @@ impl World<'_> {
         part.age_seconds = self.ingredient_rot(used).map(|rot| rot.seconds);
         // Liquids never come back.
         part.own = self.own_state(used.id).filter(|_| !def.liquid);
+        // BN keeps the wear of a stack that stays one object, such as a stick.
+        let worn_stack = def.stackable
+            && used.count == 1
+            && self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS);
+        if worn_stack {
+            let (_, source) = self
+                .items
+                .batch(used.id)
+                .context("missing physical input")?;
+            part.damage = source.damage;
+            part.alterations = self.items.alterations.get(&used.id).copied();
+        }
         if !def.count_by_charges {
             let (_, source) = self
                 .items

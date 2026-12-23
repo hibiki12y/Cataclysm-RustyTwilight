@@ -401,19 +401,29 @@ impl Outfit {
                 "invalid starting shield side"
             );
         }
-        if let Some(a) = gear.alterations {
-            // An accurized gun of the save needs no garment sizing.
-            let accurized = a.reinforced
-                && world.gun_upkeep()
-                && data
-                    .definition_for_item(kind)
-                    .is_some_and(|d| d.kind == "GUN")
-                && gear.damage.is_none();
+        // An accurized gun of the save needs no garment sizing.
+        let gun = world.gun_upkeep()
+            && data
+                .definition_for_item(kind)
+                .is_some_and(|d| d.kind == "GUN");
+        // A world without tailoring cannot keep a reinforcement.
+        let alterations = gear
+            .alterations
+            .filter(|a| !a.reinforced || gun || world.tailoring_enabled());
+        if let Some(a) = alterations {
+            // With a liquid in it, the reinforcement is that of the vessel.
+            let holder = gear.container.as_deref().map(resolve).transpose()?;
+            let kind = holder.unwrap_or(kind);
+            // A reinforced weapon, of which a pack of sticks can hold many.
+            let weapon = a.reinforced && world.can_reinforce_weapon(kind);
             ensure!(
-                (accurized || world.garment_sizing_enabled() && !a.reinforced)
-                    && gear.count == 1
-                    && gear.container.is_none()
-                    && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
+                if weapon {
+                    !a.fitted && a.size.is_none() && gear.damage.is_none()
+                } else {
+                    (gun && a.reinforced || world.garment_sizing_enabled() && !a.reinforced)
+                        && gear.count == 1
+                        && holder.is_none()
+                } && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
                 "invalid native garment size or fit"
             );
         }
@@ -532,6 +542,11 @@ impl Outfit {
             let outer = vessel
                 .map(|v| self.insert(world, v, 1, gear, true))
                 .transpose()?;
+            let held = gear.container.as_ref().and(outer);
+            if let (Some(host), Some(a)) = (held, alterations) {
+                world.items.isolate(host);
+                world.items.alterations.insert(host, a);
+            }
             if let Some(host) = outer.filter(|_| gear.container.is_some()) {
                 issue_state(world, host, gear.native.as_ref())?;
             }
@@ -620,7 +635,7 @@ impl Outfit {
                     world.items.expiring_filters.push(id);
                 }
             }
-            if let Some(a) = gear.alterations {
+            if let Some(a) = alterations.filter(|_| gear.container.is_none()) {
                 world.items.isolate(id);
                 world.items.alterations.insert(id, a);
             }
@@ -649,10 +664,12 @@ impl Outfit {
                     } else {
                         0
                     });
+                let stack =
+                    def.stackable && world.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS);
                 ensure!(
                     count == 1
-                        && gear.count == 1
-                        && !def.count_by_charges
+                        && (gear.count == 1 || stack)
+                        && (!def.count_by_charges || stack)
                         && outer.is_none()
                         && (1..=max).contains(&damage),
                     "invalid starting item wear"
@@ -691,6 +708,20 @@ impl Outfit {
                     world.items.isolate(holder).damage = damage;
                 }
                 issue_state(world, holder, part.native.as_ref())?;
+                let sturdy = part
+                    .alterations
+                    .filter(|a| a.reinforced && world.tailoring_enabled());
+                if let Some(a) = sturdy {
+                    ensure!(
+                        !a.fitted
+                            && a.size.is_none()
+                            && part.damage.is_none()
+                            && world.can_reinforce_weapon(kind),
+                        "invalid gunmod reinforcement"
+                    );
+                    world.items.isolate(holder);
+                    world.items.alterations.insert(holder, a);
+                }
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
             }
@@ -737,6 +768,14 @@ impl Outfit {
                     if left > 0 {
                         pack = self.insert(world, kind, 1, gear, false)?;
                         world.items.native.divide(id, pack);
+                        // BN keeps one wear value for the whole stack.
+                        if let Some(damage) = gear.damage {
+                            world.items.isolate(pack).damage = damage;
+                        }
+                        if let Some(a) = alterations {
+                            world.items.isolate(pack);
+                            world.items.alterations.insert(pack, a);
+                        }
                     }
                 }
             } else if let Some(round) = ammo {
