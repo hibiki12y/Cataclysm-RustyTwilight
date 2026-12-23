@@ -526,20 +526,14 @@ fn a_full_id_space_lays_no_egg() {
     assert_eq!(eggs(&w), 0);
 }
 
-/// Native growth leaves only the times of its checks. A creature that grew
-/// into a breeding species is dated from the first look, not from arrival.
+/// A creature that grew into a breeding species, on the game's own path or
+/// BN's imported one, is dated from the first look, not from its arrival.
 #[test]
-fn a_native_grown_parent_is_dated_from_now() {
-    let mut w = yard("cow", 0);
+fn a_grown_parent_is_dated_from_now() {
+    let mut w = yard("young", 0);
     w.elapsed_moves = 100 * DAYS;
-    let zone = w
-        .lifecycle
-        .as_mut()
-        .unwrap()
-        .zones
-        .get_mut("valley")
-        .unwrap();
-    zone.changed.entry(0).or_default().native_checks.push(DAYS);
+    let hen = data().monster_definition("hen").unwrap();
+    w.zombies[0].transform(hen);
     w.advance_time(1).unwrap();
     assert_eq!(next_date(&w), 100 * DAYS + 1 + PERIOD);
 }

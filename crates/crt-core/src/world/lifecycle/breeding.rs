@@ -210,11 +210,7 @@ impl World<'_> {
                     home: home.to_owned(),
                     original,
                     born: m.mission_pet.as_ref().map_or(born, |p| p.at),
-                    // Native growth is recorded by the times of its checks.
-                    grown: population
-                        .changed
-                        .get(&slot)
-                        .is_some_and(|f| f.evolved || !f.native_checks.is_empty()),
+                    grown: m.matured,
                 }
             })
             .collect()
