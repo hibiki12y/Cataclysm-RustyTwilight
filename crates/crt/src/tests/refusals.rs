@@ -31,16 +31,20 @@ fn assert_answer(game: &Session, label: &str) {
         let lines = lines(game, language);
         assert_eq!(lines[2].trim(), NOT_NOW[at], "{label}: {lines:#?}");
         assert!(
-            lines.iter().all(|line| line.width() <= usize::from(MIN_COLS)),
+            lines
+                .iter()
+                .all(|line| line.width() <= usize::from(MIN_COLS)),
             "{label}: {lines:#?}"
         );
     }
 }
 
 fn silent(game: &Session) -> bool {
-    languages()
-        .into_iter()
-        .all(|(language, at)| lines(game, language).iter().all(|l| !l.contains(NOT_NOW[at])))
+    languages().into_iter().all(|(language, at)| {
+        lines(game, language)
+            .iter()
+            .all(|l| !l.contains(NOT_NOW[at]))
+    })
 }
 
 fn key(key: char) -> Command {
@@ -119,8 +123,14 @@ fn an_earlier_report_is_not_the_answer() {
     table.refused(key('r'), &mut game, Refused::NotNow);
     assert_answer(&game, "map");
     let shown = lines(&game, Language::En);
-    assert!(outcome.iter().any(|line| line.contains("Waited.")), "{outcome:#?}");
-    assert!(!shown.iter().any(|line| line.contains("Waited.")), "{shown:#?}");
+    assert!(
+        outcome.iter().any(|line| line.contains("Waited.")),
+        "{outcome:#?}"
+    );
+    assert!(
+        !shown.iter().any(|line| line.contains("Waited.")),
+        "{shown:#?}"
+    );
 }
 
 /// Checks that a menu which draws its own reason gets no second line, and that
