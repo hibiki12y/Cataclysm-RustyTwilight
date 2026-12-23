@@ -71,7 +71,10 @@ struct Flight {
 
 /// One projectile under way.
 struct Flying<'a> {
+    /// The end point that this projectile is shot at.
     target: Point,
+    /// The square that the shooter aimed at. A pellet has its own target.
+    intended: Point,
     delta: f64,
     wide: bool,
     speed: u16,
@@ -220,6 +223,31 @@ impl World<'_> {
             }
         };
         (error, end)
+    }
+
+    /// BN `get_pellet_target`: a point at the distance of the shell target,
+    /// somewhere inside the cone.
+    fn pellet_square(&self, aim: Point, half: f64, rolls: &mut Random) -> Point {
+        let from = self.player;
+        if half <= 0.0 {
+            return aim;
+        }
+        let dx = f64::from(aim.x) - f64::from(from.x);
+        let dy = f64::from(aim.y) - f64::from(from.y);
+        let heading = angle(from, aim) + (2.0 * rolls.uniform() - 1.0) * half;
+        let length = dx.hypot(dy).max(1.0);
+        let mut whole = |v: f64| v.floor() + f64::from(u8::from(rolls.uniform() < v - v.floor()));
+        let x = f64::from(from.x) + whole(length * heading.cos());
+        let y = f64::from(from.y) + whole(length * heading.sin());
+        let mut point = Point {
+            x: (x.max(0.0) as u16).min(self.map.width() - 1),
+            y: (y.max(0.0) as u16).min(self.map.height() - 1),
+        };
+        if point == from {
+            point.x = from.x.saturating_add_signed(dx.signum() as i16 * i16::from(dx != 0.0));
+            point.y = from.y.saturating_add_signed(dy.signum() as i16 * i16::from(dy != 0.0));
+        }
+        point
     }
 
     fn flight(
@@ -373,7 +401,16 @@ impl World<'_> {
                         size: (1000.0 * size) as i32,
                         error: (1000.0 * offset) as i32,
                     };
-                    let (damage, stats) = shell.round();
+                    let (mut damage, mut stats) = shell.round();
+                    // BN: such a projectile does no damage to a body.
+                    if tags.no_damage {
+                        for unit in damage
+                            .iter_mut()
+                            .chain(stats.iter_mut().flat_map(|s| &mut s.damage))
+                        {
+                            unit.amount = 0;
+                        }
+                    }
                     // The hit can draw from the same dice.
                     self.ranged_state().rolls = *rolls;
                     let passed = self.projectile_hit(&contact, &damage, stats.as_ref());
@@ -403,13 +440,7 @@ impl World<'_> {
             if left < total {
                 reach.tired(&mut shell.energy);
             }
-            if !moving
-                && self.shot_solid(p)
-                && !self
-                    .map
-                    .resident(p)
-                    .is_some_and(|c| c.terrain.flags.contains("THIN_OBSTACLE"))
-            {
+            if !moving && self.shot_solid(p) && !self.shot_thin(p) {
                 break;
             }
         }
@@ -417,8 +448,9 @@ impl World<'_> {
             flight.landing = before;
         }
         // A wild shot never reached the square that was aimed at.
-        if !flight.path.contains(&target) && end != target && self.sees(from, target) {
-            if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
+        let intended = shell.intended;
+        if !flight.path.contains(&intended) && end != intended && self.sees(from, intended) {
+            if let Some(index) = self.zombies.iter().position(|m| m.position == intended) {
                 let contact = Contact {
                     actor: index,
                     result: HitResult::Miss,
@@ -612,8 +644,11 @@ impl World<'_> {
             && shot.stats.explosion.is_none()
             && chance > 1
             && self.ranged_state().rolls.below(u64::from(chance)) != 0;
+        // From the cover rules on the shell is aimed once, and each pellet
+        // flies without error at a point of its own, as BN fires them.
+        let shell_target = (cover && pellets > 1).then(|| self.aimed_square(target, deviation).1);
         for pellet in 0..pellets {
-            let spread = if pellets > 1 {
+            let spread = if pellets > 1 && !cover {
                 (2.0 * self.ranged_state().rolls.uniform() - 1.0)
                     * f64::from(shot.stats.half_angle).to_radians()
             } else {
@@ -621,9 +656,17 @@ impl World<'_> {
             };
             let mut rolls = self.ranged_state().rolls;
             let flight = if cover {
+                let (end, delta) = match shell_target {
+                    Some(aim) => {
+                        let half = f64::from(shot.stats.half_angle).to_radians();
+                        (self.pellet_square(aim, half, &mut rolls), 0.0)
+                    }
+                    None => (target, deviation),
+                };
                 let mut shell = Flying {
-                    target,
-                    delta: deviation + spread,
+                    target: end,
+                    intended: target,
+                    delta,
                     wide: pellets > 1,
                     speed: shot.stats.speed,
                     range: Some(shot.stats.range),
@@ -720,6 +763,7 @@ impl World<'_> {
             };
             let mut shell = Flying {
                 target,
+                intended: target,
                 delta,
                 wide: def.is_some_and(|d| d.volume_ml > 500),
                 speed,

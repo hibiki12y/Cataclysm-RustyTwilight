@@ -61,12 +61,15 @@ impl Shot<'_> {
         (self.error / self.size).min(1.0)
     }
 
-    fn squares(&self, w: &World<'_>, rng: &mut Random) -> Vec<Point> {
+    /// The squares of the flight and its end point, which a wild shot moves
+    /// away from the aim. An end outside the map has no square.
+    fn squares(&self, w: &World<'_>, rng: &mut Random) -> (Vec<Point>, Option<Point>) {
         let distance = w.distance_to(self.origin, self.aim);
         let extend = !matches!(self.special(), Some(Acid | Boomer));
         let mut path = Vec::new();
         if self.error < 1.0 {
-            return line_beyond(w, self.origin, self.aim, self.range, extend);
+            let path = line_beyond(w, self.origin, self.aim, self.range, extend);
+            return (path, Some(self.aim));
         }
         let sign = if self.special().is_none() {
             self.delta.signum()
@@ -98,7 +101,9 @@ impl Shot<'_> {
             y: coordinate(heading.sin()),
         };
         if end == start {
-            return self.origin.line_to(self.aim).take(1).collect();
+            let path: Vec<_> = self.origin.line_to(self.aim).take(1).collect();
+            let end = path.first().copied();
+            return (path, end);
         }
         for p in start.line_to(end) {
             let Some(x) = self.origin.x.checked_add_signed(p.x as i16 - length as i16) else {
@@ -113,7 +118,11 @@ impl Shot<'_> {
             }
             path.push(q);
         }
-        path
+        let shift = |from: u16, to: u16| from.checked_add_signed(to as i16 - length as i16);
+        let end = shift(self.origin.x, end.x)
+            .zip(shift(self.origin.y, end.y))
+            .map(|(x, y)| Point { x, y });
+        (path, end)
     }
 }
 
@@ -296,7 +305,7 @@ impl World<'_> {
             self.noise(shot.origin, 60, now);
         }
         let mut rolls = self.combat_state().rolls;
-        let steps = shot.squares(self, &mut rolls);
+        let (steps, end) = shot.squares(self, &mut rolls);
         self.combat_state().rolls = rolls;
         let mut path = AttackPath {
             gun: match shot.payload {
@@ -331,7 +340,7 @@ impl World<'_> {
         // The spray of a boomer goes on as before: it is no projectile that
         // loses anything to what it crosses.
         if kind != Some(Boomer) && self.in_wave(gates::COMBAT_COVER_DAMAGE) {
-            self.fly_monster_shot(&shot, path, report, steps, now);
+            self.fly_monster_shot(index, &shot, path, report, (steps, end), now);
             return;
         }
         // Residents and vehicles stop every shot, but only an aimed one hits them.
@@ -426,13 +435,16 @@ impl World<'_> {
     /// square takes what it takes, and every body on the way is reported.
     fn fly_monster_shot(
         &mut self,
+        index: usize,
         shot: &Shot<'_>,
         mut path: AttackPath,
         missed: AttackReport,
-        steps: Vec<Point>,
+        (steps, end): (Vec<Point>, Option<Point>),
         now: u64,
     ) {
         let kind = shot.special();
+        // Read before the flight: a blast can move the shooter in the list.
+        let side = self.side_of(&self.zombies[index]);
         let mut energy = match shot.payload {
             Payload::Bullet { round, .. } => Energy::of_shot(&round.shot),
             Payload::Special { damage, .. } => Energy::of_units(
@@ -471,8 +483,18 @@ impl World<'_> {
             {
                 break;
             }
-            let creature = if p == shot.aim {
+            // A death earlier on the line can leave the aimed square to
+            // nobody, or to another monster.
+            let intended = p == shot.aim && self.target_square(shot.defender) == Some(p);
+            let creature = if p == shot.aim && (at_vehicle || intended) {
                 (!at_vehicle).then(|| (shot.defender, shot.size, shot.miss()))
+            } else if p == shot.aim {
+                match self.target_at(p) {
+                    Some(other @ Target::Monster(_)) => {
+                        Some((other, self.defender_size(other), shot.miss()))
+                    }
+                    _ => None,
+                }
             } else if let Some(other @ Target::Monster(_)) = self.target_at(p) {
                 let size = self.defender_size(other);
                 let random = self.combat_state().rolls.uniform();
@@ -481,7 +503,16 @@ impl World<'_> {
             } else {
                 None
             };
-            if let Some((mut defender, size, miss)) = creature.filter(|c| c.2 < 1.0) {
+            // BN passes an ally that stands next to the shooter and shoots
+            // its square instead.
+            let beside = self.distance_to(shot.origin, p) <= 1;
+            let creature = creature.filter(|&(who, _, miss)| {
+                let ally = matches!(who, Target::Monster(slot)
+                    if beside && self.monster_index(slot)
+                        .is_some_and(|i| self.side_of(&self.zombies[i]) == side));
+                miss < 1.0 && !ally
+            });
+            if let Some((mut defender, size, miss)) = creature {
                 if p == shot.aim
                     && report.aimed_mount.is_some()
                     && self
@@ -526,7 +557,8 @@ impl World<'_> {
             }
             let total = energy.total();
             let mut rolls = self.combat_state().rolls;
-            let met = self.shoot_square(shot.origin, p, &mut energy, p == shot.aim, &mut rolls);
+            let aimed = Some(p) == end;
+            let met = self.shoot_square(shot.origin, p, &mut energy, aimed, &mut rolls);
             self.combat_state().rolls = rolls;
             if let (Target::Vehicle { .. }, true, Some(part)) =
                 (shot.defender, p == shot.aim, met.part)
@@ -549,13 +581,7 @@ impl World<'_> {
             if left < total {
                 reach.tired(&mut energy);
             }
-            if !moving
-                && self.shot_solid(p)
-                && !self
-                    .map
-                    .resident(p)
-                    .is_some_and(|c| c.terrain.flags.contains("THIN_OBSTACLE"))
-            {
+            if !moving && self.shot_solid(p) && !self.shot_thin(p) {
                 break;
             }
         }
@@ -648,7 +674,7 @@ impl World<'_> {
             Target::Resident(id) => {
                 report.part = Some(part);
                 self.hit_resident(id, report, impact);
-                return self.passed(grade);
+                return self.last_passed(grade);
             }
             Target::Vehicle { id, part } => {
                 self.hit_vehicle(id, part, report, impact);
@@ -658,7 +684,7 @@ impl World<'_> {
         if let Some(slot) = slot {
             let i = self.monster_index(slot).expect("struck monster");
             let hp = self.zombies[i].hp;
-            self.resolve_creature_damage(i, report, impact);
+            let passed = self.resolve_creature_damage(i, report, impact);
             if kind == Some(SpitSap) {
                 if let Some(m) = self
                     .zombies
@@ -673,7 +699,10 @@ impl World<'_> {
                         .min(now.saturating_add(1800 * u64::from(MOVES_PER_TURN)));
                 }
             }
-            return self.passed(grade);
+            return Some(Passed {
+                scale: grade,
+                passed,
+            });
         }
         let buffs = self.martial_bonuses(self.weapon(), now);
         let guard = self.incoming_guard(now, part, impact.units, &buffs, true);
@@ -705,11 +734,12 @@ impl World<'_> {
             };
             self.inflict(CombatCondition::Blinded, now, duration as u16);
         }
-        self.passed(grade)
+        self.last_passed(grade)
     }
 
-    /// What armor let through of the blow that was recorded last.
-    fn passed(&mut self, scale: f32) -> Option<Passed> {
+    /// What armor let through of the blow that was recorded last. Only for a
+    /// survivor or a resident, whose hit records nothing after itself.
+    fn last_passed(&mut self, scale: f32) -> Option<Passed> {
         let report = self.combat_state().report.as_ref()?;
         let rows = &report.attacks.last()?.damage;
         Some(Passed {
@@ -719,6 +749,20 @@ impl World<'_> {
                 .map(|row| u32::from(row.raw.saturating_sub(row.blocked)))
                 .sum(),
         })
+    }
+
+    /// Whose side a monster is on, BN `monster::attitude_to`: the friends of
+    /// the survivor together, else one faction. None for no known faction,
+    /// which only matches the same kind.
+    fn side_of(&self, m: &crate::Monster<'_>) -> (bool, String) {
+        if m.attitude(self.player) == crate::MonsterAttitude::Friend {
+            return (true, String::new());
+        }
+        let faction = m
+            .definition
+            .map(|d| d.default_faction.clone())
+            .filter(|f| !f.is_empty());
+        (false, faction.unwrap_or_else(|| m.kind.id().to_owned()))
     }
 
     fn acid_splash(&mut self, center: Point) {

@@ -305,10 +305,16 @@ impl World<'_> {
             let hp = v.parts[i].hp;
             hp > 0 && Blow::new(kind, blow, 0).against(def(i)) >= hp
         };
-        let lost = Blow::new(kind, rest, 0)
-            .against(def(part))
-            .min(v.parts[part].hp);
-        let broken = breaks(part, rest) || armor.is_some_and(|a| breaks(a, amount));
+        // Armor that is itself the part takes both blows, as in BN.
+        let first = match armor {
+            Some(a) if a == part => Blow::new(kind, amount, 0).against(def(a)),
+            _ => 0,
+        };
+        let taken = first.saturating_add(Blow::new(kind, rest, 0).against(def(part)));
+        let hp = v.parts[part].hp;
+        // A report cannot name more than the blow that arrived.
+        let lost = taken.min(hp).min(amount);
+        let broken = hp > 0 && taken >= hp || armor.is_some_and(|a| breaks(a, amount));
         let shot = PartShot {
             vehicle: v.id,
             part,

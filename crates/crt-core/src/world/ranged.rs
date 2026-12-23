@@ -106,6 +106,10 @@ pub(super) struct RangedState {
         skip_serializing_if = "Option::is_none"
     )]
     pulses: Option<PulseState>,
+    /// The cover data of a game with the cover rules, which a restored game
+    /// must share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cover_rules: Option<u64>,
     pub(super) aim: Option<Point>,
     #[serde(with = "recoil_bits")]
     pub(super) recoil: f64,
@@ -126,6 +130,10 @@ struct PulseState {
 impl RangedState {
     pub(super) fn pulse_rules(&self) -> Option<u64> {
         self.pulses.map(|s| s.pulse_rules)
+    }
+
+    pub(super) fn cover_rules(&self) -> Option<u64> {
+        self.cover_rules
     }
 
     pub(super) fn reseed(&mut self, seed: u64) {
@@ -172,7 +180,12 @@ impl World<'_> {
             self.elapsed_moves == 0 && !self.ranged_enabled(),
             "ranged weapons must be enabled once before play begins"
         );
+        let cover_rules = self
+            .in_wave(super::gates::COMBAT_COVER_DAMAGE)
+            .then(|| self.map.catalog().cover_hash(0))
+            .transpose()?;
         self.ranged = Some(RangedState {
+            cover_rules,
             rolls: Random(self.combat.0 ^ RANGED_SEED),
             pulses: None,
             aim: None,

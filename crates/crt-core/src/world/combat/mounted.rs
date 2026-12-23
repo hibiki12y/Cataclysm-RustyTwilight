@@ -98,8 +98,15 @@ impl World<'_> {
         index: usize,
         mut report: AttackReport,
         impact: Impact<'_>,
-    ) {
+    ) -> u32 {
         self.monster_hit_units(index, &mut report, impact);
+        // What armor let through, not cut to the health. The deaths that
+        // follow add reports of their own.
+        let passed = report
+            .damage
+            .iter()
+            .map(|row| u32::from(row.raw.saturating_sub(row.blocked)))
+            .sum();
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
         let mut blasts = Default::default();
@@ -118,6 +125,7 @@ impl World<'_> {
         }
         self.combat_state().record(report);
         blasts.resolve(self);
+        passed
     }
 
     pub(in crate::world) fn mech_melee_damage(&self) -> Option<u16> {

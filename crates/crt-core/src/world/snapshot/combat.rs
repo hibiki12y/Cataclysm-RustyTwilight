@@ -338,8 +338,25 @@ fn validate_path(
             // part of the mount, stab or heat.
             let at_part = world.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE)
                 && matches!(attack.defender, Combatant::Vehicle(_))
-                && matches!(attack.damage.as_slice(), [row]
-                    if matches!(row.kind, crate::DamageType::Stab | crate::DamageType::Heat));
+                && hit;
+            if at_part {
+                // What arrives is at most the whole round, cut to a whole
+                // number, and it is heat only from a burning round.
+                let energy = crate::catalog::Energy::of_shot(&round.shot);
+                let kind = if energy.tags.incendiary || energy.heat() {
+                    crate::DamageType::Heat
+                } else {
+                    crate::DamageType::Stab
+                };
+                ensure!(
+                    matches!(attack.damage.as_slice(), [row]
+                        if row.kind == kind
+                            && row.raw <= energy.total() as u16
+                            && u32::from(row.dealt) + u32::from(row.blocked)
+                                == u32::from(row.raw)),
+                    "invalid firearm projectile at a vehicle"
+                );
+            }
             ensure!(
                 gun.shots_at(world.distance_to(origin, aim)).is_some()
                     && target_ok

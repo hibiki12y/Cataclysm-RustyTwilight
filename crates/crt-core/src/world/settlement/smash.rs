@@ -57,6 +57,8 @@ pub(in crate::world) enum Layer {
 enum Blow {
     /// Muscle or a body, against a resistance drawn for every blow.
     Force(u16),
+    /// The force of a shot. What finds no room is lost, as in BN.
+    Shot(u16),
     /// A blast, which only has to reach the lowest resistance.
     Pressure(u16),
     /// A shot that breaks one layer without a resistance roll.
@@ -209,10 +211,10 @@ impl<'a> World<'a> {
         };
         let broken = match blow {
             Blow::Certain(_) => true,
-            Blow::Force(n) | Blow::Pressure(n) => {
+            Blow::Force(n) | Blow::Shot(n) | Blow::Pressure(n) => {
                 let [low, high] = self.resistance(p, bash);
                 match blow {
-                    Blow::Force(_) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
+                    Blow::Force(_) | Blow::Shot(_) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
                     _ => n >= low,
                 }
             }
@@ -305,16 +307,16 @@ impl<'a> World<'a> {
             .collect())
     }
 
-    /// The layer breaks for certain, as a shot breaks cover. An error means
-    /// that it cannot break, for example under stairs.
+    /// The layer breaks for certain, as a shot breaks cover. True if it
+    /// broke. An error means that it cannot break, for example under stairs.
     pub(in crate::world) fn shatter(
         &mut self,
         p: Point,
         layer: Layer,
         rolls: &mut Random,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if self.settlement.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let cell = self.map.at(p).context("outside the map")?;
         let def = match layer {
@@ -327,7 +329,7 @@ impl<'a> World<'a> {
         if let Some(volume) = def.site.whole.noise(max).filter(|_| wreck.broken) {
             self.noise(p, volume, self.elapsed_moves);
         }
-        Ok(())
+        Ok(wreck.broken)
     }
 
     /// BN `bash( p, force )` as a shot gives it, with the dice of the shot.
@@ -361,7 +363,7 @@ impl<'a> World<'a> {
             .filter(|f| self.bash_rule(f).is_some())
             .unwrap_or(cell.terrain);
         let at = self.elapsed_moves;
-        match self.smash(p, Blow::Force(force), rolls) {
+        match self.smash(p, Blow::Shot(force), rolls) {
             Ok(wreck) if wreck.broken => {
                 self.deal(wreck.hurts);
                 if let Some(volume) = def.site.whole.noise(force) {

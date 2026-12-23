@@ -302,6 +302,16 @@ impl<'a> World<'a> {
                 .is_some_and(|c| takes(c.terrain) || c.furniture.is_some_and(takes))
     }
 
+    /// A thin obstacle does not end the line of a shot that has nothing
+    /// left, BN THIN_OBSTACLE on the terrain or the furniture.
+    pub(in crate::world) fn shot_thin(&self, p: Point) -> bool {
+        self.map.resident(p).is_some_and(|c| {
+            c.terrain.flags.contains("THIN_OBSTACLE")
+                || c.furniture
+                    .is_some_and(|f| f.flags.contains("THIN_OBSTACLE"))
+        })
+    }
+
     /// The one place where a shot touches a square with an alarm, BN's
     /// ALARMED flag. Filled by the alarm package.
     pub(in crate::world) fn alarm_struck(&mut self, _p: Point) {
@@ -344,19 +354,19 @@ impl<'a> World<'a> {
             let amount = dam as u16;
             if let Some(shot) = self.shoot_vehicle(p, amount, kind, aimed, rolls) {
                 dam = f32::from(shot.left);
-                met.cover = Some(CoverHit {
+                // A part that took nothing and let everything pass is no news.
+                let effect = if shot.broken {
+                    Some(CoverEffect::Broken)
+                } else if shot.left == 0 {
+                    Some(CoverEffect::Stopped)
+                } else {
+                    (shot.left < amount || shot.lost > 0).then_some(CoverEffect::Pierced)
+                };
+                met.cover = effect.map(|effect| CoverHit {
                     at: p,
                     kind: CoverKind::Vehicle,
                     id: shot.id.clone(),
-                    effect: if shot.broken {
-                        CoverEffect::Broken
-                    } else if shot.left == 0 {
-                        CoverEffect::Stopped
-                    } else if shot.left < amount {
-                        CoverEffect::Pierced
-                    } else {
-                        CoverEffect::Struck
-                    },
+                    effect,
                 });
                 met.part = Some(shot);
             }
@@ -385,16 +395,41 @@ impl<'a> World<'a> {
             };
             let Some(cover) = def.site.whole.cover.as_ref() else {
                 if matches!(layer, Layer::Terrain) && self.shot_walled(p) {
-                    let broke = physical && self.shot_bash(p, dam as u16, rolls);
+                    let behind_part = self.vehicle_opaque(p);
+                    // The blow lands on the furniture first, and opaque
+                    // furniture is the obstacle even over an ordinary floor.
+                    let struck = cell.furniture.filter(|f| {
+                        self.bash_rule(f).is_some() || !f.flags.contains("TRANSPARENT")
+                    });
+                    let found = match struck {
+                        Some(f) => CoverHit {
+                            at: p,
+                            kind: CoverKind::Furniture,
+                            id: f.id.clone(),
+                            effect: CoverEffect::Stopped,
+                        },
+                        None => hit(CoverEffect::Stopped),
+                    };
+                    let broke = self.shot_bash(p, dam as u16, rolls);
                     dam = 0.0;
-                    CoverHit::keep(
-                        &mut met.cover,
-                        Some(hit(if broke {
-                            CoverEffect::Broken
-                        } else {
-                            CoverEffect::Stopped
-                        })),
-                    );
+                    let found = match &met.part {
+                        Some(part) if behind_part => CoverHit {
+                            at: p,
+                            kind: CoverKind::Vehicle,
+                            id: part.id.clone(),
+                            effect: if part.broken {
+                                CoverEffect::Broken
+                            } else {
+                                CoverEffect::Stopped
+                            },
+                        },
+                        _ if broke => CoverHit {
+                            effect: CoverEffect::Broken,
+                            ..found
+                        },
+                        _ => found,
+                    };
+                    CoverHit::keep(&mut met.cover, Some(found));
                 }
                 continue;
             };
@@ -404,7 +439,13 @@ impl<'a> World<'a> {
                 close,
                 tags,
             };
-            let verdict = meet(&meeting, &mut dam, &mut pen, energy.armor(), rolls);
+            let mut verdict = meet(&meeting, &mut dam, &mut pen, energy.armor(), rolls);
+            // Cover that cannot break here stands, and the news says so.
+            if let Verdict::Held { broken } | Verdict::Through { broken, .. } = &mut verdict {
+                if *broken {
+                    *broken = self.shatter(p, layer, rolls).unwrap_or(false);
+                }
+            }
             CoverHit::keep(&mut met.cover, effect(verdict).map(hit));
             match verdict {
                 Verdict::Struck => {
@@ -413,13 +454,9 @@ impl<'a> World<'a> {
                     }
                     dam = 0.0;
                 }
-                Verdict::Held { broken } | Verdict::Through { broken, .. } => {
+                Verdict::Held { .. } | Verdict::Through { .. } => {
                     if cover.flammable && hot {
                         self.cover_lit(p);
-                    }
-                    if broken {
-                        // Cover that cannot break here simply stands.
-                        let _ = self.shatter(p, layer, rolls);
                     }
                 }
                 Verdict::Over | Verdict::Scorched => {}
