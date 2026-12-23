@@ -318,8 +318,9 @@ impl BnSave {
                 stats.perception
             ]
             .iter()
-            .all(|n| (1..=20).contains(n)),
-            "unsupported BN attributes"
+            .all(|n| super::STATS.contains(n)),
+            "BN attributes must be in {:?}",
+            super::STATS
         );
         let mut warnings = BTreeSet::from([
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
@@ -737,7 +738,7 @@ impl BnSave {
                     stats.perception
                 ]
                 .iter()
-                .all(|n| (1..=20).contains(n))
+                .all(|n| self.stat_range().contains(n))
                 && self
                     .warnings
                     .iter()
@@ -1086,6 +1087,8 @@ impl World<'_> {
             }
         }
         next.prepare_profile_cages(save)?;
+        next.import_survivor(save)?;
+        next.enable_injuries()?;
         let equipment = if save.pet_stash_activity.is_some() || save.animal_work.is_some() {
             let mut ids = Vec::with_capacity(save.profile.items.len());
             let equipment = next.equip_indexed_profile(&save.profile, |id| ids.push(id))?;
@@ -1105,7 +1108,7 @@ impl World<'_> {
         }
         let survivor = next.survivor.as_mut().expect("equipped");
         survivor.stamina = save.stamina;
-        survivor.validate(next.map.catalog())?;
+        survivor.validate_with_max(next.map.catalog().stamina_rules().maximum)?;
         let injuries = next.injuries.as_mut().expect("equipped");
         injuries.import_health(save.health, save.pain);
         next.hp = injuries.restore_health(survivor.strength, next.map.catalog().injury_rules())?;

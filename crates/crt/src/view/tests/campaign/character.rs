@@ -213,3 +213,52 @@ fn older_campaigns_keep_the_previous_bindings() {
     });
     assert!(game.key('%').is_err());
 }
+
+/// A BN survivor can be stronger than any new character. Every screen with the
+/// four abilities shows the imported numbers in both languages, also when all
+/// of them need three digits, and a checkpoint in the middle keeps them.
+#[test]
+fn an_imported_survivor_shows_abilities_above_twenty() {
+    for [strength, dexterity, intelligence, perception] in [[30, 45, 28, 35], [100; 4]] {
+        let (data, maps) = populated_catalog();
+        let raw = serde_json::json!({"turn":43200, "player":{
+            "name":"Lin", "str_max":strength, "dex_max":dexterity, "int_max":intelligence,
+            "per_max":perception, "stamina":8000,
+        }});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let mut game = imported_campaign(save, Start::default());
+        game.key('.').unwrap();
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        let mut resumed = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for game in [&mut game, &mut resumed] {
+            game.key('.').unwrap();
+            game.key('i').unwrap();
+            screens(game, |lang, screen| {
+                let row = lang.text("힘 {}   민첩 {}", "STR {}   DEX {}");
+                let row = row.replacen("{}", &strength.to_string(), 1).replacen(
+                    "{}",
+                    &dexterity.to_string(),
+                    1,
+                );
+                assert!(screen.contains(&row), "{screen}");
+            });
+            game.key('i').unwrap();
+            game.key('%').unwrap();
+            screens(game, |lang, screen| {
+                let row = match lang {
+                    Language::Ko => format!(
+                        "힘 {strength}   민첩 {dexterity}   지능 {intelligence}   지각 {perception}"
+                    ),
+                    Language::En => format!(
+                        "STR {strength}   DEX {dexterity}   INT {intelligence}   PER {perception}"
+                    ),
+                };
+                assert!(screen.contains(&row), "{screen}");
+            });
+        }
+        assert_eq!(
+            crate::checkpoint::encode(data, &resumed).unwrap(),
+            crate::checkpoint::encode(data, &game).unwrap()
+        );
+    }
+}

@@ -1211,7 +1211,10 @@ impl<'a> Mission<'a> {
             "shelter supplies require survival"
         );
         let (cache, shelter_item) = if let Some(player) = survivor {
-            world.set_survivor(player)?;
+            match options.bn_import {
+                Some(save) => world.import_survivor(save)?,
+                None => world.set_survivor(player)?,
+            }
             if !homestead {
                 world.set_charger(start)?;
             }

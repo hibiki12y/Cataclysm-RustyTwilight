@@ -165,8 +165,12 @@ impl World<'_> {
     }
     pub(in crate::world) fn spell_survivor(&self) -> Option<Survivor> {
         let mut s = self.survivor?;
+        let limit = i32::from(self.stat_limit(20));
         s.strength = self.implant_strength(s.strength);
-        s.dexterity = self.mutation_modifiers().dexterity.apply(s.dexterity);
+        s.dexterity = self
+            .mutation_modifiers()
+            .dexterity
+            .apply(s.dexterity, self.stat_limit(40));
         #[cfg(feature = "lua")]
         {
             s.dexterity = self.rpg_attribute(s.dexterity, 1);
@@ -175,12 +179,12 @@ impl World<'_> {
             (i32::from(s.dexterity) + self.implant_stat("DEX") + self.native_bonus(|e| e.dexterity)
                 - i32::from(self.fungal_infection().is_some())
                 - 3 * i32::from(self.coated_in_sap()))
-            .clamp(1, 20) as u8;
+            .clamp(1, limit) as u8;
         if !self.spell_effects().is_empty() {
             s.strength =
-                (i32::from(s.strength) + self.spell_bonus(|r| r.strength)).clamp(1, 20) as u8;
+                (i32::from(s.strength) + self.spell_bonus(|r| r.strength)).clamp(1, limit) as u8;
             s.dexterity =
-                (i32::from(s.dexterity) + self.spell_bonus(|r| r.dexterity)).clamp(1, 20) as u8;
+                (i32::from(s.dexterity) + self.spell_bonus(|r| r.dexterity)).clamp(1, limit) as u8;
         }
         Some(s)
     }
@@ -189,14 +193,17 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn effective_intelligence(&self, base: u8) -> u8 {
-        let base = self.mutation_modifiers().intelligence.apply(base);
+        let base = self
+            .mutation_modifiers()
+            .intelligence
+            .apply(base, self.stat_limit(40));
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 2);
         (i32::from(base)
             + self.implant_stat("INT")
             + self.native_bonus(|e| e.intelligence)
             + self.spell_bonus(|r| r.intelligence))
-        .clamp(1, 20) as u8
+        .clamp(1, self.stat_limit(20).into()) as u8
     }
     /// How long this cast lasts. Only a random duration spends a roll.
     pub(super) fn spell_seconds(&mut self, spell: &Spell, level: u8) -> u32 {

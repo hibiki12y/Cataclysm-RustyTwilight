@@ -193,7 +193,7 @@ impl<'a> World<'a> {
         intelligence: u8,
     ) -> Result<()> {
         ensure!(
-            self.injuries.is_some() && (1..=20).contains(&intelligence),
+            self.injuries.is_some() && self.stat_range().contains(&intelligence),
             "surgery requires injuries and intelligence"
         );
         self.init_bionics(

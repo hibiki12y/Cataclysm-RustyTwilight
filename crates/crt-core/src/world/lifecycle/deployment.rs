@@ -171,8 +171,7 @@ impl Birth {
             .context("missing robot item")?;
         let (rule, def) = robot(data, item).context("unknown robot deployment")?;
         ensure!(
-            (1..=20).contains(&self.intelligence)
-                && u64::from(self.skill) <= 10 * rule.skills.len() as u64
+            u64::from(self.skill) <= 10 * rule.skills.len() as u64
                 && self
                     .state
                     .as_ref()
@@ -380,7 +379,8 @@ impl<'a> World<'a> {
                         && times.insert(birth.at)
                         && zone.map.at(birth.center).is_some()
                         && zone.map.at(birth.position).is_some()
-                        && super::distance(birth.center, birth.position) == 1,
+                        && super::distance(birth.center, birth.position) == 1
+                        && self.stat_range().contains(&birth.intelligence),
                     "invalid robot origin"
                 );
                 earliest = birth.at + 1;

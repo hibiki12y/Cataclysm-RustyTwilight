@@ -16,8 +16,13 @@ fn rules(w: &mut World<'_>, save: Option<&BnSave>, seed: u64) {
 }
 
 fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
+    speaking(seed, aggression, anger, kills, [8, 8])
+}
+
+/// The same hunt for a survivor with another intelligence and perception.
+fn speaking(seed: u64, aggression: i8, anger: i32, kills: u32, wit: [u8; 2]) -> World<'static> {
     let player = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[2404,2400,0],
-        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_mission":7,
+        "str_max":8,"dex_max":8,"int_max":wit[0],"per_max":wit[1],"stamina":8000,"active_mission":7,
         "active_missions":[7],"skills":{"speech":2}},"active_monsters":[],
         "kill_tracker":{"kills":{"mon_zombie":kills+16}}});
     let master = json!({"next_mission_id":8,"active_missions":[{"uid":7,"type_id":ZOMBIES,
@@ -181,6 +186,19 @@ fn mission_claim_native_last_kill_is_not_recorded_as_a_death() {
         assert!(w.interact_npc_quest(1, 1, NpcAction::Accept).is_err());
         assert_eq!(before, bytes(&w));
     }
+}
+
+/// Intelligence 35 and perception 30 add 49 points to the even chance. The
+/// report records both abilities, so the save after it must load as well.
+#[test]
+fn mission_claim_counts_abilities_above_twenty() {
+    let start = speaking(1, 0, 0, 99, [35, 30]);
+    let mut w = start.clone();
+    assert_eq!(w.mission_claim_chance(1, 0), Some(99));
+    w.interact_npc(1, NpcAction::ClaimVictory).unwrap();
+    let saved = String::from_utf8(bytes(&w)).unwrap();
+    assert!(saved.contains(r#""intelligence":35,"perception":30"#));
+    resume(&start, &w);
 }
 
 /// Open a generated hunt with the new rules and check the old campaign,

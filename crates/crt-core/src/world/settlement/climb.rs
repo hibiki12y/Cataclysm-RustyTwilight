@@ -1,6 +1,7 @@
 //! Gate controls, chain-link fences and ledge descent use existing terrain,
 //! survivor stats, damage and saved random streams.
 use super::World;
+use crate::world::mobility::climbing_cost;
 use crate::{BodyPart, DamageType, DamageUnit, Direction, InjuryKind, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
@@ -126,7 +127,7 @@ impl World<'_> {
         let moves = if slip {
             400
         } else {
-            400 - 10 * u32::from(dex) + (2 + u32::from(cost)) * 25
+            climbing_cost(dex, (2 + u32::from(cost)) * 25)
         };
         if !slip && self.mobility_enabled() {
             trial.move_with_effort(landing, moves);

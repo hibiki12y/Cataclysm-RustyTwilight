@@ -101,8 +101,9 @@ pub struct StatModifier {
     pub multiply: f32,
 }
 impl StatModifier {
-    pub(crate) fn apply(self, base: u8) -> u8 {
-        ((f32::from(base) + self.add as f32) * (1. + self.multiply)).clamp(1., 40.) as u8
+    pub(crate) fn apply(self, base: u8, limit: u8) -> u8 {
+        ((f32::from(base) + self.add as f32) * (1. + self.multiply)).clamp(1., f32::from(limit))
+            as u8
     }
 }
 

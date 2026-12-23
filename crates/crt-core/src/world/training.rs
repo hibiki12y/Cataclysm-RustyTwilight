@@ -83,14 +83,17 @@ impl World<'_> {
 
     pub fn perception(&self) -> u8 {
         let base = self.training().map_or(8, |t| t.stats.perception);
-        let base = self.mutation_modifiers().perception.apply(base);
+        let base = self
+            .mutation_modifiers()
+            .perception
+            .apply(base, self.stat_limit(40));
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 3);
         (i32::from(base)
             + self.implant_stat("PER")
             + self.native_bonus(|e| e.perception)
             + self.spell_bonus(|r| r.perception))
-        .clamp(1, 20) as u8
+        .clamp(1, self.stat_limit(20).into()) as u8
     }
 
     /// Native saves may start part way through a calendar minute.

@@ -295,7 +295,7 @@ impl<'a> World<'a> {
                     && unlocked < 2
                     && (i == 0 || log.attempts[i - 1].failure.is_some() || a.at == earliest)
                     && a.computer <= 10
-                    && (1..=20).contains(&a.intelligence)
+                    && self.stat_range().contains(&a.intelligence)
                     && a.failure == failure(seed, i, a.computer, a.intelligence),
                 "invalid scanner attempt"
             );

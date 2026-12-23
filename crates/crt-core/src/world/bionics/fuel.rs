@@ -15,15 +15,16 @@ impl World<'_> {
             .sum()
     }
     pub(in crate::world) fn implant_strength(&self, base: u8) -> u8 {
-        let base = self.mutation_modifiers().strength.apply(base);
+        let limit = self.stat_limit(40);
+        let base = self.mutation_modifiers().strength.apply(base, limit);
         #[cfg(feature = "lua")]
-        let base = self.rpg_attribute(base, 0).min(40);
+        let base = self.rpg_attribute(base, 0).min(limit);
         let bonus = self.native_bonus(|e| e.strength) - self.fungal_strength_penalty();
         if !self.surgery_enabled() {
             return if bonus == 0 {
                 base
             } else {
-                (i32::from(base) + bonus).clamp(1, 40) as u8
+                (i32::from(base) + bonus).clamp(1, limit.into()) as u8
             };
         }
         let mut extra = self.implant_stat("STR") + bonus;
@@ -39,7 +40,7 @@ impl World<'_> {
         {
             extra -= 3;
         }
-        (i32::from(base) + extra).clamp(1, 40) as u8
+        (i32::from(base) + extra).clamp(1, limit.into()) as u8
     }
     pub(in crate::world) fn implant_dispersion(&self) -> f64 {
         if !self.surgery_enabled() {

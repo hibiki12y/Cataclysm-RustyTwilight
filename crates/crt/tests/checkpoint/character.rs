@@ -200,3 +200,37 @@ fn explicit_sidearm_preserves_both_magazines() {
     }
     assert_eq!(swapped, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Import a survivor with abilities above 20 and delete the BN file. Two
+/// processes with a save between them must end like one, with the numbers
+/// unchanged. A new character may still not start with more than 20.
+#[test]
+fn abilities_above_twenty_survive_a_save_in_another_process() {
+    let crt = Sandbox::new("");
+    let file = "strong.sav";
+    let raw = json!({"turn":43200,"player":{
+        "name":"Strong","stamina":8000,"str_max":30,"dex_max":45,"int_max":28,"per_max":35
+    }});
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let start = ["--import-bn", file, "--seed", "42", "--replay"];
+    let whole = crt.replay(&[&start[..], &["d..&d."]].concat());
+    let half = crt.replay(&[&start[..], &["d..", "--save", SAVE]].concat());
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    assert_eq!(half["survivor"]["strength"], 30);
+    assert_eq!(half["survivor"]["dexterity"], 45);
+    assert_eq!(half["character"]["stats"]["intelligence"], 28);
+    assert_eq!(half["character"]["stats"]["perception"], 35);
+    assert_eq!(half, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(whole, crt.replay(&["--load", SAVE, "--replay", "&d."]));
+
+    for flag in [
+        "--strength",
+        "--dexterity",
+        "--intelligence",
+        "--perception",
+    ] {
+        let create = ["--character-info", "--freeform", flag];
+        crt.success(&[&create[..], &["20"]].concat());
+        crt.reject(&[&create[..], &["21"]].concat());
+    }
+}

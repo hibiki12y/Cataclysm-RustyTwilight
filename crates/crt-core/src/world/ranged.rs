@@ -422,8 +422,9 @@ impl World<'_> {
         let weapon = f64::from(stats.dispersion);
         // The zero-skill baseline keeps the legacy dispersion. Perception
         // affects the sight penalty and practice reduces the skill penalty.
+        // Like dexterity, it brings nothing beyond 20 (ranged_per_mod).
         let aim = f64::from(self.skill(&gun.skill) + self.skill("gun")) / 20.0;
-        let perception = 8.0 - f64::from(self.perception());
+        let perception = 8.0 - f64::from(self.perception().min(20));
         // Seals prevent wet misfires. Only a gun designed for use underwater
         // avoids the extra dispersion there, at the cost of accuracy on land.
         let wrong_medium =
@@ -431,7 +432,7 @@ impl World<'_> {
         let dispersion = Dispersion {
             weapon,
             linear: [
-                f64::from((20 - profile.dexterity) / 2),
+                f64::from(20_u8.saturating_sub(profile.dexterity) / 2),
                 f64::from(arms) / 5.0,
                 ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
                     + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),

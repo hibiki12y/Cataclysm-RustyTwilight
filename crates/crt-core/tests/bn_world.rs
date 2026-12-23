@@ -63,6 +63,8 @@ mod native_zones;
 mod private_training;
 #[path = "bn_world/spell_teachers.rs"]
 mod spell_teachers;
+#[path = "bn_world/stat_range.rs"]
+mod stat_range;
 #[path = "bn_world/style_training.rs"]
 mod style_training;
 #[path = "bn_world/teacher_skills.rs"]

@@ -140,6 +140,31 @@ fn native_practice_dark_finish_and_wait_have_different_skill_outcomes() {
     }
 }
 
+/// The journal of a practice keeps the intelligence of each turn. A campaign
+/// before the common limit of 100 cannot contain 21, a new one can.
+#[test]
+fn native_practice_of_an_earlier_campaign_refuses_a_higher_intelligence() {
+    let new = practice(4880, 101, json!([19, 0, 0, 214]), |_| {});
+    let mut raw = serde_json::to_value(&new).unwrap();
+    rewind(&mut raw, "0.208.0");
+    for (save, allowed) in [(serde_json::from_value(raw).unwrap(), false), (new, true)] {
+        let mut world = configured(&save);
+        assert!(world.resume_spell_study().unwrap());
+        let mut edited: Value = serde_json::from_slice(&bytes(&world)).unwrap();
+        *edited
+            .pointer_mut(
+                "/community/events/spell_training/books/native/practice/periods/0/intelligence",
+            )
+            .unwrap() = json!(21);
+        let result = configured(&save)
+            .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!());
+        let range = result
+            .err()
+            .is_some_and(|e| format!("{e:#}").contains("ability outside"));
+        assert_eq!(range, !allowed);
+    }
+}
+
 /// Alter work, mode, spending and the final XP independently. Failed
 /// restores must leave the opening scene available for the original save.
 #[test]
@@ -158,7 +183,7 @@ fn native_practice_rejects_impossible_results_before_publishing_the_world() {
         ("practice/end", json!("Dark")),
         ("practice/exercise", json!(u32::MAX)),
         ("practice/periods/0/units", json!(0)),
-        ("practice/periods/0/intelligence", json!(21)),
+        ("practice/periods/0/intelligence", json!(101)),
         ("practice/periods/0/turns", json!(2)),
         ("practice/skill", json!(1)),
         ("xp", json!(4885)),

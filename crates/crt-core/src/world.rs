@@ -107,6 +107,7 @@ pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, Wir
 pub use snapshot::WorldSnapshot;
 pub use start_site::StartSite;
 pub use survivor::Survivor;
+pub(crate) use survivor::STATS;
 pub use timed_events::{TimedEvent, TimedEventKind, TimedEventNotice, TimedEventReport};
 pub use wear::{WeaponWear, WeaponWearEvent};
 

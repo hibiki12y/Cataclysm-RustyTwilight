@@ -203,7 +203,10 @@ impl NativeSpellStudy {
         // BN locks in the initial learning cost. After the first tick,
         // neither the original intelligence nor the skill is in the save.
         matches(world.spell_intelligence(), world.skill(&rules.skill))
-            || self.turns > 0 && (1..=20).any(|int| (0..=10).any(|level| matches(int, level)))
+            || self.turns > 0
+                && world
+                    .stat_range()
+                    .any(|int| (0..=10).any(|level| matches(int, level)))
     }
 
     /// Use the same checks when importing BN and reopening a CRT checkpoint.

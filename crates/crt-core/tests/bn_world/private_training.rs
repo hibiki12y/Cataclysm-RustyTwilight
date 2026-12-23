@@ -5,7 +5,18 @@ use super::*;
 use crt_core::community::{TrainingBlock, TrainingRoute};
 
 fn teacher(topic: &str, credit: i32, trust: i32) -> BnSave {
+    teacher_with(topic, credit, trust, |_| {})
+}
+
+/// The same teacher for a student with other abilities.
+pub(super) fn teacher_with(
+    topic: &str,
+    credit: i32,
+    trust: i32,
+    student: impl FnOnce(&mut Value),
+) -> BnSave {
     let files = source();
+    edit_native(&files, "test.sav", |s| student(&mut s["player"]));
     edit_native(&files, "o.-1.-1", |row| {
         let n = &mut row["npcs"][0];
         n["chatbin"]["first_topic"] = json!(topic);
@@ -20,7 +31,7 @@ fn teacher(topic: &str, credit: i32, trust: i32) -> BnSave {
     files.load().unwrap()
 }
 
-fn start_class(save: &BnSave) -> World<'static> {
+pub(super) fn start_class(save: &BnSave) -> World<'static> {
     let mut w = opening(save, true);
     w.enable_scripted_rewards().unwrap();
     w.enable_companion_rewards(Some(save)).unwrap();
@@ -28,7 +39,7 @@ fn start_class(save: &BnSave) -> World<'static> {
     w
 }
 
-fn reload(w: &World<'_>, save: &BnSave) -> World<'static> {
+pub(super) fn reload(w: &World<'_>, save: &BnSave) -> World<'static> {
     let before = bytes(w);
     let mut restored = start_class(save);
     restored
@@ -47,7 +58,7 @@ fn reject(w: &mut World<'_>, action: NpcAction) {
     assert_eq!(bytes(w), before);
 }
 
-fn study() -> NpcAction {
+pub(super) fn study() -> NpcAction {
     NpcAction::PrivateLesson {
         skill: "speech".into(),
     }

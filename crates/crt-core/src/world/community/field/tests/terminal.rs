@@ -4,7 +4,13 @@ use crate::{character::CharacterProfile, community::AnalyzerResult, Survivor};
 
 const JOB: &str = "MISSION_GET_BLACK_BOX_TRANSCRIPT";
 
-fn lab(seed: u64, computers: u8) -> (World<'static>, Building<'static>, World<'static>, u64) {
+type Lab = (World<'static>, Building<'static>, World<'static>, u64);
+
+fn lab(seed: u64, computers: u8) -> Lab {
+    lab_with(seed, computers, |_| {})
+}
+
+fn lab_with(seed: u64, computers: u8, survivor: impl FnOnce(&mut World<'_>)) -> Lab {
     let d = data();
     let (rules, owner) = d
         .data
@@ -21,6 +27,7 @@ fn lab(seed: u64, computers: u8) -> (World<'static>, Building<'static>, World<'s
     profile.skills.insert("computer".into(), computers);
     start.set_survivor(profile.survivor(d.data)).unwrap();
     start.enable_training(&profile).unwrap();
+    survivor(&mut start);
     start.enable_injuries().unwrap();
     start.enable_mission_events(None).unwrap();
     start.enable_mission_rewards().unwrap();
@@ -124,6 +131,30 @@ fn mission_terminals_scan_one_box_and_keep_it_after_the_report() {
     assert_eq!(w.npc_quest(1).unwrap().id, "MISSION_EXPLORE_SARCOPHAGUS");
     assert_eq!(w.npc(1).unwrap().credit, 150000);
     assert!(w.interact_npc(1, report()).is_err());
+}
+
+/// The analyzer records the intelligence at each login. Give the survivor 35,
+/// log in and reload. A game before the common limit of 100 refuses 21.
+#[test]
+fn mission_terminals_record_an_intelligence_above_twenty() {
+    let (mut w, b, start, _) = lab_with(42, 4, |w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.training.as_mut().unwrap().stats.intelligence = 35;
+    });
+    w.interact_field().unwrap();
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let first = &saved["community"]["analyzer"]["attempts"][0];
+    assert_eq!(first["intelligence"], 35);
+    restore(&w, &b, &start);
+
+    let (mut w, b, start, _) = lab(42, 4);
+    w.interact_field().unwrap();
+    let mut edit = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    edit["community"]["analyzer"]["attempts"][0]["intelligence"] = json!(21);
+    assert!(start
+        .clone()
+        .restore_snapshot(&serde_json::from_value(edit).unwrap(), |_| b.fresh(0))
+        .is_err());
 }
 
 /// A failed login shocks all body parts and locks access for 45 minutes.

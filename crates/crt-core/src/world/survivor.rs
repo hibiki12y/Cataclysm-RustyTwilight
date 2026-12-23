@@ -1,13 +1,29 @@
 //! Combat and stamina for a medium human with two arms and no special traits.
 
+use std::ops::RangeInclusive;
+
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_DAMAGE};
+use super::{BnSave, Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_DAMAGE};
 use crate::{ArmorStats, BodyPart, Catalog, Side, WeaponStats};
 
+/// Strength, dexterity, intelligence and perception of a new character.
+const NEW_STATS: RangeInclusive<u8> = 1..=20;
+
+/// The same abilities in a game. BN only limits them while a character is
+/// created and has no upper bound later. This one leaves room for the sums
+/// and products of a byte. A formula that BN stops earlier has its own limit.
+/// A record that knows its world asks [`World::stat_range`] instead.
+pub(crate) const STATS: RangeInclusive<u8> = 1..=100;
+
+/// Games before this wave accepted no survivor beyond [`NEW_STATS`] and cut
+/// the abilities off at a lower total.
+const WIDE_STATS: u16 = 2;
+
 /// Validate deserialized profiles against the active catalog before calculating costs.
-/// World::set_survivor performs this check for simulation clients.
+/// World::set_survivor performs this check for simulation clients. The survivor
+/// of a BN save can have higher abilities: see World::import_survivor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Survivor {
@@ -27,18 +43,21 @@ impl Survivor {
         }
     }
 
+    /// Check a new character.
     pub fn validate(&self, catalog: &Catalog) -> Result<()> {
-        self.validate_with_max(catalog.stamina_rules().maximum)
+        self.check(NEW_STATS, catalog.stamina_rules().maximum)
     }
+
+    /// Check a survivor in play. The caller compares the abilities with the
+    /// ones the game started with, so the wave does not matter here.
     pub(super) fn validate_with_max(&self, maximum: u32) -> Result<()> {
-        ensure!(
-            (1..=20).contains(&self.strength),
-            "strength must be in 1..=20"
-        );
-        ensure!(
-            (1..=20).contains(&self.dexterity),
-            "dexterity must be in 1..=20"
-        );
+        self.check(STATS, maximum)
+    }
+
+    fn check(&self, stats: RangeInclusive<u8>, maximum: u32) -> Result<()> {
+        for (name, value) in [("strength", self.strength), ("dexterity", self.dexterity)] {
+            ensure!(stats.contains(&value), "{name} must be in {stats:?}");
+        }
         ensure!(self.melee <= 10, "melee must be in 0..=10");
         ensure!(self.stamina <= maximum, "stamina must be in 0..={maximum}");
         Ok(())
@@ -124,9 +143,38 @@ impl Survivor {
     }
 }
 
+fn stat_range(wide: bool) -> RangeInclusive<u8> {
+    if wide {
+        STATS
+    } else {
+        NEW_STATS
+    }
+}
+
+impl BnSave {
+    /// The abilities that the rules of this import accept.
+    pub(super) fn stat_range(&self) -> RangeInclusive<u8> {
+        stat_range(self.in_wave(WIDE_STATS))
+    }
+}
+
 impl World<'_> {
     /// Opt in before the first paid action. Legacy worlds keep base item timings.
     pub fn set_survivor(&mut self, survivor: Survivor) -> Result<()> {
+        survivor.validate(self.map.catalog())?;
+        self.replace_survivor(survivor)
+    }
+
+    /// Take over the survivor of a BN save, whose abilities may be higher
+    /// than those of a new character. World::import_bn_save does the rest.
+    pub fn import_survivor(&mut self, save: &BnSave) -> Result<()> {
+        let catalog = self.map.catalog();
+        let survivor = save.profile().survivor(catalog);
+        survivor.check(save.stat_range(), catalog.stamina_rules().maximum)?;
+        self.replace_survivor(survivor)
+    }
+
+    fn replace_survivor(&mut self, survivor: Survivor) -> Result<()> {
         ensure!(
             self.injuries.is_none(),
             "cannot replace a survivor with active injury rules"
@@ -139,11 +187,25 @@ impl World<'_> {
             self.lua_stats.is_none(),
             "cannot replace a survivor after Lua initialization"
         );
-        survivor.validate(self.map.catalog())?;
         self.survivor = Some(survivor);
         self.running = false;
         self.stopped_running = false;
         Ok(())
+    }
+
+    /// The abilities a survivor of this game can start with.
+    pub(super) fn stat_range(&self) -> RangeInclusive<u8> {
+        stat_range(self.in_wave(WIDE_STATS))
+    }
+
+    /// The highest total after mutations, implants and effects. Games before
+    /// the common limit keep the `old` one of the place that asks.
+    pub(super) fn stat_limit(&self, old: u8) -> u8 {
+        if self.in_wave(WIDE_STATS) {
+            *STATS.end()
+        } else {
+            old
+        }
     }
 
     pub fn survivor(&self) -> Option<Survivor> {

@@ -40,6 +40,15 @@ pub(super) struct BookLessons {
 }
 
 impl SpellTraining {
+    /// The intelligence of every turn of spell practice.
+    pub(in crate::world::community::events) fn abilities(&self) -> impl Iterator<Item = u8> + '_ {
+        self.books.iter().flat_map(|books| {
+            let native = books.native.iter().filter_map(|n| n.practice.as_ref());
+            let manual = books.sessions.iter().flatten().map(|s| &s.record);
+            native.chain(manual).flat_map(practice::Record::abilities)
+        })
+    }
+
     fn read_book(
         &mut self,
         data: &Catalog,
