@@ -192,6 +192,8 @@ fn a_zone_is_changed_and_deleted() {
     table.refused(act(second, 'x'), &mut game, Refused::Gone);
     let loaded = reload(&game);
     assert_same(&game, &loaded, "loaded");
+    // Apart from the row that answers the refused command.
+    game.refused = None;
     assert_eq!(frames(&game), frames(&loaded));
     table.done(act(first, 'x'), &mut game);
     assert!(zones(&game).is_empty());

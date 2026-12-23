@@ -276,7 +276,9 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     let Some(act) = act else {
         return Reply::Ignored;
     };
-    let before = game.notice.clone();
+    // A failed save writes its notice anew each time.
+    let save = matches!(act, Act::Command(Command::Save {}));
+    let before = game.notice.clone().filter(|_| !save);
     let unanswered = game.refused.take();
     match run(act, game, desk) {
         Ok(Reply::Quit) => {
