@@ -60,7 +60,7 @@ class Pool(unittest.TestCase):
         kinds = {
             "cargo check --locked -p crt-core": "check", "timeout 235 cargo check --workspace --all-targets": "check-ws", "cargo check": "check-ws",
             "cargo check -p crt-core --all-targets": "check-ws", "cargo clippy --workspace": "clippy", "cargo build --locked -p x --bin crt": "client", "cargo build -p x --release": "release", "cmake --build /x --target y": "cmake",
-            "python3 -B /a/run-tests.py": "ws", "python3 run-tests.py -p crt-core": "crate", "python3 run-tests.py -p crt-core --test death": "suite",
+            "python3 -B /a/run-tests.py": "ws", "cargo test --workspace --locked --doc": "doc", "python3 run-tests.py -p crt-core": "crate", "python3 run-tests.py -p crt-core --test death": "suite",
             "python3 run-tests.py -p cataclysm-rusty-twilight --bin crt weather": "client", "sh -c python3 native-save-smoke.py --jobs 4": "bn",
             "env A=1 timeout 9 python3 -B /x/tool.py --fast": "other:tool.py", "/target/debug/crt --replay w": "other:crt"}
         self.assertEqual({k: jobs.kind_of(k.split()) for k in kinds}, kinds)
