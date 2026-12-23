@@ -14,8 +14,7 @@ const NEARSIGHT: u16 = 4;
 /// The scent strength of an ordinary human in BN.
 const HUMAN: i32 = 500;
 /// Why a far-sighted survivor cannot read a book or a screen.
-pub(in crate::world) const EYES_WONT_FOCUS: &str =
-    "your eyes won't focus without reading glasses";
+pub(in crate::world) const EYES_WONT_FOCUS: &str = "your eyes won't focus without reading glasses";
 
 /// How the survivor smells to a monster.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -44,8 +43,10 @@ fn scent_of<'m>(traits: impl Iterator<Item = &'m Mutation> + Clone) -> Scent {
     let factor: f32 = values.map(|t| t.values.scent_modifier).product();
     let norm = (base.unwrap_or(HUMAN).saturating_add(mask) as f32 * factor).max(0.);
     let kind = traits.filter_map(|m| m.traits.scent_type.as_ref()).last();
-    let mut scent = Scent::default();
-    scent.strength = (f32::from(SCENT) * norm / HUMAN as f32).min(255.) as u8;
+    let mut scent = Scent {
+        strength: (f32::from(SCENT) * norm / HUMAN as f32).min(255.) as u8,
+        ..Scent::default()
+    };
     if let Some(kind) = kind {
         scent.kind.clone_from(kind);
     }

@@ -351,7 +351,10 @@ fn an_older_campaign_keeps_its_senses() {
     w.emit_sound(HERE, 180).unwrap();
     assert_eq!(deaf(&w), None);
     let item = give(&mut w, "ear_plugs");
-    assert!(!matches!(w.apply(Action::ToggleInstance(item)), Outcome::Worn(_)));
+    assert!(!matches!(
+        w.apply(Action::ToggleInstance(item)),
+        Outcome::Worn(_)
+    ));
 }
 
 /// A far-sighted survivor cannot study a book. The refusal says why, costs no
@@ -385,7 +388,10 @@ fn night_vision_ends_with_the_battery() {
     let mut w = yard(NIGHT, &[]);
     let cell = w.place_single_by_id(BESIDE, "light_battery_cell").unwrap();
     w.set_initial_charge(cell, 2).unwrap();
-    assert!(matches!(w.apply(Action::Pickup(cell)), Outcome::PickedUp(_)));
+    assert!(matches!(
+        w.apply(Action::Pickup(cell)),
+        Outcome::PickedUp(_)
+    ));
     let goggles = wear(&mut w, "goggles_nv");
     w.apply(Action::Reload);
     let name = |w: &World<'_>| w.item_id(w.instance(goggles).unwrap().kind).to_owned();

@@ -22,9 +22,9 @@ impl<'a> World<'a> {
         if self.oxygen().is_some() {
             return Some(Err(UseDenial::Underwater));
         }
-        let weak = ["HYPEROPIC", "MYOPIC", "URSINE_EYE"].iter().any(|t| {
-            self.has_mutation(t) || self.training().is_some_and(|own| own.has_trait(t))
-        });
+        let weak = ["HYPEROPIC", "MYOPIC", "URSINE_EYE"]
+            .iter()
+            .any(|t| self.has_mutation(t) || self.training().is_some_and(|own| own.has_trait(t)));
         if !weak && !self.native_modifiers().any(|e| e.id == "contacts") {
             return Some(Err(UseDenial::VisionFine));
         }
