@@ -906,7 +906,7 @@ impl<'a> World<'a> {
             return Err(UseDenial::NoPartHelped);
         };
         let needed = self.item_definition(kind).map_or(0, |d| d.charges_per_use);
-        let stored = self.grid_at(at).map_or(0, |g| g.stored_kj);
+        let stored = self.grid_at(at).map_or(0, |g| g.available_kj());
         if u64::from(needed) > stored {
             return Err(UseDenial::NeedsCharges(needed));
         }
@@ -1019,7 +1019,7 @@ pub(in crate::world) const CAUTERIZE_AT: Job = Job {
         } else {
             let used = world.item_definition(kind).map_or(0, |d| d.charges_per_use);
             let cost = rule.cost.unwrap_or(used);
-            let stored = world.grid_at(at).map_or(0, |g| g.stored_kj);
+            let stored = world.grid_at(at).map_or(0, |g| g.available_kj());
             let cost = u64::from(cost).min(stored);
             if cost > 0 {
                 world.draw_at(at, cost as u32);

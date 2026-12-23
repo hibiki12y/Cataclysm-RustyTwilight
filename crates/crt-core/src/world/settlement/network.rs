@@ -835,6 +835,14 @@ impl World<'_> {
         Some((node, net.roots[&node]))
     }
 
+    /// The root of the network of this square and the energy that a tool there
+    /// can draw, with that of linked vehicles.
+    pub(super) fn native_store(&self, at: Point) -> Option<([i32; 3], u64)> {
+        let zone = self.active_zone();
+        let (_, root) = self.grid_node(zone, at)?;
+        Some((root, self.native_power(zone, at)?.available_kj()))
+    }
+
     pub(super) fn native_power(&self, zone: &str, at: Point) -> Option<GridPower> {
         let (_, root) = self.grid_node(zone, at)?;
         let mut grids = self.grids(self.elapsed_moves);

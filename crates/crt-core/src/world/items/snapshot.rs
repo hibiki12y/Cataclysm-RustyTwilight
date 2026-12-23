@@ -848,7 +848,9 @@ impl World<'_> {
                         || salvaged
                         || built
                         || taken
-                        || self.in_wave(gates::UI_ADVANCED_INVENTORY))
+                        || self.in_wave(gates::UI_ADVANCED_INVENTORY)
+                        // Fuel that a refuel joined into one stack.
+                        || self.in_wave(gates::ITEMS_FURNITURE_TOOLS))
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data
