@@ -446,13 +446,6 @@ fn a_burst_never_switches_rounds_midway() {
     resume_from(start(&s), &w);
 }
 
-/// The import as 0.209.0 wrote it, before shots passed cover.
-fn before_cover(s: &BnSave) -> BnSave {
-    let mut import = serde_json::to_value(s).unwrap();
-    crate::older::rewind(&mut import, "0.209.0");
-    serde_json::from_value(import).unwrap()
-}
-
 /// Sight and a clear projectile path are separate conditions. The glass
 /// wall transmits light. The open cardboard door admits the survivor.
 /// With the cover rules a gunner asks for sight only, so it shoots through
@@ -480,7 +473,7 @@ fn a_gunner_needs_both_sight_and_clearance() {
             furniture,
             json!([]),
         );
-        let s = if older { before_cover(&s) } else { s };
+        let s = if older { crate::before_cover(&s) } else { s };
         let mut w = start(&s);
         // Glass without cover values is nothing to a shot of the new rules.
         let fires = can_see && (can_pass || !older);

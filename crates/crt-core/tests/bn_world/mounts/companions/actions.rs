@@ -1002,27 +1002,40 @@ fn acid_misses_splash_at_the_endpoint_and_direct_hits_choose_one_body() {
     panic!("missing acid trajectories {cases:?}");
 }
 
-/// Transparent glass stops sap and bile. An intervening creature cannot
-/// stop a boomer spray, and a diverted mount roll never fires for the spray.
+/// Transparent glass stops bile, and in a game of 0.209.0 also sap. With the
+/// cover rules the sap breaks through the glass, as every shot in BN does. An
+/// intervening creature cannot stop a boomer spray, and a diverted mount roll
+/// never fires for the spray.
 #[test]
 fn bile_leaves_a_line_and_glass_intercepts_visible_attacks() {
-    for (kind, wall) in [
-        ("mon_boomer", false),
-        ("mon_boomer", true),
-        ("mon_biollante", true),
+    for (kind, wall, older) in [
+        ("mon_boomer", false, false),
+        ("mon_boomer", true, false),
+        ("mon_biollante", true, true),
+        ("mon_biollante", true, false),
     ] {
         let occupant = (!wall).then(|| hulk(-5, -7, 480));
         let raw = shooter(kind, "mon_horse", false, occupant);
         let s = arena(raw, if wall { "t_wall_glass" } else { "t_grass" });
+        let s = if older {
+            crate::before_cover(&s)
+        } else {
+            s
+        };
         let mut w = outside(&s);
         w.advance_time(50).unwrap();
         let w = resume_from(outside(&s), &w);
         let attack = &w.combat_report().unwrap().attacks[0];
         let path = attack.trajectory.as_ref().unwrap();
+        let contact = path.origin.neighbor(West).unwrap();
+        if kind == "mon_biollante" && !older {
+            assert!(path.path.contains(&contact));
+            assert_eq!(path.landing, w.player());
+            continue;
+        }
         assert_eq!(attack.defender, Combatant::Monster("mon_horse".to_owned()));
         assert_eq!(w.damage_taken(), 0);
         assert_eq!(w.ridden_animal().unwrap().hp, 40);
-        let contact = path.origin.neighbor(West).unwrap();
         if wall {
             assert_eq!(attack.result, HitResult::Miss);
             assert_eq!(path.path, [contact]);

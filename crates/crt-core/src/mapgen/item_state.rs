@@ -256,11 +256,15 @@ impl Source {
 
 impl super::ItemSource {
     /// One draw of the group, with the charges and states of its entries.
+    /// An entry with a count makes that many pieces, each drawn by itself.
     pub(crate) fn pieces(&self, data: &Catalog, rng: &mut Random) -> Result<Vec<FoundPiece>> {
-        self.loot(data, rng, &mut usize::from(u16::MAX))?
-            .iter()
-            .map(|loot| loot.resolve(data, rng))
-            .collect()
+        let mut pieces = Vec::new();
+        for loot in self.loot(data, rng, &mut usize::from(u16::MAX))? {
+            for _ in 0..loot.count {
+                pieces.push(loot.resolve(data, rng)?);
+            }
+        }
+        Ok(pieces)
     }
 }
 

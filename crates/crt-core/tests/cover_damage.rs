@@ -233,3 +233,17 @@ fn a_refused_throw_leaves_the_window() {
     assert_eq!(ground(&w, 2), "t_window");
     assert_eq!(save(&w), before);
 }
+
+/// Checks the price of a body: the round that passed one creature arrives at
+/// the next with 10 damage and 5 penetration less.
+#[test]
+fn each_creature_takes_its_share_of_the_round() {
+    let data = fixture(10);
+    let mut w = armed(&data, "......", Some(Wave::CURRENT), "rifle");
+    w.spawn_monster(p(1), "dummy").unwrap();
+    w.spawn_monster(p(2), "dummy").unwrap();
+    assert_eq!(w.apply(Shoot(p(2))), Outcome::Fired);
+    let attacks = &w.combat_report().unwrap().attacks;
+    let raw: Vec<_> = attacks.iter().map(|a| a.damage[0].raw).collect();
+    assert_eq!(raw, [55, 45]);
+}

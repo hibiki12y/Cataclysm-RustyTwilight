@@ -290,14 +290,19 @@ impl<'a> World<'a> {
                 catalog.item_kind(&piece.id).is_some()
                     && catalog.spawn_enabled(crate::SpawnKind::Item, &piece.id)
             })
-            .map(|piece| StartingItem {
-                count: piece
-                    .charges
-                    .and_then(|n| u32::try_from(n).ok())
-                    .unwrap_or(1)
-                    .max(1),
-                id: piece.id,
-                ..Default::default()
+            .map(|piece| {
+                // Only a stack counts its charges. Without any it is full.
+                let stack = catalog
+                    .item_definition(&piece.id)
+                    .filter(|d| d.count_by_charges);
+                let count = stack.map_or(1, |d| {
+                    piece.charges.unwrap_or(u32::from(d.default_charges)).max(1)
+                });
+                StartingItem {
+                    count,
+                    id: piece.id,
+                    ..Default::default()
+                }
             })
             .collect())
     }

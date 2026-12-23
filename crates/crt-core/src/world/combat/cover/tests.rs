@@ -89,6 +89,8 @@ fn cars() -> VehicleCatalog {
         part("plating", "armor", 660, json!(["ARMOR"]), 56),
         part("panel", "on_roof", 20, json!([]), 0),
         part("frame", "structure", 400, json!(["MOUNTABLE"]), 52),
+        part("board", "center", 10, json!(["OBSTACLE", "OPAQUE"]), 0),
+        model("wall", json!(["board"])),
         model("glass", json!(["windshield"])),
         model("roofed", json!(["panel", "plating"])),
     ]);
@@ -416,4 +418,16 @@ fn an_unaimed_shot_passes_a_mount_without_obstacle() {
         .shoot_vehicle(AT, 24, DamageType::Stab, false, &mut rolls)
         .is_none());
     assert_eq!(rolls.0, Random(5).0);
+}
+
+/// Checks that collision and sight follow the part at once: a round breaks an
+/// opaque board and the square is open for the next look and step.
+#[test]
+fn a_broken_part_stops_blocking_at_once() {
+    let mut w = parked("wall");
+    assert!(w.vehicle_obstacle(AT) && w.vehicle_opaque(AT));
+    let shot = shoot(&mut w, FAR, energy(24, 0, &[]), false, 1);
+    assert_eq!(hp(&w, 0), 0);
+    assert!(!w.vehicle_obstacle(AT) && !w.vehicle_opaque(AT));
+    assert_eq!(shot.dam, 14.0);
 }
