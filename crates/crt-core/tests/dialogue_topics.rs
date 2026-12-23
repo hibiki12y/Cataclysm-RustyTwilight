@@ -1289,7 +1289,8 @@ fn an_enemy_does_not_keep_the_passenger_seat() {
         {"text":"calm","topic":"TALK_GUIDE"},
         {"text":"annoy","topic":"TALK_GUIDE","opinion":{"anger":19}},
         {"text":"attack","topic":"TALK_DONE","effect":"hostile"},
-        {"text":"insult","topic":"TALK_GUIDE","opinion":{"anger":20}}
+        {"text":"insult","topic":"TALK_GUIDE","opinion":{"anger":20}},
+        {"text":"die","topic":"TALK_DONE","effect":"npc_die"}
     ]))]));
     let setup = Setup {
         car: true,
@@ -1366,5 +1367,10 @@ fn an_attacker_has_the_last_word() {
         assert_eq!(step.parting.as_deref(), words);
         assert!(step.ended && w.conversation(ID).is_none());
         assert!(setup.resume(&w).npc(ID).unwrap().hostile);
+    }
+    // A dead passenger leaves the seat free as well.
+    say(&mut start, "die");
+    for w in [&setup.resume(&start), &start] {
+        assert!(!w.npc(ID).unwrap().alive() && !w.is_vehicle_passenger(ID));
     }
 }

@@ -342,6 +342,7 @@ impl World<'_> {
             next.perform_npc(id, action, &mut report)?;
         }
         if next.in_wave(super::talk::WAVE) {
+            next.release_dead_riders();
             next.release_hostile_riders()?;
         }
         if settles {
