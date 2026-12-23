@@ -735,6 +735,8 @@ impl<'a> World<'a> {
         self.training = s.training.clone();
         if let Some(t) = &mut self.training {
             t.temper_morale = self.pet_play.is_some();
+            // News of one action, which no save holds either.
+            t.gains.clear();
         }
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;

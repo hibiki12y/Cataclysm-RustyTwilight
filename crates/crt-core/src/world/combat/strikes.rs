@@ -990,9 +990,9 @@ impl<'a> World<'a> {
         let disarmed = actor.disarmed();
         use crate::SpecialAttack::*;
         let projectile = matches!(special, Some(Acid | Boomer));
-        let remote = projectile
-            || actor.position.x.abs_diff(self.player.x) > 1
-            || actor.position.y.abs_diff(self.player.y) > 1;
+        let beside = actor.position.x.abs_diff(self.player.x) <= 1
+            && actor.position.y.abs_diff(self.player.y) <= 1;
+        let remote = projectile || !beside;
         let def = self.monster_definition(kind);
         let teaches = self.combat_practice_enabled();
         // Read before a counter can remove the attacker.
@@ -1044,6 +1044,8 @@ impl<'a> World<'a> {
         let bash = self.roll_melee_dice(stats);
         // The buffs and the counter hang on the same event as the lesson.
         let event = teaches && contact != Contact::Silent;
+        // BN tests the counter by distance, also for bile.
+        let bile = event && special == Some(Boomer) && beside;
         let dodged = if event {
             evaded
         } else {
@@ -1057,7 +1059,7 @@ impl<'a> World<'a> {
                 }
                 self.trigger_buffs(BuffEvent::Dodge, now, now);
             }
-            if dodged && !remote {
+            if dodged && (!remote || bile) {
                 self.counterattack(index, now, true);
             }
             return false;
@@ -1067,7 +1069,7 @@ impl<'a> World<'a> {
         if event && dodged {
             self.practice_dodge(contact.dodged(plain, trained));
             self.trigger_buffs(BuffEvent::Dodge, now, now);
-            if !remote {
+            if !remote || bile {
                 self.counterattack(index, now, true);
                 match self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
                     Ok(found) => index = found,

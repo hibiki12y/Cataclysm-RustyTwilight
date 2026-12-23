@@ -146,12 +146,14 @@ impl<'a> World<'a> {
                 .map_or(0, |w| w.bashing),
         );
         let success = self.bash_with_force(p, force)?;
+        // BN prices the blow before the lesson that it gives.
+        let cost = self.attack_cost();
         self.practice_smash();
         if self.hp == 0 {
             return Ok(success);
         }
         self.noise(p, 95, self.elapsed_moves);
-        self.work_on(self.elapsed_cost(self.attack_cost()))?;
+        self.work_on(self.elapsed_cost(cost))?;
         Ok(success)
     }
 

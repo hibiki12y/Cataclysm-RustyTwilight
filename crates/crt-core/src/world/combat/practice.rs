@@ -1,6 +1,6 @@
 //! What a fight teaches, as BN melee_train, on_dodge and on_hit do it.
 use super::super::World;
-use crate::{world::gates, DamageType, ItemDefinition, MeleeAttack, SpecialAttack};
+use crate::{catalog::BuffEvent, world::gates, DamageType, ItemDefinition, MeleeAttack, SpecialAttack};
 
 /// What one swing can teach.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,9 +50,11 @@ impl Lesson {
         match self {
             Self::Unarmed => awards.push(("unarmed", roll(lo, hi))),
             Self::Weapon { cut, stab, bash } => {
-                let total = (cut + stab + bash).max(1);
+                // Mod data can give values whose products pass u32.
+                let total = [cut, stab, bash].map(u64::from).iter().sum::<u64>().max(1);
                 for (skill, share) in [("cutting", cut), ("stabbing", stab), ("bashing", bash)] {
-                    awards.push((skill, (share * roll(lo, hi)).div_ceil(total)));
+                    let part = (u64::from(share) * u64::from(roll(lo, hi))).div_ceil(total);
+                    awards.push((skill, u32::try_from(part).unwrap_or(u32::MAX)));
                 }
             }
         }
@@ -125,7 +127,7 @@ impl Contact {
         let trained = trained as u32;
         let plain = u32::from(plain);
         match self {
-            Self::Contest => Some(DodgeLesson::new(2 * trained, trained)),
+            Self::Contest => Some(DodgeLesson::new(trained.saturating_mul(2), trained)),
             Self::Exclusive { .. } => Some(DodgeLesson::new(4 * plain, 2 * plain)),
             Self::Always => Some(DodgeLesson::new(10, 5)),
             Self::Silent => None,
@@ -176,6 +178,22 @@ impl World<'_> {
     pub(in crate::world) fn practice_failed_dodge(&mut self, lesson: Option<DodgeLesson>) {
         if let Some(lesson) = lesson.filter(|_| self.combat_practice_enabled()) {
             self.practice("dodge", lesson.amount, lesson.cap);
+        }
+    }
+
+    /// The on_dodge of BN mattack::boomer: a spent dodge, the lesson, the
+    /// buffs and, next to the shooter, a counter.
+    pub(in crate::world) fn dodge_bile(&mut self, index: usize, now: u64) {
+        if !self.combat_practice_enabled() {
+            return;
+        }
+        let state = self.combat_state();
+        state.dodges = state.dodges.saturating_add(1);
+        self.practice_dodge(Contact::Always.dodged(0, 0.0));
+        self.trigger_buffs(BuffEvent::Dodge, now, now);
+        let from = self.zombies[index].position;
+        if from.x.abs_diff(self.player.x) <= 1 && from.y.abs_diff(self.player.y) <= 1 {
+            self.counterattack(index, now, true);
         }
     }
 
