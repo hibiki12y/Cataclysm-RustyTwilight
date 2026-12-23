@@ -340,6 +340,13 @@ impl View {
                 None => {}
             }
         }
+        // A graded campaign looks only at the player's own shot or throw: the
+        // log also holds what the monsters did in answer. Earlier campaigns
+        // keep the old text.
+        let graded = game.world.grades_shots();
+        let own = |a: &&crt_core::AttackReport| {
+            !graded || a.attacker == crt_core::Combatant::Player && a.spell.is_none()
+        };
         let mut missed = false;
         let mut dodged = false;
         let attacks = game
@@ -347,16 +354,36 @@ impl View {
             .combat_report()
             .into_iter()
             .flat_map(|log| &log.attacks);
-        for attack in attacks.filter(|a| a.source == AttackSource::Projectile) {
-            if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
+        let mut hit = false;
+        for attack in attacks
+            .filter(|a| a.source == AttackSource::Projectile)
+            .filter(own)
+        {
+            if graded && attack.result == HitResult::Critical {
                 return if thrown {
-                    tr("투척 명중", "Throw hit.")
+                    tr("투척 치명타!", "Critical throw!")
                 } else {
-                    tr("사격 명중", "Shot hit.")
+                    tr("사격 치명타!", "Critical shot!")
                 };
             }
-            missed = true;
-            dodged |= matches!(attack.result, HitResult::Dodge);
+            if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
+                hit = true;
+                if !graded {
+                    break;
+                }
+            } else {
+                missed = true;
+                dodged |= matches!(attack.result, HitResult::Dodge);
+            }
+        }
+        if hit {
+            let grazed = game.world.ranged_report().is_some_and(|r| r.grazed);
+            return match (thrown, grazed) {
+                (true, true) => tr("투척이 스쳤습니다.", "Grazing throw."),
+                (false, true) => tr("사격이 스쳤습니다.", "Grazing shot."),
+                (true, false) => tr("투척 명중", "Throw hit."),
+                (false, false) => tr("사격 명중", "Shot hit."),
+            };
         }
         if dodged {
             return tr("적이 피했습니다.", "Target dodged.");

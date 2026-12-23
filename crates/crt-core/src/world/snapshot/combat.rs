@@ -141,6 +141,22 @@ impl Combat {
                         "invalid mounted hit record"
                     );
                 }
+                if attack.attacker == Combatant::Player
+                    && attack.source == crate::AttackSource::Projectile
+                    && attack.spell.is_none()
+                    && matches!(attack.defender, Combatant::Monster(_))
+                    && attack.result == crate::HitResult::Critical
+                {
+                    // Below 0.2 of the size; the writer keeps it strictly below.
+                    ensure!(
+                        world.grades_shots()
+                            && attack.part.is_none()
+                            && (1..=1000).contains(&attack.attack_roll)
+                            && attack.dodge_roll >= 0
+                            && 5 * i64::from(attack.dodge_roll) < i64::from(attack.attack_roll),
+                        "invalid graded shot"
+                    );
+                }
                 if let Some(id) = &attack.spell {
                     world.validate_spell_hit(attack, id)?;
                 } else {
@@ -541,6 +557,32 @@ pub(super) fn validate_ranged(
                     && burst.fired <= burst.requested
                     && burst.hits <= burst.fired,
                 "invalid burst report"
+            );
+        }
+        if report.grazed {
+            // Every hit of the player's shot must be a graze: at least 0.8.
+            let hits: Vec<_> = w
+                .combat_report()
+                .into_iter()
+                .flat_map(|log| &log.attacks)
+                .filter(|a| {
+                    a.attacker == Combatant::Player
+                        && a.source == crate::AttackSource::Projectile
+                        && a.spell.is_none()
+                        && matches!(
+                            a.result,
+                            crate::HitResult::Hit | crate::HitResult::Critical
+                        )
+                })
+                .collect();
+            ensure!(
+                w.grades_shots()
+                    && !hits.is_empty()
+                    && hits.iter().all(|a| {
+                        a.result == crate::HitResult::Hit
+                            && 10 * i64::from(a.dodge_roll) >= 8 * i64::from(a.attack_roll)
+                    }),
+                "invalid grazing shot"
             );
         }
         ensure!(

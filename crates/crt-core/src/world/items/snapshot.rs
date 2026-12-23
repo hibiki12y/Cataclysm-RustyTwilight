@@ -337,6 +337,15 @@ impl World<'_> {
                         .map(|m| (&m.modes, m.mode_difficulty)),
                 ))?;
             }
+            if self.grades_shots() {
+                hash.record(&(
+                    data.gun_stats(kind)
+                        .map(|g| g.reliability.effects.grading()),
+                    data.ammo_stats(kind).map(|a| a.effects.grading()),
+                    self.item_definition(kind)
+                        .map(|d| (d.flags.contains("NO_DAMAGE"), d.liquid)),
+                ))?;
+            }
             self.record_uses(kind, &mut hash)?;
             if self.ranged_enabled() {
                 hash.record(&(

@@ -4,6 +4,7 @@
 mod payloads;
 
 use super::{
+    marksmanship::{location, severity},
     AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random, Target,
 };
 use crate::catalog::{Firearm, Round};
@@ -141,44 +142,6 @@ impl Shot<'_> {
             path.push(q);
         }
         path
-    }
-}
-
-/// Creature::deal_projectile_attack uses a wide hit-location variance
-/// for non-character shooters. Accuracy also limits grazing damage.
-fn hit_location(error: f64, rng: &mut Random) -> BodyPart {
-    let hit = (error + rng.uniform() * 1.8 - 0.9).abs();
-    if hit <= 0.1 {
-        return BodyPart::Head;
-    }
-    if hit <= 0.2
-        || (if hit <= 0.5 {
-            rng.below(5) != 0
-        } else if hit <= 0.8 {
-            rng.below(2) == 0
-        } else {
-            rng.below(5) == 0
-        })
-    {
-        return BodyPart::Torso;
-    }
-    [
-        BodyPart::LegL,
-        BodyPart::LegR,
-        BodyPart::ArmL,
-        BodyPart::ArmR,
-    ][rng.below(4) as usize]
-}
-
-fn severity(error: f64) -> f64 {
-    if error > 0.8 {
-        (4.0 * (1.0 - error)).max(0.01)
-    } else if error > 0.5 {
-        1.6 - error
-    } else if error > 0.2 {
-        1.766 - error * 4.0 / 3.0
-    } else {
-        1.5
     }
 }
 
@@ -458,7 +421,7 @@ impl World<'_> {
             self.combat_state().record(report);
             return;
         }
-        let part = hit_location(error, &mut self.combat_state().rolls);
+        let part = location(error, 0.9, Some(0.1), &mut self.combat_state().rolls);
         let mut scale = severity(error);
         let (mut units, cartridge) = match shot.payload {
             Payload::Bullet { gun, round, .. } => {

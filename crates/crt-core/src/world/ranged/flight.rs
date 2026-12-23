@@ -3,8 +3,10 @@
 
 use super::{angle, Dispersion, RangedReport, MAX_RECOIL};
 use crate::{
-    random::Random, world::combat::Impact, AttackReport, AttackSource, Combatant, DamageUnit,
-    HitResult, Outcome, Point, ShotStats, Side, World,
+    random::Random,
+    world::combat::{grade, intact, Build, Grade, Impact, Marksman},
+    AttackReport, AttackSource, Combatant, DamageUnit, HitResult, MonsterAttitude, Outcome, Point,
+    ShotStats, Side, World,
 };
 
 impl Dispersion {
@@ -67,6 +69,55 @@ struct Contact {
     result: HitResult,
     size: i32,
     error: i32,
+    /// Only a hit under the graded rules has one.
+    grade: Option<Grade>,
+}
+
+/// One projectile: the square it was aimed at, the square it flies to (both
+/// can lie outside the map for a pellet) and its miss distance in squares.
+struct Line {
+    aim: (i32, i32),
+    end: (i32, i32),
+    error: f64,
+}
+
+/// What the gun, the round or the thrown item does to the grading.
+#[derive(Clone, Copy, Default)]
+struct Load {
+    /// NOGIB ammunition: the hit never deals more than 1.25 times the health.
+    intact: bool,
+    no_damage: bool,
+    /// HARDTOSHOOT does not make a target smaller for a wide projectile.
+    wide: bool,
+}
+
+/// What the hits of one shot were.
+#[derive(Clone, Copy, Default)]
+struct Strikes {
+    hit: bool,
+    /// At least one hit was better than a graze.
+    solid: bool,
+}
+
+impl Strikes {
+    fn count(&mut self, contact: &Contact) {
+        if contact.result == HitResult::Hit {
+            self.hit = true;
+            self.solid |= !contact.grade.is_some_and(|g| g.graze);
+        }
+    }
+}
+
+/// The target size table. BN makes a HARDTOSHOOT target one size smaller.
+fn size_class(size_penalty: i16, harder: bool) -> f64 {
+    let rank: usize = match size_penalty {
+        30 => 1,
+        15 => 2,
+        0 => 3,
+        -10 => 4,
+        _ => 5,
+    };
+    [0.05, 0.1, 0.25, 0.5, 0.75, 1.0][rank - usize::from(harder)]
 }
 
 /// Creature::deal_projectile_attack adds a partial dodge to the normalized
@@ -115,25 +166,93 @@ impl World<'_> {
         let Some(def) = self.monster_definition(self.zombies[index].kind) else {
             return 0.5;
         };
-        let rank: usize = match def.combat.size_penalty {
-            30 => 1,
-            15 => 2,
-            0 => 3,
-            -10 => 4,
-            _ => 5,
-        };
-        let harder = usize::from(!wide && def.flags.contains("HARDTOSHOOT"));
-        [0.05, 0.1, 0.25, 0.5, 0.75, 1.0][rank - harder]
+        size_class(
+            def.combat.size_penalty,
+            !wide && def.flags.contains("HARDTOSHOOT"),
+        )
     }
 
-    fn flight(
-        &self,
-        target: Point,
-        delta: f64,
-        wide: bool,
-        speed: u16,
-        rolls: &mut Random,
-    ) -> Flight {
+    /// `target_size` with the flags of the individual monster as well.
+    fn graded_size(&self, index: usize, wide: bool) -> f64 {
+        let actor = &self.zombies[index];
+        let Some(def) = self.monster_definition(actor.kind) else {
+            return 0.5;
+        };
+        size_class(
+            def.combat.size_penalty,
+            !wide && actor.has_monster_flag("HARDTOSHOOT"),
+        )
+    }
+
+    /// BN projectile_attack passes over a friend next to the shooter and over
+    /// a digging monster that is not next to the shooter.
+    fn passes_over(&self, index: usize, point: Point) -> bool {
+        let actor = &self.zombies[index];
+        let distance = self.distance_to(self.player, point);
+        if distance <= 1 {
+            actor.attitude(self.player) == MonsterAttitude::Friend
+        } else {
+            actor.has_monster_flag("DIGS")
+        }
+    }
+
+    /// Creature::dodge_roll gives whole fifths of a point. A monster that is
+    /// down cannot dodge, a tied one half as well.
+    fn shot_dodge(&self, index: usize) -> f32 {
+        let actor = &self.zombies[index];
+        if actor.down_until() > self.elapsed_moves {
+            return 0.0;
+        }
+        let dodge = self
+            .monster_definition(actor.kind)
+            .map_or(0., |def| actor.trained_dodge(def.combat.dodge));
+        let dodge = if actor.leash_state().tied {
+            dodge / 2.0
+        } else {
+            dodge
+        };
+        (dodge * 5.0).trunc() / 5.0
+    }
+
+    fn on_map(&self, (x, y): (i32, i32)) -> Option<Point> {
+        let p = Point {
+            x: u16::try_from(x).ok()?,
+            y: u16::try_from(y).ok()?,
+        };
+        self.map.at(p).map(|_| p)
+    }
+
+    /// The squares toward `end`, up to an obstacle or the edge of the map.
+    fn flight_squares(&self, end: (i32, i32)) -> Vec<Point> {
+        if let Some(end) = self.on_map(end) {
+            return self.projectile_path(end);
+        }
+        // Point cannot be negative. The line does not change when both ends
+        // move, and every end lies within weapon range of the shooter.
+        const SHIFT: i32 = 4096;
+        let shift = |v: i32| (v + SHIFT) as u16;
+        let from = Point {
+            x: shift(i32::from(self.player.x)),
+            y: shift(i32::from(self.player.y)),
+        };
+        let to = Point {
+            x: shift(end.0),
+            y: shift(end.1),
+        };
+        let mut path = Vec::new();
+        for q in from.line_to(to) {
+            let Some(p) = self.on_map((i32::from(q.x) - SHIFT, i32::from(q.y) - SHIFT)) else {
+                break;
+            };
+            path.push(p);
+            if self.obstacle(p) {
+                break;
+            }
+        }
+        path
+    }
+
+    fn aim_line(&self, target: Point, delta: f64) -> Line {
         let from = self.player;
         let distance = f64::from(self.distance_to(from, target));
         let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
@@ -152,45 +271,176 @@ impl World<'_> {
                 y: y.min(self.map.height() - 1),
             }
         };
+        Line {
+            aim: (i32::from(target.x), i32::from(target.y)),
+            end: (i32::from(end.x), i32::from(end.y)),
+            error,
+        }
+    }
+
+    /// ranged::get_pellet_target: each pellet gets a square of its own around
+    /// the square of the shell, and whoever stands there is its target.
+    fn pellet_line(&self, shell: &Line, half_angle: u16, rolls: &mut Random) -> Line {
+        let square = if half_angle == 0 {
+            shell.end
+        } else {
+            let (turn, x, y) = (rolls.uniform(), rolls.uniform(), rolls.uniform());
+            let from = (i32::from(self.player.x), i32::from(self.player.y));
+            let (dx, dy) = (shell.end.0 - from.0, shell.end.1 - from.1);
+            let heading = f64::from(dy).atan2(f64::from(dx))
+                + (2.0 * turn - 1.0) * f64::from(half_angle).to_radians();
+            let distance = f64::from(dx).hypot(f64::from(dy)).max(1.0);
+            // BN roll_remainder: away from zero as often as the fraction.
+            let round = |v: f64, u: f64| {
+                v.trunc() as i32
+                    + if u < v.fract().abs() {
+                        v.signum() as i32
+                    } else {
+                        0
+                    }
+            };
+            let square = (
+                from.0 + round(distance * heading.cos(), x),
+                from.1 + round(distance * heading.sin(), y),
+            );
+            if square == from {
+                (from.0 + dx.signum(), from.1 + dy.signum())
+            } else {
+                square
+            }
+        };
+        Line {
+            aim: square,
+            end: square,
+            error: 0.0,
+        }
+    }
+
+    /// Trace one projectile. `by` selects the graded rules; without it the
+    /// flight and its draws are those of earlier campaigns.
+    fn flight(
+        &self,
+        target: Point,
+        line: &Line,
+        wide: bool,
+        speed: u16,
+        by: Option<&Marksman>,
+        rolls: &mut Random,
+    ) -> Flight {
+        let from = self.player;
+        let aim_square = self.on_map(line.aim);
+        // ballistics.cpp: how far the shot misses what stands where it was
+        // aimed. It decides how easily others on the way are hit.
+        let aim = by.map(|_| {
+            let size = match aim_square {
+                Some(p) => match self.zombies.iter().position(|m| m.position == p) {
+                    Some(index) => self.graded_size(index, wide),
+                    None if self.obstacle(p) => 1.0,
+                    None if !self.map.at(p).is_some_and(|c| self.map.supported(c)) => 0.0,
+                    None => 0.1,
+                },
+                None => 0.1,
+            };
+            if size > 0.0 {
+                (line.error / size).min(1.0)
+            } else {
+                1.0
+            }
+        });
         let mut flight = Flight {
             path: Vec::new(),
             impact: from,
             landing: from,
             contacts: Vec::new(),
         };
-        for point in self.projectile_path(end) {
+        for point in self.flight_squares(line.end) {
             flight.path.push(point);
             flight.impact = point;
             if self.obstacle(point) {
                 return flight;
             }
             flight.landing = point;
-            if let Some(index) = self.zombies.iter().position(|m| m.position == point) {
-                let size = self.target_size(index, wide);
-                let mut offset = if point == target { error } else { 0.0 };
-                let mut result = HitResult::Miss;
-                if offset < size {
-                    let dodge = self
-                        .monster_definition(self.zombies[index].kind)
-                        .map_or(0., |def| {
-                            self.zombies[index].trained_dodge(def.combat.dodge)
-                        });
-                    offset += size * partial_dodge(dodge, speed, rolls);
-                    result = if offset >= size {
-                        HitResult::Dodge
+            let Some(index) = self.zombies.iter().position(|m| m.position == point) else {
+                continue;
+            };
+            let contact = match (by, aim) {
+                (Some(by), Some(aim)) => {
+                    if self.passes_over(index, point) {
+                        continue;
+                    }
+                    let size = self.graded_size(index, wide);
+                    let size_thousandths = (1000.0 * size) as i32;
+                    let missed = if Some(point) == aim_square {
+                        if line.error >= size {
+                            flight.contacts.push(Contact {
+                                actor: index,
+                                result: HitResult::Miss,
+                                size: size_thousandths,
+                                error: (1000.0 * line.error) as i32,
+                                grade: None,
+                            });
+                            continue;
+                        }
+                        line.error / size
                     } else {
-                        HitResult::Hit
+                        // Never a critical hit, and often no hit at all.
+                        let missed = ((0.1 + rolls.uniform() * (1.4 - aim)) / size).max(0.4);
+                        if missed >= 1.0 {
+                            continue;
+                        }
+                        missed
                     };
+                    let goodhit = missed + partial_dodge(self.shot_dodge(index), speed, rolls);
+                    let mut contact = Contact {
+                        actor: index,
+                        result: HitResult::Dodge,
+                        size: size_thousandths,
+                        error: (1000.0 * goodhit * size) as i32,
+                        grade: None,
+                    };
+                    if goodhit < 1.0 {
+                        let actor = &self.zombies[index];
+                        let build = Build::from_flags(|f| actor.has_monster_flag(f));
+                        let grade = grade(goodhit, by, &build, rolls);
+                        if grade.critical {
+                            // Restore checks this limit; rounding must not break it.
+                            contact.error = contact.error.min((size_thousandths - 1) / 5);
+                        }
+                        contact.result = HitResult::Hit;
+                        contact.grade = Some(grade);
+                    }
+                    contact
                 }
-                flight.contacts.push(Contact {
-                    actor: index,
-                    result,
-                    size: (1000.0 * size) as i32,
-                    error: (1000.0 * offset) as i32,
-                });
-                if result == HitResult::Hit {
-                    return flight;
+                _ => {
+                    let size = self.target_size(index, wide);
+                    let mut offset = if point == target { line.error } else { 0.0 };
+                    let mut result = HitResult::Miss;
+                    if offset < size {
+                        let dodge = self
+                            .monster_definition(self.zombies[index].kind)
+                            .map_or(0., |def| {
+                                self.zombies[index].trained_dodge(def.combat.dodge)
+                            });
+                        offset += size * partial_dodge(dodge, speed, rolls);
+                        result = if offset >= size {
+                            HitResult::Dodge
+                        } else {
+                            HitResult::Hit
+                        };
+                    }
+                    Contact {
+                        actor: index,
+                        result,
+                        size: (1000.0 * size) as i32,
+                        error: (1000.0 * offset) as i32,
+                        grade: None,
+                    }
                 }
+            };
+            let hit = contact.result == HitResult::Hit;
+            flight.contacts.push(contact);
+            if hit {
+                return flight;
             }
         }
         if !flight.path.contains(&target)
@@ -198,15 +448,77 @@ impl World<'_> {
             && self.blocked_at(target).is_none()
         {
             if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
+                if by.is_some() && self.passes_over(index, target) {
+                    return flight;
+                }
+                let size = if by.is_some() {
+                    self.graded_size(index, wide)
+                } else {
+                    self.target_size(index, wide)
+                };
+                // A pellet that went elsewhere misses by the distance
+                // between its square and the one the player aimed at.
+                let error = if aim_square == Some(target) {
+                    line.error
+                } else {
+                    let dx = line.aim.0 - i32::from(target.x);
+                    let dy = line.aim.1 - i32::from(target.y);
+                    f64::from(dx).hypot(f64::from(dy)).max(1.0)
+                };
                 flight.contacts.push(Contact {
                     actor: index,
                     result: HitResult::Miss,
-                    size: (1000.0 * self.target_size(index, wide)) as i32,
+                    size: (1000.0 * size) as i32,
                     error: (1000.0 * error) as i32,
+                    grade: None,
                 });
             }
         }
         flight
+    }
+
+    /// The gun and the round of a shot under the graded rules.
+    fn gun_load(&self, ammo: crate::Item) -> Load {
+        let weapon = self.firing_weapon_id();
+        let gun = weapon
+            .and_then(|id| self.firing_gun(id))
+            .map(|g| g.reliability.effects.grading());
+        // A mech gun has no round.
+        let mech = weapon == Some(0);
+        let round = self
+            .map
+            .catalog()
+            .ammo_stats(ammo)
+            .filter(|_| !mech)
+            .map(|a| a.effects.grading());
+        let mut load = Load::default();
+        for (nogib, no_damage, wide) in gun.into_iter().chain(round) {
+            load.intact |= nogib;
+            load.no_damage |= no_damage;
+            load.wide |= wide;
+        }
+        load.wide |= !mech && self.item_definition(ammo).is_some_and(|d| d.liquid);
+        load
+    }
+
+    /// NO_RANGED_CRIT is a trait of BN that stops the aimed bonus of guns.
+    fn has_no_ranged_crit(&self) -> bool {
+        const TRAIT: &str = "NO_RANGED_CRIT";
+        match self.mutations {
+            Some(_) => self.has_mutation(TRAIT),
+            None => self.training().is_some_and(|t| t.has_trait(TRAIT)),
+        }
+    }
+
+    /// The survivor's grading for a shot or throw at the present moment.
+    fn marksman(&self, skill: u8, rested: bool, gun: bool) -> Marksman {
+        let dexterity = self.spell_survivor().map_or(8, |s| s.dexterity);
+        Marksman::survivor(
+            u16::from(dexterity) + u16::from(self.perception()),
+            skill,
+            rested,
+            !(gun && self.has_no_ranged_crit()),
+        )
     }
 
     fn projectile_hit(
@@ -214,6 +526,7 @@ impl World<'_> {
         contact: &Contact,
         damage: &[DamageUnit],
         stats: Option<&ShotStats>,
+        load: Load,
     ) {
         let index = contact.actor;
         let actor = &self.zombies[index];
@@ -236,13 +549,40 @@ impl World<'_> {
             damage: Vec::new(),
         };
         let mut blasts = Default::default();
+        if contact.grade.is_some_and(|g| g.critical) {
+            report.result = HitResult::Critical;
+        }
         if contact.result == HitResult::Hit {
+            let mut units = damage.to_vec();
+            let mut scale = 1.0;
+            if let Some(grade) = contact.grade {
+                if grade.graze {
+                    // A graze loses damage before armor, others after it.
+                    for unit in &mut units {
+                        unit.amount = (f64::from(unit.amount) * grade.severity).round() as u16;
+                    }
+                } else {
+                    scale = grade.severity;
+                }
+                let actor = &self.zombies[index];
+                if load.intact || grade.critical && actor.has_monster_flag("ANIMAL") {
+                    // The limit uses the damage before rounding.
+                    let total = stats.map_or_else(
+                        || damage.iter().map(|u| f64::from(u.amount)).sum(),
+                        ShotStats::total_damage,
+                    ) * grade.severity;
+                    scale *= intact(total, actor.max_hp()).unwrap_or(1.0);
+                }
+            }
+            if load.no_damage {
+                units.clear();
+            }
             self.monster_hit_units(
                 index,
                 &mut report,
                 Impact {
-                    units: damage,
-                    scale: 1.0,
+                    units: &units,
+                    scale,
                     shot: stats,
                 },
             );
@@ -263,6 +603,7 @@ impl World<'_> {
             ..Default::default()
         };
         let mut hits = 0;
+        let mut strikes = Strikes::default();
         // A burst keeps its original square. Each round traces the changed
         // map again, so killing a bystander can open a path to the target.
         for _ in 0..shot.preview.shots {
@@ -283,7 +624,7 @@ impl World<'_> {
                     state.recoil
                 };
                 state.recoil = ((previous + f64::from(shot.stats.recoil)) / 2.0).min(MAX_RECOIL);
-                hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
+                hits += u16::from(self.fire_shell(target, &shot, event.fired == 0, &mut strikes));
                 event.fired += 1;
                 continue;
             }
@@ -314,7 +655,7 @@ impl World<'_> {
             if self.piloting_mech() {
                 self.ranged_state().recoil /= 2.0;
             }
-            hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
+            hits += u16::from(self.fire_shell(target, &shot, event.fired == 0, &mut strikes));
             event.fired += 1;
         }
         if event.failure.is_some() || event.cycled || event.damage > 0 || event.attachment.is_some()
@@ -354,33 +695,68 @@ impl World<'_> {
                 .expect("fired projectile")
                 .burst = Some(burst);
         }
+        self.mark_grazed(strikes);
         Ok((Outcome::Fired, shot.preview.move_cost))
     }
 
-    fn fire_shell(&mut self, target: Point, shot: &super::Shot, first: bool) -> bool {
+    /// A set `grazed` tells the client and the restore check that every hit
+    /// of the action was a graze.
+    fn mark_grazed(&mut self, strikes: Strikes) {
+        if let Some(report) = self.ranged_state().report.as_mut() {
+            report.grazed = strikes.hit && !strikes.solid;
+        }
+    }
+
+    fn fire_shell(
+        &mut self,
+        target: Point,
+        shot: &super::Shot,
+        first: bool,
+        strikes: &mut Strikes,
+    ) -> bool {
         let mut hit = false;
         let catalog = self.map.catalog();
+        let graded = self.grades_shots();
+        // The draw of a bow is already paid.
+        let by = graded.then(|| {
+            let rested = self
+                .survivor
+                .is_some_and(|s| s.stamina >= self.stamina_max());
+            self.marksman(shot.skill, rested, true)
+        });
+        let load = if graded {
+            self.gun_load(shot.ammo)
+        } else {
+            Load::default()
+        };
         let deviation = shot.dispersion.roll(&mut self.ranged_state().rolls);
         let pellets = shot.stats.pellets.max(1);
+        let shell = (graded && pellets > 1).then(|| self.aim_line(target, deviation));
         for pellet in 0..pellets {
-            let spread = if pellets > 1 {
+            let spread = if pellets > 1 && !graded {
                 (2.0 * self.ranged_state().rolls.uniform() - 1.0)
                     * f64::from(shot.stats.half_angle).to_radians()
             } else {
                 0.0
             };
             let mut rolls = self.ranged_state().rolls;
+            let line = match &shell {
+                Some(shell) => self.pellet_line(shell, shot.stats.half_angle, &mut rolls),
+                None => self.aim_line(target, deviation + spread),
+            };
             let flight = self.flight(
                 target,
-                deviation + spread,
-                pellets > 1,
+                &line,
+                if graded { load.wide } else { pellets > 1 },
                 shot.stats.speed,
+                by.as_ref(),
                 &mut rolls,
             );
             self.ranged_state().rolls = rolls;
             for contact in &flight.contacts {
                 hit |= contact.result == HitResult::Hit;
-                self.projectile_hit(contact, &shot.stats.damage, Some(&shot.stats));
+                strikes.count(contact);
+                self.projectile_hit(contact, &shot.stats.damage, Some(&shot.stats), load);
             }
             if first && pellet == 0 {
                 self.ranged_state().report = Some(RangedReport {
@@ -392,6 +768,7 @@ impl World<'_> {
                     explosion_radius: shot.stats.explosion.map_or(0, |e| e.radius),
                     thrown: None,
                     burst: None,
+                    grazed: false,
                 });
             }
             if let Some(stats) = shot.stats.explosion {
@@ -427,13 +804,35 @@ impl World<'_> {
             linear: [0.0; 5],
             multiplier: 1.0,
         };
+        // A throw pays its stamina before the projectile flies.
+        let graded = self.grades_shots();
+        let by = graded.then(|| {
+            let rested = if assist.is_some() {
+                survivor.stamina
+            } else {
+                survivor.stamina.saturating_sub(stamina)
+            } >= self.stamina_max();
+            self.marksman(self.skill("throw"), rested, false)
+        });
+        let load = if graded {
+            let definition = self.item_definition(item.kind);
+            Load {
+                intact: false,
+                no_damage: definition.is_some_and(|d| d.flags.contains("NO_DAMAGE")),
+                wide: self.thrown_dimensions(self.instance(id).expect("throwable item")).1 > 500,
+            }
+        } else {
+            Load::default()
+        };
         let mut rolls = self.ranged_state().rolls;
         let speed = strength.ilog2() as u16;
+        let delta = dispersion.roll(&mut rolls);
         let flight = self.flight(
             target,
-            dispersion.roll(&mut rolls),
-            false,
+            &self.aim_line(target, delta),
+            load.wide,
             speed,
+            by.as_ref(),
             &mut rolls,
         );
         let explosive = self.charge_stats(id);
@@ -453,8 +852,10 @@ impl World<'_> {
             self.survivor.as_mut().expect("ranged survivor").stamina =
                 survivor.stamina.saturating_sub(stamina);
         }
+        let mut strikes = Strikes::default();
         for contact in &flight.contacts {
-            self.projectile_hit(contact, &damage, None);
+            strikes.count(contact);
+            self.projectile_hit(contact, &damage, None, load);
         }
         let projectile = self.item_id(item.kind).to_owned();
         self.ranged_state().report = Some(RangedReport {
@@ -466,7 +867,9 @@ impl World<'_> {
             explosion_radius: explosive.map_or(0, |e| e.radius),
             thrown: Some(id),
             burst: None,
+            grazed: false,
         });
+        self.mark_grazed(strikes);
         if let Some(stats) = explosive.filter(|_| !burning) {
             self.arm_explosive(projectile, flight.landing, stats, None);
         }
