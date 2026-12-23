@@ -1039,7 +1039,8 @@ impl View {
             .into();
         }
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
-        let faded = self.faded(game, since).unwrap_or_default();
+        let mut faded = self.faded(game, since).unwrap_or_default();
+        faded += &self.stopped(game, since).unwrap_or_default();
         // Like an outcome: a danger comes first. Vanished items and wounds are added.
         if let Some(report) = &session.report {
             let text = plain(&report.line(self.language));

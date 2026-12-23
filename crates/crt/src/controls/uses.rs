@@ -284,4 +284,42 @@ mod tests {
         assert_eq!(name(&game, ids[0]), "baton");
         assert_same(&game, &reload(&game), "older");
     }
+
+    /// A lamp is switched on from the menu and saved while it burns. Its cell
+    /// goes into it, the news of its end is on the status line, and a tool
+    /// whose effect CRT lacks says why. All of it fits both sizes.
+    #[test]
+    fn a_lamp_is_switched_on_and_runs_out() {
+        let items = ["light_battery_cell", "flashlight", "smart_phone"];
+        let (mut game, ids) = game(CampaignRules::default(), &items);
+        game.mission.world.set_initial_charge(ids[0], 2).unwrap();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let music = row_of(&game, ids[2], "music_player");
+        game.pick(PANEL.id, music, SELECT).unwrap();
+        check_frames(&game, |language| {
+            let text = language.text(
+                "아직 지원하지 않습니다: MP3 음악",
+                "Not supported yet: MP3 music.",
+            );
+            vec![text.to_owned()]
+        });
+        let lamp = row_of(&game, ids[1], "transform");
+        game.pick(PANEL.id, lamp, SELECT).unwrap();
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": lamp, "action": "."}),
+            &mut game,
+        );
+        assert_eq!(name(&game, ids[1]), "flashlight_on");
+        assert!(game.mission.world.instance(ids[0]).is_none());
+        assert_same(&game, &reload(&game), "while it burns");
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        // One charge is left, which lasts 100 s at 10 W.
+        game.mission.world.advance_time(100 * 100).unwrap();
+        assert_eq!(name(&game, ids[1]), "flashlight");
+        check_frames(&game, |language| {
+            vec![language.text("방전", "ran out").to_owned()]
+        });
+    }
 }

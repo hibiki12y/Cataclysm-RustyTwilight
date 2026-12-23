@@ -1,0 +1,431 @@
+//! Switched-on tools: their power, their automatic switch-off, the weather and
+//! their light. The numbers are those of the BN files.
+
+use crt_core::{
+    Action, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, ToolEffect, ToolStop, UseDenial,
+    Wave, World,
+};
+use serde_json::{json, Value};
+use std::{path::Path, sync::OnceLock};
+
+const HERE: Point = Point { x: 1, y: 0 };
+const BESIDE: Point = Point { x: 2, y: 0 };
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load(&root).unwrap()
+    })
+}
+
+/// A corridor at night, with `floor` under every square.
+fn game(data: &'static Catalog, wave: Wave, floor: &str) -> World<'static> {
+    world_at(data, wave, floor, 0)
+}
+
+/// The same corridor at `hour`.
+fn world_at(data: &'static Catalog, wave: Wave, floor: &str, hour: u8) -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["............"],"fill_ter":floor})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(Calendar::new(0, hour, 30).unwrap()).unwrap();
+    w
+}
+
+fn indoors() -> World<'static> {
+    game(data(), Wave::CURRENT, "t_floor")
+}
+
+fn give(w: &mut World<'_>, id: &str) -> u64 {
+    let item = w.place_single_by_id(BESIDE, id).unwrap();
+    let outcome = w.apply(Action::Pickup(item));
+    assert!(
+        matches!(
+            outcome,
+            Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+        ),
+        "{id}: {outcome:?}"
+    );
+    item
+}
+
+fn name<'a>(w: &'a World<'_>, id: u64) -> &'a str {
+    w.item_id(w.instance(id).unwrap().kind)
+}
+
+fn action(w: &World<'_>, item: u64, key: &str) -> (usize, Option<UseDenial>) {
+    let found = w.item_uses().into_iter().find(|it| {
+        let def = w.item_definition(it.kind).unwrap();
+        it.item == item && def.uses.keys().nth(it.slot).map(String::as_str) == Some(key)
+    });
+    let found = found.unwrap_or_else(|| panic!("{key} is not offered"));
+    (found.slot, found.denial)
+}
+
+fn use_it(w: &mut World<'_>, item: u64, key: &str) {
+    let (slot, _) = action(w, item, key);
+    w.use_item(item, slot).unwrap();
+}
+
+fn wait(w: &mut World<'_>, seconds: u32) {
+    w.advance_time(seconds * 100).unwrap();
+}
+
+/// Save, load into a fresh game of the same start and save again.
+fn reload(w: &World<'static>, mut fresh: World<'static>) -> World<'static> {
+    let saved = w.snapshot().unwrap();
+    fresh
+        .restore_snapshot(&saved, |_| unreachable!("one zone"))
+        .unwrap();
+    let text = |s| serde_json::to_string(s).unwrap();
+    assert_eq!(text(&fresh.snapshot().unwrap()), text(&saved));
+    fresh
+}
+
+/// A flashlight with `charges` in its cell, both carried.
+fn flashlight(w: &mut World<'_>, charges: u32) -> (u64, u64) {
+    let cell = w.place_single_by_id(BESIDE, "light_battery_cell").unwrap();
+    w.set_initial_charge(cell, charges).unwrap();
+    assert!(matches!(w.apply(Action::Pickup(cell)), Outcome::PickedUp(_)));
+    (give(w, "flashlight"), cell)
+}
+
+/// flashlight_on: LIGHT_300, 10 W, one charge paid. With three charges two are
+/// left, so it goes out after 200 s. The cell is inside while it runs, and the
+/// lamp lights from the floor as from the pack. A reload in the middle keeps
+/// the time left.
+#[test]
+fn a_lamp_holds_its_cell_and_goes_out_with_it() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, cell) = flashlight(&mut w, 3);
+    let far = Point { x: 6, y: 0 };
+    let dark = w.light_at(far);
+    assert!(dark < 10, "{dark}");
+    let start = w.elapsed_moves() / 100;
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(name(&w, lamp), "flashlight_on");
+    assert!(w.tool_running(lamp));
+    assert!(w.instance(cell).is_none(), "the cell is inside the lamp");
+    assert_eq!(w.tool_seconds(lamp), Some(200));
+    // BN lamp light: 300 * 4 / (4 + 5 * 5).
+    assert_eq!(w.light_at(far), 41);
+
+    wait(&mut w, 50);
+    let mut w = reload(&w, fresh.clone());
+    assert_eq!(w.tool_seconds(lamp), Some(150));
+    wait(&mut w, 149);
+    assert_eq!(name(&w, lamp), "flashlight_on");
+    assert!(w.stopped_tools().is_empty());
+    wait(&mut w, 1);
+    assert_eq!(name(&w, lamp), "flashlight");
+    assert!(!w.tool_running(lamp));
+    assert_eq!(w.light_at(far), dark);
+    assert_eq!(w.battery(cell).unwrap().charges, 0);
+    let news = &w.stopped_tools()[0];
+    assert_eq!(
+        (news.item.as_str(), news.cause, news.turn),
+        ("flashlight_on", ToolStop::Empty, start + 200)
+    );
+    reload(&w, fresh);
+}
+
+/// A lamp on the floor burns its own cell, shines there and leaves the cell
+/// on the same square. Nobody is told.
+#[test]
+fn a_lamp_on_the_floor_keeps_burning() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, cell) = flashlight(&mut w, 2);
+    use_it(&mut w, lamp, "transform");
+    let drop = Action::Drop {
+        id: lamp,
+        count: 1,
+        position: BESIDE,
+    };
+    assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
+    // The light is at the lamp, four squares from x = 6.
+    assert_eq!(w.light_at(Point { x: 6, y: 0 }), 60);
+    let mut w = reload(&w, fresh.clone());
+    // The one charge left lasts 100 s from the switch.
+    let left = u32::try_from(w.tool_seconds(lamp).unwrap()).unwrap();
+    assert!((90..=100).contains(&left), "{left}");
+    wait(&mut w, left - 1);
+    assert_eq!(name(&w, lamp), "flashlight_on");
+    wait(&mut w, 1);
+    assert_eq!(name(&w, lamp), "flashlight");
+    assert_eq!(w.instance(cell).unwrap().position, Some(BESIDE));
+    assert_eq!(w.battery(cell).unwrap().charges, 0);
+    assert!(w.stopped_tools().is_empty());
+    reload(&w, fresh);
+}
+
+/// Switching off returns the cell. A long wait and many short ones end alike.
+#[test]
+fn a_switch_returns_the_cell_and_waits_add_up() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, cell) = flashlight(&mut w, 100);
+    use_it(&mut w, lamp, "transform");
+    let mut parts = w.clone();
+    wait(&mut w, 250);
+    for _ in 0..50 {
+        wait(&mut parts, 5);
+    }
+    // One charge paid, two drawn in 250 s at 10 W.
+    for w in [&mut w, &mut parts] {
+        use_it(w, lamp, "transform");
+        assert_eq!(name(w, lamp), "flashlight");
+        let left = w.battery(cell).unwrap().charges;
+        assert!(left == 97 || left == 96, "{left}");
+    }
+    let text = |w: &World<'_>| serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert_eq!(text(&w), text(&parts));
+}
+
+/// handflare_lit: 300 charges, one every 6 s, LIGHT_240 with CHARGEDIM. With
+/// ten charges left it shines 240 * 10 * 5 / 300 = 40 and dies on second 61.
+#[test]
+fn a_flare_dims_and_becomes_scrap() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let flare = w.place_single_by_id(BESIDE, "handflare").unwrap();
+    w.set_initial_charge(flare, 10).unwrap();
+    assert!(matches!(w.apply(Action::Pickup(flare)), Outcome::PickedUp(_)));
+    use_it(&mut w, flare, "transform");
+    let far = Point { x: 3, y: 0 };
+    // 40 * 4 / (4 + 2 * 2).
+    assert_eq!(w.light_at(far), 20);
+    wait(&mut w, 30);
+    let mut w = reload(&w, fresh.clone());
+    assert_eq!(w.tool_seconds(flare), Some(31));
+    wait(&mut w, 31);
+    assert_eq!(name(&w, flare), "handflare_dead");
+    assert!(w.item_state(flare).is_none());
+    reload(&w, fresh);
+}
+
+/// What runs with an effect that CRT does not have is listed with its reason
+/// and changes nothing.
+#[test]
+fn missing_effects_are_refused_with_their_reason() {
+    let mut w = indoors();
+    for (id, key, effect) in [
+        ("smart_phone", "music_player", ToolEffect::Music),
+        ("chainsaw_off", "transform", ToolEffect::Saw),
+    ] {
+        let item = give(&mut w, id);
+        let (slot, denial) = action(&w, item, key);
+        assert_eq!(denial, Some(UseDenial::Unsupported(effect)), "{id}");
+        let before = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+        assert!(w.use_item(item, slot).is_err());
+        let after = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+        assert_eq!(before, after);
+        let drop = Action::Drop {
+            id: item,
+            count: 1,
+            position: BESIDE,
+        };
+        w.apply(drop);
+    }
+}
+
+/// A campaign of an earlier wave still refuses a transformation that leaves
+/// the tool running, and keeps its save.
+#[test]
+fn an_earlier_campaign_does_not_switch_lamps_on() {
+    let wave = Wave::of_release("0.209.0").unwrap();
+    let fresh = game(data(), wave, "t_floor");
+    let mut w = fresh.clone();
+    let (lamp, _) = flashlight(&mut w, 3);
+    assert!(w.item_uses().iter().all(|it| it.item != lamp));
+    wait(&mut w, 300);
+    assert!(w.stopped_tools().is_empty());
+    reload(&w, fresh);
+}
+
+fn weather_seed(floor: &str, wanted: fn(u8, u16) -> bool) -> (u64, World<'static>) {
+    let calendar = Calendar::new(0, 12, 30).unwrap();
+    let seed = (0..20_000)
+        .find(|&seed| {
+            (0..400).step_by(50).all(|second| {
+                let weather = data().weather_at(calendar, seed, second * 100);
+                wanted(weather.precipitation, weather.wind_kmh)
+            })
+        })
+        .expect("such weather");
+    let mut w = world_at(data(), Wave::CURRENT, floor, 12);
+    w.enable_environment(calendar, seed).unwrap();
+    (seed, w)
+}
+
+/// Something that burns in the pack. It is no running tool.
+fn fire(w: &mut World<'_>) {
+    give(w, "torch_lit");
+}
+
+fn candle(w: &mut World<'_>) -> u64 {
+    fire(w);
+    let candle = give(w, "candle");
+    use_it(w, candle, "transform");
+    assert_eq!(name(w, candle), "candle_lit");
+    candle
+}
+
+/// Wind above 8 km/h blows a carried candle out in the open. It becomes a
+/// candle again with its charges, one of which paid for the light. Under a
+/// roof it stays lit.
+#[test]
+fn wind_blows_a_candle_out_only_in_the_open() {
+    for (floor, lit) in [("t_dirt", false), ("t_floor", true)] {
+        let (_, fresh) = weather_seed(floor, |rain, wind| rain == 0 && wind > 8);
+        let mut w = fresh.clone();
+        let candle = candle(&mut w);
+        wait(&mut w, 1);
+        assert_eq!(name(&w, candle) == "candle_lit", lit, "{floor}");
+        if !lit {
+            assert_eq!(w.tool_charges(candle), Some(99));
+            assert_eq!(w.stopped_tools()[0].cause, ToolStop::Wind);
+        }
+        reload(&w, fresh);
+    }
+}
+
+/// Heavy rain puts a torch out on one of its seconds, and a rained-on torch is
+/// spent. The same long and short waits end it on the same second.
+#[test]
+fn rain_spends_a_torch() {
+    let (_, fresh) = weather_seed("t_dirt", |rain, _| rain >= 3);
+    let mut w = fresh.clone();
+    fire(&mut w);
+    let torch = give(&mut w, "torch");
+    use_it(&mut w, torch, "transform");
+    let mut parts = w.clone();
+    wait(&mut w, 390);
+    for _ in 0..39 {
+        wait(&mut parts, 10);
+    }
+    assert_eq!(name(&w, torch), "torch_done");
+    let news = &w.stopped_tools()[0];
+    assert_eq!(news.cause, ToolStop::Rain);
+    assert_eq!(w.stopped_tools(), parts.stopped_tools());
+    reload(&w, fresh);
+}
+
+/// A made-up set, because the pieces of BN need a UPS. The suit burns one
+/// charge every 5 s, the lamp part follows it.
+fn set() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let piece = |id: &str, flags: Value, more: Value| {
+            let mut row = json!({"type": "TOOL_ARMOR", "id": id, "name": id, "weight": "100 g",
+                "volume": "100 ml", "symbol": "[", "covers": ["torso"], "coverage": 50,
+                "material_thickness": 1, "material": "steel", "flags": flags});
+            row.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            row
+        };
+        let main = |target: &str, off: bool| {
+            json!({"type": "set_transform", "target": target, "flag": "PART",
+                "turn_off": off, "active": !off})
+        };
+        let part = |target: &str, off: bool| {
+            json!({"type": "set_transformed", "target": target, "active": !off,
+                "dependencies": "MAIN"})
+        };
+        let rows = json!([
+            {"type": "terrain", "id": "t_floor", "name": "floor", "move_cost": 2,
+             "symbol": ".", "flags": ["TRANSPARENT", "INDOORS"]},
+            piece("suit", json!(["RAD_PROOF", "MAIN"]),
+                json!({"max_charges": 3, "initial_charges": 3,
+                    "use_action": main("suit_on", false)})),
+            piece("suit_on", json!(["RAD_PROOF", "MAIN"]),
+                json!({"max_charges": 3, "turns_per_charge": 5, "revert_to": "suit",
+                    "use_action": main("suit", true)})),
+            piece("mask", json!(["RAD_PROOF", "SKINTIGHT", "PART"]),
+                json!({"use_action": part("mask_on", false)})),
+            piece("mask_on", json!(["RAD_PROOF", "SKINTIGHT", "PART"]),
+                json!({"use_action": part("mask", true)})),
+        ]);
+        Catalog::from_json(&rows.to_string()).unwrap()
+    })
+}
+
+fn wear(w: &mut World<'_>, id: &str) -> u64 {
+    let item = give(w, id);
+    if !w.instance(item).unwrap().equipped {
+        let outcome = w.apply(Action::ToggleInstance(item));
+        assert!(matches!(outcome, Outcome::Worn(_)), "{id}: {outcome:?}");
+    }
+    item
+}
+
+/// set_transform switches the worn parts with the main piece, both ways. A
+/// restricted part cannot be switched by itself. The last charge of the suit
+/// takes the part with it, and taking the suit off switches the part off.
+#[test]
+fn a_set_switches_together() {
+    let mut fresh = game(set(), Wave::CURRENT, "t_floor");
+    fresh
+        .enable_environment(Calendar::new(0, 0, 30).unwrap(), 42)
+        .unwrap();
+    fresh.enable_radiation(0).unwrap();
+    let mut w = fresh.clone();
+    let suit = wear(&mut w, "suit");
+    let mask = wear(&mut w, "mask");
+    let (_, denial) = action(&w, mask, "set_transformed");
+    assert_eq!(denial, Some(UseDenial::MainPiece));
+    use_it(&mut w, suit, "set_transform");
+    assert_eq!((name(&w, suit), name(&w, mask)), ("suit_on", "mask_on"));
+    assert!(w.tool_running(suit) && w.tool_running(mask));
+    let mut off = w.clone();
+    use_it(&mut off, suit, "set_transform");
+    assert_eq!((name(&off, suit), name(&off, mask)), ("suit", "mask"));
+
+    wait(&mut w, 10);
+    let mut w = reload(&w, fresh.clone());
+    // Three charges, one each 5 s: the last one goes on second 16.
+    wait(&mut w, 5);
+    assert_eq!(name(&w, mask), "mask_on");
+    wait(&mut w, 1);
+    assert_eq!((name(&w, suit), name(&w, mask)), ("suit", "mask"));
+
+    let mut w = fresh.clone();
+    let suit = wear(&mut w, "suit");
+    let mask = wear(&mut w, "mask");
+    use_it(&mut w, suit, "set_transform");
+    w.apply(Action::ToggleInstance(suit));
+    wait(&mut w, 1);
+    assert_eq!(name(&w, mask), "mask");
+    reload(&w, fresh);
+}
+
+/// A restored game refuses a running state that play cannot make.
+#[test]
+fn a_changed_running_state_does_not_load() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, _) = flashlight(&mut w, 3);
+    use_it(&mut w, lamp, "transform");
+    let good = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let text = good.to_string();
+    for (from, to) in [
+        (r#""running":0"#, r#""running":1000000"#),
+        (r#""magazine":"#, r#""lost":"#),
+    ] {
+        assert!(text.contains(from), "{from}");
+        let changed = serde_json::from_str(&text.replace(from, to));
+        let loaded = changed.map(|saved| {
+            fresh
+                .clone()
+                .restore_snapshot(&saved, |_| unreachable!("one zone"))
+        });
+        assert!(!matches!(loaded, Ok(Ok(()))), "{to}");
+    }
+}

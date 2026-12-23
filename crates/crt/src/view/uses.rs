@@ -1,5 +1,7 @@
 //! The use menu as list data, and what the game says after a use.
-use crt_core::{Item, ItemUse, UseAction, UseDenial, UseReport, UseRule, World};
+use crt_core::{
+    Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
@@ -110,9 +112,36 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
 }
 
 /// The result, its time and its price, before the player decides.
+/// The change of the item that the action itself makes.
+fn change(rule: &UseRule) -> Option<&Transform> {
+    match rule {
+        UseRule::Transform(rule) => Some(rule),
+        UseRule::SetTransform(set) => Some(&set.change),
+        UseRule::SetTransformed(set) => Some(&set.change),
+        UseRule::Untyped | UseRule::Invalid(_) => None,
+    }
+}
+
+/// What a tool would do while it runs, which CRT cannot do yet.
+fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
+    match effect {
+        ToolEffect::Explosion => ("폭발", "an explosion"),
+        ToolEffect::Fire => ("화염", "a fire"),
+        ToolEffect::Saw => ("톱", "a running saw"),
+        ToolEffect::Music => ("MP3 음악", "MP3 music"),
+        ToolEffect::Ups => ("UPS 전원", "UPS power"),
+        ToolEffect::NightSight => ("켜진 동안의 시야 효과", "night sight"),
+        ToolEffect::Diving => ("재호흡기", "a rebreather"),
+        ToolEffect::Heat => ("열과 연기", "heat and smoke"),
+        ToolEffect::Timer => ("시한 장치", "a timer"),
+        ToolEffect::Fuel => ("연료", "its fuel"),
+        ToolEffect::Other => ("켜진 동안의 효과", "an effect while on"),
+    }
+}
+
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
-    let UseRule::Transform(rule) = &it.action.rule else {
+    let Some(rule) = change(&it.action.rule) else {
         return String::new();
     };
     let target = world.map().catalog().item_kind(&rule.target);
@@ -140,10 +169,7 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
 
 fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -> String {
     let item = name(world, it.kind);
-    let rule = match &it.action.rule {
-        UseRule::Transform(rule) => Some(rule),
-        UseRule::Untyped | UseRule::Invalid(_) => None,
-    };
+    let rule = change(&it.action.rule);
     let own = |text: Option<&String>, usual: &str| filled(text.map_or(usual, |t| t), item);
     let (ko, en) = match denial {
         UseDenial::NotWorn => (
@@ -205,6 +231,17 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "내용물, 부착물 또는 손상 때문에 바꿀 수 없습니다.".to_owned(),
             "Its contents, attachments or damage prevent this.".to_owned(),
         ),
+        UseDenial::MainPiece => (
+            "본체를 작동해서 켜세요.".to_owned(),
+            "Activate via main piece.".to_owned(),
+        ),
+        UseDenial::Unsupported(what) => {
+            let (ko, en) = effect(*what);
+            (
+                format!("아직 지원하지 않습니다: {ko}"),
+                format!("Not supported yet: {en}."),
+            )
+        }
         UseDenial::Conjured => (
             "마법으로 만든 물품은 바꿀 수 없습니다.".to_owned(),
             "A conjured item cannot change.".to_owned(),
@@ -216,10 +253,9 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 /// BN's own message in English, and what happened in Korean.
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     let (before, after) = (name(world, report.before), name(world, report.after));
-    let english = match &action.rule {
-        UseRule::Transform(rule) => rule.message.as_ref().map(|text| filled(text, before)),
-        UseRule::Untyped | UseRule::Invalid(_) => None,
-    };
+    let english = change(&action.rule)
+        .and_then(|rule| rule.message.as_ref())
+        .map(|text| filled(text, before));
     let english = english.unwrap_or_else(|| format!("{before} → {after}"));
     let korean = match action.label.as_deref() {
         Some(text) => format!("{}: {before} → {after}", label(Language::Ko, text)),
