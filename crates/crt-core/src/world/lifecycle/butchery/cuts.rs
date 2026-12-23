@@ -157,7 +157,7 @@ impl Carved {
         }
     }
 
-    pub(super) fn dress(&mut self, at: u64, clean: bool) {
+    pub(in crate::world::lifecycle) fn dress(&mut self, at: u64, clean: bool) {
         self.dressed = Some(Dressed { at, clean });
     }
 

@@ -31,6 +31,12 @@ impl Corpse {
         }
     }
 
+    /// Dress the body at `at`. The rest of a second is counted anew.
+    pub(super) fn dress(&mut self, at: u64, clean: bool) {
+        self.carved.dress(at, clean);
+        self.rot_remainder *= self.grain().1 as u32;
+    }
+
     /// Rot in units that no rate of decay rounds, four to a move of rot.
     pub(super) fn exact_age(&self) -> Option<u128> {
         let seconds = u128::from(self.age_seconds?);

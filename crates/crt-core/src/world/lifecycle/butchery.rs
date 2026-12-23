@@ -534,7 +534,7 @@ impl World<'_> {
             Method::Dress => {
                 let clean = hands.care(&mut rolls) >= 0;
                 let now = self.elapsed_moves;
-                self.carve(slot, |c| c.carved.dress(now, clean))?;
+                self.carve(slot, |c| c.dress(now, clean))?;
                 self.mess(self.player, def, &mut rolls);
                 if clean {
                     words(

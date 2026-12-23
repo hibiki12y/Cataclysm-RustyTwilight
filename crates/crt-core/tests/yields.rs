@@ -1,6 +1,7 @@
 //! BN's butchery amounts, the damage of a body, blood and gibs, the mood of
 //! cutting up a person and the dose of an irradiated blow.
 use crt_core::{
+    work::{Target, WorkEnd, Worker},
     character::CharacterProfile, crafting::RecipeCatalog, Action, Calendar, Catalog, Corpse,
     Direction, FieldKind, MapSpec, Point, Survivor, Wave, World,
 };
@@ -71,6 +72,31 @@ fn empty(data: &'static Catalog) -> World<'static> {
         serde_json::from_value(json!({"rows":["......","......","......"],"fill_ter":"t_dirt"}))
             .unwrap();
     World::new(spec.build(data).unwrap(), p(0)).unwrap()
+}
+
+/// Butcher a body whole with BN's full butchery, which takes all of it. A game
+/// with the data of BN has no one command for this. A large body also needs
+/// the rack and the tarp. Returns the items that came out and the moves.
+fn full(w: &mut World<'_>, slot: usize) -> (Vec<u64>, u32) {
+    for tool in ["metal_butcher_rack", "leather_tarp"] {
+        w.place_item_by_id(Point { x: 0, y: 0 }, tool, 1).unwrap();
+    }
+    let before: Vec<u64> = w.instances().map(|it| it.id).collect();
+    let offers = w.work_offers(Worker::Survivor, &Target::Corpse(slot));
+    let mut offers = offers.into_iter().filter(|o| o.job.id == "butcher_full");
+    let offer = offers.find(|o| o.plan.is_ok()).expect("a full butchery");
+    let report = w.start_work("butcher_full", offer.order, u32::MAX).unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+    let new = w.instances().filter(|it| !before.contains(&it.id));
+    (new.map(|it| it.id).collect(), report.moves)
+}
+
+/// A survivor of BN's data with this skill of survival.
+fn person(w: &mut World<'_>, survival: u8) {
+    w.set_survivor(Survivor::new(real())).unwrap();
+    let mut profile = CharacterProfile::valley(w.survivor().unwrap(), 15);
+    profile.skills.insert("survival".into(), survival);
+    w.enable_training(&profile).unwrap();
 }
 
 /// A world in `wave` with one monster beside the survivor, carrying `tool`.
@@ -331,11 +357,12 @@ fn a_zombie_gives_tainted_meat_by_weight() {
         "mon_zombie",
         Some("knife_butcher"),
     );
+    person(&mut w, 5);
     kill(&mut w);
-    let report = w.butcher(0, 5, &recipes()).unwrap();
-    let got = names(&w, &report.produced);
+    let (produced, _) = full(&mut w, 0);
+    let got = names(&w, &produced);
     let count = |id: &str| got.iter().filter(|n| *n == id).count();
-    let of = |id: &str| charges(&w, &report.produced, id);
+    let of = |id: &str| charges(&w, &produced, id);
     assert!(
         (43..=53).contains(&of("meat_tainted")),
         "{}",
@@ -376,11 +403,10 @@ fn human_remains_weigh_on_the_mind() {
             .map(|s| s.points)
     };
     assert!(w.dreads_butchering(0));
-    let report = w.butcher(0, 5, &recipes()).unwrap();
-    assert!(report.mourned);
+    let (produced, _) = full(&mut w, 0);
     assert_eq!(mood(&w), Some(-50));
-    let got = names(&w, &report.produced);
-    assert!(got.iter().any(|n| n == "human_flesh"), "{got:?} {report:?}");
+    let got = names(&w, &produced);
+    assert!(got.iter().any(|n| n == "human_flesh"), "{got:?}");
     let saved = save(&w);
     let mut loaded = make();
     loaded
@@ -393,11 +419,10 @@ fn human_remains_weigh_on_the_mind() {
     w.spawn_monster(p(1), "mon_feral_human_pipe").unwrap();
     kill(&mut w);
     let slot = w.corpses().next().unwrap().slot;
-    let report = w.butcher(slot, 5, &recipes()).unwrap();
-    assert!(report.mourned);
+    let (_, moves) = full(&mut w, slot);
     assert_eq!(mood(&w), Some(-70));
     // The clock runs from the start of the work, not from its end.
-    w.advance_time(3 * HOUR - report.moves).unwrap();
+    w.advance_time(3 * HOUR - moves).unwrap();
     assert_eq!(mood(&w), Some(-70));
     w.advance_time(10 * 60 * SECOND).unwrap();
     assert!(mood(&w).unwrap() > -70);
@@ -475,8 +500,9 @@ fn some_minds_do_not_care() {
         w.spawn_monster(p(1), "mon_feral_human_pipe").unwrap();
         kill(&mut w);
         assert!(!w.dreads_butchering(0), "{mind}");
-        let report = w.butcher(0, 5, &recipes()).unwrap();
-        assert!(report.completed && !report.mourned, "{mind}");
+        full(&mut w, 0);
+        let sources = w.training().unwrap().morale_sources();
+        assert!(sources.iter().all(|s| s.kind != "morale_butcher"), "{mind}");
     }
 }
 
@@ -507,7 +533,7 @@ fn only_an_ordinary_death_leaves_a_body() {
 fn the_meat_is_as_old_as_the_body() {
     let mut w = empty(real());
     w.enable_wave(Wave::CURRENT).unwrap();
-    w.set_survivor(Survivor::new(real())).unwrap();
+    person(&mut w, 5);
     w.enable_needs().unwrap();
     w.enable_lifecycle(15).unwrap();
     w.enable_corpse_decay().unwrap();
@@ -516,9 +542,8 @@ fn the_meat_is_as_old_as_the_body() {
     w.spawn_monster(p(1), "mon_dog").unwrap();
     kill(&mut w);
     w.advance_time(2 * HOUR).unwrap();
-    let report = w.butcher(0, 5, &recipes()).unwrap();
-    let meat = report
-        .produced
+    let (produced, _) = full(&mut w, 0);
+    let meat = produced
         .iter()
         .find(|&&id| w.item_id(w.instance(id).unwrap().kind) == "meat")
         .expect("meat");
