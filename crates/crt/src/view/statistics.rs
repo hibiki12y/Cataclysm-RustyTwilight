@@ -30,11 +30,7 @@ const MONSTERS: u64 = 1000;
 
 /// Leading units of zero are left out. The minutes always show.
 fn duration(seconds: u64, language: Language) -> String {
-    let [days, hours, minutes] = [
-        seconds / 86_400,
-        seconds / 3600 % 24,
-        seconds / 60 % 60,
-    ];
+    let [days, hours, minutes] = [seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60];
     let mut parts = Vec::new();
     if days > 0 {
         parts.push(format!("{days}{}", language.text("일", "d")));
@@ -69,7 +65,8 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         return list;
     };
     let time = duration(world.seconds_survived(), language);
-    list.rows.push(row(1, tr("생존 시간", "Time survived"), time));
+    list.rows
+        .push(row(1, tr("생존 시간", "Time survived"), time));
     match data.statistics_catalog() {
         Ok(catalog) => {
             for (at, (id, ko, en)) in (2..).zip(ROWS) {

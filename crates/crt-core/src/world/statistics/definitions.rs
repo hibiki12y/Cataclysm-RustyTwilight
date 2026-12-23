@@ -214,9 +214,11 @@ impl Function {
                 .flat_map(|t| t.flags.iter().cloned().map(Text))
                 .collect(),
             Self::IsMounted => vec![Flag(!id.is_empty())],
-            Self::IsSwimmingTerrain => vec![Flag(data.terrain(&id).is_some_and(|t| {
-                t.flags.contains("DEEP_WATER") && t.flags.contains("SWIMMABLE")
-            }))],
+            Self::IsSwimmingTerrain => {
+                vec![Flag(data.terrain(&id).is_some_and(|t| {
+                    t.flags.contains("DEEP_WATER") && t.flags.contains("SWIMMABLE")
+                }))]
+            }
             Self::SpeciesOfMonster => data
                 .monster_definition(&id)
                 .into_iter()
@@ -347,9 +349,8 @@ fn transformation(row: &Value) -> Result<Transformation> {
 
 fn statistic(row: &Value) -> Result<Statistic> {
     let kind = text(row, "stat_type")?.context("missing stat_type")?;
-    let field = || -> Result<String> {
-        Ok(text(row, "field")?.context("missing field")?.to_owned())
-    };
+    let field =
+        || -> Result<String> { Ok(text(row, "field")?.context("missing field")?.to_owned()) };
     let kind = match kind {
         "count" => Kind::Count,
         "total" => Kind::Total(field()?),
@@ -408,15 +409,11 @@ impl StatisticsCatalog {
     /// Check all references and find the statistics that CRT can calculate.
     fn resolve(&mut self) -> Result<()> {
         let mut done = BTreeMap::new();
-        let nodes = self
-            .statistics
-            .keys()
-            .map(|id| Node::Statistic(id))
-            .chain(
-                self.transformations
-                    .keys()
-                    .map(|id| Node::Transformation(id)),
-            );
+        let nodes = self.statistics.keys().map(|id| Node::Statistic(id)).chain(
+            self.transformations
+                .keys()
+                .map(|id| Node::Transformation(id)),
+        );
         for node in nodes {
             self.visit(node, &mut done)?;
         }
@@ -447,8 +444,7 @@ impl StatisticsCatalog {
             }
             Node::Transformation(id) => {
                 let entry = self.transformations.get(id);
-                let entry =
-                    entry.with_context(|| format!("unknown event transformation {id}"))?;
+                let entry = entry.with_context(|| format!("unknown event transformation {id}"))?;
                 let targets = entry.constraints.values();
                 let targets = targets.filter_map(|c| c.equals_statistic.as_deref());
                 (&entry.source, targets.collect())

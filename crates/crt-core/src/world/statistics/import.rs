@@ -126,7 +126,10 @@ fn read_events(
 
 /// Without `player.id`, the only `game_start` event names the avatar.
 fn only_avatar(data: Data) -> Option<i64> {
-    match data.get("game_start")?["event_counts"].as_array()?.as_slice() {
+    match data.get("game_start")?["event_counts"]
+        .as_array()?
+        .as_slice()
+    {
         [row] => number(row[0].as_object()?, "avatar_id"),
         _ => None,
     }
@@ -195,8 +198,7 @@ fn read_kills(
         Value::Object(rows) => {
             for (monster, count) in rows {
                 match count.as_i64() {
-                    Some(count) if valid_name(monster) =>
-                    {
+                    Some(count) if valid_name(monster) => {
                         let sum = kills.entry(monster.clone()).or_insert(0);
                         *sum = (*sum).max(u64::try_from(count).unwrap_or(0));
                     }

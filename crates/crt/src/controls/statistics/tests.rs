@@ -4,8 +4,9 @@ use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::{
-    checkpoint, compat,
+    checkpoint,
     client::tests::{assert_same, checkout, encode},
+    compat,
     controls::panels::SELECT,
     mission::{CampaignRules, Phase, Start},
     view::{panels::current, Language, View},
@@ -75,7 +76,10 @@ fn check_frames(game: &mut Session) {
                     assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
                 }
                 let packed = |text: &str| text.split_whitespace().collect::<String>();
-                assert!(packed(&frame).contains(&packed(&detail)), "{detail}\n{frame}");
+                assert!(
+                    packed(&frame).contains(&packed(&detail)),
+                    "{detail}\n{frame}"
+                );
             }
         }
     }

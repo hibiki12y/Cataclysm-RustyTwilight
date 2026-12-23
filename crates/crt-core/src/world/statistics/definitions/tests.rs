@@ -73,8 +73,14 @@ fn extremes_start_at_zero_and_totals_count_every_row() {
     assert_eq!(catalog.value("min_move_z", &high, data), number(0));
     let damage = |amount| Happening::Hurt { amount };
     let stats = of([damage(10), damage(10), damage(5)]);
-    assert_eq!(catalog.value("avatar_damage_taken", &stats, data), number(25));
-    assert_eq!(catalog.value("avatar_damage_healed", &stats, data), number(0));
+    assert_eq!(
+        catalog.value("avatar_damage_taken", &stats, data),
+        number(25)
+    );
+    assert_eq!(
+        catalog.value("avatar_damage_healed", &stats, data),
+        number(0)
+    );
     assert_eq!(catalog.value("avatar_id", &stats, data), number(1));
     assert_eq!(catalog.value("no_such_statistic", &stats, data), None);
 }
@@ -87,7 +93,11 @@ fn new_fields_come_from_the_catalog() {
     let kill = |monster: &str| Happening::Kill {
         monster: monster.into(),
     };
-    assert!(data.terrain("t_window_frame").unwrap().flags.contains("SHARP"));
+    assert!(data
+        .terrain("t_window_frame")
+        .unwrap()
+        .flags
+        .contains("SHARP"));
     let stats = of([
         kill("mon_zombie"),
         kill("mon_dog"),
@@ -122,7 +132,9 @@ fn shipped_records_load_and_say_what_is_counted() {
     assert_eq!(catalog.ids().count(), 70);
     assert!(catalog.ids().all(|id| catalog.counted(id)));
     let empty = Statistics::default();
-    assert!(catalog.ids().all(|id| catalog.value(id, &empty, data).is_some()));
+    assert!(catalog
+        .ids()
+        .all(|id| catalog.value(id, &empty, data).is_some()));
 
     let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
     let (arcana, _) = crate::mods::ModIndex::discover(&mods)
@@ -187,8 +199,14 @@ fn broken_records_are_refused_with_their_id() {
             json!({"event_type": "avatar_moves", "value_constraints": {"z": {}}})
         )]),
         json!([
-            change("bad", json!({"event_transformation": "other", "drop_fields": ["z"]})),
-            change("other", json!({"event_transformation": "bad", "drop_fields": ["z"]}))
+            change(
+                "bad",
+                json!({"event_transformation": "other", "drop_fields": ["z"]})
+            ),
+            change(
+                "other",
+                json!({"event_transformation": "bad", "drop_fields": ["z"]})
+            )
         ]),
     ] {
         let error = load(rows.clone()).unwrap_err();
@@ -202,7 +220,10 @@ fn broken_records_are_refused_with_their_id() {
     let row = twice[0].clone();
     let rows = [row.clone(), row];
     assert!(StatisticsCatalog::from_rows(&rows, 2).is_err());
-    assert!(StatisticsCatalog::from_rows(&rows, 1).is_ok(), "a mod replaces");
+    assert!(
+        StatisticsCatalog::from_rows(&rows, 1).is_ok(),
+        "a mod replaces"
+    );
 }
 
 /// What: `equals` compares the type of numbers and bools and only the text of
@@ -221,6 +242,10 @@ fn constants_compare_as_in_bn() {
     let stats = of([moved("t_floor", "", Gait::Walk, true, 0)]);
     for (equals, expected) in [(json!(true), 1), (json!("1"), 1), (json!(1), 0)] {
         let catalog = StatisticsCatalog::from_rows(&rows(equals.clone()), 2).unwrap();
-        assert_eq!(catalog.value("n", &stats, data), number(expected), "{equals}");
+        assert_eq!(
+            catalog.value("n", &stats, data),
+            number(expected),
+            "{equals}"
+        );
     }
 }

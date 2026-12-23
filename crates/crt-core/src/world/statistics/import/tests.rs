@@ -40,7 +40,10 @@ fn swim(count: i64) -> Value {
 
 fn hurt(who: &str, damage: &str, count: i64) -> Value {
     event(
-        &[("character", "character_id", who), ("damage", "int", damage)],
+        &[
+            ("character", "character_id", who),
+            ("damage", "int", damage),
+        ],
         count,
     )
 }
@@ -80,7 +83,10 @@ fn the_times_follow_bn() {
     assert_eq!((stats.survived_before, stats.played_before), (0, 0));
     root = json!({"calendar_start": -10000, "game_start": -100});
     let (stats, _) = run(&root);
-    assert_eq!((stats.survived_before, stats.played_before), (100000, 90100));
+    assert_eq!(
+        (stats.survived_before, stats.played_before),
+        (100000, 90100)
+    );
 }
 
 /// What: the old top-level kills and the larger of two counts. Why: BN reads
@@ -154,7 +160,9 @@ fn unknown_ids_stay_and_equal_rows_are_added() {
             2,
         )
     };
-    let (stats, warnings) = run(&save(json!({"gains_skill_level": [skill("1"), skill("2")]})));
+    let (stats, warnings) = run(&save(
+        json!({"gains_skill_level": [skill("1"), skill("2")]}),
+    ));
     assert!(warnings.is_empty());
     let level = Happening::SkillLevel {
         skill: "gone".into(),

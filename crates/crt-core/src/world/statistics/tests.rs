@@ -146,9 +146,9 @@ fn skills_and_sleep_are_recorded() {
         w.statistics()
             .unwrap()
             .rows()
-            .filter(|(event, _)| {
-                matches!(event, Happening::SkillLevel { skill: s, .. } if *s == skill)
-            })
+            .filter(
+                |(event, _)| matches!(event, Happening::SkillLevel { skill: s, .. } if *s == skill),
+            )
             .count()
     };
     let recorded = count(&w);
