@@ -256,7 +256,22 @@ mod tests {
         table.refused(act(bucket), &mut game, Refused::Gone);
         assert!(encode(&game) == before);
         send(&mut table, json!({"cmd": "back"}), &mut game);
+        // A bottle of water is not empty.
+        let world = &mut game.mission.world;
+        let at = world.player();
+        let bottle = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|d| at.neighbor(d))
+            .find_map(|p| world.place_single_by_id(p, "bottle_plastic").ok())
+            .expect("a free square beside the survivor");
+        let water = world.map().catalog().item_kind("water_clean").unwrap();
+        world.place_liquid(bottle, water, 1).unwrap();
         game.open_panel(CONTENTS.id).unwrap();
+        game.pick(CONTENTS.id, bottle, SELECT).unwrap();
+        check_frames(&game, |language| {
+            let text = language.text("안에 액체가 있습니다.", "There is liquid inside.");
+            vec![text.to_owned()]
+        });
         game.pick(CONTENTS.id, ids[2], SELECT).unwrap();
         check_frames(&game, |language| {
             let text = language.text(

@@ -143,6 +143,8 @@ fn entry(
     }
     if let Some(reason) = world.never_takes_solids(id) {
         detail.push(denial(language, &reason));
+    } else if room.is_some() && !holds && world.holds_items(id) {
+        detail.push(denial(language, &NestDenial::HoldsLiquid));
     } else if room.is_some() && !holds && depth == 0 {
         let item = name(world, id);
         detail.push(
