@@ -508,7 +508,7 @@ impl<'a> World<'a> {
         self.tactics.as_ref()?;
         let actor = &self.zombies[index];
         let def = self.monster_definition(actor.kind)?;
-        if !pack(def) {
+        if !pack(def) || actor.sightless(now) {
             return None;
         }
         self.zombies
@@ -634,7 +634,7 @@ impl<'a> World<'a> {
         if kind == SpecialAttack::Smash && hit && self.hp > 0 {
             if let Some(actor) = self.zombies.get(index).filter(|m| {
                 m.spawn_index == slot
-                    && m.disabled_until() <= now
+                    && !m.cannot_act(now)
                     && distance(m.position, self.player) == 1
             }) {
                 self.knock_player_back(actor.position, def.tactics.throw_strength);
@@ -644,7 +644,7 @@ impl<'a> World<'a> {
             && hit
             && self.zombies.get(index).is_some_and(|m| {
                 m.spawn_index == slot
-                    && m.disabled_until() <= now
+                    && !m.cannot_act(now)
                     && distance(m.position, self.player) == 1
             })
         {

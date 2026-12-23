@@ -1,1 +1,876 @@
-//! Planned for the package `combat-conditions`.
+//! Timed combat states of monsters (blind, deaf, paralysing poison, slime,
+//! corrosion) and what holds a tied monster, and the few questions that only
+//! these states answer for the survivor: hearing, blindness, immunity and nets.
+//!
+//! The states of the survivor are doses of the store in `ailments`. A monster
+//! keeps its own in one slot of `actor_state`. BN counts whole turns and lets
+//! a state act in the turn in which its time runs out, except for deafness.
+//! Here a state covers every moment after `from` up to its last move.
+
+use super::{
+    actor_state::Slot, death::KillCredit, gates, CombatCondition, Dose, DoseOutcome, Monster,
+    World, MOVES_PER_TURN,
+};
+use crate::{fingerprint::Fingerprint, Catalog, DamageType, Map, ModifierRule, MonsterDefinition};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+/// The time after which BN's deafness leaves no hearing at all.
+const DEAF_SECONDS: u32 = 1800;
+
+/// A timed state of a monster. A bond has no clock and is kept apart.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonsterCondition {
+    Blind,
+    Deaf,
+    Paralyzed,
+    Slimed,
+    Corroding,
+}
+
+impl MonsterCondition {
+    pub const ALL: [Self; 5] = [
+        Self::Blind,
+        Self::Deaf,
+        Self::Paralyzed,
+        Self::Slimed,
+        Self::Corroding,
+    ];
+
+    /// The BN effect id.
+    pub fn effect(self) -> &'static str {
+        match self {
+            Self::Blind => "blind",
+            Self::Deaf => "deaf",
+            Self::Paralyzed => "paralyzepoison",
+            Self::Slimed => "slimed",
+            Self::Corroding => "corroding",
+        }
+    }
+
+    /// BN asks `has_effect` for deafness after the decay. The others act from
+    /// a cache that is one turn longer.
+    fn lingers(self) -> bool {
+        self != Self::Deaf
+    }
+}
+
+/// What holds a tied monster. It decides how hard the monster must pull.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Binding {
+    Loose,
+    Net,
+    Bolas,
+}
+
+/// One state of a monster, for a front end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ConditionView {
+    pub kind: MonsterCondition,
+    pub level: u16,
+    pub remaining_moves: u64,
+}
+
+/// How deaf the survivor is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Deafness {
+    pub level: u16,
+    pub seconds: u32,
+}
+
+impl Deafness {
+    /// BN hears nothing from level 3 on.
+    pub fn total(self) -> bool {
+        self.level > 2
+    }
+
+    /// The share of the loudness that still reaches the ears.
+    pub fn factor(self) -> f32 {
+        DEAF_SECONDS.saturating_sub(self.seconds) as f32 / DEAF_SECONDS as f32
+    }
+}
+
+/// `until - from` is a whole number of seconds. `level` is the level at `from`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    from: u64,
+    until: u64,
+    level: u16,
+}
+
+impl Row {
+    /// The last move that the state covers.
+    fn last(&self, kind: MonsterCondition) -> u64 {
+        self.until + u64::from(kind.lingers()) * SECOND
+    }
+
+    /// Whether an action or a look at `now` meets the state.
+    fn active(&self, kind: MonsterCondition, now: u64) -> bool {
+        self.from <= now && now <= self.last(kind)
+    }
+
+    /// The level that an action at `now` meets, as BN's counter has it.
+    fn level(&self, rule: &ModifierRule, epoch: u64, kind: MonsterCondition, now: u64) -> u16 {
+        let seconds = ((self.until - self.from) / SECOND) as u32;
+        let age = now.saturating_sub(1).saturating_sub(self.from) / SECOND;
+        let age = age.min(u64::from(seconds));
+        super::ailments::Span::new(kind.effect(), "num_bp", 0, (seconds, self.level)).level(
+            rule,
+            epoch + self.from / SECOND,
+            age,
+        )
+    }
+}
+
+/// The state of the monster slot.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Conditions {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rows: BTreeMap<MonsterCondition, Row>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    tied: Option<Binding>,
+    /// The hash of the effect rules, so that a save keeps its numbers.
+    rules: u64,
+}
+
+/// What the rules of the five states say, for the fingerprint of a save.
+fn rules_hash(data: &Catalog) -> Result<u64> {
+    let mut hash = Fingerprint::new();
+    for kind in MonsterCondition::ALL {
+        let rule = data
+            .effect_rule(kind.effect())
+            .context("missing effect of a monster state")?;
+        hash.record(&(rule, rule.fight()))?;
+    }
+    Ok(hash.finish())
+}
+
+/// The states of a monster that a BN save brings, which start at its turn.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ImportedConditions {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rows: BTreeMap<MonsterCondition, (u32, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tied: Option<Binding>,
+}
+
+impl ImportedConditions {
+    /// Take one effect row of a BN monster. False leaves it to the caller.
+    pub(super) fn read(
+        &mut self,
+        data: &Catalog,
+        id: &str,
+        (bp, seconds, level): (&str, u32, u16),
+    ) -> Result<bool> {
+        let Some(kind) = MonsterCondition::ALL
+            .into_iter()
+            .find(|k| k.effect() == id && *k != MonsterCondition::Blind)
+        else {
+            return Ok(false);
+        };
+        ensure!(
+            bp == "num_bp" && self.rows.insert(kind, (seconds, level)).is_none(),
+            "invalid BN monster effect"
+        );
+        check(data, kind, seconds, level)?;
+        Ok(true)
+    }
+
+    /// The rope, net or bolas around a wild monster.
+    pub(super) fn bind(&mut self, item: Option<&str>) -> Result<()> {
+        ensure!(self.tied.is_none(), "invalid BN monster effect");
+        self.tied = Some(match item {
+            Some("net") => Binding::Net,
+            Some("bolas") => Binding::Bolas,
+            _ => Binding::Loose,
+        });
+        Ok(())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.tied.is_none()
+    }
+
+    pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
+        let mut rows = BTreeMap::new();
+        for (&kind, &(seconds, level)) in &self.rows {
+            check(data, kind, seconds, level)?;
+            let until = u64::from(seconds) * SECOND;
+            rows.insert(
+                kind,
+                Row {
+                    from: 0,
+                    until,
+                    level,
+                },
+            );
+        }
+        ensure!(!self.is_empty(), "invalid monster condition");
+        actor.timers.state.conditions = Some(Box::new(Conditions {
+            rows,
+            tied: self.tied,
+            rules: rules_hash(data)?,
+        }));
+        Ok(())
+    }
+}
+
+/// The limits of the loaded effect.
+fn check(data: &Catalog, kind: MonsterCondition, seconds: u32, level: u16) -> Result<()> {
+    let rule = data
+        .effect_rule(kind.effect())
+        .context("missing effect of a monster state")?;
+    ensure!(
+        (rule.max_duration == 0 || seconds <= rule.max_duration)
+            && seconds <= i32::MAX as u32
+            && (1..=rule.max_intensity).contains(&level),
+        "invalid monster condition"
+    );
+    Ok(())
+}
+
+impl Slot for Conditions {
+    fn wave(&self) -> u16 {
+        gates::COMBAT_CONDITIONS
+    }
+
+    fn validate(&self, world: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
+        let data = world.map.catalog();
+        ensure!(
+            (self.tied.is_some() || !self.rows.is_empty()) && self.rules == rules_hash(data)?,
+            "invalid monster condition"
+        );
+        // These deadlines run on the campaign clock, also on a parked map.
+        for (&kind, row) in &self.rows {
+            ensure!(
+                row.from <= world.elapsed_moves
+                    && row.from <= row.until
+                    && (row.until - row.from) % SECOND == 0,
+                "invalid monster condition"
+            );
+            let seconds = u32::try_from((row.until - row.from) / SECOND)
+                .ok()
+                .context("invalid monster condition")?;
+            check(data, kind, seconds, row.level)?;
+        }
+        Ok(())
+    }
+
+    fn survives(&self, _: &MonsterDefinition) -> bool {
+        true
+    }
+
+    fn travels(&self) -> bool {
+        true
+    }
+
+    fn settled(&self, now: u64) -> bool {
+        self.tied.is_none() && self.rows.iter().all(|(&kind, r)| now > r.last(kind))
+    }
+}
+
+/// Numerator over 901 of BN's `rng( 0, 900 ) <= dice * sides * 1.5 * factor`.
+fn release_chance(force: u32, binding: Binding) -> u64 {
+    // Twice the factor, so that everything stays whole.
+    let twice = match binding {
+        Binding::Net => 1,
+        Binding::Loose => 2,
+        Binding::Bolas => 4,
+    };
+    (u64::from(force) * 3 * twice / 4 + 1).min(901)
+}
+
+/// BN frees these at once.
+fn slips_bonds(def: &MonsterDefinition) -> bool {
+    ["FISH", "MOLLUSK", "ROBOT"]
+        .iter()
+        .any(|species| def.species.contains(*species))
+        || matches!(def.bodytype.as_str(), "snake" | "blob")
+}
+
+impl Monster<'_> {
+    fn condition_state(&self) -> Option<&Conditions> {
+        self.timers.state.conditions.as_deref()
+    }
+
+    /// What holds the monster, if it is tied.
+    pub fn bound(&self) -> Option<Binding> {
+        self.condition_state()?.tied
+    }
+
+    /// Stunned, knocked down or tied.
+    pub(in crate::world) fn cannot_act(&self, now: u64) -> bool {
+        self.disabled_until() > now || self.bound().is_some()
+    }
+
+    fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
+        self.condition_state()
+            .and_then(|c| c.rows.get(&kind))
+            .is_some_and(|r| r.active(kind, now))
+    }
+
+    /// BN's blind monster sees only its neighbors.
+    pub(in crate::world) fn sightless(&self, now: u64) -> bool {
+        self.has_state(MonsterCondition::Blind, now)
+    }
+
+    /// Any level of deafness stops a monster from hearing.
+    pub(in crate::world) fn deafened(&self, now: u64) -> bool {
+        self.has_state(MonsterCondition::Deaf, now)
+    }
+}
+
+/// The speed, hit and dodge of all states, each truncated on its own as in BN.
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    speed: i32,
+    hit: i32,
+    dodge: i32,
+}
+
+impl World<'_> {
+    fn condition_sums(
+        &self,
+        m: &Monster<'_>,
+        applies: impl Fn(Row, MonsterCondition) -> Option<u64>,
+    ) -> Sums {
+        let mut sums = Sums::default();
+        let Some(state) = m.condition_state() else {
+            return sums;
+        };
+        let epoch = self.effect_epoch();
+        for (&kind, &row) in &state.rows {
+            let Some(now) = applies(row, kind) else {
+                continue;
+            };
+            let Some(rule) = self.map.catalog().effect_rule(kind.effect()) else {
+                continue;
+            };
+            let level = row.level(rule, epoch, kind, now);
+            let [hit, dodge] = rule.fight_values(level);
+            sums.speed += rule.values(level, false)[4];
+            sums.hit += hit;
+            sums.dodge += dodge;
+        }
+        sums
+    }
+
+    fn sums_at(&self, m: &Monster<'_>, now: u64) -> Sums {
+        self.condition_sums(m, |row, kind| row.active(kind, now).then_some(now))
+    }
+
+    /// The hit bonus of an ordinary attack at `now`.
+    pub(super) fn condition_hit(&self, m: &Monster<'_>, now: u64) -> f32 {
+        self.sums_at(m, now).hit as f32
+    }
+
+    /// BN's `get_dodge` without the fall: skill, states, then half when tied.
+    pub(super) fn monster_dodge(&self, m: &Monster<'_>, base: u16, now: u64) -> f32 {
+        let dodge = m.trained_dodge(base) + self.sums_at(m, now).dodge as f32;
+        if m.bound().is_some() {
+            dodge / 2.
+        } else {
+            dodge
+        }
+    }
+
+    /// The dodge roll against a blow at `now`.
+    pub(super) fn dodge_roll_of(
+        &self,
+        m: &Monster<'_>,
+        stats: Option<&crate::MonsterCombat>,
+        now: u64,
+    ) -> i32 {
+        if m.disabled_until() > now {
+            0
+        } else {
+            stats.map_or(0, |s| (5. * self.monster_dodge(m, s.dodge, now)) as i32)
+        }
+    }
+
+    /// The speed for the moves that follow the move `from`.
+    pub(super) fn monster_speed(&self, m: &Monster<'_>, from: u64) -> u16 {
+        let data = self.map.catalog();
+        let plain = m.active_speed(data, from);
+        if !self.in_wave(gates::COMBAT_CONDITIONS) {
+            return plain;
+        }
+        let spell = m.spell_speed(data);
+        let sap = if m.sap_until() > from { -25 } else { 0 };
+        let states = self
+            .condition_sums(m, |row, kind| {
+                (row.from <= from && from < row.last(kind)).then_some(from + 1)
+            })
+            .speed;
+        if spell == 0 || sap == 0 && states == 0 {
+            return plain;
+        }
+        // BN never slows a creature below a quarter of its own speed.
+        let floor = (i32::from(m.stats.speed) + 2) / 4;
+        let speed = (i32::from(spell) + sap + states).max(floor);
+        m.web_speed(speed.clamp(0, i32::from(u16::MAX)) as u16)
+    }
+
+    /// The moves earned between two points of a slice, in pieces that end
+    /// where a slowing state ends. `divisor` slows old webs.
+    pub(super) fn earned_moves(
+        &self,
+        m: &Monster<'_>,
+        from: u64,
+        to: u64,
+        speed: u16,
+        divisor: u16,
+    ) -> u64 {
+        let mut ends: Vec<u64> = m
+            .condition_state()
+            .into_iter()
+            .flat_map(|c| &c.rows)
+            .map(|(&kind, row)| row.last(kind))
+            .filter(|&end| from < end && end < to)
+            .collect();
+        ends.sort_unstable();
+        let (mut at, mut speed, mut moves) = (from, speed, 0);
+        for end in ends {
+            moves += (end - at) * u64::from(speed);
+            at = end;
+            speed = self.monster_speed(m, at) / divisor.max(1);
+        }
+        moves + (to - at) * u64::from(speed)
+    }
+
+    /// The states of a monster that are active now, for a front end.
+    pub fn monster_conditions(&self, m: &Monster<'_>) -> Vec<ConditionView> {
+        let (now, epoch) = (self.elapsed_moves, self.effect_epoch());
+        let data = self.map.catalog();
+        m.condition_state()
+            .into_iter()
+            .flat_map(|c| &c.rows)
+            .filter(|(&kind, row)| row.active(kind, now))
+            .filter_map(|(&kind, row)| {
+                Some(ConditionView {
+                    kind,
+                    level: row.level(data.effect_rule(kind.effect())?, epoch, kind, now),
+                    remaining_moves: row.until.saturating_sub(now),
+                })
+            })
+            .collect()
+    }
+
+    /// BN's immunities of a monster. One without a definition has none.
+    fn monster_immune(&self, m: &Monster<'_>, kind: MonsterCondition) -> bool {
+        let Some(def) = m.definition.or_else(|| self.monster_definition(m.kind)) else {
+            return false;
+        };
+        let has = |flag: &str| m.has_monster_flag(flag) || def.flags.contains(flag);
+        match kind {
+            MonsterCondition::Blind => !has("SEES"),
+            MonsterCondition::Deaf => !has("HEARS"),
+            MonsterCondition::Paralyzed => {
+                !has("WARM")
+                    || !["flesh", "iflesh"]
+                        .iter()
+                        .any(|id| def.combat.materials.contains(*id))
+            }
+            MonsterCondition::Corroding => {
+                has("ACIDPROOF")
+                    || self
+                        .monster_defenses(m)
+                        .is_some_and(|c| c.immune(DamageType::Acid))
+            }
+            MonsterCondition::Slimed => false,
+        }
+    }
+
+    fn require_monster_states(&self) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::COMBAT_CONDITIONS) && self.combat_enabled(),
+            "monster states need combat and their rules"
+        );
+        Ok(())
+    }
+
+    /// Give the monster of spawn slot `slot` a state, or more of it. A zero
+    /// `level` lets the effect choose.
+    pub fn afflict_monster(
+        &mut self,
+        slot: usize,
+        kind: MonsterCondition,
+        seconds: u32,
+        level: u16,
+    ) -> Result<DoseOutcome> {
+        self.require_monster_states()?;
+        let data = self.map.catalog();
+        let rule = data
+            .effect_rule(kind.effect())
+            .context("missing effect of a monster state")?;
+        let index = self.monster_index(slot).context("no such monster")?;
+        let m = &self.zombies[index];
+        if self.monster_immune(m, kind) {
+            return Ok(DoseOutcome::Immune);
+        }
+        let (now, epoch) = (self.elapsed_moves, self.effect_epoch());
+        let prior = m
+            .condition_state()
+            .and_then(|c| c.rows.get(&kind))
+            .filter(|r| r.active(kind, now))
+            .map(|r| {
+                let left = r.until.saturating_sub(now).div_ceil(SECOND);
+                (left as u32, r.level(rule, epoch, kind, now))
+            });
+        let (seconds, level) = rule.dose(prior, seconds, level);
+        let rules = rules_hash(data)?;
+        let far =
+            m.position.x.abs_diff(self.player.x) > 1 || m.position.y.abs_diff(self.player.y) > 1;
+        let m = &mut self.zombies[index];
+        let state = m
+            .timers
+            .state
+            .conditions
+            .get_or_insert_with(Default::default);
+        state.rules = rules;
+        state.rows.retain(|&k, r| now <= r.last(k));
+        state.rows.insert(
+            kind,
+            Row {
+                from: now,
+                until: now + u64::from(seconds) * SECOND,
+                level,
+            },
+        );
+        // A blind monster loses the survivor that it was watching.
+        if kind == MonsterCondition::Blind && far {
+            m.last_seen = None;
+        }
+        Ok(if prior.is_some() {
+            DoseOutcome::Extended
+        } else {
+            DoseOutcome::Started
+        })
+    }
+
+    /// Tie a monster. A new bond takes the place of an older one, as BN's
+    /// tangling shot does. Pets and the ridden animal are left to their owner.
+    pub fn bind_monster(&mut self, slot: usize, binding: Binding) -> Result<DoseOutcome> {
+        self.require_monster_states()?;
+        let rules = rules_hash(self.map.catalog())?;
+        let index = self.monster_index(slot).context("no such monster")?;
+        let m = &self.zombies[index];
+        if self.ridden_slot() == Some(slot) || m.bn_friendly() {
+            return Ok(DoseOutcome::Immune);
+        }
+        let m = &mut self.zombies[index];
+        let state = m
+            .timers
+            .state
+            .conditions
+            .get_or_insert_with(Default::default);
+        state.rules = rules;
+        m.credit = 0;
+        Ok(if state.tied.replace(binding).is_some() {
+            DoseOutcome::Extended
+        } else {
+            DoseOutcome::Started
+        })
+    }
+
+    /// Cut a monster free. False if it was not tied.
+    pub fn release_monster(&mut self, slot: usize) -> bool {
+        let Some(index) = self.monster_index(slot) else {
+            return false;
+        };
+        let held = self.zombies[index].bound().is_some();
+        if let Some(state) = self.zombies[index].timers.state.conditions.as_deref_mut() {
+            state.tied = None;
+        }
+        self.prune_conditions(index);
+        held
+    }
+
+    /// Forget states that are over, and the slot with the last of them.
+    fn prune_conditions(&mut self, index: usize) {
+        let now = self.elapsed_moves;
+        let slot = &mut self.zombies[index].timers.state.conditions;
+        if let Some(state) = slot {
+            state.rows.retain(|&kind, r| now < r.last(kind));
+            if state.rows.is_empty() && state.tied.is_none() {
+                *slot = None;
+            }
+        }
+    }
+
+    /// The one attempt a second of a tied monster to get free. It costs the
+    /// turn also when it works.
+    pub(super) fn struggle_bonds(&mut self, index: usize) {
+        let m = &self.zombies[index];
+        let Some(binding) = m.bound() else { return };
+        let slot = m.spawn_index;
+        let slips = m
+            .definition
+            .or_else(|| self.monster_definition(m.kind))
+            .is_some_and(slips_bonds);
+        let force = u32::from(m.stats.melee_dice) * u32::from(m.stats.melee_dice_sides);
+        if slips || self.combat_state().rolls.below(901) < release_chance(force, binding) {
+            self.release_monster(slot);
+        }
+    }
+
+    /// The acid of one second on every corroding monster, before it acts.
+    pub(super) fn corrode_monsters(&mut self, now: u64) {
+        if !self.combat_enabled() {
+            return;
+        }
+        for slot in self.affected_monsters(|m| m.condition_state().is_some()) {
+            let Some(index) = self.monster_index(slot) else {
+                continue;
+            };
+            let kind = MonsterCondition::Corroding;
+            let level = self.zombies[index]
+                .condition_state()
+                .and_then(|c| c.rows.get(&kind))
+                .filter(|r| r.from < now && r.active(kind, now))
+                .and_then(|r| {
+                    let rule = self.map.catalog().effect_rule(kind.effect())?;
+                    Some(r.level(rule, self.effect_epoch(), kind, now))
+                });
+            self.prune_conditions(index);
+            if let Some(level) = level {
+                if self.combat_state().rolls.below(10) < u64::from(level) {
+                    self.apply_monster_hit(index, 1, KillCredit::Other);
+                }
+            }
+        }
+    }
+
+    /// The deafness of the survivor, which a sense or ear protection asks.
+    pub fn deafness(&self) -> Option<Deafness> {
+        self.native_modifiers()
+            .find(|e| e.id == "deaf")
+            .map(|e| Deafness {
+                level: e.intensity,
+                seconds: (e.remaining_moves / SECOND) as u32,
+            })
+    }
+
+    /// The share of every sound that the survivor still hears.
+    pub fn hearing_factor(&self) -> f32 {
+        self.deafness().map_or(1., Deafness::factor)
+    }
+
+    /// Make the survivor deaf, or deafer. Ear protection can refuse it.
+    pub fn deafen(&mut self, seconds: u32) -> Result<DoseOutcome> {
+        self.take_dose(Dose {
+            id: "deaf",
+            seconds,
+            ..Dose::default()
+        })
+    }
+
+    /// Blinded by the timed effect, as apart from bile and imported turns.
+    pub(super) fn dazzled(&self) -> bool {
+        self.dazzled_moves() > 0
+    }
+
+    /// Moves until the timed blindness is over, with its last turn.
+    pub(super) fn dazzled_moves(&self) -> u64 {
+        let last = SECOND - self.elapsed_moves % SECOND;
+        self.native_modifiers()
+            .filter(|e| e.id == "blind")
+            .map(|e| match e.remaining_moves {
+                0 => last,
+                left => left + SECOND,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The longer of imported and timed blindness, without bile and spells.
+    pub fn blind_moves(&self) -> u64 {
+        self.native_blind_moves().max(self.dazzled_moves())
+    }
+
+    /// Who keeps a timed effect away, as BN's `Character::is_immune_effect`.
+    pub(super) fn wards_off(&self, id: &str) -> bool {
+        let worn = |flags: &[&str]| {
+            self.worn_armor_ids().any(|item| {
+                self.instance(item)
+                    .and_then(|i| self.item_definition(i.kind))
+                    .is_some_and(|d| flags.iter().any(|f| d.flags.contains(*f)))
+            })
+        };
+        match id {
+            "spores" => self.has_mutation("M_IMMUNE"),
+            "deaf" => self.has_bionic("bio_ears") || worn(&["DEAF", "PARTIAL_DEAF"]),
+            "corroding" => {
+                ["ACIDPROOF", "SLIMY", "VISCOUS"]
+                    .iter()
+                    .any(|t| self.has_mutation(t))
+                    || self.hazard_immune(DamageType::Acid)
+                    || worn(&["ACID_IMMUNE"])
+            }
+            _ => false,
+        }
+    }
+
+    /// A net or bolas cannot tie a person. It knocks them down for a turn and
+    /// leaves them stunned for 3 to 8. False if they keep their feet.
+    pub fn entangle_survivor(&mut self) -> Result<bool> {
+        ensure!(
+            self.in_wave(gates::COMBAT_CONDITIONS) && self.combat_effects_enabled(),
+            "a net needs combat effects and its rules"
+        );
+        let now = self.elapsed_moves;
+        if self.martial_bonuses(self.weapon(), now).throw_immune {
+            return Ok(false);
+        }
+        self.inflict(CombatCondition::Downed, now, 1);
+        let stun = 3 + self.combat_state().rolls.below(6) as u16;
+        self.inflict(CombatCondition::Dazed, now, stun);
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BN draws rng(0, 900) against dice * sides * 1.5, halved for a net and
+    /// doubled for bolas. Compare the whole-number form with those products.
+    #[test]
+    fn the_struggle_chance_is_bn_s_product() {
+        use Binding::{Bolas, Loose, Net};
+        for (force, expected) in [
+            (9, [14, 7, 28]),
+            (32, [49, 25, 97]),
+            (6, [10, 5, 19]),
+            (0, [1, 1, 1]),
+            (10_000, [901, 901, 901]),
+        ] {
+            assert_eq!(
+                [Loose, Net, Bolas].map(|b| release_chance(force, b)),
+                expected
+            );
+        }
+    }
+
+    /// Acid starts at level 5 and loses one for every five seconds. A dose of
+    /// D seconds ticks D + 1 times. Sum the levels over the ticks.
+    #[test]
+    fn corrosion_ticks_once_more_than_its_seconds() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let rule = data.effect_rule("corroding").unwrap();
+        for (seconds, ticks, sum) in [(30, 31, 105), (5, 6, 7), (1, 2, 2), (0, 1, 1)] {
+            let (_, level) = rule.dose(None, seconds, 0);
+            let row = Row {
+                from: 0,
+                until: u64::from(seconds) * SECOND,
+                level,
+            };
+            let kind = MonsterCondition::Corroding;
+            let levels: Vec<u16> = (1..=40)
+                .map(|s| s * SECOND)
+                .filter(|&at| row.active(kind, at))
+                .map(|at| row.level(rule, 0, kind, at))
+                .collect();
+            assert_eq!(levels.len(), ticks, "{seconds}");
+            assert_eq!(levels.iter().sum::<u16>(), sum, "{seconds}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod world_tests {
+    use super::*;
+    use crate::{MapSpec, Point, Survivor, Wave};
+    use serde_json::json;
+
+    fn data() -> &'static Catalog {
+        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        })
+    }
+
+    fn yard(id: &str) -> World<'static> {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["............"],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.spawn_monster(Point { x: 9, y: 0 }, id).unwrap();
+        w
+    }
+
+    /// The numbers of `monster::process_one_effect` on a zombie with speed 70
+    /// and a dog with dodge 3. Give the states and read what the fight asks.
+    #[test]
+    fn states_lower_speed_hit_and_dodge() {
+        use MonsterCondition::{Paralyzed, Slimed};
+        let speed = |w: &World<'_>| w.monster_speed(&w.zombies[0], w.elapsed_moves);
+        let mut w = yard("mon_zombie");
+        assert_eq!(speed(&w), 70);
+        w.afflict_monster(0, Paralyzed, 1_800, 2).unwrap();
+        assert_eq!(speed(&w), 60);
+        w.afflict_monster(0, Paralyzed, 1_800, 20).unwrap();
+        assert_eq!(speed(&w), 18, "a quarter of the own speed is left");
+        let mut w = yard("mon_zombie");
+        w.afflict_monster(0, Slimed, 1, 0).unwrap();
+        assert_eq!(speed(&w), 45);
+        assert_eq!(w.condition_hit(&w.zombies[0], 100), -2.);
+        // Two turns of 45 and then one of 70 in one long slice.
+        let earned = w.earned_moves(&w.zombies[0], 0, 300, 45, 1);
+        assert_eq!(earned, 200 * 45 + 100 * 70);
+        w.zombies[0].timers.sap_until = 1_000;
+        w.afflict_monster(0, Paralyzed, 60, 2).unwrap();
+        assert_eq!(speed(&w), 18);
+
+        let roll = |w: &World<'_>| {
+            let m = &w.zombies[0];
+            let stats = w.monster_defenses(m);
+            w.dodge_roll_of(m, stats.as_deref(), w.elapsed_moves)
+        };
+        let mut w = yard("mon_dog");
+        assert_eq!(roll(&w), 15);
+        w.bind_monster(0, Binding::Loose).unwrap();
+        assert_eq!(roll(&w), 7);
+        w.afflict_monster(0, Slimed, 60, 0).unwrap();
+        assert_eq!(roll(&w), 2);
+        w.release_monster(0);
+        assert_eq!(roll(&w), 5);
+        w.zombies[0].timers.down_until = 100;
+        assert_eq!(roll(&w), 0);
+
+        let rule = data().effect_rule("paralyzepoison").unwrap();
+        let levels = [1, 2, 3, 5, 6, 8, 9, 20].map(|n| rule.fight_values(n)[0]);
+        assert_eq!(levels, [0, 0, -1, -1, -2, -2, -3, -6]);
+    }
+
+    /// Paralysis loses a level at each full ten minutes of the calendar.
+    #[test]
+    fn paralysis_fades_on_the_ten_minute_clock() {
+        let rule = data().effect_rule("paralyzepoison").unwrap();
+        let row = Row {
+            from: 0,
+            until: 600 * SECOND,
+            level: 2,
+        };
+        let level = |epoch, second: u64| {
+            row.level(rule, epoch, MonsterCondition::Paralyzed, second * SECOND)
+        };
+        assert_eq!([level(43_300, 500), level(43_300, 501)], [2, 1]);
+    }
+}

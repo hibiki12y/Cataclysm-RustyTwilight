@@ -105,6 +105,7 @@ impl World<'_> {
                 if self.death_blasts_enabled() {
                     self.advance_burning();
                 }
+                self.corrode_monsters(now / SCALE * SCALE);
                 // The game checks the riding animal once per calendar
                 // turn before allowing nearby creatures to act.
                 self.check_mount_spook(now);
@@ -150,7 +151,8 @@ impl World<'_> {
                     index += 1;
                     continue;
                 }
-                let mut speed = actor.active_speed(self.map.catalog(), eligible);
+                let mut speed = self.monster_speed(actor, eligible);
+                let mut divisor = 1;
                 let web = self.field_at(actor.position, crate::FieldKind::Web);
                 if !self.web_fields_enabled()
                     && web > 0
@@ -159,10 +161,20 @@ impl World<'_> {
                         .or_else(|| self.monster_definition(actor.kind))
                         .is_some_and(|d| d.flags.contains("FLIES") || d.flags.contains("WEBWALK"))
                 {
-                    speed /= 1 + u16::from(web);
+                    divisor = 1 + u16::from(web);
+                    speed /= divisor;
                 }
                 if speed == 0 && !self.zombies[index].spell_effects.is_empty() {
                     self.zombies[index].credit = 0;
+                    index += 1;
+                    continue;
+                }
+                // A tied monster only pulls at its bonds, once a second.
+                if self.zombies[index].bound().is_some() {
+                    self.zombies[index].credit = 0;
+                    if new_turn && speed > 0 {
+                        self.struggle_bonds(index);
+                    }
                     index += 1;
                     continue;
                 }
@@ -171,7 +183,9 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                 }
                 if until < now {
-                    self.zombies[index].earn_moves((now - eligible.max(until)) * u64::from(speed));
+                    let from = eligible.max(until);
+                    let moves = self.earned_moves(&self.zombies[index], from, now, speed, divisor);
+                    self.zombies[index].earn_moves(moves);
                     if let Some(&cost) = field_penalties.get(&slot) {
                         self.zombies[index].credit = self.zombies[index]
                             .credit
@@ -223,7 +237,7 @@ impl World<'_> {
             if self.hp == 0 {
                 return;
             }
-            if self.zombies[index].disabled_until() > now {
+            if self.zombies[index].cannot_act(now) {
                 self.zombies[index].credit = 0;
                 return;
             }

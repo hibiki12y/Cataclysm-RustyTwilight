@@ -516,9 +516,11 @@ impl World<'_> {
             return;
         }
         // A block counter can remove, stun or displace the attacker.
-        if !self.zombies.get(index).is_some_and(|m| {
-            m.spawn_index == slot && m.position == from && m.disabled_until() <= now
-        }) {
+        if !self
+            .zombies
+            .get(index)
+            .is_some_and(|m| m.spawn_index == slot && m.position == from && !m.cannot_act(now))
+        {
             return;
         }
         if profile.force > 0 {

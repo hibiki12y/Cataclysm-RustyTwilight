@@ -85,10 +85,18 @@ impl World<'_> {
     }
 
     pub fn corrosion_seconds(&self, part: ThermalPart) -> u8 {
-        self.environment
+        let old = self
+            .environment
             .as_ref()
             .and_then(|e| e.hazards.as_ref())
-            .map_or(0, |h| h.corrosion[part as usize])
+            .map_or(0, |h| h.corrosion[part as usize]);
+        let dosed = self
+            .native_modifiers()
+            .filter(|e| e.id == "corroding" && e.part == part_id(part))
+            .map(|e| (e.remaining_moves / u64::from(crate::MOVES_PER_TURN)) as u8)
+            .max()
+            .unwrap_or(0);
+        old.max(dosed)
     }
 
     pub(super) fn check_hazards(&self, saved: &Environment) -> Result<()> {
@@ -338,6 +346,10 @@ impl World<'_> {
             }
             if sticky && penetrates(&mut rng, 2 + u16::from(level), env) {
                 let duration = roll(&mut rng, 2, 1 + u16::from(level)) as u8;
+                if self.in_wave(crate::world::gates::COMBAT_CONDITIONS) && self.ailments_enabled() {
+                    self.corrode_part(region, duration);
+                    continue;
+                }
                 let timer = &mut self
                     .environment
                     .as_mut()
@@ -348,6 +360,44 @@ impl World<'_> {
                     .corrosion[region as usize];
                 *timer = (*timer + duration).min(30);
             }
+        }
+    }
+
+    /// Under the new rules a burn is a dose of the timed effect store.
+    fn corrode_part(&mut self, region: ThermalPart, seconds: u8) {
+        // A death, a ward or an immunity simply leaves no burn.
+        if self.hp == 0 {
+            return;
+        }
+        self.take_dose(crate::Dose {
+            id: "corroding",
+            seconds: seconds.into(),
+            part: Some(part_id(region)),
+            intensity: 0,
+        })
+        .expect("a dose of a known effect on a known part");
+    }
+
+    /// Seconds of the old timer that a corrosion dose on `part` takes over.
+    pub(in crate::world) fn old_corrosion(&self, id: &str, part: &str) -> u8 {
+        if id != "corroding" {
+            return 0;
+        }
+        ThermalPart::ALL
+            .into_iter()
+            .find(|&r| part_id(r) == part)
+            .and_then(|r| {
+                let hazards = self.environment.as_ref()?.hazards.as_ref()?;
+                Some(hazards.corrosion[r as usize])
+            })
+            .unwrap_or(0)
+    }
+
+    pub(in crate::world) fn clear_old_corrosion(&mut self, part: &str) {
+        let region = ThermalPart::ALL.into_iter().find(|&r| part_id(r) == part);
+        let hazards = self.environment.as_mut().and_then(|e| e.hazards.as_mut());
+        if let (Some(region), Some(hazards)) = (region, hazards) {
+            hazards.corrosion[region as usize] = 0;
         }
     }
 
@@ -463,5 +513,22 @@ impl World<'_> {
         if self.hp == 0 {
             self.running = false;
         }
+    }
+}
+
+/// The BN name of a body part.
+fn part_id(region: ThermalPart) -> &'static str {
+    match region {
+        Torso => "torso",
+        Head => "head",
+        ArmL => "arm_l",
+        ArmR => "arm_r",
+        LegL => "leg_l",
+        LegR => "leg_r",
+        Mouth => "mouth",
+        HandL => "hand_l",
+        HandR => "hand_r",
+        FootL => "foot_l",
+        FootR => "foot_r",
     }
 }

@@ -76,6 +76,7 @@ fn field_target(map: &Map<'_>, slot: usize) -> bool {
 }
 fn mobile(actor: &Monster<'_>, goal: Point) -> bool {
     actor.stats.speed > 0
+        && actor.bound().is_none()
         && actor.webbed() == 0
         && actor.attitude(goal) == MonsterAttitude::Attack
         && !actor.definition.is_some_and(|d| {
@@ -316,7 +317,7 @@ impl<'a> World<'a> {
             return false;
         };
         let m = &mut src.monsters[i];
-        if m.disabled_until() >= chase.ticked {
+        if m.bound().is_some() || m.disabled_until() >= chase.ticked {
             return true;
         }
         m.earn_moves(u64::from(m.stats.speed) * SECOND);
@@ -467,6 +468,7 @@ impl World<'_> {
             };
             if actor.summon.is_none()
                 && d.flags.contains("HEARS")
+                && !actor.deafened(self.elapsed_moves)
                 && !field_target(&source.map, actor.spawn_index)
                 && mobile(actor, exit)
                 && gap(actor.position, exit) <= RANGE

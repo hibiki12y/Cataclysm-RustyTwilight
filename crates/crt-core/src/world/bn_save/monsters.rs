@@ -5,6 +5,7 @@ mod clocks;
 mod ecology;
 mod flags;
 mod pursuit;
+use super::super::conditions::ImportedConditions;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::world::death::{burn_moves, MAX_FIRE};
 use crate::world::monster_guns::GunClock;
@@ -258,6 +259,9 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) robot_payload: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
+    /// States of the rules of combat conditions that the save brought.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) conditions: Option<ImportedConditions>,
     bleeding: u16,
     bleed_seconds: u32,
     /// Remaining seconds of whole-body fire on the original actor. BN
@@ -485,6 +489,7 @@ impl RawMonster {
                 BTreeMap::new()
             },
             effects: None,
+            conditions: None,
             bleeding: 0,
             bleed_seconds: 0,
             burning: None,
@@ -502,6 +507,8 @@ impl RawMonster {
         let mut ridden = false;
         let mut imported = Shared::default();
         let mut targeted = 0;
+        let mut states = ImportedConditions::default();
+        let tied_item = self.tied_item.as_ref().and_then(|i| i["typeid"].as_str());
         effects(&self.effects, |id, bp, seconds, intensity, permanent| {
             if imported.read(id, bp, seconds, intensity, permanent)? {
                 return Ok(());
@@ -584,6 +591,10 @@ impl RawMonster {
                     );
                     *value = true;
                 }
+                "tied" if friendly >= 0 && !permanent => states.bind(tied_item)?,
+                "deaf" | "paralyzepoison" | "slimed" | "corroding"
+                    if !permanent
+                        && states.read(inventory.data, id, (bp, seconds, intensity))? => {}
                 "monster_saddled" | "saddled" | "ridden" => {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN mount effect");
                     if id != "ridden" {
@@ -688,6 +699,7 @@ impl RawMonster {
             "invalid BN ridden animal"
         );
         state.effects = Some(imported);
+        state.conditions = (!states.is_empty()).then_some(states);
         // BN has one targeting effect per shooter. Split it only across
         // attacks that can acquire a target. Expired rows were dropped by
         // the shared effect reader.
@@ -1212,6 +1224,9 @@ impl NativeMonster {
                     .map_or(true, |&n| n <= timing.cooldown),
                 "invalid BN monster attack clock"
             );
+        }
+        if let Some(states) = &self.conditions {
+            states.apply(actor, data)?;
         }
         for (&kind, &seconds) in &self.cooldowns {
             actor.timers.start_cooldown(kind, seconds);

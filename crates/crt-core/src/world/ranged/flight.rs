@@ -170,11 +170,13 @@ impl World<'_> {
                 let mut offset = if point == target { error } else { 0.0 };
                 let mut result = HitResult::Miss;
                 if offset < size {
-                    let dodge = self
-                        .monster_definition(self.zombies[index].kind)
-                        .map_or(0., |def| {
-                            self.zombies[index].trained_dodge(def.combat.dodge)
-                        });
+                    let dodge =
+                        self.monster_definition(self.zombies[index].kind)
+                            .map_or(0., |def| {
+                                let m = &self.zombies[index];
+                                self.monster_dodge(m, def.combat.dodge, self.elapsed_moves)
+                                    .max(0.)
+                            });
                     offset += size * partial_dodge(dodge, speed, rolls);
                     result = if offset >= size {
                         HitResult::Dodge

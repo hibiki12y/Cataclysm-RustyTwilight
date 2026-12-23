@@ -169,6 +169,8 @@ impl BnSave {
                                 (self.includes_native_horde()
                                     || (row.name.is_none() && row.spawn_center.is_none()))
                                     && row.valid(*p, id, self.includes_imported_effects())
+                                    && (row.conditions.is_none()
+                                        || self.in_wave(crate::world::gates::COMBAT_CONDITIONS))
                                     && row.evolution.is_some() == self.includes_native_evolution()
                                     && row.evolution.map_or(true, |clock| clock.valid(self.turn))
                                     && row.pet.map_or(true, |pet| {
