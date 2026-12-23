@@ -51,7 +51,7 @@ fn fixture() -> &'static Catalog {
             monster("frail_nogib", 1, json!({"flags":["WARM","NOGIB","IMMOBILE"]})),
             monster("empty", 8, json!({"harvest":"exempt"})),
             monster("glowing", 200, json!({"speed":1000,"attack_cost":10,"melee_skill":10,
-                "melee_dice":4,"melee_dice_sides":6,"flags":["WARM","IRRADIATED"]})),
+                "melee_dice":1,"melee_dice_sides":3,"aggression":100,"morale":100,"vision_day":30,"flags":["WARM","IRRADIATED"]})),
         ]);
         Catalog::from_json(&rows.to_string()).unwrap()
     })
@@ -510,6 +510,7 @@ fn the_meat_is_as_old_as_the_body() {
     w.set_survivor(Survivor::new(real())).unwrap();
     w.enable_needs().unwrap();
     w.enable_lifecycle(15).unwrap();
+    w.enable_corpse_decay().unwrap();
     w.give_starting_item(real().item_kind("knife_butcher").unwrap())
         .unwrap();
     w.spawn_monster(p(1), "mon_dog").unwrap();
@@ -558,11 +559,19 @@ fn a_dose_from_a_blow_survives_a_reload() {
 /// gives it BUTCHER 22.
 #[test]
 fn an_extended_blade_is_a_butcher_tool() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let mut data = Catalog::load(&root()).unwrap();
+        data.enable_implant_rules();
+        data
+    });
     let recipes = RecipeCatalog::load(&root()).unwrap();
-    let mut w = empty(real());
+    let mut w = empty(data);
     w.enable_wave(Wave::CURRENT).unwrap();
-    w.set_survivor(Survivor::new(real())).unwrap();
-    w.enable_bionics(&["bio_power_storage", "bio_blade"], 100_000)
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_surgery(&["bio_power_storage", "bio_blade"], 100_000, 8)
         .unwrap();
     assert!(w.butcher_level(&recipes).is_err());
     w.set_bionic("bio_blade", true).unwrap();
