@@ -26,6 +26,14 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     assert_eq!(report["active_explosives"][0]["item"], id);
     let here = place(&s);
     shows(&s, &[("폭발까지 4.00s", "Blast in 4.00s"), (&here, &here)]);
+    // A burning charge counts seconds in the list, not uses left.
+    let mut pack = reload(&s);
+    pack.replay(";").unwrap();
+    screens(&pack, |_, screen| {
+        let row = screen.lines().find(|line| line.contains("dynamite (lit)"));
+        let row = row.unwrap_or_else(|| panic!("{screen}"));
+        assert!(row.contains("4s") && !row.contains("0/"), "{screen}");
+    });
     s.replay(".").unwrap();
     s = reload(&s);
     s.replay(&format!(";{id}")).unwrap();
@@ -43,6 +51,8 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     s.replay("...").unwrap();
     assert!(s.mission.world.active_explosives().is_empty());
     screens(&s, |lang, screen| {
+        // The blast line names the charge, not its id.
+        assert!(!screen.contains("dynamite_act"), "{screen}");
         assert!(
             !screen.contains(lang.text("폭발까지", "Blast in")),
             "{screen}"
@@ -80,4 +90,31 @@ fn a_thrown_imported_charge_is_marked_where_it_lies() {
         );
     }
     assert_eq!(crate::report(&s.mission), crate::report(&copy.mission));
+}
+
+/// A burning stick cannot go into a vehicle. Try to load one into a cart and
+/// check that the vehicle screen says why.
+#[test]
+fn a_vehicle_refuses_a_burning_charge_with_the_reason() {
+    let stick = json!({"typeid":"dynamite_act","active":true,"charges":9});
+    let mut s = pen("stow", json!([stick]));
+    let at = s.mission.world.player();
+    let beside = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|dir| at.neighbor(dir))
+        .find(|&p| {
+            let world = &mut s.mission.world;
+            let east = crt_core::Direction::East;
+            world.spawn_vehicle("shopping_cart", p, east, 0).is_ok()
+        });
+    assert!(beside.is_some());
+    s.replay("$o").unwrap();
+    assert!(s.replay(".").is_err());
+    shows(
+        &s,
+        &[(
+            "불붙은 폭발물은 실을 수 없습니다.",
+            "A burning fuse cannot be stowed.",
+        )],
+    );
 }

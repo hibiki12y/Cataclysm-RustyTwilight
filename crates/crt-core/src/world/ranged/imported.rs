@@ -43,7 +43,7 @@ impl World<'_> {
     }
 
     /// Whether this item is a charge whose deadline is set.
-    pub(in crate::world) fn fuse_burning(&self, id: u64) -> bool {
+    pub fn fuse_burning(&self, id: u64) -> bool {
         self.active_explosives()
             .iter()
             .any(|bomb| bomb.item == Some(id))
