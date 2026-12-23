@@ -1,5 +1,6 @@
 //! Residents who dodge, wear armor and bleed, on the real data.
 use super::*;
+use crate::world::combat::Impact;
 use crate::{
     community::{CommunityCatalog, NpcGear},
     vehicles::VehicleCatalog,
@@ -466,4 +467,38 @@ fn an_earlier_campaign_strikes_as_before() {
     assert_eq!((full - w.npc(1).unwrap().hp, cost), (expected, 0));
     let text = save(&w).to_string();
     assert!(!text.contains("features"), "{text}");
+}
+
+/// A shot goes through the same wound: a deep bullet bleeds, and the garment
+/// over the struck part can wear until it falls apart.
+#[test]
+fn a_shot_wounds_and_wears() {
+    let mut w = yard(Some(Wave::CURRENT), &["tshirt"]);
+    let id = w.npc(1).unwrap().gear.as_ref().unwrap().worn[0];
+    let item = w.cargo_item(id).unwrap().kind;
+    let worst = w.armor_profile(item).unwrap().max_damage;
+    w.set_cargo_damage(id, worst);
+    let units = [DamageUnit {
+        kind: DamageType::Bullet,
+        amount: 30,
+        penetration: 0,
+    }];
+    for _ in 0..200 {
+        let mut report = AttackReport::new(
+            Combatant::Monster("mon_turret_light".into()),
+            Combatant::Resident(1),
+            500,
+            0,
+        );
+        report.part = Some(BodyPart::Torso);
+        report.source = crate::AttackSource::Projectile;
+        w.hit_resident(1, report, Impact::ordinary(&units));
+        assert!(!bleeding(&w).is_empty());
+        if w.cargo_item(id).is_none() {
+            return;
+        }
+        w.npc_mut(1).hp = w.npc(1).unwrap().max_hp();
+        w.npc_mut(1).features.profile = None;
+    }
+    panic!("still worn");
 }
