@@ -60,6 +60,24 @@ impl World<'_> {
         }
     }
 
+    /// The state of one loose mask or of one that a craft holds.
+    pub(super) fn check_gas_mask(
+        &self,
+        kind: Item,
+        mask: GasMask,
+        charges: Option<u32>,
+    ) -> Result<()> {
+        ensure!(
+            self.fungal_infections_enabled()
+                && self.map.catalog().gas_mask_filter(kind).is_some()
+                && self.item_definition(kind).is_some_and(
+                    |d| mask.valid_charge(charges.unwrap_or(d.tool_initial), d.charges_per_use)
+                ),
+            "invalid gas mask state"
+        );
+        Ok(())
+    }
+
     /// Prepared and idle masks are both inspectable, including dropped copies.
     pub fn gas_mask(&self, id: u64) -> Option<GasMask> {
         if !self.fungal_infections_enabled() {

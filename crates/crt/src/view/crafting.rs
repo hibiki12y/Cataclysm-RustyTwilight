@@ -1,7 +1,9 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
-use crt_core::crafting::{Component, Recipe, Requirements};
+use crt_core::crafting::{
+    Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements, WorkPlace,
+};
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
 
@@ -50,9 +52,77 @@ impl Language {
                 "완성품을 놓을 자리가 없습니다.",
                 "No room for the products.",
             ),
+            "too dark to craft" => self.text(
+                "너무 어두워서 제작할 수 없습니다.",
+                "Too dark to craft this.",
+            ),
+            "morale is too low to craft" => self.text(
+                "사기가 너무 낮아 제작할 수 없습니다.",
+                "Your morale is too low to craft this.",
+            ),
+            "the work is too large for this place" => self.text(
+                "너무 크거나 무겁습니다. 작업대나 적은 수량이 필요합니다.",
+                "Too large here. Use a workbench or a smaller batch.",
+            ),
             _ => self.text(
                 "이 수량으로 제작할 수 없습니다.",
                 "Cannot craft this batch.",
+            ),
+        }
+    }
+
+    fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
+        let parts: Vec<_> = parts
+            .into_iter()
+            .map(|(id, count)| format!("{id} ×{count}"))
+            .collect();
+        parts.join(", ")
+    }
+
+    /// Only the causes that change the speed, as in the activity window of BN.
+    fn speed_line(self, speed: &CraftSpeed) -> String {
+        let percent = |n: f32| (n * 100.).round() as i32;
+        let place = match speed.place {
+            WorkPlace::Hands => self.text("맨손", "Hands"),
+            WorkPlace::Ground => self.text("바닥", "Ground"),
+            WorkPlace::Bench => self.text("작업대", "Bench"),
+        };
+        let total = if speed.stop().is_some() {
+            0
+        } else {
+            percent(speed.rate() as f32 / 10_000.)
+        };
+        let mut line = format!("{} {total}%", self.text("속도", "Speed"));
+        for (label, value) in [
+            (self.text("조명", "Light"), speed.light),
+            (place, speed.bench),
+            (self.text("사기", "Morale"), speed.morale),
+            (self.text("몸 상태", "Body"), speed.body),
+            (self.text("체질", "Traits"), speed.traits),
+        ] {
+            if percent(value) != 100 {
+                line.push_str(&format!("   {label} {}%", percent(value)));
+            }
+        }
+        line
+    }
+
+    /// What went wrong, and why the work stopped.
+    fn craft_outcome(self, outcome: &CraftOutcome) -> String {
+        let lost = self.amounts(outcome.lost.iter().map(|(id, &n)| (id, n)));
+        match outcome.stop {
+            Some(CraftStop::Materials) => format!("{} {lost}", self.text("재료 손실", "Destroyed")),
+            Some(CraftStop::Ruined) => {
+                format!("{} {lost}", self.text("모두 망가짐", "Work ruined"))
+            }
+            Some(CraftStop::Dark) => self.text("어두워서 중단", "Too dark").into(),
+            Some(CraftStop::Morale) => self.text("사기가 낮아 중단", "Morale too low").into(),
+            Some(CraftStop::Bench) => self.text("작업대 필요", "Needs a bench").into(),
+            Some(CraftStop::Storage) => self.text("놓을 곳 없음", "No room for it").into(),
+            None => format!(
+                "{} −{}%",
+                self.text("실수: 진행도", "Mistake: progress"),
+                outcome.setback.div_ceil(100)
             ),
         }
     }
@@ -203,15 +273,27 @@ impl View {
         let report = game.craft_report()?;
         let recipe = game.recipes()?.get(&report.recipe)?;
         let product = self.language.product(game, recipe);
+        let note = |CraftReport { outcome, .. }: &CraftReport| {
+            outcome
+                .as_ref()
+                .map_or_else(String::new, |o| self.language.craft_outcome(o))
+        };
         if report.completed {
             let time = seconds(u64::from(report.moves));
             let label = tr("제작 완료", "Crafted");
-            return Some(fit_name(&format!("{label}  {time}s  {product}"), width));
+            let line = format!("{label}  {time}s  {product}  {}", note(report));
+            return Some(fit_name(line.trim_end(), width));
         }
-        let job = game.world.current_craft()?;
+        let Some(job) = game.world.current_craft() else {
+            // Only work that a mistake ruined leaves a report without a job.
+            return Some(note(report))
+                .filter(|line| !line.is_empty())
+                .map(|line| fit_name(&format!("{line}  {product}"), width));
+        };
         let left = seconds(u64::from(game.world.craft_remaining(job)));
         let label = tr("+> 계속", "+> resume");
-        Some(fit_name(&format!("{label}  {left}s  {product}"), width))
+        let line = format!("{}  {label}  {left}s  {product}", note(report));
+        Some(fit_name(line.trim_start(), width))
     }
 
     pub(super) fn crafting_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -233,14 +315,19 @@ impl View {
             0
         };
         let prompt = if let Some(job) = active {
-            format!(
+            let mut text = format!(
                 "{} {},{}   {} {}s",
                 tr("작업 위치", "Site"),
                 job.origin.x,
                 job.origin.y,
                 tr("남은 작업", "Remaining"),
                 seconds(u64::from(game.world.craft_remaining(job)))
-            )
+            );
+            if world.in_wave(2) {
+                let left = u64::from(job.remaining()) * 100 / u64::from(job.total.max(1));
+                text.push_str(&format!("   {} {}%", tr("진행", "Done"), 100 - left));
+            }
+            text
         } else {
             let prefix = tr("/ 검색  ", "/ Filter  ");
             let suffix = if menu.editing { "_" } else { "" };
@@ -262,8 +349,10 @@ impl View {
             line(&prompt),
             rule.clone(),
         ];
-        // Four list entries and three requirement rows fit in 56 x 21.
-        let page = usize::from(rows.saturating_sub(17)).max(1);
+        // Four list entries and three requirement rows fit in 56 x 21. The
+        // line about speed takes the place of one entry.
+        let fixed = if world.in_wave(2) { 18 } else { 17 };
+        let page = usize::from(rows.saturating_sub(fixed)).max(1);
         let start = menu.index / page * page;
         for index in start..start + page {
             if let Some(recipe) = recipes.get(index) {
@@ -296,10 +385,16 @@ impl View {
             let amount = recipe
                 .output(data, batch)
                 .map_or_else(|_| "?".into(), |n| n.to_string());
-            let eta = recipe.batch_time(batch).map_or_else(
-                |_| "?".into(),
-                |moves| seconds(u64::from(world.craft_time(moves))),
-            );
+            let catalog = game.recipes().expect("crafting catalog");
+            let speed = world.craft_speed(catalog, &recipe.id, batch);
+            let eta = recipe
+                .batch_time(batch)
+                .ok()
+                .and_then(|moves| match speed {
+                    Some(speed) => speed.stop().is_none().then(|| speed.time(moves)),
+                    None => Some(world.craft_time(moves)),
+                })
+                .map_or_else(|| "?".into(), |moves| seconds(u64::from(moves)));
             let name = self.language.product(game, recipe);
             lines.push(self.paint(WATER, line(&format!("×{amount}   {eta}s   {name}"))));
             let skill = if let Some(id) = &recipe.skill_used {
@@ -310,7 +405,11 @@ impl View {
                     tr("난이도", "Difficulty"),
                     recipe.difficulty
                 );
-                let bonus = world.craft_bonus_dice(id);
+                let bonus = if speed.is_some() {
+                    world.craft_dice(id)
+                } else {
+                    world.craft_bonus_dice(id)
+                };
                 if bonus != 0 {
                     text.push_str(&format!("   {} {bonus:+}", tr("기술 주사위", "Skill dice")));
                 }
@@ -319,13 +418,31 @@ impl View {
                 tr("필요 기술 없음", "No primary skill").into()
             };
             lines.push(line(&skill));
-            let catalog = game.recipes().expect("crafting catalog");
+            if let Some(speed) = &speed {
+                lines.push(line(&self.language.speed_line(speed)));
+            }
+            let missing = world.craft_missing(catalog);
+            let missing = self
+                .language
+                .amounts(missing.iter().map(|(id, count)| (id, *count)));
             let availability = match world.craft_preview(catalog, &recipe.id, batch) {
-                Ok(_) => self.paint(MINT, line(tr("제작 가능", "Ready to craft"))),
-                Err(error) => self.paint(
-                    DANGER,
-                    line(self.language.craft_problem(&error.to_string())),
+                Ok(_) if !missing.is_empty() => self.paint(
+                    MINT,
+                    line(&format!("{} {missing}", tr("보충할 재료", "Will add"))),
                 ),
+                Ok(_) => self.paint(MINT, line(tr("제작 가능", "Ready to craft"))),
+                Err(error) => {
+                    let reason = error.to_string();
+                    let text = if !missing.is_empty() && reason.starts_with("missing accessible") {
+                        format!(
+                            "{} {missing}",
+                            tr("재료나 도구 부족", "Missing parts or tools")
+                        )
+                    } else {
+                        self.language.craft_problem(&reason).into()
+                    };
+                    self.paint(DANGER, line(&text))
+                }
             };
             lines.push(availability);
             let details = self.language.requirement_rows(
@@ -363,17 +480,36 @@ impl View {
         } else {
             lines.push(self.paint(
                 AMBER,
-                line(if active.is_some() {
-                    tr(
-                        "> 10분까지 계속   X 작업 포기",
-                        "> Resume up to 10 min   X abandon",
-                    )
-                } else {
-                    tr(
-                        "J/K 선택   [ ] 수량   * 직접 입력   . 제작",
-                        "J/K select  [ ] batch  * set batch  . craft",
-                    )
-                }),
+                line(
+                    if active.is_some_and(|job| job.zone != world.active_zone()) {
+                        if world.craft_spills() {
+                            tr(
+                                "X 포기 (액체는 버리고 나머지는 작업한 곳에 남음)",
+                                "X abandon (liquid is lost, the rest stays there)",
+                            )
+                        } else {
+                            tr(
+                                "X 포기 (재료는 작업한 곳에 남음)",
+                                "X abandon (parts stay at the work site)",
+                            )
+                        }
+                    } else if world.craft_spills() {
+                        tr(
+                            "> 10분까지 계속   X 포기 (액체는 버림)",
+                            "> Resume up to 10 min   X abandon (spills liquid)",
+                        )
+                    } else if active.is_some() {
+                        tr(
+                            "> 10분까지 계속   X 작업 포기",
+                            "> Resume up to 10 min   X abandon",
+                        )
+                    } else {
+                        tr(
+                            "J/K 선택   [ ] 수량   * 직접 입력   . 제작",
+                            "J/K select  [ ] batch  * set batch  . craft",
+                        )
+                    },
+                ),
             ));
             lines.push(line(tr(
                 "+ / Esc 닫기   P 저장   R 재시작   Q 종료",

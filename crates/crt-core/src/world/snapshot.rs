@@ -66,6 +66,12 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     wave: Option<super::rules::Wave>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    unfinished_craft: Option<super::items::Unfinished>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     animal_followers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -277,6 +283,7 @@ impl<'a> World<'a> {
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
             wave: self.wave,
+            unfinished_craft: self.unfinished_craft(),
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
             pet_orders: self.pet_orders,
@@ -466,6 +473,7 @@ impl<'a> World<'a> {
         next.restore_rescues(s.community.as_ref())?;
         let mut ids = Ids::default();
         next.restore_inventory(&s.inventory, &mut ids)?;
+        next.restore_unfinished(s.unfinished_craft.as_ref())?;
         let mut tiles = 0usize;
         let mut generated = 0usize;
         let mut alive = 0usize;

@@ -219,7 +219,7 @@ impl Session<'_> {
                     self.record_craft("+>");
                 }
                 'x' => {
-                    self.mission.world.cancel_craft();
+                    self.mission.world.cancel_craft()?;
                     self.mission.clear_work_reports();
                     self.record_craft("+x");
                 }

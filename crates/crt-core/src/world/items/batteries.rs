@@ -3,7 +3,7 @@
 use anyhow::{ensure, Result};
 use serde::Serialize;
 
-use super::{Batch, Outcome, World};
+use super::{Batch, Item, Outcome, World};
 use crate::Point;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -58,6 +58,19 @@ impl Batch {
 }
 
 impl World<'_> {
+    /// The clock of a loose cell or of one that a craft holds.
+    pub(super) fn check_relic_clock(&self, kind: Item, turn: u64) -> Result<()> {
+        ensure!(
+            self.native_companion_actions_enabled()
+                && self
+                    .item_definition(kind)
+                    .is_some_and(|d| d.self_charge.is_some())
+                && turn <= self.companion_calendar().seconds(self.elapsed_moves),
+            "invalid saved battery clock"
+        );
+        Ok(())
+    }
+
     /// An EMP empties exposed tools with built-in battery power. Keep
     /// standalone batteries, detachable magazines and carried tools intact.
     pub(in crate::world) fn drain_ground_tools(&mut self, center: Point, radius: u16) {

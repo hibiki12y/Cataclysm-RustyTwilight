@@ -86,6 +86,18 @@ impl World<'_> {
             .map_or(0, |d| d.max_damage)
     }
 
+    /// The most damage that one copy can have, on its own or inside a craft.
+    pub(super) fn damage_limit(&self, kind: Item) -> u32 {
+        let pet = self
+            .item_definition(kind)
+            .and_then(|d| d.pet_armor.as_ref());
+        self.weapon_durability(kind)
+            .map_or(0, |d| d.max_damage)
+            .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
+            .max(self.additional_damage_limit(kind))
+            .max(pet.map_or(0, |a| a.max_damage))
+    }
+
     /// Return the accumulated damage and the last serviceable value.
     pub fn gun_mod_damage(&self, id: u64) -> Option<(u32, u32)> {
         if !self.gun_wear_enabled() {

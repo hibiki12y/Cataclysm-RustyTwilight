@@ -388,7 +388,7 @@ fn cancel_and_invalid_progress_do_not_issue_products() {
         .restore_snapshot(&serde_json::from_value(save).unwrap(), |_| unreachable!())
         .is_err());
     assert_eq!(bytes(&other), before);
-    assert_eq!(w.cancel_craft().unwrap().worked, 13);
+    assert_eq!(w.cancel_craft().unwrap().unwrap().worked, 13);
     assert!(w.instance(material).is_some());
     assert_eq!(w.instances().count(), 1);
     assert!(w.current_craft().is_none());
@@ -538,3 +538,9 @@ mod workshop;
 
 #[path = "crafting/ingredients.rs"]
 mod ingredients;
+
+#[path = "crafting/outcome.rs"]
+mod outcome;
+
+#[path = "crafting/held_parts.rs"]
+mod held_parts;

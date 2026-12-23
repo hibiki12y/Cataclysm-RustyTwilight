@@ -19,14 +19,19 @@ impl World<'_> {
     }
 
     pub fn garment_adjustments(&self, id: u64) -> Option<Alterations> {
-        let item = self.instance(id)?;
-        let def = self.item_definition(item.kind)?;
+        let kind = self.instance(id)?.kind;
+        self.adjustments_of(kind, self.items.alterations.get(&id).copied())
+    }
+
+    /// The same for a garment that need not be in the inventory.
+    fn adjustments_of(&self, kind: Item, altered: Option<Alterations>) -> Option<Alterations> {
+        let def = self.item_definition(kind)?;
         // Multi-coverage clothing can still be cut up or recovered by a
         // recipe before the combat model supports wearing it.
         if !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
-            self.armor_stats(item.kind)?;
+            self.armor_stats(kind)?;
         }
-        let mut current = self.items.alterations.get(&id).copied().unwrap_or_default();
+        let mut current = altered.unwrap_or_default();
         current.fitted |=
             self.tailoring_enabled() && def.flags.contains("VARSIZE") && def.flags.contains("FIT");
         if self.garment_sizing_enabled() && current.size.is_none() {
@@ -125,10 +130,10 @@ impl World<'_> {
 
     /// BN creates variable-size clothing already fitted. NO_RESIZE recipes
     /// carry the fit of the last variable-size component through the craft.
-    pub(super) fn craft_fits(
+    pub(super) fn craft_fits<'p>(
         &self,
         recipe: &crate::crafting::Recipe,
-        usage: &crate::crafting::Consumption,
+        parts: impl DoubleEndedIterator<Item = (&'p str, Option<Alterations>)>,
     ) -> bool {
         if !self.tailoring_enabled() {
             return false;
@@ -136,15 +141,14 @@ impl World<'_> {
         if !recipe.flags.contains("NO_RESIZE") {
             return true;
         }
-        usage
-            .components
-            .iter()
+        parts
             .rev()
-            .find_map(|c| {
-                let def = self.item_definition(self.instance(c.id)?.kind)?;
-                def.flags
+            .find_map(|(id, altered)| {
+                let kind = self.map.catalog().item_kind(id)?;
+                self.item_definition(kind)?
+                    .flags
                     .contains("VARSIZE")
-                    .then(|| self.garment_adjustments(c.id).is_some_and(|a| a.fitted))
+                    .then(|| self.adjustments_of(kind, altered).is_some_and(|a| a.fitted))
             })
             .unwrap_or(true)
     }

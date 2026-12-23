@@ -47,7 +47,8 @@ fn resume_direction_and_change_posture_without_spending_a_turn() {
 }
 
 /// Start a batch on a burning square. Each resumption must stop at the next
-/// damaging turn and preserve the original ingredients, even after a reload.
+/// damaging turn. The work takes the sticks once, keeps them across a reload
+/// and returns all of them when the survivor abandons it.
 #[test]
 fn interrupted_batches_keep_their_physical_ingredients() {
     let crt = Sandbox::new("");
@@ -70,14 +71,20 @@ fn interrupted_batches_keep_their_physical_ingredients() {
         second["craft_report"]["consumption"]["components"],
         json!([])
     );
-    for id in 19..=31 {
-        assert_eq!(instance(&first, id)["id"], "stick");
-        assert_eq!(instance(&second, id), instance(&first, id));
-    }
+    let sticks = |state: &Value| {
+        let all = state["item_instances"].as_array().unwrap();
+        all.iter().filter(|it| it["id"] == "stick").count()
+    };
+    let used = &first["craft_report"]["consumption"]["components"];
+    let used = used.as_array().unwrap().iter();
+    let used: Vec<_> = used.map(|part| part["id"].as_u64()).collect();
+    assert_eq!(used, (19..=31).map(Some).collect::<Vec<_>>());
+    assert_eq!(sticks(&second), sticks(&first));
     let canceled = crt.replay(&["--load", SAVE, "--replay", "+x_c", "--save", SAVE]);
     assert!(canceled["current_craft"].is_null());
     assert!(canceled["craft_report"].is_null());
     assert_eq!(canceled["elapsed_moves"], 200);
+    assert_eq!(sticks(&canceled), sticks(&second) + 13);
     assert_eq!(canceled, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 

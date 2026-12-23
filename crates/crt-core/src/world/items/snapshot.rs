@@ -482,37 +482,15 @@ impl World<'_> {
             _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
         }
         if let Some(turn) = obj.relic_turn {
-            ensure!(
-                self.native_companion_actions_enabled()
-                    && def.is_some_and(|d| d.self_charge.is_some())
-                    && turn <= self.companion_calendar().seconds(self.elapsed_moves),
-                "invalid saved battery clock"
-            );
+            self.check_relic_clock(kind, turn)?;
         }
         if let Some(mask) = obj.gas_mask {
-            ensure!(
-                !installed
-                    && obj.count == 1
-                    && self.fungal_infections_enabled()
-                    && data.gas_mask_filter(kind).is_some()
-                    && def.is_some_and(|d| mask
-                        .valid_charge(obj.charges.unwrap_or(d.tool_initial), d.charges_per_use)),
-                "invalid gas mask state"
-            );
+            ensure!(!installed && obj.count == 1, "invalid gas mask state");
+            self.check_gas_mask(kind, mask, obj.charges)?;
         }
         if obj.damage > 0 {
-            let max = self
-                .weapon_durability(kind)
-                .map_or(0, |d| d.max_damage)
-                .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
-                .max(self.additional_damage_limit(kind))
-                .max(
-                    self.item_definition(kind)
-                        .and_then(|d| d.pet_armor.as_ref())
-                        .map_or(0, |a| a.max_damage),
-                );
             ensure!(
-                obj.damage <= max && batch.units() == 1,
+                obj.damage <= self.damage_limit(kind) && batch.units() == 1,
                 "invalid item damage"
             );
         }

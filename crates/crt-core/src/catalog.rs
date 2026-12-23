@@ -28,6 +28,7 @@ pub use status::ModifierRule;
 mod tactics;
 mod traps;
 mod weapon;
+mod workbench;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,6 +86,7 @@ pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
+pub(crate) use workbench::Workbench;
 
 use crate::mapgen::{
     validate_palettes, ItemGroups, MapLibrary, MonsterGroups, NamedPalette, Palette, Region,
@@ -252,6 +254,7 @@ pub struct Catalog {
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
+    benches: workbench::Benches,
     items: items::ItemCatalog,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
@@ -569,6 +572,10 @@ impl Catalog {
         self.region.len()
     }
 
+    pub(crate) fn benches(&self) -> &workbench::Benches {
+        &self.benches
+    }
+
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
         self.terrain.entries.values()
     }
@@ -747,6 +754,7 @@ struct Sources {
     traps: BTreeMap<String, serde_json::Value>,
     trap_layers: BTreeMap<String, usize>,
     furniture: Table,
+    benches: workbench::Loader,
     items: items::Sources,
     monsters: monsters::Sources,
     attack_definitions: BTreeMap<String, serde_json::Value>,
@@ -984,7 +992,11 @@ impl Sources {
                 return optional::insert_revision(&mut self.traps, id, row);
             }
             "terrain" => &mut self.terrain,
-            "furniture" => &mut self.furniture,
+            "vehicle_part" => return self.benches.add_part(text),
+            "furniture" => {
+                self.benches.add_furniture(text)?;
+                &mut self.furniture
+            }
             _ => return Ok(()),
         };
         let mut source: Source = input.typed_without(unused_site_member)?;
@@ -1077,6 +1089,7 @@ impl Sources {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
+            benches: self.benches.finish()?,
             groups: self.groups,
             item_groups: self.item_groups,
             original_groups: !self.mission_only && self.migrations.is_empty(),
