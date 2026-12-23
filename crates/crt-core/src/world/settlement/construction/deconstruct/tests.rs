@@ -694,17 +694,20 @@ fn an_unsaved_square_above_or_below_refuses_the_start() {
     };
     let stair = tile("t_wood_stairs_up", None);
     assert_eq!(start(&pair(stair, 0, 1, u128::MAX)), None);
-    // The pieces of the upper square are reported as lying above, although
-    // the ids of imported floors name no level.
-    let done = pair(stair, 0, 1, u128::MAX)
-        .take_apart(TARGET, any)
-        .unwrap();
-    assert!(done.pieces.iter().any(|piece| piece.above));
-    assert!(done.pieces.iter().any(|piece| !piece.above));
     assert_eq!(
         start(&pair(stair, 0, 1, 0)),
         Some(TakedownBlock::UpperFloorUnseen)
     );
+    // The pieces of the upper square are reported as lying above, although
+    // the ids of imported floors name no level.
+    let mut w = saved_floor(level(stair, stand), 0, u128::MAX);
+    let down = level(tile("t_wood_stairs_down", None), stand);
+    w.enter_zone("next", Some(saved_floor(down, 1, u128::MAX)))
+        .unwrap();
+    w.enter_zone("valley", None).unwrap();
+    let done = w.take_apart(TARGET, any).unwrap();
+    assert!(done.pieces.iter().any(|piece| piece.above));
+    assert!(done.pieces.iter().any(|piece| !piece.above));
     let bridge = tile("t_airbridge_wood", None);
     assert_eq!(start(&pair(bridge, 1, 0, u128::MAX)), None);
     assert_eq!(start(&pair(bridge, 1, 0, 0)), Some(TakedownBlock::Held));
