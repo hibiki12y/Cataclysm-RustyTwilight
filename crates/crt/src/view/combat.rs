@@ -148,7 +148,7 @@ impl View {
                 .iter()
                 .filter(move |a| !fights || !World::between_monsters(a))
         };
-        let (attack, count, head) = match own().last() {
+        let (attack, count, head) = match own().next_back() {
             Some(attack) => (attack, own().count(), tr("공격 횟수", "Attacks")),
             None => (
                 log.attacks.last()?,
