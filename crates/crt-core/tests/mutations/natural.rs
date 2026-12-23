@@ -658,3 +658,49 @@ fn body_numbers_guard_the_data() {
 }
 
 
+
+/// What: the burden of torso and hands on a throw. Why: shooting and throwing
+/// read the same sums as dodge. How: the same chitin with and without the
+/// athletics that takes its burden away.
+#[test]
+fn burden_slows_a_throw() {
+    let cost = |swimming| {
+        let body = Body { swimming, ..PLAIN };
+        let mut w = body.world(&["CHITIN3"], 1);
+        w.enable_ranged().unwrap();
+        let rock = w
+            .give_starting_item(full().item_kind("rock").unwrap())
+            .unwrap();
+        w.throw_preview(rock, p(4)).unwrap().move_cost
+    };
+    // Torso 10 and half of the two hands at 10.
+    assert_eq!(cost(0) - cost(10), 20);
+}
+
+/// What: horns against a hostile resident. Why: BN attacks people with them
+/// too, and the record must load again. How: strike a bandit beside the
+/// survivor until a horn is on record.
+#[test]
+fn horns_strike_a_hostile_resident_too() {
+    let people = full().community_catalog().unwrap();
+    let made = || {
+        let mut w = SURE.world(&["HORNS_CURLED"], 3);
+        w.enable_community(people).unwrap();
+        w
+    };
+    let mut w = made();
+    w.spawn_npc("bandit", p(1)).unwrap();
+    w.apply(Step(East));
+    let horns = natural(&w);
+    assert_eq!(horns.len(), 1);
+    assert_eq!(raw(&horns[0].damage), [(DamageType::Bash, 36)]);
+    assert!(matches!(horns[0].defender, Combatant::Resident(_)));
+    let mut next = made();
+    next.restore_snapshot(&serde_json::from_value(save(&w)).unwrap(), |_| {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["........"],"fill_ter":"t_floor"})).unwrap();
+        World::new(spec.build(full()).unwrap(), p(0))
+    })
+    .unwrap();
+    assert_eq!(save(&next), save(&w));
+}
