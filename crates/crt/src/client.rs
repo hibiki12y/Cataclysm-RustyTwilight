@@ -140,6 +140,8 @@ pub(crate) enum Reply {
     Confirm,
     /// Nothing was recorded for the refused part, and a route has ended. A
     /// refused text leaves its field as it was.
+    // The terminal reads the frame alone, so only SDL and the tests open it.
+    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
     Quit,
 }
@@ -311,7 +313,7 @@ fn panel_says_why(game: &mut Session) -> bool {
         view.frame(game, MIN_COLS, MIN_ROWS)
     };
     let shown = draw(game);
-    let flags = game.blocked_flags().map(|flag| std::mem::take(flag));
+    let flags = game.blocked_flags().map(std::mem::take);
     let quiet = draw(game);
     for (flag, was) in game.blocked_flags().into_iter().zip(flags) {
         *flag = was;
