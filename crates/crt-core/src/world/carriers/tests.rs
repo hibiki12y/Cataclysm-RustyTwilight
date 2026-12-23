@@ -549,7 +549,11 @@ fn imported_countdowns_add_the_time_inside() {
 #[test]
 fn an_impossible_time_inside_is_refused() {
     let fresh = || new_game(&[("mon_dog", EAST)], &["pet_carrier"]).0;
-    let saved = save(&fresh());
+    let mut w = fresh();
+    // A creature without any clock saves no timers at all.
+    w.zombies[0].timers.down_until = 1;
+    let saved = save(&w);
+    assert!(load(fresh(), &saved).is_ok());
     for held in [1, u64::MAX] {
         let mut bad = saved.clone();
         bad["zones"][0]["monsters"][0]["timers"]["held"] = json!(held);
