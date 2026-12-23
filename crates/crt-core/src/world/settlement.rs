@@ -342,6 +342,9 @@ impl<'a> World<'a> {
         if self.takedowns_open() {
             rules = data.takedown_hash(rules)?;
         }
+        if self.in_wave(super::gates::W_LOCKS) {
+            rules = data.lock_hash(rules)?;
+        }
         self.settlement = Some(Settlement {
             calendar,
             rules,

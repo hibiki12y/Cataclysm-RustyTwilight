@@ -3,8 +3,7 @@ use super::{Inventory, Row, Vars};
 use crate::{
     character::{RobotItemState, StartingItem},
     crafting::{Alterations, GarmentSize},
-    world::{gates, Wave},
-    Catalog, Side,
+    gates, Catalog, Side, Wave,
 };
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
@@ -94,6 +93,14 @@ impl Inventory<'_> {
             .max(
                 data.blocking_armor(row.kind)
                     .map_or(0, |(_, d)| d.max_damage),
+            )
+            // An import always has the rules of this release.
+            .max(
+                if Wave::CURRENT.reaches(gates::W_LOCKS) && data.pick_wears(row.id) {
+                    def.max_damage
+                } else {
+                    0
+                },
             )
     }
 

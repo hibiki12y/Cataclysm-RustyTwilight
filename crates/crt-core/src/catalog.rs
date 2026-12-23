@@ -34,6 +34,7 @@ mod injury;
 mod items;
 mod lifecycle;
 mod locks;
+pub(crate) use locks::{korean, Loot, Pry};
 mod magic;
 mod martial;
 pub mod mods;
@@ -835,7 +836,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key) || matches!(key, "harvest_by_season" | "pry")
+    described(key) || key == "harvest_by_season"
 }
 
 #[derive(Default, Deserialize)]

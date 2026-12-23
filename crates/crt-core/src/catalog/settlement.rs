@@ -226,6 +226,11 @@ pub(super) struct Source {
     flammable: Option<bool>,
     deconstruct: Option<Value>,
     crafting_pseudo_item: Option<Value>,
+    pub(super) pry: Option<Value>,
+    pub(super) lockpick_result: Option<Value>,
+    pub(super) lockpick_message: Option<Value>,
+    pub(super) nail_pull_result: Option<Value>,
+    pub(super) nail_pull_items: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -268,6 +273,10 @@ pub struct SiteRules {
     /// BN `crafting_pseudo_item`: the tools that the furniture stands for.
     #[serde(skip)]
     pub pseudo_tools: Vec<String>,
+    /// What tools can do to it. Bound by `Catalog::lock_hash`, separately from
+    /// the site rules.
+    #[serde(skip)]
+    pub(crate) lock: super::locks::Lock,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -424,6 +433,7 @@ impl SiteRules {
             self.plant = Some(Plant::read(plant));
         }
         self.flammable = s.flammable.or(self.flammable);
+        self.lock.apply(s);
     }
 }
 

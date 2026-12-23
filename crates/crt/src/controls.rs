@@ -240,7 +240,7 @@ pub(crate) fn step_key(direction: Direction) -> char {
     }
 }
 
-fn direction_for_key(key: char) -> Option<Direction> {
+pub(crate) fn direction_for_key(key: char) -> Option<Direction> {
     use Direction::*;
     Some(match key {
         'w' | 'k' | '8' => North,
