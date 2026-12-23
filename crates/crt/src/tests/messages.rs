@@ -856,3 +856,24 @@ fn the_log_has_no_keys_to_press() {
         "{en}"
     );
 }
+
+/// A message that is too long for its row has all its words in the detail
+/// below, which starts with its date. The list writes it out only once, and
+/// the empty count of a message that came once leaves no dot behind. The
+/// frames of both sizes are compared with the text.
+#[test]
+fn a_cut_message_is_written_out_once() {
+    let mut game = game();
+    let text = "Hit taken  Torso  -9 HP  a raider chief with a very long name indeed END";
+    let at = game.mission.world.elapsed_moves();
+    game.history.add(at, note(text));
+    game.key('\\').unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains('…'), "{frame}");
+        assert_eq!(frame.matches("END").count(), 1, "{frame}");
+        assert!(
+            !frame.lines().any(|line| line.trim_end().ends_with('·')),
+            "{frame}"
+        );
+    }
+}
