@@ -22,7 +22,14 @@ impl World<'_> {
         .then_some(price)
     }
 
+    /// A container with something in it is neither sold nor handed in: a
+    /// stock and a mission count types, so the contents would be lost.
     fn transferable(&self, id: u64, purpose: Transfer) -> bool {
+        !self.holds_items(id) && self.fit_for_transfer(id, purpose)
+    }
+
+    /// Everything that a transfer asks of an item except that it is empty.
+    fn fit_for_transfer(&self, id: u64, purpose: Transfer) -> bool {
         self.instance(id).is_some_and(|it| {
             // BN includes the primary weapon in a quest's crafting inventory.
             // With no pockets, picking up a trade writ puts it in the hand.
@@ -38,8 +45,7 @@ impl World<'_> {
                     || self.item_id(it.kind) != "generic_folded_vehicle")
                 && !self.needs_container(it.kind)
                 && it.position.map_or(true, |p| self.can_access_items(p))
-        }) && !self.holds_items(id)
-            && self.caged_cat(id).is_none()
+        }) && self.caged_cat(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)
@@ -49,11 +55,25 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn trader_item(&self, id: u64) -> Option<&str> {
+        self.ware(id).filter(|_| !self.holds_items(id))
+    }
+
+    /// Whether the item would be bought if it held nothing.
+    pub(in crate::world) fn sellable_when_empty(&self, id: u64) -> bool {
+        self.holds_items(id)
+            && self
+                .ware(id)
+                .is_some_and(|name| self.trade_base(name).is_some())
+    }
+
+    /// The type that a sale of this item would add to a stock, whatever is
+    /// inside it.
+    fn ware(&self, id: u64) -> Option<&str> {
         let item = self.instance(id)?;
         let batch = self.items.batch(id)?.1;
         let def = self.item_definition(item.kind)?;
         if item.position.is_some()
-            || !self.transferable(id, Transfer::Sale)
+            || !self.fit_for_transfer(id, Transfer::Sale)
             || batch.damage != 0
             || self
                 .food_for_npc(id)

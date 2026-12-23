@@ -169,6 +169,29 @@ impl Nests {
         }
     }
 
+    /// The same table for items whose ids all rose by `offset`: the items,
+    /// their parents and the liquid in each nested vessel.
+    pub(super) fn shifted(mut self, offset: u64) -> Self {
+        let raise = |(id, mut nested): (u64, Nested)| {
+            nested.parent += offset;
+            if let Some(liquid) = &mut nested.batch.contents {
+                liquid.id += offset;
+            }
+            (id + offset, nested)
+        };
+        self.items = self.items.into_iter().map(raise).collect();
+        self.inside = (self.inside.into_iter())
+            .map(|(parent, list)| (parent + offset, list.iter().map(|id| id + offset).collect()))
+            .collect();
+        self
+    }
+
+    /// Take over the table of another map. The ids of the two are disjoint.
+    pub(super) fn extend(&mut self, other: Self) {
+        self.items.extend(other.items);
+        self.inside.extend(other.inside);
+    }
+
     pub(super) fn batches(&self) -> impl Iterator<Item = (u64, &Batch)> {
         self.items.iter().map(|(&id, n)| (id, &n.batch))
     }

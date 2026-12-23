@@ -1,6 +1,6 @@
 //! Dialogue, equipment offers, mission conditions and finite barter stock.
 use super::{distance, events::Phase, Duty, Gift, Goal, QuestStatus, Reputation, World, MAX_STOCK};
-use crate::{community::Camp, random::Random, Freshness, MOVES_PER_TURN};
+use crate::{community::Camp, random::Random, world::gates, Freshness, MOVES_PER_TURN};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -245,6 +245,14 @@ impl World<'_> {
     /// item from a sale.
     pub fn npc_refuses_state(&self, id: u32, item: u64) -> bool {
         self.item_state(item).is_some() && self.plain_price(id, item).is_some()
+    }
+
+    /// Whether only its contents keep this container from a sale.
+    pub fn npc_refuses_contents(&self, id: u32, item: u64) -> bool {
+        self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES)
+            && self.npc(id).is_some()
+            && !self.occupied_carrier(item)
+            && self.sellable_when_empty(item)
     }
 
     fn plain_price(&self, id: u32, item: u64) -> Option<u32> {

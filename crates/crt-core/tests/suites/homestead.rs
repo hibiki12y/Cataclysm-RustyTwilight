@@ -5,6 +5,8 @@
 mod community;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../nested_moves.rs"]
+mod nested_moves;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_refrigeration.rs"]
