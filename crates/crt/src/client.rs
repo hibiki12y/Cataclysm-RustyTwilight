@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     controls::{panels::Gone, Mode, Notice, Session},
-    view::screen::scrollable,
+    view::{screen::scrollable, Language, View, MIN_COLS, MIN_ROWS},
 };
 use pointer::Act;
 use slots::{Action, Slots, Storage};
@@ -140,8 +140,6 @@ pub(crate) enum Reply {
     Confirm,
     /// Nothing was recorded for the refused part, and a route has ended. A
     /// refused text leaves its field as it was.
-    // The terminal shows no reason, so only SDL and the tests read it.
-    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
     Quit,
 }
@@ -273,9 +271,52 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         cmd => Some(Act::Command(cmd)),
     };
-    act.map_or(Reply::Ignored, |act| {
-        run(act, game, desk).unwrap_or_else(Reply::Refused)
-    })
+    let Some(act) = act else {
+        return Reply::Ignored;
+    };
+    let before = game.notice.clone();
+    let unanswered = game.refused.take();
+    match run(act, game, desk) {
+        Ok(Reply::Quit) => {
+            game.refused = unanswered;
+            Reply::Quit
+        }
+        Ok(reply) => reply,
+        Err(refusal) => {
+            answer_refusal(game, before, refusal.kind);
+            Reply::Refused(refusal)
+        }
+    }
+}
+
+/// Let the screens say that the last command was refused. An older message must
+/// not read like its answer. A rejected entry keeps the words about it.
+fn answer_refusal(game: &mut Session, before: Option<Notice>, kind: Refused) {
+    if game.notice == before && !game.editing() {
+        game.notice = None;
+    }
+    // A notice of this command or a reason inside the panel is the answer.
+    let said = game.notice.is_some() || panel_says_why(game);
+    game.refused = Some((!said).then_some(kind));
+}
+
+/// Whether the open panel draws a reason for this refusal. The picture without
+/// its reasons then differs. Panels set their flags also where they draw none.
+fn panel_says_why(game: &mut Session) -> bool {
+    let draw = |game: &Session| {
+        let view = View {
+            language: Language::default(),
+            color: false,
+        };
+        view.frame(game, MIN_COLS, MIN_ROWS)
+    };
+    let shown = draw(game);
+    let flags = game.blocked_flags().map(|flag| std::mem::take(flag));
+    let quiet = draw(game);
+    for (flag, was) in game.blocked_flags().into_iter().zip(flags) {
+        *flag = was;
+    }
+    shown != quiet
 }
 
 /// A successful key is also the moment at which an autosave can be due.

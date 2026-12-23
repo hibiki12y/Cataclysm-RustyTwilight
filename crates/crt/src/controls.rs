@@ -54,7 +54,7 @@ use crt_core::character::{MoraleSource, Training};
 use crt_core::{vehicles::DoorRefusal, Action, BodyPart, Direction, Item, Outcome, World};
 
 use crate::{
-    client::Question,
+    client::{Question, Refused},
     messages::{Message, Told},
     mission::Mission,
     view::marks::Tone,
@@ -308,6 +308,9 @@ pub struct Session<'a> {
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
     pub(crate) notice: Option<Notice>,
+    /// The last command of a front end was refused. The inner value is what the
+    /// notice row says, unless the session has answered itself. Never saved.
+    pub(crate) refused: Option<Option<Refused>>,
     /// Asked by the client layer alone. A replay never asks, and neither the
     /// recorded keys nor a save know about it.
     pub(crate) question: Option<Question>,
@@ -360,6 +363,7 @@ impl<'a> Session<'a> {
             stair_push: None,
             sleeping: false,
             notice: None,
+            refused: None,
             question: None,
             panel: PanelMenu::default(),
             report: None,
@@ -467,12 +471,21 @@ impl<'a> Session<'a> {
     /// The reason under a menu for its last refusal is not part of a save.
     /// Take it off, so that a resumed game shows the same screen.
     pub(crate) fn forget_refusals(&mut self) {
-        self.tactics.blocked = false;
-        self.community.blocked = false;
-        self.homestead.blocked = false;
-        self.vehicle.blocked = false;
-        self.powers.blocked = false;
-        self.mobility.blocked = false;
+        for flag in self.blocked_flags() {
+            *flag = false;
+        }
+    }
+
+    /// The menus that keep a reason for their last refusal.
+    pub(crate) fn blocked_flags(&mut self) -> [&mut bool; 6] {
+        [
+            &mut self.tactics.blocked,
+            &mut self.community.blocked,
+            &mut self.homestead.blocked,
+            &mut self.vehicle.blocked,
+            &mut self.powers.blocked,
+            &mut self.mobility.blocked,
+        ]
     }
 
     /// A crossing is a mission operation shared by two maps. On a rejected

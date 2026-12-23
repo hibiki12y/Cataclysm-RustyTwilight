@@ -462,6 +462,8 @@ impl Client {
             storage,
         };
         let reply = client::apply(cmd, game, desk);
+        // The window says it in its own line.
+        game.refused = None;
         let mut silent = false;
         match &reply {
             Reply::Quit => return reply,

@@ -5,7 +5,7 @@
 use serde::Serialize;
 use unicode_width::UnicodeWidthStr;
 
-use super::{panels, View};
+use super::{fit_name, panels, View};
 use crate::{
     client::Command,
     controls::{Mode, Session, VehicleInput},
@@ -287,6 +287,12 @@ impl View {
     fn assemble(&self, game: &Session, size: (u16, u16), draw_map: bool) -> Screen {
         let raw = self.frame_content(game, size.0, size.1, draw_map);
         let mut screen = Screen::parse(&raw, game, size);
+        // One place for every screen, over whatever the notice row showed.
+        if let Some(Some(kind)) = game.refused {
+            let (tone, text) = self.refusal(kind);
+            let painted = self.paint(tone.ink(), fit_name(&text, usize::from(size.0)));
+            screen.notice = spans(&painted).0.pop();
+        }
         // The rows of a list already know what they are and what they send.
         let made = self.list_rows(game, size.0, size.1);
         for (row, made) in screen.body.iter_mut().zip(made.into_iter().flatten()) {

@@ -465,7 +465,7 @@ fn interact<'a>(
         let Some(cmd) = keyboard.command(key, waited, next, session, view.language, size)? else {
             continue;
         };
-        // A refused key shows nothing in live play. Replays report it as an error.
+        // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
             slots: &mut slots,
             walk: &mut walk,
