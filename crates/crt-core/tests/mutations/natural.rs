@@ -680,6 +680,31 @@ fn burden_slows_a_throw() {
     assert_eq!(cost(0) - cost(10), 20);
 }
 
+/// What: the burden of the arms on the spread of a shot. Why: BN adds a fifth
+/// of both arms to the dispersion and athletics lowers the burden. How: CHITIN3
+/// gives each arm 10, which swimming 10 removes. The skills of shooting stay
+/// the same, so the spread differs by 20 / 5, and the preview shows its
+/// maximum, which is twice the sum.
+#[test]
+fn burden_widens_a_shot() {
+    let spread = |swimming| {
+        let body = Body { swimming, ..PLAIN };
+        let mut w = body.world(&["CHITIN3"], 1);
+        w.enable_ranged().unwrap();
+        let mut take = |name: &str| {
+            let id = w.place_single_by_id(p(1), name).unwrap();
+            w.apply(Action::Pickup(id));
+            id
+        };
+        let gun = take("shotgun_s");
+        take("shot_00");
+        w.apply(Action::ToggleInstance(gun));
+        w.apply(Action::Reload);
+        w.shot_preview(p(4)).unwrap().dispersion
+    };
+    assert_eq!(spread(0) - spread(10), 8);
+}
+
 /// What: horns against a hostile resident. Why: BN attacks people with them
 /// too, and the record must load again. How: strike a bandit beside the
 /// survivor until a horn is on record.
