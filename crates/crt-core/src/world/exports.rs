@@ -89,6 +89,8 @@ pub use super::items::ItemInstance;
 pub use super::items::ItemUse;
 pub use super::items::LiquidStack;
 pub use super::items::RangedWeaponState;
+pub use super::items::ResumeDenial;
+pub use super::items::UnfinishedItem;
 pub use super::items::UseDenial;
 pub use super::items::UseReport;
 pub use super::items::WaterPurification;

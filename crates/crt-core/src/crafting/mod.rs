@@ -451,6 +451,14 @@ pub struct CraftActivity {
     pub origin: crate::Point,
     pub(crate) started: u64,
     pub(crate) rules: u64,
+    /// The number of the unfinished item that became this job. The item is
+    /// gone. Such a job may have done no work yet.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) imported: Option<u64>,
 }
 
 fn no_adjustment(n: &i64) -> bool {

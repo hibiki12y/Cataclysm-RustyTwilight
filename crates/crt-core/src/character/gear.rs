@@ -131,6 +131,13 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub corpse: Option<CorpseState>,
+    /// The work inside an item of type `craft`.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub craft: Option<Box<super::UnfinishedCraft>>,
 }
 
 impl NativeItemState {
@@ -164,11 +171,13 @@ impl NativeItemState {
                 .iter()
                 .map(|(name, value)| name.len() + value.len())
                 .sum::<usize>()
+                + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
+            && self.craft.as_ref().map_or(true, |c| c.valid())
             && self
                 .magazine
                 .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.valid())
+                .map_or(true, |m| m.magazine.is_none() && m.craft.is_none() && m.valid())
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
     }
 }

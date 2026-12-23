@@ -3,7 +3,7 @@
 //! they come back with their names, filters and dirt.
 use super::World;
 use crate::{
-    character::{NativeItemState, RobotItemState},
+    character::{NativeItemState, RobotItemState, StartingItem},
     world::items::{GasMask, GunCondition},
     Item,
 };
@@ -30,6 +30,20 @@ pub(super) struct OwnState {
 }
 
 impl OwnState {
+    /// The state of an ingredient as BN wrote it on a row of an unfinished
+    /// item. None when the row has none.
+    pub(super) fn of_gear(gear: &StartingItem) -> Option<Box<Self>> {
+        let state = Self {
+            native: gear.native.clone().and_then(NativeItemState::nonempty),
+            robot: gear.robot.clone(),
+            gas_mask: gear.gas_mask,
+            relic_turn: gear.relic_turn,
+            gun_condition: gear.gun_condition,
+            fire_mode: gear.fire_mode.clone(),
+        };
+        (state != Self::default()).then(|| Box::new(state))
+    }
+
     /// The rules for the same state of a loose item, see restore_object.
     pub(super) fn validate(&self, w: &World<'_>, kind: Item, charges: Option<u32>) -> Result<()> {
         let data = w.map().catalog();
@@ -48,6 +62,7 @@ impl OwnState {
             ensure!(
                 state.valid()
                     && state.magazine.is_none()
+                    && state.craft.is_none()
                     && state.conjured.is_none()
                     && state.running.is_none(),
                 "invalid item state"

@@ -21,6 +21,7 @@ use crate::{
     Calendar, Catalog, MapLibrary, Survivor,
 };
 pub use gear::{CorpseState, NativeItemState, RobotItemState, StartingItem};
+pub use unfinished::{CachedTool, UnfinishedCraft};
 pub use select::{Attributes, CharacterOptions, Points};
 
 pub(crate) const RECORDS: Selection = optional::all(KINDS);

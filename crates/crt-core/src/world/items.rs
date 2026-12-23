@@ -11,6 +11,7 @@ mod combat_tools;
 mod commerce;
 mod crafting;
 pub(in crate::world) use crafting::Unfinished;
+pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
 mod fire;
 mod firing;
