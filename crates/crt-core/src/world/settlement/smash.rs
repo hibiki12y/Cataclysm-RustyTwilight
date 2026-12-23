@@ -5,14 +5,15 @@
 //! nothing else moved. From that wave on such a tile leaves the roof of the
 //! floor below or plain ground, and a tile that carried a roof takes its
 //! surroundings along with the odds of BN `map::collapse_check`. The tiles
-//! that changed are ordinary edits of their floor, so a save needs no more.
+//! that changed are ordinary edits of their floor. What lost its support is
+//! kept in [`super::overhead`] for a storey that is visited later.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 
-use super::{index, point, World};
+use super::{index, overhead::Overhead, World};
 use crate::{
     overmap::{LevelCoord, Vertical},
     random::Random,
@@ -73,6 +74,15 @@ struct Gap {
     /// One round of tests for each support lost here, the current one last.
     /// The value tells whether a wall above can follow.
     rounds: Vec<bool>,
+}
+
+/// What breaking a floor down to the ground did.
+#[derive(Default)]
+struct Razed {
+    /// How often the tile stopped carrying a roof.
+    lost: usize,
+    /// The hole in the storey below, if the floor broke through.
+    below: Option<Gap>,
 }
 
 /// Roll what remains of a broken tile before the tile itself changes.
@@ -315,7 +325,7 @@ impl<'a> World<'a> {
         range
     }
 
-    fn level_of(&self, zone: &str) -> i8 {
+    pub(super) fn level_of(&self, zone: &str) -> i8 {
         let Some(map) = self.zone_map(zone) else {
             return 0;
         };
@@ -324,7 +334,7 @@ impl<'a> World<'a> {
 
     /// The visited floor whose squares lie exactly above or below this one.
     /// Joined buildings and the valley place their floors differently.
-    fn floor_beside(&self, zone: &str, dir: Vertical) -> Option<String> {
+    pub(super) fn floor_beside(&self, zone: &str, dir: Vertical) -> Option<String> {
         let map = self.zone_map(zone)?;
         let up = dir == Vertical::Up;
         let other = if let Some(native) = &map.native {
@@ -435,7 +445,7 @@ impl<'a> World<'a> {
                 c.terrain.flags.contains(flag) && (t == spot.at || supports(c.terrain))
             });
             if falls && fallen.insert(next.clone()) {
-                gaps.extend(self.cave_in(next, rolls, hurts));
+                self.cave_in(next, rolls, hurts, &mut gaps);
             }
         }
     }
@@ -453,49 +463,122 @@ impl<'a> World<'a> {
 
     /// Break a tile down to rubble. It opens a gap if it carried something.
     /// BN tests the neighbors once for the tile that breaks and once for the
-    /// place, so both rounds count.
-    fn cave_in(&mut self, spot: Spot, rolls: &mut Random, hurts: &mut Vec<Hurt>) -> Option<Gap> {
-        let before = self.cell_at(&spot)?.terrain;
-        let lost = self.raze(&spot, rolls);
+    /// place, so both rounds count. A hole in the storey below comes first.
+    fn cave_in(
+        &mut self,
+        spot: Spot,
+        rolls: &mut Random,
+        hurts: &mut Vec<Hurt>,
+        gaps: &mut Vec<Gap>,
+    ) {
+        let Some(before) = self.cell_at(&spot).map(|c| c.terrain) else {
+            return;
+        };
+        let Razed { lost, below } = self.raze(&spot, rolls);
         self.crush(&spot, rolls, hurts);
         self.cover_with_rubble(&spot);
-        let after = self.cell_at(&spot)?.terrain;
+        let gone = !self.cell_at(&spot).is_some_and(|c| supports(c.terrain));
         let mut rounds = Vec::new();
-        if supports(before) && !supports(after) {
+        if supports(before) && gone {
             rounds.push(before.flags.contains("WALL"));
         }
         rounds.extend(vec![true; lost]);
-        (!rounds.is_empty()).then(|| self.gap(spot, rounds))
+        if !rounds.is_empty() {
+            gaps.push(self.gap(spot, rounds));
+        }
+        gaps.extend(below);
     }
 
-    /// BN `map::destroy`. Return how often the tile stopped carrying a roof.
-    fn raze(&mut self, spot: &Spot, rolls: &mut Random) -> usize {
+    /// BN `map::destroy`.
+    fn raze(&mut self, spot: &Spot, rolls: &mut Random) -> Razed {
         let solid = self.cell_at(spot).is_some_and(|c| c.move_cost().is_none());
-        let mut lost = 0;
+        let mut razed = Razed::default();
         for _ in 0..LAYERS {
             let Some(cell) = self.cell_at(spot) else {
                 break;
             };
-            let Ok((next, bash)) = self.wreckage(&spot.zone, spot.at, cell, true) else {
+            let Ok((mut next, bash)) = self.wreckage(&spot.zone, spot.at, cell, true) else {
                 break;
             };
             let id = |c: Cell<'_>| (c.terrain.id.clone(), c.furniture.map(|f| f.id.clone()));
             if id(next) == id(cell) {
                 break;
             }
-            lost += usize::from(supports(cell.terrain) && !supports(next.terrain));
-            let drops = debris(bash, rolls);
-            self.clear_away(spot, next);
-            if next.terrain.cost > 0 {
-                for (name, count) in drops {
-                    self.scatter(spot, name, count);
+            if bash.below && matches!(bash.terrain.as_deref(), None | Some("t_null")) {
+                razed.below = self.break_through(spot, rolls);
+                if razed.below.is_some() {
+                    // The tile shows what is left below until it opens.
+                    next.terrain = self.floor_over(&spot.zone, spot.at).unwrap_or(next.terrain);
                 }
             }
-            if solid && next.move_cost().is_some() {
+            razed.lost += usize::from(supports(cell.terrain) && !supports(next.terrain));
+            self.replace(spot, next, debris(bash, rolls));
+            if razed.below.is_some() || solid && next.move_cost().is_some() {
                 break;
             }
         }
-        lost
+        razed
+    }
+
+    fn replace(&mut self, spot: &Spot, cell: Cell<'a>, drops: Vec<(&str, u16)>) {
+        self.clear_away(spot, cell);
+        if cell.terrain.cost > 0 {
+            for (name, count) in drops {
+                self.scatter(spot, name, count);
+            }
+        }
+    }
+
+    /// BN `map::bash_ter_success` for a floor marked `bash_below`: whatever
+    /// had a roof below it breaks too, until nothing holds the floor up. A
+    /// storey nobody has visited counts as solid ground, stairs hold, and the
+    /// surface never falls into a cellar.
+    fn break_through(&mut self, spot: &Spot, rolls: &mut Random) -> Option<Gap> {
+        if self.level_of(&spot.zone) == 0 {
+            return None;
+        }
+        let lower = Spot {
+            zone: self.floor_beside(&spot.zone, Vertical::Down)?,
+            at: spot.at,
+        };
+        let holds = |c: Cell<'_>| c.terrain.roof.is_some() || c.terrain.cost <= 0;
+        let old = self.cell_at(&lower)?;
+        if stairs(old) || old.terrain.roof.is_none() {
+            return None;
+        }
+        let mut rounds = Vec::new();
+        for _ in 0..LAYERS {
+            let cell = self.cell_at(&lower).filter(|&c| holds(c));
+            let Some(cell) = cell else { break };
+            // Only the terrain breaks. Furniture sinks with it.
+            let bare = Cell {
+                furniture: None,
+                ..cell
+            };
+            let Ok((next, bash)) = self.wreckage(&lower.zone, lower.at, bare, true) else {
+                break;
+            };
+            if next.terrain.id == cell.terrain.id {
+                break;
+            }
+            if supports(cell.terrain) && !supports(next.terrain) {
+                rounds.push(true);
+            }
+            let next = Cell {
+                furniture: cell.furniture,
+                ..next
+            };
+            self.replace(&lower, next, debris(bash, rolls));
+        }
+        if !rounds.is_empty() {
+            return Some(self.gap(lower, rounds));
+        }
+        // Without a support there is no neighbor to test, only the hole.
+        let through = !self.cell_at(&lower).is_some_and(holds);
+        through.then(|| Gap {
+            squares: Vec::new(),
+            ..self.gap(lower, rounds)
+        })
     }
 
     fn cover_with_rubble(&mut self, spot: &Spot) {
@@ -579,6 +662,10 @@ impl<'a> World<'a> {
     /// The surface itself stays: the floor under a street is not modelled as
     /// a ledge.
     fn open_above(&mut self, lower: &Spot, rolls: &mut Random, hurts: &mut Vec<Hurt>) {
+        if self.level_of(&lower.zone) == -1 {
+            return;
+        }
+        self.record_overhead(&lower.zone, lower.at, Overhead::Open);
         let Some(zone) = self.floor_beside(&lower.zone, Vertical::Up) else {
             return;
         };
@@ -588,7 +675,7 @@ impl<'a> World<'a> {
             return;
         };
         let open = cell.terrain.flags.contains("NO_FLOOR") && cell.furniture.is_none();
-        if open || self.level_of(&upper.zone) == 0 {
+        if open {
             return;
         }
         let (landing, storeys) = self.footing_below(lower);
@@ -779,40 +866,13 @@ impl<'a> World<'a> {
         }
     }
 
-    /// A floor that is visited later, or that somebody has left since, still
-    /// has the tiles over broken supports. Open those nobody worked on, and
-    /// tell whether there were any.
-    pub(super) fn settle_floor(&mut self) -> bool {
-        if !self.in_wave(WAVE) {
-            return false;
-        }
-        let upper = self.active_zone().to_owned();
-        if self.level_of(&upper) == 0 {
-            return false;
-        }
-        let Some(zone) = self.floor_beside(&upper, Vertical::Down) else {
-            return false;
-        };
-        let sites = &self.settlement.as_ref().expect("settlement").zones;
-        let (Some(below), Some(here)) = (sites.get(&zone), sites.get(&upper)) else {
-            return false;
-        };
-        let data = self.map.catalog();
-        let gone: Vec<_> = below
-            .changes
-            .iter()
-            .filter(|(i, edit)| !here.changes.contains_key(i) && edit.lost_support(data))
-            .map(|(&i, _)| point(&self.map, i))
-            .collect();
-        let known = here.changes.len();
-        // Creatures on the survivor's own floor hold their tiles, so nothing
-        // here is hurt or rolls dice.
+    /// Open a tile whose support broke while nobody was on its floor.
+    /// Creatures on the survivor's own floor hold their tiles, so nothing
+    /// there is hurt or rolls dice.
+    pub(super) fn open_left_behind(&mut self, below: &str, at: Point) {
         let mut rolls = self.settlement.as_ref().expect("settlement").rolls;
-        for at in gone {
-            let zone = zone.clone();
-            self.open_above(&Spot { zone, at }, &mut rolls, &mut Vec::new());
-        }
-        self.site_mut().changes.len() != known
+        let zone = below.to_owned();
+        self.open_above(&Spot { zone, at }, &mut rolls, &mut Vec::new());
     }
 }
 

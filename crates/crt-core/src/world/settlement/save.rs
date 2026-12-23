@@ -106,14 +106,7 @@ impl<'a> World<'a> {
             };
             map.rebuild_tile(p, tile);
         }
-        // A snapshot taken in this process still knows the ceilings of its
-        // own map. The fresh one has all of them.
-        site.ceilings.clear();
-        for i in site.changes.keys().copied().collect::<Vec<_>>() {
-            if collapses {
-                site.sync_ceiling(map, i);
-            }
-        }
+        site.restore_overhead(map, collapses)?;
         for (&i, crop) in &site.crops {
             ensure!(
                 i < len

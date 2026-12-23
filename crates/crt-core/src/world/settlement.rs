@@ -10,6 +10,7 @@ mod crops;
 mod fluid;
 mod grid;
 mod network;
+mod overhead;
 pub use network::WirePlan;
 pub(super) use network::Wiring;
 mod save;
@@ -24,7 +25,7 @@ use super::{items::has_flag, World};
 use crate::{
     crafting::{Consumption, RecipeCatalog},
     random::Random,
-    Calendar, Catalog, Cell, Device, Map, Point, MOVES_PER_TURN,
+    Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
 pub use construction::BuildReport;
@@ -61,8 +62,10 @@ struct Site {
     tanks: BTreeMap<u32, fluid::Tank>,
     #[serde(skip)]
     devices: BTreeMap<u32, Device>,
-    /// Squares of an imported map whose saved ceiling is gone, and whether
-    /// they lay under the open sky before. Found again from the changes.
+    /// Squares where a collapse or a construction changed what is above.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    overhead: BTreeMap<u32, overhead::Overhead>,
+    /// Whether those squares of an imported map lay under the open sky before.
     #[serde(skip)]
     ceilings: BTreeMap<u32, bool>,
 }
@@ -90,17 +93,6 @@ struct Edit {
     current: Tile,
 }
 
-impl Edit {
-    /// Whether this tile carried a roof before the work and no longer does.
-    fn lost_support(&self, data: &Catalog) -> bool {
-        let carries = |tile: &Tile| {
-            data.terrain(&tile.terrain)
-                .is_some_and(|t| t.flags.contains("SUPPORTS_ROOF"))
-        };
-        carries(&self.original) && !carries(&self.current)
-    }
-}
-
 pub(super) fn index(map: &Map<'_>, p: Point) -> u32 {
     u32::from(p.y) * u32::from(map.width()) + u32::from(p.x)
 }
@@ -111,18 +103,6 @@ pub(super) fn point(map: &Map<'_>, i: u32) -> Point {
         x: (i % width) as u16,
         y: (i / width) as u16,
     }
-}
-
-/// Change whether a square of an imported map is open to the sky, and return
-/// what it was. `None` for a map without a mask.
-fn expose(map: &mut Map<'_>, i: u32, open: bool) -> Option<bool> {
-    let p = point(map, i);
-    let native = std::sync::Arc::make_mut(map.native.as_mut()?);
-    let row = &mut native.sky.get_mut(&(p.x / 12, p.y / 12))?[usize::from(p.y % 12)];
-    let bit = 1 << (p.x % 12);
-    let was = *row & bit != 0;
-    *row = if open { *row | bit } else { *row & !bit };
-    Some(was)
 }
 
 fn range(a: Point, b: Point) -> u16 {
@@ -148,7 +128,7 @@ impl Settlement {
         site.check_fixture(i)?;
         site.set_tile(map, at, cell);
         site.changes.remove(&i);
-        site.close_ceiling(map, i);
+        site.reset_overhead(map, i);
         Ok(())
     }
 
@@ -231,7 +211,7 @@ impl Settlement {
                 site.changes.remove(&i);
             }
         }
-        site.close_ceiling(map, i);
+        site.reset_overhead(map, i);
         Ok(())
     }
 }
@@ -259,23 +239,6 @@ impl Site {
             self.changes.remove(&i);
         }
         self.update_fixture(i, old, cell);
-    }
-
-    /// A roof that lost its support lets the sky in. Generated maps read
-    /// that from the terrain, but imported ones keep a mask of their ceilings.
-    fn sync_ceiling(&mut self, map: &mut Map<'_>, i: u32) {
-        let data = map.catalog();
-        if !self.changes.get(&i).is_some_and(|e| e.lost_support(data)) {
-            self.close_ceiling(map, i);
-        } else if let Some(was) = expose(map, i, true) {
-            self.ceilings.entry(i).or_insert(was);
-        }
-    }
-
-    fn close_ceiling(&mut self, map: &mut Map<'_>, i: u32) {
-        if let Some(was) = self.ceilings.remove(&i) {
-            expose(map, i, was);
-        }
     }
 
     fn update_fixture(&mut self, i: u32, old: Cell<'_>, cell: Cell<'_>) {
@@ -456,7 +419,14 @@ impl<'a> World<'a> {
     /// Change a tile of any visited floor. Crops of a tile that turns into
     /// something else are up to the caller.
     fn edit_floor(&mut self, zone: &str, p: Point, cell: Cell<'a>) -> Result<()> {
-        let collapses = self.in_wave(smash::WAVE);
+        let (map, site) = self.floor_parts(zone)?;
+        site.set_tile(map, p, cell);
+        site.stored_kj = site.stored_kj.min(site.capacity());
+        Ok(())
+    }
+
+    /// The map of a visited floor together with its record.
+    fn floor_parts(&mut self, zone: &str) -> Result<(&mut Map<'a>, &mut Site)> {
         let map = if zone == self.zones.active.as_deref().unwrap_or("valley") {
             &mut self.map
         } else {
@@ -464,13 +434,7 @@ impl<'a> World<'a> {
             &mut std::sync::Arc::make_mut(parked).map
         };
         let sites = &mut self.settlement.as_mut().context("no settlement")?.zones;
-        let site = sites.get_mut(zone).context("missing settlement")?;
-        site.set_tile(map, p, cell);
-        if collapses {
-            site.sync_ceiling(map, index(map, p));
-        }
-        site.stored_kj = site.stored_kj.min(site.capacity());
-        Ok(())
+        Ok((map, sites.get_mut(zone).context("missing settlement")?))
     }
 
     pub(super) fn enter_settlement(&mut self, start: u64) {

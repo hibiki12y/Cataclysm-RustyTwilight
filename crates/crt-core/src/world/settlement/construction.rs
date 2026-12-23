@@ -108,7 +108,7 @@ impl<'a> World<'a> {
         self.work(self.construction_time(plan.duration_moves))?;
         let completed = self.hp > 0 && self.work_site_clear(p);
         if completed {
-            self.edit_site(p, cell);
+            self.finish_build(p, plan, cell);
         }
         Ok(BuildReport {
             moves: (self.elapsed_moves - start) as u32,

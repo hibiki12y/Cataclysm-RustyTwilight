@@ -1,10 +1,13 @@
 //! Walls that carry a roof, what comes down when they break, and the floors
 //! above and below them in a save.
 
-use crt_core::{Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor};
+use crt_core::{
+    crafting::RecipeCatalog, Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point,
+    Survivor,
+};
 use crt_core::{Wave, World};
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 const GROUND: &str = "frontier/1/0";
 const UPPER: &str = "level/1/0/1";
@@ -56,6 +59,15 @@ fn rules(held: u16) -> Catalog {
             {"type":"furniture","id":"f_barrier","name":"barrier","symbol":"b","move_cost_mod":0,"required_str":-1,"flags":["TRANSPARENT","BLOCKSDOOR"]},
             {"type":"GENERIC","id":"splinter","weight":"1 g","volume":"5 ml"},
             {"type":"GENERIC","id":"anvil","weight":"100 g","volume":"100 ml"},
+            tile("t_cave", 2, json!(["TRANSPARENT","FLAT","SUPPORTS_ROOF","COLLAPSES"]), json!("t_flat_roof"), {
+                let mut b = bash("t_null");
+                b["bash_below"] = json!(true);
+                b
+            }),
+            {"type":"construction","id":"glaze","pre_terrain":"t_wall","post_terrain":"t_door","time":"1 m"},
+            {"type":"construction","id":"thin_wall","pre_special":"check_empty","post_terrain":"t_deck","time":"1 m"},
+            {"type":"construction","id":"wall","pre_special":"check_empty","post_terrain":"t_wall","time":"1 m"},
+            {"type":"construction","id":"cover","pre_terrain":"t_open_air","post_terrain":"t_flat_roof","time":"1 m"},
             {"type":"MONSTER","id":"walker","hp":200,"speed":100,"vision_day":10,"vision_night":10,"aggression":100,"morale":100,"melee_skill":0,"melee_dice":0,"melee_dice_sides":0,"flags":["SEES"]},
             {"type":"MONSTER","id":"riser","copy-from":"walker","hp":1,"speed":1,"material":"flesh","weight":"80 kg","flags":["SEES","REVIVES"]},
             {"type":"MONSTER","id":"chick","copy-from":"riser","flags":["SEES","FLIES"]},
@@ -76,7 +88,7 @@ fn place<'a>(data: &'a Catalog, rows: [&str; 3], at: Point) -> World<'a> {
         "rows": rows,
         "fill_ter": "t_dirt",
         "terrain": {
-            "W":"t_wall","f":"t_floor","l":"t_loft","o":"t_pillar","=":"t_flat_roof","+":"t_door","d":"t_deck"
+            "W":"t_wall","f":"t_floor","l":"t_loft","o":"t_pillar","=":"t_flat_roof","+":"t_door","d":"t_deck","c":"t_cave","a":"t_open_air"
         },
         "furniture": {"b":"f_barrier"},
     }))
@@ -309,6 +321,214 @@ fn an_upper_storey_follows_its_support() {
         assert_eq!(w.apply(Action::Wait), Outcome::Waited);
     }
     assert_eq!(saved(&late), saved(&w));
+}
+
+/// Finish a construction beside the survivor.
+fn build(w: &mut World<'_>, at: Point, id: &str) {
+    let report = w.construct(at, id, &BTreeMap::new(), &RecipeCatalog::default());
+    assert!(report.unwrap().completed, "{id}");
+}
+
+/// Go to a floor and let one turn pass there.
+fn look(w: &mut World<'static>, id: &str, floors: fn(&str) -> World<'static>) {
+    let known = w.zone_map(id).is_some();
+    w.enter_zone(id, (!known).then(|| floors(id))).unwrap();
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+}
+
+/// A building site has to be free of debris.
+fn clear(w: &mut World<'_>, at: Point) {
+    let debris: Vec<_> = w
+        .instances()
+        .filter(|i| i.position == Some(at))
+        .map(|i| i.id)
+        .collect();
+    for id in debris {
+        assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    }
+}
+
+/// Glazing a frame or framing a thin wall on a floor leaves a tile that
+/// carries less than before. The survivor builds around the roof, so the
+/// storey above and what lies there stay. Look at it before and after the
+/// work, only after it, and after a reload.
+#[test]
+fn building_work_never_opens_the_floor_above() {
+    fn floors(id: &str) -> World<'static> {
+        match id {
+            GROUND => place(data(), [".f...", ".W...", "....."], p(0, 1)),
+            _ => place(data(), ["=====", "=====", "====="], p(3, 1)),
+        }
+    }
+    const FLOOR: Point = p(1, 0);
+    for visited in [true, false] {
+        let mut w = in_ground_floor(EMPTY);
+        look(&mut w, GROUND, floors);
+        if visited {
+            look(&mut w, UPPER, floors);
+            for at in [WALL, FLOOR] {
+                w.place_item_by_id(at, "anvil", 1).unwrap();
+            }
+            look(&mut w, GROUND, floors);
+        }
+        build(&mut w, WALL, "glaze");
+        build(&mut w, FLOOR, "thin_wall");
+        assert_eq!(terrain(&w, GROUND, WALL), "t_door");
+        assert_eq!(terrain(&w, GROUND, FLOOR), "t_deck");
+        let mut copy = resume(&w, in_ground_floor(EMPTY), floors);
+        for w in [&mut w, &mut copy] {
+            look(w, UPPER, floors);
+            for at in [WALL, FLOOR] {
+                assert_eq!(terrain(w, UPPER, at), "t_flat_roof", "{visited}");
+                assert_eq!(amount(w, at, "anvil"), u16::from(visited));
+            }
+        }
+        assert_eq!(saved(&copy), saved(&w));
+    }
+}
+
+/// A new wall brings its roof along and closes the hole that the old one
+/// left, on a storey that was there as well as on one seen later. The roof
+/// also covers a square that never had one. When that wall breaks again, the
+/// hole is back.
+#[test]
+fn a_new_wall_closes_the_hole_above_it() {
+    fn floors(id: &str) -> World<'static> {
+        match id {
+            UPPER => place(data(), ["=a===", "=====", "====="], p(3, 1)),
+            _ => tower(id),
+        }
+    }
+    const YARD: Point = p(1, 0);
+    // Mobility turns the work into a job that can be interrupted.
+    for (visited, jobs) in [(true, false), (false, false), (true, true)] {
+        let new = || {
+            let mut w = in_ground_floor(EMPTY);
+            if jobs {
+                w.enable_mobility(0).unwrap();
+            }
+            w
+        };
+        let mut w = new();
+        look(&mut w, GROUND, floors);
+        if visited {
+            look(&mut w, UPPER, floors);
+            look(&mut w, GROUND, floors);
+        }
+        assert!(w.bash_at(WALL).unwrap());
+        if visited {
+            assert_eq!(terrain(&w, UPPER, WALL), "t_open_air");
+        }
+        clear(&mut w, WALL);
+        for at in [WALL, YARD] {
+            build(&mut w, at, "wall");
+        }
+        let mut w = resume(&w, new(), floors);
+        look(&mut w, UPPER, floors);
+        for at in [WALL, YARD] {
+            assert_eq!(terrain(&w, UPPER, at), "t_flat_roof", "{visited} {jobs}");
+        }
+        look(&mut w, GROUND, floors);
+        for at in [WALL, YARD] {
+            assert!(w.bash_at(at).unwrap());
+        }
+        look(&mut w, UPPER, floors);
+        for at in [WALL, YARD] {
+            assert_eq!(terrain(&w, UPPER, at), "t_open_air", "{visited} {jobs}");
+        }
+        resume(&w, new(), floors);
+    }
+}
+
+/// Somebody can also lay a floor over the hole from above. It is the tile
+/// that was there before the collapse, and it has to stay.
+#[test]
+fn a_floor_laid_over_a_hole_stays() {
+    fn floors(id: &str) -> World<'static> {
+        match id {
+            UPPER => place(data(), ["=====", "=====", "====="], p(0, 1)),
+            _ => tower(id),
+        }
+    }
+    let mut w = in_ground_floor(EMPTY);
+    look(&mut w, GROUND, floors);
+    assert!(w.bash_at(WALL).unwrap());
+    look(&mut w, UPPER, floors);
+    assert_eq!(terrain(&w, UPPER, WALL), "t_open_air");
+    build(&mut w, WALL, "cover");
+    let mut copy = resume(&w, in_ground_floor(EMPTY), floors);
+    for w in [&mut w, &mut copy] {
+        assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+        assert_eq!(terrain(w, UPPER, WALL), "t_flat_roof");
+    }
+}
+
+/// A floor of rock or earth does not stop at the ceiling below when it
+/// falls. That tile breaks too, and what lay on the floor ends up one storey
+/// down. Over a tile without a roof it only turns to rubble. Try many dice,
+/// because the floor falls with one chance in ten or less.
+#[test]
+fn a_floor_of_earth_breaks_through_the_ceiling_below() {
+    fn over(row: &'static str) -> World<'static> {
+        place(data(), [".....", row, "....."], p(0, 1))
+    }
+    fn cave(id: &str) -> World<'static> {
+        match id {
+            GROUND => over("..o.."),
+            UPPER => over(".Wc.."),
+            _ => over("....."),
+        }
+    }
+    fn cellar(id: &str) -> World<'static> {
+        match id {
+            GROUND => over("..W.."),
+            _ => cave(id),
+        }
+    }
+    fn plain(id: &str) -> World<'static> {
+        match id {
+            GROUND => over("....."),
+            _ => cave(id),
+        }
+    }
+    const FLOOR: Point = p(2, 1);
+    for (floors, above, below) in [
+        (
+            cellar as fn(&str) -> World<'static>,
+            "t_open_air",
+            "t_rock_floor_no_roof",
+        ),
+        (plain, "t_dirt", "t_dirt"),
+        // A pillar that nothing can break keeps the floor up.
+        (cave, "t_slab", "t_pillar"),
+    ] {
+        let mut start = in_ground_floor(EMPTY);
+        look(&mut start, GROUND, floors);
+        look(&mut start, UPPER, floors);
+        start.place_item_by_id(FLOOR, "anvil", 1).unwrap();
+        let state = saved(&start);
+        let mut fallen = 0;
+        for seed in 1..=300 {
+            let mut state = state.clone();
+            state["settlement"]["rolls"] = json!(seed_dice(seed));
+            let mut w = load(&state, in_ground_floor(EMPTY), floors);
+            assert!(w.bash_at(WALL).unwrap());
+            if terrain(&w, UPPER, FLOOR) == "t_cave" {
+                assert_eq!(terrain(&w, GROUND, FLOOR), terrain(&start, GROUND, FLOOR));
+                continue;
+            }
+            fallen += 1;
+            assert_eq!(terrain(&w, UPPER, FLOOR), above);
+            assert_eq!(terrain(&w, GROUND, FLOOR), below);
+            let open = above == "t_open_air";
+            assert_eq!(rubble(&w, FLOOR), !open);
+            assert_eq!(amount(&w, FLOOR, "anvil"), u16::from(!open));
+            let mut w = resume(&w, in_ground_floor(EMPTY), floors);
+            look(&mut w, GROUND, floors);
+            assert_eq!(amount(&w, FLOOR, "anvil"), u16::from(open));
+        }
+        assert!(fallen > 0, "{above}");
+    }
 }
 
 /// The survivor's own place on an upper floor stays while the survivor is

@@ -106,23 +106,62 @@ fn native(origin: [i32; 3]) -> NativeFloor {
     }
 }
 
+fn build(w: &mut World<'_>, p: Point, id: &str) {
+    let recipes = crate::crafting::RecipeCatalog::default();
+    let skills = [("fabrication".to_owned(), 10)].into();
+    assert!(w.construct(p, id, &skills, &recipes).unwrap().completed);
+}
+
+fn give(w: &mut World<'_>, item: &str, count: usize) {
+    for _ in 0..count {
+        let kind = checkout().item_kind(item).unwrap();
+        w.give_starting_item(kind).unwrap();
+    }
+}
+
 /// An imported map remembers which squares had a ceiling. Breaking a
-/// support opens its square, loading the change opens it again, and
-/// building a wall there restores what the import said.
+/// support opens its square, and loading the change opens it again. A new
+/// wall closes it, and one in the yard shuts out the sky there too. Setting
+/// the glass into a window frame leaves the ceiling alone.
 #[test]
 fn an_imported_ceiling_opens_with_its_support() {
-    let mut w = yard("t_wall", Wave::CURRENT);
-    w.map.native = Some(Arc::new(native([0, 0, 0])));
-    let mut fresh = w.map.clone();
-    let wall = w.map.at(TARGET).unwrap();
-    assert!(!w.map.admits_daylight(TARGET));
-    assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
-    assert!(w.map.admits_daylight(TARGET));
-    w.restore_site("valley", &mut fresh, 0).unwrap();
-    assert!(fresh.admits_daylight(TARGET));
-    assert!(!fresh.admits_daylight(Point { x: 3, y: 1 }));
-    w.edit_site(TARGET, wall);
-    assert!(!w.map.admits_daylight(TARGET));
+    const YARD: Point = Point { x: 1, y: 2 };
+    const FRAME: Point = Point { x: 3, y: 1 };
+    let mut w = yard("t_brick_wall", Wave::CURRENT);
+    let frame = Cell {
+        terrain: checkout().terrain("t_window_empty").unwrap(),
+        furniture: None,
+    };
+    w.map.rebuild_tile(FRAME, frame);
+    let mut floor = native([0, 0, 0]);
+    floor.sky.get_mut(&(0, 0)).unwrap()[2] = 1 << 1;
+    w.map.native = Some(Arc::new(floor));
+    w.player = Point { x: 2, y: 2 };
+    give(&mut w, "alien_pod_resin", 4);
+    give(&mut w, "glass_sheet", 1);
+    let base = w.map.clone();
+    let check = |w: &mut World<'static>, open: [bool; 3]| {
+        let mut fresh = base.clone();
+        w.restore_site("valley", &mut fresh, 0).unwrap();
+        for map in [&w.map, &fresh] {
+            assert_eq!([TARGET, YARD, FRAME].map(|p| map.admits_daylight(p)), open);
+        }
+    };
+    check(&mut w, [false, true, false]);
+    build(&mut w, FRAME, "constr_window_no_curtains");
+    check(&mut w, [false, true, false]);
+    w.breach_cover(TARGET, u16::MAX, &mut Random(7));
+    check(&mut w, [true, true, false]);
+    w.edit_site(TARGET, w.map.at(FRAME).unwrap());
+    check(&mut w, [true, true, false]);
+    w.edit_site(TARGET, w.map.at(Point { x: 5, y: 5 }).unwrap());
+    // A site has to be clear before the work.
+    w.drop_ground(("valley", TARGET), ("valley", Point { x: 8, y: 8 }));
+    build(&mut w, TARGET, "constr_wall_resin");
+    build(&mut w, YARD, "constr_wall_resin");
+    check(&mut w, [false, false, false]);
+    w.breach_cover(YARD, u16::MAX, &mut Random(7));
+    check(&mut w, [false, true, false]);
 }
 
 /// A room whose floors fall with their wall. `rolls` are the dice of the
