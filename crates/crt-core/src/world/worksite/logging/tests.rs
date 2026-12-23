@@ -996,6 +996,70 @@ fn paused_work_is_held_only_beside_done_work() {
     assert!(save(&world)["features"].get("work").is_none());
 }
 
+/// Checks BN `bash_ter_furn`: a blow that breaks nothing is heard, at 70 dB
+/// without a `sound_fail_vol`, and a solid tile that cannot be bashed at 80.
+/// How: blows without force on rock, on a fault and on shallow water.
+#[test]
+fn a_blow_that_breaks_nothing_is_heard() {
+    for (terrain, volume) in [("t_rock", 70), ("t_fault", 80), ("t_water_sh", 0)] {
+        let mut world = yard();
+        set(&mut world, EAST, terrain);
+        world.batter(EAST, 0, FALL_TRIES, &mut Random(3));
+        assert_eq!(at(&world, EAST), terrain);
+        for loud in [70, 80] {
+            let mut heard = Vec::new();
+            sounds(&save(&world), loud, &mut heard);
+            assert_eq!(!heard.is_empty(), loud == volume, "{terrain} {loud}");
+        }
+    }
+}
+
+fn each_object(value: &mut Value, visit: &mut dyn FnMut(&mut serde_json::Map<String, Value>)) {
+    match value {
+        Value::Object(map) => {
+            visit(map);
+            map.values_mut().for_each(|v| each_object(v, visit));
+        }
+        Value::Array(list) => list.iter_mut().for_each(|v| each_object(v, visit)),
+        _ => {}
+    }
+}
+
+/// Checks that the liquid of a shattered bottle keeps what cold did to its
+/// age, as BN moves the content item itself. How: a cooled bottle of milk
+/// shatters, and the game is saved and loaded.
+#[test]
+fn the_liquid_of_a_shattered_bottle_keeps_its_age() {
+    let warm = || {
+        let mut world = yard();
+        world.enable_environment(noon(), 42).unwrap();
+        world.enable_food_temperature().unwrap();
+        world
+    };
+    let mut world = warm();
+    let milk = data().item_kind("milk").unwrap();
+    put(&mut world, EAST, &[("bottle_glass", 1)], false).unwrap();
+    let bottle = world.instances().last().unwrap().id;
+    world.place_liquid(bottle, milk, 1).unwrap();
+    assert!(world.advance_guided_activity(1_000, |_| true).unwrap());
+    // Cool the milk, as a fridge would have.
+    let mut cooled = save(&world);
+    each_object(&mut cooled, &mut |object| {
+        if object.contains_key("liquid") {
+            object.insert("rot_delta".into(), json!(-1_000));
+        }
+    });
+    let mut world = load(warm(), &cooled).unwrap();
+    world.shatter(bottle, EAST);
+    let saved = save(&world);
+    let mut ages = Vec::new();
+    each_object(&mut saved.clone(), &mut |object| {
+        ages.extend(object.get("rot_delta").and_then(Value::as_i64));
+    });
+    assert_eq!(ages, [-1_000]);
+    assert_eq!(save(&load(warm(), &saved).unwrap()), saved);
+}
+
 /// Acceptance 3. Checks a campaign of the last release before this one: no
 /// offers, a refused start, and a save without any new key.
 #[test]

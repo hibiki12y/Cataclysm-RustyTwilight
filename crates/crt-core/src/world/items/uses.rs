@@ -287,16 +287,23 @@ impl<'a> World<'a> {
         let liquid = self
             .items
             .batch(id)
-            .and_then(|(_, batch)| Some((batch.contents?, batch.born_at)));
+            .and_then(|(_, batch)| Some((batch.contents?, batch.born_at, batch.rot_delta)));
         let gone = self
             .map
             .at(at)
             .is_some_and(|c| has_flag(c, "DESTROY_ITEM") || has_flag(c, "SWIMMABLE"));
         self.spill(id, at);
         self.dismiss_item(id);
-        if let Some((liquid, born_at)) = liquid.filter(|_| !gone) {
+        if let Some((liquid, born_at, rot_delta)) = liquid.filter(|_| !gone) {
             // A liquid that cannot lie loose is gone with its vessel.
-            let _ = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
+            let packs = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
+            // BN moves the content itself, so it keeps what warmth and cold
+            // did to its age.
+            for id in packs.into_iter().flatten() {
+                if let Some(batch) = self.items.batches.get_mut(&id) {
+                    batch.rot_delta = rot_delta;
+                }
+            }
         }
     }
 

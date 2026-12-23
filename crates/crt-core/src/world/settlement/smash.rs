@@ -34,6 +34,11 @@ const DEPTH: i8 = 10;
 const BREAK_VOLUME: u8 = 140;
 /// BN's noise of glass that shatters and of a blow on a vehicle.
 const CRASH_VOLUME: u8 = 70;
+/// BN's noise of a blow that breaks nothing: without a `sound_fail_vol`, the
+/// most of one, and on a solid tile that cannot be bashed.
+const FAIL_VOLUME: u8 = 70;
+const MOST_FAIL_VOLUME: u8 = 120;
+const SOLID_VOLUME: u8 = 80;
 
 /// What came down during the last action.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -205,11 +210,22 @@ impl<'a> World<'a> {
             let mut broke = false;
             if sealed || !web && !vehicle {
                 // An error means that there is nothing to break, before any change.
-                if let Ok(wreck) = self.smash(p, Blow::Fall(force), rolls) {
-                    broke = wreck.broken;
-                    if broke {
+                match self.smash(p, Blow::Fall(force), rolls) {
+                    Ok(wreck) if wreck.broken => {
+                        broke = true;
                         self.deal(wreck.hurts);
                         self.noise(p, BREAK_VOLUME, self.elapsed_moves);
+                    }
+                    Ok(_) => {
+                        let bash = self.bash_result(p, false).ok();
+                        let volume = bash.and_then(|(_, bash)| bash.fail_volume);
+                        let volume = volume.unwrap_or(FAIL_VOLUME);
+                        self.noise(p, volume.min(MOST_FAIL_VOLUME), self.elapsed_moves);
+                    }
+                    Err(_) => {
+                        if self.map.at(p).is_some_and(|c| c.move_cost().is_none()) {
+                            self.noise(p, SOLID_VOLUME, self.elapsed_moves);
+                        }
                     }
                 }
             }
@@ -222,19 +238,8 @@ impl<'a> World<'a> {
     /// BN `map::bash_items`: each glass item on the square shatters in half of
     /// the cases, and what it held stays.
     fn shatter_items(&mut self, p: Point, rolls: &mut Random) {
-        let glass: Vec<u64> = self
-            .instances()
-            .filter(|it| it.position == Some(p) && !it.equipped)
-            .filter(|it| {
-                self.item_definition(it.kind).is_some_and(|d| {
-                    d.flags.contains("SHATTERS")
-                        || d.materials.len() == 1 && d.materials.contains("glass")
-                })
-            })
-            .map(|it| it.id)
-            .collect();
         let mut shattered = false;
-        for id in glass {
+        for id in self.glass_at(p) {
             if rolls.below(2) == 0 {
                 self.shatter(id, p);
                 shattered = true;
@@ -243,6 +248,20 @@ impl<'a> World<'a> {
         if shattered {
             self.noise(p, CRASH_VOLUME, self.elapsed_moves);
         }
+    }
+
+    /// The items on `p` that a blow can shatter, BN `item::can_shatter`.
+    fn glass_at(&self, p: Point) -> Vec<u64> {
+        self.instances()
+            .filter(|it| it.position == Some(p) && !it.equipped)
+            .filter(|it| {
+                self.item_definition(it.kind).is_some_and(|d| {
+                    d.flags.contains("SHATTERS")
+                        || d.materials.len() == 1 && d.materials.contains("glass")
+                })
+            })
+            .map(|it| it.id)
+            .collect()
     }
 
     /// BN `map::bash_vehicle`: the blow lands on one part of the square, drawn

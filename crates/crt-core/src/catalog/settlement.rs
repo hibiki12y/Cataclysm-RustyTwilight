@@ -149,6 +149,9 @@ pub struct Bash {
     /// named groups and charges too.
     #[serde(skip)]
     pub(crate) items: Option<Value>,
+    /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
+    #[serde(skip)]
+    pub(crate) fail_volume: Option<u8>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -205,6 +208,9 @@ impl Bash {
             blocked: ["str_min_blocked", "str_max_blocked"].map(force),
             supported: ["str_min_supported", "str_max_supported"].map(force),
             items: v.get("items").cloned(),
+            fail_volume: v["sound_fail_vol"]
+                .as_str()
+                .and_then(|text| text.split_whitespace().next()?.parse().ok()),
         })
     }
 }
