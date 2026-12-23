@@ -456,6 +456,17 @@ impl World<'_> {
         })
     }
 
+    /// Whether the vehicle on this square has a working part with the flag
+    /// anywhere.
+    pub(super) fn vehicle_flag(&self, p: Point, flag: &str) -> bool {
+        self.vehicle_at(p).is_some_and(|vehicle| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            vehicle
+                .working(data)
+                .any(|(_, def)| def.flags.contains(flag))
+        })
+    }
+
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
         self.vehicle_in_zone(self.active_zone(), p)
     }

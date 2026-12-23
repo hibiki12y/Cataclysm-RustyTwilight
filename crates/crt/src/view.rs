@@ -2,7 +2,7 @@
 
 mod achievements;
 pub(crate) mod actions;
-mod butchery;
+pub(crate) mod butchery;
 mod campaign;
 mod character;
 mod combat;

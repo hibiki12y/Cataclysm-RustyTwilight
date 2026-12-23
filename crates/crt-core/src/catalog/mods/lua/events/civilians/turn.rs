@@ -187,7 +187,7 @@ impl Session {
         };
         let z = w.map().elevation();
         let mut corpses = vec![];
-        for b in w.corpses().filter(|b| !b.pulped) {
+        for b in w.corpses().filter(|b| !b.spent()) {
             corpses.push(Body {
                 position: Tripoint::new(b.position, z),
                 slot: b.slot,
