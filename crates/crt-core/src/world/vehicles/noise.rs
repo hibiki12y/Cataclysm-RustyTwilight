@@ -537,7 +537,9 @@ mod tests {
     fn data() -> Catalog {
         let things = json!([
             {"type":"terrain","id":"t_road","name":"road","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
-            {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"10 kg"}
+            {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"10 kg"},
+            {"type":"MAGAZINE","id":"accu","name":"accu","volume":"1 L","weight":"5 kg",
+                "ammo_type":"battery","capacity":500,"flags":["RECHARGE"]}
         ]);
         Catalog::from_json(&things.to_string()).unwrap()
     }
@@ -552,8 +554,9 @@ mod tests {
             part("panel", json!(["CTRL_ELECTRONIC"])),
             part("stereo", json!(["STEREO"])),
             part("horn_bicycle", json!(["HORN"])),
+            {"type":"vehicle_part","id":"cell","item":"accu","symbol":"*","durability":100,"flags":[]},
             {"type":"vehicle","id":"cart","name":"cart","parts":[
-                {"x":0,"y":0,"parts":["frame","panel","stereo","horn_bicycle"]}]}
+                {"x":0,"y":0,"parts":["frame","panel","stereo","horn_bicycle","cell"]}]}
         ]);
         VehicleCatalog::from_json(&rows.to_string()).unwrap()
     }
@@ -565,6 +568,7 @@ mod tests {
         let mut w = World::new(spec.build(data).unwrap(), Point { x: 10, y: 9 }).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
         w.enable_environment(Calendar::default(), 3).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
         w.enable_vehicles(&cars(), Calendar::default()).unwrap();
         w.spawn_vehicle("cart", Point { x: 10, y: 10 }, East, 50)
             .unwrap();
@@ -607,5 +611,68 @@ mod tests {
         assert_eq!(w.field_at(at, FieldKind::Smoke), 3);
         w.add_field(at, FieldKind::Smoke, 1).unwrap();
         assert_eq!(w.field_age_at(at, FieldKind::Smoke), Some(0));
+    }
+
+    fn restored(data: &Catalog, saved: &serde_json::Value) -> Result<()> {
+        let saved = serde_json::from_value(saved.clone())?;
+        world(data).restore_snapshot(&saved, |_| unreachable!())
+    }
+
+    /// The importer of BN vehicles switches a saved device on with `play` and
+    /// then lets `dark` act on a vehicle without power. This checks that such
+    /// a speaker plays like one that was switched by hand, and that the check
+    /// of a save takes the result. It calls both as an importer would.
+    #[test]
+    fn a_speaker_switched_on_by_play_plays_and_loads() {
+        let data = data();
+        let mut w = world(&data);
+        let cars = cars();
+        for part in &mut w.vehicle_mut(1).parts {
+            play(part, &cars.parts()[&part.part]);
+        }
+        let on = |w: &World<'_>| w.vehicle_speaker(1, Speaker::Stereo).unwrap().on;
+        let playing = |w: &World<'_>| {
+            let parts = &w.vehicle(1).unwrap().parts;
+            parts.iter().filter(|p| p.systems.noise.is_some()).count()
+        };
+        assert!(on(&w));
+        assert_eq!(playing(&w), 1, "only the loudspeaker");
+        w.advance_time(100).unwrap();
+        let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let sounds = &saved["senses"]["zones"]["valley"]["sounds"];
+        let mut sounds = sounds.as_array().unwrap().iter();
+        assert!(sounds.any(|s| s["volume"] == STEREO_VOLUME));
+        restored(&data, &saved).unwrap();
+
+        w.vehicle_mut(1).battery_j = 0;
+        let flat = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(restored(&data, &flat).is_err());
+        dark(w.vehicle_mut(1));
+        assert!(!on(&w));
+        let off = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        restored(&data, &off).unwrap();
+    }
+
+    /// A folded vehicle is stowed: its horn and loudspeakers are not offered,
+    /// cannot be worked and draw nothing. The same calls work while it is
+    /// unfolded.
+    #[test]
+    fn a_folded_vehicle_is_silent_and_draws_nothing() {
+        let data = data();
+        let mut w = world(&data);
+        w.switch_speaker(1, Speaker::Stereo).unwrap();
+        assert!(w.vehicle_horn(1).is_some());
+        assert_eq!(load(w.vehicle(1).unwrap(), &cars()), 50);
+        let v = w.vehicle_mut(1);
+        dark(v);
+        v.folded_item = Some(1);
+        let charge = v.battery_j;
+        assert_eq!(w.vehicle_horn(1), None);
+        assert_eq!(w.vehicle_speaker(1, Speaker::Stereo), None);
+        assert!(w.honk_horn(1).is_err());
+        assert!(w.switch_speaker(1, Speaker::Stereo).is_err());
+        assert_eq!(load(w.vehicle(1).unwrap(), &cars()), 0);
+        w.advance_time(1000).unwrap();
+        assert_eq!(w.vehicle(1).unwrap().battery_j, charge);
     }
 }
