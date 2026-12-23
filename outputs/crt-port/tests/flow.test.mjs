@@ -228,7 +228,7 @@ test('agents are shown under the phase of their task', async () => {
   const s = store({ 'review:a': [], 'train:b': [], 'play:c': [], 'fix:d': [] })
   const r = await run({ ...ARGS, places: 1 }, s.agent(() => pause()))
   assert.deepEqual(r.seen.labels, ['wait:0', 'review:a', 'train:b', 'play:c', 'fix:d'])
-  assert.deepEqual(r.seen.phases, ['Port', 'Review', 'Trunk', 'Release', 'Port'])
+  assert.deepEqual(r.seen.phases, ['Port', 'Review', 'Trunk', 'Trunk', 'Port'])
 })
 
 test('wrong arguments are refused before the first agent', async () => {
@@ -273,8 +273,8 @@ const world = async () => {
   const blank = { status: 'todo', area: 'x', items: [], size: 'M', risk: 'low', value: 'high', priority: false, foundation: false, owns_integrator_files: false, needs: [], exclusive_files: [],
     seam_files: [], new_files: [], native_capture: 'none', capture_note: '', bn_sources: [], saved_state: 'none', acceptance: ['it works'], review_notes: [], regions: {} }
   const plan = { policy: { root, branch: 'main', seam_users: 300, hook_users: 3, hook_files: [], apart: [['apart-a', 'apart-b']], order: Object.keys(PACKAGES), memory_reserve_gib: 30, jobs_total: 64,
-    flow: { reserve: 30, shed: 22, shed_all: 15, cpus: 64, width_min: 8, width_max: 10, train_min: 3, train_max: 20, train_wait_min: 0.05, release_min: 100, disk_new: 1, disk_evict: 1, disk_stop: 1,
-      lease_min: 60, rounds: 5, tries: 3, second_review: 'none', last_cut: null, last_start: null, last_train: null, models: { port: 'sonnet' }, opus_build: 'none' } },
+    flow: { reserve: 30, shed: 22, shed_all: 15, cpus: 64, width_min: 8, width_max: 10, train_min: 3, train_max: 20, train_wait_min: 0.05, releases: false, disk_new: 1, disk_evict: 1, disk_stop: 1,
+      lease_min: 60, rounds: 5, tries: 3, second_review: 'none', last_start: null, last_train: null, models: { port: 'sonnet' }, opus_build: 'none' } },
   merged_waves: 3, integrator_files: [], seam_files: [], packages: Object.fromEntries(Object.entries(PACKAGES).map(([id, more]) => [id, { title: id, ...blank, ...more }])) }
   const savePlan = () => put(join(tools, 'packages.json'), JSON.stringify(plan))
   savePlan()
@@ -361,7 +361,6 @@ const agentOf = (w, seen) => async ({ run: name, place, free, looks }) => {
   } else if (l.role === 'confirm') {
     result = { ...result, confirmed: [{ severity: 'major', where: 'x', problem: 'a real one', evidence: 'x' }], refuted: [] }
   } else if (l.role === 'train') {
-    if (l.cut) { const out = await x('cut'); assert.match(out, /open for 0\.211\.0/); seen.cut = l.cut }
     for (const [branch, commit] of Object.entries(l.take)) { await git('merge', '-q', '--no-ff', '-m', `merge: ${branch}`, commit); seen.taken.push(branch) }
     const start = await git('rev-parse', 'HEAD'), rejected = []
     let merged
@@ -380,10 +379,6 @@ const agentOf = (w, seen) => async ({ run: name, place, free, looks }) => {
     }
     seen.trains.push(merged)
     result = { ...result, commit: await git('rev-parse', 'HEAD'), merged, rejected, conflicts: [] }
-  } else if (l.role === 'docs') {
-    put(join(lane, 'todo.md'), 'done\n')
-    await git('add', '.'); await git('commit', '-qm', 'docs')
-    result.text_ko = '끝'
   } else {
     seen.checks.push(id)
     result = { ...result, passed: true, not_run: [], failures: [] }
@@ -392,7 +387,7 @@ const agentOf = (w, seen) => async ({ run: name, place, free, looks }) => {
   return JSON.parse((await tool('flow.py', 'finish', token, join(root, 'run/results', `${token}.json`))).split('\n').at(-1))
 }
 
-test('the real tools finish a small plan through a limit, low memory, conflicts, a red train and a release', { timeout: 280000 }, async t => {
+test('the real tools finish a small plan through a limit, low memory, conflicts, a red train and no release', { timeout: 280000 }, async t => {
   const w = await world()
   t.after(w.close)
   await w.tool('lane.py', 'main:trunk', 'open')
@@ -418,17 +413,16 @@ test('the real tools finish a small plan through a limit, low memory, conflicts,
   assert.deepEqual(before.map(r => r.reason), ['limit', 'limit', 'limit'])
   assert.equal(seen.poor, false, 'no build ended while the memory was short')
 
-  // One command brings it back. The time for the last release has come meanwhile, and the owner has given the hard packages to the review track.
+  // One command brings it back. The owner has given the hard packages to the review track meanwhile.
   seen.limit = false
   w.plan.policy.flow.opus_build = 'hard'
-  w.plan.policy.flow.last_cut = '2020-01-01T00:00+09:00'
   w.savePlan()
   const after = await everyTrack('--force')
   assert.deepEqual(errors, [])
   assert.deepEqual(after.map(r => r.reason), ['end', 'end', 'end'])
 
   const s = w.state(), all = Object.keys(PACKAGES), trains = seen.trains.flat()
-  assert.deepEqual(all.filter(k => !['merged', 'released'].includes(s.packages[k].state)), [])
+  assert.deepEqual(all.filter(k => s.packages[k].state !== 'merged'), [])
   assert.deepEqual([...trains].sort(), [...new Set(trains)].sort(), 'each package merges once')
   assert.ok(seen.starts.indexOf('second') > seen.starts.indexOf('first'))
   const train = id => seen.trains.findIndex(x => x.includes(id))
@@ -446,13 +440,11 @@ test('the real tools finish a small plan through a limit, low memory, conflicts,
   assert.ok(seen.wasted <= 2, `${seen.wasted} agents without a task`)
   assert.match(await w.tool('flow.py', 'progress'), /reviews until acceptance, port track, without a brief: .* packages after 1/)
   assert.ok(seen.died, 'the work of the dead agent was found by the next one')
-  // The release holds what was merged when it was cut; its gates are fixed and the others stay open.
-  const release = s.releases[0], text = await w.sh(w.repo, 'git', 'show', `crt-port/trunk:${w.core}/src/world/gates.rs`)
-  assert.equal(s.releases.length, 1)
-  assert.deepEqual(seen.checks.filter(c => c.startsWith('release-3')).sort(), ['diff-1', 'diff-2', 'diff-3', 'diff-4', 'saves', 'tests'].map(c => `release-3-${c}`))
-  assert.match(text, /OPEN: u16 = 4;/)
-  for (const id of all) assert.match(text, new RegExp(`${gate(id)}: u16 = ${release.ids.includes(id) ? 3 : 'OPEN'};`))
-  assert.ok(seen.taken.includes('crt-port/release-3'), 'the trunk takes over the documents of the release')
+  // No release is cut: every gate stays open, there is no release branch, and only the screen package was played.
+  const text = await w.sh(w.repo, 'git', 'show', `crt-port/trunk:${w.core}/src/world/gates.rs`)
+  for (const name of ['OPEN: u16 = 3;', ...all.map(id => `${gate(id)}: u16 = OPEN;`)]) assert.ok(text.includes(name), name)
+  assert.equal(await w.sh(w.repo, 'git', 'branch', '--list', 'crt-port/release-*'), '')
+  assert.ok(seen.checks.length && seen.checks.every(c => c.startsWith('play-')), `${seen.checks}`)
   const list = await w.sh(w.repo, 'git', 'show', `crt-port/trunk:${w.core}/src/clash.rs`)
   assert.ok(list.includes('clash-a') && list.includes('clash-b'))
 })

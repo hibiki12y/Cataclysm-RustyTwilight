@@ -59,6 +59,7 @@ class Plan(unittest.TestCase):
             "has regions in x.rs": lambda pk, policy: pk[A].setdefault("regions", {}).update({"x.rs": ["f"]}),
             "opus_build is none or hard, not Hard": lambda pk, policy: policy["flow"].update(opus_build="Hard"),
             "names the unknown track ports": lambda pk, policy: policy["flow"].update(models={"ports": "sonnet"}),
+            "policy.flow.releases must be false": lambda pk, policy: policy["flow"].update(releases=True),
             "both create x.rs": lambda pk, policy: [pk[k]["new_files"].append("x.rs") for k in (A, B)],
         }
         for text, change in cases.items():

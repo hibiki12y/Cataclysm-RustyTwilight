@@ -703,7 +703,7 @@
   ],
   "flow": {
    "deadline": "2026-12-25T00:00+09:00",
-   "last_cut": "2026-12-24T19:30+09:00",
+   "releases": false,
    "last_start": "2026-12-24T21:00+09:00",
    "last_train": "2026-12-24T22:15+09:00",
    "reserve": 30,
@@ -715,7 +715,6 @@
    "train_min": 4,
    "train_max": 20,
    "train_wait_min": 20,
-   "release_min": 45,
    "disk_new": 60,
    "disk_evict": 50,
    "disk_stop": 40,

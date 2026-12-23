@@ -163,6 +163,7 @@ def graph_errors():
                for f in p.get("regions", {}) if f not in writes(p) | set(p["seam_files"])]
     # A wrong word would leave the hard packages to the wrong model without a sign.
     errors += [f"policy.flow.opus_build is none or hard, not {word}" for word in [cfg.get("flow", {}).get("opus_build", "none")] if word not in ("none", "hard")]
+    errors += ["policy.flow.releases must be false: the wide run cuts no release"] * (cfg.get("flow", {}).get("releases", False) is not False)
     errors += [f"policy.flow.models names the unknown track {kind}" for kind in cfg.get("flow", {}).get("models", {}) if kind not in ("port", "review", "trunk")]
     if errors:
         return errors

@@ -213,7 +213,7 @@ def too_much(cfg, mine):
 def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, status=None, tag=""):
     """Run a command (list of words) under the pool and return its exit code; 75 when it was stopped too often to give memory back.
 
-    kind, jobs: found from the command when None. prio: 0 for trains and release checks, 1 for all others.
+    kind, jobs: found from the command when None. prio: 0 for trains, play and the main session, 1 for all others.
     env: added to the present environment. log: file that gets stdout and stderr (appended). tag: free text for peaks.jsonl.
     status: JSON file, replaced at each change: {"state": "waiting", "position": 3} | {"state": "running", "jobs": 4, "since": time}
     | {"state": "done", "code": 0}. The command ends together with this process. Call it in the main thread.

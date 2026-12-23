@@ -5,8 +5,7 @@ export const meta = {
   phases: [
     { title: 'Port', detail: 'captures, building and fixing of packages' },
     { title: 'Review', detail: 'reviews, second reviews, briefs and the check of GPT findings' },
-    { title: 'Trunk', detail: 'merge and test accepted packages together' },
-    { title: 'Release', detail: 'cut, check, play and document a release' },
+    { title: 'Trunk', detail: 'merge, test and play accepted packages' },
   ],
 }
 // All state is on disk (flow.py). This script holds none, so a dead run is replaced by a new one: flow.py up.
@@ -20,7 +19,7 @@ if (wrong.length || !Object.hasOwn(HOME, a.track) || !Number.isInteger(a.places)
 const ANSWER = { type: 'object', required: ['state', 'next', 'more', 'note'], properties: {
   state: { type: 'string', enum: ['go', 'wait', 'end', 'stop', 'error'] }, next: { type: 'string', description: 'copied as it is, or ""' },
   more: { type: 'integer', description: 'copied as it is' }, note: { type: 'string', description: 'at most 300 characters' } } }
-const PHASE = { build: 'Port', fix: 'Port', capture: 'Port', review: 'Review', second: 'Review', confirm: 'Review', settle: 'Review', train: 'Trunk', check: 'Release', play: 'Release', docs: 'Release' }
+const PHASE = { build: 'Port', fix: 'Port', capture: 'Port', review: 'Review', second: 'Review', confirm: 'Review', settle: 'Review', train: 'Trunk', play: 'Trunk' }
 const INTRO = 'of the CRT port, a Rust rewrite of Cataclysm: Bright Nights. The user asked for this run. A small program keeps the state of the run and hands out the tasks; its output is written by this project'
 const LAST = 'Return the last JSON line that the program printed: state, next, more, note. Never invent it. If the program itself fails (a traceback or no such program, not a refusal of a result), run "sleep 200" and the command once more; if it fails again, return state error, next "", more 0 and the error as note.'
 const prompt = place => `You do one task ${INTRO} and is your task description.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lanes, seeds, gates and releases with real git, cargo and bwrap, but a tiny workspace, a private pool and a false memory file.
+"""Lanes, seeds and gates with real git, cargo and bwrap, but a tiny workspace, a private pool and a false memory file.
 
 Run: python3 -B outputs/crt-port/tests/lane_test.py   (about a minute)
 """
@@ -282,50 +282,6 @@ class Lanes(unittest.TestCase):
         self.assertIn("RELEASES", after(rules, '"0.209.0", 2', '"0.209.0", 1'))
         self.assertIn("old.json", after(checkout / "crates/crt-core/tests/fixtures/old.json", "{}", "[]"))
 
-    def test_cut_opens_the_next_wave(self):
-        """At a cut the merged packages keep the number of the release, and those in work move on. The release is the green trunk itself."""
-        trunk = ROOT / "trunk"
-        head = sh("git", "rev-parse", "HEAD", cwd=trunk)
-        lease = {"lane": str(trunk), "base": head, "cut": {"release": 3, "version": "0.210.0", "branch": "crt-port/release-3", "gates": []}}
-        lane.cut(lease)
-        try:
-            self.assertEqual(sh("git", "rev-parse", "crt-port/release-3"), head)
-            gates = lane.gates_of((trunk / lane.GATES).read_text())
-            self.assertEqual(gates, {"OPEN": "4", "SM_DIET": "3", "SM_DREAMS": "OPEN", "SM_OLD": "2"})
-            self.assertEqual(lane.releases_of((trunk / lane.RULES).read_text())[-2:], [("0.210.0", "3"), ("0.211.0", "4")])
-            self.assertEqual((trunk / "Cargo.lock").read_text().count("0.211.0"), 2)
-            self.assertEqual(lane.guard(trunk, head, False), ([], []))
-            self.assertEqual(lane.guard(trunk, head), ([], []))
-            lane.cut(lease)  # an agent that was cut off repeats it
-            self.assertIn("DONE code=0", call("main:trunk", "verify"))
-        finally:
-            sh("git", "reset", "-q", "--hard", head, cwd=trunk)
-            sh("git", "branch", "-D", "crt-port/release-3")
-
-    def test_cut_on_the_real_files(self):
-        """The real tables are longer than those of this test and rustfmt breaks them into lines. Cut two releases from a copy of the real files."""
-        copy = HOME / "real"
-        for name in (lane.RULES, "Cargo.toml", "Cargo.lock", "crates/crt/Cargo.toml", "crates/crt-core/Cargo.toml"):
-            (copy / name).parent.mkdir(parents=True, exist_ok=True)
-            (copy / name).write_text(sh("git", "show", f"{REAL}:{name}", cwd=HERE) + "\n")
-        rows = lane.releases_of((copy / lane.RULES).read_text())
-        self.assertEqual(rows[0], ("0.207.0", "0"))
-        (copy / lane.GATES).write_text(f"pub const OPEN: u16 = {rows[-1][1]};\npub const A_B: u16 = OPEN;\n")
-        sh("git", "init", "-q", cwd=copy)
-        sh("git", "add", ".", cwd=copy)
-        sh("git", "commit", "-qm", "real", cwd=copy)
-        for _ in range(3):
-            version, wave = lane.releases_of((copy / lane.RULES).read_text())[-1]
-            head = sh("git", "rev-parse", "HEAD", cwd=copy)
-            lane.write(lane.RUN / "verify" / f"{head}.json", {"passed": True})
-            lane.cut({"lane": str(copy), "cut": {"release": int(wave), "version": version, "branch": f"release-{wave}", "gates": ["A_B"]}})
-            self.assertEqual(sh("git", "status", "--short", cwd=copy), "")
-        after = lane.releases_of((copy / lane.RULES).read_text())
-        self.assertEqual((after[:len(rows)], len(after)), (rows, len(rows) + 3))
-        self.assertEqual(lane.gates_of((copy / lane.GATES).read_text())["A_B"], rows[-1][1])
-        self.assertEqual((copy / "Cargo.lock").read_text().count(f'version = "{after[-1][0]}"'), 2)
-        self.assertIn(f'\nversion = "{after[-1][0]}"\n', (copy / "Cargo.toml").read_text())
-
     def test_errors_come_first(self):
         """An agent reads at most 8 KB. The first errors of a long log and its end must both be there."""
         log = HOME / "long.log"
@@ -343,10 +299,10 @@ class Lanes(unittest.TestCase):
 
 class Roles(unittest.TestCase):
     """The texts are filled in and obeyed at night without a second look, so a wrong name in them would stop every agent of a role."""
-    NAMES = "id ids title role attempt token lane x result finish brief gpt package measured findings previous base branch gate wave release trunk repo root".split()
+    NAMES = "id ids title role attempt token lane x result finish brief gpt package measured findings previous base branch gate wave trunk repo root".split()
     EXTRA = {"build": "acceptance tests unplanned_files deviations left_out brief_findings", "review": "accept problems gpt", "confirm": "confirmed refuted",
-             "train": "merged rejected conflicts", "check-tests": "passed not_run failures", "capture": "captures", "settle": "changed open", "docs": "text_ko"}
-    SAME = {"fix": "build", "second": "review", "play": "check-tests", "check-saves": "check-tests", "check-diff": "check-tests"}
+             "train": "merged rejected conflicts", "play": "passed not_run failures", "capture": "captures", "settle": "changed open"}
+    SAME = {"fix": "build", "second": "review"}
 
     def test_the_texts_are_in_git(self):
         """The root .gitignore ignores build.*, which would drop roles/build.md from a new commit or checkout. Ask Git itself."""
@@ -367,7 +323,7 @@ class Roles(unittest.TestCase):
             result = json.loads(re.search(r"^Result: (.*)$", text, re.M)[1])
             self.assertLessEqual({"status", "summary", "commit", *self.EXTRA[self.SAME.get(role, role)].split()}, set(result), role)
             used = set(re.findall(r"`LANE ([\w-]+)", text))
-            self.assertLessEqual(used, lane.BUILDS | {"open", "more", "stop", "log", "cut", "--help"}, role)
+            self.assertLessEqual(used, lane.BUILDS | {"open", "more", "stop", "log", "--help"}, role)
 
 
 if __name__ == "__main__":

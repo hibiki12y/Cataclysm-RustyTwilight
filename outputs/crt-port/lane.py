@@ -10,8 +10,7 @@ sh SCRIPT             any other command in the checkout, for example a script th
 ready SEL [, SEL]...  the last check of a package on its clean commit: fmt, gates, clippy and the given test selections.
                       A change of an existing save fixture needs --fixture-reason TEXT in front
 verify                the check of a train: everything in ready for the whole workspace, clients, clippy 1.75
-full                  the tests of a release: 1.75 without incremental data, extended tests, doc tests, features, clippy
-cut                   only for the train that got a release to cut: branch it off and open the next rule wave
+full                  all tests, for the checks of the main session: 1.75 without incremental data, extended tests, doc tests, features, clippy
 bn [--in CHECKOUT] build [TARGET] | capture NAME CASE... | sh SCRIPT     the C++ side, in ROOT/integration or CHECKOUT
 more                  go on following the command that runs
 stop                  end the command that runs
@@ -229,16 +228,15 @@ def drop(lane):
 
 GATE = re.compile(r"^(pub(?:\(\w+\))? const )([A-Z0-9_]+)(: u16 = )(OPEN|\d+);", re.M)
 ROW = re.compile(r'\("([\d.]+)", (\d+)\)')
-TABLE = re.compile(r"(const RELEASES: &\[\(&str, u16\)\] = &\[)(.*?)(\];)", re.S)
+TABLE = re.compile(r"const RELEASES: &\[\(&str, u16\)\] = &\[(.*?)\];", re.S)
 gates_of = lambda text: {m[2]: m[4] for m in GATE.finditer(text or "")}
-releases_of = lambda text: ROW.findall(m[2]) if (m := TABLE.search(text or "")) else []
+releases_of = lambda text: ROW.findall(m[1]) if (m := TABLE.search(text or "")) else []
 
 
 def guard(lane, base, package=True):
     """What a change must not do to the rules of released games. Returns the errors and the changed save fixtures.
 
-    A train (package=False) also brings the end of wave 2, which writes its wave as a number, and repairs of a release,
-    which ask for gates that the trunk has fixed already."""
+    A train (package=False) also brings the end of wave 2, which writes its wave as a number."""
     base = git(lane, "merge-base", base, "HEAD")
     taken = git(lane, "merge-base", MAIN, "HEAD", ok=True)
     if taken and git(lane, "merge-base", "--is-ancestor", base, taken, ok=True) is not None:
@@ -249,13 +247,13 @@ def guard(lane, base, package=True):
     for name, value in was.items():
         allowed = {value, str(int(wave) + 1)} if name == "OPEN" else {value, wave} if value == "OPEN" else {value}
         if now.get(name) not in allowed:
-            errors.append(f"{GATES}: {name} was {value} and is {now.get(name, 'gone')}. Only a cut changes gates.")
+            errors.append(f"{GATES}: {name} was {value} and is {now.get(name, 'gone')}. Only a release changes gates, and this run cuts none.")
     errors += [f"{GATES}: the new gate {name} must be OPEN" for name, value in now.items() if name not in was and was and value != "OPEN"]
     before, after = releases_of(old[1]), releases_of(new[1])
     if after[:len(before)] != before:
         errors.append(f"{RULES}: a released row of RELEASES changed")
     uses, file = {}, ""
-    # Rules must not name a wave by number, in a call, a table row or a constant: the open wave moves on with the next cut.
+    # Rules must not name a wave by number, in a call, a table row or a constant: the open wave moves on with the next release.
     number = lambda n: package or int(n) >= int(wave or 0)
 
     def constant(name):
@@ -282,42 +280,6 @@ def guard(lane, base, package=True):
                           + (f"; {use[5:]} belongs to a released wave, so add a new gate" if use.startswith("gate ") else ""))
     fixtures = [f for f in names(lane, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=MD", base, "HEAD", "--", "crates") if "/fixtures/" in f]
     return errors, fixtures
-
-
-def cut(lease):
-    """Branch the release off the green trunk, fix its gates to its wave and open the next one."""
-    order, lane = lease.get("cut"), pathlib.Path(lease["lane"])
-    if not order:
-        sys.exit("this task has no release to cut")
-    head = git(lane, "rev-parse", "HEAD")
-    if git(lane, "rev-parse", "-q", "--verify", f"refs/heads/{order['branch']}", ok=True) and order["version"] not in (lane / "Cargo.toml").read_text():
-        print(f"{order['branch']} is cut already")
-        return
-    if not clean(lane) or not (read(RUN / "verify" / f"{head}.json") or {}).get("passed"):
-        sys.exit("a release is cut from a clean trunk with a green verify, before the first merge of a train")
-    text, rules = (lane / GATES).read_text(), (lane / RULES).read_text()
-    gates, rows, cargo = gates_of(text), releases_of(rules), (lane / "Cargo.toml").read_text()
-    wave, version = int(gates["OPEN"]), order["version"]
-    if (version, str(wave)) != rows[-1] or f'version = "{version}"' not in cargo or order["release"] != wave:
-        sys.exit(f"the trunk is open for {rows[-1]}, not for release {order['release']} ({version})")
-    # A gate that the code asks for belongs to the release, also when nobody listed it.
-    used = {w for f in (lane / "crates").rglob("*.rs") if f != lane / GATES for w in re.findall(r"\b[A-Z][A-Z0-9_]+\b", f.read_text())} & {g for g, v in gates.items() if v == "OPEN"}
-    fixed = used | set(order["gates"]) & set(gates)
-    major, minor, _ = version.split(".")
-    following = f"{major}.{int(minor) + 1}.0"
-    text = GATE.sub(lambda m: f"{m[1]}{m[2]}{m[3]}{wave + 1 if m[2] == 'OPEN' else wave if m[2] in fixed and m[4] == 'OPEN' else m[4]};", text)
-    rules = TABLE.sub(lambda m: f'{m[1]}{m[2].rstrip().rstrip(",")}, ("{following}", {wave + 1}){m[3]}', rules)
-    lock = (lane / "Cargo.lock").read_text()
-    for name in members(lane):
-        lock = lock.replace(f'name = "{name}"\nversion = "{version}"', f'name = "{name}"\nversion = "{following}"')
-    for path, new in ((GATES, text), (RULES, rules), ("Cargo.toml", cargo.replace(f'version = "{version}"', f'version = "{following}"', 1)), ("Cargo.lock", lock)):
-        (lane / path).write_text(new)
-    subprocess.run(["rustfmt", "--edition", "2021", RULES], cwd=lane, env=environment(lane, "stable"), check=True)
-    git(lane, "branch", "-f", order["branch"], head)
-    git(lane, "commit", "-q", "-m", f"feat(crt): open rule wave {wave + 1} as v{following}\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>", "--", GATES, RULES, "Cargo.toml", "Cargo.lock")
-    print(f"{order['branch']} is {head}. Gates of wave {wave}: {', '.join(sorted(fixed)) or 'none'}. The trunk is open for {following}, wave {wave + 1}.")
-    if used - set(order["gates"]):
-        print(f"used in the code but not in the order: {', '.join(sorted(used - set(order['gates'])))}")
 
 
 # --- commands ---
@@ -500,7 +462,7 @@ def begin(lease, command, args):
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True)
         write(work / "spec.json", {"token": lease["token"], "id": (lease.get("ids") or [lease["role"]])[0], "lane": str(lane or RUN / "none"), "base": lease.get("base"), "work": str(work),
-                                   "command": command, "args": args, "reason": reason, "commit": commit, "prio": 0 if lease["role"] in ("train", "check", "play", "main") else 1,
+                                   "command": command, "args": args, "reason": reason, "commit": commit, "prio": 0 if lease["role"] in ("train", "play", "main") else 1,
                                    "chains": [[s | {"words": [str(w) for w in s["words"]]} for s in c] for c in plan]})
         with open(work / "worker.log", "w") as log:
             p = subprocess.Popen([sys.executable, "-B", __file__, "_work", str(work)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
@@ -605,8 +567,6 @@ def main():
         return follow(begin(lease, command, args))
     if command == "open" and lease.get("lane"):
         return open_lane(lease)
-    if command == "cut":
-        return cut(lease)
     work = work_dir(lease)
     if command not in ("more", "stop", "log"):
         sys.exit(f"unknown command {command}\n{__doc__}")
