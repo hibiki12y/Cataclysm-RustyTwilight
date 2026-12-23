@@ -266,6 +266,36 @@ impl World<'_> {
         Ok(true)
     }
 
+    /// Stow an item of a map or the bag in a cargo part.
+    pub(in crate::world) fn put_in_hold(
+        &mut self,
+        id: u64,
+        vehicle: u32,
+        part: usize,
+    ) -> Result<()> {
+        self.store_cargo(id)?;
+        self.list_in_hold(id, vehicle, part);
+        Ok(())
+    }
+
+    /// Give a stored item its place in a cargo part.
+    pub(in crate::world) fn list_in_hold(&mut self, id: u64, vehicle: u32, part: usize) {
+        let v = self.vehicle_mut(vehicle);
+        v.cargo.push(id);
+        v.cargo_parts.push(part);
+    }
+
+    /// Take an item off the lists of its hold. It stays stored until it is
+    /// listed again or put down.
+    pub(in crate::world) fn take_from_hold(&mut self, id: u64, vehicle: u32) -> Result<()> {
+        let v = self.vehicle_mut(vehicle);
+        let index = v.cargo.iter().position(|&item| item == id);
+        let index = index.context("missing cargo")?;
+        v.cargo.remove(index);
+        v.cargo_parts.remove(index);
+        Ok(())
+    }
+
     pub(super) fn cargo_destination(
         &self,
         id: u32,

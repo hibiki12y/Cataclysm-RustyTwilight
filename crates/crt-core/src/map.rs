@@ -1,11 +1,12 @@
 pub(crate) mod conditions;
 pub(crate) mod radiation;
 mod route;
-mod sites;
+pub(crate) mod sites;
 mod snapshot;
 
 pub(crate) use snapshot::MapDelta;
 
+pub(crate) use route::Deck;
 pub use route::Route;
 
 use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};
@@ -111,6 +112,9 @@ pub(crate) struct NativeFloor {
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
     /// Saved ceiling exposure, one 12-bit row per submap row.
     pub(crate) sky: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
+    /// Constructions that BN had begun, by rows and then columns. Behind an
+    /// own `Arc`, because each roof change copies the floor.
+    pub(crate) sites: std::sync::Arc<Vec<(Point, sites::SavedSite)>>,
 }
 
 /// Regenerated from an update_mapgen id. Only the resulting terrain
@@ -156,6 +160,8 @@ pub struct Map<'a> {
     pub(crate) lab: Option<LabFloor>,
     // Only changed cells need their initial value for the map fingerprint.
     originals: std::collections::BTreeMap<usize, Cell<'a>>,
+    /// Squares of a generated map whose ceiling was broken or taken away.
+    daylit: std::collections::BTreeSet<(u16, u16)>,
     /// Tiles as they were before the first terrain spell still in force.
     altered: std::collections::BTreeMap<usize, Cell<'a>>,
 }
@@ -192,6 +198,7 @@ impl<'a> Map<'a> {
             native: None,
             lab: None,
             originals: Default::default(),
+            daylit: Default::default(),
             altered: Default::default(),
         }
     }
@@ -244,7 +251,15 @@ impl<'a> Map<'a> {
         {
             return rows[(p.y % 12) as usize] & (1 << (p.x % 12)) != 0;
         }
-        self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+        self.daylit.contains(&(p.x, p.y)) || self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+    }
+
+    pub(crate) fn open_sky(&mut self, p: Point, open: bool) {
+        if open {
+            self.daylit.insert((p.x, p.y));
+        } else {
+            self.daylit.remove(&(p.x, p.y));
+        }
     }
 
     pub(crate) fn outdoors(&self, p: Point) -> bool {

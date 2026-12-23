@@ -380,7 +380,10 @@ impl Language {
                 }
                 if world.gun_maintenance_enabled()
                     && !mission.phase.finished()
-                    && selected.is_some_and(|it| !world.gun_maintenance_options(it.id).is_empty())
+                    && selected.is_some_and(|it| {
+                        !world.gun_maintenance_options(it.id).is_empty()
+                            || world.gun_to_clean(it.id).is_some()
+                    })
                 {
                     actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
@@ -389,7 +392,15 @@ impl Language {
                 {
                     actions.extend([
                         ('b', tr("읽기", "Read")),
-                        ('m', tr("수선", "Mend")),
+                        (
+                            'm',
+                            if world.gun_upkeep() && selected.is_some_and(|it| world.firearm(it.id))
+                            {
+                                tr("총 수리", "Fix gun")
+                            } else {
+                                tr("수선", "Mend")
+                            },
+                        ),
                         ('z', tr("분해", "Salvage")),
                     ]);
                 }
@@ -561,6 +572,9 @@ impl Language {
                     ('x', tr("시체 파괴", "Pulp")),
                     ('b', tr("도축", "Butcher")),
                 ];
+                if game.tactics.blocked && game.asks_about_remains() {
+                    actions.push(('y', tr("훼손 확인", "Desecrate")));
+                }
                 if world.weapon_attacks_enabled() {
                     actions.push(('w', tr("무기 공격", "Weapons")));
                 }
@@ -701,6 +715,10 @@ impl Language {
                     ('s', tr("판매", "Sell")),
                     ('d', tr("기부", "Donate")),
                 ];
+                let talks = |n| game.community.can_converse(mission, n);
+                if game.community.selected(world).is_some_and(talks) {
+                    options.insert(0, ('.', tr("대화하기", "Start talking")));
+                }
                 if game
                     .community
                     .selected(world)

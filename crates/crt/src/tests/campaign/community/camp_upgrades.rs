@@ -49,7 +49,7 @@ fn deliver(rules: CampaignRules, id: &str, item: &str, credit: u32) -> Session<'
 #[test]
 fn camp_upgrades_show_only_the_reported_work_after_travel() {
     for (id, item, credit) in JOBS {
-        let mut session = deliver(CampaignRules::default(), id, item, credit);
+        let mut session = deliver(CampaignRules::pinned(), id, item, credit);
         let routes = &session.mission.campaign.as_ref().unwrap().field_route;
         assert_eq!(routes.len(), 1);
         let region = RegionCoord::new(1, 0);

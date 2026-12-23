@@ -27,6 +27,15 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
         json!({"type":"TOOL","id":id,"name":id,"symbol":"/","weight":"1 kg","volume":"1 L",
             "turns_per_charge":turns})
     };
+    let draw = json!({"type":"TOOL","id":"draw","name":"draw","symbol":"/","weight":"1 kg",
+        "volume":"1 L","power_draw":"5 W"});
+    let beast = |id: &str, more: serde_json::Value| {
+        let mut row = json!({"type":"MONSTER","id":id,"name":id,"hp":2,"speed":0});
+        for (key, value) in more.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        row
+    };
     let rows = json!([
         {"type":"morale_type","id":"copy","copy-from":"morale_food_good"},
         {"type":"morale_type","id":"mute"},
@@ -42,6 +51,15 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
         {"type":"effect_type","id":"glum","morale":"copy","base_mods":{"morale":["low"]}},
         tool("less", json!(-1)),
         tool("half", json!(1.5)),
+        draw,
+        beast("bred_count", json!({"reproduction":{"baby_count":"many"}})),
+        beast("bred_timer", json!({"reproduction":{"baby_timer":"soon"}})),
+        beast("bred_young", json!({"reproduction":{"baby_monster":3}})),
+        beast("bred_egg", json!({"reproduction":{"baby_egg":["a"]}})),
+        beast("bred_season", json!({"baby_flags":"SPRING"})),
+        // BN reads each of these numbers and drops the fraction.
+        beast("bred_fraction", json!({"reproduction":
+            {"baby_monster":"bred_count","baby_count":2.5,"baby_timer":1.5}})),
     ]);
     for (name, info, data) in [("core", core, base), ("odd", added, rows)] {
         let folder = dir.join(name).join("data");
@@ -60,7 +78,7 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
     assert_eq!((copy.text.as_str(), copy.permanent), ("Enjoyed %s", true));
     assert!(data.morale_type("mute").is_none());
     let report = data.tolerated_rows().join("\n");
-    assert_eq!(data.tolerated_rows().len(), 11, "{report}");
+    assert_eq!(data.tolerated_rows().len(), 17, "{report}");
     for named in [
         "missing morale type text",
         "f_zero",
@@ -73,6 +91,12 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
         "non-numeric effect mood",
         "less: turns_per_charge",
         "half: turns_per_charge",
+        "draw: power_draw",
+        "bred_count: reproduction.baby_count",
+        "bred_timer: reproduction.baby_timer",
+        "bred_young: reproduction.baby_monster",
+        "bred_egg: reproduction.baby_egg",
+        "bred_season: baby_flags",
     ] {
         assert!(report.contains(named), "{named}: {report}");
     }

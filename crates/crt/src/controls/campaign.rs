@@ -6,7 +6,7 @@ mod route;
 use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, Outcome};
 
-use super::{step_key, Session};
+use super::{step_key, Notice, Session};
 
 impl Session<'_> {
     pub(super) fn next_exit(&mut self) {
@@ -78,7 +78,12 @@ impl Session<'_> {
     pub(super) fn cross_boundary(&mut self, dir: Direction) -> Result<()> {
         ensure!(self.mission.campaign.is_some(), "no campaign");
         let before = self.mission.world.elapsed_moves();
-        self.mission.cross_boundary(dir)?;
+        if let Err(error) = self.mission.cross_boundary(dir) {
+            if !self.mission.world.active_explosives().is_empty() {
+                self.notice = Some(Notice::FuseHolds);
+            }
+            return Err(error);
+        }
         if self.mission.world.elapsed_moves() > before {
             if self.guide_stair.take().is_some() {
                 self.guide = false;

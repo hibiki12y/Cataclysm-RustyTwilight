@@ -286,7 +286,7 @@ fn service(data: &Catalog, fields: &mut Fields) -> Result<()> {
         (Lubricate, "fault_gun_unlubricated"),
         (Eject, "fault_gun_chamber_spent"),
     ] {
-        let name = serde_json::to_value(method)?;
+        let name = serde_json::to_value(&method)?;
         let name = name.as_str().context("missing gun service id")?;
         for kind in ["m4a1", "pneumatic_shotgun"] {
             let gun = data
@@ -315,7 +315,7 @@ fn service(data: &Catalog, fields: &mut Fields) -> Result<()> {
             };
             let vinegar = liquid("vinegar", 5)?;
             let oil = liquid("cooking_oil", 2)?;
-            let work = w.item_work(recipes, id, ItemWork::Maintain(method))?;
+            let work = w.item_work(recipes, id, ItemWork::Maintain(method.clone()))?;
             ensure!(work.completed, "incomplete {name}");
             let state = w.gun_condition(id).context("lost gun after service")?;
             let key = format!("service.{name}.{kind}.");

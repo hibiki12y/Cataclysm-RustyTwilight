@@ -1,8 +1,9 @@
 //! Free inspection and selection are separate from actions. A completed
 //! command records the final tab and row without the user's scrolling.
 
-use super::{Mode, Session};
+use super::{panels::SELECT, Mode, Session};
 use crate::mission::{Mission, Phase};
+use crate::view::butchery;
 use anyhow::{ensure, Context, Result};
 use crt_core::{Corpse, ItemInstance, Monster, World};
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,19 @@ pub struct TacticsReport {
     pub moves: u64,
     pub complete: bool,
     pub products: usize,
+    /// An unskilled cut left nothing of the body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ruined: bool,
+    /// Harvest entries that came to nothing.
+    #[serde(default, skip_serializing_if = "no_failures")]
+    pub failed: u16,
+    /// The work weighs on the survivor's mind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mourned: bool,
+}
+
+fn no_failures(n: &u16) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -77,8 +91,11 @@ pub struct TacticsMenu {
 impl TacticsReport {
     pub(crate) fn valid(self, world: &World) -> bool {
         use TacticsAction::*;
+        let yields = world.yields_enabled();
+        let plain = !self.ruined && self.failed == 0 && !self.mourned;
         world.monster_tactics_enabled()
             && self.moves <= world.elapsed_moves()
+            && (plain || yields && self.action == Butcher)
             && match self.action {
                 WeaponAttack => {
                     world.weapon_attacks_enabled()
@@ -89,6 +106,14 @@ impl TacticsReport {
                 Style | Technique => self.moves == 0 && self.complete && self.products == 0,
                 Escape | Study => self.moves > 0 && self.products == 0,
                 Pulp => self.moves > 0 && self.complete && self.products == 0,
+                // A list makes the work of a new game and writes no report.
+                Butcher if world.butchery_methods_enabled() => false,
+                Butcher if yields => {
+                    self.moves > 0
+                        && (self.products == 0 || self.complete && !self.ruined)
+                        && (!self.ruined || self.complete && self.failed == 0)
+                        && (self.complete || self.failed == 0)
+                }
                 Butcher => self.moves > 0 && self.complete == (self.products > 0),
             }
     }
@@ -167,6 +192,7 @@ impl TacticsMenu {
         let before = next.elapsed_moves();
         let mut products = 0;
         let mut complete = true;
+        let (mut ruined, mut failed, mut mourned) = (false, 0, false);
         let mut command = format!("@{}{}{key}", self.page.key(), self.index + 1);
         let action = match (self.page, key) {
             (_, 'g') => {
@@ -174,7 +200,7 @@ impl TacticsMenu {
                 command = "@g".into();
                 Escape
             }
-            (TacticsPage::Corpses, 'b' | 'x') => {
+            (TacticsPage::Corpses, 'b' | 'x' | 'y') => {
                 let slot = Self::bodies(&next)
                     .get(self.index)
                     .context("no reachable corpse")?
@@ -183,11 +209,18 @@ impl TacticsMenu {
                     next.pulp_corpse(slot)?;
                     Pulp
                 } else {
-                    let report = next.butcher(
-                        slot,
-                        next.skill("survival"),
-                        game.recipes().context("recipes disabled")?,
-                    )?;
+                    let recipes = game.recipes().context("recipes disabled")?;
+                    // 'y' answers the question that 'b' asks about a person.
+                    let asks = next.dreads_butchering(slot);
+                    ensure!(key == 'b' || asks, "nothing to confirm");
+                    ensure!(
+                        key == 'y' || !asks || next.butcher_level(recipes).is_err(),
+                        "confirm the desecration with Y"
+                    );
+                    let report = next.butcher(slot, next.skill("survival"), recipes)?;
+                    ruined = report.ruined;
+                    failed = u16::try_from(report.failed.len()).unwrap_or(u16::MAX);
+                    mourned = report.mourned;
                     products = report.produced.len();
                     complete = report.completed;
                     Butcher
@@ -253,12 +286,29 @@ impl TacticsMenu {
             moves,
             complete,
             products,
+            ruined,
+            failed,
+            mourned,
         });
         Ok(command)
     }
 }
 
 impl Session<'_> {
+    /// Whether the chosen body is that of a person and can be cut up now.
+    pub(crate) fn asks_about_remains(&self) -> bool {
+        let w = &self.mission.world;
+        self.tactics.page == TacticsPage::Corpses
+            && !w.butchery_methods_enabled()
+            && TacticsMenu::bodies(w)
+                .get(self.tactics.index)
+                .is_some_and(|c| w.dreads_butchering(c.slot))
+            && self
+                .mission
+                .recipes()
+                .is_some_and(|r| w.butcher_level(r).is_ok())
+    }
+
     pub(super) fn begin_tactics(&mut self) -> Result<()> {
         ensure!(
             self.mission.campaign.is_some()
@@ -315,6 +365,20 @@ impl Session<'_> {
                 ensure!((1..=count).contains(&row), "invalid tactics row");
                 menu.index = row - 1;
                 menu.typing = true;
+            }
+            // The list of methods opens free and records nothing.
+            'b' if menu.page == TacticsPage::Corpses
+                && self.mission.world.butchery_methods_enabled() =>
+            {
+                let index = menu.index;
+                let slot = TacticsMenu::bodies(&self.mission.world)
+                    .get(index)
+                    .context("no reachable corpse")?
+                    .slot;
+                self.open_panel(butchery::PANEL.id)?;
+                if let Some(row) = butchery::first_row(self, slot) {
+                    self.pick(butchery::PANEL.id, row, SELECT)?;
+                }
             }
             _ => {
                 let result = menu.apply(&mut self.mission, key);

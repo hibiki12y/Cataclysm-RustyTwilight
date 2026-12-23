@@ -12,19 +12,15 @@
 //!
 //! Packs with different records do not merge, as in item::stacks_with.
 
-pub(in crate::world) mod dust;
 mod labels;
 mod taint;
 mod timers;
 mod wear;
 
-use super::{
-    super::{gates::ITEMS_GUN_UPKEEP_CLOG, FADED_LIMIT},
-    World,
-};
+use super::{super::FADED_LIMIT, World};
 use crate::{
-    character::{NativeItemState, StartingItem},
-    Item, MOVES_PER_TURN,
+    character::{NativeItemState, StartingItem, UnfinishedCraft},
+    Item, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 use std::{collections::BTreeMap, sync::Arc};
@@ -39,6 +35,17 @@ pub(in crate::world) struct NativeStates(BTreeMap<u64, Arc<NativeItemState>>);
 impl NativeStates {
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
         self.0.get(&id).map(Arc::as_ref)
+    }
+
+    /// The work inside every unfinished item, on any floor.
+    pub(super) fn crafts(&self) -> impl Iterator<Item = &UnfinishedCraft> {
+        self.0.values().filter_map(|state| state.craft.as_deref())
+    }
+
+    /// The ids of the running tools, in order.
+    pub(super) fn ids_running(&self) -> impl Iterator<Item = u64> + '_ {
+        let states = self.0.iter();
+        states.filter_map(|(&id, state)| state.running.map(|_| id))
     }
 
     pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
@@ -102,6 +109,100 @@ impl World<'_> {
         self.items.native.get(id)
     }
 
+    /// How much damage fire has done to this item.
+    pub fn burnt(&self, id: u64) -> u32 {
+        self.item_state(id).map_or(0, |state| state.burnt)
+    }
+
+    /// What has to be equal for two packs of one type to burn as one stack,
+    /// besides their state: damage, age and rot.
+    pub(in crate::world) fn burn_stack_key(&self, id: u64) -> (u32, i128, i128) {
+        self.items
+            .batch(id)
+            .map(|(_, b)| (b.damage, b.born_at, b.rot_delta))
+            .unwrap_or_default()
+    }
+
+    /// Destroy an item that fire has consumed on the floor square `at`. Its
+    /// liquid, rounds, magazine, removable gun mods and the solids inside stay
+    /// there, as BN moves the contents of the item to the tile.
+    pub(in crate::world) fn destroy_burnt_item(&mut self, id: u64, at: Point) {
+        self.spill(id, at);
+        let liquid = self.contents(id).map(|stack| {
+            self.open_vessel(id);
+            let batch = self.items.isolate(id);
+            let age = (batch.born_at, batch.rot_delta);
+            (batch.contents.take().unwrap_or(stack), age)
+        });
+        let mut rounds = Vec::new();
+        rounds.extend(self.items.ammo.loads.remove(&id));
+        let mut parts = Vec::new();
+        parts.extend(self.items.ammo.installed.remove(&id));
+        if let Some(mods) = self.items.ammo.mods.remove(&id) {
+            let data = self.map.catalog();
+            let (kept, loose): (Vec<_>, Vec<_>) = mods.into_iter().partition(|part| {
+                data.definition_for_item(part.batch.kind)
+                    .is_some_and(|d| d.flags.contains("IRREMOVABLE"))
+            });
+            parts.extend(loose);
+            if !kept.is_empty() {
+                self.items.ammo.mods.insert(id, kept);
+            }
+        }
+        self.forget_package(id);
+        self.dismiss_item(id);
+        for part in parts {
+            let mut batch = part.batch;
+            batch.position = Some(at);
+            self.items.add_ground(at, batch.kind, batch.count.into());
+            self.items.batches.insert(part.id, batch);
+        }
+        for load in rounds {
+            self.drop_burn_product(at, load.ammo, u64::from(load.rounds), true);
+        }
+        if let Some((stack, (born_at, rot_delta))) = liquid {
+            // Only food keeps an age when it lies loose.
+            let food = self.map.catalog().food_stats(stack.kind).is_some();
+            let born_at = food.then_some(born_at);
+            if let Ok(packs) = self.place_loose_liquid(at, stack.kind, stack.charges, born_at) {
+                for pack in packs.filter(|_| food) {
+                    self.items.isolate(pack).rot_delta = rot_delta;
+                }
+            }
+        }
+        self.invalidate_visibility();
+    }
+
+    /// Leave `n` charges of a type that counts by charges, or `n` items of
+    /// another type. A full quantity table drops the rest.
+    pub(in crate::world) fn drop_burn_product(
+        &mut self,
+        at: Point,
+        kind: Item,
+        n: u64,
+        charges: bool,
+    ) {
+        let size = self
+            .item_definition(kind)
+            .filter(|d| charges || d.count_by_charges)
+            .map(|d| u64::from(d.default_charges.max(1)));
+        let Some(size) = size else {
+            let _ = self.insert_items(kind, u16::try_from(n).unwrap_or(u16::MAX), Some(at));
+            return;
+        };
+        let mut left = n;
+        while left > 0 {
+            let pack = left.min(size);
+            let Ok(id) = self.insert_items(kind, 1, Some(at)) else {
+                return;
+            };
+            if pack != size {
+                self.items.portions.insert(id, pack as u16);
+            }
+            left -= pack;
+        }
+    }
+
     /// Seconds until a conjured item disappears. One that a spell made in this
     /// game has a status with the spells, and an imported one has only a count.
     pub fn conjured_seconds(&self, id: u64) -> Option<u32> {
@@ -142,7 +243,7 @@ impl World<'_> {
                     .imported_conjurations()
                     .any(|(it, last)| it == id && last <= turn);
         }
-        self.creature_rows().any(|row| row_ended(row, item, turn))
+        self.carried_rows().any(|row| row_ended(row, item, turn))
     }
 
     /// Whether `id` belongs to an item that this world has already placed.
@@ -152,27 +253,40 @@ impl World<'_> {
 
     /// Whether a creature of the BN save carries an explosive with this fuse.
     pub(in crate::world) fn creature_fuse(&self, fuse: u16) -> bool {
-        self.creature_rows().any(|row| row_burns(row, fuse))
+        self.carried_rows().any(|row| row_burns(row, fuse))
     }
 
-    /// The items that creatures of the BN save carry on every floor.
-    fn creature_rows(&self) -> impl Iterator<Item = &StartingItem> {
+    /// The items of the BN save that get an id only when they leave their
+    /// holder: what creatures carry and what unfinished constructions hold,
+    /// on every floor.
+    fn carried_rows(&self) -> impl Iterator<Item = &StartingItem> {
         let parked = self.zones.parked.values().flat_map(|zone| &zone.monsters);
         let natives = self.zombies.iter().chain(parked);
+        let floors =
+            std::iter::once(&self.map).chain(self.zones.parked.values().map(|zone| &zone.map));
         natives
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)
             .chain(self.original_cat_items())
+            .chain(
+                floors
+                    .filter_map(|map| map.native.as_ref())
+                    .flat_map(|floor| floor.sites.iter())
+                    .flat_map(|(_, site)| &site.parts),
+            )
     }
 
     /// Remove the imported conjured items whose last turn has passed. They end
     /// on every floor, like those of this game.
     pub(in crate::world) fn end_imported_conjurations(&mut self) {
         let turn = self.elapsed_moves / SECOND;
-        let ended: Vec<_> = self
+        let mut ended: Vec<_> = self
             .imported_conjurations()
             .filter(|&(_, last)| last <= turn)
             .collect();
+        // In the order of their turns, as short steps meet them. On one turn
+        // the contents go before the item that holds them.
+        ended.sort_by_key(|&(id, last)| (last, std::cmp::Reverse(self.items.nested.level(id))));
         for (id, last) in ended {
             self.fade_item(id, last);
         }
@@ -188,13 +302,16 @@ impl World<'_> {
     /// Remove a conjured item whose time ended on `turn`. As in BN, only the
     /// one who carries it notices.
     pub(in crate::world) fn fade_item(&mut self, id: u64, turn: u64) {
-        let carried = self.instance(id).filter(|it| it.position.is_none());
+        let carried = self
+            .instance(self.items.nested.root(id))
+            .filter(|it| it.position.is_none())
+            .and_then(|_| self.kind_anywhere(id));
         self.dismiss_item(id);
-        let Some(item) = carried.filter(|_| self.in_wave(1)) else {
+        let Some(kind) = carried.filter(|_| self.in_wave(1)) else {
             return;
         };
         let mut faded = std::mem::take(&mut self.faded);
-        faded.push((turn, item.kind));
+        faded.push((turn, kind));
         // One long step and many short ones must leave the same record.
         faded.sort_by_key(|&(turn, kind)| (turn, self.item_id(kind)));
         let old = faded.len().saturating_sub(FADED_LIMIT);
@@ -215,6 +332,7 @@ impl World<'_> {
             .instance(id)
             .or_else(|| self.cargo_item(id))
             .map(|item| item.kind)
+            .or_else(|| self.items.nested.get(id).map(|b| b.kind))
             .or_else(|| {
                 let ammo = &self.items.ammo;
                 let mut parts = ammo.installed.values().chain(ammo.mods.values().flatten());
@@ -228,19 +346,20 @@ impl World<'_> {
             "a loose liquid has no state of its own"
         );
         let mut state = self.item_state(id).cloned().unwrap_or_default();
+        let running = state.running;
         change(&mut state);
+        ensure!(state.running == running, "only a use switches a tool");
         let state = state.nonempty();
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
-                && dust::item_faults_allowed(
-                    self.map.catalog(),
-                    kind,
-                    s,
-                    self.in_wave(ITEMS_GUN_UPKEEP_CLOG)
-                )),
+                && self.valid_faults(kind, s)
+                && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );
+        if let Some(state) = state.as_ref().filter(|s| s.craft.is_some()) {
+            self.check_unfinished_item(kind, state)?;
+        }
         if self.instance(id).is_some() {
             self.items.isolate(id);
         }
@@ -531,7 +650,7 @@ mod tests {
             .place_bn_stack(THERE, &[hammer(""), hammer("Ada")])
             .unwrap();
         assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
-        assert_eq!(w.last_pickups().iter().map(|p| p.1).sum::<u16>(), 2);
+        assert_eq!(w.last_pickups().iter().map(|p| p.1).sum::<u32>(), 2);
         assert_eq!(w.own_pickups(), &ids[1..]);
 
         let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();

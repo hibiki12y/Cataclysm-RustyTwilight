@@ -17,7 +17,12 @@ pub(super) mod subsystem;
 mod tests;
 
 subsystems! {
+    breeding: super::lifecycle::Breeding,
     #[cfg(test)] bell: tests::Bell,
     #[cfg(test)] tally: tests::Tally,
     work: super::work::engine::Record,
+    tools: super::items::active::Tools,
+    terminals: super::console::Terminals,
+    broken_weapon: super::items::Breakage,
+    haul: super::items::Haul,
 }

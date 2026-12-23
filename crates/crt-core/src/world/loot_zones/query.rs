@@ -22,13 +22,30 @@ pub struct LootItem {
     perishable: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Whether the one who searches can get to a square.
+pub type Reach<'s> = &'s dyn Fn(&ZoneSquare) -> bool;
+
+#[derive(Clone, Copy)]
 pub struct ZoneSearch<'s> {
     pub from: &'s ZoneSquare,
     pub range: u32,
     /// Look at other floors of the same area too.
     pub any_floor: bool,
     pub faction: &'s str,
+    /// Squares that this refuses do not exist for the search.
+    pub reach: Option<Reach<'s>>,
+}
+
+impl std::fmt::Debug for ZoneSearch<'_> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("ZoneSearch")
+            .field("from", &self.from)
+            .field("range", &self.range)
+            .field("any_floor", &self.any_floor)
+            .field("faction", &self.faction)
+            .field("reach", &self.reach.is_some())
+            .finish()
+    }
 }
 
 impl<'s> ZoneSearch<'s> {
@@ -39,6 +56,7 @@ impl<'s> ZoneSearch<'s> {
             range: RANGE,
             any_floor: false,
             faction: YOUR_FOLLOWERS,
+            reach: None,
         }
     }
 }
@@ -157,6 +175,7 @@ impl World<'_> {
                 map: from.map.clone(),
                 at,
             })
+            .filter(move |square| search.reach.map_or(true, |reach| reach(square)))
             .filter(move |square| {
                 item.map_or(true, |item| {
                     !self.has_loot_zone("LOOT_CUSTOM", square, YOUR_FOLLOWERS)
@@ -265,8 +284,12 @@ impl World<'_> {
             Some(Freshness::Rotten) => " (rotten)",
             Some(Freshness::Stable | Freshness::Ordinary) | None => "",
         };
+        // A dead body that is carried or kept is still a corpse.
+        let body = state.and_then(|state| state.corpse.as_ref());
         let own = var("item_label").or_else(|| var("name"));
-        let own = own.unwrap_or_else(|| plain(found.kind));
+        let own = own.unwrap_or_else(|| {
+            body.map_or_else(|| plain(found.kind), |body| self.corpse_name(&body.monster))
+        });
         let name = match inside {
             Some(stack) => format!("{own} ({}{age})", plain(stack.kind)),
             None => own + age,
@@ -280,7 +303,7 @@ impl World<'_> {
             front,
             name,
             note: var("item_note"),
-            corpse: false,
+            corpse: body.is_some(),
             drink: food.is_some_and(|food| food.drink),
             perishable: !sealed && food.is_some_and(|food| food.spoils_seconds > 0),
         })
@@ -290,17 +313,20 @@ impl World<'_> {
     pub fn loot_corpse(&self, corpse: &Corpse) -> Option<LootItem> {
         let data = self.map().catalog();
         let item = data.item_kind("corpse")?;
-        let monster = data.monster_definition(&corpse.monster);
-        let monster = monster.map_or(&*corpse.monster, |def| &def.name);
         Some(LootItem {
             item,
             front: item,
-            name: format!("{monster} corpse"),
+            name: self.corpse_name(&corpse.monster),
             note: None,
             corpse: true,
             drink: false,
             perishable: false,
         })
+    }
+
+    fn corpse_name(&self, monster: &str) -> String {
+        let def = self.map().catalog().monster_definition(monster);
+        format!("{} corpse", def.map_or(monster, |def| &def.name))
     }
 
     /// item_filter_from_string: terms between commas of which one must
@@ -393,5 +419,48 @@ impl World<'_> {
                 .is_some_and(|skill| contains(skill, wanted)),
             _ => named(wanted),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::{
+        character::{CorpseState, NativeItemState, StartingItem},
+        Catalog, MapSpec, Point, Survivor, Wave, World,
+    };
+
+    /// An imported corpse that was carried is an item and has no body record.
+    /// The loot rules must still take it for a corpse, under the same name.
+    #[test]
+    fn a_corpse_that_is_an_item_is_a_corpse() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let at = Point { x: 2, y: 0 };
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        let state = NativeItemState {
+            corpse: Some(CorpseState {
+                monster: "mon_zombie".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let item = StartingItem {
+            id: "corpse".into(),
+            count: 1,
+            native: Some(state),
+            ..Default::default()
+        };
+        w.place_bn_stack(at, &[item]).unwrap();
+        let id = w.instances().next().unwrap().id;
+        let found = w.loot_item(id).unwrap();
+        assert!(found.corpse);
+        assert_eq!(found.name, "zombie corpse");
     }
 }

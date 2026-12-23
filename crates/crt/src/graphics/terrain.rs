@@ -68,7 +68,8 @@ impl Client {
 
     /// The square under the mouse as long as the map is in front.
     fn hovered(&self, shown: &Snapshot, view: Viewport) -> Option<Point> {
-        let front = shown.map && !self.settings && shown.status.slots.selected.is_none();
+        let covered = self.settings || self.tongue.is_some();
+        let front = shown.map && !covered && shown.status.slots.selected.is_none();
         let (width, height) = (shown.scene.width, shown.scene.height);
         view.pick(self.cursor)
             .filter(|at| front && at.x < width && at.y < height)
@@ -371,7 +372,14 @@ impl Display<'_, '_> {
                 &id,
                 dst,
                 variant(pos),
-                (if part.broken { "broken" } else { "" }, rotation),
+                (
+                    match (part.open, part.broken) {
+                        (true, _) => "open",
+                        (_, true) => "broken",
+                        _ => "",
+                    },
+                    rotation,
+                ),
             )?;
         }
         if !drew {
@@ -632,5 +640,7 @@ mod tests {
         // This test owns the only SDL window, so the clicks are tried here.
         super::super::keyboard_tests::restart_with_the_mouse(&mut display);
         super::super::keyboard_tests::the_desk_comes_from_the_snapshot(&mut display);
+        super::super::keyboard_tests::the_language_page_is_drawn(&mut display);
+        super::super::title::tests::a_failed_start_keeps_no_mod_names(&sdl, &mut display, &root);
     }
 }

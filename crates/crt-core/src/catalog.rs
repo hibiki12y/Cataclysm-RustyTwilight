@@ -12,15 +12,19 @@ pub(crate) mod checkout;
 mod clothing_mods;
 mod combat;
 mod construction;
+pub use construction::BuildRules;
+mod deconstruct;
+pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
 mod cutting;
 mod descriptions;
+pub use descriptions::Described;
 mod dreams;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
 mod emit;
-mod enchantments;
+pub(crate) mod enchantments;
 mod environment;
 mod fluid;
 mod food;
@@ -48,6 +52,7 @@ mod settlement;
 mod stamina;
 pub(crate) mod status;
 pub use status::ModifierRule;
+mod effect_types;
 mod tactics;
 mod traps;
 mod vitamins;
@@ -61,6 +66,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::mapgen::annotations::Snippets;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -76,11 +82,11 @@ pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub(crate) use items::RobotUse;
 pub use items::{
-    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SkillPractice,
-    Transform, UseAction, UseActions, UseRule,
+    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
+    SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
-pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
-pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
+pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
+pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
 pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{
@@ -101,11 +107,14 @@ pub use mutations::{
 };
 pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use protection::{ArmorLayer, ArmorProfile};
+pub use protection::{CoverPart, SplitArmor};
+pub(crate) use ranged::Burst;
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};
@@ -264,6 +273,8 @@ pub struct Catalog {
     /// What `source` and `mod_files` held when this catalog was read.
     files: Option<optional::DataFiles>,
     pub(crate) late: Late,
+    /// Lab notes and recordings of terminals.
+    pub(crate) terminal_texts: Snippets,
     /// Shared with the map library that was read together with this catalog.
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
@@ -275,22 +286,26 @@ pub struct Catalog {
     excluded_items: BTreeSet<String>,
     excluded_monsters: BTreeSet<String>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
+    held_parts: std::sync::OnceLock<std::collections::BTreeSet<Item>>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
+    descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
     benches: workbench::Benches,
     items: items::ItemCatalog,
+    relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
+    effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
@@ -300,11 +315,14 @@ pub struct Catalog {
     healing_rate: f32,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
     implants: bionics::Implants,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    /// The whole lists. A bad one fails only a game that asks for them.
+    yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
     /// What a survivor does in each activity_type, for example "crafting".
     activity_verbs: BTreeMap<String, String>,
@@ -550,6 +568,10 @@ impl Catalog {
         self.climate.fields[&kind].levels()
     }
 
+    pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
+        self.effect_types.get(id)
+    }
+
     /// Rows and members that only newer rules read and that could not be read.
     /// Loading goes on without them. A negative duration share is listed too,
     /// but it applies. The shipped data has none.
@@ -769,11 +791,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key)
-        || matches!(
-            key,
-            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
-        )
+    described(key) || matches!(key, "harvest_by_season" | "oxytorch" | "pry")
 }
 
 #[derive(Default, Deserialize)]
@@ -844,6 +862,7 @@ struct Sources {
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
+    effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     options: options::Loader,
     stamina: stamina::Options,
@@ -855,6 +874,7 @@ struct Sources {
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
     activity_verbs: BTreeMap<String, String>,
     gates: BTreeMap<String, settlement::Gate>,
@@ -863,6 +883,7 @@ struct Sources {
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
+    terminal_texts: Snippets,
 }
 
 impl Sources {
@@ -919,6 +940,7 @@ impl Sources {
             "material" => {
                 let record = serde_json::from_str(text)?;
                 self.items.nutrition.material(&record);
+                self.items.burns.add(&record);
                 return self.items.materials.add(&record);
             }
             "vitamin" | "json_flag" => {
@@ -986,8 +1008,10 @@ impl Sources {
             }
             "harvest" => {
                 let row = serde_json::from_str(text)?;
-                self.harvests
-                    .insert(optional::id(&row)?.to_owned(), lifecycle::harvest(&row)?);
+                let id = optional::id(&row)?.to_owned();
+                self.harvests.insert(id.clone(), lifecycle::harvest(&row)?);
+                let yields = lifecycle::yields(&row).map_err(|e| format!("{e:#}"));
+                self.yields.insert(id, yields);
                 return Ok(());
             }
             "gate" => {
@@ -1028,6 +1052,7 @@ impl Sources {
                 let row = serde_json::from_str(text)?;
                 EffectKind::load(&mut self.effect_kinds, &row);
                 ModifierRule::load(&mut self.status, &row, &mut self.tolerated)?;
+                effect_types::load(&mut self.effect_types, &row);
                 // Releases before wave 2 read neither of these two.
                 let mood = self.moods.add_effect(&row);
                 self.tolerate(mood, file, index);
@@ -1052,6 +1077,9 @@ impl Sources {
             "item_group" => return self.item_groups.add(input),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
+                }
                 if let Some(settings) = RegionSettings::read(text)? {
                     ensure!(
                         self.region.is_none() || self.region_layer != self.layer,
@@ -1062,6 +1090,12 @@ impl Sources {
                 }
                 return Ok(());
             }
+            "region_overlay" | "map_extra" | "overmap_terrain" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
+                }
+                return Ok(());
+            }
             "city_building" | "overmap_special" => {
                 if let Some(maps) = &mut self.maps {
                     maps.add_levels(input)?;
@@ -1069,6 +1103,12 @@ impl Sources {
                 return Ok(());
             }
             "snippet" => {
+                if crate::world::TERMINAL_TEXTS
+                    .iter()
+                    .any(|c| text.contains(c))
+                {
+                    self.terminal_texts.add(&serde_json::from_str(text)?);
+                }
                 if let Some(maps) = &mut self.maps {
                     maps.add_snippets(text)?;
                 }
@@ -1180,6 +1220,10 @@ impl Sources {
         tolerated.append(&mut items.tolerated);
         tolerated.append(&mut benches.tolerated);
         let mut monsters = self.monsters.resolve(&self.factions)?;
+        // A child repeats what its parent left out.
+        let rows = monsters.definitions.values().chain(monsters.later.values());
+        let unread: BTreeSet<_> = rows.flat_map(|m| &m.life.breeding.left_out).collect();
+        tolerated.extend(unread.into_iter().cloned());
         for monster in monsters.definitions.values_mut() {
             monster
                 .tactics
@@ -1195,16 +1239,19 @@ impl Sources {
                 || !monsters.preview_only.is_empty(),
             "no terrain, furniture, concrete item or monster definitions"
         );
-        let mut builds = BTreeMap::new();
-        for (id, row) in optional::inherit(self.builds, optional::fill_missing)? {
-            if let Some(build) = Construction::read(row)? {
-                builds.insert(id, build);
-            }
+        let rows = optional::inherit(self.builds, optional::fill_missing)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut takedown = deconstruct::Takedowns::default();
+        for (_, row) in &rows {
+            takedown.read_plan(row)?;
         }
+        let builds = construction::resolve_builds(rows)?;
         let mut catalog = Catalog {
             source: None,
             files: None,
             late: Late::default(),
+            terminal_texts: self.terminal_texts,
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
@@ -1215,11 +1262,13 @@ impl Sources {
             excluded_items: BTreeSet::new(),
             excluded_monsters: BTreeSet::new(),
             recipes: Default::default(),
+            held_parts: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
             activities: Default::default(),
             loot: Default::default(),
             monster_guns: Default::default(),
+            descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
@@ -1233,8 +1282,10 @@ impl Sources {
             status: self.status,
             effect_kinds: self.effect_kinds,
             moods: self.moods,
+            effect_types: self.effect_types,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
+            relics: enchantments::resolve(&items.passives, &self.enchantments),
             items,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
@@ -1243,8 +1294,10 @@ impl Sources {
             options,
             climate: self.climate,
             builds,
+            takedown,
             gates: self.gates,
             harvests: self.harvests,
+            yields: self.yields,
             arts: self.arts,
             activity_verbs: self.activity_verbs,
             magic: self.magic,
@@ -1259,7 +1312,9 @@ impl Sources {
         }
         catalog.groups.validate(&catalog)?;
         catalog.item_groups.migrate(&self.migrations);
+        construction::migrate_byproducts(&mut catalog.builds, &self.migrations);
         catalog.item_groups.validate(&catalog)?;
+        catalog.read_takedown_blocks(self.mission_only, &self.migrations)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
     }

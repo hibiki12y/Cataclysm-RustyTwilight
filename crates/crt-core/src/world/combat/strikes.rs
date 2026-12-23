@@ -1,21 +1,12 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
-use super::{combined, AttackReport, Combatant, DamageReport, HitResult};
+use super::{combined, AttackReport, Combatant, Contact, DamageReport, HitResult, Lesson};
+use crate::world::enchantments::MeleeRelic;
 use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
     random::Random, BodyPart, DamageType, Item, MonsterCombat, Outcome, Survivor, World,
     MOVES_PER_TURN,
 };
-
-impl crate::Monster<'_> {
-    pub(super) fn melee_dodge_roll(&self, stats: Option<&MonsterCombat>, now: u64) -> i32 {
-        if self.disabled_until() > now {
-            0
-        } else {
-            stats.map_or(0, |s| (5.0 * self.trained_dodge(s.dodge)) as i32)
-        }
-    }
-}
 
 pub(super) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
@@ -84,6 +75,7 @@ struct Weapon<'a> {
     empty: bool,
     natural: NaturalDamage,
     condition_multiplier: f32,
+    relic: MeleeRelic,
 }
 
 fn cutting_scale(skill: u8) -> f32 {
@@ -110,21 +102,29 @@ impl Weapon<'_> {
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
                 let bonus = buffs.damage(kind);
-                let penetration = penetration
-                    .saturating_add(
-                        if technique
-                            .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
-                        {
-                            u32::from(survivor.strength)
-                        } else {
-                            0
+                let attack = self
+                    .profile
+                    .and_then(|p| p.unit(kind))
+                    .map_or(0, |u| u32::from(u.penetration));
+                // `penetration` is what a critical cut adds after the relic.
+                let strength = if technique
+                    .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
+                {
+                    u32::from(survivor.strength)
+                } else {
+                    0
+                };
+                let extra = penetration.saturating_add(strength);
+                let penetration = self
+                    .relic
+                    .penetration(kind, attack, bonus.penetration)
+                    .map_or_else(
+                        || {
+                            extra
+                                .saturating_add_signed(bonus.penetration)
+                                .saturating_add(attack)
                         },
-                    )
-                    .saturating_add_signed(bonus.penetration)
-                    .saturating_add(
-                        self.profile
-                            .and_then(|p| p.unit(kind))
-                            .map_or(0, |u| u32::from(u.penetration)),
+                        |changed| changed.saturating_add(extra),
                     );
                 let armor_multiplier = armor_multiplier
                     * self
@@ -169,6 +169,7 @@ impl Weapon<'_> {
         }
         let floor = (strength / 20.0).min(1.0) * weapon;
         let amount = floor + (weapon - floor) * fraction() + f32::from(self.natural.bash);
+        let amount = self.relic.damage(DamageType::Bash, amount);
         if crit {
             scale *= 1.5;
         }
@@ -205,6 +206,7 @@ impl Weapon<'_> {
                 self.natural.stab
             };
             let amount = i32::from(base) + i32::from(extra) + buffs.damage(edge).flat;
+            let amount = self.relic.damage(edge, amount as f32) as i32;
             if amount <= 0 {
                 continue;
             }
@@ -227,11 +229,15 @@ impl Weapon<'_> {
             if matches!(kind, DamageType::Bash | DamageType::Cut | DamageType::Stab) {
                 continue;
             }
-            if self.profile.is_none() && !matches!(kind, DamageType::Heat | DamageType::Electric) {
+            if self.profile.is_none()
+                && !matches!(kind, DamageType::Heat | DamageType::Electric)
+                && !self.relic.adds(kind)
+            {
                 continue;
             }
             let base = self.profile.map_or(0, |p| p.amount(kind, self.level));
             let amount = i32::from(base) + buffs.damage(kind).flat;
+            let amount = self.relic.damage(kind, amount as f32) as i32;
             if amount > 0 {
                 let mult = if crit && self.profile.is_some() {
                     1.5
@@ -335,6 +341,7 @@ impl<'a> World<'a> {
                 condition_multiplier *= 0.5 + 2. * (stamina as f32 / maximum as f32);
             }
         }
+        let relic = self.relic_melee(weapon.and_then(|k| self.preferred_gear_id(k)));
         let Some(kind) = weapon else {
             let [bash, cutting, piercing] = if current {
                 [0; 3]
@@ -355,6 +362,7 @@ impl<'a> World<'a> {
                     Default::default()
                 },
                 condition_multiplier,
+                relic,
                 to_hit: 0,
                 bash,
                 piercing,
@@ -438,6 +446,7 @@ impl<'a> World<'a> {
                 Default::default()
             },
             condition_multiplier,
+            relic,
         }
     }
 
@@ -508,7 +517,7 @@ impl<'a> World<'a> {
         let dodge = if target.disabled_until() > now {
             0.
         } else {
-            stats.map_or(0., |s| f64::from(target.trained_dodge(s.dodge)))
+            stats.map_or(0., |s| f64::from(self.monster_dodge(target, s.dodge, now)))
         };
         let mut best = None;
         let mut highest = -1.;
@@ -577,8 +586,27 @@ impl<'a> World<'a> {
         let Some(survivor) = self.spell_survivor() else {
             return Vec::new();
         };
-        if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
             return Vec::new();
+        };
+        used.roll(
+            survivor,
+            false,
+            None,
+            None,
+            technique,
+            &self.martial_bonuses(weapon, self.elapsed_moves),
+        )
+    }
+
+    /// The item, attack and technique of a blow at a resident, so that the
+    /// damage and the lesson agree.
+    fn swing_against_a_person(
+        &self,
+        weapon: Option<Item>,
+    ) -> Option<(Weapon<'a>, Option<&crate::Technique>, Option<Item>)> {
+        if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
+            return None;
         }
         let swung = self.martial_weapon(weapon);
         let profile = swung.and_then(|k| self.preview_weapon_attack(k));
@@ -587,15 +615,24 @@ impl<'a> World<'a> {
                 || !t.effects.critical_only
                     && swung.map_or(true, |kind| self.technique_profile(t, kind, profile))
         });
-        self.technique_weapon(self.melee_weapon(swung, profile), technique)
-            .roll(
-                survivor,
-                false,
-                None,
-                None,
-                technique,
-                &self.martial_bonuses(weapon, self.elapsed_moves),
-            )
+        let used = self.technique_weapon(self.melee_weapon(swung, profile), technique);
+        Some((used, technique, swung))
+    }
+
+    /// The lesson of a blow that was made with `used` while `swung` was held.
+    fn lesson_of(&self, used: Weapon<'_>, swung: Option<Item>) -> Lesson {
+        let def = swung
+            .filter(|_| !used.empty)
+            .and_then(|item| self.item_definition(item));
+        Lesson::of(def, used.profile)
+    }
+
+    /// The lesson of a blow at a resident, which is measured before it lands.
+    pub(in crate::world) fn swing_lesson(&self, weapon: Option<Item>) -> Lesson {
+        self.swing_against_a_person(weapon)
+            .map_or(Lesson::Unarmed, |(used, _, swung)| {
+                self.lesson_of(used, swung)
+            })
     }
 
     pub(in crate::world) fn stumble_cost(&self) -> u32 {
@@ -670,7 +707,7 @@ impl<'a> World<'a> {
         let attack = (hit_roll(&mut rolls, accuracy) as i32)
             .saturating_sub(penalty)
             .saturating_add(if stationary { 40 } else { 0 });
-        let dodge = target.melee_dodge_roll(stats, now);
+        let dodge = self.dodge_roll_of(target, stats, now);
         let mut report = AttackReport::new(
             Combatant::Player,
             Combatant::Monster(kind.id().to_owned()),
@@ -689,6 +726,8 @@ impl<'a> World<'a> {
         let mut extra = Vec::new();
         let mut blasts = Default::default();
         let primary = cost.is_some();
+        // What the blow was made with: a kick drops the weapon.
+        let mut used = weapon;
         let outcome = if report.result == HitResult::Hit {
             let clean = hit_roll(&mut rolls, accuracy) > dodge as f32 * 1.5;
             let chance = critical_chance(survivor, self.perception(), weapon, clean);
@@ -723,14 +762,8 @@ impl<'a> World<'a> {
             if self.martial_techniques_enabled() {
                 report.technique = active.map(|t| t.id.clone());
             }
-            report.damage = self.technique_weapon(weapon, active).roll(
-                survivor,
-                crit,
-                Some(&mut rolls),
-                stats,
-                active,
-                &buffs,
-            );
+            used = self.technique_weapon(weapon, active);
+            report.damage = used.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -787,10 +820,16 @@ impl<'a> World<'a> {
             } else {
                 now
             };
+            let lesson = self.lesson_of(used, swung);
             if outcome == Outcome::Missed {
+                self.practice_swing(lesson, false);
                 self.trigger_buffs(BuffEvent::Miss, now, completion);
             } else {
                 self.trigger_buffs(BuffEvent::Hit, now, completion);
+                // The extra targets of a sweep teach first, as in BN.
+                if extra.is_empty() {
+                    self.practice_swing(lesson, true);
+                }
                 if report.result == HitResult::Critical {
                     self.trigger_buffs(BuffEvent::Critical, now, completion);
                 }
@@ -803,8 +842,13 @@ impl<'a> World<'a> {
             state.rolls = rolls;
             state.record(report);
             blasts.resolve(self);
-            if !extra.is_empty() && self.hp > 0 {
-                self.additional_strikes(&extra);
+            if !extra.is_empty() {
+                if self.hp > 0 {
+                    self.additional_strikes(&extra);
+                }
+                if outcome != Outcome::Missed {
+                    self.practice_swing(lesson, true);
+                }
             }
         }
         outcome
@@ -920,7 +964,8 @@ impl<'a> World<'a> {
         let actor = &self.zombies[index];
         let kind = actor.kind;
         let def = self.monster_definition(kind);
-        let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill));
+        let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill))
+            + self.condition_hit(actor, now);
         let stats = actor.melee_stats();
         let disarmed = actor.disarmed();
         let roll = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
@@ -931,7 +976,7 @@ impl<'a> World<'a> {
             Combatant::Monster(kind.id().to_owned()),
             Combatant::Monster(target.kind.id().to_owned()),
             roll.saturating_sub(penalty),
-            target.melee_dodge_roll(defenses.as_deref(), now),
+            self.dodge_roll_of(target, defenses.as_deref(), now),
         );
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let bash = self.roll_melee_dice(stats);
@@ -955,18 +1000,46 @@ impl<'a> World<'a> {
         let disarmed = actor.disarmed();
         use crate::SpecialAttack::*;
         let projectile = matches!(special, Some(Acid | Boomer));
-        let remote = projectile
-            || actor.position.x.abs_diff(self.player.x) > 1
-            || actor.position.y.abs_diff(self.player.y) > 1;
+        let beside = actor.position.x.abs_diff(self.player.x) <= 1
+            && actor.position.y.abs_diff(self.player.y) <= 1;
+        let remote = projectile || !beside;
         let def = self.monster_definition(kind);
+        let teaches = self.combat_practice_enabled();
+        // Read before a counter can remove the attacker.
+        let slot = actor.spawn_index;
+        let plain = def.map_or(0, |d| d.combat.melee_skill);
+        let trained = actor.trained_melee(plain);
+        // Only the mech has the upper-case SMASH, which no table of attacks
+        // declares yet.
+        let hydraulic = special == Some(Smash)
+            && def.is_some_and(|d| {
+                d.tactics.declared.contains_key("SMASH")
+                    || d.tactics.declared.is_empty() && d.flags.contains("RIDEABLE_MECH")
+            });
+        let contact = Contact::of(special, hydraulic);
         let profile = special.and_then(|k| def?.tactics.profiles.get(&k));
         let accuracy = profile.and_then(|p| p.accuracy).map_or_else(
             || def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill)),
             f32::from,
         );
+        // The hit bonus of the states counts where BN asks `get_hit`: for an
+        // ordinary blow and its coded specials, not for a data attack.
+        let coded = match special {
+            None | Some(Grab | GrabDrag | RangedPull | Lunge | Tazer) => true,
+            // The data attack `smash` has a profile, the coded `SMASH` none.
+            Some(Smash) => profile.is_none(),
+            Some(_) => false,
+        };
+        let accuracy = accuracy
+            + if coded {
+                self.condition_hit(actor, now)
+            } else {
+                0.
+            };
         let aimed_mount = (special.is_none() || projectile) && self.targets_mount(index, now);
         let buffs = self.martial_bonuses(self.weapon(), now);
-        let dodge = (self.survivor_avoidance(now, &buffs) * 5.0) as i32;
+        let avoidance = self.survivor_avoidance(now, &buffs) * 5.0;
+        let dodge = avoidance as i32;
         let attack = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
         let mut report = AttackReport::incoming(kind, attack, dodge);
         if projectile {
@@ -977,22 +1050,57 @@ impl<'a> World<'a> {
         }
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let hits_mount = matches!(report.defender, Combatant::Monster(_));
-        if !hits_mount && (!aimed_mount || projectile) && attack <= dodge {
+        let aimed = !hits_mount && (!aimed_mount || projectile);
+        // BN on_dodge. Its spread is cut towards zero, so a tie is both a
+        // dodge and a hit. The older rule rounded the dodge first.
+        let evaded = aimed
+            && match contact {
+                Contact::Contest if teaches => (attack as f32 - avoidance) < 1.0,
+                Contact::Exclusive { .. } if teaches => report.result != HitResult::Hit,
+                Contact::Always if teaches => true,
+                _ => attack <= dodge,
+            };
+        if evaded {
             let state = self.combat_state();
             state.dodges = state.dodges.saturating_add(1);
         }
         // BN rolls monster damage even when the attack misses.
         let bash = self.roll_melee_dice(stats);
+        // The buffs and the counter hang on the same event as the lesson.
+        let event = teaches && contact != Contact::Silent;
+        // BN tests the counter by distance, also for bile.
+        let bile = event && special == Some(Boomer) && beside;
+        let dodged = if event {
+            evaded
+        } else {
+            !hits_mount && report.result == HitResult::Dodge
+        };
         if report.result != HitResult::Hit {
-            let dodged = !hits_mount && report.result == HitResult::Dodge;
             self.combat_state().record(report);
             if dodged {
+                if event {
+                    self.practice_dodge(contact.dodged(plain, trained));
+                }
                 self.trigger_buffs(BuffEvent::Dodge, now, now);
             }
-            if dodged && !remote {
+            if dodged && (!remote || bile) {
                 self.counterattack(index, now, true);
             }
             return false;
+        }
+        // A tie, or bile that hit: BN dodges first and then goes on.
+        let (mut index, mut remote) = (index, remote);
+        if event && dodged {
+            self.practice_dodge(contact.dodged(plain, trained));
+            self.trigger_buffs(BuffEvent::Dodge, now, now);
+            if !remote || bile {
+                self.counterattack(index, now, true);
+                match self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+                    Ok(found) => index = found,
+                    // Its blow still lands.
+                    Err(_) => remote = true,
+                }
+            }
         }
         let part = (!hits_mount).then(|| {
             if let Some(p) = profile.filter(|p| !p.parts.is_empty()) {
@@ -1012,9 +1120,13 @@ impl<'a> World<'a> {
                 self.roll_hit_part()
             }
         });
+        // The damage before armour and before rounding, times 100.
+        let mut scaled = None;
         let units = if let Some(p) = profile.filter(|p| !p.damage.is_empty()) {
             let [lo, hi] = p.scale;
             let percent = lo + self.combat_state().rolls.below(1 + u64::from(hi - lo)) as u16;
+            let sum: u64 = p.damage.iter().map(|u| u64::from(u.amount)).sum();
+            scaled = Some(sum * u64::from(percent));
             p.damage
                 .iter()
                 .copied()
@@ -1027,6 +1139,8 @@ impl<'a> World<'a> {
         } else {
             match special {
                 Some(Boomer | RangedPull | GrabDrag) => vec![],
+                // BN only takes hold here. An ordinary blow follows.
+                Some(Grab) if teaches => vec![],
                 Some(Tazer) => vec![crate::DamageUnit {
                     kind: DamageType::Electric,
                     amount: 1 + self.combat_state().rolls.below(5) as u16,
@@ -1075,7 +1189,8 @@ impl<'a> World<'a> {
         let equipment_blocks = self.equipment_blocks_enabled();
         // JSON monster attack actors and shocks deal damage directly.
         // GRAB follows its grapple with an ordinary melee attack.
-        let blockable_melee = special.is_none() || special == Some(Grab) && stats.melee_dice > 0;
+        let blockable_melee =
+            special.is_none() || special == Some(Grab) && stats.melee_dice > 0 && !teaches;
         let buffs = if equipment_blocks
             && blockable_melee
             && !self.needs.as_ref().is_some_and(|n| n.sleeping)
@@ -1098,7 +1213,11 @@ impl<'a> World<'a> {
             self.on_melee_block(index, now, remote);
         }
         let before = self.damage_taken;
-        self.resolve_incoming(
+        let hundredths = scaled.unwrap_or_else(|| {
+            let whole: u64 = units.iter().map(|u| u64::from(u.amount)).sum();
+            whole * 100
+        });
+        let dealt = self.resolve_incoming(
             report,
             part,
             units,
@@ -1106,6 +1225,11 @@ impl<'a> World<'a> {
             profile.map(|p| p.armor_percent),
             guard,
         );
+        if self.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS)
+            && def.is_some_and(|d| d.flags.contains("IRRADIATED") && irradiates(d, special))
+        {
+            self.expose_to_strike(hundredths, dealt > 0);
+        }
         if special == Some(crate::SpecialAttack::Bite) && self.damage_taken > before {
             self.infect_bite(part);
         }
@@ -1122,7 +1246,40 @@ impl<'a> World<'a> {
                 self.on_melee_block(index, now, remote);
             }
         }
+        // BN calls on_hit after everything that the attack itself does.
+        if teaches {
+            self.practice_failed_dodge(contact.struck(trained));
+        }
         true
+    }
+
+    /// The ordinary blow that BN makes after it has taken hold, with its own
+    /// roll. Its result does not change the hold.
+    pub(in crate::world) fn blow_after_grab(&mut self, slot: usize, now: u64) {
+        if !self.combat_practice_enabled() || self.hp == 0 {
+            return;
+        }
+        if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+            if self.zombies[index].melee_stats().melee_dice > 0 {
+                self.monster_strike(index, now, None);
+            }
+        }
+    }
+}
+
+/// BN irradiates after an ordinary melee attack and after a melee actor of
+/// JSON. The other attacks in C++ deal their damage by themselves.
+fn irradiates(def: &crate::MonsterDefinition, special: Option<crate::SpecialAttack>) -> bool {
+    use crate::SpecialAttack::*;
+    let Some(special) = special else {
+        return true;
+    };
+    match special {
+        Grab | Bite | Scratch | HulkSwing | HulkLift | Impale | LesserImpale | Slam | Inject
+        | Sting | Tentacle | LongSwipe | Stretch | CutThroat | Stagger | Dropkick | Execute => true,
+        Smash => def.tactics.declared.contains_key("smash"),
+        Shriek | ShriekAlert | Howl | Rattle | ShriekStun | Leap | Lunge | Acid | AcidAccurate
+        | AcidBarf | SpitSap | Boomer | Tazer | RangedPull | GrabDrag => false,
     }
 }
 
@@ -1151,6 +1308,7 @@ mod tests {
             empty: true,
             natural: NaturalDamage::default(),
             condition_multiplier: 1.,
+            relic: Default::default(),
         };
         for (dexterity, perception, glancing, clean) in [
             (8, 8, 0.06125, 0.215625),
@@ -1173,5 +1331,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Checks: a relic that doubles the cut penetration does not double the 5
+    /// points of a critical cut. Why: roll_cut_damage adds them after the
+    /// weapon's values. How: a blade without penetration of its own hits
+    /// armor critically, with and without the relic.
+    #[test]
+    fn a_relic_factor_leaves_the_critical_penetration() {
+        let blade = |relic| Weapon {
+            profile: None,
+            level: 0,
+            attack_skill: 0,
+            bash_skill: 0,
+            cut_skill: 0,
+            stab_skill: 0,
+            to_hit: 0,
+            bash: 0,
+            edge: DamageType::Cut,
+            cutting: 40,
+            piercing: 0,
+            unarmed: false,
+            empty: false,
+            natural: NaturalDamage::default(),
+            condition_multiplier: 1.,
+            relic,
+        };
+        let survivor = Survivor {
+            strength: 8,
+            dexterity: 8,
+            melee: 0,
+            stamina: 0,
+        };
+        let records = serde_json::json!([{"type":"MONSTER","id":"plate","hp":50,
+            "speed":100,"melee_dice":1,"melee_dice_sides":1,"melee_skill":1,
+            "aggression":0,"morale":0,"vision_day":1,"vision_night":1,"armor_cut":20}]);
+        let data = crate::Catalog::from_json(&records.to_string()).unwrap();
+        let armored = &data.monster_definition("plate").expect("monster").combat;
+        let cut = |relic| {
+            let buffs = Default::default();
+            blade(relic).roll(survivor, true, None, Some(armored), None, &buffs)
+        };
+        let doubled = MeleeRelic::multiplying_penetration(DamageType::Cut, 1.);
+        assert_eq!(cut(doubled), cut(MeleeRelic::default()));
     }
 }

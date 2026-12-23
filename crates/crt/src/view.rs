@@ -2,15 +2,16 @@
 
 mod achievements;
 pub(crate) mod actions;
-mod butchery;
+pub(crate) mod butchery;
 mod campaign;
 mod character;
 mod combat;
-mod community;
-mod console;
-mod containers;
+pub(crate) mod community;
+pub(crate) mod console;
+pub(crate) mod containers;
 mod crafting;
 mod diary;
+pub(crate) mod dormant;
 mod effects;
 mod encounter;
 mod events;
@@ -18,10 +19,11 @@ mod flames;
 pub(crate) mod graphical;
 mod hands;
 mod homestead;
+pub(crate) use homestead::takedown_block_text;
 mod inventory;
 mod items;
 mod layers;
-mod look;
+pub(crate) mod look;
 mod maintenance;
 pub(crate) mod marks;
 mod memorial;
@@ -37,6 +39,7 @@ mod powers;
 mod preview;
 pub(crate) mod question;
 mod ranged;
+mod relics;
 mod rest;
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) mod scene;
@@ -51,10 +54,10 @@ mod tactics;
 #[cfg(test)]
 mod tests;
 mod toolmods;
-mod transfer;
+pub(crate) mod transfer;
 mod traps;
 mod treatment;
-mod unfinished;
+pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod valley;
 mod vehicles;
@@ -66,11 +69,12 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, MOVES_PER_TURN};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, PartFate, Point, Side, MOVES_PER_TURN};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
+use crate::translate::{Locale, Text, Tongue};
 use flames::on_fire;
 use ranged::Sight;
 use screen::{painted_width, plain};
@@ -87,28 +91,61 @@ const DANGER: u8 = 203;
 pub const MIN_COLS: u16 = 56;
 pub const MIN_ROWS: u16 = 21;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+/// `Ko` and `En` are the screen texts alone. `Loaded` also has the files of
+/// one of the 13 languages, which translate names of the data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
     #[default]
     Ko,
     En,
+    Loaded(&'static Tongue),
+}
+
+/// The snapshot says "ko", "en" or the id of another language.
+impl serde::Serialize for Language {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self.locale().id {
+            "ko_KR" => "ko",
+            "en_US" => "en",
+            id => id,
+        })
+    }
 }
 
 impl Language {
-    /// The value of --lang.
-    pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "ko" => Some(Self::Ko),
-            "en" => Some(Self::En),
-            _ => None,
-        }
+    pub fn locale(self) -> &'static Locale {
+        let id = match self {
+            Self::Ko => "ko_KR",
+            Self::En => "en_US",
+            Self::Loaded(tongue) => return tongue.locale,
+        };
+        Locale::named(id).expect("a listed language")
+    }
+
+    /// Whether the screen text is Korean. Otherwise it is English.
+    pub fn korean(self) -> bool {
+        self.locale().korean()
     }
 
     pub fn text<'a>(self, ko: &'a str, en: &'a str) -> &'a str {
+        if self.korean() {
+            ko
+        } else {
+            en
+        }
+    }
+
+    /// Whether a translation file gave at least one entry.
+    #[cfg(any(test, feature = "graphics"))]
+    pub fn has_files(self) -> bool {
+        matches!(self, Self::Loaded(tongue) if !tongue.is_empty())
+    }
+
+    /// The translation in the files. None without one.
+    pub fn find(self, text: &Text, count: Option<u64>) -> Option<&'static str> {
         match self {
-            Self::Ko => ko,
-            Self::En => en,
+            Self::Ko | Self::En => None,
+            Self::Loaded(tongue) => tongue.find(text, count),
         }
     }
 
@@ -252,85 +289,7 @@ impl View {
                 } else {
                     '?'
                 };
-                let name = match def.id.as_str() {
-                    "generic_folded_vehicle" => self.language.text("접은 차량", "folded vehicle"),
-                    "striped_shirt" => self.language.text("줄무늬 셔츠", &def.name),
-                    "striped_pants" => self.language.text("줄무늬 바지", &def.name),
-                    "halter_top" => self.language.text("홀터넥 상의", &def.name),
-                    "bikini_bottom" => self.language.text("비키니 하의", &def.name),
-                    "boots_hiking" => self.language.text("등산화", &def.name),
-                    "bat_metal_bolted" => self.language.text("볼트 방망이", &def.name),
-                    "gloves_leather" => self.language.text("가죽 장갑", &def.name),
-                    "gauntlet_fencing" => self.language.text("펜싱 장갑", &def.name),
-                    "gauntlet_fencing_l" => self.language.text("왼손 펜싱 장갑", &def.name),
-                    "shield_wooden" => self.language.text("목제 방패", &def.name),
-                    "shield_wooden_large" => self.language.text("대형 목제 방패", &def.name),
-                    "shield_riot" => self.language.text("진압 방패", &def.name),
-                    "shield_ballistic" => self.language.text("방탄 방패", &def.name),
-                    "shield_ballistic_large" => self.language.text("대형 방탄 방패", &def.name),
-                    "shield_leather" => self.language.text("가죽 보강 방패", &def.name),
-                    "shield_kevlar" => self.language.text("케블라 안감 방패", &def.name),
-                    "shield_banded" => self.language.text("철테 방패", &def.name),
-                    "shield_leather_large" => self.language.text("대형 가죽 보강 방패", &def.name),
-                    "shield_kevlar_large" => self.language.text("대형 케블라 안감 방패", &def.name),
-                    "shield_banded_large" => self.language.text("대형 철테 방패", &def.name),
-                    "shield_welded" => self.language.text("용접 방패", &def.name),
-                    "shield_welded_hard" => self.language.text("경강 용접 방패", &def.name),
-                    "shield_welded_composite" => self.language.text("복합재 용접 방패", &def.name),
-                    "shield_welded_superalloy" => self.language.text("초합금 용접 방패", &def.name),
-                    "shield_buckler" => self.language.text("버클러", &def.name),
-                    "shield_buckler_superalloy" => self.language.text("초합금 버클러", &def.name),
-                    "shield_spiked" => self.language.text("가시 방패", &def.name),
-                    "shield_spiked_large" => self.language.text("대형 가시 방패", &def.name),
-                    "shield_bronze" => self.language.text("청동 방패", &def.name),
-                    "shield_scute" => self.language.text("비늘 방패", &def.name),
-                    "carbon_buckler" => self.language.text("탄소 섬유 버클러", &def.name),
-                    "carbon_shield" => self.language.text("탄소 섬유 방탄 방패", &def.name),
-                    "2byarm_guard" => self.language.text("각목 팔 보호대", &def.name),
-                    "armguard_chitin" => self.language.text("키틴 팔 보호대", &def.name),
-                    "armguard_acidchitin" => self.language.text("내산 키틴 팔 보호대", &def.name),
-                    "armguard_bronze" => self.language.text("청동 팔 보호대", &def.name),
-                    "armguard_hard" => self.language.text("경질 팔 보호대", &def.name),
-                    "armguard_larmor" => self.language.text("가죽 팔 보호대", &def.name),
-                    "armguard_lightplate" => self.language.text("경판금 팔 보호대", &def.name),
-                    "armguard_lightplate_superalloy" => {
-                        self.language.text("초합금 팔 보호대", &def.name)
-                    }
-                    "armguard_metal" => self.language.text("금속 팔 보호대", &def.name),
-                    "armguard_paper" => self.language.text("종이 팔 보호대", &def.name),
-                    "armguard_scrap" => self.language.text("고철 팔 보호대", &def.name),
-                    "armguard_scute" => self.language.text("비늘 팔 보호대", &def.name),
-                    "carbon_armguard" => self.language.text("탄소 섬유 팔 보호대", &def.name),
-                    "shield_targe_wooden" => self.language.text("목제 소형 방패", &def.name),
-                    "greatclub_wood" => self.language.text("목제 대형 곤봉", &def.name),
-                    "steel_plate" => self.language.text("강철 장갑판", &def.name),
-                    "bottle_plastic" => self.language.text("플라스틱 병", &def.name),
-                    "bag_iv" => self.language.text("수액 주머니", &def.name),
-                    "canteen" => self.language.text("수통", &def.name),
-                    "lighter" => self.language.text("라이터", &def.name),
-                    "apple" => self.language.text("사과", &def.name),
-                    "crackers" => self.language.text("크래커", &def.name),
-                    "water_clean" => self.language.text("깨끗한 물", &def.name),
-                    "light_battery_cell" => self.language.text("소형 배터리", &def.name),
-                    "light_disposable_cell" => self.language.text("소형 일회용 배터리", &def.name),
-                    "glock_19" => self.language.text("글록 19", &def.name),
-                    "glockmag" => self.language.text("글록 탄창", &def.name),
-                    "9mm" => self.language.text("9mm 탄약", &def.name),
-                    "shortbow" => self.language.text("단궁", &def.name),
-                    "longbow" => self.language.text("장궁", &def.name),
-                    "arrow_wood" => self.language.text("나무 화살", &def.name),
-                    "grenade" => self.language.text("수류탄", &def.name),
-                    "broken_turret_light" => self.language.text("경량 터렛 잔해", &def.name),
-                    "broken_secubot" => self.language.text("보안 로봇 잔해", &def.name),
-                    "broken_manhack" => self.language.text("마나핵 잔해", &def.name),
-                    "broken_haulerbot" => self.language.text("운반 로봇 잔해", &def.name),
-                    "broken_science_bot" => self.language.text("과학 로봇 잔해", &def.name),
-                    "broken_grenade_hack" => self.language.text("수류탄 드론 잔해", &def.name),
-                    "grenade_emp" => self.language.text("EMP 수류탄", &def.name),
-                    "EMPbomb" => self.language.text("EMP 폭탄", &def.name),
-                    "scrambler" => self.language.text("스크램블러 수류탄", &def.name),
-                    _ => &def.name,
-                };
+                let name = self.language.item_name(def);
                 (symbol, name)
             }
         }
@@ -379,19 +338,27 @@ impl View {
         }
     }
 
-    fn tile(&self, game: &Mission, pos: Point, cell: Cell, guided: bool, visible: bool) -> String {
+    fn tile(
+        &self,
+        game: &Mission,
+        pos: Point,
+        cell: Cell,
+        guided: bool,
+        gaze: &crt_core::Gaze,
+    ) -> String {
+        let visible = gaze.sees(pos);
         let player = game.world.player();
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if let Some(trap) = game.world.known_trap(pos).filter(|_| visible) {
+        if let Some(trap) = gaze.known_trap(pos).filter(|_| visible) {
             let glyph = if trap.symbol.width() == Some(1) {
                 trap.symbol
             } else {
                 '^'
             };
             return self.paint(
-                if game.world.dangerous_trap(pos) {
+                if gaze.dangerous_trap(pos) {
                     DANGER
                 } else {
                     AMBER
@@ -404,6 +371,7 @@ impl View {
             return self.paint(MINT, '>');
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
+        let shown = gaze.sees_items(pos);
         match game.world.items_at(pos) {
             [(Item::Battery, _), ..] if !populated || game.sector_battery == Some(pos) => {
                 return self.paint(AMBER, '*')
@@ -411,9 +379,9 @@ impl View {
             _ if game.sector_gate() == Some(pos) => {
                 return self.paint(MINT, if game.in_sector() { '<' } else { 'H' })
             }
-            [_, _, ..] if visible => return self.paint(MINT, '&'),
-            [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
-            [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
+            [_, _, ..] if shown => return self.paint(MINT, '&'),
+            [(Item::Bandage, _)] if shown => return self.paint(MINT, '!'),
+            [(item, _)] if shown => return self.paint(WATER, self.item(game, *item).0),
             _ => {}
         }
         if visible && game.world.map().blood_at(pos).is_some() {
@@ -638,6 +606,36 @@ impl View {
         labels
     }
 
+    /// What a broken weapon left behind: the held part, then the counts on the
+    /// floor and lost.
+    fn broken_parts(&self, game: &Mission) -> Option<String> {
+        let parts = game.world.last_weapon_parts();
+        if parts.is_empty() {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+        // The counts come first: a narrow screen cuts the end of the name.
+        let mut text = format!(
+            "{}  {} {}  {} {}",
+            tr("무기가 부서져 흩어짐", "Weapon broke apart"),
+            tr("바닥", "floor"),
+            count(PartFate::Dropped),
+            tr("소실", "lost"),
+            count(PartFate::Destroyed),
+        );
+        if let Some(held) = parts.iter().find(|p| p.fate == PartFate::Held) {
+            let name = game
+                .world
+                .map()
+                .catalog()
+                .item_kind(&held.kind)
+                .map_or(held.kind.as_str(), |kind| self.item(game, kind).1);
+            text.push_str(&format!("  {} {name}", tr("쥠", "holding")));
+        }
+        Some(text)
+    }
+
     /// Show the physical copy in hand or under the cursor, even when its
     /// type also has an undamaged copy elsewhere in the inventory.
     fn weapon_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
@@ -646,14 +644,13 @@ impl View {
         }
         let world = &game.world;
         let condition = world.weapon_condition(id)?;
-        let kind = world.instance(id)?.kind;
         let tr = |ko, en| self.language.text(ko, en);
         let slot = if world.weapon_instance() == Some(id) {
             tr("들고 있음", "In hand")
         } else {
             tr("미장착", "Not equipped")
         };
-        let (color, note) = match world.wear_chance(kind) {
+        let (color, note) = match world.instance_wear_chance(id) {
             None => (WATER, tr("마모 없음", "No wear").to_owned()),
             Some(_) if condition.damage == condition.max_damage => {
                 (DANGER, tr("파괴 직전", "At limit").to_owned())
@@ -663,14 +660,25 @@ impl View {
                 format!("{} 1/{chance}", tr("마모 확률", "Wear risk")),
             ),
         };
-        let status = format!(
-            "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
-            tr("손상", "Wear"),
-            condition.damage,
-            condition.max_damage,
-            tr("타격", "Bash"),
-            condition.bashing,
-        );
+        let status = if world.reinforced(id) {
+            // Bashing is unchanged, so it gives way to the wear risk.
+            format!(
+                "  #{id}  {slot}  {} {} {}/{}  {note}",
+                tr("보강", "Reinforced"),
+                tr("손상", "Wear"),
+                condition.damage,
+                condition.max_damage,
+            )
+        } else {
+            format!(
+                "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
+                tr("손상", "Wear"),
+                condition.damage,
+                condition.max_damage,
+                tr("타격", "Bash"),
+                condition.bashing,
+            )
+        };
         Some(self.paint(color, fit_name(&status, usize::from(cols))))
     }
 
@@ -682,6 +690,7 @@ impl View {
             let news = self
                 .gun_warning(game, cols)
                 .or_else(|| self.flame_line(game, cols))
+                .or_else(|| self.toll_line(game, cols))
                 .or_else(|| self.temporary_ally(game, cols))
                 .or_else(|| self.action_line(session, cols));
             // Pursuers stay on this row for many steps. Leave them beside it.
@@ -709,9 +718,10 @@ impl View {
             return None;
         }
         let owner = game.world.pickup_barred_by()?;
-        let text = match self.language {
-            Language::Ko => format!("  [,] 줍기   {owner} 소유"),
-            Language::En => format!("  [,] Take   Owner {owner}"),
+        let text = if self.language.korean() {
+            format!("  [,] 줍기   {owner} 소유")
+        } else {
+            format!("  [,] Take   Owner {owner}")
         };
         Some(self.paint(AMBER, fit_name(&text, usize::from(cols))))
     }
@@ -767,8 +777,18 @@ impl View {
         }
         if let Some(event) = game.world.last_weapon_wear() {
             let tr = |ko, en| self.language.text(ko, en);
+            if let Some(text) = self.broken_parts(game) {
+                let status = format!("  #{}  {text}", event.id);
+                return Some(self.paint(DANGER, fit_name(&status, usize::from(cols))));
+            }
             let action = if event.destroyed {
                 tr("무기 파괴", "Weapon broken")
+            } else if game
+                .world
+                .weapon_condition(event.id)
+                .is_some_and(|c| c.damage == 0 && c.max_damage > 0)
+            {
+                tr("보강이 벗겨짐", "Reinforcement worn off")
             } else {
                 tr("무기 손상", "Weapon damaged")
             };
@@ -854,7 +874,7 @@ impl View {
             .instances()
             .filter(|it| {
                 it.position
-                    .is_some_and(|pos| game.world.can_access_items(pos))
+                    .is_some_and(|pos| game.world.can_pick_up_at(pos))
             })
             .count();
         if game.world.ranged_enabled() {
@@ -943,7 +963,7 @@ impl View {
         let report = session.report.as_ref()?;
         let game = &session.mission;
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
-        let faded = self.faded(game, since).unwrap_or_default();
+        let faded = self.ended(game, since);
         let (mut wound, guard) = self.hurt(game);
         let text = plain(&report.line(self.language));
         let room = usize::from(cols).saturating_sub(1 + faded.width());
@@ -1119,7 +1139,7 @@ impl View {
             .into();
         }
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
-        let faded = self.faded(game, since).unwrap_or_default();
+        let faded = self.ended(game, since);
         // Like an outcome: a danger comes first. Vanished items and wounds are added.
         if let Some(words) = self.report_words(session, cols) {
             // A list shows the rest of a long text in the lines below.
@@ -1210,20 +1230,16 @@ impl View {
                     seconds(u64::from(game.world.elapsed_cost(game.world.attack_cost())));
                 let duration = duration.strip_suffix(".00").unwrap_or(&duration);
                 if game.world.combat_enabled() {
-                    return match self.language {
-                        Language::Ko => format!("적 쪽으로 이동해 공격  {duration}초  ? 전투 기록"),
-                        Language::En => {
-                            format!("Move into an enemy to attack.  {duration} s  ? log")
-                        }
+                    return if self.language.korean() {
+                        format!("적 쪽으로 이동해 공격  {duration}초  ? 전투 기록")
+                    } else {
+                        format!("Move into an enemy to attack.  {duration} s  ? log")
                     };
                 }
-                return match self.language {
-                    Language::Ko => {
-                        format!("적 쪽으로 이동해 공격하세요.  피해 {damage}  /  {duration}초")
-                    }
-                    Language::En => {
-                        format!("Move into an enemy to attack.  {damage} damage  /  {duration} s")
-                    }
+                return if self.language.korean() {
+                    format!("적 쪽으로 이동해 공격하세요.  피해 {damage}  /  {duration}초")
+                } else {
+                    format!("Move into an enemy to attack.  {damage} damage  /  {duration} s")
                 };
             }
             return tr(
@@ -1409,11 +1425,11 @@ impl View {
             Outcome::Hit | Outcome::Killed if mapgen_area(game) => {
                 let kind = game.world.last_target().expect("hit target");
                 let (_, _, name) = self.enemy(game, kind);
-                description = match (self.language, outcome) {
-                    (Language::Ko, Outcome::Hit) => format!("공격  {name}"),
-                    (Language::Ko, _) => format!("처치!  {name}"),
-                    (Language::En, Outcome::Hit) => format!("Hit {name}"),
-                    (Language::En, _) => format!("Killed {name}!"),
+                description = match (self.language.korean(), outcome) {
+                    (true, Outcome::Hit) => format!("공격  {name}"),
+                    (true, _) => format!("처치!  {name}"),
+                    (false, Outcome::Hit) => format!("Hit {name}"),
+                    (false, _) => format!("Killed {name}!"),
                 };
                 &description
             }
@@ -1634,6 +1650,15 @@ impl View {
             }
             (_, None) => self.sidebar(game),
         };
+        // The map shows what the eyes see, which after a peek is the view from
+        // the corner. The readout above stays with the survivor.
+        let gaze = game.world.gaze();
+        let glyphs: Vec<_> = game
+            .world
+            .monsters()
+            .iter()
+            .filter(|z| z.position != player && gaze.sees_creature(z))
+            .collect();
         let mut lines = Vec::new();
         let bodies: std::collections::HashSet<_> =
             game.world.corpses().map(|c| c.position).collect();
@@ -1642,11 +1667,11 @@ impl View {
             for x in left..left + width {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
-                let in_sight = game.world.can_see(pos);
+                let in_sight = gaze.sees(pos);
                 let hidden = game.world.senses_enabled() && !in_sight;
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                let monster = visible.iter().find(|m| m.position == pos);
+                let monster = glyphs.iter().find(|m| m.position == pos);
                 let resident = self.visible_npc(game, pos, in_sight);
                 let someone = monster.is_some() || resident.is_some();
                 let charge = pos != player
@@ -1658,7 +1683,7 @@ impl View {
                         .any(|it| it.position == pos);
                 let field = self.field_marker(&game.world, pos, in_sight);
                 let vehicle = pos != player && in_sight && game.world.vehicle_at(pos).is_some();
-                let body = pos != player && in_sight && bodies.contains(&pos);
+                let body = pos != player && gaze.sees_items(pos) && bodies.contains(&pos);
                 let exit = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player);
@@ -1672,7 +1697,7 @@ impl View {
                         let occupied = someone || pos == player;
                         let danger = charge
                             || field.is_some() && game.world.harmful_field(pos)
-                            || (in_sight && !covered && game.world.dangerous_trap(pos));
+                            || (in_sight && !covered && gaze.dangerous_trap(pos));
                         let letter = sign.letter(occupied || danger)?;
                         Some((sign.tone.ink(), letter))
                     });
@@ -1697,7 +1722,12 @@ impl View {
                 } else if let Some(field) = field {
                     row.push_str(&field);
                 } else if vehicle {
-                    row.push_str(&self.paint(WATER, 'V'));
+                    let symbol = match game.world.vehicle_door(pos) {
+                        Some(true) => '\'',
+                        Some(false) => '+',
+                        None => 'V',
+                    };
+                    row.push_str(&self.paint(WATER, symbol));
                 } else if body {
                     row.push_str(&self.paint(PINK, '%'));
                 } else if let Some(exit) = exit {
@@ -1707,7 +1737,7 @@ impl View {
                         valley::arrow(exit.direction),
                     ));
                 } else {
-                    row.push_str(&self.tile(game, pos, cell, guided, in_sight));
+                    row.push_str(&self.tile(game, pos, cell, guided, &gaze));
                 }
                 let blazing = marker.is_none()
                     && monster.is_some_and(|m| !self.color && on_fire(&game.world, m));
@@ -1718,9 +1748,7 @@ impl View {
                         && cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)
                         && (!game.world.senses_enabled()
-                            || pos
-                                .neighbor(Direction::East)
-                                .is_some_and(|p| game.world.can_see(p)))
+                            || pos.neighbor(Direction::East).is_some_and(|p| gaze.sees(p)))
                     {
                         row.push_str(&self.paint(DIM, '─'));
                     } else {
@@ -1774,14 +1802,6 @@ impl View {
             ),
             format!(" {}", self.objective(session, cols)),
             match &session.notice {
-                Some(Notice::SectorGate) if !game.world.active_explosives().is_empty() => self
-                    .paint(
-                        DANGER,
-                        tr(
-                            " 폭발 전에는 구역을 이동할 수 없습니다.",
-                            " You cannot change maps until the blast.",
-                        ),
-                    ),
                 Some(Notice::SectorGate) => self.sector_hint(game, cols),
                 Some(notice) => {
                     let (tone, text) = self.notice(game, notice);
@@ -1809,7 +1829,8 @@ impl View {
                         | Mode::Vehicle
                         | Mode::Weather
                         | Mode::Panel
-                ) && !game.world.active_explosives().is_empty() =>
+                ) && !game.phase.finished()
+                    && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }

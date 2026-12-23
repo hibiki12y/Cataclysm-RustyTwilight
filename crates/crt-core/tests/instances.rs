@@ -170,7 +170,7 @@ fn invalid_placements_leave_no_partial_instances() {
     assert!(w.items_at(p(2)).is_empty());
     w.apply(Step(East));
     let weapon = catalog.item_kind("iron_pole").unwrap();
-    assert_eq!(w.count(weapon), u16::MAX);
+    assert_eq!(w.count(weapon), u32::from(u16::MAX));
     w.apply(ToggleGear(weapon));
     assert!(w.consume(weapon));
     w.place_item_by_id(p(2), "iron_pole", 1).unwrap();

@@ -46,15 +46,17 @@ impl World<'_> {
         let Some(fleet) = &self.fleet else { return };
         let mut sight = VehicleSight::default();
         for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
-            let lit = v.lights_on && fleet.state.supplied(v);
+            let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
+            sight.opaque.extend(
+                (0..v.parts.len())
+                    .filter(|&i| v.hides(&fleet.data, i))
+                    .filter_map(|i| v.position(v.parts[i].offset)),
+            );
             for (part, def) in v.working(&fleet.data) {
                 let Some(at) = v.position(part.offset) else {
                     continue;
                 };
-                if def.flags.contains("OPAQUE") {
-                    sight.opaque.insert(at);
-                }
                 if lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT")) {
                     sight.lamps.push(Lamp {
                         at,
@@ -91,27 +93,70 @@ impl World<'_> {
 }
 
 impl World<'_> {
-    /// vehicle::refresh_insides checks the four neighboring mounts in
-    /// vehicle coordinates. A broken roof or side leaves the seat exposed.
+    /// In a vehicle and under cover on all sides.
     pub(in crate::world) fn inside_vehicle(&self) -> bool {
-        let Some(v) = self.boarded_vehicle() else {
-            return false;
+        self.in_vehicle()
+            && self
+                .boarded_vehicle()
+                .or_else(|| self.vehicle_at(self.player))
+                .is_some_and(|v| self.vehicle_cover(v, self.player))
+    }
+
+    /// A square of a vehicle on this floor that is under cover on all sides.
+    pub(in crate::world) fn inside_at(&self, p: Point) -> bool {
+        self.vehicle_at(p).is_some_and(|v| self.vehicle_cover(v, p))
+    }
+
+    /// Out of the weather. BN asks no boardable part for that, only cover.
+    pub(in crate::world) fn under_vehicle_cover(&self) -> bool {
+        self.inside_vehicle()
+            || self.in_wave(crate::world::gates::VEH_ACCESS_DOORS) && self.inside_at(self.player)
+    }
+
+    /// The tile of the part that holds the stowed item `id` on this floor, and
+    /// whether that part is `COVERED`.
+    pub(in crate::world) fn cargo_tile(&self, id: u64) -> Option<(Point, bool)> {
+        let v = self
+            .vehicles()
+            .find(|v| v.zone == self.active_zone() && v.cargo.contains(&id))?;
+        let data = &self.fleet.as_ref()?.data;
+        let at = v.cargo.iter().position(|&i| i == id);
+        let part = at
+            .and_then(|i| v.cargo_parts.get(i))
+            .and_then(|&i| v.parts.get(i))
+            .or_else(|| {
+                let mut parts = v.parts.iter();
+                parts.find(|p| data.parts()[&p.part].flags.contains("CARGO"))
+            })?;
+        let covered = data.parts()[&part.part].flags.contains("COVERED");
+        Some((v.position(part.offset)?, covered))
+    }
+
+    /// Put `new` into the hold of the stowed item `beside`, or take `beside`
+    /// out of it. The item tables are the caller's.
+    pub(in crate::world) fn change_hold(&mut self, beside: u64, new: Option<u64>) {
+        let Some(fleet) = &mut self.fleet else {
+            return;
         };
-        let data = &self.fleet.as_ref().expect("boarded").data;
-        let Some([x, y]) = v.working(data).find_map(|(p, d)| {
-            (d.flags.contains("ROOF") && v.position(p.offset) == Some(self.player))
-                .then_some(p.offset)
-        }) else {
-            return false;
-        };
-        [[1, 0], [-1, 0], [0, 1], [0, -1]]
-            .into_iter()
-            .all(|[dx, dy]| {
-                v.working(data).any(|(p, d)| {
-                    i32::from(p.offset[0]) == i32::from(x) + dx
-                        && i32::from(p.offset[1]) == i32::from(y) + dy
-                        && (d.flags.contains("ROOF") || d.flags.contains("OBSTACLE"))
-                })
-            })
+        for v in &mut fleet.state.vehicles {
+            let Some(i) = v.cargo.iter().position(|&n| n == beside) else {
+                continue;
+            };
+            let part = v.cargo_parts.get(i).copied();
+            match new {
+                Some(id) => {
+                    v.cargo.insert(i + 1, id);
+                    if let Some(part) = part {
+                        v.cargo_parts.insert(i + 1, part);
+                    }
+                }
+                None => {
+                    v.cargo.remove(i);
+                    if part.is_some() {
+                        v.cargo_parts.remove(i);
+                    }
+                }
+            }
+        }
     }
 }

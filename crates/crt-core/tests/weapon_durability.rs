@@ -132,7 +132,7 @@ fn destruction_frees_one_slot_without_renumbering_the_batch() {
     assert_eq!(w.damage_weapon(10), Some(true));
     assert_eq!(w.damage_weapon(10), None);
     assert_eq!(w.weapon_instance(), Some(1));
-    assert_eq!(w.count(Item::Bat), u16::MAX - 1);
+    assert_eq!(w.count(Item::Bat), u32::from(u16::MAX - 1));
     for id in [9, 11, u64::from(u16::MAX)] {
         assert_eq!(w.instance(id).unwrap().kind, Item::Bat);
     }

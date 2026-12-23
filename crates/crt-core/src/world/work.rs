@@ -347,6 +347,10 @@ pub struct Work {
     /// The pace of the 100 moves of work that a pause divided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     beat: Option<Beat>,
+    /// [`World::carry_on`] has given the dice of this resident's job their
+    /// count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    counted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,7 +370,8 @@ impl Work {
     /// and `notes` afterwards.
     ///
     /// The same order at the same moment gets the same dice, so the engine
-    /// mixes a saved count into those of a job without duration.
+    /// mixes a saved count into those of a job without duration and of a
+    /// resident's job, for which the clock stands.
     pub fn new(world: &World<'_>, job: &Job, order: Order, plan: &Plan) -> Self {
         let mut hash = Fingerprint::new();
         hash.record(&(job.id, &order, world.elapsed_moves, world.combat))
@@ -382,6 +387,7 @@ impl Work {
             notes: Value::Null,
             part: 0,
             beat: None,
+            counted: false,
         }
     }
 

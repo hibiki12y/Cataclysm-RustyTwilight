@@ -169,7 +169,7 @@ fn detachable_rope_and_vine() {
                 .chain(fresh.items_at(p(0)).iter().copied())
                 .filter(|(kind, _)| fresh.item_id(*kind) == item)
                 .map(|(_, n)| n)
-                .sum::<u16>(),
+                .sum::<u32>(),
             1
         );
     }

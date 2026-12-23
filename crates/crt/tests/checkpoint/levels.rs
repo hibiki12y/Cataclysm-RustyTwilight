@@ -5,7 +5,7 @@ use super::*;
 /// Pick up the very same bat after leaving it in an unlit, sheltered basement.
 #[test]
 fn dark_basement_keeps_the_bat_and_the_open_door() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let down = crt.replay(&["--campaign", "--replay", "aewg[;2.", "--save", SAVE]);
     assert_eq!(down["active_zone"], "level/0/0/-1");
     assert_eq!(down["region"]["map"], "shelter_under");
@@ -44,7 +44,7 @@ fn dark_basement_keeps_the_bat_and_the_open_door() {
 /// Resume at the top and follow the six saved landings back to the valley.
 #[test]
 fn tower_height_and_return_are_persistent() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let path = "aeddva!yssssnnnddduwwwwwwwwwuwwwwwwdddddwwwwwwwwwwwwwwwwwwwwwwwwuuuuuuuuuuuuuuuuuwuuuuwwwwwu]]]]]]";
     let top = crt.replay(&["--campaign", "--replay", path, "--save", SAVE]);
     assert_eq!(top["kills"], 2);
@@ -67,7 +67,7 @@ fn tower_height_and_return_are_persistent() {
 /// placements, the paired landing, a restart and the separate one-way house.
 #[test]
 fn starting_floor_fields_and_exit_rules_survive_reload() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = [
         "--campaign",
         "--seed",
@@ -119,7 +119,7 @@ fn starting_floor_fields_and_exit_rules_survive_reload() {
 /// then cross twice and confirm all nine wards, occupants and supplies remain.
 #[test]
 fn a_building_keeps_its_connected_exits_and_original_sections() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--site",
@@ -180,7 +180,7 @@ fn a_building_keeps_its_connected_exits_and_original_sections() {
 /// back. The footprint offsets must return the player to the same stair.
 #[test]
 fn town_hall_upper_story_is_a_distinct_map() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let path = "!uwwwwwwwwwwwwwwwwwwwwuudddddddddddndddnnnssnnnsssbbbssssss]";
     let up = crt.replay(&[
         "--campaign",
@@ -214,7 +214,7 @@ fn town_hall_upper_story_is_a_distinct_map() {
 /// swipe requires a card, consumes just one and disarms without a kill.
 #[test]
 fn the_science_card_is_spent_only_by_a_successful_swipe() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = [
         "--campaign",
         "--scenario",
@@ -280,7 +280,7 @@ fn the_science_card_is_spent_only_by_a_successful_swipe() {
 /// climb from the shifted reservoir to the roof and resume a risky descent.
 #[test]
 fn shaft_drop_and_fence_escape_use_the_real_ground_floor() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = [
         "--campaign",
         "--freeform",
@@ -326,7 +326,7 @@ fn shaft_drop_and_fence_escape_use_the_real_ground_floor() {
 /// direction or incompatible location must leave the old slot untouched.
 #[test]
 fn old_fires_and_invalid_starts_do_not_acquire_a_floor() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     fs::write(crt.dir.join(SAVE), include_bytes!("fixtures/fire-027.json")).unwrap();
     let fire = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
     assert!(fire.get("stairs").is_none());
@@ -388,7 +388,7 @@ fn old_fires_and_invalid_starts_do_not_acquire_a_floor() {
 /// and generated card when the middle and bottom floors are resumed.
 #[test]
 fn layered_ice_lab_keeps_all_three_floors() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--scenario",
@@ -427,7 +427,7 @@ fn layered_ice_lab_keeps_all_three_floors() {
 /// landing. Only the explicit stair key may return to the surface.
 #[test]
 fn stair_guide_resumes_before_the_return_to_the_surface() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let paused = crt.replay(&["--campaign", "--replay", "y[^dddddm g", "--save", SAVE]);
     assert_eq!(paused["guide_stair"], json!({"x":11,"y":15}));
     assert!(paused["guide_exit"].is_null());

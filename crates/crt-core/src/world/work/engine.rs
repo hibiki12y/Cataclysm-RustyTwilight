@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     catalog::Stat,
+    fingerprint::Fingerprint,
     gates,
     random::Random,
     world::{features::subsystem::Subsystem, World},
@@ -38,7 +39,8 @@ pub(in crate::world) struct Record {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) work: Option<Work>,
-    /// Jobs without duration that have started. It tells their dice apart.
+    /// Jobs that started while the clock could stand: those without duration
+    /// and those of residents. It tells their dice apart.
     #[serde(default, skip_serializing_if = "is_none_yet")]
     pub(super) instant: u64,
 }
@@ -156,6 +158,18 @@ struct Watch {
 impl World<'_> {
     fn record_mut(&mut self) -> &mut Record {
         self.features.work.get_or_insert_with(Default::default)
+    }
+
+    /// Give a job dice of its own when another one with the same order can
+    /// start at the same moment. The count is hashed with the seed: a multiple
+    /// of the step of [`Random`] would only shift the same numbers.
+    fn count_dice(&mut self, work: &mut Work) {
+        let record = self.record_mut();
+        record.instant = record.instant.saturating_add(1);
+        let mut hash = Fingerprint::new();
+        hash.record(&(work.rolls.0, record.instant))
+            .expect("two numbers are plain data");
+        work.rolls = Random(hash.finish());
     }
 
     pub(super) fn take_work(&mut self) -> Option<Work> {
@@ -647,6 +661,7 @@ impl World<'_> {
         let job = open_job(self, &work.job)?;
         let order = &work.order;
         ensure!(order.worker == Worker::Survivor, "a resident's work");
+        ensure!(!work.counted, "the dice of a resident's job");
         ensure!(self.hp > 0, "the work of a dead survivor");
         let map = self
             .zone_map(&work.zone)
@@ -718,14 +733,7 @@ impl World<'_> {
         let watch = trial.watch();
         if fresh {
             if work.total == 0 {
-                let record = trial.record_mut();
-                record.instant = record.instant.saturating_add(1);
-                // An odd factor makes each count another seed.
-                work.rolls = Random(
-                    work.rolls
-                        .0
-                        .wrapping_add(record.instant.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
-                );
+                trial.count_dice(&mut work);
             }
             (job.start)(&mut trial, &mut work)?;
         }
@@ -925,6 +933,10 @@ impl World<'_> {
             end: WorkEnd::Finished,
         };
         trial.choose_tool(job, &mut next.order);
+        if !next.counted && trial.blocked(job, &next).is_none() {
+            trial.count_dice(&mut next);
+            next.counted = true;
+        }
         let mut idle = 0;
         report.end = loop {
             if let Some(words) = trial.blocked(job, &next) {

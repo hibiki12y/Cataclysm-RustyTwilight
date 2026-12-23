@@ -4,6 +4,8 @@ use std::cmp::Reverse;
 use anyhow::{ensure, Context, Result};
 
 use super::{ammunition::Load, Item, ItemInstance, World};
+use crate::world::{bn_save::MAX_NEW_OBJECTS, gates, ImportLimit, LimitExceeded};
+use crate::Catalog;
 use crate::{
     character::{CharacterProfile, NativeItemState, StartingEquipment, StartingItem},
     Direction, Point,
@@ -152,8 +154,10 @@ impl World<'_> {
                 .find(|&p| self.can_drop_at(p))
                 .context("no space for mission supply")?;
             self.items.isolate(id).position = Some(dest);
-            self.items.remove_ground(self.player, item.kind, item.count);
-            self.items.add_ground(dest, item.kind, item.count);
+            self.items
+                .remove_ground(self.player, item.kind, u32::from(item.count));
+            self.items
+                .add_ground(dest, item.kind, u32::from(item.count));
         }
         Ok(())
     }
@@ -247,7 +251,7 @@ impl Outfit {
         equip: bool,
     ) -> Result<u64> {
         ensure!(
-            self.candidates.len() < usize::from(u16::MAX),
+            (self.candidates.len() as u64) < MAX_NEW_OBJECTS,
             "too many starting items"
         );
         let id = if world.items.native_inventory {
@@ -306,7 +310,7 @@ impl Outfit {
             && gear.gun_mods.is_empty()
             && gear
                 .charges
-                .map_or(true, |n| (1..=u32::from(u16::MAX)).contains(&n))
+                .map_or(true, |n| (1..=i32::MAX as u32).contains(&n))
             && world
                 .map
                 .at(self.origin)
@@ -323,26 +327,31 @@ impl Outfit {
         let born_at = gear
             .rot_seconds
             .map(|seconds| -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN));
-        let amount = match gear.charges {
-            Some(n) => u16::try_from(n)?,
-            None => world
-                .item_definition(kind)
-                .map_or(1, |d| d.default_charges.max(1)),
-        };
+        let default = world
+            .item_definition(kind)
+            .map_or(1, |d| d.default_charges.max(1));
+        let amount = gear.charges.unwrap_or(u32::from(default));
+        // Whole packs in each pour, so no partial pack is left in the middle.
+        let chunk = u16::MAX / default * default;
         for _ in 0..gear.count {
-            for id in world.place_loose_liquid(self.origin, kind, amount, born_at)? {
-                ensure!(
-                    self.candidates.len() < usize::from(u16::MAX),
-                    "too many starting items"
-                );
-                let item = world.instance(id).expect("new basin liquid");
-                self.candidates.push(Candidate {
-                    item,
-                    wear: false,
-                    wield: false,
-                    prefer: false,
-                    shield_side: None,
-                });
+            let mut left = amount;
+            while left > 0 {
+                let n = u16::try_from(left).map_or(chunk, |n| n.min(chunk));
+                left -= u32::from(n);
+                for id in world.place_loose_liquid(self.origin, kind, n, born_at)? {
+                    ensure!(
+                        (self.candidates.len() as u64) < MAX_NEW_OBJECTS,
+                        "too many starting items"
+                    );
+                    let item = world.instance(id).expect("new basin liquid");
+                    self.candidates.push(Candidate {
+                        item,
+                        wear: false,
+                        wield: false,
+                        prefer: false,
+                        shield_side: None,
+                    });
+                }
             }
         }
         Ok(())
@@ -392,13 +401,29 @@ impl Outfit {
                 "invalid starting shield side"
             );
         }
-        if let Some(a) = gear.alterations {
+        // An accurized gun of the save needs no garment sizing.
+        let gun = world.gun_upkeep()
+            && data
+                .definition_for_item(kind)
+                .is_some_and(|d| d.kind == "GUN");
+        // A world without tailoring cannot keep a reinforcement.
+        let alterations = gear
+            .alterations
+            .filter(|a| !a.reinforced || gun || world.tailoring_enabled());
+        if let Some(a) = alterations {
+            // With a liquid in it, the reinforcement is that of the vessel.
+            let holder = gear.container.as_deref().map(resolve).transpose()?;
+            let kind = holder.unwrap_or(kind);
+            // A reinforced weapon, of which a pack of sticks can hold many.
+            let weapon = a.reinforced && world.can_reinforce_weapon(kind);
             ensure!(
-                world.garment_sizing_enabled()
-                    && gear.count == 1
-                    && gear.container.is_none()
-                    && !a.reinforced
-                    && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
+                if weapon {
+                    !a.fitted && a.size.is_none() && gear.damage.is_none()
+                } else {
+                    (gun && a.reinforced || world.garment_sizing_enabled() && !a.reinforced)
+                        && gear.count == 1
+                        && holder.is_none()
+                } && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
                 "invalid native garment size or fit"
             );
         }
@@ -467,6 +492,7 @@ impl Outfit {
                     .ok()
                     .context("condition without a gun")?
                     .reliability,
+                world.gun_upkeep(),
             )?;
         }
         if let Some(mode) = &gear.fire_mode {
@@ -516,6 +542,11 @@ impl Outfit {
             let outer = vessel
                 .map(|v| self.insert(world, v, 1, gear, true))
                 .transpose()?;
+            let held = gear.container.as_ref().and(outer);
+            if let (Some(host), Some(a)) = (held, alterations) {
+                world.items.isolate(host);
+                world.items.alterations.insert(host, a);
+            }
             if let Some(host) = outer.filter(|_| gear.container.is_some()) {
                 issue_state(world, host, gear.native.as_ref())?;
             }
@@ -549,18 +580,18 @@ impl Outfit {
                 if let Some(host) = outer {
                     let capacity = world.remaining_charges(host, kind);
                     if capacity > 0 {
-                        let mut remaining = u16::try_from(uses)?;
+                        let mut remaining = uses;
                         ensure!(remaining > 0, "empty starting liquid");
                         let mut host = host;
                         loop {
-                            let n = remaining.min(capacity);
+                            let n = u16::try_from(remaining).map_or(capacity, |n| n.min(capacity));
                             self.issued.liquids.push(world.place_liquid(host, kind, n)?);
                             world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
                             if let Some(seconds) = gear.rot_seconds {
                                 world.items.isolate(host).born_at =
                                     -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
                             }
-                            remaining -= n;
+                            remaining -= u32::from(n);
                             if remaining == 0 {
                                 break;
                             }
@@ -578,8 +609,9 @@ impl Outfit {
                 gear.water_poison.is_none(),
                 "contaminated water requires a vessel"
             );
+            // A batch of bandages counts applications, up to 16 bits.
             let count = if kind == Item::Bandage {
-                u16::try_from(uses)?
+                u16::try_from(uses).unwrap_or(u16::MAX)
             } else {
                 1
             };
@@ -588,13 +620,22 @@ impl Outfit {
             if gear.container.is_none() {
                 issue_state(world, id, gear.native.as_ref())?;
             }
+            if kind == Item::Bandage {
+                let mut left = uses - u32::from(count);
+                while left > 0 {
+                    let n = u16::try_from(left).unwrap_or(u16::MAX);
+                    let next = self.insert(world, kind, n, gear, false)?;
+                    world.items.native.divide(id, next);
+                    left -= u32::from(n);
+                }
+            }
             if let Some(mask) = gear.gas_mask {
                 world.items.isolate(id).gas_mask = Some(mask);
                 if mask.active && gear.charges == Some(0) {
                     world.items.expiring_filters.push(id);
                 }
             }
-            if let Some(a) = gear.alterations {
+            if let Some(a) = alterations.filter(|_| gear.container.is_none()) {
                 world.items.isolate(id);
                 world.items.alterations.insert(id, a);
             }
@@ -623,10 +664,12 @@ impl Outfit {
                     } else {
                         0
                     });
+                let stack =
+                    def.stackable && world.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS);
                 ensure!(
                     count == 1
-                        && gear.count == 1
-                        && !def.count_by_charges
+                        && (gear.count == 1 || stack)
+                        && (!def.count_by_charges || stack)
                         && outer.is_none()
                         && (1..=max).contains(&damage),
                     "invalid starting item wear"
@@ -648,7 +691,8 @@ impl Outfit {
                         && part.shield_side.is_none()
                         && part.gas_mask.is_none()
                         && part.rot_seconds.is_none()
-                        && part.water_poison.is_none(),
+                        && part.water_poison.is_none()
+                        && !part.alterations.is_some_and(|a| a.reinforced),
                     "invalid nested gun modification"
                 );
                 let holder = world.insert_items(kind, 1, None)?;
@@ -664,6 +708,20 @@ impl Outfit {
                     world.items.isolate(holder).damage = damage;
                 }
                 issue_state(world, holder, part.native.as_ref())?;
+                let sturdy = part
+                    .alterations
+                    .filter(|a| a.reinforced && world.tailoring_enabled());
+                if let Some(a) = sturdy {
+                    ensure!(
+                        !a.fitted
+                            && a.size.is_none()
+                            && part.damage.is_none()
+                            && world.can_reinforce_weapon(kind),
+                        "invalid gunmod reinforcement"
+                    );
+                    world.items.isolate(holder);
+                    world.items.alterations.insert(holder, a);
+                }
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
             }
@@ -697,23 +755,27 @@ impl Outfit {
                     world.items.isolate(id).stored_charges = Some(level.min(def.tool_capacity));
                 }
             } else if kind != Item::Bandage && def.count_by_charges {
-                let mut left = u16::try_from(uses)?;
+                let mut left = uses;
                 ensure!(left > 0, "empty starting pack");
                 let mut pack = id;
-                let max = if data.ammo_stats(kind).is_some() {
-                    u16::MAX
-                } else {
-                    def.default_charges
-                };
+                let max = pack_size(data, kind);
                 while left > 0 {
-                    let n = left.min(max);
+                    let n = u16::try_from(left).map_or(max, |n| n.min(max));
                     if n != def.default_charges {
                         world.items.portions.insert(pack, n);
                     }
-                    left -= n;
+                    left -= u32::from(n);
                     if left > 0 {
                         pack = self.insert(world, kind, 1, gear, false)?;
                         world.items.native.divide(id, pack);
+                        // BN keeps one wear value for the whole stack.
+                        if let Some(damage) = gear.damage {
+                            world.items.isolate(pack).damage = damage;
+                        }
+                        if let Some(a) = alterations {
+                            world.items.isolate(pack);
+                            world.items.alterations.insert(pack, a);
+                        }
                     }
                 }
             } else if let Some(round) = ammo {
@@ -785,9 +847,17 @@ impl Outfit {
             .filter(|c| c.wear)
             .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
             .collect();
-        armor.sort_by_key(|(it, _, _)| {
+        // CRT wears one garment per layer and part. Split items take only
+        // the places that are still free, so every garment that was worn
+        // before still is. `items-power-armor` can drop this when garments
+        // share a layer.
+        armor.sort_by_key(|(it, stats, _)| {
             let def = world.item_definition(it.kind).expect("gear");
-            Reverse((protect && def.flags.contains("GAS_PROOF"), def.storage_ml))
+            Reverse((
+                protect && def.flags.contains("GAS_PROOF"),
+                !stats.is_split(),
+                def.storage_ml,
+            ))
         });
         let mut load = world.load();
         for (it, stats, side) in armor {
@@ -852,5 +922,140 @@ impl Outfit {
             }
         }
         self.issued
+    }
+}
+
+/// How many charges one pack holds outside of a vessel or basin: 65,535 for
+/// bandages and ammunition, else the default charges of the type.
+pub(in crate::world) fn pack_size(data: &Catalog, kind: Item) -> u16 {
+    if kind == Item::Bandage || data.ammo_stats(kind).is_some() {
+        return u16::MAX;
+    }
+    data.definition_for_item(kind)
+        .map_or(1, |d| d.default_charges.max(1))
+}
+
+/// Charges of a record of a counted type, and the number of packs that hold
+/// them outside of a vessel.
+fn packs(data: &Catalog, kind: Item, charges: u32) -> u64 {
+    u64::from(charges.div_ceil(u32::from(pack_size(data, kind))).max(1))
+}
+
+/// The fewest ids that `Outfit::place` can use for this record. It never
+/// exceeds what placement really uses, so a world that fits is accepted.
+pub(in crate::world) fn least_objects(data: &Catalog, gear: &StartingItem) -> u64 {
+    let Some(kind) = data.item_kind(&gear.id) else {
+        return 1;
+    };
+    let Some(def) = data.definition_for_item(kind) else {
+        return 1;
+    };
+    let charges = gear
+        .charges
+        .unwrap_or(u32::from(def.default_charges.max(1)));
+    let sealed = gear.flags.contains("bn_sealed") || gear.flags.contains("bn_opened");
+    let counted = def.count_by_charges && def.tool_capacity == 0 && def.battery.is_none();
+    let mut own = if sealed {
+        2
+    } else if def.liquid && counted {
+        let vessel = gear
+            .container
+            .as_deref()
+            .or(def.default_container.as_deref())
+            .and_then(|id| data.item_definition(id)?.container);
+        let room = vessel.map_or(0, |slot| {
+            u128::from(slot.capacity_ml) * u128::from(def.stack_size)
+                / (def.volume_ml as u128).max(1)
+        });
+        let room = u32::try_from(room).map_or(u32::MAX, |n| n.min(u32::from(u16::MAX)));
+        if room == 0 {
+            packs(data, kind, charges)
+        } else {
+            let poured = 2 * u64::from(charges.div_ceil(room).max(1));
+            // A basin keeps the liquid loose; the square is not known here.
+            if gear.container.is_none() && def.default_charges > 0 {
+                poured.min(u64::from(
+                    charges.div_ceil(u32::from(def.default_charges)).max(1),
+                ))
+            } else {
+                poured
+            }
+        }
+    } else {
+        let outer = u64::from(gear.container.is_some());
+        outer
+            + if kind == Item::Bandage || counted {
+                packs(data, kind, charges)
+            } else {
+                1
+            }
+    };
+    own += gear.gun_mods.len() as u64 + u64::from(gear.magazine.is_some());
+    // A digital medium keeps its files without ids of their own.
+    let storage = def.flags.contains("DIGITAL_STORAGE");
+    own = own.saturating_mul(u64::from(gear.count));
+    gear.contents
+        .iter()
+        .filter(|child| {
+            !(storage
+                && (child.mission_uid.is_some() || child.id == crate::community::ANALYSIS_FILE))
+        })
+        .fold(own, |sum, child| {
+            sum.saturating_add(least_objects(data, child).saturating_mul(u64::from(gear.count)))
+        })
+}
+
+/// JSON text of the item variables that placement copies onto packs.
+pub(in crate::world) fn state_text(data: &Catalog, gear: &StartingItem) -> u64 {
+    let size = |state: &NativeItemState| {
+        let state = NativeItemState {
+            vars: state.vars.clone(),
+            conjured: state.conjured,
+            ..Default::default()
+        };
+        state.nonempty().map_or(0, |state| {
+            serde_json::to_string(&state).map_or(u64::MAX, |text| text.len() as u64)
+        })
+    };
+    let own = gear.native.as_ref().map_or(0, |state| {
+        let copies = data
+            .item_kind(&gear.id)
+            .filter(|_| gear.container.is_none())
+            .filter(|&kind| {
+                data.definition_for_item(kind).is_some_and(|d| {
+                    d.count_by_charges && d.tool_capacity == 0 && d.battery.is_none()
+                })
+            })
+            .map_or(1, |kind| {
+                let charges = gear.charges.unwrap_or(1);
+                packs(data, kind, charges)
+            });
+        size(state)
+            .saturating_mul(copies)
+            .saturating_add(state.magazine.as_deref().map_or(0, size))
+    });
+    gear.gun_mods
+        .iter()
+        .chain(&gear.contents)
+        .fold(own, |sum, child| {
+            sum.saturating_add(state_text(data, child))
+        })
+}
+
+impl World<'_> {
+    /// An import may issue at most half of the ids that a save can hold.
+    /// Play and campaigns of earlier rules are not limited here.
+    pub(in crate::world) fn check_new_objects(&self, last_id: u64) -> Result<()> {
+        if self.elapsed_moves == 0
+            && self.in_wave(gates::B_IMPORT_LIMITS)
+            && last_id > MAX_NEW_OBJECTS
+        {
+            return Err(LimitExceeded {
+                limit: ImportLimit::Objects,
+                max: MAX_NEW_OBJECTS,
+            }
+            .into());
+        }
+        Ok(())
     }
 }

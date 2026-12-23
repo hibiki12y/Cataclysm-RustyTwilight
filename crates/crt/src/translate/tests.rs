@@ -1,0 +1,181 @@
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+const HEADER: &str = "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\
+                      \"Content-Transfer-Encoding: 8bit\\n\"\n\n";
+
+fn po(id: &str, translation: &str) -> String {
+    format!("{HEADER}msgid \"{id}\"\nmsgstr \"{translation}\"\n")
+}
+
+/// A folder of its own below the temporary directory, with these files.
+fn folder(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("crt-translate-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    for (file, bytes) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    dir
+}
+
+fn languages(root: &Path, mods: &[&Path]) -> Languages {
+    let mods = mods.iter().map(|m| m.to_path_buf()).collect();
+    Languages::at(Some(root.to_path_buf()), mods)
+}
+
+fn named(id: &str) -> &'static Locale {
+    Locale::named(id).unwrap()
+}
+
+fn text(language: Language, one: &str) -> Option<&'static str> {
+    language.find(&Text { context: None, one }, Some(1))
+}
+
+/// The table is a copy of languages.json, so that a missing file cannot break
+/// the client. Compare both.
+#[test]
+fn the_list_is_that_of_bn() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/raw/languages.json");
+    let records: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let records = records.as_array().unwrap();
+    assert_eq!(records.len(), 13);
+    for (record, locale) in records.iter().zip(&LOCALES) {
+        assert_eq!(record["id"], locale.id);
+        assert_eq!(record["name"], locale.name);
+    }
+}
+
+/// --lang takes the full id or a language part that only one id has.
+#[test]
+fn a_language_has_a_full_and_often_a_short_name() {
+    for (i, locale) in LOCALES.iter().enumerate() {
+        assert_eq!(Locale::named(locale.id), Some(locale));
+        assert_eq!(locale.index(), i);
+        let screen = locale.screen();
+        assert_eq!(screen == Language::Ko, locale.id == "ko_KR");
+    }
+    for short in ["ko", "en", "de", "fr", "hu", "ja", "pl", "pt", "ru"] {
+        assert!(Locale::named(short).unwrap().id.starts_with(short));
+    }
+    for none in ["es", "zh", "fr_CA", "KO", ""] {
+        assert_eq!(Locale::named(none), None, "{none}");
+    }
+}
+
+/// Without files Korean and English stay the plain languages and others have
+/// an empty library. Nothing is reported.
+#[test]
+fn missing_files_are_silent() {
+    let root = folder("empty", &[]);
+    let mut languages = languages(&root, &[]);
+    for (id, plain) in [("ko_KR", Language::Ko), ("en_US", Language::En)] {
+        let (language, notices) = languages.open(named(id));
+        assert_eq!((language, notices.len()), (plain, 0));
+    }
+    let (french, notices) = languages.open(named("fr_FR"));
+    assert!(matches!(french, Language::Loaded(t) if t.is_empty()) && notices.is_empty());
+    assert!(!french.korean() && !french.has_files());
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A broken MO gives one notice, hides the PO of the same name (BN takes the
+/// first file that exists) and leaves the files of the mods alone.
+#[test]
+fn a_broken_file_is_reported_and_the_others_load() {
+    let root = folder(
+        "broken",
+        &[
+            ("lang/mo/fr/LC_MESSAGES/cataclysm-bn.mo", b"no"),
+            ("lang/po/fr.po", po("base", "socle").as_bytes()),
+            ("mod/lang/fr.po", po("mod", "module").as_bytes()),
+        ],
+    );
+    let mut all = languages(&root, &[&root.join("mod")]);
+    let (french, notices) = all.open(named("fr_FR"));
+    assert_eq!(text(french, "mod"), Some("module"));
+    assert_eq!(text(french, "base"), None);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].en,
+        "Cannot read the translation file: mo/fr/LC_MESSAGES/cataclysm-bn.mo"
+    );
+    assert!(notices[0]
+        .ko
+        .starts_with("번역 파일을 읽을 수 없습니다: mo/"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// The first regular file of `ll_CC` and `ll` is read, a directory is passed
+/// over, MO comes before PO, and the base and the first mod win.
+#[test]
+fn the_first_existing_candidate_is_read() {
+    let root = folder(
+        "order",
+        &[
+            ("lang/po/fr_FR.po", po("a", "full").as_bytes()),
+            ("lang/po/fr.po", po("b", "short").as_bytes()),
+            (
+                "one/lang/fr.po",
+                (po("c", "first") + "msgid \"a\"\nmsgstr \"mod\"\n").as_bytes(),
+            ),
+            ("two/lang/fr.po", po("c", "second").as_bytes()),
+        ],
+    );
+    fs::create_dir_all(root.join("one/lang/fr_FR.mo")).unwrap();
+    let (one, two) = (root.join("one"), root.join("two"));
+    let (french, notices) = languages(&root, &[&one, &two]).open(named("fr_FR"));
+    assert!(notices.is_empty());
+    assert_eq!(text(french, "a"), Some("full"));
+    assert_eq!(text(french, "b"), None);
+    assert_eq!(text(french, "c"), Some("first"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A language is read once per mod list. Other folders forget the old texts.
+#[test]
+fn files_are_read_once_per_mod_list() {
+    let root = folder(
+        "once",
+        &[
+            ("m/lang/fr.po", po("bat", "batte").as_bytes()),
+            ("n/lang/fr.po", po("cup", "tasse").as_bytes()),
+        ],
+    );
+    let mut all = languages(&root, &[&root.join("m")]);
+    let first = all.open(named("fr_FR")).0;
+    assert_eq!(all.open(named("fr_FR")).0, first);
+    assert_eq!(all.reads, 1);
+    all.set_folders(vec![root.join("m")]);
+    assert_eq!(all.open(named("fr_FR")).0, first);
+    assert_eq!(all.reads, 1);
+    all.set_folders(vec![root.join("n")]);
+    let second = all.open(named("fr_FR")).0;
+    assert_eq!(all.reads, 2);
+    assert_eq!(text(second, "cup"), Some("tasse"));
+    assert_eq!(text(second, "bat"), None);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A snapshot keeps "ko" and "en" and names the other languages by their id.
+/// Screen text is Korean for ko_KR alone, loaded or not.
+#[test]
+fn screen_text_and_snapshot_names() {
+    for locale in &LOCALES {
+        let loaded = Tongue::from_po(locale.id, &po("x", "y"));
+        for language in [loaded, locale.screen()] {
+            let korean = language.locale().id == "ko_KR";
+            assert_eq!(language.text("가", "a"), if korean { "가" } else { "a" });
+        }
+        let name = serde_json::to_value(loaded).unwrap();
+        let expected = match locale.id {
+            "ko_KR" => "ko",
+            "en_US" => "en",
+            id => id,
+        };
+        assert_eq!(name, expected);
+    }
+}

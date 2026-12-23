@@ -3,6 +3,7 @@
 
 use super::super::draw::{Display, AMBER, AQUA, BUTTON, LINE, MUTED, PANEL, RED, RUST, WHITE};
 use super::{Action, Field, Page, Title, Window};
+use crate::translate::LOCALES;
 use anyhow::Result;
 use sdl2::{pixels::Color, rect::Rect};
 
@@ -145,17 +146,29 @@ impl Title {
                 Page::Home => tr("메인 메뉴", "Main menu"),
                 Page::Create => tr("새 생존자", "New survivor"),
                 Page::Continue => tr("저장 슬롯", "Save slots"),
+                Page::Language => tr("언어", "Language"),
             },
             MUTED,
         )?;
         self.button(
             d,
             Rect::new(1042, 23, 190, 50),
-            tr("F2   English", "F2   한국어"),
+            tr("F2   언어", "F2   Language"),
             Action::Language,
             false,
         )?;
         match self.page {
+            Page::Language => {
+                for (i, locale) in LOCALES.iter().enumerate() {
+                    self.button(
+                        d,
+                        Rect::new(136, 124 + 42 * i as i32, 1008, 36),
+                        locale.name,
+                        Action::Speak(i),
+                        self.index == i,
+                    )?;
+                }
+            }
             Page::Home => {
                 sunset(d)?;
                 d.center(Rect::new(48, 160, 486, 100), 3, "RUSTY TWILIGHT", WHITE)?;
@@ -356,7 +369,7 @@ impl Title {
         }
         let hint = match self.page {
             Page::Home => tr(
-                "↑ ↓ 선택     Enter 실행     F2 언어 전환",
+                "↑ ↓ 선택     Enter 실행     F2 언어",
                 "↑ ↓ Select     Enter choose     F2 language",
             ),
             Page::Create => tr(
@@ -366,6 +379,10 @@ impl Title {
             Page::Continue => tr(
                 "1–4 슬롯 선택    Enter 계속하기    Esc 뒤로",
                 "1–4 Select slot    Enter load    Esc back",
+            ),
+            Page::Language => tr(
+                "↑ ↓ 선택     Enter 실행     Esc 뒤로",
+                "↑ ↓ Select     Enter choose     Esc back",
             ),
         };
         let warning = tr(

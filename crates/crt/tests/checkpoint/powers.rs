@@ -6,7 +6,7 @@ use super::*;
 /// the chosen trait while keeping a standard campaign free of magic.
 #[test]
 fn profession_and_mutation_are_active_without_extra_supplies() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let chosen = crt.replay(&[
         "--campaign",
         "--freeform",
@@ -45,7 +45,7 @@ fn profession_and_mutation_are_active_without_extra_supplies() {
 /// four charges from the selected cell, then activate the installed lamp.
 #[test]
 fn implant_transfer_resumes_with_the_same_cell_and_amount() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let menu = crt.replay(&[
         "--campaign",
         "--augmentation-kit",
@@ -80,7 +80,7 @@ fn implant_transfer_resumes_with_the_same_cell_and_amount() {
 /// Both empty physical containers should remain and the mutation should clear.
 #[test]
 fn purification_keeps_the_two_empty_flasks() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mutated = crt.replay(&[
         "--campaign",
         "--augmentation-kit",
@@ -108,7 +108,7 @@ fn purification_keeps_the_two_empty_flasks() {
 /// row must retain the real spell, its mana cost and the visible enemy.
 #[test]
 fn study_then_cast_at_the_saved_visible_target() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let book = crt.replay(&[
         "--campaign",
         "--magical-nights",
@@ -173,7 +173,7 @@ fn study_then_cast_at_the_saved_visible_target() {
 /// interrupted report must neither grant a skill nor consume the CBM.
 #[test]
 fn fire_preserves_unfinished_lessons_and_implants() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (keys, action) in [("0m.", "books"), ("0i.", "install")] {
         let stop = crt.replay(&[
             "--campaign",
@@ -200,7 +200,7 @@ fn fire_preserves_unfinished_lessons_and_implants() {
 /// selected tile must produce the same result as an uninterrupted session.
 #[test]
 fn practice_and_floor_aim_survive_process_restart() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let menu = crt.replay(&[
         "--campaign",
         "--magical-nights",
@@ -238,7 +238,7 @@ fn practice_and_floor_aim_survive_process_restart() {
 /// manual and two failed attempts must leave that stack for the third cast.
 #[test]
 fn pocket_sand_consumes_the_real_reagent_once() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let before = crt.replay(&[
         "--campaign",
         "--magical-nights",
@@ -269,7 +269,7 @@ fn pocket_sand_consumes_the_real_reagent_once() {
 /// and partial kit. Failed installation still attaches the intended CBM.
 #[test]
 fn surgery_uses_saved_equipment_and_rolls() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let preview = crt.replay(&[
         "--campaign",
         "--surgery-kit",
@@ -309,7 +309,7 @@ fn surgery_uses_saved_equipment_and_rolls() {
 /// only once. Keep an adjacent surgery kit usable across actual mod reloads.
 #[test]
 fn selected_mod_and_standalone_spell_option_share_the_same_books() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let menu = crt.replay(&[
         "--campaign",
         "--mods",
@@ -339,7 +339,7 @@ fn selected_mod_and_standalone_spell_option_share_the_same_books() {
 /// amount, then burn exactly two ethanol charges and check the same flask.
 #[test]
 fn liquid_implant_fuel_resumes_without_taking_the_autodoc() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let menu = crt.replay(&[
         "--campaign",
         "--surgery-kit",
@@ -364,7 +364,7 @@ fn liquid_implant_fuel_resumes_without_taking_the_autodoc() {
 /// with an uninterrupted playthrough.
 #[test]
 fn serum_and_threshold_resume_in_a_new_process() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     // With active branches in the pool this seed crosses on dose four.
     let keys = "0d.0d.0d.0d";
     let pending = crt.replay(&[
@@ -422,7 +422,7 @@ fn serum_and_threshold_resume_in_a_new_process() {
 /// second process and check that the first upkeep is charged only once.
 #[test]
 fn active_web_resumes_before_upkeep() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let pending = crt.replay(&[
         "--campaign",
         "--mutation-kit",
@@ -473,7 +473,7 @@ fn active_web_resumes_before_upkeep() {
 /// run together while a duplicate, an upgrade pair or a passive ID fails.
 #[test]
 fn active_setup_checks_initial_traits() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let both = crt.replay(&[
         "--campaign",
         "--active-mutation",
@@ -511,7 +511,7 @@ fn active_setup_checks_initial_traits() {
 /// physical syringe must be spent and the other mutation must survive.
 #[test]
 fn smart_shot_resumes_selection_and_preserves_other_traits() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let setup = ["--campaign", "--smart-purifier", "--mutation-kit"];
     let pending = crt.replay(&[&setup[..], &["--replay", "0d.0p2", "--save", SAVE]].concat());
     let menu = &pending["powers_menu"];
@@ -557,7 +557,7 @@ fn smart_shot_resumes_selection_and_preserves_other_traits() {
 /// reopening the menu. The summoned ally must keep its identity and clock.
 #[test]
 fn arcana_summons_resume_without_duplicate_cats() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--magical-nights",
@@ -590,7 +590,7 @@ fn arcana_summons_resume_without_duplicate_cats() {
 /// reload into another process and compare the exact remaining fuel and power.
 #[test]
 fn implant_tank_startup_and_replay() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let ready = crt.replay(&[
         "--campaign",
         "--implant-kit",
@@ -625,7 +625,7 @@ fn implant_tank_startup_and_replay() {
 /// survive a second process boundary without replaying the cost.
 #[test]
 fn linked_spell_cost_survives_process_boundaries() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--magical-nights",

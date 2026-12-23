@@ -5,6 +5,10 @@
 mod advanced_tactics;
 #[path = "../bile_release.rs"]
 mod bile_release;
+#[path = "../breeding.rs"]
+mod breeding;
+#[path = "../butchery.rs"]
+mod butchery;
 #[path = "../encounter.rs"]
 mod encounter;
 #[path = "../encounter_items.rs"]
@@ -21,3 +25,5 @@ mod monster_traits;
 mod monsters;
 #[path = "../tactics.rs"]
 mod tactics;
+#[path = "../yields.rs"]
+mod yields;

@@ -15,7 +15,7 @@ use serde_json::Value;
 use index::Index;
 pub(super) use source::Body;
 
-use super::{nested, weights::Weighted, GeneratedMap, MapSpec};
+use super::{extras, nested, weights::Weighted, GeneratedMap, MapSpec};
 use crate::catalog::optional::Row;
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
@@ -64,6 +64,7 @@ pub struct MapLibrary {
     pub(super) shifts: BTreeMap<String, Value>,
     levels: levels::Levels,
     collapsed: BTreeMap<i8, (Targets, Value)>,
+    pub(super) extras: extras::Extras,
 }
 
 impl MapLibrary {
@@ -117,6 +118,11 @@ impl MapLibrary {
             starts: Some(Index::projection()),
             ..Self::default()
         }
+    }
+
+    /// The nested maps and palettes of the start index, which extras draw with.
+    pub(super) fn nested_maps(&self) -> Option<&nested::Library> {
+        self.starts.as_ref().map(|index| &index.nested)
     }
 
     pub(crate) fn add_start_palette(&mut self, row: &Row) -> Result<()> {
@@ -401,6 +407,11 @@ impl MapLibrary {
             ) = entry["update_mapgen_id"].as_str()
             {
                 self.shifts.insert(id.to_owned(), body.value());
+            }
+        }
+        if let Some(id) = entry["update_mapgen_id"].as_str() {
+            if entry["om_terrain"].is_null() && !entry["nested_mapgen_id"].is_string() {
+                self.add_update(id, body.share());
             }
         }
         if entry["om_terrain"].is_null() && !entry["nested_mapgen_id"].is_string() {

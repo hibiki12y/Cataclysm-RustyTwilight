@@ -1,7 +1,10 @@
 //! Paused physical item selection. Use the same rows as the controller so the
 //! highlighted id stays authoritative when the view is filtered or resized.
 
-use crt_core::{ItemInstance, Outcome, MOVES_PER_TURN};
+use crt_core::{
+    crafting::{GunRepairDenial, GunRepairStep, ItemWork},
+    ItemInstance, Outcome, MOVES_PER_TURN,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -131,6 +134,9 @@ impl View {
         let world = &game.world;
         let kind = world.instance(id)?.kind;
         let capacity = world.item_definition(kind)?.container.as_ref()?.capacity_ml;
+        if let Some(label) = super::containers::solids_label(self.language, world, id) {
+            return Some(label);
+        }
         let Some(stack) = world.contents(id) else {
             return Some(format!(
                 "{}   0/{capacity}ml",
@@ -164,8 +170,8 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
-        if let Some(menu) = menu.maintenance {
-            return self.maintenance_panel(session, menu.method, menu.offset, width, rows);
+        if let Some(menu) = &menu.maintenance {
+            return self.maintenance_panel(session, &menu.method, menu.offset, width, rows);
         }
         let deploy = selected
             .filter(|_| !session.mission.phase.finished())
@@ -292,8 +298,13 @@ impl View {
         let show_food = world.needs().is_some()
             && menu.pour_from.is_none()
             && items.iter().any(|it| world.food(it.id).is_some());
-        let detail_rows =
-            u16::from(show_details) + u16::from(world.combat_enabled()) + 3 * u16::from(show_food);
+        let relics = items
+            .iter()
+            .any(|it| !world.unsupported_relic_values(it.id).is_empty());
+        let detail_rows = u16::from(show_details)
+            + u16::from(world.combat_enabled())
+            + 3 * u16::from(show_food)
+            + super::relics::RELIC_ROWS * u16::from(relics);
         let page = usize::from(rows.saturating_sub(13 + detail_rows)).max(1);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
@@ -381,7 +392,6 @@ impl View {
                         Err(reason) => self.ranged_error(reason),
                     };
                     let mut hint = format!("{hint}   #{} {}", it.id, part.location);
-                    hint.push_str(self.dust_word(world.dusty(it.id)));
                     if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
                         hint.push_str(&format!("  {} {damage}/{limit}", tr("손상", "wear")));
                     }
@@ -415,7 +425,8 @@ impl View {
         let tailoring = selected
             .filter(|it| {
                 world.tailoring_enabled()
-                    && world.armor_damage(it.id) == Some(0)
+                    && (world.armor_damage(it.id) == Some(0)
+                        || world.weapon_condition(it.id).is_some_and(|c| c.damage == 0))
                     && !menu.editing
                     && !menu.aiming
                     && menu.pour_from.is_none()
@@ -455,7 +466,7 @@ impl View {
                 Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
             };
-            let name = world.item_id(it.kind);
+            let name = &self.line_name(&session.mission, it);
             if let Some((t, c)) = &tailoring {
                 let prefix = format!("{action} ×{count} {time} #{} ", it.id);
                 let cost = format!(
@@ -468,8 +479,7 @@ impl View {
                 format!("{prefix}{name}{cost}")
             } else {
                 let note = self.note(world, it.id);
-                let dust = self.dust_word(world.dusty(it.id));
-                format!("{action} ×{count}  {time}   #{}  {name}{dust}{note}", it.id)
+                format!("{action} ×{count}  {time}   #{}  {name}{note}", it.id)
             }
         } else if let Some(id) = menu.id {
             format!("#{id}   {}", tr("목록에 없는 번호", "ID outside this list"))
@@ -477,6 +487,11 @@ impl View {
             String::new()
         };
         lines.push(self.paint(WATER, line(&detail)));
+        if let Some(it) = selected {
+            let values = world.unsupported_relic_values(it.id);
+            let rows = self.relic_note(&values, width);
+            lines.extend(rows.iter().map(|row| self.paint(AMBER, line(row))));
+        }
         if show_food && !menu.aiming && !menu.editing {
             if let Some((id, food)) = selected.and_then(|it| Some((it.id, world.food(it.id)?))) {
                 lines.extend(self.food_details(world, id, food, width));
@@ -814,7 +829,6 @@ impl View {
                 && world.repair_outcomes()
         });
         let pending = work.and_then(|it| {
-            use crt_core::crafting::ItemWork;
             [("M", ItemWork::Repair), ("Z", ItemWork::Dismantle)]
                 .into_iter()
                 .find_map(|(key, task)| world.work_remaining(it.id, task).map(|n| (key, n)))
@@ -840,13 +854,19 @@ impl View {
                 f64::from(moves) / 100.
             );
             &source
+        } else if let Some(text) = work
+            .filter(|_| world.gun_upkeep())
+            .and_then(|it| self.gun_hint(session, it.id))
+        {
+            source = text;
+            &source
         } else if let Some(options) = work
             .map(|it| world.gun_maintenance_options(it.id))
             .filter(|o| !o.is_empty())
         {
             let id = work.expect("selected gun").id;
             source = if let Some(left) = options.iter().find_map(|(method, _)| {
-                world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(*method))
+                world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(method.clone()))
             }) {
                 format!(
                     "L {}  {}s",
@@ -872,7 +892,12 @@ impl View {
                 "B 한 장 읽기   Z 종이로 분해",
                 "B read a chapter   Z dismantle into paper",
             )
-        } else if let Some((t, c)) = &tailoring {
+        } else if let Some((t, c)) = tailoring.as_ref().filter(|_| {
+            // A refused equip key matters more than reinforcing a weapon.
+            !(show_gear_hint
+                && gear == Some(Outcome::HandsBusy)
+                && selected.is_some_and(|it| world.armor_damage(it.id).is_none()))
+        }) {
             use crt_core::crafting::Adjustment;
             let action = match t.action {
                 Adjustment::Refit => tr("맞춤", "fit"),
@@ -915,8 +940,9 @@ impl View {
             && !session.mission.phase.finished()
             && session.mission.recipes().is_some()
             && selected.is_some_and(|it| {
-                world.weapon_condition(it.id).is_some_and(|c| c.damage > 0)
-                    || world.armor_damage(it.id).is_some_and(|n| n > 0)
+                (world.weapon_condition(it.id).is_some_and(|c| c.damage > 0)
+                    || world.armor_damage(it.id).is_some_and(|n| n > 0))
+                    && !(world.gun_upkeep() && world.firearm(it.id))
             })
         {
             if let Some(c) = work.and_then(|it| session.mission.repair_preview(it.id)) {
@@ -1034,6 +1060,117 @@ impl View {
             shortcuts
         }));
         lines
+    }
+}
+
+impl View {
+    /// The line for a firearm or a gun cleaning tool, from the wave of the
+    /// kit repair. None keeps the usual hint.
+    fn gun_hint(&self, session: &Session, id: u64) -> Option<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &session.mission.world;
+        if let Some(gun) = world.gun_to_clean(id).filter(|_| !world.firearm(id)) {
+            return Some(format!("L {} #{gun}", tr("총기 정비", "Gun maintenance")));
+        }
+        if !world.firearm(id) {
+            return None;
+        }
+        let options = world.gun_maintenance_options(id);
+        let left = options
+            .iter()
+            .find_map(|(method, _)| world.work_remaining(id, ItemWork::Maintain(method.clone())));
+        let maintenance = match left {
+            Some(left) => Some(format!(
+                "L {}  {}s",
+                tr("총기 정비 계속", "resume gun maintenance"),
+                seconds(u64::from(left))
+            )),
+            None => (!options.is_empty()).then(|| {
+                format!(
+                    "L {}   ×{}",
+                    tr("총기 정비", "Gun maintenance"),
+                    options.len()
+                )
+            }),
+        };
+        let damaged = world.gun_damage(id).is_some_and(|n| n > 0);
+        let repair = match world.gun_repair_preview(id) {
+            Ok(plan) => {
+                let accurize = plan.step == GunRepairStep::Accurize;
+                let label = if accurize {
+                    tr("정밀도 높이기", "accurize")
+                } else {
+                    tr("총 수리", "fix gun")
+                };
+                // Both keys share one line, which leaves no room for numbers.
+                if maintenance.is_some() {
+                    Some(format!("M {label}"))
+                } else {
+                    let change = if accurize {
+                        world.accurize_dispersion(id).map_or_else(String::new, |d| {
+                            format!("  {} {}→{}", tr("분산", "dispersion"), d[0], d[1])
+                        })
+                    } else {
+                        format!(
+                            "  {} {}→{}",
+                            tr("손상", "wear"),
+                            plan.before / 1000,
+                            plan.after / 1000
+                        )
+                    };
+                    Some(format!(
+                        "M {label}  {}s  {} {}{change}",
+                        seconds(u64::from(world.elapsed_cost(plan.moves))),
+                        tr("충전", "charges"),
+                        plan.charges
+                    ))
+                }
+            }
+            // A pristine gun has nothing to say about a refusal.
+            Err(reason) => damaged.then(|| self.gun_repair_denial(&reason).to_owned()),
+        };
+        match (maintenance, repair) {
+            (Some(l), Some(m)) if m.starts_with("M ") => Some(format!("{l}   {m}")),
+            (Some(l), _) => Some(l),
+            (None, m) => m,
+        }
+    }
+
+    fn gun_repair_denial(&self, reason: &GunRepairDenial) -> &'static str {
+        use GunRepairDenial::*;
+        let tr = |ko, en| self.language.text(ko, en);
+        match reason {
+            Skill(8..) => tr(
+                "더 정밀하게 하려면 기계공학 8이 필요합니다.",
+                "Accurizing this gun takes mechanics 8.",
+            ),
+            Skill(_) => tr(
+                "기계공학 2가 필요합니다.",
+                "Repairing a gun takes mechanics 2.",
+            ),
+            NotCarried => tr("총을 들거나 소지해야 합니다.", "Pick the gun up first."),
+            NotFirearm => tr("총기가 아닙니다.", "That is not a firearm."),
+            NoRepair => tr(
+                "이 총은 수리할 수 없습니다.",
+                "This gun cannot be repaired.",
+            ),
+            Best => tr(
+                "이 총은 더 개선할 수 없습니다.",
+                "This gun cannot be improved any further.",
+            ),
+            NoKit | NoPower { .. } => tr(
+                "충전된 총기 수리 도구가 필요합니다.",
+                "Needs a carried gun repair kit with enough charge.",
+            ),
+            Underwater => tr(
+                "물속에서는 총을 수리할 수 없습니다.",
+                "Guns cannot be repaired underwater.",
+            ),
+            Mounted => tr(
+                "탈것에서 내려야 총을 수리할 수 있습니다.",
+                "Dismount before repairing the gun.",
+            ),
+        }
     }
 }
 

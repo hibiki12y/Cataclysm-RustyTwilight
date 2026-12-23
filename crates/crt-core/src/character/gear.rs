@@ -116,6 +116,14 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub magazine: Option<Box<NativeItemState>>,
+    /// A running tool, and what it has used of the next charge: turns for
+    /// `turns_per_charge`, else milliwatt-seconds.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub running: Option<u32>,
     /// Whose dead body the item is.
     #[serde(
         default,
@@ -123,10 +131,20 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub corpse: Option<CorpseState>,
-    /// BN faults that no other field holds. `fault_gun_clogged` ("Dusty")
-    /// comes only from a BN save and never changes a shot.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub faults: BTreeSet<String>,
+    /// BN `item::burnt`: the damage that fire has done. It shows in the name
+    /// and keeps packs apart. A body counts its own in [`CorpseState`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub burnt: u32,
+    /// Faults of a gun or gunmod that `GunCondition` cannot hold.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub faults: std::collections::BTreeSet<String>,
+    /// The work inside an item of type `craft`.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub craft: Option<Box<super::UnfinishedCraft>>,
 }
 
 impl NativeItemState {
@@ -160,12 +178,21 @@ impl NativeItemState {
                 .iter()
                 .map(|(name, value)| name.len() + value.len())
                 .sum::<usize>()
+                + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
-            && self
-                .magazine
-                .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.valid())
+            && self.craft.as_ref().map_or(true, |c| c.valid())
+            && self.magazine.as_ref().map_or(true, |m| {
+                m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()
+            })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
+            && self.burnt <= i32::MAX as u32
+            && (self.burnt == 0 || self.corpse.is_none())
+    }
+
+    /// Whether this record, or that of its magazine, holds what only the
+    /// rules of the burning fire know.
+    pub(crate) fn singed(&self) -> bool {
+        self.burnt > 0 || self.magazine.as_ref().is_some_and(|m| m.burnt > 0)
     }
 }
 
@@ -193,7 +220,7 @@ pub struct CorpseState {
 impl CorpseState {
     pub const MAX_DAMAGE: u32 = 4000;
     /// The tags that decide whether a body rises and how much of it is left.
-    pub const MARKS: [&'static str; 7] = [
+    pub const MARKS: [&'static str; 8] = [
         "FIELD_DRESS",
         "FIELD_DRESS_FAILED",
         "GIBBED",
@@ -201,6 +228,7 @@ impl CorpseState {
         "QUARTERED",
         "REVIVE_SPECIAL",
         "SKINNED",
+        "BLED",
     ];
 
     pub fn valid(&self) -> bool {

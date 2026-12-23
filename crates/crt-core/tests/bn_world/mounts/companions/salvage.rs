@@ -35,12 +35,24 @@ fn an_emp_separates_destroyed_salvage_from_a_reusable_chassis() {
     assert_eq!(w.instances().filter(|it| it.position.is_some()).count(), 2);
     resume_from(salvage_world(&s), &w);
 
-    let mut old = start(&s);
+    // With the yield rules the turret leaves no body in either game, as
+    // its death function is not the ordinary one in BN.
+    let mut bare = start(&s);
+    let left = throw_north(&mut bare, EMP);
+    bare.advance_time(left).unwrap();
+    assert_eq!((bare.kills(), bare.corpses().count()), (1, 0));
+    resume_from(start(&s), &bare);
+
+    // The previous revision is a game of 0.209.0.
+    let mut earlier = serde_json::to_value(&s).unwrap();
+    earlier["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
+    let earlier: BnSave = serde_json::from_value(earlier).unwrap();
+    let mut old = start(&earlier);
     let left = throw_north(&mut old, EMP);
     old.advance_time(left).unwrap();
     assert_eq!((old.kills(), old.corpses().count()), (1, 1));
     assert!(on(&old, at, WRECK).is_empty() && on(&old, at, "9mmfmj").is_empty());
-    resume_from(start(&s), &old);
+    resume_from(start(&earlier), &old);
 
     let mut off = salvage_world(&s);
     off.seed_combat(2);

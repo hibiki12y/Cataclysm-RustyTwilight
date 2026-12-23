@@ -18,7 +18,7 @@ use super::{
     ranged::RangedState,
     Injuries, Survivor, WeaponWear, WeaponWearEvent, World, FADED_LIMIT, PLAYER_MAX_HP,
 };
-use crate::{random::Random, BodyPart, Distance};
+use crate::{random::Random, BodyPart, Distance, Point};
 
 const MAX_TILES: usize = 1 << 22;
 
@@ -36,7 +36,7 @@ struct Feedback {
     collapse: Option<super::settlement::Collapse>,
     last_hit: Option<(BodyPart, u16)>,
     target: Option<Kind>,
-    pickups: Vec<(String, u16)>,
+    pickups: Vec<(String, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_pickups: Vec<u64>,
     wear: Option<(u64, String, bool)>,
@@ -49,6 +49,8 @@ struct Feedback {
     healed: u16,
     treated: Option<BodyPart>,
     stopped_running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peeked: Option<Point>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -400,6 +402,7 @@ impl<'a> World<'a> {
                 healed: self.healed,
                 treated: self.last_treated,
                 stopped_running: self.stopped_running,
+                peeked: self.peeked,
             },
         };
         s.check_zones()?;
@@ -599,6 +602,7 @@ impl<'a> World<'a> {
                 next.zones.parked.insert(area.id.clone(), Arc::new(zone));
             }
         }
+        next.check_shifted_bodies()?;
         // A delayed creature can have followed the survivor to another map.
         let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
         for m in next.zombies.iter().chain(parked) {
@@ -735,6 +739,8 @@ impl<'a> World<'a> {
         self.training = s.training.clone();
         if let Some(t) = &mut self.training {
             t.temper_morale = self.pet_play.is_some();
+            // News of one action, which no save holds either.
+            t.gains.clear();
         }
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;
@@ -832,6 +838,20 @@ impl<'a> World<'a> {
         self.last_hit = f.last_hit;
         self.healed = f.healed;
         self.stopped_running = f.stopped_running;
+        ensure!(
+            f.peeked.map_or(true, |at| {
+                self.in_wave(super::gates::UI_LOOK)
+                    && self.hp > 0
+                    // A peek is kept only after its moves are paid.
+                    && self.elapsed_moves > 0
+                    && self.map.at(at).is_some()
+                    && at != self.player
+                    && at.x.abs_diff(self.player.x) <= 1
+                    && at.y.abs_diff(self.player.y) <= 1
+            }),
+            "invalid peeked square"
+        );
+        self.peeked = f.peeked;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
         ensure!(
@@ -850,12 +870,13 @@ impl<'a> World<'a> {
             .iter()
             .map(|(id, n)| {
                 ensure!(*n > 0, "empty pickup record");
+                ensure!(*n <= self.quantity_limit(), "impossible pickup count");
                 Ok((resolve(data, id)?, *n))
             })
             .collect::<Result<_>>()?;
         ensure!(
             (f.own_pickups.is_empty() || self.in_wave(1))
-                && f.own_pickups.len() <= f.pickups.iter().map(|p| usize::from(p.1)).sum()
+                && f.own_pickups.len() as u64 <= f.pickups.iter().map(|p| u64::from(p.1)).sum()
                 && f.own_pickups.iter().all(|id| (1..=last).contains(id)),
             "invalid record of items picked up"
         );

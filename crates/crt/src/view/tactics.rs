@@ -109,6 +109,27 @@ impl Language {
             Glowing => self.text("빛나는 점액", "Glowing goo"),
         }
     }
+    fn monster_state(self, state: crt_core::ConditionView) -> String {
+        use crt_core::MonsterCondition::Deaf;
+        // Every level deafens a monster.
+        let level = if state.kind == Deaf { 3 } else { state.level };
+        let name = effects::name(self, state.kind.effect(), level);
+        let times = if state.level > 1 && state.kind != Deaf {
+            format!(" ×{}", state.level)
+        } else {
+            String::new()
+        };
+        format!("{name}{times} {}s", seconds(state.remaining_moves))
+    }
+    fn bond(self, binding: crt_core::Binding) -> String {
+        use crt_core::Binding::*;
+        let tied = self.text("묶임", "Tied up");
+        match binding {
+            Loose => tied.into(),
+            Net => format!("{tied} ({})", self.text("그물", "net")),
+            Bolas => format!("{tied} ({})", self.text("볼라", "bolas")),
+        }
+    }
     fn conditions(self, game: &Mission) -> Vec<String> {
         let mut conditions = game
             .world
@@ -119,7 +140,7 @@ impl Language {
             })
             .collect::<Vec<_>>();
         for (name, moves) in [
-            (self.text("실명", "Blind"), game.world.native_blind_moves()),
+            (self.text("실명", "Blind"), game.world.blind_moves()),
             (
                 self.text("투명화", "Invisible"),
                 game.world.native_invisible_moves(),
@@ -138,16 +159,19 @@ impl Language {
                 .into(),
             );
         }
-        let mut effects = game.world.native_modifiers();
-        if let Some(first) = effects.next() {
-            let count = effects.count() + 1;
-            conditions.push(format!(
-                "E {} {count}   {} ×{} {}s",
-                self.text("상태 효과", "Effects"),
-                effects::name(self, first.id, first.intensity),
-                first.intensity,
-                seconds(first.remaining_moves)
-            ));
+        let effects: Vec<_> = game.world.native_modifiers().collect();
+        // Blindness has its own entry above.
+        if !effects.is_empty() {
+            let mut line = format!("E {} {}", self.text("상태 효과", "Effects"), effects.len());
+            if let Some(first) = effects.iter().find(|e| e.id != "blind") {
+                line += &format!(
+                    "   {} ×{} {}s",
+                    effects::name(self, first.id, first.intensity),
+                    first.intensity,
+                    seconds(first.remaining_moves)
+                );
+            }
+            conditions.push(line);
         }
         conditions
     }
@@ -213,6 +237,12 @@ impl View {
                 Escape if report.complete => tr("탈출 성공", "Broke free"),
                 Escape => tr("탈출 실패", "Still held"),
                 Pulp => tr("시체 파괴", "Corpse pulped"),
+                Butcher if report.ruined => {
+                    tr("서투른 솜씨로 시체를 못 쓰게 만듦", "You ruined the body")
+                }
+                Butcher if report.complete && report.products == 0 && w.yields_enabled() => {
+                    tr("도축했지만 건진 것이 없음", "Butchered, nothing usable")
+                }
                 Butcher if report.complete => tr("도축 완료", "Butchered"),
                 Study if report.complete => tr("유파 습득", "Style learned"),
                 Butcher => tr("도축 작업 중단", "Interrupted butchering"),
@@ -232,6 +262,19 @@ impl View {
             if report.products != 0 {
                 text.push(format!("{} {}", tr("획득", "Products"), report.products));
             }
+            if report.failed != 0 {
+                let lost = tr("건지지 못한 부위", "Parts lost");
+                text.push(format!("{lost} {}", report.failed));
+            }
+            if report.mourned {
+                text.push(
+                    tr(
+                        "마음이 무겁습니다. 사기 -50",
+                        "This will haunt you. Morale -50",
+                    )
+                    .to_owned(),
+                );
+            }
         }
         if let Some(reaction) = w.last_counter().filter(|_| live) {
             text.push(format!("{} {}", tr("반격", "Counter"), reaction.id));
@@ -246,6 +289,10 @@ impl View {
         if live {
             let name = |id: &str| self.enemy(game, ZombieKind::Dynamic(id)).2.to_owned();
             text.extend(attack_rows(self.language, name, w.attack_notices()));
+        }
+        // A part that does not fit falls away whole.
+        while w.yields_enabled() && text.len() > 1 && text.join("  ").width() > width {
+            text.pop();
         }
         (!text.is_empty()).then(|| fit_name(&text.join("  "), width))
     }
@@ -354,10 +401,15 @@ impl View {
         let help = match menu.page {
             Effects => {
                 for (i, effect) in world.native_modifiers().enumerate() {
+                    // The part is in the row, so that the rows of one effect
+                    // on several parts can be told apart.
+                    let part = (effect.part != "num_bp")
+                        .then(|| effects::part(self.language, effect.part));
                     choices.push(format!(
-                        "{} ×{}  {}s",
+                        "{} ×{}  {}{}s",
                         effects::name(self.language, effect.id, effect.intensity),
                         effect.intensity,
+                        part.map_or(String::new(), |part| format!("{part}  ")),
                         seconds(effect.remaining_moves)
                     ));
                     if i == menu.index {
@@ -366,11 +418,7 @@ impl View {
                         } else {
                             tr("일반", "Normal")
                         };
-                        let part = if effect.part == "num_bp" {
-                            tr("전신", "Whole body")
-                        } else {
-                            effects::part(self.language, effect.part)
-                        };
+                        let part = part.unwrap_or_else(|| tr("전신", "Whole body"));
                         details.push(format!("{part}  {resistance}"));
                         for (label, value) in [
                             (tr("힘", "STR"), effect.strength),
@@ -410,8 +458,25 @@ impl View {
                     ));
                     if i == menu.index {
                         let blind = m.native_blind_moves(world.elapsed_moves());
-                        if blind > 0 {
+                        let states = world.monster_conditions(m);
+                        let timed = states.iter().any(|s| {
+                            s.kind == crt_core::MonsterCondition::Blind && s.remaining_moves > blind
+                        });
+                        if blind > 0 && !timed {
                             details.push(format!("{} {}s", tr("실명", "Blind"), seconds(blind)));
+                        }
+                        for state in states {
+                            // The longer of the two blindnesses is enough.
+                            if state.kind == crt_core::MonsterCondition::Blind
+                                && blind >= state.remaining_moves
+                                && blind > 0
+                            {
+                                continue;
+                            }
+                            details.push(self.language.monster_state(state));
+                        }
+                        if let Some(binding) = m.bound() {
+                            details.push(self.language.bond(binding));
                         }
                         if m.webbed() > 0 {
                             details.push(format!(
@@ -523,30 +588,83 @@ impl View {
                         self.actor(game, &Combatant::Monster(c.monster.clone()))
                     ));
                 }
-                let best = game.recipes().and_then(|r| {
-                    world
-                        .instances()
-                        .filter(|it| it.position.is_none())
-                        .filter_map(|it| {
-                            r.quality(world.item_id(it.kind), "BUTCHER")
-                                .map(|q| (q, it.id))
-                        })
-                        .max()
-                });
-                details.push(best.map_or_else(
-                    || {
-                        tr(
-                            "도축 도구를 소지해야 합니다.",
-                            "Carry a tool with BUTCHER quality.",
+                if world.yields_enabled() {
+                    if let Some(c) = TacticsMenu::bodies(world).get(menu.index) {
+                        let state = match c.damage_level() {
+                            _ if c.gibbed => tr("산산조각 남", "torn apart"),
+                            0 => tr("온전함", "intact"),
+                            1 => tr("멍듦", "bruised"),
+                            2 => tr("훼손됨", "mutilated"),
+                            3 => tr("심하게 훼손됨", "badly mutilated"),
+                            _ => tr("짓이겨짐", "pulped"),
+                        };
+                        let mut text = format!("{}: {state}", tr("상태", "Condition"));
+                        if world.human_remains(c.slot) {
+                            text += &format!(" · {}", tr("사람의 시체", "human remains"));
+                        }
+                        details.push(text);
+                        let carved = c.carved();
+                        let mut cut = Vec::new();
+                        if carved.badly_dressed() {
+                            cut.push(tr("손질 실패", "Badly dressed").to_owned());
+                        } else if carved.is_dressed() {
+                            cut.push(tr("손질됨", "Dressed").to_owned());
+                        }
+                        if carved.part_skinned() {
+                            cut.push(tr("가죽 없음", "Skinned").to_owned());
+                        }
+                        if let Some(left) = carved.quarters_left() {
+                            cut.push(format!("{} {left}/4", tr("남은 조각", "Quarters")));
+                        }
+                        if !cut.is_empty() {
+                            details.push(cut.join(" · "));
+                        }
+                    }
+                    let level = game.recipes().and_then(|r| world.butcher_level(r).ok());
+                    details.push(match level {
+                        Some(Some(quality)) => {
+                            format!("{}   BUTCHER {quality}", tr("도구", "Tool"))
+                        }
+                        Some(None) => format!("{}   {}", tr("도구", "Tool"), tr("발톱", "Claws")),
+                        None => tr(
+                            "손이 닿는 도축 도구가 없습니다.",
+                            "No butcher tool in reach.",
                         )
-                        .into()
-                    },
-                    |(quality, id)| format!("{} #{id}   BUTCHER {quality}", tr("도구", "Tool")),
-                ));
-                tr(
-                    "X 파괴하여 부활 방지   B 도축",
-                    "X pulp to prevent revival   B butcher",
-                )
+                        .into(),
+                    });
+                } else {
+                    let best = game.recipes().and_then(|r| {
+                        world
+                            .instances()
+                            .filter(|it| it.position.is_none())
+                            .filter_map(|it| {
+                                r.quality(world.item_id(it.kind), "BUTCHER")
+                                    .map(|q| (q, it.id))
+                            })
+                            .max()
+                    });
+                    details.push(best.map_or_else(
+                        || {
+                            tr(
+                                "도축 도구를 소지해야 합니다.",
+                                "Carry a tool with BUTCHER quality.",
+                            )
+                            .into()
+                        },
+                        |(quality, id)| format!("{} #{id}   BUTCHER {quality}", tr("도구", "Tool")),
+                    ));
+                }
+                if world.butchery_methods_enabled() {
+                    tr(
+                        "X 파괴하여 부활 방지   B 해체 방법",
+                        "X pulp to prevent revival   B ways to butcher",
+                    )
+                } else {
+                    tr(
+                        "X 파괴하여 부활 방지   B 도축",
+                        "X pulp to prevent revival   B butcher",
+                    )
+                }
             }
             Styles => {
                 choices.push(tr("유파 해제", "No style").into());
@@ -901,8 +1019,12 @@ impl View {
         ));
         let full = matches!(menu.page, Threats | Effects)
             || menu.page == Techniques && world.martial_selection_enabled();
+        // Each line about a body needs its own row.
+        let bodies = menu.page == Corpses && world.yields_enabled();
         let details = if full {
             technique_details(&details, width)
+        } else if bodies {
+            details
         } else {
             details.chunks(2).take(2).map(|p| p.join("   ")).collect()
         };
@@ -911,7 +1033,7 @@ impl View {
             let reserved = 6 + lines.len() + details.len() + usize::from(menu.blocked);
             usize::from(rows).saturating_sub(reserved).max(1)
         } else {
-            usize::from(rows.saturating_sub(15)).max(1)
+            usize::from(rows.saturating_sub(if bodies { 16 } else { 15 })).max(1)
         };
         if choices.is_empty() {
             lines.push(line(tr("선택할 대상이 없습니다.", "No eligible entries.")));
@@ -932,13 +1054,18 @@ impl View {
         }
         lines.extend(details.iter().map(|detail| line(detail)));
         if menu.blocked {
-            lines.push(self.paint(
-                DANGER,
-                line(tr(
+            let text = if session.asks_about_remains() {
+                tr(
+                    "사람의 시체입니다. 그래도 훼손하려면 Y",
+                    "Human remains. Press Y to desecrate them.",
+                )
+            } else {
+                tr(
                     "조건을 확인하세요. 시간은 흐르지 않았습니다.",
                     "Action unavailable. No time spent.",
-                )),
-            ));
+                )
+            };
+            lines.push(self.paint(DANGER, line(text)));
         }
         lines.push(self.paint(MINT, line(help)));
         lines.push(line(tr(

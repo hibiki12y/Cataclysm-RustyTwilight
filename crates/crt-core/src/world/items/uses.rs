@@ -21,7 +21,11 @@ mod wiring;
 use anyhow::{bail, ensure, Context, Result};
 
 use super::{Item, World};
-use crate::{fingerprint::Fingerprint, UseAction, UseActions, UseRule};
+use crate::{
+    fingerprint::Fingerprint,
+    world::{gates, items::active::ToolEffect},
+    UseAction, UseActions, UseRule,
+};
 
 /// One action type of BN that has a rule here.
 struct Rule {
@@ -32,11 +36,23 @@ struct Rule {
     label: &'static str,
 }
 
-const RULES: &[Rule] = &[Rule {
-    action: "transform",
-    wave: 2,
-    label: "Transform",
-}];
+const RULES: &[Rule] = &[
+    Rule {
+        action: "transform",
+        wave: 2,
+        label: "Transform",
+    },
+    Rule {
+        action: "set_transform",
+        wave: gates::ITEMS_ACTIVE_TOOLS,
+        label: "Activate",
+    },
+    Rule {
+        action: "set_transformed",
+        wave: gates::ITEMS_ACTIVE_TOOLS,
+        label: "Activate",
+    },
+];
 
 /// One line of the use menu.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +94,10 @@ pub enum UseDenial {
     KeepsState,
     /// A conjured item stays what the spell made.
     Conjured,
+    /// A part of a set that only its main piece switches.
+    MainPiece,
+    /// The running tool would do something that CRT cannot do yet.
+    Unsupported(ToolEffect),
 }
 
 /// What a use did to the item.
@@ -112,10 +132,11 @@ impl<'a> World<'a> {
     pub(in crate::world) fn can_become(&self, origin: Item, kind: Item) -> bool {
         origin == kind
             || self.in_wave(2)
-                && self
-                    .map
-                    .catalog()
-                    .transforms_into(self.item_id(origin), self.item_id(kind))
+                && self.map.catalog().transforms_into(
+                    self.item_id(origin),
+                    self.item_id(kind),
+                    self.active_tools_enabled(),
+                )
     }
 
     /// Perform one action on a copy of the world. None means that CRT has no
@@ -131,6 +152,8 @@ impl<'a> World<'a> {
         match &action.rule {
             UseRule::Transform(rule) => self.transform(id, rule),
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
+            UseRule::SetTransform(rule) => self.set_transform(id, rule),
+            UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
             UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -143,7 +166,7 @@ impl<'a> World<'a> {
             return false;
         };
         let data = self.map.catalog();
-        if !data.transforms_into(self.item_id(to), self.item_id(from)) {
+        if !data.transforms_into(self.item_id(to), self.item_id(from), false) {
             return false;
         }
         // Follow the uses that are offered, as far as they lead.
@@ -156,6 +179,7 @@ impl<'a> World<'a> {
                     continue;
                 };
                 let next = self.use_rule(action).and(self.transform_target(kind, rule));
+                let next = next.filter(|&to| self.refused_effect(to, rule).is_none());
                 match next {
                     Some(next) if next == from => return false,
                     Some(next) if !reached.contains(&next) => reached.push(next),
@@ -237,15 +261,26 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// Charges in the tool itself, or in the best carried cell that fits it.
-    /// CRT has no cell inside a tool.
+    /// Charges in the tool itself, in the cell that a running tool holds, or
+    /// in the best carried cell that fits it.
     fn power(&self, id: u64) -> Option<(u64, u32)> {
+        if let Some(cell) = self.running_cell(id) {
+            return Some((id, cell.1));
+        }
+        let kind = self.items.batch(id)?.1.kind;
+        self.power_from(id, &self.item_definition(kind)?.tool_cells)
+    }
+
+    /// The same with the given cell types, for tools whose cells BN extends
+    /// by `reloads_like`.
+    pub(in crate::world) fn power_from(
+        &self,
+        id: u64,
+        cells: &std::collections::BTreeSet<String>,
+    ) -> Option<(u64, u32)> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
-        let cells = &self
-            .item_definition(self.items.batch(id)?.1.kind)?
-            .tool_cells;
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
@@ -255,6 +290,10 @@ impl<'a> World<'a> {
 
     /// Take charges that [`World::power`] has found.
     fn drain(&mut self, holder: u64, charges: u32) -> bool {
+        if self.running_cell(holder).is_some_and(|(_, n)| n >= charges) {
+            self.drain_running(holder, charges);
+            return true;
+        }
         if self.tool_charges(holder).is_some_and(|n| n >= charges) {
             self.spend_tool_charges(holder, charges);
             return true;

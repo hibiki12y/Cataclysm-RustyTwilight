@@ -1,7 +1,7 @@
 //! Decay is independent of the resurrection timer. A blocked zombie can
 //! still rise even when its meat has spoiled. Pulping cancels that exception.
 use super::{Corpse, World, MOVES_PER_TURN};
-use crate::{fingerprint::Fingerprint, random::Random, SpawnKind};
+use crate::{fingerprint::Fingerprint, random::Random, MonsterDefinition, SpawnKind};
 use anyhow::{ensure, Context, Result};
 
 const DAY: u64 = 24 * 3600;
@@ -20,31 +20,72 @@ impl Corpse {
         self.revive_at.is_none() && self.age_seconds.is_some_and(|n| n > 10 * DAY)
     }
 
-    /// Rot in units that no rate of decay rounds.
+    /// A clean dressing slows the rot to three quarters. The rest of a
+    /// second is counted in this many parts more, and each move of rot gives
+    /// `grain.0` of them.
+    fn grain(&self) -> (u128, u128) {
+        if self.carved.clean_at().is_some() {
+            (3, 4)
+        } else {
+            (1, 1)
+        }
+    }
+
+    /// Dress the body at `at`. The rest of a second is counted anew.
+    pub(super) fn dress(&mut self, at: u64, clean: bool) {
+        self.carved.dress(at, clean);
+        self.rot_remainder *= self.grain().1 as u32;
+    }
+
+    /// Rot in units that no rate of decay rounds, four to a move of rot.
     pub(super) fn exact_age(&self) -> Option<u128> {
         let seconds = u128::from(self.age_seconds?);
-        Some(seconds * SCALE + u128::from(self.rot_remainder))
+        let part = u128::from(self.rot_remainder) * (4 / self.grain().1);
+        Some(seconds * SCALE * 4 + part)
+    }
+
+    /// The most rot, in the units of [`Corpse::exact_age`], between `from`
+    /// and `now` at `rate` rot seconds an hour.
+    pub(super) fn most_rot(&self, from: u64, now: u64, rate: u128) -> u128 {
+        let at = self.carved.clean_at().map_or(now, |at| at.clamp(from, now));
+        (u128::from(at - from) * 4 + u128::from(now - at) * 3) * rate
+    }
+
+    /// The rest of a second is below this.
+    pub(super) fn remainder_limit(&self) -> u128 {
+        SCALE * self.grain().1
+    }
+
+    /// Set the age of a body that starts to rot at `now`, as if it had rotted
+    /// since its death at the plain rate.
+    pub(super) fn start_rot(&mut self, now: u64) {
+        let exact = self.most_rot(self.died_at, now, 3600);
+        let second = SCALE * 4;
+        self.age_seconds = Some((exact / second) as u64);
+        self.rot_remainder = (exact % second / (4 / self.grain().1)) as u32;
     }
 
     fn age(&mut self, moves: u64, rate: u16) {
+        let (each, parts) = self.grain();
         if let Some(age) = &mut self.age_seconds {
-            let scaled = u128::from(self.rot_remainder) + u128::from(moves) * u128::from(rate);
-            *age += (scaled / SCALE) as u64;
-            self.rot_remainder = (scaled % SCALE) as u32;
+            let scaled =
+                u128::from(self.rot_remainder) + u128::from(moves) * u128::from(rate) * each;
+            *age += (scaled / (SCALE * parts)) as u64;
+            self.rot_remainder = (scaled % (SCALE * parts)) as u32;
         }
     }
 
     pub(super) fn validate_age(&self, now: u64, rots: bool, temperature: bool) -> Result<()> {
-        let scaled =
-            u128::from(self.age_seconds.unwrap_or(0)) * SCALE + u128::from(self.rot_remainder);
-        let elapsed = u128::from(now.checked_sub(self.died_at).context("future death")?);
-        let hottest = crate::FoodStorage::Ambient.at(41., false);
+        ensure!(self.died_at <= now, "future death");
+        let exact = self.exact_age().unwrap_or(u128::from(self.rot_remainder));
+        let hottest = crate::FoodStorage::Ambient.at(41., false).rot_per_hour;
+        let most = |rate| self.most_rot(self.died_at, now, rate);
         ensure!(
             rots == self.age_seconds.is_some()
                 && (rots || self.rot_remainder == 0)
-                && u128::from(self.rot_remainder) < SCALE
-                && scaled <= elapsed * u128::from(hottest.rot_per_hour)
-                && (!rots || temperature || scaled == elapsed * 3600)
+                && u128::from(self.rot_remainder) < self.remainder_limit()
+                && exact <= most(hottest.into())
+                && (!rots || temperature || exact == most(3600))
                 && !self.rotted_away(),
             "invalid corpse age"
         );
@@ -85,9 +126,29 @@ impl World<'_> {
         let Some(entries) = def.life.harvest.as_deref().and_then(|id| data.harvest(id)) else {
             return;
         };
+        for part in 0..body.carved.parts() {
+            self.scatter_one(seed, zone, body, def, entries, part);
+        }
+    }
+
+    /// What one body, or one quarter of it, leaves. The first one keeps the
+    /// dice of a whole body.
+    fn scatter_one(
+        &mut self,
+        seed: u64,
+        zone: &str,
+        body: &Corpse,
+        def: &MonsterDefinition,
+        entries: &[crate::HarvestEntry],
+        part: u8,
+    ) {
+        let data = self.map.catalog();
         let mut hash = Fingerprint::new();
         hash.record(&(seed, zone, body.slot, body.died_at, &body.monster))
             .expect("corpse identity");
+        if part > 0 {
+            hash.record(&part).expect("a number");
+        }
         let fraction = 0.5 + 0.4 * Random(hash.finish()).uniform();
         let grams = ((def.life.weight_mg / 1000) as f64 * fraction) as u64;
         for entry in entries {

@@ -14,6 +14,7 @@ fn mechanic_can_rebuild_a_foldable_bicycle_and_ride_after_loading() {
     };
     let start = Start {
         campaign: true,
+        campaign_rules: crate::mission::CampaignRules::pinned(),
         seed: Some(42),
         survivor: Some(Survivor::new(data)),
         combat: true,
@@ -25,7 +26,8 @@ fn mechanic_can_rebuild_a_foldable_bicycle_and_ride_after_loading() {
     let mut game = Session::new(start.build(data, Some(maps)).unwrap());
     assert_eq!(game.mission.world.vehicle(1).unwrap().prototype, "bicycle");
     assert!(game.mission.world.initial_frames().is_empty());
-    game.replay("aeddvawssssssssssss1aaa3@cx1a").unwrap();
+    // Stop beside the parked bicycle: a further step west would get on it.
+    game.replay("aeddvawssssssssssss1a3@cx1a").unwrap();
     game.replay("$x11.$x10.$x9.$x8.$x7.$x6.$x5.$x4.$x2.")
         .unwrap();
     game.replay("+/foldframe..+/foldframe..$n1s.$]h1d/folding_fr")

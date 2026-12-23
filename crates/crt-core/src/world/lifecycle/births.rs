@@ -8,7 +8,7 @@
 use super::{
     imported,
     offspring::{Offspring, Side},
-    Fate, Monster, Population, World, DAY, MOVES_PER_TURN, REVIVAL,
+    Fate, Monster, Population, World, DAY, REVIVAL,
 };
 use crate::{
     catalog::CorpseRules, fingerprint::Fingerprint, Catalog, MonsterDefinition, Point, SpawnKind,
@@ -125,10 +125,12 @@ pub(in crate::world) struct BirthCause {
 static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
+    &crate::world::console::CONSOLE_FAILURE,
     &imported::RISEN[0],
     &imported::RISEN[1],
     &imported::RISEN[2],
     &imported::RISEN[3],
+    &super::breeding::LITTER,
     #[cfg(test)]
     &tests::NEST,
 ];
@@ -181,6 +183,7 @@ impl Birth {
             side: self.side,
             born_at: self.at,
             source,
+            pet: false,
         };
         actor.offspring = Some(origin);
         actor.timers.friendly_until = origin.truce();
@@ -312,7 +315,7 @@ impl<'a> World<'a> {
         ensure!(self.in_wave(cause.wave), "body change without its rules");
         let body = self
             .corpses()
-            .find(|c| c.slot == slot && !c.pulped)
+            .find(|c| c.slot == slot && c.can_rise())
             .filter(|c| SlotRange::of(c.slot) != SlotRange::Bodies)
             .context("no whole body")?;
         let (at, died_at) = (body.position, body.died_at);
@@ -551,17 +554,13 @@ impl Fate {
         let waits_from = self.waits_from(died_at);
         let body = self.remains.as_mut().expect("checked body");
         body.monster.clone_from(&next.id);
-        body.revive_at = next
-            .flags
-            .contains("REVIVES")
-            .then_some(waits_from + REVIVAL);
+        body.revive_at =
+            (next.flags.contains("REVIVES") && body.can_rise()).then_some(waits_from + REVIVAL);
         if !decays || data.corpse_shelf_seconds(next) == 0 {
             body.age_seconds = None;
             body.rot_remainder = 0;
         } else if body.age_seconds.is_none() {
-            let (moves, turn) = (now - died_at, u64::from(MOVES_PER_TURN));
-            body.age_seconds = Some(moves / turn);
-            body.rot_remainder = (moves % turn) as u32 * 3600;
+            body.start_rot(now);
             self.rots_from = now;
         }
         Ok(())

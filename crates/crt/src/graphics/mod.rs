@@ -45,7 +45,9 @@ use crate::{
         walk::Walk,
         Button, Desk, Input, Refused, Reply,
     },
+    compat::Notice,
     controls::{Mode, Session},
+    translate::{Languages, Locale, LOCALES},
     view::{snapshot::Snapshot, Language, View},
 };
 use audio::Audio;
@@ -68,6 +70,10 @@ enum Command {
     Actions,
     Settings,
     Language,
+    /// Move the cursor of the language page.
+    Browse(usize),
+    /// Choose the language with this index in the list.
+    Speak(usize),
     Tiles,
     Zoom(i32),
     Center,
@@ -174,10 +180,26 @@ impl Camera {
     }
 }
 
+/// --lang, else the saved choice, else Korean.
+fn initial(chosen: Option<&'static Locale>, prefs: &Settings) -> &'static Locale {
+    chosen
+        .or_else(|| prefs.language.as_deref().and_then(Locale::named))
+        .unwrap_or_else(|| Language::default().locale())
+}
+
+fn notice_line(notices: &[Notice], language: Language) -> Option<String> {
+    let lines = notices.iter().map(|n| n.text(language));
+    let line = lines.collect::<Vec<_>>().join("  ");
+    (!line.is_empty()).then_some(line)
+}
+
 struct Client {
     prefs: Settings,
     path: Option<PathBuf>,
     language: Language,
+    languages: Languages,
+    /// The cursor of the open language page.
+    tongue: Option<usize>,
     camera: Camera,
     cursor: (i32, i32),
     settings: bool,
@@ -193,9 +215,16 @@ struct Client {
 }
 
 impl Client {
-    fn new(sdl: &sdl2::Sdl, root: &Path, language: Language, manual: &Path) -> Self {
+    fn new(
+        sdl: &sdl2::Sdl,
+        root: &Path,
+        mut languages: Languages,
+        locale: Option<&'static Locale>,
+        manual: &Path,
+    ) -> Self {
         let path = Settings::path();
         let prefs = Settings::read(path.as_deref());
+        let (language, notices) = languages.open(initial(locale, &prefs));
         let audio = Audio::open(sdl, root)
             .map_err(|e| eprintln!("SDL audio unavailable: {e}"))
             .ok();
@@ -206,6 +235,8 @@ impl Client {
             prefs,
             path,
             language,
+            languages,
+            tongue: None,
             camera: Camera::default(),
             cursor: (-1, -1),
             settings: false,
@@ -215,7 +246,7 @@ impl Client {
             binding: None,
             answered: None,
             audio,
-            error: None,
+            error: notice_line(&notices, language),
         }
     }
 
@@ -226,6 +257,19 @@ impl Client {
         if let Err(err) = self.prefs.save(self.path.as_deref()) {
             self.error = Some(err.to_string());
         }
+    }
+
+    /// Read the language, keep the choice and close the page. The caller
+    /// saves the settings.
+    fn speak(&mut self, index: usize) {
+        let Some(locale) = LOCALES.get(index) else {
+            return;
+        };
+        let (language, notices) = self.languages.open(locale);
+        self.language = language;
+        self.prefs.language = Some(locale.id.to_owned());
+        self.error = notice_line(&notices, language);
+        self.tongue = None;
     }
 
     fn status(&self, last: Option<&Reply>) -> Status {
@@ -239,6 +283,7 @@ impl Client {
             index: u8::try_from(index).ok(),
         };
         Request::Game(match cmd {
+            Command::Back if self.tongue.is_some() => return Request::Window(cmd),
             Command::Back
                 if self.slots.selected.is_none() && (self.binding.is_some() || self.settings) =>
             {
@@ -255,6 +300,8 @@ impl Client {
             Command::Actions
             | Command::Settings
             | Command::Language
+            | Command::Browse(_)
+            | Command::Speak(_)
             | Command::Tiles
             | Command::Zoom(_)
             | Command::Center
@@ -278,6 +325,20 @@ impl Client {
         }
         if key == Keycode::ESCAPE {
             return Some(self.request(Back));
+        }
+        if let Some(cursor) = self.tongue {
+            let last = LOCALES.len() - 1;
+            let cursor = match key {
+                Keycode::UP => cursor.saturating_sub(1),
+                Keycode::DOWN => (cursor + 1).min(last),
+                Keycode::LEFT => cursor.checked_sub(7).unwrap_or(cursor),
+                Keycode::RIGHT if cursor + 7 <= last => cursor + 7,
+                Keycode::RIGHT => cursor,
+                Keycode::RETURN | Keycode::KP_ENTER => return Some(Request::Window(Speak(cursor))),
+                Keycode::F2 => return Some(Request::Window(Language)),
+                _ => return None,
+            };
+            return Some(Request::Window(Browse(cursor)));
         }
         let press = |key| Some(Request::Game(client::Command::Press { key }));
         if self.walk.is_some()
@@ -357,11 +418,11 @@ impl Client {
     ) -> bool {
         match request {
             Request::Window(cmd) => {
-                let language = cmd == Command::Language;
+                let spoken = matches!(cmd, Command::Speak(_));
                 self.adjust(cmd, game);
                 // Most of these end a route, and they remove the message.
                 let status = self.status(None);
-                if language {
+                if spoken {
                     *shown = Snapshot::new(game, status, self.language);
                 } else {
                     shown.status = status;
@@ -433,10 +494,10 @@ impl Client {
                     (Refused::Slot, _) => {
                         format!("{}  {}", tr("슬롯 오류", "Slot error"), refusal.detail)
                     }
-                    (Refused::NotNow | Refused::Text, Language::Ko) => {
+                    (Refused::NotNow | Refused::Text, language) if language.korean() => {
                         "지금은 이 조작을 할 수 없습니다.".into()
                     }
-                    (Refused::NotNow | Refused::Text, Language::En) => refusal.detail.to_string(),
+                    (Refused::NotNow | Refused::Text, _) => refusal.detail.to_string(),
                 });
             }
         }
@@ -464,6 +525,7 @@ impl Client {
             self.walk = None;
         }
         match cmd {
+            Command::Back if self.tongue.is_some() => self.tongue = None,
             Command::Back if self.binding.is_some() => self.binding = None,
             Command::Back => self.settings = false,
             Command::Settings => {
@@ -471,11 +533,11 @@ impl Client {
                 self.binding = None;
             }
             Command::Language => {
-                self.language = match self.language {
-                    Language::Ko => Language::En,
-                    Language::En => Language::Ko,
-                }
+                let open = self.tongue.is_none();
+                self.tongue = open.then(|| self.language.locale().index());
             }
+            Command::Browse(cursor) => self.tongue = self.tongue.map(|_| cursor),
+            Command::Speak(index) => self.speak(index),
             Command::Zoom(delta) => {
                 let old = ZOOMS[self.prefs.zoom] as i32;
                 self.prefs.zoom_by(delta);
@@ -504,7 +566,9 @@ impl Client {
             }
             Command::Rebind(index) => self.binding = Some(index),
             Command::Defaults => {
+                let language = self.prefs.language.take();
                 self.prefs = Settings::default();
+                self.prefs.language = language;
                 self.camera = Camera::default();
                 self.binding = None;
             }
@@ -528,6 +592,7 @@ impl Client {
     /// The map square under the pointer, unless a button or page covers it.
     fn square(&self, point: (i32, i32), shown: &Snapshot, display: &Display) -> Option<Point> {
         let covered = self.settings
+            || self.tongue.is_some()
             || shown.status.slots.selected.is_some()
             || !shown.map
             || display.buttons.iter().any(|(r, _)| r.contains_point(point));
@@ -583,7 +648,7 @@ impl Client {
                 repeat,
                 ..
             } => self.key_down(k, keymod, repeat, session),
-            Event::MouseWheel { .. } if shown.question.is_some() => None,
+            Event::MouseWheel { .. } if shown.question.is_some() || self.tongue.is_some() => None,
             Event::MouseButtonDown {
                 mouse_btn, x, y, ..
             } if shown.question.is_some() => {
@@ -633,6 +698,7 @@ impl Client {
                     return Some(self.request(Command::Stop));
                 }
                 if self.settings
+                    || self.tongue.is_some()
                     || self.slots.selected.is_some()
                     || session.mode != Mode::Move
                     || session.stair_push.is_some()
@@ -668,6 +734,7 @@ impl Client {
                 ..
             } => {
                 if !self.settings
+                    && self.tongue.is_none()
                     && self.slots.selected.is_none()
                     && shown.map
                     && map_rect().contains_point((x, y))
@@ -720,11 +787,12 @@ fn asset_root(data: &Path) -> Result<PathBuf> {
 
 pub(crate) fn play<'a>(
     session: &mut Session<'a>,
-    language: Language,
+    languages: Languages,
+    locale: Option<&'static Locale>,
     storage: &mut Storage<'a, '_>,
 ) -> Result<()> {
     let slot = storage.manual;
-    with_window(slot.data_dir, language, slot.path, |window| {
+    with_window(slot.data_dir, languages, locale, slot.path, |window| {
         window.play(session, storage)
     })
 }
@@ -738,7 +806,8 @@ struct Window<'a, 'tex, 'ttf> {
 
 fn with_window(
     data_dir: &Path,
-    language: Language,
+    languages: Languages,
+    locale: Option<&'static Locale>,
     manual: &Path,
     run: impl FnOnce(&mut Window) -> Result<()>,
 ) -> Result<()> {
@@ -760,7 +829,7 @@ fn with_window(
     canvas.set_logical_size(WIDTH, HEIGHT)?;
     canvas.set_blend_mode(BlendMode::Blend);
     let creator = canvas.texture_creator();
-    let mut client = Client::new(&sdl, &root, language, manual);
+    let mut client = Client::new(&sdl, &root, languages, locale, manual);
     let mut display = Display::new(canvas, &creator, &fonts, &root, client.prefs.tiles)?;
     let mut events = sdl.event_pump().map_err(anyhow::Error::msg)?;
     run(&mut Window {
@@ -782,7 +851,8 @@ impl Window<'_, '_, '_> {
         let mut shown = Snapshot::new(session, client.status(None), client.language);
         let text_input = display.canvas.window().subsystem().text_input();
         loop {
-            let naming = composing(session) && !client.settings && client.slots.selected.is_none();
+            let covered = client.settings || client.tongue.is_some();
+            let naming = composing(session) && !covered && client.slots.selected.is_none();
             if naming != text_input.is_active() {
                 if naming {
                     text_input.start();
@@ -943,11 +1013,13 @@ mod keyboard_tests {
     use crate::mission::CampaignRules;
 
     /// The state of the window without a window, sound or saved settings.
-    fn client() -> Client {
+    pub(in crate::graphics) fn client() -> Client {
         Client {
             prefs: Settings::default(),
             path: None,
             language: Language::Ko,
+            languages: Languages::new(Path::new("no/such/data"), None),
+            tongue: None,
             camera: Camera::default(),
             cursor: (-1, -1),
             settings: false,
@@ -1380,5 +1452,138 @@ mod keyboard_tests {
         });
         assert_eq!(client.error, None);
         assert_eq!(session.commands(), "a");
+    }
+
+    fn index(id: &str) -> usize {
+        Locale::named(id).unwrap().index()
+    }
+
+    /// F2 opens the list, the arrows move in it and not the survivor, Enter
+    /// chooses and F2 or Esc close it. The game does not change.
+    #[test]
+    fn the_language_page_takes_the_keys_and_spends_no_time() {
+        let mut client = client();
+        let session = campaign(CampaignRules::default(), None);
+        let before = encode(&session);
+        let press = |client: &mut Client, key| {
+            let request = client.keyboard(key, Mod::empty(), &session);
+            if let Some(Request::Window(cmd)) = &request {
+                client.adjust(cmd.clone(), &session);
+            }
+            assert!(!matches!(request, Some(Request::Game(_))), "{request:?}");
+        };
+        press(&mut client, Keycode::F2);
+        assert_eq!(client.tongue, Some(index("ko_KR")));
+        press(&mut client, Keycode::DOWN);
+        assert_eq!(client.tongue, Some(index("pl_PL")));
+        press(&mut client, Keycode::LEFT);
+        assert_eq!(client.tongue, Some(index("de_DE")));
+        press(&mut client, Keycode::A);
+        press(&mut client, Keycode::RETURN);
+        assert_eq!(client.tongue, None);
+        assert_eq!(client.language.locale().id, "de_DE");
+        assert_eq!(client.prefs.language.as_deref(), Some("de_DE"));
+        press(&mut client, Keycode::F2);
+        press(&mut client, Keycode::ESCAPE);
+        assert_eq!(client.tongue, None);
+        assert_eq!(client.language.locale().id, "de_DE");
+        client.adjust(Command::Defaults, &session);
+        assert_eq!(client.prefs.language.as_deref(), Some("de_DE"));
+        assert_eq!(encode(&session), before);
+    }
+
+    /// The choice is in the settings file and starts the next client, with
+    /// the bindings and the zoom as they were. --lang is for one start only.
+    #[test]
+    fn the_chosen_language_survives_a_restart() {
+        let file = std::env::temp_dir().join(format!("crt-lang-{}.json", std::process::id()));
+        let session = campaign(CampaignRules::default(), None);
+        for title in [false, true] {
+            let _ = std::fs::remove_file(&file);
+            let mut first = client();
+            first.path = Some(file.clone());
+            assert!(first.prefs.bind(0, 'i'));
+            first.prefs.zoom = 2;
+            if title {
+                first.speak(index("fr_FR"));
+                first.persist();
+            } else {
+                first.adjust(Command::Speak(index("fr_FR")), &session);
+            }
+            assert_eq!(first.error, None);
+            let read = Settings::read(Some(&file));
+            assert_eq!(read.language.as_deref(), Some("fr_FR"));
+            assert_eq!((read.zoom, read.keys[0]), (2, 'i'));
+            assert_eq!(initial(None, &read).id, "fr_FR");
+            assert_eq!(initial(Locale::named("de"), &read).id, "de_DE");
+            first.adjust(Command::Zoom(1), &session);
+            let read = Settings::read(Some(&file));
+            assert_eq!(read.language.as_deref(), Some("fr_FR"));
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(initial(None, &Settings::default()).id, "ko_KR");
+        let mut lost = client();
+        lost.speak(index("ja_JP"));
+        lost.persist();
+        assert_eq!(lost.language.locale().id, "ja_JP");
+        assert!(lost.error.is_some());
+    }
+
+    /// The window draws the page over the game with a button for each
+    /// language and one to close it, and draws the side panel with a very
+    /// long translated name. SDL allows one thread, so another test calls it.
+    pub(in crate::graphics) fn the_language_page_is_drawn(display: &mut Display) {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let shown = Snapshot::new(&session, client.status(None), client.language);
+        client.tongue = Some(0);
+        paint(&session, &client, display, &shown).unwrap();
+        let commands: Vec<_> = display.buttons.iter().map(|(_, c)| c.clone()).collect();
+        let mut expected: Vec<_> = (0..13).map(Command::Speak).collect();
+        expected.push(Command::Back);
+        assert_eq!(commands, expected);
+        let speak = display.buttons[0].0.center();
+        assert!(client
+            .square((speak.x(), speak.y()), &shown, display)
+            .is_none());
+        client.tongue = None;
+
+        let player = session.mission.world.player();
+        let data = &crate::client::tests::checkout().0;
+        let kind = data.item_kind("bat_metal_bolted").unwrap();
+        let world = &mut session.mission.world;
+        let at = (1..=3)
+            .flat_map(|step| {
+                [(step, 0), (0, step), (-step, 0), (0, -step)].map(|(x, y)| Point {
+                    x: player.x.wrapping_add_signed(x),
+                    y: player.y.wrapping_add_signed(y),
+                })
+            })
+            .find(|&at| {
+                let free = world.can_see(at) && world.items_at(at).is_empty();
+                free && world.place_item(at, kind, 1).is_ok()
+            })
+            .expect("a free square");
+        let po = format!(
+            "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\
+             \"Content-Transfer-Encoding: 8bit\\n\"\n\
+             \"Plural-Forms: nplurals=1; plural=0;\\n\"\n\n\
+             msgid \"bolted bat\"\nmsgstr \"{}\"\n",
+            "漢".repeat(100_000)
+        );
+        client.language = crate::translate::Tongue::from_po("fr_FR", &po);
+        let shown = Snapshot::new(&session, client.status(None), client.language);
+        // The mouse on the square puts its text into the side panel.
+        paint(&session, &client, display, &shown).unwrap();
+        let spot = display.view.expect("a map").square(at).center();
+        client.cursor = (spot.x(), spot.y());
+        assert_eq!(display.map_tile(client.cursor), Some(at));
+        let view = View {
+            language: client.language,
+            color: false,
+        };
+        let mission = &session.mission;
+        assert!(view.inspect(mission, at).contains('漢'));
+        paint(&session, &client, display, &shown).unwrap();
     }
 }

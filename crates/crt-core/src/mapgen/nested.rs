@@ -22,6 +22,7 @@ use super::{annotations, palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 pub(super) use chunks::Library;
 use chunks::Lookup;
+pub(super) use update::Update;
 
 const MAX_DEPTH: usize = 16;
 
@@ -602,10 +603,9 @@ impl Run<'_> {
                 for field in &mut self.fields.placements[first_field..] {
                     field.position = transform(field.position);
                 }
-                self.notes.relocate(first_note, |p| {
-                    let p = transform(p);
-                    inside(p).then_some(p)
-                });
+                let root = self.depth == 0;
+                self.notes
+                    .relocate_chunk(first_note, size, turns, origin, (width, height), root);
                 for spawn in &mut self.rolls.spawns[start..] {
                     spawn.position = transform(spawn.position);
                 }

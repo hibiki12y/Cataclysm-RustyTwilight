@@ -444,9 +444,6 @@ fn category_groups_and_damage_modifiers_follow_bn_order() {
 #[path = "gun_mods/advanced.rs"]
 mod advanced;
 
-#[path = "gun_mods/dust.rs"]
-mod dust;
-
 #[path = "gun_mods/burst.rs"]
 mod burst;
 

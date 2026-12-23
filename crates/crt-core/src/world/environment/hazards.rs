@@ -85,10 +85,18 @@ impl World<'_> {
     }
 
     pub fn corrosion_seconds(&self, part: ThermalPart) -> u8 {
-        self.environment
+        let old = self
+            .environment
             .as_ref()
             .and_then(|e| e.hazards.as_ref())
-            .map_or(0, |h| h.corrosion[part as usize])
+            .map_or(0, |h| h.corrosion[part as usize]);
+        let dosed = self
+            .native_modifiers()
+            .filter(|e| e.id == "corroding" && e.part == part_id(part))
+            .map(|e| (e.remaining_moves / u64::from(crate::MOVES_PER_TURN)) as u8)
+            .max()
+            .unwrap_or(0);
+        old.max(dosed)
     }
 
     pub(super) fn check_hazards(&self, saved: &Environment) -> Result<()> {
@@ -251,7 +259,14 @@ impl World<'_> {
         if self.immune_by_trait(kind) {
             return 0;
         }
-        let seated = self.boarded_vehicle().is_some();
+        let seated = self.in_vehicle();
+        // A sealed part keeps every field off whoever is on its mount.
+        if seated
+            && self.in_wave(super::super::gates::VEH_ACCESS_DOORS)
+            && self.vehicle_mount_flag(self.player, "NOFIELDS")
+        {
+            return 0;
+        }
         let blocked = match kind {
             FieldKind::Web if self.web_fields_enabled() => seated,
             Acid => {
@@ -301,7 +316,7 @@ impl World<'_> {
             penetration: 0,
         };
         self.protect_layers(&mut unit, 100, rng, |stats, shield| {
-            region.contact(stats, shield)
+            region.contact(stats, shield).then(|| region.cover(stats))
         });
         self.implant_protect(part, &mut unit, 100);
         self.shell_protect(part, &mut unit, 100);
@@ -315,7 +330,7 @@ impl World<'_> {
         lost
     }
 
-    fn acid_contact(&mut self, level: u8, mut rng: Random) {
+    fn acid_contact(&mut self, level: u8, second: u64, mut rng: Random) {
         let prone = self.posture() == Posture::Prone;
         let injured = [BodyPart::ArmL, BodyPart::ArmR]
             .into_iter()
@@ -338,6 +353,10 @@ impl World<'_> {
             }
             if sticky && penetrates(&mut rng, 2 + u16::from(level), env) {
                 let duration = roll(&mut rng, 2, 1 + u16::from(level)) as u8;
+                if self.in_wave(crate::world::gates::COMBAT_CONDITIONS) && self.ailments_enabled() {
+                    self.corrode_part(region, duration, second);
+                    continue;
+                }
                 let timer = &mut self
                     .environment
                     .as_mut()
@@ -348,6 +367,45 @@ impl World<'_> {
                     .corrosion[region as usize];
                 *timer = (*timer + duration).min(30);
             }
+        }
+    }
+
+    /// Under the new rules a burn is a dose of the timed effect store.
+    fn corrode_part(&mut self, region: ThermalPart, seconds: u8, second: u64) {
+        // A death, a ward or an immunity simply leaves no burn.
+        if self.hp == 0 {
+            return;
+        }
+        let dose = crate::Dose {
+            id: "corroding",
+            seconds: seconds.into(),
+            part: Some(part_id(region)),
+            intensity: 0,
+        };
+        self.dose_at(dose, second)
+            .expect("a dose of a known effect on a known part");
+    }
+
+    /// Seconds of the old timer that a corrosion dose on `part` takes over.
+    pub(in crate::world) fn old_corrosion(&self, id: &str, part: &str) -> u8 {
+        if id != "corroding" {
+            return 0;
+        }
+        ThermalPart::ALL
+            .into_iter()
+            .find(|&r| part_id(r) == part)
+            .and_then(|r| {
+                let hazards = self.environment.as_ref()?.hazards.as_ref()?;
+                Some(hazards.corrosion[r as usize])
+            })
+            .unwrap_or(0)
+    }
+
+    pub(in crate::world) fn clear_old_corrosion(&mut self, part: &str) {
+        let region = ThermalPart::ALL.into_iter().find(|&r| part_id(r) == part);
+        let hazards = self.environment.as_mut().and_then(|e| e.hazards.as_mut());
+        if let (Some(region), Some(hazards)) = (region, hazards) {
+            hazards.corrosion[region as usize] = 0;
         }
     }
 
@@ -424,29 +482,50 @@ impl World<'_> {
             .fungal_penalty = penalty;
     }
 
-    pub(super) fn contact_fields(&mut self, second: u64) {
+    fn burn_contact(&mut self, fire: u8, mut rng: Random) {
+        let regions: &[ThermalPart] = if self.posture() == Posture::Prone {
+            &MAIN
+        } else {
+            const FIRE: [ThermalPart; 9] =
+                [HandL, HandR, ArmL, ArmR, Torso, FootL, FootR, LegL, LegR];
+            &FIRE[match fire {
+                3 => 0,
+                2 => 4,
+                _ => 5,
+            }..]
+        };
+        for &region in regions {
+            let raw = roll(&mut rng, u16::from(fire), 3 * u16::from(fire) + 3);
+            self.contact_hit(region, EnvironmentalHarm::Heat, raw, &mut rng);
+        }
+    }
+
+    /// Acid and fire on the survivor at once, for a field that appears on
+    /// them. The next second brings the usual contact.
+    pub(in crate::world) fn touch_fields(&mut self, rolls: &mut Random) {
+        if !self.hazard_fields_enabled() {
+            return;
+        }
         let acid = self.contact_intensity(Acid);
         if acid > 0 {
-            self.acid_contact(acid, self.field_rolls(second, Acid, 0));
+            let second = self.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
+            self.acid_contact(acid, second, Random(rolls.next()));
         }
         let fire = self.contact_intensity(Fire);
         if fire > 0 {
-            let mut rng = self.field_rolls(second, Fire, 0);
-            let regions: &[ThermalPart] = if self.posture() == Posture::Prone {
-                &MAIN
-            } else {
-                const FIRE: [ThermalPart; 9] =
-                    [HandL, HandR, ArmL, ArmR, Torso, FootL, FootR, LegL, LegR];
-                &FIRE[match fire {
-                    3 => 0,
-                    2 => 4,
-                    _ => 5,
-                }..]
-            };
-            for &region in regions {
-                let raw = roll(&mut rng, u16::from(fire), 3 * u16::from(fire) + 3);
-                self.contact_hit(region, EnvironmentalHarm::Heat, raw, &mut rng);
-            }
+            self.burn_contact(fire, Random(rolls.next()));
+        }
+    }
+
+    pub(super) fn contact_fields(&mut self, second: u64) {
+        let acid = self.contact_intensity(Acid);
+        if acid > 0 {
+            self.acid_contact(acid, second, self.field_rolls(second, Acid, 0));
+        }
+        let fire = self.contact_intensity(Fire);
+        if fire > 0 {
+            let rng = self.field_rolls(second, Fire, 0);
+            self.burn_contact(fire, rng);
         }
         let electric = self.contact_intensity(Electricity);
         if electric > 0 {
@@ -463,5 +542,22 @@ impl World<'_> {
         if self.hp == 0 {
             self.running = false;
         }
+    }
+}
+
+/// The BN name of a body part.
+fn part_id(region: ThermalPart) -> &'static str {
+    match region {
+        Torso => "torso",
+        Head => "head",
+        ArmL => "arm_l",
+        ArmR => "arm_r",
+        LegL => "leg_l",
+        LegR => "leg_r",
+        Mouth => "mouth",
+        HandL => "hand_l",
+        HandR => "hand_r",
+        FootL => "foot_l",
+        FootR => "foot_r",
     }
 }

@@ -123,6 +123,7 @@ fn at_bike() -> Session<'static> {
     let mut game = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             ..Default::default()
@@ -263,7 +264,7 @@ fn other_news_after_a_wheel_contact_can_be_saved() {
         part("wheel_bicycle_rear","wheel_bicycle",-1)
     ]}]);
     let traps = json!([[7, 6, "tr_shotgun_2"]]);
-    let mut ride = parked_among(CampaignRules::default(), 123, json!([]), bike, traps, 8);
+    let mut ride = parked_among(CampaignRules::pinned(), 123, json!([]), bike, traps, 8);
     let start = ride.mission.clone();
     ride.replay("$b$ew").unwrap();
     // With seed 8 the wheel does not slip past the trap.
@@ -288,4 +289,195 @@ fn other_news_after_a_wheel_contact_can_be_saved() {
     let mut run = resume(&ride);
     run.tell(Message::new(Tone::Good, "알림", "News"));
     assert_eq!(resume(&run).report, run.report);
+}
+
+/// A survivor on pavement with a trunk door of two linked leaves south of him.
+fn at_a_trunk(rules: CampaignRules, turn: u32) -> Session<'static> {
+    let mount = |id: &str, item: &str, y: i32| json!({"id":id,"base":{"typeid":item},"mount_dx":0,"mount_dy":y});
+    let parts = [0, 1].map(|y| {
+        [
+            mount("xlframe_vertical_2", "xlframe", y),
+            mount("door_trunk", "frame", y),
+        ]
+    });
+    parked_vehicles(
+        rules,
+        turn,
+        json!([]),
+        json!([{"type":"none","posx":5,"posy":6,"faceDir":0,"parts":parts.concat()}]),
+    )
+}
+
+/// The same trunk in a long wall of boards, so that the only way south is
+/// through both leaves.
+fn at_a_walled_trunk() -> Session<'static> {
+    let mount = |id: &str, item: &str, x: i32, y: i32| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
+    let parts: Vec<Value> = (-5..=5)
+        .flat_map(|x| [0, 1].map(|y| (x, y)))
+        .flat_map(|(x, y)| {
+            let (top, item) = if x == 0 {
+                ("door_trunk", "frame")
+            } else {
+                ("board_vertical", "sheet_metal")
+            };
+            [
+                mount("xlframe_vertical_2", "xlframe", x, y),
+                mount(top, item, x, y),
+            ]
+        })
+        .collect();
+    parked_vehicles(
+        CampaignRules::default(),
+        43200,
+        json!([]),
+        json!([{"type":"none","posx":5,"posy":6,"faceDir":0,"parts":parts}]),
+    )
+}
+
+/// Open the trunk with `o`, walk in, save and replay, and be told why a
+/// second open fails. Why: the commands are the old ones, so a checkpoint must
+/// read back the same, and the warning is part of it.
+#[test]
+fn a_door_opens_by_key_and_a_refusal_is_kept() {
+    let mut game = at_a_trunk(CampaignRules::default(), 43200);
+    let door = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::South)
+        .unwrap();
+    assert_eq!(game.mission.world.vehicle_door(door), Some(false));
+    game.replay("c2").unwrap();
+    panel(&game, &[("이미 닫혀", "already closed")]);
+    let game_again = resume(&game);
+    panel(&game_again, &[("이미 닫혀", "already closed")]);
+    assert_eq!(game_again.mission.world.elapsed_moves(), 0);
+
+    game.replay("o2").unwrap();
+    assert_eq!(game.mission.world.vehicle_door(door), Some(true));
+    game.replay("2").unwrap();
+    assert_eq!(game.mission.world.player(), door);
+    let mut game = resume(&game);
+    game.replay("o2").unwrap();
+    panel(&game, &[("이미 열려", "already open")]);
+}
+
+/// A click behind the closed trunk walks through it: the route lists the
+/// opening once for both leaves. Why: a second opening step would move the
+/// survivor instead.
+#[test]
+fn auto_walk_opens_a_trunk_and_arrives() {
+    let mut game = at_a_walled_trunk();
+    let from = game.mission.world.player();
+    let south = |n| crt_core::Point {
+        x: from.x,
+        y: from.y + n,
+    };
+    let target = south(3);
+    let mut walk = crate::client::walk::Walk::plan(&game, target).unwrap();
+    let squares: Vec<_> = walk.steps.iter().map(|&(_, p)| p).collect();
+    // The first step only opens both leaves.
+    assert_eq!(squares, [south(1), south(1), south(2), target]);
+    for _ in 0..8 {
+        let Some(key) = walk.next(&game) else { break };
+        game.key(key).unwrap();
+        if !walk.advance(&game) {
+            break;
+        }
+    }
+    assert_eq!(game.mission.world.player(), target);
+    assert_eq!(game.mission.world.vehicle_door(south(2)), Some(true));
+}
+
+/// The map data marks an open door that is seen and says nothing of one out
+/// of sight. Why: a hidden vehicle must not be told to the player.
+#[test]
+fn only_a_seen_open_door_is_in_the_snapshot() {
+    let snapshot = |game: &Session| {
+        let view = crate::view::snapshot::Snapshot::new(
+            game,
+            crate::client::status::Status::default(),
+            Language::En,
+        );
+        serde_json::to_string(&view).unwrap()
+    };
+    // Midnight: what is more than a few squares away is dark.
+    let mut game = at_a_trunk(CampaignRules::default(), 0);
+    game.replay("o2").unwrap();
+    assert!(snapshot(&game).contains("\"open\":true"));
+    game.replay("888888888888").unwrap();
+    assert!(!snapshot(&game).contains("\"open\":true"));
+}
+
+/// A campaign of 0.209.0 keeps the vehicle shut and says nothing new about
+/// it, so its checkpoint holds no warning. Why: released saves must replay
+/// unchanged.
+#[test]
+fn an_older_campaign_gets_no_door_warning() {
+    let rules = CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap());
+    let mut game = at_a_trunk(rules, 43200);
+    for keys in ["o2", "c2", "2"] {
+        game.replay(keys).unwrap();
+        assert!(game.report.is_none(), "{keys}");
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// An item behind the wall of a slanted vehicle is not on the list of what is
+/// nearby, is not counted and takes no click. Why: BN leaves such a square out
+/// of what can be picked up. How: two boards of a vehicle at 45 degrees touch
+/// at the corner between the survivor and a stone on the frame to his
+/// southwest; with one board the corner is open.
+#[test]
+fn an_item_behind_a_slanted_wall_is_not_offered() {
+    let mount = |id: &str, item: &str, x: i32, y: i32| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
+    for (boards, offered) in [(1, true), (2, false)] {
+        let mut parts: Vec<Value> = [(0, 0), (1, 0), (1, 1)]
+            .map(|(x, y)| mount("xlframe_vertical_2", "xlframe", x, y))
+            .into();
+        parts.extend(
+            [(0, 0), (1, 0)][..boards]
+                .iter()
+                .map(|&(x, y)| mount("board_vertical", "sheet_metal", x, y)),
+        );
+        let mut game = parked_vehicles(
+            CampaignRules::default(),
+            43200,
+            json!([{"typeid":"rock"}]),
+            json!([{"type":"none","posx":4,"posy":5,"faceDir":45,"parts":parts}]),
+        );
+        let world = &mut game.mission.world;
+        let me = world.player();
+        let at = crt_core::Point {
+            x: me.x - 1,
+            y: me.y + 1,
+        };
+        let stone = world
+            .instances()
+            .find(|it| it.position.is_none() && world.item_id(it.kind) == "rock")
+            .unwrap()
+            .id;
+        let dropped = world.apply(crt_core::Action::Drop {
+            id: stone,
+            count: 1,
+            position: at,
+        });
+        assert_eq!(
+            world.instance(stone).unwrap().position,
+            Some(at),
+            "{dropped:?}"
+        );
+        let listed = game
+            .menu
+            .rows(&game.mission.world, crate::controls::Mode::Nearby)
+            .iter()
+            .any(|it| it.id == stone);
+        assert_eq!(listed, offered, "{boards}");
+        let frame = View {
+            language: Language::En,
+            color: false,
+        }
+        .frame(&game, 80, 24);
+        assert_eq!(frame.contains("[,] Nearby 1"), offered, "{frame}");
+    }
 }

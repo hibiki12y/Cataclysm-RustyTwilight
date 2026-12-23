@@ -85,8 +85,8 @@ impl Survivor {
             [Side::Left, Side::Right]
                 .into_iter()
                 .filter(|&side| a.covers_hand(side, Some(Side::Left)))
-                .count() as u32
-                * u32::from(a.encumbrance)
+                .map(|side| a.encumbrance_hand(side))
+                .sum()
         });
         self.swing_cost(
             weapon,

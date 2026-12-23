@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::Language;
 use sdl2::keyboard::Mod;
 use std::sync::OnceLock;
 
@@ -163,4 +164,153 @@ fn new_campaign_can_choose_wandering_hordes() {
     assert_eq!(draft.preview(c).unwrap().points.skills, before);
     draft.change(c, Field::Hordes, -1);
     assert!(!c.session(&draft).unwrap().mission.world.hordes_enabled());
+}
+
+/// One key on the title screen, as Title::run takes it.
+fn type_key(title: &mut Title, code: Keycode) {
+    let Some(action) = title.event(key(code)) else {
+        return;
+    };
+    if let Some(Action::Digit(ch)) = title.begin(action, 7) {
+        title.draft.digit(ch);
+    }
+}
+
+/// F2 opens the language list and Esc or a choice returns to the page and row
+/// that it came from. A half typed seed stays, also its state of typing.
+#[test]
+fn the_language_page_keeps_the_draft() {
+    for leave in [Keycode::ESCAPE, Keycode::F2, Keycode::RETURN] {
+        let mut title = Title {
+            page: Page::Create,
+            ..Default::default()
+        };
+        type_key(&mut title, Keycode::NUM_1);
+        type_key(&mut title, Keycode::NUM_2);
+        type_key(&mut title, Keycode::F2);
+        assert!(title.page == Page::Language);
+        assert_eq!((title.index, title.count()), (7, 13));
+        type_key(&mut title, Keycode::DOWN);
+        assert_eq!(title.draft.seed().unwrap(), 12);
+        type_key(&mut title, leave);
+        assert!(title.page == Page::Create && title.index == 0);
+        type_key(&mut title, Keycode::NUM_3);
+        assert_eq!(title.draft.seed().unwrap(), 123, "{leave:?}");
+    }
+    let mut title = Title::default();
+    type_key(&mut title, Keycode::F2);
+    let choice = title.event(key(Keycode::RETURN)).unwrap();
+    assert_eq!(choice, Action::Speak(7));
+    assert_eq!(title.begin(choice, 7), Some(Action::Speak(7)));
+    assert!(title.page == Page::Home);
+}
+
+/// The names of the mods of a campaign appear only when the game starts. A
+/// resume that fails after the data was read, and a new campaign, leave the
+/// language of the title as it was and read nothing again.
+pub(in crate::graphics) fn a_failed_start_keeps_no_mod_names(
+    sdl: &sdl2::Sdl,
+    display: &mut crate::graphics::draw::Display,
+    root: &Path,
+) {
+    use crate::{
+        graphics::keyboard_tests::client,
+        mission::Start,
+        translate::{Languages, Text},
+    };
+
+    let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let temp = std::env::temp_dir().join(format!("crt-title-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(temp.join("data/json")).unwrap();
+    let slot_path = temp.join("save.json");
+    let options = crate::compat::Options {
+        mods: Some(vec!["bn".into(), "Arcana".into()]),
+        ..Default::default()
+    };
+    let plan = options
+        .choose(&data_dir, None, Language::Ko)
+        .unwrap()
+        .plan
+        .unwrap();
+    let (data, maps) = crate::compat::start_maps(&data_dir, Some(&plan)).unwrap();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(crt_core::Survivor::new(&data)),
+        ..Default::default()
+    }
+    .build(&data, Some(&maps))
+    .unwrap();
+    let setup = options.setup(&data, Some(&plan), None).unwrap();
+    crate::compat::activate(&mut mission, &data, setup, &[]).unwrap();
+    mission.activate_start().unwrap();
+    let slot = Slot {
+        path: &slot_path,
+        data_dir: &data_dir,
+        data: &data,
+    };
+    slot.save(&Session::new(mission)).unwrap();
+
+    let mut client = client();
+    client.slots = crate::client::slots::Slots::new(&slot_path);
+    client.languages = Languages::new(&temp.join("data/json"), None);
+    client.language = client.languages.open(Locale::named("ko").unwrap()).0;
+    let reads = client.languages.reads;
+    let mut events = sdl.event_pump().unwrap();
+    let pushed = sdl.event().unwrap();
+    let mut window = Window {
+        client: &mut client,
+        display,
+        events: &mut events,
+        root,
+    };
+    let title = Title {
+        page: Page::Continue,
+        creator: Some(Creator::load(&data_dir).unwrap()),
+        ..Default::default()
+    };
+    let unchanged = |window: &Window| {
+        assert_eq!(window.client.language, Language::Ko);
+        assert!(window.client.languages.mods().is_empty());
+        assert_eq!(window.client.languages.reads, reads);
+    };
+    let backup = temp.join("save.json.bak");
+    let refused = Paths {
+        data: &data_dir,
+        save: None,
+        auto: Some(&backup),
+    };
+    for _ in 0..2 {
+        assert!(title.resume(&mut window, &refused).is_err());
+        unchanged(&window);
+    }
+    let paths = Paths {
+        data: &data_dir,
+        save: None,
+        auto: None,
+    };
+    let quit = || pushed.push_event(Event::Quit { timestamp: 0 }).unwrap();
+    let new_game = temp.join("new.json");
+    window.client.slots = crate::client::slots::Slots::new(&new_game);
+    quit();
+    title.start(&mut window, &paths).unwrap().0.unwrap();
+    unchanged(&window);
+    window.client.slots = crate::client::slots::Slots::new(&slot_path);
+    quit();
+    title.resume(&mut window, &paths).unwrap().0.unwrap();
+    assert!(matches!(window.client.language, Language::Loaded(_)));
+    assert!(window.client.languages.mods()[..]
+        .iter()
+        .any(|folder| folder.ends_with("Arcana_BN")));
+    assert_eq!(window.client.languages.reads, reads + 1);
+    let text = Text {
+        context: None,
+        one: "Pattern Scroll (Consecrate)",
+    };
+    assert_eq!(
+        window.client.language.find(&text, Some(1)),
+        Some("양식 두루마리 (축성)")
+    );
+    std::fs::remove_dir_all(temp).unwrap();
 }

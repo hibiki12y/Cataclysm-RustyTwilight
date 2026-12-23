@@ -4,18 +4,19 @@ mod combat;
 mod community;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
-mod console;
-mod containers;
+pub(crate) mod console;
+pub(crate) mod containers;
 mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
+mod dormant;
 mod extraction;
 mod homestead;
-pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
+pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
 mod layers;
 mod levels;
-mod look;
+pub(crate) mod look;
 pub(crate) mod messages;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
@@ -35,9 +36,9 @@ mod rest;
 pub(crate) mod riding;
 mod throws;
 mod toolmods;
-mod transfer;
+pub(crate) mod transfer;
 mod turrets;
-mod unfinished;
+pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
 pub(crate) use vehicles::{devices, install_suffix};
@@ -50,12 +51,18 @@ pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
-use crt_core::{Action, BodyPart, Direction, Item, Outcome};
+use crt_core::{vehicles::DoorRefusal, Action, BodyPart, Direction, Item, Outcome, World};
 
-use crate::{client::Question, messages::Told, mission::Mission};
+use crate::{
+    client::Question,
+    messages::{Message, Told},
+    mission::Mission,
+    view::marks::Tone,
+};
 
-/// The causes of the mood that two columns hold on the smallest screen.
-const MOOD_PLACES: usize = 10;
+/// The causes of the mood that the smallest screen shows at the least: five
+/// rows, one of them for what else there is.
+const MOOD_LEAST_SHOWN: usize = 4;
 
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one line in `panel_list.rs`.
@@ -139,6 +146,8 @@ pub(crate) enum Notice {
     MaskPrepared {
         worn: bool,
     },
+    /// A gun cleaning tool with no gun to clean or mend.
+    NoGunToClean,
     DogWhistle {
         responded: usize,
     },
@@ -188,6 +197,8 @@ pub(crate) enum Notice {
         docile: bool,
     },
     SectorGate,
+    /// A burning fuse keeps the survivor on this map and this floor.
+    FuseHolds,
 }
 
 /// Keep live input, generated routes and serialized actions on the same bindings.
@@ -285,6 +296,8 @@ pub struct Session<'a> {
     pub powers: PowersMenu,
     pub tactics: TacticsMenu,
     pub character_page: usize,
+    /// The length of the history when a change of pace last ended a haul.
+    haul_ended: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
     pub menu: ItemMenu,
@@ -337,6 +350,7 @@ impl<'a> Session<'a> {
             powers: PowersMenu::default(),
             tactics: TacticsMenu::default(),
             character_page: 0,
+            haul_ended: 0,
             character_offset: 0,
             aim: None,
             menu: ItemMenu::default(),
@@ -407,6 +421,14 @@ impl<'a> Session<'a> {
         );
         self.commands = commands.to_owned();
         self.committed = committed;
+        // A haul may have ended at any change of pace before the save, and
+        // the game does not tell which. Keep all of those changes.
+        let hauls = crt_core::gates::UI_ADVANCED_INVENTORY;
+        self.haul_ended = if self.mission.world.in_wave(hauls) {
+            committed
+        } else {
+            0
+        };
         Ok(())
     }
 
@@ -430,7 +452,9 @@ impl<'a> Session<'a> {
         // Older action-only files are limited to 1 MiB and must be compared
         // verbatim on upgrade. Trim longer live histories in blocks.
         if self.commands.len() > 1024 * 1024 {
-            self.commands.drain(..history_offset(&self.commands));
+            let trimmed = history_offset(&self.commands);
+            self.commands.drain(..trimmed);
+            self.haul_ended = self.haul_ended.saturating_sub(trimmed);
         }
         self.committed = self.commands.len();
         self.report = None;
@@ -438,6 +462,17 @@ impl<'a> Session<'a> {
         self.announced = None;
         self.history.expect(told);
         self.action += 1;
+    }
+
+    /// The reason under a menu for its last refusal is not part of a save.
+    /// Take it off, so that a resumed game shows the same screen.
+    pub(crate) fn forget_refusals(&mut self) {
+        self.tactics.blocked = false;
+        self.community.blocked = false;
+        self.homestead.blocked = false;
+        self.vehicle.blocked = false;
+        self.powers.blocked = false;
+        self.mobility.blocked = false;
     }
 
     /// A crossing is a mission operation shared by two maps. On a rejected
@@ -448,7 +483,12 @@ impl<'a> Session<'a> {
         }
         let before = self.mission.world.elapsed_moves();
         if let Err(error) = self.mission.travel(key == '>') {
-            self.notice = Some(Notice::SectorGate);
+            let fuse = !self.mission.world.active_explosives().is_empty();
+            self.notice = Some(if fuse {
+                Notice::FuseHolds
+            } else {
+                Notice::SectorGate
+            });
             return Err(error);
         }
         if self.mission.world.elapsed_moves() > before {
@@ -544,12 +584,21 @@ impl<'a> Session<'a> {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
                 // Keep a pair when the last message reports a return to the original pace.
+                // The change that ended a haul must stay in the history.
+                if self.mission.world.haul_report().is_some_and(|r| r.stopped) {
+                    self.haul_ended = self.commands.len();
+                }
                 let changes = pace_changes(&self.commands);
-                if changes > 2 {
+                if changes > 2 && self.haul_ended <= self.commands.len() - 2 {
                     self.commands.truncate(self.commands.len() - 2);
                 }
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
+            }
+            if outcome == Outcome::Blocked {
+                if let Some(message) = door_warning(&self.mission.world, action) {
+                    self.tell(message);
+                }
             }
             if cost == 0
                 && !matches!(
@@ -652,16 +701,9 @@ impl<'a> Session<'a> {
             }
             1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
-            _ => {
-                // The overview scrolls only if the smallest screen cannot show
-                // every cause of the mood, and then until it shows the last one.
-                let count = self.mood_causes().len();
-                return if count > MOOD_PLACES {
-                    count - (MOOD_PLACES - 1)
-                } else {
-                    0
-                };
-            }
+            // The overview scrolls until every screen has shown the last
+            // cause, so the limit does not depend on the screen or language.
+            _ => return self.mood_causes().len().saturating_sub(MOOD_LEAST_SHOWN),
         }
         .saturating_sub(1)
     }
@@ -1130,6 +1172,7 @@ impl<'a> Session<'a> {
                 self.legacy_pickup = None;
                 self.commands.clear();
                 self.committed = 0;
+                self.haul_ended = 0;
                 self.report = None;
                 self.announced = None;
                 self.history = Default::default();
@@ -1206,4 +1249,34 @@ impl<'a> Session<'a> {
         );
         Ok(())
     }
+}
+
+/// Why a vehicle door did not move. Games without vehicle doors never get a
+/// reason, so their checkpoints do not change.
+fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let (direction, open) = match action {
+        Action::Open(direction) => (direction, true),
+        Action::Close(direction) => (direction, false),
+        _ => return None,
+    };
+    let at = world.player().neighbor(direction)?;
+    let (ko, en) = match world.door_refusal(world.player(), at, open)? {
+        DoorRefusal::Occupied(_) => ("누가 서 있어 닫을 수 없습니다.", "Someone is in the way."),
+        DoorRefusal::InsideOnly if open => (
+            "차 안에서만 열 수 있습니다.",
+            "It only opens from the inside.",
+        ),
+        DoorRefusal::InsideOnly => (
+            "차 안에서만 닫을 수 있습니다.",
+            "It only closes from the inside.",
+        ),
+        DoorRefusal::AlreadyOpen => ("이미 열려 있습니다.", "It is already open."),
+        DoorRefusal::AlreadyClosed => ("이미 닫혀 있습니다.", "It is already closed."),
+        DoorRefusal::Nothing => ("여닫을 문이 없습니다.", "There is no door here."),
+        DoorRefusal::Riding => (
+            "이 탈것에 탄 채로는 문을 다룰 수 없습니다.",
+            "You can't use doors on this mount.",
+        ),
+    };
+    Some(Message::new(Tone::Warn, ko, en))
 }

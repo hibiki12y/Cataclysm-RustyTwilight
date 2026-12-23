@@ -289,7 +289,10 @@ pub(super) struct Sight {
 impl World<'_> {
     /// Blind for a reason other than bile in the eyes.
     pub(super) fn eyes_fail(&self) -> bool {
-        self.conjured_blindness() || self.native_blind_moves() > 0 || self.parasite_blind()
+        self.conjured_blindness()
+            || self.native_blind_moves() > 0
+            || self.parasite_blind()
+            || self.dazzled()
     }
 
     fn blinded(&self) -> bool {
@@ -303,6 +306,9 @@ impl World<'_> {
             .and_then(|s| s.passive.as_ref())
             .map_or_else(passive::Sources::default, |lights| lights.sources(self));
         passive.ground.extend(self.glowing_residents());
+        let (held, lit) = self.tool_lights();
+        passive.carried = passive.carried.max(held);
+        passive.ground.extend(lit);
         Sight {
             blinded: self.blinded(),
             player: self.player,
@@ -680,7 +686,7 @@ impl World<'_> {
         let Some(s) = &self.senses else { return moves };
         // If a lamp runs out later in a long wait, remember what became
         // visible as soon as the imported blindness expired.
-        let blind = self.native_blind_moves();
+        let blind = self.native_blind_moves().max(self.dazzled_moves());
         let moves = if blind > 0 {
             u64::from(moves).min(blind) as u32
         } else {
@@ -781,7 +787,10 @@ impl World<'_> {
         if d <= 1 {
             return true;
         }
-        if actor.blinded(self.map.catalog()) || actor.native_blind_moves(now) > 0 {
+        if actor.blinded(self.map.catalog())
+            || actor.native_blind_moves(now) > 0
+            || actor.sightless(now)
+        {
             return false;
         }
         let Some(s) = &self.senses else {
@@ -835,7 +844,7 @@ impl World<'_> {
             .definition
             .or_else(|| self.monster_definition(actor.kind));
         let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
-        if has("HEARS") {
+        if has("HEARS") && !actor.deafened(now) {
             if let Some((volume, source)) = s.heard(pos, now) {
                 if volume >= if has("GOODHEARING") { 20 } else { 40 } {
                     return Some(source);

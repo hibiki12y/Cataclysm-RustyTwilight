@@ -17,6 +17,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.stair_push.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
+        || game.panel().is_some_and(|menu| !menu.pages.is_empty())
     {
         Some('\u{1b}')
     } else {
@@ -61,6 +62,11 @@ fn jump(key: Input, game: &Session) -> Option<Command> {
     let menu = game.panel()?;
     if menu.edit.is_some() || menu.cursor.is_some() {
         return None;
+    }
+    // BN turns the pages of a conversation with these keys.
+    if game.paged_list() && matches!(key, Input::PageUp | Input::PageDown) {
+        let key = if key == Input::PageUp { '[' } else { ']' };
+        return Some(Command::Key { key });
     }
     let ids = panels::visible(game);
     let last = ids.len().checked_sub(1)?;
@@ -136,6 +142,9 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         Mode::Panel => match key {
             Input::Up => return Some('k'),
             Input::Down => return Some('j'),
+            // A list with pages turns them.
+            Input::Left if game.paged_list() => return Some('['),
+            Input::Right if game.paged_list() => return Some(']'),
             _ => return None,
         },
         _ => ('w', 'a', 's', 'd'),

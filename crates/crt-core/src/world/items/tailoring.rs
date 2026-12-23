@@ -81,8 +81,7 @@ impl World<'_> {
     /// Encumbrance penalty for the selected garment and current body.
     /// An unencumbering layer has no size in BN.
     pub fn garment_size_multiplier(&self, id: u64) -> Option<u16> {
-        if !self.garment_sizing_enabled()
-            || self.armor_stats(self.instance(id)?.kind)?.encumbrance == 0
+        if !self.garment_sizing_enabled() || !self.armor_stats(self.instance(id)?.kind)?.is_sized()
         {
             return None;
         }
@@ -94,25 +93,44 @@ impl World<'_> {
     pub fn armor_instance_stats(&self, id: u64) -> Option<ArmorStats> {
         let mut stats = self.armor_stats(self.instance(id)?.kind)?;
         if self.tailoring_enabled() {
+            let adjustments = self.garment_adjustments(id)?;
+            stats = stats.map_encumbrance(|n| self.garment_encumbrance(n, adjustments));
+        }
+        Some(stats)
+    }
+
+    /// The same for a garment in cargo.
+    pub(in crate::world) fn cargo_armor_stats(&self, id: u64) -> Option<ArmorStats> {
+        let kind = self.items.cargo.get(&id)?.kind;
+        let mut stats = self.armor_stats(kind)?;
+        if self.tailoring_enabled() {
+            let altered = self.items.alterations.get(&id).copied();
             stats.encumbrance =
-                self.garment_encumbrance(stats.encumbrance, self.garment_adjustments(id)?);
+                self.garment_encumbrance(stats.encumbrance, self.adjustments_of(kind, altered)?);
         }
         Some(stats)
     }
 
     pub(super) fn valid_alterations(&self, kind: Item, damage: u32, a: Alterations) -> bool {
-        if !self.tailoring_enabled() {
-            return false;
-        }
         let Some(def) = self.item_definition(kind) else {
             return false;
         };
+        // An accurized gun. BN needs no material for it, and any gun of a
+        // save may have negative damage. It has no part in the tailoring rules.
+        if def.kind == "GUN" && self.gun_upkeep() {
+            return damage == 0 && a.reinforced && !a.fitted && a.size.is_none();
+        }
+        if !self.tailoring_enabled() {
+            return false;
+        }
         let variable = def.flags.contains("VARSIZE")
             && !def.flags.contains("FIT")
             && (matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
                 || self.armor_stats(kind).is_some());
+        // A stick is counted by charges, but BN reinforces its stack.
+        let sturdy = a.reinforced && self.can_reinforce_weapon(kind);
         (a.fitted || a.reinforced || a.size.is_some())
-            && !def.count_by_charges
+            && (!def.count_by_charges || (sturdy && !a.fitted && a.size.is_none()))
             && (a.size.is_none()
                 || (self.garment_sizing_enabled()
                     && matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
@@ -122,7 +140,7 @@ impl World<'_> {
             && (!a.reinforced
                 || (damage == 0
                     && !def.flags.contains("NO_REPAIR")
-                    && self.armor_stats(kind).is_some()
+                    && (self.armor_stats(kind).is_some() || sturdy)
                     && def.reinforceable
                     && (!variable || a.fitted)
                     && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")))
@@ -172,14 +190,23 @@ impl World<'_> {
     }
 
     pub(super) fn next_adjustment(&self, id: u64) -> Option<(Adjustment, u16, u16)> {
+        if let Some(action) = self.weapon_adjustment(id) {
+            return Some((action, 0, 0));
+        }
         if !self.tailoring_enabled() || self.armor_damage(id)? != 0 {
             return None;
         }
         let kind = self.instance(id)?.kind;
         let alterations = self.items.alterations.get(&id).copied().unwrap_or_default();
-        let base = self.armor_stats(kind)?.encumbrance;
+        let armor = self.armor_stats(kind)?;
+        // A split item shows the average, taken after the change per part.
+        let shown = |a| {
+            armor
+                .map_encumbrance(|n| self.garment_encumbrance(n, a))
+                .encumbrance
+        };
         let effective = self.garment_adjustments(id)?;
-        let current = self.garment_encumbrance(base, effective);
+        let current = shown(effective);
         if !alterations.fitted
             && self.valid_alterations(
                 kind,
@@ -190,18 +217,15 @@ impl World<'_> {
                 },
             )
         {
-            let after = self.garment_encumbrance(
-                base,
-                Alterations {
-                    fitted: true,
-                    ..effective
-                },
-            );
+            let after = shown(Alterations {
+                fitted: true,
+                ..effective
+            });
             return Some((Adjustment::Refit, current, after));
         }
         let def = self.item_definition(kind)?;
         if self.garment_sizing_enabled()
-            && base > 0
+            && armor.is_sized()
             && effective.fitted
             && !def.flags.contains("OVERSIZE")
             && !def.flags.contains("UNDERSIZE")
@@ -212,7 +236,8 @@ impl World<'_> {
                 _ => None,
             };
             if let Some(action) = change {
-                return Some((action, current, fitted_encumbrance(base)));
+                let after = armor.map_encumbrance(fitted_encumbrance).encumbrance;
+                return Some((action, current, after));
             }
         }
         if !alterations.reinforced

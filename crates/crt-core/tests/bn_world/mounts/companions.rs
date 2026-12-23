@@ -317,8 +317,11 @@ fn frame(kind: &str, charges: u32) -> Value {
     let m = &mut raw["active_monsters"][0];
     m["typeid"] = json!(kind);
     m["hp"] = json!(150);
+    // BN writes no battery into an empty cell: it gives a stack without
+    // charges the default amount when it loads it.
+    let stack = (charges > 0).then(|| json!({"typeid":"battery","charges":charges}));
     m["battery_item"] =
-        json!({"typeid":CELL,"contents":{"items":[{"typeid":"battery","charges":charges}]}});
+        json!({"typeid":CELL,"contents":{"items":stack.into_iter().collect::<Vec<_>>()}});
     if kind != "mon_mech_lifter" {
         let gun = if kind == "mon_mech_recon" {
             "recon_mech_laser"
@@ -620,6 +623,27 @@ fn mech_melee_uses_frame_cost_and_spends_power_on_misses() {
     }
 }
 
+/// The blow of a piloted mech takes the hit penalty of its states, as any
+/// monster blow in BN. Slime costs 2 hit, which is 10 on the same roll.
+#[test]
+fn a_slimed_mech_hits_worse() {
+    let mut raw = hostile("mon_mech_recon", false, true);
+    raw["active_monsters"][1]["moves"] = json!(0);
+    let base = game(&native(raw).unwrap());
+    let roll = |seed, slimed| {
+        let mut w = base.clone();
+        w.seed_combat(seed);
+        if slimed {
+            w.afflict_monster(0, crt_core::MonsterCondition::Slimed, 60, 0)
+                .unwrap();
+        }
+        w.apply(Action::Step(East));
+        w.combat_report().unwrap().attacks[0].attack_roll
+    };
+    let lost: Vec<_> = (0..24).map(|s| roll(s, false) - roll(s, true)).collect();
+    assert!(lost.contains(&10), "{lost:?}");
+}
+
 /// Two maps may both use native slot zero. Travel twice with a loaded
 /// combat frame and ensure the parked lifter never pays for its steps.
 #[test]
@@ -690,7 +714,7 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
         assert!(w
             .items_at(w.player())
             .iter()
-            .any(|&(item, n)| item == kind && n >= count));
+            .any(|&(item, n)| item == kind && n >= u32::from(count)));
     }
     assert_eq!(ids(&w, CELL), [pack]);
     assert_eq!(w.battery(pack).unwrap().charges, 90001);
@@ -721,4 +745,28 @@ fn assisted_throw_consumes_three_charges_instead_of_stamina() {
     assert_eq!(w.mech_charge(), Some(70005));
     assert!(w.survivor().unwrap().stamina >= stamina);
     assert!(w.instance(rock).unwrap().position.is_some());
+}
+
+/// A pilot's mech strikes, so the pilot learns nothing from the blows: BN
+/// Character::melee_attack returns before it trains. Step into a zombie
+/// until a blow is logged and compare all skills.
+#[test]
+fn a_mech_pilot_learns_nothing_from_the_frames_blows() {
+    let mut raw = frame("mon_mech_combat", 90001);
+    raw["active_monsters"].as_array_mut().unwrap().push(json!(
+        {"typeid":"mon_zombie","hp":80,"pos_abs":[-6,-7,0],"speed":1,"moves":0}
+    ));
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    let before = w.training().unwrap().clone();
+    assert!(w.piloting_mech());
+    assert_ne!(w.apply(Action::Step(East)), Outcome::Blocked);
+    let log = &w.combat_report().unwrap().attacks;
+    assert!(log
+        .iter()
+        .any(|a| a.attacker == Combatant::Monster("mon_mech_combat".into())));
+    let after = w.training().unwrap();
+    assert_eq!(after.practice, before.practice);
+    assert_eq!(after.skills, before.skills);
+    assert!(after.skill_gains().is_empty());
 }

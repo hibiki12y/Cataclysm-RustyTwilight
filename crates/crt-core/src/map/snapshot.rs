@@ -64,6 +64,11 @@ impl<'a> Map<'a> {
                 hash.record(&src.sky.iter().collect::<Vec<_>>())
                     .expect("saved BN ceilings");
             }
+            // Another counter or other materials are another map.
+            if !src.sites.is_empty() {
+                hash.record(src.sites.as_ref())
+                    .expect("saved BN constructions");
+            }
         }
         if let Some(lab) = self.lab {
             hash.record(&(self.elevation(), lab))

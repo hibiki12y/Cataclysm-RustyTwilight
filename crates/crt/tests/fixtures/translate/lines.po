@@ -1,0 +1,18 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=1;\n"
+
+msgid ""
+"two \"lines\"\n"
+"end\n"
+msgstr ""
+"deux\t\"lignes\"\n"
+"fin\\\n"
+
+msgctxt "a"
+msgid "cat"
+msgid_plural "cats"
+msgstr[0] "zero"
+msgstr[1] "one"

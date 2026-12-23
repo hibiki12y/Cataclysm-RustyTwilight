@@ -1,13 +1,18 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod access;
+pub use access::DoorRefusal;
+pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
 mod assembly;
 mod autodrive;
 mod autopilot;
 mod boarding;
 mod cables;
-pub use cables::{CableOption, VehicleCable};
+mod grid;
+pub use cables::{CableOption, TowLine, VehicleCable};
+pub(in crate::world) use grid::{Banks, Links, Pool, Step, Store};
+pub use grid::{GridCable, GridEntry};
 mod comfort;
 mod damage;
 pub use damage::BrokenPart;
@@ -28,6 +33,7 @@ mod links;
 mod loot;
 mod network;
 mod noise;
+pub use noise::{HornState, Ready, Speaker, SpeakerState};
 mod nudge;
 mod place;
 mod power;
@@ -76,6 +82,9 @@ const FACINGS: [Direction; 8] = [
 ];
 const MAX_VEHICLES: usize = 4096;
 const MAX_PARTS: usize = 4096;
+/// The `folded_item` of a vehicle whose package was destroyed. Item ids
+/// start at one.
+const NO_PACKAGE: u64 = 0;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -167,6 +176,8 @@ pub(super) struct Fleet {
     /// Only the starting passenger may occupy a non-driving position until exit.
     native_passenger: Option<NativePassenger>,
     breakage: damage::Breakage,
+    /// Grid cables that the import placed.
+    imported_grid: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -220,26 +231,25 @@ impl Vehicle {
         }
     }
     pub fn position(&self, [x, y]: [i16; 2]) -> Option<Point> {
-        // Advance each square ring by one eighth. Unlike independent
-        // rounding of sin/cos, this is a bijection on integer mount points.
-        let (x, y) = (i32::from(x), i32::from(y));
-        let r = x.abs().max(y.abs());
-        let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
-        use Direction::*;
-        let (dx, dy) = match self.facing {
-            East => (x, y),
-            SouthEast => (a, b),
-            South => (-y, x),
-            SouthWest => (-b, a),
-            West => (-x, -y),
-            NorthWest => (-a, -b),
-            North => (y, -x),
-            NorthEast => (b, -a),
-        };
+        let (dx, dy) = turned([i32::from(x), i32::from(y)], self.facing);
         Some(Point {
             x: (i32::from(self.origin.x) + dx).try_into().ok()?,
             y: (i32::from(self.origin.y) + dy).try_into().ok()?,
         })
+    }
+    /// The mount that lies on a square, the inverse of `position`.
+    pub fn mount_at(&self, at: Point) -> Option<[i16; 2]> {
+        let d = [
+            i32::from(at.x) - i32::from(self.origin.x),
+            i32::from(at.y) - i32::from(self.origin.y),
+        ];
+        let k = FACINGS.iter().position(|&f| f == self.facing)?;
+        let (x, y) = turned(d, FACINGS[(8 - k) % 8]);
+        Some([x.try_into().ok()?, y.try_into().ok()?])
+    }
+    /// Mapgen put several vehicles into each other. BN calls the result "Wreckage".
+    pub fn is_wreck(&self) -> bool {
+        self.systems.wreck
     }
     pub fn occupies(&self, at: Point) -> bool {
         self.folded_item.is_none()
@@ -267,6 +277,28 @@ impl Vehicle {
             .filter(|p| p.hp > 0)
             .map(|p| (p, &data.parts()[&p.part]))
     }
+    /// The working parts with a flag.
+    fn flagged<'a>(
+        &'a self,
+        data: &'a VehicleCatalog,
+        flag: &'a str,
+    ) -> impl Iterator<Item = &'a VehiclePart> {
+        self.working(data)
+            .filter(move |(_, d)| d.flags.contains(flag))
+            .map(|(p, _)| p)
+    }
+    /// Whether walls of this vehicle close the diagonal step between these two
+    /// squares. BN blocks it when the walls sit on neighbouring mounts and one
+    /// end of the step belongs to the vehicle. An open door is no wall.
+    fn closes(&self, data: &VehicleCatalog, walls: [Point; 2], step: [Point; 2]) -> bool {
+        let [Some(a), Some(b)] = walls.map(|p| self.mount_at(p)) else {
+            return false;
+        };
+        a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1
+            && step.iter().any(|&p| self.occupies(p))
+            && self.walls(data, a)
+            && self.walls(data, b)
+    }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
         self.working(data)
             .filter(|(_, d)| d.flags.contains("BOARDABLE"))
@@ -285,6 +317,23 @@ impl Vehicle {
             .map(|p| &data.parts()[&p.part])
             .filter(|d| d.flags.contains("CARGO"))
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
+    }
+}
+/// Turn a mount by the facing. Each square ring advances by eighths, which unlike independent
+/// rounding of sin/cos is a bijection on integer mount points.
+fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
+    let r = x.abs().max(y.abs());
+    let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
+    use Direction::*;
+    match facing {
+        East => (x, y),
+        SouthEast => (a, b),
+        South => (-y, x),
+        SouthWest => (-b, a),
+        West => (-x, -y),
+        NorthWest => (-a, -b),
+        North => (y, -x),
+        NorthEast => (b, -a),
     }
 }
 /// Dry ground with a floor, for whoever cannot float. A driving vehicle asks
@@ -315,11 +364,32 @@ impl World<'_> {
                 hash.record(&(&part.item, item.battery, item.container))?;
             }
         }
+        if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
+            // Mapgen breaks an engine outright unless its item can get a fault. Only the
+            // engines that can are recorded, so data without faults keeps its number.
+            for part in data.parts().values() {
+                if part.flags.contains("ENGINE")
+                    && items
+                        .item_definition(&part.item)
+                        .is_some_and(|i| !i.faults.is_empty())
+                {
+                    hash.record(&("faults", &part.item))?;
+                }
+            }
+            // The start valley is made anew, with the walls that these rates let break.
+            for name in ["VEHICLE_SPAWNRATE", "VEHICLE_DAMAGE"] {
+                let rate = crate::mapgen::spawn_rates::vehicle_rate(items, name);
+                if rate != 1.0 {
+                    hash.record(&(name, rate.to_bits()))?;
+                }
+            }
+        }
         let reads = self.systems().reads();
         if !reads.is_empty() {
             data.record_extra(&mut hash, &reads)?;
         }
         self.fleet = Some(Fleet {
+            imported_grid: 0,
             data: data.clone(),
             calendar,
             sight: Default::default(),
@@ -348,7 +418,7 @@ impl World<'_> {
             .vehicles
             .get(id.checked_sub(1)? as usize)
     }
-    fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
+    pub(in crate::world) fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
         &mut self.fleet.as_mut().expect("enabled").state.vehicles[id as usize - 1]
     }
     pub(in crate::world) fn occupied_mounts(&self) -> impl Iterator<Item = Point> + '_ {
@@ -359,27 +429,41 @@ impl World<'_> {
     /// BN map::move_cost_internal gives only unobstructed vehicle aisles a cost of two.
     pub(super) fn vehicle_aisle(&self, v: &Vehicle, p: Point) -> bool {
         let data = &self.fleet.as_ref().expect("active vehicle").data;
-        let mut aisle = false;
-        for (_, def) in v
-            .working(data)
-            .filter(|(part, _)| v.position(part.offset) == Some(p))
-        {
-            if def.flags.contains("OBSTACLE") {
-                return false;
-            }
-            aisle |= def.flags.contains("AISLE");
-        }
-        aisle
+        v.mount_at(p)
+            .is_some_and(|offset| v.tread(data, offset) == Some(2))
     }
+    /// The walls of one vehicle close the step, see [`Vehicle::closes`].
+    pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
+        self.vehicle_at(walls[0]).is_some_and(|vehicle| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            vehicle.closes(data, walls, step)
+        })
+    }
+    /// A closed door or another part that blocks. An open door does not.
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
-        self.vehicle_mount_flag(p, "OBSTACLE")
+        self.vehicle_at(p).is_some_and(|v| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            v.mount_at(p)
+                .is_some_and(|offset| v.barrier(data, offset).is_some())
+        })
     }
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
-            vehicle.working(data).any(|(part, def)| {
-                vehicle.position(part.offset) == Some(p) && def.flags.contains(flag)
-            })
+            vehicle
+                .flagged(data, flag)
+                .any(|part| vehicle.position(part.offset) == Some(p))
+        })
+    }
+
+    /// Whether the vehicle on this square has a working part with the flag
+    /// anywhere.
+    pub(super) fn vehicle_flag(&self, p: Point, flag: &str) -> bool {
+        self.vehicle_at(p).is_some_and(|vehicle| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            vehicle
+                .working(data)
+                .any(|(_, def)| def.flags.contains(flag))
         })
     }
 
@@ -450,14 +534,46 @@ impl World<'_> {
                 && self.map.at(origin).is_some(),
             "invalid vehicle placement"
         );
+        let id = fleet.state.vehicles.len() as u32 + 1;
+        let mut vehicle = self.instantiate_vehicle(prototype, origin, facing, fuel_pct)?;
+        vehicle.id = id;
+        // Whether it floats depends on all of its parts.
+        for part in &vehicle.parts {
+            let at = vehicle
+                .position(part.offset)
+                .context("vehicle outside map")?;
+            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+        }
+        self.fleet
+            .as_mut()
+            .expect("enabled")
+            .state
+            .vehicles
+            .push(vehicle);
+        self.refresh_vehicle_sight();
+        Ok(id)
+    }
+
+    /// A vehicle in working order that is not in the world yet. Its id is 0.
+    fn instantiate_vehicle(
+        &self,
+        prototype: &str,
+        origin: Point,
+        facing: Direction,
+        fuel_pct: u8,
+    ) -> Result<Vehicle> {
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        ensure!(
+            fuel_pct <= 100 && self.map.at(origin).is_some(),
+            "invalid vehicle placement"
+        );
         let template = fleet
             .data
             .prototypes()
             .get(prototype)
             .context("unknown vehicle")?;
         ensure!(!template.parts.is_empty(), "empty vehicle");
-        let id = fleet.state.vehicles.len() as u32 + 1;
-        let mut vehicle = Vehicle::new(id, prototype, self.active_zone(), origin, facing);
+        let mut vehicle = Vehicle::new(0, prototype, self.active_zone(), origin, facing);
         for mount in &template.parts {
             let def = &fleet.data.parts()[&mount.part];
             let fuel = mount
@@ -478,21 +594,7 @@ impl World<'_> {
         }
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
-        // Whether it floats depends on all of its parts.
-        for part in &vehicle.parts {
-            let at = vehicle
-                .position(part.offset)
-                .context("vehicle outside map")?;
-            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
-        }
-        self.fleet
-            .as_mut()
-            .expect("enabled")
-            .state
-            .vehicles
-            .push(vehicle);
-        self.refresh_vehicle_sight();
-        Ok(id)
+        Ok(vehicle)
     }
 }
 fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {

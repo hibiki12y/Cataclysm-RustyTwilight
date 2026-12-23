@@ -153,7 +153,8 @@ impl Monster<'_> {
     fn pet(&self) -> Option<Pet> {
         self.definition.filter(|def| def.animal_mount())?;
         let native = self.native.as_ref().and_then(|n| n.pet);
-        if native.is_none() && self.mission_pet.is_none() && !self.tamed_by_feeding() {
+        let born = self.offspring.is_some_and(|origin| origin.pet());
+        if native.is_none() && self.mission_pet.is_none() && !self.tamed_by_feeding() && !born {
             return None;
         }
         let care = self.timers.care.unwrap_or_default();
@@ -309,10 +310,7 @@ impl<'a> World<'a> {
     }
 
     pub fn riding_speed(&self) -> Option<u16> {
-        Some(
-            self.ridden_animal()?
-                .active_speed(self.map.catalog(), self.elapsed_moves),
-        )
+        Some(self.monster_speed(self.ridden_animal()?, self.elapsed_moves))
     }
 
     pub fn animal_at(&self, p: Point) -> Option<&Monster<'a>> {
@@ -469,7 +467,10 @@ impl<'a> World<'a> {
 
     pub(super) fn can_ride_to(&self, p: Point) -> bool {
         !self.is_riding()
-            || (!self.deep(p) && self.map.at(p).is_some_and(|cell| self.can_ride_on(cell)))
+            || (!(self.deep(p)
+                // BN: nobody boards a vehicle while riding.
+                || self.in_wave(super::gates::VEH_ACCESS_DOORS) && self.vehicle_at(p).is_some())
+                && self.map.at(p).is_some_and(|cell| self.can_ride_on(cell)))
     }
 
     /// A native stair preview checks the actual destination floor before
@@ -480,8 +481,8 @@ impl<'a> World<'a> {
         };
         let def = m.definition.expect("mountable animal");
         self.mount_powered()
-            && m.disabled_until() <= self.elapsed_moves
-            && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0
+            && !m.cannot_act(self.elapsed_moves)
+            && self.monster_speed(m, self.elapsed_moves) > 0
             && def.allows_water_depth(cell)
             && !(def.combat.size_penalty < 0 && has_flag(cell, "SMALL_PASSAGE"))
             && (def.flags.contains("MOUNTABLE_OBSTACLES")
@@ -529,8 +530,8 @@ impl<'a> World<'a> {
         if self.pilotable(m) && self.native_companions_enabled() {
             ensure!(
                 self.valid_mech_rider(m)
-                    && m.disabled_until() <= self.elapsed_moves
-                    && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0,
+                    && !m.cannot_act(self.elapsed_moves)
+                    && self.monster_speed(m, self.elapsed_moves) > 0,
                 "mech needs a battery and free hands for its built-in weapon"
             );
             return Ok(i);
@@ -550,8 +551,7 @@ impl<'a> World<'a> {
             "animal overloaded"
         );
         ensure!(
-            m.disabled_until() <= self.elapsed_moves
-                && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0,
+            !m.cannot_act(self.elapsed_moves) && self.monster_speed(m, self.elapsed_moves) > 0,
             "animal unable to move"
         );
         Ok(i)

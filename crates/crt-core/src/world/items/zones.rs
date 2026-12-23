@@ -11,14 +11,18 @@ use crate::Point;
 #[derive(Clone, Debug)]
 pub(in crate::world) struct Ground {
     pub(super) batches: BTreeMap<u64, Batch>,
-    pub(super) stacks: HashMap<Point, Vec<(Item, u16)>>,
+    pub(super) stacks: HashMap<Point, Vec<(Item, u32)>>,
 }
 
 impl Items {
     /// A freshly generated map has only ground placements. Offset its id
     /// space once, including child liquids and all members of a batch.
     /// Keep totals global so later pickups in either map cannot overflow.
-    pub(in crate::world) fn register_ground(&mut self, incoming: Self) -> Result<Ground> {
+    pub(in crate::world) fn register_ground(
+        &mut self,
+        incoming: Self,
+        limit: u32,
+    ) -> Result<Ground> {
         let offset = self.last_id;
         let last = offset
             .checked_add(incoming.last_id)
@@ -30,6 +34,7 @@ impl Items {
             q.total = q
                 .total
                 .checked_add(added.total)
+                .filter(|&total| total <= limit)
                 .with_context(|| format!("too many {kind:?} items across zones"))?;
         }
         let batches = incoming
@@ -104,6 +109,13 @@ impl Items {
 }
 
 impl Ground {
+    fn empty() -> Self {
+        Self {
+            batches: BTreeMap::new(),
+            stacks: HashMap::new(),
+        }
+    }
+
     pub(in crate::world) fn parked_kind(&self, id: u64) -> Option<Item> {
         let (&first, batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some(batch.kind)
@@ -122,8 +134,8 @@ impl World<'_> {
         count: u16,
         age: u64,
     ) {
-        // Quantities across all maps use u16. As with ordinary death loot,
-        // skip a pile if a modded world cannot represent another stack.
+        // Totals across all maps have a limit (16 bits in an earlier game). As
+        // with ordinary death loot, skip a pile that would pass it.
         let Ok(first) = self.insert_items(kind, count, Some(pos)) else {
             return;
         };
@@ -163,11 +175,12 @@ impl World<'_> {
                 continue;
             };
             let pos = batch.position.expect("batch on the floor");
-            self.items.remove_ground(pos, batch.kind, batch.count);
+            self.items
+                .remove_ground(pos, batch.kind, u32::from(batch.count));
             Items::add_to_stacks(
                 ground.stacks.entry(pos).or_default(),
                 batch.kind,
-                batch.count,
+                u32::from(batch.count),
             );
             ground.batches.insert(id, batch);
         }
@@ -177,10 +190,35 @@ impl World<'_> {
 /// The items of one floor, by id and by square.
 type Piles<'g> = (
     &'g mut BTreeMap<u64, Batch>,
-    &'g mut HashMap<Point, Vec<(Item, u16)>>,
+    &'g mut HashMap<Point, Vec<(Item, u32)>>,
 );
 
 impl World<'_> {
+    /// Run `place` with a visited floor as the active map and ground, so that
+    /// every rule of item placement holds there too.
+    pub(in crate::world) fn on_floor<T>(
+        &mut self,
+        zone: &str,
+        place: impl FnOnce(&mut Self) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        if zone == self.active_zone() {
+            return place(self);
+        }
+        let mut floor = self.zones.parked.remove(zone).context("visited floor")?;
+        let parked = std::sync::Arc::make_mut(&mut floor);
+        std::mem::swap(&mut self.map, &mut parked.map);
+        let ground = std::mem::replace(&mut parked.ground, Ground::empty());
+        let active = self.items.change_ground(ground);
+        let name = self.zones.active.replace(zone.to_owned());
+        let result = place(self);
+        self.zones.active = name;
+        let parked = std::sync::Arc::make_mut(&mut floor);
+        parked.ground = self.items.change_ground(active);
+        std::mem::swap(&mut self.map, &mut parked.map);
+        self.zones.parked.insert(zone.to_owned(), floor);
+        result
+    }
+
     /// Everything on a square falls to a square of another visited map. The
     /// items keep their ids, contents, age and wear.
     pub(in crate::world) fn drop_ground(
@@ -210,7 +248,7 @@ impl World<'_> {
         for (id, mut batch) in fallen.batches {
             batch.position = Some(landing);
             let pile = stacks.entry(landing).or_default();
-            Items::add_to_stacks(pile, batch.kind, batch.count);
+            Items::add_to_stacks(pile, batch.kind, u32::from(batch.count));
             batches.insert(id, batch);
         }
     }

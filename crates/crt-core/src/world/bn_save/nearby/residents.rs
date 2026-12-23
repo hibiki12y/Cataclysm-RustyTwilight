@@ -50,8 +50,9 @@ impl Inventory<'_> {
         let name = row["typeid"]
             .as_str()
             .context("missing BN resident item id")?;
+        let name = super::super::items::current_id(self.data, name);
         if self.data.item_definition(name).is_none() {
-            self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
+            self.charge_item()?;
             self.warnings
                 .insert("Unknown NPC equipment was omitted.".into());
             return Ok(());
@@ -175,6 +176,8 @@ impl ResidentState {
         let mut state = Self {
             webbed: shared.webbed,
             web_walker,
+            // A plain int in BN. Temporary changes are kept apart.
+            dexterity: Some(n["dex_max"].as_f64().unwrap_or(8.0).clamp(0.0, 255.0) as u8),
             stored_kcal: kcal.min(17500),
             stomach_kcal: raw.stomach.calories,
             thirst: raw.thirst.max(-100),
@@ -225,15 +228,11 @@ impl ResidentState {
             .iter()
             .all(|k| item.get(k).is_none())
                 && !inventory.keeps_state(item)?
+                // Goods that the stock cannot hold are carried instead.
+                && stock.get(name).map_or(stock.len() < 256, |&n| n < u16::MAX)
             {
-                inventory.remaining = inventory
-                    .remaining
-                    .checked_sub(1)
-                    .context("too many BN items")?;
-                let units = stock.entry(name.into()).or_default();
-                *units = units
-                    .checked_add(1)
-                    .context("excessive BN merchant inventory")?;
+                inventory.charge_item()?;
+                *stock.entry(name.into()).or_default() += 1;
             } else {
                 inventory.resident_item(item, &mut state.carried)?;
             }

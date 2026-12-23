@@ -64,6 +64,9 @@ pub(in crate::world::bn_save) struct Parked {
     clips: Vec<cables::Clip>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cables: Vec<cables::Cable>,
+    /// Cables to the stationary grid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    grid_cables: Vec<cables::GridClip>,
     pub(in crate::world::bn_save) cargo: Vec<StartingItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cargo_parts: Vec<usize>,
@@ -76,6 +79,10 @@ pub(in crate::world::bn_save) struct Parked {
 }
 
 impl RawVehicle {
+    pub(super) fn part_count(&self) -> usize {
+        self.parts.len()
+    }
+
     pub(super) fn parse(self, at: Point, inventory: &mut Inventory<'_>) -> Result<Parked> {
         use Direction::*;
         const DIR: [Direction; 8] = [
@@ -122,6 +129,7 @@ impl RawVehicle {
             battery_j: 0,
             clips: vec![],
             cables: vec![],
+            grid_cables: vec![],
             cargo: vec![],
             cargo_parts: vec![],
             cooling_parts: vec![],
@@ -170,7 +178,9 @@ impl RawVehicle {
             let mut part = VehiclePart::new(p.id, offset, hp);
             let contents = children(&p.base)?;
             if def.flags.contains("POWER_TRANSFER") {
-                if p.flags & 32 != 0 {
+                // A broken or carried grid cable does not conduct.
+                let grid = p.flags & 32 != 0;
+                if grid && (hp == 0 || p.flags & 4 != 0) {
                     inventory
                         .warnings
                         .insert("Vehicle cables to the stationary grid are inactive.".into());
@@ -192,6 +202,7 @@ impl RawVehicle {
                         base["charges"] = item.tool_capacity.into();
                         if let Some(spool) = inventory.lasting_item(&base, None)? {
                             result.clips.push(cables::Clip {
+                                grid,
                                 mount: part.offset,
                                 remote,
                                 pivot,
@@ -210,7 +221,7 @@ impl RawVehicle {
                 let level = match contents {
                     [] => count(&p.base)?.unwrap_or(0),
                     [cell] if cell["typeid"] == "battery" => {
-                        count(cell)?.context("missing BN battery charge")?
+                        inventory.child_charges(cell, battery.capacity)?
                     }
                     _ => anyhow::bail!("invalid BN vehicle battery"),
                 };
@@ -229,7 +240,9 @@ impl RawVehicle {
                             .context("missing BN fuel id")?
                             .to_owned(),
                     );
-                    part.charges = count(fuel)?.context("missing BN fuel amount")?;
+                    // A tank is far wider than a portable vessel: keep
+                    // every charge, also the default of a fuel without one.
+                    part.charges = inventory.child_charges(fuel, u32::MAX)?;
                     part.liquid = tanks::read(fuel, inventory)?;
                 } else {
                     ensure!(contents.is_empty(), "multiple BN vehicle fuels");
