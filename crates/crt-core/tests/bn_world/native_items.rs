@@ -291,6 +291,10 @@ fn native_items_with_a_label_are_not_sold() {
             {"typeid":"hammer"}
         ]);
     });
+    // As in BN, a neighbor without clothes has no room to take anything.
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["worn"] = json!([{"typeid":"backpack"}]);
+    });
     let save = files.load().unwrap();
     drop(files);
     let mut w = start(&save);
@@ -303,7 +307,14 @@ fn native_items_with_a_label_are_not_sold() {
     assert!(w.interact_npc(1, NpcAction::Sell(labeled[0])).is_err());
     assert_eq!(state(&w), before);
     let stock = w.npc(1).unwrap().stock.get("hammer").copied().unwrap_or(0);
-    w.interact_npc(1, NpcAction::Sell(plain[0])).unwrap();
+    // A stranger owes nothing, so the player gives the value away.
+    let deal = crt_core::community::Deal {
+        give: [plain[0]].into(),
+        forgive: true,
+        ..Default::default()
+    };
+    w.interact_npc(1, NpcAction::Barter { deal, lesson: None })
+        .unwrap();
     assert_eq!(w.npc(1).unwrap().stock["hammer"], stock + 1);
     assert_eq!(vars(&w, labeled[0]), json!({"item_label":"Ada"}));
 }

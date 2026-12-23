@@ -502,7 +502,11 @@ fn trade_effects_need_credit_and_goods() {
         {"text":"gift","topic":"TALK_GUIDE","effect":"give_equipment"},
         {"text":"trade","topic":"TALK_DONE","effect":"start_trade"}
     ]))]));
-    let setup = Setup::new(&rules, "guide");
+    // The prices of the release before trading several goods at once.
+    let setup = Setup {
+        wave: Wave::of_release("0.209.0"),
+        ..Setup::new(&rules, "guide")
+    };
     let mut w = setup.start();
     open(&mut w);
     assert_eq!(lock(&w, "buy"), Some(TalkLock::Credit(300)));
