@@ -144,7 +144,7 @@ impl World<'_> {
 
     /// Returns true if the actor left the population. Damage bypasses
     /// armor, but uses the ordinary loss, loot and combat-report paths.
-    fn emp_robot(&mut self, index: usize, now: u64) -> bool {
+    fn emp_robot(&mut self, index: usize, now: u64, on_ground: bool) -> bool {
         let size = self.zombies[index]
             .definition
             .expect("electronic")
@@ -169,8 +169,11 @@ impl World<'_> {
             blocked: 0,
             dealt: damage,
         });
-        let mut blasts = Default::default();
+        let mut blasts = super::BlastQueue::default();
+        blasts.drops_first = on_ground;
         let outcome = self.damage_monster(index, &mut report, &mut blasts);
+        // A death that this blast causes in turn runs its own blast first.
+        blasts.drops_first = false;
         if outcome == Outcome::Blocked {
             return false;
         }
@@ -194,7 +197,14 @@ impl World<'_> {
         }
     }
 
-    pub(in crate::world) fn apply_pulses(&mut self, center: Point, radii: PulseRadii, now: u64) {
+    /// `on_ground` says that the charge lay on the ground or in a vehicle.
+    pub(in crate::world) fn apply_pulses(
+        &mut self,
+        center: Point,
+        radii: PulseRadii,
+        now: u64,
+        on_ground: bool,
+    ) {
         // A robot that explodes can burst a boomer, which pushes others aside.
         // The pulse still finds everybody where they stood when it went off.
         let robots = self.zombies.iter().filter(|m| m.electronic());
@@ -206,7 +216,7 @@ impl World<'_> {
             if radii
                 .emp
                 .is_some_and(|r| self.exposed(center, at, r).is_some())
-                && self.emp_robot(index, now)
+                && self.emp_robot(index, now, on_ground)
             {
                 continue;
             }

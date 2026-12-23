@@ -146,7 +146,9 @@ impl World<'_> {
         let mut salvage = self.wreck_drops(actor, excess);
         let burst = self.death_burst(actor);
         // The wreck and its rounds come after the blast of an exploding death.
-        let late = matches!(burst, Burst::Pressure(..)) && self.blast_damage_enabled();
+        let late = matches!(burst, Burst::Pressure(..))
+            && self.blast_damage_enabled()
+            && !blasts.drops_first;
         let armed = self.advanced_tactics_enabled() && actor.armed();
         let stored = actor.stored_pet_items().collect::<Vec<_>>();
         let cargo = actor

@@ -500,8 +500,8 @@ fn a_death_blast_damages_what_is_around() {
 }
 
 /// The mini-tank explodes and then leaves its wreck and rounds. BN runs the
-/// death function EXPLODE before BROKEN, so its own blast, also one that
-/// follows from the survivor's, cannot set the rounds off. A later blast can.
+/// death function EXPLODE before BROKEN, so its own blast cannot set the rounds
+/// off. A grenade that kills the tank goes on after that and sets them off.
 #[test]
 fn a_tank_drops_its_rounds_after_its_blast() {
     let start = || {
@@ -518,12 +518,38 @@ fn a_tank_drops_its_rounds_after_its_blast() {
             assert!(w.kill_monster(0));
         }
         // BN puts the rounds on the square east of the wreck.
-        assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), 25, "{by_blast}");
+        let kept = if by_blast { 0 } else { 25 };
+        assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), kept, "{by_blast}");
         assert_eq!(count(&w, CENTER, "broken_uafv_xm246e1"), 1);
         assert!(w.zombies.is_empty());
         reload(&w, start());
         set_off(&mut w, "grenade_act");
         assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), 0);
+    }
+}
+
+/// BN holds blasts back while it processes the items on the ground. A tank
+/// that an EMP grenade lying there kills therefore drops its rounds first, and
+/// its blast sets them off. A grenade in the hand is not held back.
+#[test]
+fn a_tank_killed_from_the_ground_loses_its_rounds() {
+    for on_ground in [true, false] {
+        let start = || {
+            let mut w = yard(Wave::CURRENT, &[]);
+            w.enable_robot_pulses(5).unwrap();
+            w.spawn_monster(CENTER, "mon_uafv_xm246e1").unwrap();
+            w
+        };
+        let mut w = start();
+        w.zombies[0].hp = 1;
+        let tool = w.map.catalog().item_kind("grenade_emp_act").unwrap();
+        let radii = w.pulse_radii(tool).unwrap();
+        w.apply_pulses(CENTER, radii, 0, on_ground);
+        assert!(w.zombies.is_empty());
+        assert_eq!(count(&w, CENTER, "broken_uafv_xm246e1"), 1);
+        let kept = if on_ground { 0 } else { 25 };
+        assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), kept, "{on_ground}");
+        reload(&w, start());
     }
 }
 
