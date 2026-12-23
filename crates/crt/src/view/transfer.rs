@@ -167,6 +167,21 @@ pub(crate) fn no_hold() -> Message {
     warning(("손이 닿는 화물칸이 없습니다.", "No cargo hold in reach."))
 }
 
+/// The only hold in reach is the source.
+pub(crate) fn no_other_hold() -> Message {
+    warning((
+        "손이 닿는 다른 화물칸이 없습니다.",
+        "No other cargo hold in reach.",
+    ))
+}
+
+pub(crate) fn no_hold_there() -> Message {
+    warning((
+        "그 칸에는 손이 닿는 화물칸이 없습니다.",
+        "No cargo hold in reach on that square.",
+    ))
+}
+
 /// Why hauling does not start, in BN's words.
 pub(crate) fn no_haul(block: HaulBlock) -> Message {
     warning(match block {

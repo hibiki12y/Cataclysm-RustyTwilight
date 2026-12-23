@@ -46,7 +46,7 @@ use crate::{
         Button, Desk, Input, Refused, Reply,
     },
     compat::Notice,
-    controls::{Mode, Session},
+    controls::{panels::Said, Mode, Session},
     translate::{Languages, Locale, LOCALES},
     view::{snapshot::Snapshot, Language, View},
 };
@@ -494,10 +494,14 @@ impl Client {
                     (Refused::Slot, _) => {
                         format!("{}  {}", tr("슬롯 오류", "Slot error"), refusal.detail)
                     }
-                    (Refused::NotNow | Refused::Text, language) if language.korean() => {
-                        "지금은 이 조작을 할 수 없습니다.".into()
+                    (Refused::NotNow | Refused::Text, language) => {
+                        match refusal.detail.downcast_ref::<Said>() {
+                            // The game has words for this one.
+                            Some(Said(answer)) => answer.text(language).into(),
+                            None if language.korean() => "지금은 이 조작을 할 수 없습니다.".into(),
+                            None => refusal.detail.to_string(),
+                        }
                     }
-                    (Refused::NotNow | Refused::Text, _) => refusal.detail.to_string(),
                 });
             }
         }
@@ -1009,8 +1013,10 @@ mod camera_tests {
 mod keyboard_tests {
     use super::*;
     use crate::client::tests::{campaign, encode, Table};
+    use crate::controls::transfer::item_row;
     use crate::controls::Notice;
     use crate::mission::CampaignRules;
+    use crt_core::TransferPlace;
 
     /// The state of the window without a window, sound or saved settings.
     pub(in crate::graphics) fn client() -> Client {
@@ -1452,6 +1458,56 @@ mod keyboard_tests {
         });
         assert_eq!(client.error, None);
         assert_eq!(session.commands(), "a");
+    }
+
+    /// What: the window says why a transfer moved nothing, in its language.
+    /// Why: it drew a general refusal over the reason. How: choose to move a
+    /// built-in gun, which stays, by key and by typed text in both languages.
+    #[test]
+    fn a_transfer_that_moves_nothing_says_why() {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let world = &mut session.mission.world;
+        let here = world.player();
+        let at = (here.x - 1..=here.x + 1)
+            .flat_map(|x| (here.y - 1..=here.y + 1).map(move |y| Point { x, y }))
+            .find(|&at| world.place_item_by_id(at, "bio_laser_gun", 1).is_ok())
+            .unwrap();
+        let items = world.place_items(TransferPlace::Ground(at));
+        let gun = item_row(items.into_iter().max().unwrap()).unwrap();
+        let mut table = Table::new(&session);
+        session.open_panel("transfer").unwrap();
+        // The cursor is saved with the game, so it goes to the row first.
+        session.pick("transfer", gun, ' ').unwrap();
+        let before = encode(&session);
+        let choose = |action| client::Command::Choose {
+            panel: "transfer".into(),
+            row: gun,
+            action,
+        };
+        let key = |key| client::Command::Key { key };
+        table.with_storage(|_, _, storage| {
+            for (language, text) in [
+                (
+                    Language::Ko,
+                    "1개를 옮기지 못했습니다. 옮길 수 없는 물품입니다.",
+                ),
+                (Language::En, "Nothing moved, left 1. Cannot be moved."),
+            ] {
+                client.language = language;
+                let reply = client.send(choose('b'), &mut session, storage);
+                assert!(matches!(reply, Reply::Refused(_)));
+                assert_eq!(client.error.as_deref(), Some(text));
+
+                let _ = client.send(choose('c'), &mut session, storage);
+                let _ = client.send(key('b'), &mut session, storage);
+                let reply = client.send(key('\n'), &mut session, storage);
+                assert!(matches!(reply, Reply::Refused(_)));
+                assert_eq!(client.error.as_deref(), Some(text));
+                let _ = client.send(key('\u{1b}'), &mut session, storage);
+            }
+        });
+        assert!(encode(&session) == before);
     }
 
     fn index(id: &str) -> usize {

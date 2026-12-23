@@ -10,7 +10,10 @@ use super::{
 };
 use crate::{
     messages::Message,
-    view::transfer::{cannot_put, hauled, list, moved, no_haul, no_hold, same_place, stayed},
+    view::transfer::{
+        cannot_put, hauled, list, moved, no_haul, no_hold, no_hold_there, no_other_hold,
+        same_place, stayed,
+    },
 };
 
 pub(crate) const PANEL: PanelDef = PanelDef {
@@ -167,7 +170,7 @@ fn parse(world: &World, text: &str) -> Result<(Option<u32>, Place)> {
     let place = if place == "b" {
         Place::Bag
     } else if let Some(digit) = place.strip_prefix('v') {
-        hold_at(world, square(digit)?).ok_or_else(|| said(no_hold()))?
+        hold_at(world, square(digit)?).ok_or_else(|| said(no_hold_there()))?
     } else {
         Place::Ground(square(place)?)
     };
@@ -197,7 +200,11 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let ids = group.clone().unwrap_or_else(|| world.place_items(from));
             // One that takes something first, then the one underfoot.
             found.sort_by_key(|&(place, at, _)| (!world.transfer_fits(&ids, place), at != here));
-            let first = found.first().ok_or_else(|| said(no_hold()))?;
+            let none = || match from {
+                Place::Hold { .. } => no_other_hold(),
+                _ => no_hold(),
+            };
+            let first = found.first().ok_or_else(|| said(none()))?;
             (None, first.0)
         }
         Deed::Act('x') => {
@@ -607,9 +614,36 @@ mod tests {
         assert!(game.key('\n').is_err());
         check_answer(
             &game,
-            "손이 닿는 화물칸이 없습니다.",
-            "No cargo hold in reach.",
+            "그 칸에는 손이 닿는 화물칸이 없습니다.",
+            "No cargo hold in reach on that square.",
         );
+    }
+
+    /// What: the hold action on a row of the only hold says that there is no
+    /// other one. Why: it said that none was in reach beside a listed hold.
+    /// How: move a rock into the cart, then choose its row for a hold again.
+    #[test]
+    fn the_only_hold_is_not_called_out_of_reach() {
+        let (mut game, ids, _) = with_cart(&["rock"]);
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        send(&mut table, choose(row(ids[0]), 'v'), &mut game);
+        let before = encode(&game);
+        let command: Command = serde_json::from_value(choose(row(ids[0]), 'v')).unwrap();
+        table.refused(command, &mut game, Refused::NotNow);
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let text = language.text(
+                "손이 닿는 다른 화물칸이 없습니다.",
+                "No other cargo hold in reach.",
+            );
+            let frame = view.frame(&game, 80, 24);
+            assert!(frame.lines().nth(2).unwrap().contains(text), "{frame}");
+        }
+        assert!(encode(&game) == before);
     }
 
     /// BN looks at all that lies on a square with a cart: loose liquid keeps
