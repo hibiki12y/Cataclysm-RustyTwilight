@@ -49,6 +49,11 @@ impl World<'_> {
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),
             "inaccessible cargo"
         );
+        self.shelve(id);
+        Ok(())
+    }
+    /// The move of [`Self::store_cargo`] for a caller that has checked reach.
+    pub(in crate::world) fn shelve(&mut self, id: u64) {
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {
@@ -62,7 +67,6 @@ impl World<'_> {
                 .carried -= u32::from(batch.count);
         }
         self.items.cargo.insert(id, batch);
-        Ok(())
     }
     /// Preflight the same constraints for the selection and its execution.
     pub(in crate::world) fn validate_cargo_split(&self, id: u64, count: u16) -> Result<u16> {

@@ -303,6 +303,11 @@ impl World<'_> {
     }
 
     pub(super) fn arrive(&mut self, target: Point) {
+        self.move_in(target, true);
+    }
+
+    /// [`Self::arrive`], or the same walk without collecting anything.
+    pub(super) fn move_in(&mut self, target: Point, collect: bool) {
         let moved = self.player != target;
         if moved {
             self.leave_scent();
@@ -312,7 +317,7 @@ impl World<'_> {
             // game::place_player resolves the mount before the avatar's field pass.
             self.zombies[i].position = target;
             self.enter_monster_web(i);
-        } else if self.collects_at(target) && self.map.faction_owner(target).is_none() {
+        } else if collect && self.collects_at(target) && self.map.faction_owner(target).is_none() {
             let leave: Vec<Item> = self
                 .items_at(target)
                 .iter()

@@ -22,13 +22,30 @@ pub struct LootItem {
     perishable: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Whether the one who searches can get to a square.
+pub type Reach<'s> = &'s dyn Fn(&ZoneSquare) -> bool;
+
+#[derive(Clone, Copy)]
 pub struct ZoneSearch<'s> {
     pub from: &'s ZoneSquare,
     pub range: u32,
     /// Look at other floors of the same area too.
     pub any_floor: bool,
     pub faction: &'s str,
+    /// Squares that this refuses do not exist for the search.
+    pub reach: Option<Reach<'s>>,
+}
+
+impl std::fmt::Debug for ZoneSearch<'_> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("ZoneSearch")
+            .field("from", &self.from)
+            .field("range", &self.range)
+            .field("any_floor", &self.any_floor)
+            .field("faction", &self.faction)
+            .field("reach", &self.reach.is_some())
+            .finish()
+    }
 }
 
 impl<'s> ZoneSearch<'s> {
@@ -39,6 +56,7 @@ impl<'s> ZoneSearch<'s> {
             range: RANGE,
             any_floor: false,
             faction: YOUR_FOLLOWERS,
+            reach: None,
         }
     }
 }
@@ -157,6 +175,7 @@ impl World<'_> {
                 map: from.map.clone(),
                 at,
             })
+            .filter(move |square| search.reach.map_or(true, |reach| reach(square)))
             .filter(move |square| {
                 item.map_or(true, |item| {
                     !self.has_loot_zone("LOOT_CUSTOM", square, YOUR_FOLLOWERS)

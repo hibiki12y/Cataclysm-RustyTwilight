@@ -55,7 +55,21 @@ impl<'a> Map<'a> {
 
     /// One flood for all possible start squares, using the same doors and diagonals as A*.
     pub(crate) fn connected_to(&self, from: Point) -> impl Fn(Point) -> bool + '_ {
+        self.connected_around(from, [])
+    }
+
+    /// [`Self::connected_to`] that walks around the given squares. The start
+    /// may be one of them.
+    pub(crate) fn connected_around(
+        &self,
+        from: Point,
+        avoid: impl IntoIterator<Item = Point>,
+    ) -> impl Fn(Point) -> bool + '_ {
         let mut seen = vec![false; self.cells.len()];
+        let mut closed = vec![false; self.cells.len()];
+        for index in avoid.into_iter().filter_map(|p| self.index(p)) {
+            closed[index] = true;
+        }
         let mut pending = Vec::new();
         if let Some(index) = self
             .index(from)
@@ -70,7 +84,7 @@ impl<'a> Map<'a> {
                     continue;
                 };
                 let Some(i) = self.index(next) else { continue };
-                if !seen[i] && self.passage(self.cells[i]).is_some() {
+                if !seen[i] && !closed[i] && self.passage(self.cells[i]).is_some() {
                     seen[i] = true;
                     pending.push(next);
                 }

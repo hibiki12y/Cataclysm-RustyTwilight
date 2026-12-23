@@ -576,6 +576,10 @@ impl BnSave {
             items: Budget::new(ImportLimit::WorldItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: MAX_STATE_BYTES,
+            owner: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::UI_LOOT_SORTING))
+                .then_some(save.name.as_str()),
         };
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;

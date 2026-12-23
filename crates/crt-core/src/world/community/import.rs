@@ -439,6 +439,7 @@ impl World<'_> {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
         npc.features.bile = None;
+        npc.features.fetched = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

@@ -172,7 +172,10 @@ impl Inventory<'_> {
         let mut unreadable = false;
         for (name, text) in self.unread(row) {
             match text {
-                Some(text) => {
+                Some(mut text) => {
+                    if name == "activity_var" && self.owner == Some(text.as_str()) {
+                        text = crate::world::chores::SURVIVOR_MARK.into();
+                    }
                     vars.insert(name.clone(), text);
                 }
                 None => unreadable = true,
@@ -284,6 +287,7 @@ mod tests {
             items: Budget::new(ImportLimit::WorldItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: 0,
+            owner: None,
         };
         let (mut guns, mut typed) = (0, 0);
         for id in data.item_ids() {
@@ -303,5 +307,38 @@ mod tests {
             assert!(inventory.keeps_state(&raw).unwrap(), "{id}");
         }
         assert!(guns > 100 && typed > 20, "{guns} guns, {typed} with values");
+    }
+
+    /// Why: the mark of the survivor becomes the mark of CRT, so that "tidy
+    /// up" finds the item after the import. Other names and earlier campaigns
+    /// keep the text of BN. How: read one item with and without an owner.
+    #[test]
+    fn the_mark_of_the_survivor_is_renamed() {
+        let data = crate::catalog::checkout::data();
+        for (owner, name, mark) in [
+            (Some("Kim"), "Kim", "@survivor"),
+            (Some("Kim"), "Ann", "Ann"),
+            (None, "Kim", "Kim"),
+        ] {
+            let mut warnings = Default::default();
+            let mut inventory = Inventory {
+                turn: 0,
+                native_world: true,
+                cataclysm: 0,
+                data,
+                warnings: &mut warnings,
+                remaining: 0,
+                state_bytes: usize::MAX,
+                owner,
+            };
+            let raw = json!({"typeid":"hammer","item_vars":{"activity_var":name}});
+            let row = Row::read(&raw, data, true, 0).unwrap();
+            let state = inventory.unread_state(&row).unwrap();
+            let text = serde_json::to_string(&state).unwrap();
+            assert!(
+                text.contains(&format!(r#""activity_var":"{mark}""#)),
+                "{text}"
+            );
+        }
     }
 }

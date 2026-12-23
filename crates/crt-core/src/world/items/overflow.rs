@@ -559,13 +559,13 @@ impl World<'_> {
         ids.sort_unstable();
         let mut ends = Vec::new();
         for id in ids {
-            self.relocate(id, from, to);
+            self.move_loose(id, from, to);
             let square = self.arrival_square(to, id);
             // BN loses an item that fits nowhere, a folded vehicle too. CRT
             // numbers vehicles by their place in the list and cannot remove
             // one, so the package stays with the survivor.
             if square.is_none() && self.folded_dimensions(id).is_some() {
-                self.relocate(id, to, self.player);
+                self.move_loose(id, to, self.player);
                 ends.push(self.player);
                 continue;
             }
@@ -582,7 +582,7 @@ impl World<'_> {
     }
 
     /// Put one physical item on another square, without any limit.
-    fn relocate(&mut self, id: u64, from: Point, to: Point) {
+    fn move_loose(&mut self, id: u64, from: Point, to: Point) {
         let batch = self.items.isolate(id);
         let (kind, count) = (batch.kind, batch.count);
         batch.position = Some(to);

@@ -36,6 +36,7 @@ mod radio;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
+pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(super) mod snapshot;
 mod tailoring;
