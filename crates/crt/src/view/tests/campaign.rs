@@ -476,7 +476,9 @@ fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
     assert_eq!(count(&loud), 0);
     quiet.replay("~3").unwrap();
     assert_eq!(count(&quiet), 0);
-    loud.replay(":*6.~3").unwrap();
+    // West: a resident stands on the next square east, and aiming at them
+    // would turn them hostile and cut the wait short.
+    loud.replay(":*4.~3").unwrap();
     assert_eq!(count(&loud), 4);
     let report = crate::report(&loud.mission);
     assert_eq!(
