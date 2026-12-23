@@ -95,9 +95,10 @@ fn game(ids: &[&str], power: u64) -> World<'static> {
 /// Load the saved text, so that nothing that is not saved comes along.
 fn resume(mut fresh: World<'static>, source: &World) -> World<'static> {
     fresh
-        .restore_snapshot(&serde_json::from_value(saved(source)).unwrap(), |_| {
-            unreachable!()
-        })
+        .restore_snapshot(
+            &serde_json::from_value(saved(source)).unwrap(),
+            |_| unreachable!(),
+        )
         .unwrap();
     assert_eq!(saved(&fresh), saved(source));
     fresh
@@ -170,8 +171,14 @@ fn recycler_halves_hunger_and_thirst() {
     };
     let plain = spent(&[]);
     let recycled = spent(&["bio_recycler"]);
-    assert!((plain.0 / 2 - recycled.0).abs() <= plain.0 / 20, "{plain:?} {recycled:?}");
-    assert!((plain.1 / 2 - recycled.1).abs() <= plain.1 / 10, "{plain:?} {recycled:?}");
+    assert!(
+        (plain.0 / 2 - recycled.0).abs() <= plain.0 / 20,
+        "{plain:?} {recycled:?}"
+    );
+    assert!(
+        (plain.1 / 2 - recycled.1).abs() <= plain.1 / 10,
+        "{plain:?} {recycled:?}"
+    );
 }
 
 /// BN takes 100 J when the active purifier is switched on, nothing in the
@@ -328,7 +335,10 @@ fn shakes_drain_power() {
 fn itching() {
     let (w, _) = first_event(|| game(&["bio_itchy"], 0));
     assert_eq!(w.implant_sign().unwrap().kind, SignKind::Itching);
-    let itch = w.native_modifiers().find(|e| e.id == "formication").unwrap();
+    let itch = w
+        .native_modifiers()
+        .find(|e| e.id == "formication")
+        .unwrap();
     assert_eq!(itch.intelligence, -1);
 }
 
@@ -359,7 +369,10 @@ fn trip_gives_visuals() {
 fn discharge_takes_power() {
     let (w, _) = first_event(|| game(&["bio_dis_shock"], 100_000));
     assert_eq!(w.implant_sign().unwrap().kind, SignKind::Discharged);
-    assert_eq!((w.bionic_power_j(), w.injuries().unwrap().pain()), (90_000, 1));
+    assert_eq!(
+        (w.bionic_power_j(), w.injuries().unwrap().pain()),
+        (90_000, 1)
+    );
 }
 
 /// The glowing light costs 1 kJ and lights the square for 300 seconds.
@@ -394,8 +407,8 @@ fn glow_lights_the_night() {
 fn data_faults_encumber() {
     let w = game(&DATA_FAULTS, 0);
     for part in [
-        "eyes", "mouth", "torso", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r",
-        "foot_l", "foot_r",
+        "eyes", "mouth", "torso", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r", "foot_l",
+        "foot_r",
     ] {
         assert_eq!(w.implant_encumbrance(part), 10, "{part}");
     }
@@ -499,6 +512,21 @@ fn altered_saves_are_refused() {
     assert!(!refused(make(), good));
 }
 
+/// Change the water record of the only body in a save.
+fn set_water(value: &mut Value, left: u16) -> bool {
+    match value {
+        Value::Object(map) => match map.get_mut("water_left") {
+            Some(old) => {
+                *old = json!(left);
+                true
+            }
+            None => map.values_mut().any(|v| set_water(v, left)),
+        },
+        Value::Array(list) => list.iter_mut().any(|v| set_water(v, left)),
+        _ => false,
+    }
+}
+
 /// The extractor draws one charge per 500 ml of a body. A partial draw costs
 /// 20 kJ and records the rest, and a draw that takes everything is free and
 /// leaves no record, as in BN.
@@ -534,14 +562,14 @@ fn water_from_a_body() {
     assert_eq!(body.water_left, Some(400 - drawn));
     assert!(w.extract_water(slot).is_err(), "the bottle is full");
     let resumed = resume(make(), &w);
-    assert_eq!(resumed.water_in(resumed.corpses().next().unwrap()), 400 - drawn);
+    assert_eq!(
+        resumed.water_in(resumed.corpses().next().unwrap()),
+        400 - drawn
+    );
     for left in [0, 400] {
         let mut bad = saved(&w);
-        *bad.pointer_mut("/lifecycle/remains/water_left").unwrap_or(&mut Value::Null) =
-            json!(left);
-        if bad != saved(&w) {
-            assert!(refused(make(), bad), "{left}");
-        }
+        assert!(set_water(&mut bad, left), "no record to alter");
+        assert!(refused(make(), bad), "{left}");
     }
 }
 

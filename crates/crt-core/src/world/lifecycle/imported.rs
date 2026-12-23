@@ -6,15 +6,15 @@
 //! that rises is an ordinary birth from then on, and its record only names
 //! the creature. Thus one of them is there at a time, never both.
 
-use crate::world::{
-    bionics::{marked_volume, whole_water},
-    gates,
-};
 use super::{
     births::{BirthCause, Newborn},
     distance,
     offspring::Side,
     Corpse, Lifecycle, Monster, Population, SlotRange, World, HOUR, MOVES_PER_TURN,
+};
+use crate::world::{
+    bionics::{marked_volume, whole_water},
+    gates,
 };
 use crate::{
     character::CorpseState, fingerprint::Fingerprint, random::Random, MonsterDefinition, Point,

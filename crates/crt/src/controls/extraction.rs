@@ -120,7 +120,10 @@ pub(crate) fn sign_words(kind: SignKind, language: Language) -> &'static str {
         SignKind::Shaking => tr("합선으로 몸이 떨립니다", "A short circuit makes you shake"),
         SignKind::Itching => tr("고장 난 장치가 가렵습니다", "A faulty implant itches"),
         SignKind::Scratching => tr("가려운 곳을 긁습니다", "You scratch yourself"),
-        SignKind::Discharged => tr("장치가 방전되며 아픕니다", "An implant discharges and hurts"),
+        SignKind::Discharged => tr(
+            "장치가 방전되며 아픕니다",
+            "An implant discharges and hurts",
+        ),
         SignKind::Glowing => tr("피부 밑에서 빛이 납니다", "Something glows under your skin"),
         SignKind::PoweredDown => tr("장치의 전력이 끊겼습니다", "An implant powers down"),
     }
@@ -185,7 +188,10 @@ mod tests {
                     color: false,
                 };
                 let frame = view.frame(game, cols, rows);
-                assert!(frame.lines().all(|l| l.width() <= usize::from(cols)), "{frame}");
+                assert!(
+                    frame.lines().all(|l| l.width() <= usize::from(cols)),
+                    "{frame}"
+                );
                 let packed = |text: &str| text.split_whitespace().collect::<String>();
                 for &(ko, en) in shown {
                     let text = language.text(ko, en);
@@ -212,7 +218,10 @@ mod tests {
             game.replay(".").unwrap();
         }
         assert_eq!(game.mission.world.exposure().unwrap().radiation, 25);
-        check(&game, &[("방사능 정화 주기 완료", "Scrubbing cycle complete")]);
+        check(
+            &game,
+            &[("방사능 정화 주기 완료", "Scrubbing cycle complete")],
+        );
     }
 
     /// The extraction list is empty without a body and says why. With a body

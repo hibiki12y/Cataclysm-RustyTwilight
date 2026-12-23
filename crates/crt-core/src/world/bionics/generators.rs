@@ -19,9 +19,9 @@ impl Devices {
     pub(super) fn validate(&self, data: &Catalog, state: &Bionics) -> Result<()> {
         let switch = |id: &String| {
             state.installed.contains_key(id)
-                && data.bionic(id).is_some_and(|b| {
-                    data.added_bionic(b, state.wave) == Some(Kind::Switch)
-                })
+                && data
+                    .bionic(id)
+                    .is_some_and(|b| data.added_bionic(b, state.wave) == Some(Kind::Switch))
         };
         let generator = |id: &String| {
             state.installed.contains_key(id)

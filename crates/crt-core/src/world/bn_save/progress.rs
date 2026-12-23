@@ -181,14 +181,9 @@ impl Progress {
         }
         for module in input.my_bionics {
             ensure!(valid_id(&module.id), "invalid BN implant id");
-            let Some(b) = data
-                .bionic(&module.id)
-                .filter(|b| {
-                    data.bionic_support(b, Some(wave))
-                        || b.food_parasite_immune
-                        || b.taste_blocker()
-                })
-            else {
+            let Some(b) = data.bionic(&module.id).filter(|b| {
+                data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
+            }) else {
                 warnings.insert("Unsupported bionic modules were omitted.".into());
                 continue;
             };
@@ -260,14 +255,13 @@ impl Progress {
             Bionics::validate_fuel(data, &result.implants, &result.fuel)?;
         }
         result.power_j = u64::from(crate::catalog::joules(&input.power_level)?);
-        let capacity =
-            Bionics::check_import(
-                data,
-                &result.implants,
-                &result.active,
-                result.power_j,
-                Some(wave),
-            )?;
+        let capacity = Bionics::check_import(
+            data,
+            &result.implants,
+            &result.active,
+            result.power_j,
+            Some(wave),
+        )?;
         if !input.max_power_level.is_null() {
             let limit = u64::from(crate::catalog::joules(&input.max_power_level)?);
             ensure!(result.power_j <= limit, "BN power exceeds stated capacity");

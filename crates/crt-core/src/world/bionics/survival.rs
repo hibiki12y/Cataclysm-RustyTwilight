@@ -107,9 +107,7 @@ impl World<'_> {
 
     /// Whether the player can run the device once.
     pub fn bionic_runs(&self, b: &Bionic) -> bool {
-        self.survival_implants()
-            && added_kind(&b.id) == Some(Kind::Once)
-            && self.has_bionic(&b.id)
+        self.survival_implants() && added_kind(&b.id) == Some(Kind::Once) && self.has_bionic(&b.id)
     }
 
     /// BN removes a canceled trait at the operation and never gives it back.
@@ -172,10 +170,7 @@ impl World<'_> {
     /// The power of the device, if it is installed and can be run once.
     fn once_cost(&self, id: &str) -> Result<u64> {
         let b = self.map.catalog().bionic(id).context("unknown bionic")?;
-        ensure!(
-            self.hp > 0 && self.bionic_runs(b),
-            "cannot run this bionic"
-        );
+        ensure!(self.hp > 0 && self.bionic_runs(b), "cannot run this bionic");
         let cost = u64::from(b.activation_j);
         ensure!(self.bionic_power_j() >= cost, "insufficient power");
         Ok(cost)
@@ -353,6 +348,9 @@ mod tests {
         let ids = [0, 44, 45, 52, 53, 64, 65, 76, 77, 88, 89, 100]
             .map(|roll| World::itching_part(roll).0);
         let parts = ["torso", "head", "arm_l", "arm_r", "leg_l", "leg_r"];
-        assert_eq!(ids.to_vec(), parts.iter().flat_map(|&p| [p, p]).collect::<Vec<_>>());
+        assert_eq!(
+            ids.to_vec(),
+            parts.iter().flat_map(|&p| [p, p]).collect::<Vec<_>>()
+        );
     }
 }

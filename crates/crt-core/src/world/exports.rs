@@ -4,9 +4,9 @@
 pub use super::ailments::Dose;
 pub use super::ailments::DoseOutcome;
 pub use super::ailments::NativeModifier;
-pub use super::bionics::{ImplantSign, SignKind};
 pub use super::bionics::SurgeryPreview;
 pub use super::bionics::SurgeryReport;
+pub use super::bionics::{ImplantSign, SignKind};
 pub use super::bn_save::BnSave;
 pub use super::bn_save::NativeLesson;
 pub use super::bn_save::NativeSpellPractice;

@@ -95,9 +95,7 @@ impl Bionics {
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
-                        data.bionic_support(b, wave)
-                            || b.food_parasite_immune
-                            || b.taste_blocker()
+                        data.bionic_support(b, wave) || b.food_parasite_immune || b.taste_blocker()
                     } else {
                         b.supported()
                     })

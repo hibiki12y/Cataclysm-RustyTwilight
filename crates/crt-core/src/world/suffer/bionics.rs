@@ -28,8 +28,7 @@ pub(super) const SCRUBBER: Suffering = rule(
     "bio_radscrubber",
     |w| w.survival_implants() && w.bionic_active("bio_radscrubber"),
     |w, second, _| {
-        if (w.effect_epoch() + second) % SCRUB == 0
-            && w.exposure().is_some_and(|e| e.radiation > 0)
+        if (w.effect_epoch() + second) % SCRUB == 0 && w.exposure().is_some_and(|e| e.radiation > 0)
         {
             w.reduce_radiation(10);
             w.show_sign(SignKind::Scrubbed, second);
@@ -216,6 +215,8 @@ impl World<'_> {
         let end = (self.elapsed_moves + u64::from(moves)) / SECOND;
         (self.elapsed_moves / SECOND + 1..=end)
             .find(|&second| self.implant_event_at(seed, second))
-            .map_or(moves, |second| (second * SECOND - self.elapsed_moves) as u32)
+            .map_or(moves, |second| {
+                (second * SECOND - self.elapsed_moves) as u32
+            })
     }
 }

@@ -279,8 +279,7 @@ impl Catalog {
         self.implants.expanded
     }
     pub fn surgical_bionic(&self, b: &Bionic) -> bool {
-        b.surgical()
-            || self.implant_rules() && (b.advanced_switch() || b.role(support::RULED))
+        b.surgical() || self.implant_rules() && (b.advanced_switch() || b.role(support::RULED))
     }
     pub(crate) fn surgical_switch(&self, b: &Bionic) -> bool {
         b.surgical_switch() || self.implant_rules() && b.advanced_switch()
