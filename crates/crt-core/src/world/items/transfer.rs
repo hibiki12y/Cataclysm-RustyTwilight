@@ -137,6 +137,9 @@ impl World<'_> {
     }
 
     fn reachable_hold(&self, vehicle: u32, part: usize) -> Option<Point> {
+        if !self.in_wave(gates::UI_ADVANCED_INVENTORY) {
+            return None;
+        }
         let v = self
             .vehicle(vehicle)
             .filter(|v| v.zone == self.active_zone() && v.speed == 0)?;
@@ -150,6 +153,9 @@ impl World<'_> {
     /// Ids that a transfer from here can name, ascending. Loose liquid and
     /// hidden items never move, and the bag holds no equipment.
     pub fn place_items(&self, place: TransferPlace) -> Vec<u64> {
+        if !self.in_wave(gates::UI_ADVANCED_INVENTORY) {
+            return Vec::new();
+        }
         let mut ids: Vec<u64> = match place {
             TransferPlace::Bag => self
                 .instances()

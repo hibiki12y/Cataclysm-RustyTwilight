@@ -392,3 +392,34 @@ fn a_crossing_paid_as_time_takes_the_pile_along() {
     assert_eq!(at(&w, THIRD).len(), 1);
     assert!(w.hauling());
 }
+
+/// A save between the change of map and the payment of the landing keeps the
+/// trail of the pile. Check: restore it, pay in both games and compare.
+#[test]
+fn an_unpaid_crossing_survives_a_save() {
+    let data = things();
+    let start = || {
+        let mut w = survivor(&data, '.', Some(Wave::CURRENT));
+        w.set_manual_pickup(true);
+        w
+    };
+    let mut w = start();
+    pile(&mut w, &["brick"; 2]);
+    w.toggle_haul().unwrap();
+    let other = floor(&data, '.', THIRD);
+    w.enter_zone_at("cellar", Some(other), THIRD).unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let mut copy = start();
+    for _ in 0..2 {
+        copy.give_starting_item(data.item_kind("brick").unwrap())
+            .unwrap();
+    }
+    copy.restore_snapshot(&snapshot, |_| Ok(floor(&data, '.', THIRD)))
+        .unwrap();
+    assert_eq!(save(&copy), save(&w));
+    for game in [&mut w, &mut copy] {
+        game.advance_travel(100).unwrap();
+        assert_eq!(at(game, THIRD).len(), 2);
+    }
+    assert_eq!(save(&copy), save(&w));
+}

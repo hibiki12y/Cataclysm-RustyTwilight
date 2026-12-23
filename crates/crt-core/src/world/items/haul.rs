@@ -113,6 +113,9 @@ impl World<'_> {
 
     /// Whether hauling can start here, with BN's checks in BN's order.
     pub fn haul_check(&self) -> Result<(), HaulBlock> {
+        if !self.in_wave(gates::UI_ADVANCED_INVENTORY) {
+            return Err(HaulBlock::Nothing);
+        }
         if self.mutation_powered("SHELL2") {
             return Err(HaulBlock::Shell);
         }

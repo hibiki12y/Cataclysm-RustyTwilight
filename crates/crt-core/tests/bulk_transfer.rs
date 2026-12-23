@@ -403,3 +403,37 @@ fn a_hold_without_room_does_not_fit() {
     assert!(w.transfer_fits(&[log], hold(2)));
     assert!(w.place_items(hold(1)).contains(&brick));
 }
+
+/// Rounds that merge on the ground may exceed one pack, as in BN. A save of a
+/// game without shooting must load again. Check: move two full packs of nails
+/// to one square, then save and restore.
+#[test]
+fn two_full_packs_that_merge_survive_a_save() {
+    let data = things();
+    let mut w = open(&data);
+    let (west, east) = (p(9, 10), p(11, 10));
+    put(&mut w, west, "nail", 2);
+    move_all(&mut w, Place::Ground(west), Place::Ground(east));
+    let merged = at(&w, east);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(w.item_units(merged[0].id), 200);
+    let snapshot = w.snapshot().unwrap();
+    let mut copy = open(&data);
+    copy.restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.item_units(merged[0].id), 200);
+}
+
+/// A game from before this rule answers no question about it either. Check:
+/// ask for the items of a square and of the bag, and whether a haul can start.
+#[test]
+fn an_earlier_game_offers_nothing() {
+    let data = things();
+    let mut w = world(&data, Some(Wave::of_release("0.208.0").unwrap()), &[]);
+    put(&mut w, p(9, 10), "brick", 1);
+    give(&mut w, "brick");
+    assert!(w.transfer_places().is_empty());
+    assert!(w.place_items(Place::Ground(p(9, 10))).is_empty());
+    assert!(w.place_groups(Place::Bag).is_empty());
+    assert!(w.haul_check().is_err());
+}
