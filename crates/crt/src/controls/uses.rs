@@ -322,4 +322,28 @@ mod tests {
             vec![language.text("방전", "ran out").to_owned()]
         });
     }
+
+    /// Crafting leaves no outcome of an action behind. A tool that goes out
+    /// during it must still be on the status line after a save and a load, so
+    /// the save has to keep when the action began.
+    #[test]
+    fn news_of_an_action_without_an_outcome_survives_a_load() {
+        let items = ["light_battery_cell", "flashlight"];
+        let (mut game, ids) = game(CampaignRules::default(), &items);
+        game.mission.world.set_initial_charge(ids[0], 2).unwrap();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let lamp = row_of(&game, ids[1], "transform");
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": lamp, "action": "."}),
+            &mut game,
+        );
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        game.mission.last = None;
+        game.mission.world.advance_time(100 * 100).unwrap();
+        let told = |language: Language| vec![language.text("방전", "ran out").to_owned()];
+        check_frames(&game, told);
+        check_frames(&reload(&game), told);
+    }
 }
