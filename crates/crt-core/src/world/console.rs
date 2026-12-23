@@ -320,9 +320,8 @@ impl<'a> World<'a> {
 
     /// BN `game::use_computer`, after the check of the examine action.
     fn screen_denial(&self) -> Option<TerminalDenial> {
-        let has_trait = |id| {
-            self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
-        };
+        let has_trait =
+            |id| self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id));
         let wears = |flag: &str| {
             self.worn_armor_ids()
                 .filter_map(|id| self.instance(id))
@@ -331,24 +330,18 @@ impl<'a> World<'a> {
                         .is_some_and(|def| def.flags.contains(flag))
                 })
         };
-        if self.is_riding() {
-            Some(TerminalDenial::Riding)
-        } else if has_trait("ILLITERATE") {
-            Some(TerminalDenial::Illiterate)
-        } else if has_trait("BLIND")
-            || self.eyes_fail()
-            || self.bionic_active("bio_blindfold")
-            || wears("BLIND")
-        {
-            Some(TerminalDenial::Blind)
-        } else if has_trait("HYPEROPIC")
-            && !wears("FIX_FARSIGHT")
-            && !self.has_bionic("bio_eye_optic")
-        {
-            Some(TerminalDenial::Farsighted)
-        } else {
-            None
+        commands::Reader {
+            riding: self.is_riding(),
+            illiterate: has_trait("ILLITERATE"),
+            blind: has_trait("BLIND")
+                || self.eyes_fail()
+                || self.bionic_active("bio_blindfold")
+                || wears("BLIND"),
+            farsighted: has_trait("HYPEROPIC")
+                && !wears("FIX_FARSIGHT")
+                && !self.has_bionic("bio_eye_optic"),
         }
+        .denial()
     }
 
     /// Run the command at place `option` of the terminal on `at`. An error
@@ -540,5 +533,24 @@ impl Subsystem for Terminals {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BN seeds a note with the sum of the survivor's submap coordinates, the
+    /// floor and the alerts. So one step over a border and one more alert give
+    /// the same seed, and another zone or floor gives another one.
+    #[test]
+    fn a_note_seed_follows_the_place_and_the_alerts() {
+        let p = |x, y| Point { x, y };
+        let seed = note_seed("lab", Some(3), p(11, 7), 0);
+        assert_eq!(seed, note_seed("lab", Some(3), p(0, 0), 0));
+        assert_eq!(seed + 1, note_seed("lab", Some(3), p(12, 7), 0));
+        assert_eq!(seed + 1, note_seed("lab", Some(3), p(11, 7), 1));
+        assert_ne!(seed, note_seed("mine", Some(3), p(11, 7), 0));
+        assert_ne!(seed, note_seed("lab", Some(4), p(11, 7), 0));
     }
 }

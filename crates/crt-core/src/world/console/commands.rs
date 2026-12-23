@@ -1,7 +1,7 @@
 //! BN's terminal commands (`src/computer.h`) and what each does in CRT. Nothing
 //! here needs the world.
 
-use super::Fixed;
+use super::{Fixed, TerminalDenial};
 use crate::{overmap::Overmap, Point};
 
 /// What a command does.
@@ -127,12 +127,57 @@ pub(super) fn within(from: Point, to: Point, radius: u32) -> bool {
         && dx * dx + dy * dy <= u64::from(radius) * u64::from(radius)
 }
 
+/// What of the survivor can keep a screen from being read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Reader {
+    pub riding: bool,
+    pub illiterate: bool,
+    pub blind: bool,
+    pub farsighted: bool,
+}
+
+impl Reader {
+    /// BN's order: the examine action refuses a rider before `use_computer`
+    /// looks at the eyes.
+    pub(super) fn denial(self) -> Option<TerminalDenial> {
+        [
+            (self.riding, TerminalDenial::Riding),
+            (self.illiterate, TerminalDenial::Illiterate),
+            (self.blind, TerminalDenial::Blind),
+            (self.farsighted, TerminalDenial::Farsighted),
+        ]
+        .into_iter()
+        .find_map(|(applies, denial)| applies.then_some(denial))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const fn p(x: u16, y: u16) -> Point {
         Point { x, y }
+    }
+
+    /// The first reason in BN's order names the refusal. Each one is dropped in
+    /// turn, so the next one shows.
+    #[test]
+    fn the_reasons_to_refuse_a_survivor_have_an_order() {
+        let mut reader = Reader {
+            riding: true,
+            illiterate: true,
+            blind: true,
+            farsighted: true,
+        };
+        assert_eq!(reader.denial(), Some(TerminalDenial::Riding));
+        reader.riding = false;
+        assert_eq!(reader.denial(), Some(TerminalDenial::Illiterate));
+        reader.illiterate = false;
+        assert_eq!(reader.denial(), Some(TerminalDenial::Blind));
+        reader.blind = false;
+        assert_eq!(reader.denial(), Some(TerminalDenial::Farsighted));
+        reader.farsighted = false;
+        assert_eq!(reader.denial(), None);
     }
 
     /// The table has every name of BN once, in order, so that no entry hides
