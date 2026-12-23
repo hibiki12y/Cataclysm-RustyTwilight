@@ -42,6 +42,7 @@ pub use crate::catalog::GunModWear;
 pub use crate::catalog::GunReliability;
 pub use crate::catalog::GunStats;
 pub use crate::catalog::HarvestEntry;
+pub use crate::catalog::{Part, Yield};
 pub use crate::catalog::Injection;
 pub use crate::catalog::InjuryRules;
 pub use crate::catalog::ItemDefinition;

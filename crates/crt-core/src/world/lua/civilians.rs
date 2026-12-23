@@ -51,6 +51,7 @@ impl World<'_> {
         let from = actor.position;
         match action {
             CivilianTurn::Pulp(slot) => {
+                let yields = self.yields_enabled();
                 let Ok(Some(body)) = self.body_mut(slot) else {
                     return;
                 };
@@ -60,8 +61,7 @@ impl World<'_> {
                 {
                     return;
                 }
-                body.pulped = true;
-                body.revive_at = None;
+                body.smash(yields);
                 self.zombies[index].credit = self.zombies[index].credit.saturating_sub(10_000);
             }
             CivilianTurn::Approach(to) => {

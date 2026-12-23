@@ -285,6 +285,16 @@ impl Planner<'_> {
 }
 
 impl World<'_> {
+    /// The tools of implants that work as if carried.
+    pub(in crate::world) fn crafting_implants<'s>(&'s self) -> impl Iterator<Item = &'s str> + 's {
+        self.installed_bionics()
+            .filter(|(b, _)| {
+                matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
+                    || b.id == "bio_tools" && self.bionic_active(&b.id)
+            })
+            .filter_map(|(b, _)| b.fake_item.as_deref())
+    }
+
     /// Remaining charges of a material, medicine, food pack or loose ammo.
     pub fn pack_charges(&self, id: u64) -> Option<u16> {
         self.pack_charges_for(self.instance(id)?)
@@ -393,14 +403,7 @@ impl World<'_> {
             batch,
             budget: 65_536,
             nearby_fire: self.nearby_fire(),
-            implants: self
-                .installed_bionics()
-                .filter(|(b, _)| {
-                    matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
-                        || b.id == "bio_tools" && self.bionic_active(&b.id)
-                })
-                .filter_map(|(b, _)| b.fake_item.as_deref())
-                .collect(),
+            implants: self.crafting_implants().collect(),
             implant_j: self.bionic_power_j(),
         };
         planner

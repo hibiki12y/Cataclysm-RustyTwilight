@@ -2,6 +2,9 @@
 
 mod corpses;
 mod death;
+pub use corpses::{Part, Yield};
+pub(super) use corpses::yields;
+pub(crate) use corpses::HARDENED;
 pub(crate) use death::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 
 use super::{Catalog, MonsterDefinition};
@@ -16,6 +19,9 @@ pub struct LifeCycle {
     /// have their own corpse rules and must keep their original checksum.
     #[serde(skip)]
     pub(crate) death_functions: std::collections::BTreeSet<String>,
+    /// What BN calls at a death. Only the yield rules read and hash it.
+    #[serde(skip)]
+    pub(crate) callbacks: corpses::Callbacks,
     /// Kept out of the original growth fingerprint for older campaigns.
     #[serde(skip)]
     pub materials: std::collections::BTreeSet<String>,
@@ -34,6 +40,7 @@ impl Default for LifeCycle {
     fn default() -> Self {
         Self {
             death_functions: std::collections::BTreeSet::from(["NORMAL".into()]),
+            callbacks: corpses::Callbacks::default(),
             // mtype starts at 81,499 g, including for relative adjustments.
             weight_mg: 81_499_000,
             // The optional flags reader clears the mtype constructor's
@@ -53,6 +60,7 @@ impl LifeCycle {
         }
         super::items::tags(row, "material", &mut self.materials)?;
         super::items::tags(row, "death_function", &mut self.death_functions)?;
+        self.callbacks.apply(row);
         if let Some(id) = row["harvest"].as_str() {
             self.harvest = Some(id.into());
         }

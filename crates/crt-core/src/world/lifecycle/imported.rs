@@ -146,6 +146,11 @@ impl Population {
         remains.any(|body| body.position == at)
     }
 
+    /// What the BN save said about the body `slot`.
+    pub(super) fn found_state(&self, slot: usize) -> Option<&CorpseState> {
+        self.imported(slot).map(|body| &body.found)
+    }
+
     pub(super) fn imported_remains(&mut self, slot: usize) -> Option<&mut Option<Corpse>> {
         let index = slot.checked_sub(SlotRange::Bodies.start())?;
         Some(&mut self.bodies.get_mut(index)?.remains)
@@ -219,6 +224,12 @@ fn check_remains(
     let expected = Corpse {
         pulped: now.pulped,
         revive_at: before.revive_at.filter(|_| !now.pulped),
+        // Pulping is the only change of the damage after the start.
+        damage: if now.pulped && saved.yield_rules.is_some() {
+            4000
+        } else {
+            before.damage
+        },
         age_seconds: now.age_seconds,
         rot_remainder: now.rot_remainder,
         ..before.clone()
@@ -253,7 +264,7 @@ impl World<'_> {
     /// Take the bodies of the BN save from the ground of this map. Only a new
     /// game does this, and a load does it again to know how it started. The
     /// contents of a body lie beside it already.
-    pub(super) fn adopt_bodies(&mut self, seed: u64) -> Vec<Body> {
+    pub(super) fn adopt_bodies(&mut self, seed: u64, yields: bool) -> Vec<Body> {
         if !self.in_wave(WAVE) || self.elapsed_moves != 0 {
             return Vec::new();
         }
@@ -285,6 +296,13 @@ impl World<'_> {
                     died_at: 0,
                     revive_at: due(&state, def, Random(key.finish())).filter(|_| enabled),
                     pulped: state.pulped(),
+                    // BN's GIBBED can sit on any damage, and counts too.
+                    damage: match (yields, state.pulped()) {
+                        (false, _) => 0,
+                        (true, true) => 4000,
+                        (true, false) => state.damage as u16,
+                    },
+                    gibbed: yields && state.marked("GIBBED"),
                     age_seconds: (data.corpse_shelf_seconds(def) > 0)
                         .then_some(u64::from(state.rot)),
                     rot_remainder: 0,
