@@ -608,6 +608,9 @@ impl World<'_> {
         // A death can place rounds or a detached, loaded magazine even
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
+        // By-products of construction merge into stacks above the pack size.
+        let built = self.settlement_enabled()
+            && self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
         if rec.magazine.is_some() || rec.load.is_some() {
             let detached = rec.magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
@@ -619,7 +622,7 @@ impl World<'_> {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged)
+                    && (((self.ranged_enabled() || salvaged || built)
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data

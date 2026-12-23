@@ -482,7 +482,13 @@ impl MissionState {
                     && report
                         .destination
                         .map_or(true, |d| nearby(d) && d != report.target)
-                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0),
+                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0)
+                    && (report.leftovers == 0
+                        || report.input == HomesteadInput::Build
+                            && report.completed
+                            && game
+                                .world
+                                .in_wave(crt_core::gates::ITEMS_DECONSTRUCTION_CONDITIONS)),
                 "invalid homestead report"
             );
             game.campaign

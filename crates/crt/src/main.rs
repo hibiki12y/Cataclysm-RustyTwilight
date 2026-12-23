@@ -1360,6 +1360,11 @@ fn run() -> Result<()> {
             let mut value = serde_json::to_value(plan)?;
             value["requirements"] =
                 serde_json::to_value(data.recipe_catalog()?.resolve(&plan.requirements)?)?;
+            value["needs_diggable"] = plan.rules.needs_diggable.into();
+            value["dark_craftable"] = plan.rules.dark_craftable.into();
+            value["deny_flags"] = serde_json::to_value(&plan.rules.deny_flags)?;
+            value["keep_items"] = plan.rules.keep_items.into();
+            value["byproducts"] = plan.rules.byproducts.clone().unwrap_or_default();
             println!("{value}");
         }
         Command::ListMods | Command::ModInfo(_) => unreachable!("handled above"),

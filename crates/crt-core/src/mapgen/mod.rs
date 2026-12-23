@@ -40,6 +40,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{random::Random, Catalog, Map, Point};
 pub(crate) use groups::MonsterGroups;
 pub(crate) use item_groups::ItemGroups;
+pub(crate) use item_groups::Outputs;
 pub use item_groups::ItemSource;
 use known::Known;
 pub use library::MapLibrary;

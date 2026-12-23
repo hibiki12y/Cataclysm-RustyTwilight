@@ -11,6 +11,7 @@ pub(crate) mod checkout;
 mod clothing_mods;
 mod combat;
 mod construction;
+pub use construction::BuildRules;
 mod cover;
 mod creature_size;
 mod cutting;
@@ -1132,12 +1133,8 @@ impl Sources {
                 || !monsters.preview_only.is_empty(),
             "no terrain, furniture, concrete item or monster definitions"
         );
-        let mut builds = BTreeMap::new();
-        for (id, row) in optional::inherit(self.builds, optional::fill_missing)? {
-            if let Some(build) = Construction::read(row)? {
-                builds.insert(id, build);
-            }
-        }
+        let builds =
+            construction::resolve_builds(optional::inherit(self.builds, optional::fill_missing)?)?;
         let mut catalog = Catalog {
             source: None,
             files: None,
@@ -1193,6 +1190,7 @@ impl Sources {
         }
         catalog.groups.validate(&catalog)?;
         catalog.item_groups.migrate(&self.migrations);
+        construction::migrate_byproducts(&mut catalog.builds, &self.migrations);
         catalog.item_groups.validate(&catalog)?;
         validate_palettes(&catalog)?;
         Ok(catalog)

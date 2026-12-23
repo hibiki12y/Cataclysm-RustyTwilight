@@ -172,7 +172,9 @@ impl Population {
         world: &World<'_>,
         saved: &Lifecycle,
         fresh: &[Body],
+        zone: &str,
     ) -> Result<()> {
+        let map = world.zone_map(zone).unwrap_or(world.map());
         ensure!(self.bodies.len() == fresh.len(), "missing or extra bodies");
         let mut creatures = BTreeSet::new();
         for (body, first) in self.bodies.iter().zip(fresh) {
@@ -182,7 +184,7 @@ impl Population {
             );
             let before = first.remains.as_ref().context("a body without remains")?;
             match (&body.remains, body.risen) {
-                (Some(now), None) => check_remains(now, before, world, saved)?,
+                (Some(now), None) => check_remains(now, before, world, saved, map)?,
                 (None, Some(slot)) => {
                     let birth = slot
                         .checked_sub(SlotRange::Births.start())
@@ -191,7 +193,10 @@ impl Population {
                     ensure!(
                         birth.cause == RISEN[usize::from(body.found.damage_level()).min(3)].name
                             && birth.kind == body.found.monster
-                            && birth.position == body.position
+                            && (birth.position == body.position
+                                || world.in_wave(
+                                    crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS,
+                                ) && map.at(birth.position).is_some())
                             && before.revive_at.is_some_and(|due| due <= birth.at)
                             && creatures.insert(slot),
                         "another creature rose from a body"
@@ -215,8 +220,13 @@ fn check_remains(
     before: &Corpse,
     world: &World<'_>,
     saved: &Lifecycle,
+    map: &crate::Map<'_>,
 ) -> Result<()> {
+    // Construction moves a body with the other things on its site.
+    let moved = world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS)
+        && map.at(now.position).is_some();
     let expected = Corpse {
+        position: if moved { now.position } else { before.position },
         pulped: now.pulped,
         revive_at: before.revive_at.filter(|_| !now.pulped),
         age_seconds: now.age_seconds,
@@ -335,7 +345,9 @@ impl World<'_> {
     }
 
     fn raise_body(&mut self, body: &Body) -> Option<usize> {
-        let (state, at) = (&body.found, body.position);
+        // Where it lies now. In older games no body moves.
+        let at = body.remains.as_ref().map_or(body.position, |c| c.position);
+        let state = &body.found;
         let def = self.map.catalog().monster_definition(&state.monster)?;
         // Someone hid this body to surprise the survivor.
         let waits = state.marked("REVIVE_SPECIAL") || def.flags.contains("REVIVE_SPECIAL");

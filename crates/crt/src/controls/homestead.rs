@@ -4,7 +4,7 @@
 mod work;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Construction, Direction, ItemInstance, Point};
+use crt_core::{gates, Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Notice, Session};
@@ -102,6 +102,10 @@ impl HomesteadInput {
     }
 }
 
+fn no_leftovers(n: &u32) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomesteadReport {
@@ -111,6 +115,9 @@ pub struct HomesteadReport {
     pub moves: u64,
     pub completed: bool,
     pub harvested: usize,
+    /// Pieces and charges of by-products that a finished construction left.
+    #[serde(default, skip_serializing_if = "no_leftovers")]
+    pub leftovers: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winch: Option<crt_core::community::WinchResult>,
 }
@@ -265,7 +272,21 @@ impl HomesteadMenu {
         else {
             return 0;
         };
-        super::CraftMenu::requirement_count(&req) + plan.skills.len()
+        super::CraftMenu::requirement_count(&req)
+            + plan.skills.len()
+            + Self::condition_count(game, plan)
+    }
+
+    /// The detail rows that newer games add after the materials: diggable
+    /// ground, darkness and one row for each by-product.
+    fn condition_count(game: &Mission, plan: &Construction) -> usize {
+        if !game.world.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            return 0;
+        }
+        let data = game.world.map().catalog();
+        usize::from(plan.rules.needs_diggable)
+            + usize::from(plan.rules.dark_craftable)
+            + data.byproduct_ranges(plan).len()
     }
 
     pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
@@ -375,6 +396,7 @@ impl Mission<'_> {
         let mut next = self.world.clone();
         let mut harvested = 0;
         let mut winch = None;
+        let mut leftovers = 0;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
             Build => {
@@ -383,7 +405,7 @@ impl Mission<'_> {
                     .get(menu.index)
                     .context("no matching construction")?;
                 let recipes = self.recipes().context("missing recipes")?;
-                if next.mobility_enabled() {
+                let report = if next.mobility_enabled() {
                     next.construct_for(
                         target,
                         &plan.id,
@@ -391,11 +413,11 @@ impl Mission<'_> {
                         recipes,
                         600 * crt_core::MOVES_PER_TURN,
                     )?
-                    .completed
                 } else {
                     next.construct(target, &plan.id, &training.skills, recipes)?
-                        .completed
-                }
+                };
+                leftovers = report.leftovers;
+                report.completed
             }
             Till => {
                 next.till(target)?;
@@ -512,6 +534,7 @@ impl Mission<'_> {
             moves,
             completed,
             harvested,
+            leftovers,
             winch,
         });
         self.world = next;
@@ -669,12 +692,21 @@ impl Session<'_> {
                         .constructions()
                         .position(|p| p.id == job.blueprint)
                         .context("unknown blueprint")?;
-                    self.mission.homestead(&HomesteadMenu {
+                    let resume = HomesteadMenu {
                         input: Build,
                         target,
                         index,
                         ..Default::default()
-                    })?;
+                    };
+                    if let Err(error) = self.mission.homestead(&resume) {
+                        // Show the reason in the build panel. Nothing changed.
+                        let gate = gates::ITEMS_DECONSTRUCTION_CONDITIONS;
+                        if self.mission.world.in_wave(gate) {
+                            *menu = resume;
+                            menu.blocked = true;
+                        }
+                        return Err(error);
+                    }
                 }
                 self.cancel();
                 self.legacy_pickup = None;

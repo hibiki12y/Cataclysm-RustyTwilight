@@ -56,7 +56,7 @@ impl World<'_> {
         }
         for (id, zone) in &saved.zones {
             let fresh = self.lifecycle.as_ref().and_then(|s| s.zones.get(id));
-            zone.check_bodies(self, saved, fresh.map_or(&[], |z| &z.bodies))
+            zone.check_bodies(self, saved, fresh.map_or(&[], |z| &z.bodies), id)
                 .with_context(|| format!("bodies in zone {id}"))?;
         }
         let hordes = saved.restored_hordes(

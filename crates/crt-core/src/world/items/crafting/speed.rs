@@ -180,6 +180,11 @@ impl World<'_> {
             .chain(extra.into_iter().flatten())
     }
 
+    /// character_funcs::can_see_fine_details for the survivor's own square.
+    pub fn can_see_fine_details(&self) -> bool {
+        self.fine_vision() <= FINE_VISION
+    }
+
     /// character_funcs::fine_detail_vision_mod: one is perfect, eleven is
     /// blind, and work slows down above four.
     fn fine_vision(&self) -> f32 {

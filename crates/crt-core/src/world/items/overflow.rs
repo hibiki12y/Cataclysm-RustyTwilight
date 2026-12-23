@@ -429,6 +429,63 @@ impl World<'_> {
         }
     }
 
+    /// BN moves what lies on a finished construction site to another square,
+    /// running `item::on_drop` there. Returns the squares where things lie.
+    pub(in crate::world) fn shift_pile(&mut self, from: Point, to: Point) -> Vec<Point> {
+        let mut ids: Vec<u64> = self
+            .instances()
+            .filter(|it| it.position == Some(from))
+            .map(|it| it.id)
+            .collect();
+        ids.sort_unstable();
+        let mut ends = Vec::new();
+        for id in ids {
+            let batch = self.items.isolate(id);
+            let (kind, count) = (batch.kind, batch.count);
+            batch.position = Some(to);
+            self.items.remove_ground(from, kind, count);
+            self.items.add_ground(to, kind, count);
+            self.invalidate_visibility();
+            if self.dropped_away(to, id) {
+                continue;
+            }
+            match self.settle_overflowing(to, &[id], false) {
+                ItemDrop::Placed { at, .. } | ItemDrop::Merged { at, .. } => ends.push(at),
+                ItemDrop::Destroyed | ItemDrop::Refused => {}
+            }
+        }
+        ends
+    }
+
+    /// What `item::on_drop` does as far as CRT has it: `DESTROY_ON_DROP` and
+    /// the milk spill. True if the item is gone.
+    fn dropped_away(&mut self, at: Point, id: u64) -> bool {
+        let (Some(item), Some(cell)) = (self.instance(id), self.map.at(at)) else {
+            return false;
+        };
+        let Some(def) = self.item_definition(item.kind) else {
+            return false;
+        };
+        let basin = has_flag(cell, "LIQUIDCONT");
+        if def.flags.contains("DESTROY_ON_DROP") && !(def.liquid && basin) {
+            self.dismiss_item(id);
+            return true;
+        }
+        if def.liquid
+            && def.spills_milk
+            && !basin
+            && self.native_companion_actions_enabled()
+            && self.environment.is_some()
+        {
+            let volume = self.dimensions(item).1;
+            if self.spill_milk(at, volume).is_ok() {
+                self.dismiss_item(id);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Settle each physical item of the batch that starts at `id`, just
     /// dropped on `origin`, as its own BN item without spawn_an_item.
     pub(in crate::world) fn settle_dropped(&mut self, origin: Point, id: u64) {

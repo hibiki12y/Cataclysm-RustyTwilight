@@ -269,6 +269,9 @@ pub struct Construction {
     pub post_terrain: Option<String>,
     pub post_furniture: Option<String>,
     pub requirements: Value,
+    /// Read by newer games only. `site_hash` must not record it.
+    #[serde(skip)]
+    pub rules: super::BuildRules,
 }
 
 impl Construction {
@@ -308,6 +311,7 @@ impl Construction {
             .transpose()?
             .unwrap_or_default();
         let check_empty = raw["pre_special"] == "check_empty";
+        let rules = super::BuildRules::read(&raw)?;
         let mut field = |key: &str| raw[key].take().as_str().map(str::to_owned);
         let pre_terrain = field("pre_terrain");
         let post_terrain = field("post_terrain");
@@ -331,6 +335,7 @@ impl Construction {
             post_terrain,
             post_furniture,
             requirements: raw,
+            rules,
         }))
     }
 }
