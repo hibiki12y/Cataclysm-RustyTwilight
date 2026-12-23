@@ -19,7 +19,10 @@ pub(crate) struct Relations {
 
 impl Relations {
     /// `used` are the factions of the monsters, which need no record.
-    pub(crate) fn new<'a>(factions: &Factions, used: impl Iterator<Item = &'a str>) -> Result<Self> {
+    pub(crate) fn new<'a>(
+        factions: &Factions,
+        used: impl Iterator<Item = &'a str>,
+    ) -> Result<Self> {
         let mut names: BTreeSet<&str> = used.chain([""]).collect();
         for (name, faction) in &factions.0 {
             names.extend([name.as_str(), faction.parent.as_str()]);
@@ -80,10 +83,9 @@ mod tests {
     /// of monfactions::finalize for data/json/monster_factions.json.
     #[test]
     fn the_core_factions_resolve_as_in_bn() {
-        let data: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../../data/json/monster_factions.json"
-        ))
-        .unwrap();
+        let data: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../../data/json/monster_factions.json"))
+                .unwrap();
         let table = resolve(&data).unwrap();
         for (source, target, relation) in [
             ("zombie", "roach", ByMood),

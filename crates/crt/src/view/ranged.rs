@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
-use crt_core::{AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World};
+use crt_core::{
+    AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER};

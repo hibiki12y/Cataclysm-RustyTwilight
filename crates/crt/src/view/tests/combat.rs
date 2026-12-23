@@ -592,7 +592,13 @@ fn a_fight_between_monsters_has_its_own_summary() {
     assert_eq!(log.attacks.len(), 2);
     for lang in [Language::Ko, Language::En] {
         let shown = frame(&game, lang);
-        assert!(shown.contains(lang.text("공격 횟수 1", "Attacks 1")), "{shown}");
-        assert!(!shown.contains(lang.text("몬스터끼리", "Monsters fighting")), "{shown}");
+        assert!(
+            shown.contains(lang.text("공격 횟수 1", "Attacks 1")),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains(lang.text("몬스터끼리", "Monsters fighting")),
+            "{shown}"
+        );
     }
 }

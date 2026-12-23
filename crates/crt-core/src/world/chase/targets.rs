@@ -233,7 +233,11 @@ impl World<'_> {
         }
         let (morale, anger) = self.temper(actor, Some(self.faction_of(other)));
         // Factions only count between two wild creatures.
-        let relation = if wild { relation } else { FactionRelation::ByMood };
+        let relation = if wild {
+            relation
+        } else {
+            FactionRelation::ByMood
+        };
         stance(relation, morale, anger)
     }
 
@@ -311,10 +315,11 @@ impl World<'_> {
         }
         let clever = actor.has_monster_flag("PRIORITIZE_TARGETS");
         let gap = self.distance_to(actor.position, self.player);
-        let survivor = ((clever || gap < sight) && self.sees_survivor(actor, now)).then(|| Rating {
-            distance: gap,
-            power: if clever { self.survivor_threat() } else { 1 },
-        });
+        let survivor =
+            ((clever || gap < sight) && self.sees_survivor(actor, now)).then(|| Rating {
+                distance: gap,
+                power: if clever { self.survivor_threat() } else { 1 },
+            });
         let mut best: Option<(Rating, usize)> = None;
         for (distance, _, other) in rivals {
             let target = &self.zombies[other];
@@ -380,8 +385,7 @@ impl World<'_> {
         }
         let quarry = self.quarry(index, now);
         let actor = &self.zombies[index];
-        let fixed =
-            actor.has_monster_flag("IMMOBILE") || actor.has_monster_flag("RIDEABLE_MECH");
+        let fixed = actor.has_monster_flag("IMMOBILE") || actor.has_monster_flag("RIDEABLE_MECH");
         let goal = actor
             .last_seen
             .filter(|&(p, until)| p != actor.position && p != self.player && now <= until)
@@ -402,8 +406,7 @@ impl World<'_> {
         }
         match quarry.mood {
             Mind::Flees => {
-                let Some((next, cost)) = self.flee_step(&self.zombies[index], quarry.square)
-                else {
+                let Some((next, cost)) = self.flee_step(&self.zombies[index], quarry.square) else {
                     self.zombies[index].credit = 0;
                     return Hunt::Waits;
                 };
@@ -422,8 +425,7 @@ impl World<'_> {
                 }
             },
             Mind::Attacks => {
-                self.zombies[index].last_seen =
-                    Some((quarry.square, now.saturating_add(MEMORY)));
+                self.zombies[index].last_seen = Some((quarry.square, now.saturating_add(MEMORY)));
                 if range(self.zombies[index].position, quarry.square) == 1 {
                     let enemy = self.monster_index(quarry.slot).expect("live quarry");
                     self.strike_rival(index, enemy, now)
@@ -573,7 +575,10 @@ mod tests {
         assert!(flees(i32::MIN, i32::MAX, 0, 80));
         assert!(!flees(i32::MAX, i32::MAX, 80, 80));
         for (morale, anger) in [(i32::MIN, i32::MIN), (i32::MAX, i32::MAX)] {
-            assert_eq!(stance(FactionRelation::Hate, morale, anger), Stance::Hostile);
+            assert_eq!(
+                stance(FactionRelation::Hate, morale, anger),
+                Stance::Hostile
+            );
             assert_eq!(
                 stance(FactionRelation::Neutral, morale, anger),
                 Stance::Neutral

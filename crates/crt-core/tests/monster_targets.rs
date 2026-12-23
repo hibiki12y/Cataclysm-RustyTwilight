@@ -76,10 +76,9 @@ fn world<'d>(
     rows: &[&str],
     monsters: &[(&str, u16)],
 ) -> World<'d> {
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":rows,"fill_ter":"t_floor","terrain":{"#":"t_wall"}}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor","terrain":{"#":"t_wall"}}))
+            .unwrap();
     let y = rows.len() as u16 / 2;
     let mut w = World::new(spec.build(data).unwrap(), at(0, y)).unwrap();
     if let Some(wave) = wave {
@@ -316,8 +315,9 @@ fn a_fight_is_reported_only_in_sight_and_ends_no_wait() {
 #[test]
 fn a_monsters_kill_counts_for_nobody() {
     static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
-    let people = PEOPLE.get_or_init(|| {
-        CommunityCatalog::from_json(&json!([
+    let people =
+        PEOPLE.get_or_init(|| {
+            CommunityCatalog::from_json(&json!([
             {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
             {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
             {"type":"npc","id":"guardian","name_suffix":"guardian","class":"helper",
@@ -326,7 +326,7 @@ fn a_monsters_kill_counts_for_nobody() {
                 "goal":"MGOAL_KILL_MONSTER_TYPE","monster_type":"prey","monster_kill_goal":1}
         ]).to_string())
         .unwrap()
-    });
+        });
     let new = || {
         let mut w = corridor(&[("hunter", 8), ("prey", 14)]);
         w.enable_community(people).unwrap();
@@ -365,7 +365,10 @@ fn a_save_is_bound_to_the_faction_relations() {
     missing.as_object_mut().unwrap().remove("faction_rules");
     for forged in [other, missing] {
         let error = format!("{:#}", load(new(), forged).map(drop).unwrap_err());
-        assert!(error.contains("monster faction relations changed"), "{error}");
+        assert!(
+            error.contains("monster faction relations changed"),
+            "{error}"
+        );
     }
     let old = || {
         let wave = Some(Wave::of_release("0.209.0").unwrap());

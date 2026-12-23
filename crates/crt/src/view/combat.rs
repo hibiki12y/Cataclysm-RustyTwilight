@@ -2,8 +2,8 @@
 //! not roll another attack, even when the target or weapon has disappeared.
 
 use crt_core::{
-    ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome,
-    World, ZombieKind,
+    ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome, World,
+    ZombieKind,
 };
 use unicode_width::UnicodeWidthStr;
 
