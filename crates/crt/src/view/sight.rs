@@ -303,7 +303,7 @@ impl<'s, 'a> Seen<'s, 'a> {
         let aim = self.focus();
         let path = aim
             .into_iter()
-            .flat_map(|target| world.projectile_path(target))
+            .flat_map(|target| world.shot_path(target))
             .map(|at| Mark {
                 at,
                 shape: Shape::Dot { size: 4 },

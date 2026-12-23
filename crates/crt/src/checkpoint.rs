@@ -909,6 +909,9 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
         }
         if initial.world.ranged_enabled() {
             serde_json::to_writer(&mut bytes, &("ranged", initial.world.weapon_instance()))?;
+            if let Some(hash) = initial.world.cover_rules()? {
+                serde_json::to_writer(&mut bytes, &("cover", hash))?;
+            }
             for (&id, &kind) in &items {
                 serde_json::to_writer(
                     &mut bytes,
