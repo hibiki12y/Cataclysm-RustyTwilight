@@ -254,3 +254,152 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     game.tell(message);
     Ok(Step::Changed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        client::{
+            status::Status,
+            tests::{assert_same, checkout, Table},
+            Command,
+        },
+        mission::{CampaignRules, Mission, Start},
+        view::snapshot::Snapshot,
+    };
+    use crt_core::{Point, Survivor};
+    use serde_json::json;
+    use unicode_width::UnicodeWidthStr;
+
+    /// A campaign with a butcher knife and a dead zombie beside the survivor.
+    fn game() -> Mission<'static> {
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(42),
+            survivor: Some(Survivor {
+                strength: 20,
+                melee: 10,
+                ..Survivor::new(data)
+            }),
+            ..Default::default()
+        };
+        let mut mission = start.build(data, Some(maps)).unwrap();
+        let world = &mut mission.world;
+        let knife = data.item_kind("knife_butcher").unwrap();
+        world.give_starting_item(knife).unwrap();
+        let here = world.player();
+        for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let at = Point {
+                x: here.x.wrapping_add_signed(x),
+                y: here.y.wrapping_add_signed(y),
+            };
+            if world.spawn_monster(at, "mon_zombie").is_ok() {
+                break;
+            }
+        }
+        mission
+    }
+
+    /// Strike in all four directions until the zombie is dead.
+    fn kill(game: &mut Session) {
+        for _ in 0..200 {
+            for key in ['d', 'a', 's', 'w'] {
+                if game.mission.world.corpses().count() > 0 {
+                    return;
+                }
+                let here = game.mission.world.player();
+                let (x, y) = match key {
+                    'd' => (1, 0),
+                    'a' => (-1, 0),
+                    's' => (0, 1),
+                    _ => (0, -1),
+                };
+                let beside = Point {
+                    x: here.x.wrapping_add_signed(x),
+                    y: here.y.wrapping_add_signed(y),
+                };
+                let there = game.mission.world.monsters().iter();
+                if there.into_iter().any(|m| m.position == beside) {
+                    game.key(key).unwrap();
+                }
+            }
+            if game.mission.world.corpses().count() == 0 {
+                game.key('.').unwrap();
+            }
+        }
+        panic!("the zombie lives");
+    }
+
+    /// No line may be cut off at the edge, and `shown` must be on the screen.
+    fn check_frames(game: &Session, shown: impl Fn(Language) -> Vec<&'static str>) {
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(game, cols, rows);
+                assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+                for line in frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+                }
+                let packed = |text: &str| text.split_whitespace().collect::<String>();
+                for text in shown(language) {
+                    assert!(packed(&frame).contains(&packed(text)), "{text}\n{frame}");
+                }
+            }
+        }
+    }
+
+    /// What: the list of ways, by JSON commands alone. Why: it is the only way
+    /// to butcher in a new game, and its action must be saved and replayed.
+    /// How: open it, read both languages at both sizes, dismember (which needs
+    /// no light), then replay the history. The checkpoint test
+    /// `the_report_of_a_cut_survives_a_save` covers the save.
+    #[test]
+    fn a_way_to_butcher_is_listed_done_saved_and_replayed() {
+        let initial = game();
+        let mut game = Session::new(initial.clone());
+        kill(&mut game);
+        let mut table = Table::new(&game);
+        let send = |table: &mut Table, command, game: &mut Session<'static>| {
+            let command: Command = serde_json::from_value(command).unwrap();
+            table.done(command, game);
+        };
+        let open = json!({"cmd": "panel", "id": "butchery"});
+        send(&mut table, open, &mut game);
+        check_frames(&game, |language| {
+            let text = |ko, en| language.text(ko, en);
+            vec![
+                text("시체 해체", "Butcher a body"),
+                text("빠른 해체", "Quick butchery"),
+                text("완전 해체", "Full butchery"),
+                text("현장 손질", "Field dress"),
+                text("가죽 벗기기", "Skin"),
+                text("4등분", "Quarter"),
+                text("절단", "Dismember"),
+            ]
+        });
+        let list = Snapshot::new(&game, Status::default(), Language::En)
+            .list
+            .unwrap();
+        let row = list.rows.iter().find(|r| r.cells[0] == "Dismember");
+        let row = row.unwrap();
+        assert!(row.enabled && !row.cells[1].is_empty(), "{row:?}");
+        let before = game.mission.world.elapsed_moves();
+        let choose = json!({"cmd": "choose", "panel": "butchery", "row": row.id,
+            "action": "."});
+        send(&mut table, choose, &mut game);
+        assert_eq!(game.mission.world.corpses().count(), 0);
+        assert!(game.mission.world.elapsed_moves() > before);
+        check_frames(&game, |language| {
+            vec![language.text("손 닿는 시체가 없습니다", "no body in reach")]
+        });
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        let mut replay = Session::new(initial);
+        replay.replay(game.commands()).unwrap();
+        assert_same(&game, &replay, "replayed");
+    }
+}
