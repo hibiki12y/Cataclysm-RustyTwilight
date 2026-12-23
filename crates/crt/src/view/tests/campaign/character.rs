@@ -245,13 +245,14 @@ fn an_imported_survivor_shows_abilities_above_twenty() {
             game.key('i').unwrap();
             game.key('%').unwrap();
             screens(game, |lang, screen| {
-                let row = match lang {
-                    Language::Ko => format!(
+                let row = if lang.korean() {
+                    format!(
                         "힘 {strength}   민첩 {dexterity}   지능 {intelligence}   지각 {perception}"
-                    ),
-                    Language::En => format!(
+                    )
+                } else {
+                    format!(
                         "STR {strength}   DEX {dexterity}   INT {intelligence}   PER {perception}"
-                    ),
+                    )
                 };
                 assert!(screen.contains(&row), "{screen}");
             });

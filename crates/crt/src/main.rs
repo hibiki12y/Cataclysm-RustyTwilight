@@ -30,18 +30,20 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
+use crt_core::mods::ModPlan;
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
 use compat::Notice;
 use controls::{Mode, Session};
 use mission::{InjuryStart, Mission, Phase, PickupMode, ShelterKit, Start, Wound};
+use translate::{Languages, Locale, LOCALES};
 use view::{Language, SpawnFormat, View};
 
 const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str =
-    "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
+    "crt [--data-dir PATH] [--lang ko|en|ID] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
@@ -80,7 +82,8 @@ const HELP: &str =
                    the tool, category and appearance with J/K or a number and .
   --lua-training   Place the two stationary demonstration robots next to you in
                    a new valley --campaign with --lua-mods lua_special_attack_demo.
-  --lang ko|en     Display language (Korean by default)
+  --lang ko|en|ID  Display language (Korean by default). ID is one of 13, such as fr_FR.
+                   Screen text is in Korean or English, and files translate item names
                    In the terminal press F1 for actions. Browse with arrows,
                    choose with Enter and close with Esc.
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
@@ -486,15 +489,29 @@ fn replay_file(path: &Path) -> Result<String> {
     Ok(text)
 }
 
+/// The language with its files, for the terminal. Broken files are reported.
+fn open_language(
+    data_dir: &Path,
+    plan: Option<&ModPlan>,
+    locale: Option<&'static Locale>,
+) -> Language {
+    let locale = locale.unwrap_or_else(|| Language::default().locale());
+    let (language, notices) = Languages::new(data_dir, plan).open(locale);
+    for notice in notices {
+        eprintln!("{}", notice.text(language));
+    }
+    language
+}
+
 /// The arguments are read in order, but a refusal of an earlier one also has
 /// to use the language of a later --lang.
 fn spoken(args: impl Iterator<Item = OsString>) -> Language {
     let args = args.collect::<Vec<_>>();
     let named = args.windows(2).rev().find_map(|pair| {
         let flag = pair[0].to_str().filter(|flag| *flag == "--lang");
-        flag.and_then(|_| Language::named(pair[1].to_str()?))
+        flag.and_then(|_| Locale::named(pair[1].to_str()?))
     });
-    named.unwrap_or_default()
+    named.map_or_else(Language::default, Locale::screen)
 }
 
 fn main() -> Result<()> {
@@ -507,7 +524,7 @@ fn run() -> Result<()> {
     let mut graphics = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
-    let mut language = Language::default();
+    let mut locale: Option<&'static Locale> = None;
     let mut seed = None;
     let mut spawns = None;
     let mut survival = false;
@@ -630,10 +647,15 @@ fn run() -> Result<()> {
             }
             Some("--lang") => {
                 let name = args.next();
-                language = name
-                    .as_deref()
-                    .and_then(|v| Language::named(v.to_str()?))
-                    .context("--lang requires ko or en")?;
+                locale = Some(
+                    name.as_deref()
+                        .and_then(|v| Locale::named(v.to_str()?))
+                        .with_context(|| {
+                            let ids = LOCALES.iter().map(|l| format!("{} {}", l.id, l.name));
+                            let ids: Vec<_> = ids.collect();
+                            format!("--lang requires ko or en, or one of: {}", ids.join(", "))
+                        })?,
+                );
                 continue;
             }
             Some(flag @ ("--manual-pickup" | "--dangerous-pickups")) => {
@@ -1230,6 +1252,8 @@ fn run() -> Result<()> {
             || matches!(command, Command::Play | Command::Replay(_)),
         "--save and --load are only available for play or --replay, as is --autosave"
     );
+    // It serves every message before the data is read.
+    let language = locale.map_or_else(Language::default, Locale::screen);
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
     if matches!(command, Command::ListMods | Command::ModInfo(_)) {
         ensure!(
@@ -1274,7 +1298,7 @@ fn run() -> Result<()> {
     if graphics && title {
         return graphics::title::run(
             &data_dir,
-            language,
+            locale,
             save_path.as_deref(),
             autosave_path.as_deref(),
         );
@@ -1881,9 +1905,15 @@ fn run() -> Result<()> {
                 };
                 if graphics {
                     #[cfg(feature = "graphics")]
-                    graphics::play(&mut session, language, &mut storage)?;
+                    graphics::play(
+                        &mut session,
+                        Languages::new(&data_dir, plan.as_ref()),
+                        locale,
+                        &mut storage,
+                    )?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
+                    let language = open_language(&data_dir, plan.as_ref(), locale);
                     terminal::play(&mut session, View { language, color }, &mut storage)?;
                 }
             } else if let Command::Replay(keys) = &command {
@@ -2070,7 +2100,7 @@ fn run() -> Result<()> {
                 println!(
                     "{}",
                     View {
-                        language,
+                        language: open_language(&data_dir, plan.as_ref(), locale),
                         color: false
                     }
                     .frame(&session, 80, 24)

@@ -939,9 +939,10 @@ fn a_spell_page_warns_about_friends() {
                 screen.contains(lang.text("가시 적 1", "seen foes 1")),
                 "{screen}"
             );
-            let warning = match lang {
-                Language::Ko => format!("아군 {friends}  자신"),
-                Language::En => format!("allies {friends}  you"),
+            let warning = if lang.korean() {
+                format!("아군 {friends}  자신")
+            } else {
+                format!("allies {friends}  you")
             };
             assert_eq!(screen.contains(&warning), new, "{screen}");
         });

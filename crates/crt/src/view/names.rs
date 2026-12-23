@@ -4,15 +4,15 @@ mod korean;
 
 use std::fmt;
 
-use crt_core::{Item, ItemInstance, World};
+use crt_core::{Item, ItemDefinition, ItemInstance, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name,
     screen::{turns, unprintable},
-    View,
+    Language, View,
 };
-use crate::mission::Mission;
+use crate::{mission::Mission, translate::Text};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -68,6 +68,34 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     let item = world.item_state(id).and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
+}
+
+impl Language {
+    /// The files of the language, then the built-in Korean names, then English.
+    pub(super) fn item_name(self, def: &ItemDefinition) -> &str {
+        if def.id == "generic_folded_vehicle" {
+            return self.text("접은 차량", "folded vehicle");
+        }
+        let text = Text {
+            context: def.name_context.as_deref(),
+            one: &def.name,
+        };
+        // BN asks the plural getter for the quantity 1.
+        let translated = self.find(&text, Some(1)).map(|name| {
+            let end = name.char_indices().nth(LETTERS);
+            &name[..end.map_or(name.len(), |(at, _)| at)]
+        });
+        if let Some(name) =
+            translated.filter(|name| !name.trim().is_empty() && !name.chars().any(unprintable))
+        {
+            return name;
+        }
+        let built_in = self
+            .korean()
+            .then(|| korean::ITEMS.iter().find(|(id, _)| *id == def.id))
+            .flatten();
+        built_in.map_or(&def.name, |&(_, name)| name)
+    }
 }
 
 /// One entry in the report of a pickup.

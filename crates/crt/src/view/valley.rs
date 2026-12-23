@@ -331,9 +331,10 @@ impl View {
             let blocked = game.world.last_hit_blocked();
             labels.push(self.paint(
                 if blocked > 0 { WATER } else { DANGER },
-                match self.language {
-                    Language::Ko => format!("피격 {part} 막음 {blocked}"),
-                    Language::En => format!("Last  {part}  Block {blocked}"),
+                if self.language.korean() {
+                    format!("피격 {part} 막음 {blocked}")
+                } else {
+                    format!("Last  {part}  Block {blocked}")
                 },
             ));
         }

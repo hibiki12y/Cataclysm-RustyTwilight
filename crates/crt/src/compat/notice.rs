@@ -54,7 +54,7 @@ impl std::error::Error for Notice {}
 /// Explain an error that stops the program in the language of the player.
 /// Causes that only a mod author can use stay below it as they are.
 pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Error {
-    if language == Language::En {
+    if !language.korean() {
         return error;
     }
     if let Some(misfit) = error.downcast_ref::<OptionMisfit>() {

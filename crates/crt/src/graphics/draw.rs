@@ -20,6 +20,7 @@ use crate::client::{
     status::{Route, SlotState},
     Command as Request,
 };
+use crate::translate::LOCALES;
 use crate::view::{
     graphical::heading,
     marks::Tone,
@@ -198,9 +199,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.text(74, 15, 240, 2, "RUSTY TWILIGHT", WHITE)?;
         self.text(20, 48, 918, 1, objective.trim(), AMBER)?;
         if let Some(clock) = shown.hud.clock {
-            let day = match client.language {
-                super::Language::Ko => format!("{}일차", clock.day),
-                super::Language::En => format!("DAY {:02}", clock.day),
+            let day = if client.language.korean() {
+                format!("{}일차", clock.day)
+            } else {
+                format!("DAY {:02}", clock.day)
             };
             self.text(
                 397,
@@ -241,7 +243,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.button(
             Rect::new(1063, 24, 90, 38),
             Command::Language,
-            tr("F2  EN", "F2  한국어"),
+            tr("F2  언어", "F2  Lang"),
         )?;
         self.button(
             Rect::new(1161, 24, 99, 38),
@@ -526,6 +528,46 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         Ok(())
     }
 
+    /// The 13 languages over the game, the settings or the slots. Nothing
+    /// below it can be clicked.
+    fn languages(&mut self, client: &Client, cursor: usize) -> Result<()> {
+        let tr = |ko, en| client.language.text(ko, en);
+        self.buttons.clear();
+        self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 195))?;
+        let panel = Rect::new(340, 110, 600, 580);
+        self.fill(panel, PANEL)?;
+        self.border(panel, LINE)?;
+        self.fill(Rect::new(340, 110, 600, 4), RUST)?;
+        self.text(376, 136, 528, 2, tr("언어", "Language"), AMBER)?;
+        let current = client.language.locale().index();
+        for (i, locale) in LOCALES.iter().enumerate() {
+            let x = 376 + (i / 7) as i32 * 276;
+            let area = Rect::new(x, 190 + (i % 7) as i32 * 58, 252, 46);
+            self.button(area, Command::Speak(i), locale.name)?;
+            if i == current {
+                self.border(area, AQUA)?;
+                self.fill(Rect::new(x, area.y(), 4, area.height()), AQUA)?;
+            } else if i == cursor {
+                self.border(area, AMBER)?;
+            }
+        }
+        let code = client.language.locale().id;
+        let files = client.language.has_files();
+        let line = match code {
+            "en_US" => "",
+            "ko_KR" if files => "",
+            "ko_KR" => "번역 파일이 없어 일부 이름은 영어로 나옵니다.",
+            _ if files => "Screen text is in English.",
+            _ => "No translation file. Names stay in English.",
+        };
+        self.text(376, 610, 528, 0, line, MUTED)?;
+        self.button(
+            Rect::new(528, 640, 224, 38),
+            Command::Back,
+            tr("Esc  닫기", "Esc  Close"),
+        )
+    }
+
     fn settings(&mut self, client: &Client) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         let on = |v| if v { tr("켬", "On") } else { tr("끔", "Off") };
@@ -584,7 +626,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.button(
             Rect::new(302, 359, 320, 42),
             Command::Language,
-            tr("F2  English", "F2  한국어"),
+            &format!(
+                "{}: {}",
+                tr("F2  언어", "F2  Language"),
+                client.language.locale().name
+            ),
         )?;
         self.button(
             Rect::new(654, 194, 325, 42),
@@ -842,6 +888,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             self.slots(client, slots, index)?;
         } else if client.settings {
             self.settings(client)?;
+        }
+        if let Some(cursor) = client.tongue {
+            self.languages(client, cursor)?;
         }
         if let Some(prompt) = &shown.question {
             self.question(prompt)?;

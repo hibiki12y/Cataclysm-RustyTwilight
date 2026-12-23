@@ -124,6 +124,10 @@ pub struct ItemDefinition {
     pub id: String,
     pub kind: String,
     pub name: String,
+    /// The gettext context of `name`. Not part of the rules, so no save
+    /// knows it.
+    #[serde(skip)]
+    pub name_context: Option<String>,
     pub symbol: char,
     /// Trade prices in cents, resolved before post-apocalyptic fallback.
     #[serde(skip)]
@@ -1210,6 +1214,11 @@ impl Loaded {
         };
         ensure!(!name.chars().any(char::is_control), "invalid item name");
         name.clone_into(&mut def.name);
+        // The context of the parent is never that of a child.
+        def.name_context = record
+            .get("name")
+            .and_then(|name| name["ctxt"].as_str())
+            .map(str::to_owned);
         if let Some(n) = assigned(&record, "price", def.price, money)? {
             ensure!(n >= 0, "negative price");
             def.price = n;

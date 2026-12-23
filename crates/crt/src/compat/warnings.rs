@@ -275,7 +275,7 @@ fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
 /// A warning of an import in the language of the player. An unknown text
 /// stays as it is: the player must not miss it.
 pub(crate) fn import_warning(warning: &str, language: Language) -> Cow<'_, str> {
-    if language == Language::En {
+    if !language.korean() {
         return warning.into();
     }
     let found = WARNINGS

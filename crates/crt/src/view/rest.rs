@@ -126,9 +126,10 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(64))));
-        let year = match self.language {
-            Language::Ko => format!("{}년", now.year),
-            Language::En => format!("Year {}", now.year),
+        let year = if self.language.korean() {
+            format!("{}년", now.year)
+        } else {
+            format!("Year {}", now.year)
         };
         let mut rows = vec![
             self.paint(
