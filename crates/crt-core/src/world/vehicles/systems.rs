@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::turrets::ROW,
     WRECK,
     #[cfg(test)]
     tests::IDLE,
@@ -48,6 +49,9 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    /// The gun of a turret that was used, and its chosen liquid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) turret: Option<super::turrets::TurretState>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

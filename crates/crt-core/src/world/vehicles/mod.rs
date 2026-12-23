@@ -50,6 +50,8 @@ mod transfer;
 pub use transfer::TankOption;
 mod travel;
 mod turrets;
+pub(super) use turrets::TurretGun;
+pub use turrets::{TurretFault, TurretPost, TurretRef, TurretView};
 mod vision;
 pub(super) use vision::VehicleSight;
 mod work;

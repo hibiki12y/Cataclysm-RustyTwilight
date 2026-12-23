@@ -105,6 +105,14 @@ pub(in crate::catalog) struct Items {
     /// Kept separate so a portable weapon never gains an implicit power source.
     pub(super) powered: BTreeMap<Item, (u32, GunStats)>,
     pub(super) ammo: BTreeMap<Item, AmmoStats>,
+    /// Guns that no hand can fire here, which a vehicle turret can: they take
+    /// UPS charges or no round. A turret part names its gun item.
+    pub(super) mounted: BTreeMap<Item, (u32, GunStats)>,
+    /// The `ammo_data` of liquids, which only a turret draws from a tank.
+    pub(super) liquid_ammo: BTreeMap<Item, AmmoStats>,
+    /// The blast of a liquid and whether it leaves fire. Apart from
+    /// `explosions`, which the catalog fingerprint covers.
+    pub(super) liquid_blasts: BTreeMap<Item, (ExplosionStats, bool)>,
     pub(super) magazines: BTreeMap<Item, MagazineStats>,
     pub(super) explosions: BTreeMap<Item, ExplosionStats>,
     /// Tools that go off when their charges are used up, with their blast.
@@ -212,6 +220,12 @@ impl Slot {
             }
         }
 
+        if kind == "COMESTIBLE" {
+            if let Some(value) = record.get("ammo_data") {
+                slot["ammo_data"] = value.clone();
+            }
+        }
+
         let fields: &[(&str, i64)] = match kind {
             "GUN" => &[
                 ("clip_size", 0),
@@ -267,20 +281,119 @@ impl Slot {
     }
 }
 
+/// The stats of one `GUN` record. `integrated` guns take no round.
+fn gun_stats(
+    def: &ItemDefinition,
+    data: &Value,
+    slot: Slot,
+    rules: &Rules,
+    integrated: bool,
+) -> Result<GunStats> {
+    let ammo_types = match data.get("ammo") {
+        Some(ammo) if !integrated => string_set(ammo).context("invalid ammo")?,
+        _ => BTreeSet::new(),
+    };
+    let magazines: BTreeMap<_, _> = data
+        .get("magazines")
+        .map(Vec::<(String, BTreeSet<String>)>::deserialize)
+        .transpose()
+        .context("invalid magazines")?
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let clip_size = number(data, "clip_size", 0)?;
+    let ammo_to_fire = number(data, "ammo_to_fire", 1)?;
+    ensure!(ammo_to_fire > 0, "expected positive ammo_to_fire");
+    let skill = data
+        .get("skill")
+        .map_or(Some("gun"), Value::as_str)
+        .context("invalid skill")?;
+    let mut handling = number(data, "handling", -1)?;
+    if handling < 0 {
+        let burst = data["modes"].as_array().is_some_and(|modes| {
+            modes
+                .iter()
+                .any(|m| m[0] == "DEFAULT" && m[2].as_i64().is_some_and(|n| n > 1))
+        });
+        handling = match (skill, burst) {
+            ("shotgun", _) => 30,
+            ("rifle" | "smg", true) => 40,
+            ("rifle" | "smg", false) => 20,
+            (_, true) => 25,
+            (_, false) => 15,
+        };
+    }
+    let gun = GunStats {
+        // The first magazine in the original JSON is the
+        // default. The compatibility set is sorted by id.
+        default_magazine: data["magazines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry[0].as_str() == ammo_types.first().map(String::as_str))
+            .and_then(|entry| entry[1][0].as_str())
+            .map(str::to_owned),
+        default_ammo: ammo_types
+            .first()
+            .and_then(|ty| rules.default_ammo.get(ty))
+            .cloned(),
+        skill: skill.to_owned(),
+        mounts: *slot.mounts.unwrap_or_default(),
+        ammo_types,
+        magazines,
+        clip_size,
+        ammo_to_fire,
+        reload_time: number(data, "reload", 100)?,
+        reload_one: def.flags.contains("RELOAD_ONE"),
+        reload_and_shoot: def.flags.contains("RELOAD_AND_SHOOT"),
+        magazine_well_ml: number(data, "magazine_well", 0)?,
+        min_strength: number(data, "min_strength", 0)?,
+        str_draw: def.flags.contains("STR_DRAW"),
+        str_reload: def.flags.contains("STR_RELOAD"),
+        sight_dispersion: if def.flags.contains("DISABLE_SIGHTS") {
+            90
+        } else {
+            number(data, "sight_dispersion", 30)?
+        },
+        fire_time: rules.fire_time(skill),
+        attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
+        modes: super::modes::base(data)?,
+        handling,
+        legacy_durability: number(data, "durability", 0)?,
+        reliability: super::GunReliability {
+            durability: u8::try_from(slot.firing_durability)?,
+            underwater: def.flags.contains("UNDERWATER_GUN"),
+            blackpowder_tolerance: number(data, "blackpowder_tolerance", 8)?,
+            min_cycle_recoil: i32::try_from(number(data, "min_cycle_recoil", 0_u32)?)?,
+            chamber_spent: slot.faults.contains("fault_gun_chamber_spent"),
+            never_jams: def.flags.contains("NEVER_JAMS"),
+            primitive: def.flags.contains("PRIMITIVE_RANGED_WEAPON"),
+            non_fouling: def.flags.contains("NON_FOULING"),
+            waterproof: def.flags.contains("WATERPROOF_GUN"),
+            effects: super::FiringEffects::from_tags(&slot.effects),
+        },
+        wear_dispersion: rules.wear_dispersion.unwrap_or(30),
+        wear_level: 0,
+        divider: rules.divider.unwrap_or(18.0),
+        projectile: *slot.projectile.context("missing gun data")?,
+    };
+    Ok(gun)
+}
+
 impl Items {
     pub(in crate::catalog) fn insert(
         &mut self,
         item: Item,
         def: &ItemDefinition,
         data: &Value,
-        slot: Slot,
+        mut slot: Slot,
         rules: &Rules,
     ) -> Result<()> {
         self.read_cookoff(item, def, data, &slot.effects, rules);
-        if let Some(damage) = slot.thrown {
+        if let Some(damage) = slot.thrown.take() {
             self.thrown.insert(item, damage);
         }
-        if let Some(mut part) = slot.modification {
+        if let Some(mut part) = slot.modification.take() {
             part.finish(def);
             self.mods.insert(item, *part);
         }
@@ -289,108 +402,27 @@ impl Items {
                 let power = number(data, "ups_charges", 0_u32)?;
                 let integrated = power > 0 && def.flags.contains("NO_UNWIELD");
                 if !integrated && (power > 0 || data.get("ammo").is_none()) {
+                    // A record that only a turret reads must not fail the load.
+                    if let Ok(gun) = gun_stats(def, data, slot, rules, integrated) {
+                        self.mounted.insert(item, (power, gun));
+                    }
                     return Ok(());
                 }
-                let ammo_types = if integrated {
-                    BTreeSet::new()
-                } else {
-                    string_set(&data["ammo"]).context("invalid ammo")?
-                };
-                let magazines: BTreeMap<_, _> = data
-                    .get("magazines")
-                    .map(Vec::<(String, BTreeSet<String>)>::deserialize)
-                    .transpose()
-                    .context("invalid magazines")?
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect();
-                let clip_size = number(data, "clip_size", 0)?;
-                let ammo_to_fire = number(data, "ammo_to_fire", 1)?;
-                ensure!(ammo_to_fire > 0, "expected positive ammo_to_fire");
+                let gun = gun_stats(def, data, slot, rules, integrated)?;
                 if !integrated
-                    && (ammo_types.is_empty() || (clip_size == 0 && magazines.is_empty()))
+                    && (gun.ammo_types.is_empty()
+                        || (gun.clip_size == 0 && gun.magazines.is_empty()))
                 {
+                    self.mounted.insert(item, (power, gun));
                     return Ok(());
                 }
-                let skill = data
-                    .get("skill")
-                    .map_or(Some("gun"), Value::as_str)
-                    .context("invalid skill")?;
-                let mut handling = number(data, "handling", -1)?;
-                if handling < 0 {
-                    let burst = data["modes"].as_array().is_some_and(|modes| {
-                        modes
-                            .iter()
-                            .any(|m| m[0] == "DEFAULT" && m[2].as_i64().is_some_and(|n| n > 1))
-                    });
-                    handling = match (skill, burst) {
-                        ("shotgun", _) => 30,
-                        ("rifle" | "smg", true) => 40,
-                        ("rifle" | "smg", false) => 20,
-                        (_, true) => 25,
-                        (_, false) => 15,
-                    };
-                }
-                let gun = GunStats {
-                    // The first magazine in the original JSON is the
-                    // default. The compatibility set is sorted by id.
-                    default_magazine: data["magazines"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|entry| entry[0].as_str() == ammo_types.first().map(String::as_str))
-                        .and_then(|entry| entry[1][0].as_str())
-                        .map(str::to_owned),
-                    default_ammo: ammo_types
-                        .first()
-                        .and_then(|ty| rules.default_ammo.get(ty))
-                        .cloned(),
-                    skill: skill.to_owned(),
-                    mounts: *slot.mounts.unwrap_or_default(),
-                    ammo_types,
-                    magazines,
-                    clip_size,
-                    ammo_to_fire,
-                    reload_time: number(data, "reload", 100)?,
-                    reload_one: def.flags.contains("RELOAD_ONE"),
-                    reload_and_shoot: def.flags.contains("RELOAD_AND_SHOOT"),
-                    magazine_well_ml: number(data, "magazine_well", 0)?,
-                    min_strength: number(data, "min_strength", 0)?,
-                    str_draw: def.flags.contains("STR_DRAW"),
-                    str_reload: def.flags.contains("STR_RELOAD"),
-                    sight_dispersion: if def.flags.contains("DISABLE_SIGHTS") {
-                        90
-                    } else {
-                        number(data, "sight_dispersion", 30)?
-                    },
-                    fire_time: rules.fire_time(skill),
-                    attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
-                    modes: super::modes::base(data)?,
-                    handling,
-                    legacy_durability: number(data, "durability", 0)?,
-                    reliability: super::GunReliability {
-                        durability: u8::try_from(slot.firing_durability)?,
-                        underwater: def.flags.contains("UNDERWATER_GUN"),
-                        blackpowder_tolerance: number(data, "blackpowder_tolerance", 8)?,
-                        min_cycle_recoil: i32::try_from(number(data, "min_cycle_recoil", 0_u32)?)?,
-                        chamber_spent: slot.faults.contains("fault_gun_chamber_spent"),
-                        never_jams: def.flags.contains("NEVER_JAMS"),
-                        primitive: def.flags.contains("PRIMITIVE_RANGED_WEAPON"),
-                        non_fouling: def.flags.contains("NON_FOULING"),
-                        waterproof: def.flags.contains("WATERPROOF_GUN"),
-                        effects: super::FiringEffects::from_tags(&slot.effects),
-                    },
-                    wear_dispersion: rules.wear_dispersion.unwrap_or(30),
-                    wear_level: 0,
-                    divider: rules.divider.unwrap_or(18.0),
-                    projectile: *slot.projectile.context("missing gun data")?,
-                };
                 if integrated {
                     self.powered.insert(item, (power, gun));
                 } else {
                     self.guns.insert(item, gun);
                 }
             }
+            "COMESTIBLE" => self.read_liquid(item, def, data, rules),
             "AMMO" if data.get("ammo_type").is_some() => {
                 let ammo_type = data["ammo_type"].as_str().context("invalid ammo_type")?;
                 if matches!(ammo_type, "NULL" | "battery" | "components") {
@@ -500,6 +532,55 @@ impl Items {
         Ok(())
     }
 
+    /// BN loads `ammo_data` of a liquid as the ammo slot of that item.
+    fn read_liquid(&mut self, item: Item, def: &ItemDefinition, data: &Value, rules: &Rules) {
+        let row = &data["ammo_data"];
+        let Some(ammo_type) = row["ammo_type"].as_str() else {
+            return;
+        };
+        let value = |key: &str, fallback: i32| number(row, key, fallback).unwrap_or(fallback);
+        let mut projectile = Projectile {
+            speed: value("speed", 1000),
+            range: value("range", 0),
+            dispersion: value("dispersion", 0),
+            recoil: value("recoil", 0),
+            ..Projectile::default()
+        };
+        if damage::assign(row, "damage", &mut projectile.damage).is_err() {
+            return;
+        }
+        let effects = row["effects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect::<BTreeSet<_>>();
+        let blast = effects
+            .iter()
+            .filter_map(|id| rules.effects.get(id).map(|blast| (id, *blast)))
+            .max_by_key(|(_, blast)| blast.damage);
+        if let Some((id, blast)) = blast {
+            let fiery = rules.fiery.contains(id);
+            self.liquid_blasts.insert(item, (blast, fiery));
+        }
+        self.liquid_ammo.insert(
+            item,
+            AmmoStats {
+                loudness: match value("loudness", -1) {
+                    n if n < 0 => projectile.loudness(),
+                    n => n,
+                },
+                effects: super::FiringEffects::from_tags(&effects),
+                ammo_type: ammo_type.to_owned(),
+                default_for_type: rules.default_ammo.get(ammo_type) == Some(&def.id),
+                dont_recover_one_in: 1,
+                pellets: 1,
+                half_angle: 0,
+                projectile,
+            },
+        );
+    }
+
     fn read_cookoff(
         &mut self,
         item: Item,
@@ -575,6 +656,7 @@ impl Items {
             for mags in self
                 .guns
                 .values_mut()
+                .chain(self.mounted.values_mut().map(|(_, gun)| gun))
                 .flat_map(|gun| gun.magazines.values_mut())
             {
                 let extra: Vec<_> = mags

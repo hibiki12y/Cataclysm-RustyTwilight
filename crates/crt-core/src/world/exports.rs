@@ -157,6 +157,8 @@ pub use super::ranged::BlastToll;
 pub use super::ranged::BurstReport;
 pub use super::ranged::RangedPreview;
 pub use super::ranged::RangedReport;
+pub use super::ranged::TurretReport;
+pub use super::ranged::TurretShot;
 pub use super::rules::Wave;
 pub use super::save_fault::SaveFault;
 pub use super::senses::Visibility;

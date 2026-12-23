@@ -357,6 +357,23 @@ impl ShotStats {
 }
 
 impl Catalog {
+    /// BN `item::gun_range`, plus the range that a round or liquid adds.
+    pub(crate) fn turret_range(gun: &GunStats, round: Option<&AmmoStats>) -> u16 {
+        let added = round.map_or(0, |r| r.projectile.range);
+        gun.projectile.range.saturating_add(added).clamp(0, 60) as u16
+    }
+
+    /// Whether the blast of this round or turret liquid leaves fire.
+    pub(crate) fn shot_is_fiery(&self, item: Item) -> bool {
+        self.fiery_round(item)
+            || self
+                .items
+                .ranged
+                .liquid_blasts
+                .get(&item)
+                .is_some_and(|b| b.1)
+    }
+
     pub(crate) fn mech_gun(&self, id: &str) -> Option<(u32, &GunStats)> {
         let (cost, gun) = self.items.ranged.powered.get(&self.item_kind(id)?)?;
         Some((*cost, gun))
@@ -368,6 +385,21 @@ impl Catalog {
 
     pub fn ammo_stats(&self, item: Item) -> Option<&AmmoStats> {
         self.items.ranged.ammo.get(&item)
+    }
+
+    /// A gun as a vehicle turret fires it, with its UPS charges for one shot.
+    pub(crate) fn mounted_gun(&self, item: Item) -> Option<(u32, &GunStats)> {
+        let ranged = &self.items.ranged;
+        ranged.guns.get(&item).map(|gun| (0, gun)).or_else(|| {
+            let (power, gun) = ranged.mounted.get(&item)?;
+            Some((*power, gun))
+        })
+    }
+
+    /// A round, or the liquid that a turret draws from a tank.
+    pub(crate) fn turret_ammo(&self, item: Item) -> Option<&AmmoStats> {
+        self.ammo_stats(item)
+            .or_else(|| self.items.ranged.liquid_ammo.get(&item))
     }
 
     /// The AMMO item ids of one caliber (BN `ammunition_type`), sorted.
@@ -410,7 +442,8 @@ impl Catalog {
         ammo: Item,
         strength: u8,
     ) -> Option<ShotStats> {
-        let round = self.ammo_stats(ammo)?;
+        // No hand gun can hold a liquid round, so this only serves turrets.
+        let round = self.turret_ammo(ammo)?;
         if !weapon.accepts_ammo(round) {
             return None;
         }
@@ -468,7 +501,9 @@ impl Catalog {
             sight_dispersion: weapon.sight_dispersion,
             pellets: round.pellets,
             half_angle: round.half_angle,
-            explosion: self.explosion_stats(ammo),
+            explosion: self
+                .explosion_stats(ammo)
+                .or_else(|| Some(self.items.ranged.liquid_blasts.get(&ammo)?.0)),
         })
     }
 

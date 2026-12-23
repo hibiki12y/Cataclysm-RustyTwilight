@@ -475,6 +475,17 @@ impl Catalog {
         self.assembled_gun(weapon, &equipped, GunModRules::Wear)
     }
 
+    /// The stats of the gun in a vehicle turret, with its fitted parts.
+    pub(crate) fn assembled_mounted(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+        rules: GunModRules,
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let (_, base) = self.mounted_gun(weapon).ok_or(GunModError::Incompatible)?;
+        self.assembled_from(base, weapon, parts, rules)
+    }
+
     /// A saved or live weapon carries its detachable factory parts explicitly.
     /// Do not regenerate parts removed before the checkpoint.
     pub(crate) fn assembled_gun(
@@ -483,11 +494,21 @@ impl Catalog {
         parts: &[Item],
         rules: GunModRules,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let base = self.gun_stats(weapon).ok_or(GunModError::Incompatible)?;
+        self.assembled_from(base, weapon, parts, rules)
+    }
+
+    fn assembled_from<'a>(
+        &'a self,
+        base: &'a GunStats,
+        weapon: Item,
+        parts: &[Item],
+        rules: GunModRules,
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
         use GunModError::*;
         let advanced = rules >= GunModRules::Advanced;
         let burst = rules >= GunModRules::Burst;
         let reliability = rules >= GunModRules::Reliability;
-        let base = self.gun_stats(weapon).ok_or(Incompatible)?;
         if parts.is_empty() && self.integral_mods(weapon).next().is_none() {
             return Ok(Cow::Borrowed(base));
         }

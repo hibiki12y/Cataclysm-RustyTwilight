@@ -202,6 +202,7 @@ impl World<'_> {
                 thrown: None,
                 burst: None,
                 grazed: false,
+                turrets: Vec::new(),
             });
         }
     }

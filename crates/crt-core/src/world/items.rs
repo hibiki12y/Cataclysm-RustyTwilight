@@ -191,6 +191,9 @@ struct Quantities {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
+    /// The turret gun that is carried for the length of one operation, so
+    /// that the rules of a gun apply to it. Never saved.
+    pub(super) mounted: Option<(u64, Item)>,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
     /// Construction only. A profile slot can allocate several objects,
@@ -369,6 +372,21 @@ impl Items {
 
     /// Remove one unit from a batch. Isolate a specific physical
     /// object first if the caller needs to preserve the other ids.
+    pub(super) fn gun_spent(&self, id: u64) -> bool {
+        self.ammo.condition.get(&id).is_some_and(|c| c.spent)
+    }
+
+    pub(super) fn ammo_mode(&self, id: u64) -> Option<&str> {
+        self.ammo.modes.get(&id).map(String::as_str)
+    }
+
+    pub(super) fn set_ammo_mode(&mut self, id: u64, mode: Option<String>) {
+        match mode {
+            Some(mode) => self.ammo.modes.insert(id, mode),
+            None => self.ammo.modes.remove(&id),
+        };
+    }
+
     fn consume_one(&mut self, first: u64) {
         let batch = self.batches.get_mut(&first).expect("live batch");
         let quantities = self.quantities.get_mut(&batch.kind).expect("live item");

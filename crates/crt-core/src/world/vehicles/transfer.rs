@@ -72,6 +72,18 @@ impl VehiclePart {
 }
 
 impl World<'_> {
+    /// BN `vehicle::drain` of a liquid: the tanks empty in part order.
+    pub(in crate::world) fn drain_vehicle_liquid(&mut self, id: u32, name: &str, amount: u32) {
+        let mut left = amount;
+        for p in &mut self.vehicle_mut(id).parts {
+            if left > 0 && p.hp > 0 && p.fuel.as_deref() == Some(name) && p.charges > 0 {
+                let n = p.charges.min(left);
+                p.remove_charges(n);
+                left -= n;
+            }
+        }
+    }
+
     fn siphon_hose(&self) -> bool {
         let Ok(recipes) = self.map.catalog().recipe_catalog() else {
             return false;
