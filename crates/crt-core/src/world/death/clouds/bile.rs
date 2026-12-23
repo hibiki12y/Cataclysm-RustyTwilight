@@ -220,8 +220,7 @@ impl World<'_> {
             .npcs()
             .filter(|n| n.alive() && n.zone == self.active_zone() && touches(n.position, center))
             .filter(|n| {
-                !(self.npc_in_vehicle(n.id)
-                    && self.vehicle_mount_flag(n.position, "NOFIELDS"))
+                !(self.npc_in_vehicle(n.id) && self.vehicle_mount_flag(n.position, "NOFIELDS"))
             })
             .map(|n| n.id)
             .collect();

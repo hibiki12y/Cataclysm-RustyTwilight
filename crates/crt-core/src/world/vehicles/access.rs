@@ -125,8 +125,7 @@ impl Vehicle {
     /// Whether a broken door on this mount no longer decides, so that another
     /// part blocks around somebody who got in through it.
     pub(super) fn left_behind_a_door(&self, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
-        let door =
-            |i| self.flag(data, i, "OPENABLE") && self.flag(data, i, "OBSTACLE");
+        let door = |i| self.flag(data, i, "OPENABLE") && self.flag(data, i, "OBSTACLE");
         (0..self.parts.len())
             .any(|i| self.parts[i].offset == offset && !self.available(i) && door(i))
             && !self.decider(data, offset).is_some_and(door)
@@ -307,10 +306,7 @@ impl World<'_> {
         if !self.doors() || from.x == to.x || from.y == to.y {
             return false;
         }
-        let shared = [
-            Point { x: from.x, y: to.y },
-            Point { x: to.x, y: from.y },
-        ];
+        let shared = [Point { x: from.x, y: to.y }, Point { x: to.x, y: from.y }];
         self.vehicles().any(|v| {
             use Direction::{NorthEast, NorthWest, SouthEast, SouthWest};
             if v.zone != self.active_zone()
@@ -359,8 +355,7 @@ impl World<'_> {
         self.is_vehicle_passenger(id)
             || self.doors()
                 && self.npc(id).is_some_and(|n| {
-                    n.zone == self.active_zone()
-                        && self.vehicle_mount_flag(n.position, "BOARDABLE")
+                    n.zone == self.active_zone() && self.vehicle_mount_flag(n.position, "BOARDABLE")
                 })
     }
 
@@ -392,13 +387,7 @@ impl World<'_> {
         self.door_check(from, at, open, Walker::Player)
     }
 
-    fn door_check(
-        &self,
-        from: Point,
-        at: Point,
-        open: bool,
-        actor: Walker,
-    ) -> Option<DoorRefusal> {
+    fn door_check(&self, from: Point, at: Point, open: bool, actor: Walker) -> Option<DoorRefusal> {
         use DoorRefusal::*;
         let v = self.vehicle_at(at).filter(|_| self.doors())?;
         if v.speed != 0 {
@@ -501,9 +490,7 @@ impl World<'_> {
     /// Whether a resident can open his way onto the square.
     pub(in crate::world) fn npc_can_open(&self, at: Point) -> bool {
         self.vehicle_at(at)
-            .filter(|v| {
-                self.doors() && v.speed == 0 && !v.engine_on && super::road(&self.map, at)
-            })
+            .filter(|v| self.doors() && v.speed == 0 && !v.engine_on && super::road(&self.map, at))
             .is_some_and(|v| {
                 let data = self.parts_data();
                 let offset = v.mount_at(at).expect("occupied square");

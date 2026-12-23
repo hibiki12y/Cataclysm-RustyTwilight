@@ -87,9 +87,10 @@ fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
     let at = world.player().neighbor(direction)?;
     let (ko, en) = match world.door_refusal(world.player(), at, open)? {
         DoorRefusal::Occupied(_) => ("누가 서 있어 닫을 수 없습니다.", "Someone is in the way."),
-        DoorRefusal::InsideOnly if open => {
-            ("차 안에서만 열 수 있습니다.", "It only opens from the inside.")
-        }
+        DoorRefusal::InsideOnly if open => (
+            "차 안에서만 열 수 있습니다.",
+            "It only opens from the inside.",
+        ),
         DoorRefusal::InsideOnly => (
             "차 안에서만 닫을 수 있습니다.",
             "It only closes from the inside.",

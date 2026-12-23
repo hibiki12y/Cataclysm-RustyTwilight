@@ -53,11 +53,7 @@ impl World<'_> {
             return;
         }
         let n = self.npc(id).expect("resident");
-        if n.alive()
-            && n.zone == self.active_zone()
-            && !n.web_walker
-            && !self.npc_in_vehicle(id)
-        {
+        if n.alive() && n.zone == self.active_zone() && !n.web_walker && !self.npc_in_vehicle(id) {
             let level = self.tear_web(n.position);
             if level > 0 {
                 // Creature::add_effect replaces an existing explicit intensity.

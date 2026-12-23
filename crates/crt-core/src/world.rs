@@ -925,11 +925,9 @@ impl<'a> World<'a> {
                 // From a seat the doors can be worked, nothing else.
                 let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
                 let car = self.vehicle_at(target).is_some();
-                if self.boarded_vehicle().is_some()
-                    && (!doors || matches!(action, Action::Step(_)))
+                if self.boarded_vehicle().is_some() && (!doors || matches!(action, Action::Step(_)))
                     || car && !doors
-                    || matches!(action, Action::Step(_))
-                        && self.vehicle_wall(self.player, target)
+                    || matches!(action, Action::Step(_)) && self.vehicle_wall(self.player, target)
                 {
                     return Outcome::Blocked;
                 }

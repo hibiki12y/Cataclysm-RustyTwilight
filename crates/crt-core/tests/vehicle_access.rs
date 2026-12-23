@@ -129,7 +129,13 @@ fn ground(player: Point, walls: &[Point]) -> World<'static> {
 
 /// A game with the newest rules, or without any (`new == false`), with one
 /// vehicle of the made-up garage at (10, 10).
-fn yard(player: Point, walls: &[Point], new: bool, car: &str, facing: crt_core::Direction) -> World<'static> {
+fn yard(
+    player: Point,
+    walls: &[Point],
+    new: bool,
+    car: &str,
+    facing: crt_core::Direction,
+) -> World<'static> {
     let mut w = ground(player, walls);
     if new {
         w.enable_wave(Wave::CURRENT).unwrap();
@@ -195,8 +201,16 @@ fn doors_block_and_only_opaque_parts_hide() {
     assert!(!w.vehicle_opaque(glass) && w.vehicle_opaque(solid));
     assert_eq!(w.vehicle_door(glass), Some(false));
     assert_eq!(spent(&mut w, Action::Open(North), Outcome::Opened), 100);
-    assert_eq!((w.foothold(glass), w.vehicle_door(glass)), (Some(8), Some(true)));
-    assert!(w.vehicle(1).unwrap().parts.iter().any(|p| p.systems.is_open()));
+    assert_eq!(
+        (w.foothold(glass), w.vehicle_door(glass)),
+        (Some(8), Some(true))
+    );
+    assert!(w
+        .vehicle(1)
+        .unwrap()
+        .parts
+        .iter()
+        .any(|p| p.systems.is_open()));
 
     // (2 + 8) * 50 / 2 onto the door, (8 + 8) * 50 / 2 to the bench and
     // (8 + 2) * 50 / 2 into the aisle. The survivor's own speed is 100.
@@ -207,7 +221,10 @@ fn doors_block_and_only_opaque_parts_hide() {
         (East, p(10, 10), 250),
     ] {
         assert_eq!(w.walk_cost(w.player(), to), Some(moves));
-        assert_eq!(spent(&mut w, Action::Step(step), Outcome::Moved), u64::from(moves));
+        assert_eq!(
+            spent(&mut w, Action::Step(step), Outcome::Moved),
+            u64::from(moves)
+        );
         assert_eq!(w.player(), to);
     }
     // From inside, the solid door opens and no longer hides.
@@ -267,7 +284,6 @@ fn creatures_keep_doors_open_and_leaves_move_together() {
         Some(DoorRefusal::AlreadyClosed)
     );
     refused(&mut w, Action::Close(East));
-
 }
 
 /// A parked car with its engine off can be walked through; with the engine on
@@ -284,10 +300,17 @@ fn a_parked_car_is_walked_through_and_a_running_one_is_not() {
             .unwrap();
         let id = w.spawn_vehicle("car", p(10, 10), East, 50).unwrap();
         let (door, seat) = (p(10, 9), p(10, 10));
-        assert_eq!((w.foothold(door), w.foothold(seat)), (None, new.then_some(8)));
+        assert_eq!(
+            (w.foothold(door), w.foothold(seat)),
+            (None, new.then_some(8))
+        );
         if !new {
             let before = bytes(&w);
-            for action in [Action::Open(South), Action::Step(South), Action::Close(South)] {
+            for action in [
+                Action::Open(South),
+                Action::Step(South),
+                Action::Close(South),
+            ] {
                 refused(&mut w, action);
             }
             assert_eq!(bytes(&w), before);
@@ -342,7 +365,10 @@ fn reach_passes_an_open_door() {
     let mut w = yard(p(8, 12), &[], true, "porch", East);
     let spear = w.place_single_by_id(p(8, 13), "spear_wood").unwrap();
     assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);
-    assert!(matches!(w.apply(Action::Pickup(spear)), Outcome::PickedUp(_)));
+    assert!(matches!(
+        w.apply(Action::Pickup(spear)),
+        Outcome::PickedUp(_)
+    ));
     w.apply(Action::ToggleInstance(spear));
     for (step, outcome) in [(North, Outcome::Moved), (East, Outcome::Moved)] {
         assert_eq!(w.apply(Action::Step(step)), outcome);
@@ -361,17 +387,12 @@ fn reach_passes_an_open_door() {
 /// Why: a second opening step would move the survivor instead.
 #[test]
 fn routes_open_linked_leaves_once() {
-    let walls: Vec<Point> = (7..=14)
-        .flat_map(|y| [p(9, y), p(11, y)])
-        .collect();
+    let walls: Vec<Point> = (7..=14).flat_map(|y| [p(9, y), p(11, y)]).collect();
     let mut w = yard(p(10, 9), &walls, true, "trunk", East);
     let goal = p(10, 12);
     let route = w.walking_route(goal).unwrap();
     assert_eq!(route.steps, [South; 4]);
-    assert_eq!(
-        route.squares,
-        [p(10, 9), p(10, 10), p(10, 11), p(10, 12)]
-    );
+    assert_eq!(route.squares, [p(10, 9), p(10, 10), p(10, 11), p(10, 12)]);
     // 100 to open, then (2 + 8), (8 + 8) and (8 + 2) halves of 50.
     assert_eq!(route.moves, 100 + 250 + 400 + 250);
     let start = w.elapsed_moves();
@@ -387,7 +408,10 @@ fn routes_open_linked_leaves_once() {
     // Blocked for good: no route through, and the key refuses.
     let mut w = yard(p(10, 9), &walls, true, "drum_last", East);
     assert_eq!(w.foothold(p(10, 10)), None);
-    assert!(w.walking_route(goal).is_some(), "it can be opened, not passed");
+    assert!(
+        w.walking_route(goal).is_some(),
+        "it can be opened, not passed"
+    );
     assert_eq!(w.apply(Action::Open(South)), Outcome::Opened);
     assert_eq!(w.foothold(p(10, 10)), None);
 }
@@ -407,7 +431,8 @@ fn a_broken_door_traps_nobody() {
         .iter()
         .position(|p| p.part == "t_glass")
         .unwrap();
-    w.damage_vehicle_part(1, door, DamageType::True, 500).unwrap();
+    w.damage_vehicle_part(1, door, DamageType::True, 500)
+        .unwrap();
     assert_eq!(w.foothold(w.player()), None);
     let mut w = resume(&w);
     assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);

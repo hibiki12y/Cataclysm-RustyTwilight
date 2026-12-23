@@ -218,10 +218,10 @@ impl World<'_> {
                         ensure!(
                             stands()
                                 || parked
-                                && actor.native.as_ref().is_some_and(|m| m.started_at(at))
-                                && self.monster_origin_in(&v.zone, actor).0 == v.zone
-                                && self.vehicle_aisle(&fleet.state.vehicles[i], at)
-                                && self.vehicle_aisle(v, at),
+                                    && actor.native.as_ref().is_some_and(|m| m.started_at(at))
+                                    && self.monster_origin_in(&v.zone, actor).0 == v.zone
+                                    && self.vehicle_aisle(&fleet.state.vehicles[i], at)
+                                    && self.vehicle_aisle(v, at),
                             "vehicle {} overlaps a monster at {at:?} in {}",
                             v.id,
                             v.zone

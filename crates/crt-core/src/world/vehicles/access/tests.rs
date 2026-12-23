@@ -151,9 +151,7 @@ fn a_follower_opens_the_door_and_keeps_the_web() {
     )
     .unwrap();
     w.enable_community(&people).unwrap();
-    let friend = w
-        .spawn_npc("friend", Point { x: 10, y: 14 })
-        .unwrap();
+    let friend = w.spawn_npc("friend", Point { x: 10, y: 14 }).unwrap();
     w.player = Point { x: 10, y: 13 };
     w.interact_npc(friend, NpcAction::Follow).unwrap();
     // Put the survivor on the seat behind the closed door.
@@ -163,7 +161,10 @@ fn a_follower_opens_the_door_and_keeps_the_web() {
         assert_eq!(w.apply(Action::Wait), Outcome::Waited);
         turns.push((w.npc(friend).unwrap().position, w.vehicle_door(DOOR)));
     }
-    let opened = turns.iter().position(|t| t.1 == Some(true)).expect("opened");
+    let opened = turns
+        .iter()
+        .position(|t| t.1 == Some(true))
+        .expect("opened");
     // Opening takes the turn: he is still outside.
     assert_ne!(turns[opened].0, DOOR);
     assert!(turns[opened..].iter().any(|t| t.0 == DOOR), "{turns:?}");

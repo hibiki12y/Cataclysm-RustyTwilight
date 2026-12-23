@@ -37,8 +37,10 @@ const DOORS: System = System {
 
 fn check_doors(case: &Case<'_, '_>) -> Result<()> {
     ensure!(
-        case.vehicle.parts.iter().all(|p| !p.systems.open
-            || case.data.parts()[&p.part].flags.contains("OPENABLE")),
+        case.vehicle
+            .parts
+            .iter()
+            .all(|p| !p.systems.open || case.data.parts()[&p.part].flags.contains("OPENABLE")),
         "only a door or a curtain can stand open"
     );
     Ok(())
