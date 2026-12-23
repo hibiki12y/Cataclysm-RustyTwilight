@@ -49,8 +49,19 @@ struct Noise {
     position: Point,
     volume: u8,
     at: u64,
+    /// The faction of the monster that made it, for the mood of those that
+    /// hear it. Only written with those rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maker: Option<String>,
     #[serde(skip)]
     field: Arc<Field>,
+}
+
+/// A noise as one square heard it.
+pub(super) struct Heard {
+    pub volume: u8,
+    pub emitted: u8,
+    pub maker: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -550,7 +561,32 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The noises that began in this span of moves and reached the square.
+    pub(super) fn heard_between(&self, p: Point, from: u64, to: u64) -> Vec<Heard> {
+        let Some(s) = &self.senses else {
+            return Vec::new();
+        };
+        s.here
+            .sounds
+            .iter()
+            .filter(|n| n.at >= from && n.at < to)
+            .filter_map(|n| {
+                Some(Heard {
+                    volume: *n.field.get(&p)?,
+                    emitted: n.volume,
+                    maker: n.maker.clone(),
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
+        let maker = self
+            .mood_enabled()
+            .then(|| self.zombies.iter().find(|m| m.position == position))
+            .flatten()
+            .and_then(|m| m.definition.or_else(|| self.monster_definition(m.kind)))
+            .map(|d| d.default_faction.clone());
         let Some(s) = &mut self.senses else { return };
         let volume = volume.saturating_sub(
             self.environment
@@ -566,6 +602,7 @@ impl World<'_> {
             position,
             volume,
             at,
+            maker,
             field: Arc::clone(&field),
         });
         if s.layered && volume > passages::STAIR_LOSS {

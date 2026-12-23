@@ -35,6 +35,7 @@ pub use super::console::TerminalView;
 pub use super::death::FlameDeath;
 pub use super::death::FlameOutcome;
 pub use super::disease::Disease;
+pub use super::mood::Healed;
 pub use super::dogs::LeashAction;
 pub use super::dogs::LeashState;
 pub use super::dogs::PetArmorAction;

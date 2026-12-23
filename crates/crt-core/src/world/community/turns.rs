@@ -380,7 +380,9 @@ impl World<'_> {
                 dealt: damage.min(foe.hp),
             });
             let mut blasts = Default::default();
-            let outcome = self.hit_in(index, u32::from(damage), KillCredit::Survivor, &mut blasts);
+            let outcome = self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+                world.hit_in(index, u32::from(damage), KillCredit::Survivor, &mut blasts)
+            });
             if outcome == Outcome::Blocked {
                 blow.cap_damage(0);
             }

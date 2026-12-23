@@ -327,7 +327,15 @@ impl World<'_> {
             );
             if !report.damage.is_empty() {
                 let outcome = match source {
-                    Source::Survivor => self.damage_monster(index, &mut report, queue),
+                    Source::Survivor => {
+                        let (slot, health) = (actor.spawn_index, actor.hp);
+                        let outcome = self.damage_monster(index, &mut report, queue);
+                        if let Some(found) = self.monster_index(slot) {
+                            let lost = health.saturating_sub(self.zombies[found].hp);
+                            self.blame(slot, lost, &crate::world::mood::Culprit::Character);
+                        }
+                        outcome
+                    }
                     Source::Monster { .. } => {
                         let damage = report.impact_damage();
                         report.cap_damage(actor.hp);

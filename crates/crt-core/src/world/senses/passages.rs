@@ -198,6 +198,7 @@ impl World<'_> {
                 continue;
             };
             Arc::make_mut(trace).record(Noise {
+                maker: None,
                 position: there,
                 volume,
                 at,

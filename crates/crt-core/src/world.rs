@@ -732,6 +732,7 @@ impl<'a> World<'a> {
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
         self.clear_mount_fear_feedback();
+        self.clear_heal_notices();
         if let Some(state) = &mut self.traps {
             state.clear();
         }

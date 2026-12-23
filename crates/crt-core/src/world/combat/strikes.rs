@@ -755,7 +755,9 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+                world.damage_monster(index, &mut report, &mut blasts)
+            })
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;

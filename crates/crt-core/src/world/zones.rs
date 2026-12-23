@@ -234,6 +234,7 @@ impl<'a> World<'a> {
         self.enter_traps();
         self.enter_settlement(next.paused_at);
         self.advance_lifecycle(next.paused_at, true);
+        self.settle_moods(next.paused_at);
         self.enter_water();
         self.refresh_vehicle_sight();
         let departure = previous.player;
