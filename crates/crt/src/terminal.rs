@@ -113,6 +113,10 @@ fn input(code: KeyCode) -> Option<Input> {
         KeyCode::Enter => Input::Enter,
         KeyCode::Esc => Input::Esc,
         KeyCode::Backspace => Input::Backspace,
+        KeyCode::PageUp => Input::PageUp,
+        KeyCode::PageDown => Input::PageDown,
+        KeyCode::Home => Input::Home,
+        KeyCode::End => Input::End,
         _ => return None,
     })
 }

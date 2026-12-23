@@ -465,6 +465,30 @@ fn a_death_is_the_last_message() {
     assert_same(&game, &reload(&game), "dead");
 }
 
+/// PageDown, PageUp, Home and End move the cursor of a long list far. They
+/// only move it: nothing is recorded and no time passes.
+#[test]
+fn page_keys_cross_a_long_list() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    for i in 0..40 {
+        game.history.add(0, note(&format!("News {i}!")));
+    }
+    table.type_keys("\\", &mut game);
+    let before = game.commands().to_owned();
+    for (key, row) in [
+        (Input::End, 1),
+        (Input::PageUp, 11),
+        (Input::Home, 40),
+        (Input::PageDown, 30),
+    ] {
+        table.press(key, &mut game);
+        assert_eq!(crate::view::panels::selected(&game), Some(row), "{key:?}");
+    }
+    assert_eq!(game.commands(), before);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
 /// Erasing is a recorded action without time. A replay of the same keys ends
 /// with the same save. There is nothing to erase twice.
 #[test]
