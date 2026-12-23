@@ -197,6 +197,37 @@ fn den() -> World<'static> {
     w
 }
 
+/// A tulip has nectar only in the seasons that its harvest lists. A season
+/// lasts 14 days, so day 42 is winter; a dahlia dies then too.
+#[test]
+fn flowers_by_season() {
+    for (flower, day, ready) in [
+        ("f_flower_tulip", 0, true),
+        ("f_flower_tulip", 42, false),
+        ("f_sunflower", 0, false),
+        ("f_sunflower", 14, true),
+        ("f_dahlia", 28, true),
+        ("f_dahlia", 42, false),
+    ] {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["P."], "fill_ter": "t_floor",
+            "terrain": {"P": "t_grass"}, "furniture": {"P": flower}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(real()).unwrap(), at(1, 0)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(real())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_settlement(Calendar::new(day, 12, 14).unwrap())
+            .unwrap();
+        w.enable_mutations(&["PROBOSCIS"]).unwrap();
+        set_needs(&mut w, |n| fill(n, 5000));
+        w.toggle_body_power(BodyPower::Proboscis).unwrap();
+        assert_eq!(w.nectar_ready(at(0, 0)), ready, "{flower} on day {day}");
+    }
+}
+
 /// Lie down full and watered: the body hibernates for days at half the hunger
 /// and a fourteenth of the thirst, and being rested does not wake it. A hungry
 /// body only sleeps.
