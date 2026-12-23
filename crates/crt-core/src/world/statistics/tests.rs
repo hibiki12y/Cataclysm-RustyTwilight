@@ -3,8 +3,8 @@ use super::*;
 use crate::catalog::checkout::data as checkout;
 use crate::{
     world::{death::KillCredit, ranged::BlastQueue},
-    Action, BodyPart, Catalog, Direction, InjuryKind, MapSpec, Outcome, Point, Survivor, Wave,
-    WorldSnapshot,
+    Action, BodyPart, Catalog, Direction, InjuryKind, Item, MapSpec, Outcome, Point, Survivor,
+    Wave, WorldSnapshot,
 };
 use serde_json::{json, Value};
 
@@ -83,14 +83,21 @@ fn only_swims_and_level_changes_are_moves() {
 }
 
 /// What: damage and healing. Why: BN counts what the health bar lost and
-/// gained, not the force of the blow. How: hurt for 7, bandage, then deal a
-/// blow far beyond the rest of the health.
+/// gained, not the force of the blow or the strength of the bandage. How: hurt
+/// for 7, bandage, then deal a blow far beyond the rest of the health.
 #[test]
 fn damage_and_healing_count_the_change_of_health() {
     let data = checkout();
     let mut w = yard(data, ".....", 0, Wave::CURRENT);
     w.receive_damage(BodyPart::Torso, 7, InjuryKind::Bash);
     assert_eq!(value(&w, "avatar_damage_taken"), 7);
+    // Walking onto the bandage picks it up.
+    w.place_item(Point { x: 1, y: 0 }, Item::Bandage, 1)
+        .unwrap();
+    w.apply(Action::Step(Direction::East));
+    assert_eq!(w.apply(Action::Bandage), Outcome::Bandaged);
+    // The bandage heals far more than the 7 that are missing.
+    assert_eq!(value(&w, "avatar_damage_healed"), 7);
     let left = w.hp();
     w.receive_damage(BodyPart::Torso, u16::MAX, InjuryKind::Bash);
     assert_eq!(value(&w, "avatar_damage_taken"), 7 + u64::from(left));
