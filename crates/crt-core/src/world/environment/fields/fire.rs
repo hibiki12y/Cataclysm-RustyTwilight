@@ -524,8 +524,8 @@ impl<'a> World<'a> {
 
     /// BN has no weather while the survivor is under water or below ground.
     pub(super) fn weather_passes_by(&self) -> bool {
-        let z = LevelCoord::on_map(self.active_zone(), &self.map)
-            .map_or(self.map.elevation(), |c| c.z);
+        let z =
+            LevelCoord::on_map(self.active_zone(), &self.map).map_or(self.map.elevation(), |c| c.z);
         self.oxygen().is_some() || z < 0
     }
 
@@ -1026,12 +1026,37 @@ mod tests {
     fn each_kind_of_fuel_burns_away_at_its_rate() {
         const TRIES: u32 = 60_000;
         for (terrain, chair, level, parts) in [
-            ("t_wall_wood", false, 2, [(Char::Terrain, 600), (Char::FurnitureToAsh, 0)]),
-            ("t_door_c", false, 3, [(Char::Terrain, 1200), (Char::FurnitureToAsh, 0)]),
-            ("t_floor", false, 2, [(Char::Terrain, 200), (Char::FurnitureToAsh, 0)]),
-            ("t_floor", false, 3, [(Char::Terrain, 400), (Char::FurnitureToAsh, 0)]),
+            (
+                "t_wall_wood",
+                false,
+                2,
+                [(Char::Terrain, 600), (Char::FurnitureToAsh, 0)],
+            ),
+            (
+                "t_door_c",
+                false,
+                3,
+                [(Char::Terrain, 1200), (Char::FurnitureToAsh, 0)],
+            ),
+            (
+                "t_floor",
+                false,
+                2,
+                [(Char::Terrain, 200), (Char::FurnitureToAsh, 0)],
+            ),
+            (
+                "t_floor",
+                false,
+                3,
+                [(Char::Terrain, 400), (Char::FurnitureToAsh, 0)],
+            ),
             // A failed roll for the hard floor falls through to the chair.
-            ("t_floor", true, 2, [(Char::Terrain, 200), (Char::FurnitureToAsh, 400)]),
+            (
+                "t_floor",
+                true,
+                2,
+                [(Char::Terrain, 200), (Char::FurnitureToAsh, 400)],
+            ),
         ] {
             let mut world = floor(terrain);
             if chair {

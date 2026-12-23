@@ -544,9 +544,7 @@ fn garage() -> World<'static> {
     let start = Point { x: 9, y: 10 };
     let mut world = World::new(spec.build(data()).unwrap(), start).unwrap();
     world.set_manual_pickup(true);
-    world
-        .set_survivor(crt_core::Survivor::new(data()))
-        .unwrap();
+    world.set_survivor(crt_core::Survivor::new(data())).unwrap();
     world.enable_wave(Wave::CURRENT).unwrap();
     world
         .enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())
@@ -592,15 +590,11 @@ fn a_burnt_package_takes_its_vehicle() {
 fn a_burnt_bottle_spills_petrol_that_loads() {
     let filled = || {
         let mut world = map(&[(HERE, 'b')]);
-        world
-            .set_survivor(crt_core::Survivor::new(data()))
-            .unwrap();
+        world.set_survivor(crt_core::Survivor::new(data())).unwrap();
         world.enable_wave(Wave::CURRENT).unwrap();
         world.enable_needs().unwrap();
         world.enable_settlement(Calendar::default()).unwrap();
-        world
-            .enable_environment(Calendar::default(), 42)
-            .unwrap();
+        world.enable_environment(Calendar::default(), 42).unwrap();
         world.place_item_by_id(HERE, "bottle_plastic", 1).unwrap();
         world
     };
@@ -624,9 +618,7 @@ fn a_burnt_bottle_spills_petrol_that_loads() {
 fn a_burnt_magazine_leaves_scrap_for_its_own_mass() {
     for rounds in [false, true] {
         let mut world = map(&[]);
-        world
-            .set_survivor(crt_core::Survivor::new(data()))
-            .unwrap();
+        world.set_survivor(crt_core::Survivor::new(data())).unwrap();
         world.enable_wave(Wave::CURRENT).unwrap();
         world.enable_injuries().unwrap();
         world.enable_combat().unwrap();
@@ -705,9 +697,7 @@ fn no_rain_falls_on_a_fire_under_water_or_below_ground() {
         }))
         .unwrap();
         let mut world = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
-        world
-            .set_survivor(crt_core::Survivor::new(data()))
-            .unwrap();
+        world.set_survivor(crt_core::Survivor::new(data())).unwrap();
         world.enable_wave(Wave::CURRENT).unwrap();
         world.enable_senses(Calendar::default()).unwrap();
         world.enable_settlement(Calendar::default()).unwrap();
@@ -736,9 +726,7 @@ fn no_rain_falls_on_a_fire_under_water_or_below_ground() {
     let mut world = make(rainy_seed(make));
     world.add_field(HERE, Fire, 1).unwrap();
     let start = Point { x: 0, y: 0 };
-    world
-        .enter_zone_at(LOWER, Some(map(&[])), start)
-        .unwrap();
+    world.enter_zone_at(LOWER, Some(map(&[])), start).unwrap();
     pass(&mut world, 10);
     assert_eq!(parked(&world, "valley")["age"], 10);
 }

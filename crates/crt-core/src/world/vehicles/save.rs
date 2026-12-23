@@ -1,6 +1,8 @@
 //! Resolve mounts against the active data before trusting any saved
 //! capacities. Cargo ids, driver coordinates and zone occupancy are global.
-use super::{afloat, systems::Case, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES, NO_PACKAGE};
+use super::{
+    afloat, systems::Case, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES, NO_PACKAGE,
+};
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 
