@@ -496,7 +496,10 @@ fn hostile(kind: &str, projectile: bool, aggro: bool) -> Value {
 /// pilot through it makes no anger meant for people.
 #[test]
 fn a_mech_blow_is_not_the_pilot_s_own() {
-    let s = native(hostile("mon_mech_lifter", false, false)).unwrap();
+    let mut raw = hostile("mon_mech_lifter", false, false);
+    // Too calm for its own plan to turn on people, whatever it rolls.
+    raw["active_monsters"][1]["anger"] = json!(-80);
+    let s = native(raw).unwrap();
     let mut base = game(&s);
     base.enable_wave(crt_core::Wave::CURRENT).unwrap();
     let hit = (0..24).any(|seed| {
