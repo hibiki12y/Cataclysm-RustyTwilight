@@ -696,7 +696,9 @@ impl World<'_> {
                 .expect("registered site")
                 .update_fixture(i, old, cell);
         }
-        self.reconcile_vehicle_power();
+        if self.has_grid_links() {
+            self.reconcile_vehicle_power();
+        }
         if changed {
             self.refresh_senses();
         }
@@ -1066,7 +1068,9 @@ impl World<'_> {
         let mut networks = Networks::build(wiring)?;
         networks.forest = net.forest.clone();
         next.settlement.as_mut().expect("settlement").networks = Some(networks);
-        next.reconcile_vehicle_power();
+        if next.has_grid_links() {
+            next.reconcile_vehicle_power();
+        }
         next.work(next.elapsed_cost(crate::MOVES_PER_TURN))?;
         *self = next;
         Ok(())

@@ -563,30 +563,22 @@ impl<'a> World<'a> {
         }
     }
 
-    /// What the import could not connect.
-    pub(in crate::world) fn unlinked_grid_warnings(
-        &self,
-        nodes: &BTreeSet<Node>,
-    ) -> Vec<&'static str> {
-        let mut found = Vec::new();
+    /// What the import could not connect: a connector list that names no
+    /// vehicle, and a cable to a grid that was not imported.
+    pub(in crate::world) fn unlinked_grids(&self, nodes: &BTreeSet<Node>) -> (bool, bool) {
         let Some(state) = self.fleet.as_ref().map(|f| &f.state) else {
-            return found;
+            return (false, false);
         };
-        if self
+        let entry = self
             .grid_entries()
             .iter()
             .flat_map(|e| &e.vehicles)
-            .any(|&at| self.vehicle_on(state, at).is_none())
-        {
-            found.push("A grid connector without its saved vehicle was left disconnected.");
-        }
-        if self.grid_cables().iter().any(|c| {
+            .any(|&at| self.vehicle_on(state, at).is_none());
+        let cable = self.grid_cables().iter().any(|c| {
             let [x, y, z] = c.target;
             !nodes.contains(&[x.div_euclid(24), y.div_euclid(24), z])
-        }) {
-            found.push("A power cable beyond this BN area was left disconnected.");
-        }
-        found
+        });
+        (entry, cable)
     }
 
     pub(super) fn validate_grid_links(

@@ -635,8 +635,14 @@ impl BnSave {
         }
         save.populate_nearby(&mut preview)?;
         let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
-        for warning in preview.unlinked_grid_warnings(&nodes.unwrap_or_default()) {
-            save.warnings.insert(warning.into());
+        let (entry, cable) = preview.unlinked_grids(&nodes.unwrap_or_default());
+        if entry {
+            save.warnings
+                .insert("A grid connector without its saved vehicle was left disconnected.".into());
+        }
+        if cable {
+            save.warnings
+                .insert("A power cable beyond this BN area was left disconnected.".into());
         }
         Ok(save)
     }
