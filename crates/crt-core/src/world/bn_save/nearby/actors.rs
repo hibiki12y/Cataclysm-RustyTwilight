@@ -324,7 +324,7 @@ impl Nearby {
         }
         let active = rows.len();
         let mut kept = Budget::new(ImportLimit::Monsters);
-        let monsters = rows.iter().map(|row| Monster::deserialize(row));
+        let monsters = rows.iter().map(Monster::deserialize);
         for (index, m) in monsters.chain(archived.into_iter().map(Ok)).enumerate() {
             let m = m?;
             let Some((area, pos)) = areas

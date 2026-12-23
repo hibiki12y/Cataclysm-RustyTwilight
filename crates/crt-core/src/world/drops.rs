@@ -290,7 +290,7 @@ mod tests {
                 let placed: u32 = world
                     .items_at(position)
                     .iter()
-                    .map(|(_, n)| u32::from(*n))
+                    .map(|(_, n)| *n)
                     .sum();
                 assert_eq!(count, placed, "{} seed {seed}", monster.id);
             }
