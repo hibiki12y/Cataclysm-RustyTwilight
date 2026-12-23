@@ -1,6 +1,9 @@
 //! Each POWER_TRANSFER part in BN has a matching remote endpoint. CRT
 //! keeps a single physical spool in the cargo registry for the pair.
-use super::{towing, towing::Pull, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS, MAX_VEHICLES};
+use super::{
+    towing, towing::Pull, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS,
+    MAX_VEHICLES,
+};
 use crate::{
     catalog::duration, fingerprint::Fingerprint, world::gates, Outcome, Point, MOVES_PER_TURN,
 };
