@@ -141,7 +141,7 @@ impl PetTraining {
     }
 }
 
-/// The `path_settings` of BN's legacy planner. A species without them, or
+/// The `path_settings` of a species, which BN's planners read. A species without them, or
 /// with `max_dist` 0, never plans a way round.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PathSettings {
