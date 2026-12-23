@@ -4,8 +4,11 @@
 //! To add a job, write a `const` [`Job`] in the file of its rule and one row
 //! in a table: `worksite::JOBS` for a neighbouring square,
 //! `settlement::examine::JOBS` for furniture, `work::table::JOBS` for an
-//! item, a body or the worker alone. The menu, the clock, the save and the resumption
-//! then know it, and no client file changes.
+//! item, a body or the worker alone. The menu, the clock, the save and the
+//! resumption then know it, and no client file changes. A table can only name a
+//! constant that this module can see. For a rule in a private module, such as
+//! `items::crafting`, write `pub(in crate::world)` before the constant and
+//! before each `mod` on the way to it.
 //!
 //! A device that goes on by itself, like a kiln, is not a job. A job without
 //! duration lights it, and its own subsystem keeps the time.
@@ -134,9 +137,16 @@ pub struct SavedActivity<'a> {
     /// The object that `player_activity::serialize` wrote. Data of an actor is
     /// below `actor.actor_data`.
     pub row: &'a Value,
-    /// The square of a saved absolute position, such as `placement`. None if
-    /// it is not on the floor of the worker.
-    pub square: &'a dyn Fn(&Value) -> Option<Point>,
+    /// The square of a position that BN declares as `tripoint_abs_ms`, such as
+    /// `placement` and `coords`. None if it is not on the floor of the worker.
+    pub absolute: &'a dyn Fn(&Value) -> Option<Point>,
+    /// The square of a position that BN declares as `tripoint_bub_ms`. It
+    /// counts from the corner of the loaded map of the save, as `location` of
+    /// ACT_DIG and `target` of ACT_HACKSAW do. The JSON of both kinds looks the
+    /// same, so look up the type in `activity_actor_definitions.h`. BN does not
+    /// correct such a position when the map moves, so [`Job::ready`] must
+    /// refuse a square without the target.
+    pub bubble: &'a dyn Fn(&Value) -> Option<Point>,
     /// The physical id of a saved item reference, such as one in `targets`.
     pub item: &'a dyn Fn(&Value) -> Option<u64>,
 }

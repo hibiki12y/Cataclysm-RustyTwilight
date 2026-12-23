@@ -15,7 +15,7 @@ const CLEAR: Job = Job {
     activities: &[Activity {
         id: "ACT_CLEAR_RUBBLE",
         read: |_, worker, saved| {
-            let at = (saved.square)(&saved.row["placement"]);
+            let at = (saved.absolute)(&saved.row["placement"]);
             let time = |key: &str| saved.row[key].as_u64().context("missing time");
             Ok(Resumed {
                 order: Order {
@@ -70,6 +70,36 @@ const CLEAR: Job = Job {
     },
     ..Job::PLAIN
 };
+
+/// A rule deep in private modules, opened as the table asks for.
+mod ground {
+    pub(in crate::world) mod pits {
+        use super::super::*;
+
+        /// Digging, whose BN activity saves both squares as they lie in the
+        /// loaded map.
+        pub(in crate::world) const DIG: Job = Job {
+            id: "dig",
+            activities: &[Activity {
+                id: "ACT_DIG",
+                read: |_, worker, saved| {
+                    let data = &saved.row["actor"]["actor_data"];
+                    let square = |key: &str| (saved.bubble)(&data[key]);
+                    let at = square("location").context("the pit is out of reach")?;
+                    let heap = square("byproducts_location").context("the heap is lost")?;
+                    Ok(Resumed {
+                        order: Order {
+                            worker,
+                            ..order(Target::Square(at))
+                        },
+                        notes: serde_json::to_value(heap)?,
+                    })
+                },
+            }],
+            ..Job::PLAIN
+        };
+    }
+}
 
 fn rubble(world: &World<'_>, target: &Target) -> bool {
     let Target::Square(at) = *target else {
@@ -148,7 +178,8 @@ fn an_activity_of_bn_goes_on_as_the_job() {
     let read = |row: Value| {
         let saved = SavedActivity {
             row: &row,
-            square: &|at| (*at == json!([62, 61, 0])).then_some(HEAP),
+            absolute: &|at| (*at == json!([62, 61, 0])).then_some(HEAP),
+            bubble: &|_| None,
             item: &|_| None,
         };
         let activity = CLEAR.activity(row["type"].as_str().unwrap()).unwrap();
@@ -171,6 +202,33 @@ fn an_activity_of_bn_goes_on_as_the_job() {
     row["placement"] = json!([0, 0, 0]);
     assert!(read(row).is_err());
     assert!(CLEAR.activity("ACT_WASH_SELF").is_none());
+}
+
+/// BN saves some positions from the corner of the loaded map instead of the
+/// world. Both are three numbers, so the entry must pick the right translation.
+/// Here the same numbers are another square in each, and digging needs the one
+/// of the loaded map. The row also shows that a table can name an entry in a
+/// private module.
+#[test]
+fn an_activity_can_save_a_square_of_the_loaded_map() {
+    let rows: &[&Job] = &[&ground::pits::DIG];
+    let row = json!({"type": "ACT_DIG", "placement": [0, 0, 0], "actor": {
+        "actor_type": "ACT_DIG", "actor_data": {"moves": 9000, "location": [62, 61, 0],
+        "result_terrain": "t_pit", "byproducts_location": [61, 61, 0]}}});
+    let saved = SavedActivity {
+        row: &row,
+        absolute: &|at| (*at == json!([62, 61, 0])).then_some(Point { x: 0, y: 0 }),
+        bubble: &|at| match at.as_array()?[0].as_i64()? {
+            61 => Some(HOME),
+            62 => Some(HEAP),
+            _ => None,
+        },
+        item: &|_| None,
+    };
+    let activity = rows[0].activity("ACT_DIG").unwrap();
+    let resumed = (activity.read)(&yard(), Worker::Survivor, &saved).unwrap();
+    assert_eq!(resumed.order, order(Target::Square(HEAP)));
+    assert_eq!(resumed.notes, serde_json::to_value(HOME).unwrap());
 }
 
 /// Work follows the speed of the worker unless its entry says otherwise, as an
