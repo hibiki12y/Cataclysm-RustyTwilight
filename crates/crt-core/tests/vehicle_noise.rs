@@ -666,3 +666,30 @@ fn an_earlier_campaign_does_not_change() {
     assert!(w.switch_speaker(1, Speaker::Stereo).is_err());
     assert!(!save(&w)["vehicles"].to_string().contains("noise"));
 }
+
+/// The idle fuel of a turn can leave too little for the next one. The truck
+/// then stops with its engine off, and its save loads.
+#[test]
+fn a_moving_truck_that_runs_dry_stops_and_loads() {
+    let cars = cars("v6", &[(1, 1, "turbine")]);
+    let mut w = started(&cars);
+    drive(&mut w, 1);
+    // A turn of driving takes 15 charges and 670 tenths of idling about 10.
+    let mut w = fuelled(&cars, &w, 30);
+    drive(&mut w, 0);
+    let v = w.vehicle(1).unwrap();
+    assert_eq!((v.speed, v.engine_on), (0, false));
+    assert!(gas(&w) < 15);
+    assert_eq!(save(&load(&cars, &save(&w)).unwrap()), save(&w));
+}
+
+/// An hour of idling in one wait, cut into seconds with a sound each.
+#[test]
+#[ignore = "a measurement, not a rule"]
+fn an_hour_of_idling_is_timed() {
+    let cars = cars("v6", &[]);
+    let mut w = started(&cars);
+    let start = std::time::Instant::now();
+    w.advance_time(360_000).unwrap();
+    println!("one hour of idling: {:?}", start.elapsed());
+}
