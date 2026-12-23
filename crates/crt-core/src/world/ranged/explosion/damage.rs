@@ -480,7 +480,8 @@ impl World<'_> {
                 self.monster_index(slot).is_none()
             }
             Creature::Resident(id) => {
-                let health = self.npc(id).map_or(0, |n| n.hp);
+                // `hurt_npc` takes the health of the torso.
+                let health = self.npc(id).map_or(0, |n| n.part_hp(BodyPart::Torso));
                 let lost = hit.cap_damage(health);
                 self.hurt_npc(id, lost);
                 self.release_dead_riders();
@@ -621,8 +622,13 @@ impl World<'_> {
         }
     }
 
-    /// BN `item::will_explode_in_fire`, contents included.
+    /// BN `item::will_explode_in_fire`, contents of every level included.
     fn explodes_in_fire(&self, id: u64, kind: Item) -> bool {
+        self.goes_off(id, kind) || self.nested(id).any(|it| self.goes_off(it.id, it.kind))
+    }
+
+    /// The item itself, its magazine, its rounds or its liquid.
+    fn goes_off(&self, id: u64, kind: Item) -> bool {
         let catalog = self.map.catalog();
         let triggers = |kind| {
             catalog
@@ -754,9 +760,9 @@ impl World<'_> {
             if fate(force, &durability, rng.uniform()) == Fate::Kept {
                 continue;
             }
+            let yields = self.yields_enabled();
             if let Ok(Some(body)) = self.body_mut(slot) {
-                body.pulped = true;
-                body.revive_at = None;
+                body.smash(yields);
             }
         }
     }
@@ -860,6 +866,21 @@ impl World<'_> {
             if let Some(rest) = self.set_off_load(load, at, credit, rng, queue) {
                 any = true;
                 left.push(rest);
+            }
+        }
+        let inside: Vec<_> = self
+            .nested(id)
+            .filter(|it| it.depth == 1)
+            .map(|it| (it.id, it.kind))
+            .collect();
+        for (child, kind) in inside {
+            if self.explodes_in_fire(child, kind) {
+                self.unwrap_item(child, at);
+                any |= self.detonate_ground(child, at, credit, rng, queue);
+                // Rounds that did not go off stay on the square.
+                if self.instance(child).is_some() {
+                    self.settle_unwrapped(child, at);
+                }
             }
         }
         if any {

@@ -1501,7 +1501,8 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn blast_held(&self, id: u64) -> Held {
-        let Some((_, batch)) = self.items.batch(id) else {
+        let loose = self.items.batch(id).map(|(_, batch)| batch);
+        let Some(batch) = loose.or_else(|| self.items.nested.get(id).copied()) else {
             return Held::default();
         };
         let storage = &self.items.ammo;
@@ -1626,6 +1627,7 @@ impl World<'_> {
         if let Some(liquid) = held.liquid.filter(|l| stays(self, l.kind)) {
             self.lay_load(at, liquid);
         }
+        self.spill(id, at);
         self.invalidate_visibility();
     }
 }

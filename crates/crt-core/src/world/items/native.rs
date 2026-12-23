@@ -119,9 +119,10 @@ impl World<'_> {
     }
 
     /// Destroy an item that fire has consumed on the floor square `at`. Its
-    /// liquid, rounds, magazine and removable gun mods stay there, as BN
-    /// moves the contents of the item to the tile.
+    /// liquid, rounds, magazine, removable gun mods and the solids inside stay
+    /// there, as BN moves the contents of the item to the tile.
     pub(in crate::world) fn destroy_burnt_item(&mut self, id: u64, at: Point) {
+        self.spill(id, at);
         let liquid = self.contents(id).map(|stack| {
             self.open_vessel(id);
             let batch = self.items.isolate(id);

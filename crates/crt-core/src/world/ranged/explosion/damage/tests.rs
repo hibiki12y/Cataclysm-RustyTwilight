@@ -382,6 +382,29 @@ fn detonate_ground_follows_the_item() {
     assert_eq!(bursts, [(20, 3), (50, 3)]);
 }
 
+/// BN `item::detonate` looks into every container. Dynamite two sacks deep goes
+/// off at force 30 and takes both sacks and the hammer beside it along. Below
+/// that force nothing goes off.
+#[test]
+fn dynamite_inside_a_sack_goes_off() {
+    let mut w = yard(Wave::CURRENT, &[]);
+    let p = at(0, 0);
+    let ids = ["bag_canvas", "bag_plastic", "hammer", "dynamite"]
+        .map(|id| w.place_single_by_id(p, id).unwrap());
+    let [outer, inner, hammer, stick] = ids;
+    w.nest(stick, inner);
+    w.nest(inner, outer);
+    w.nest(hammer, outer);
+    let mut queue = BlastQueue::default();
+    let mut rng = Random(3);
+    w.blast_items(p, 29, 0, &mut rng, &mut queue);
+    assert_eq!((w.nested(outer).count(), queue.waiting.len()), (3, 0));
+    w.blast_items(p, 30, 0, &mut rng, &mut queue);
+    assert_eq!(queue.waiting.len(), 1);
+    assert_eq!(w.blast_item_ids(p), [0; 0]);
+    assert!(ids.into_iter().all(|id| !w.is_nested(id)));
+}
+
 /// A resident takes the fragments and then the pressure, both kept in one
 /// report that a save accepts.
 #[test]

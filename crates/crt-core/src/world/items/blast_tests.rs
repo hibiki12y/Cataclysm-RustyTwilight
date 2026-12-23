@@ -81,3 +81,48 @@ fn a_drink_from_a_broken_seal_is_as_fresh_as_it_was() {
     w.drop_blast_contents(jar, AT, true);
     assert_eq!(spilled(&w, milk), [695_000]);
 }
+
+/// A sack on the square with a hammer and a bag that holds a rock.
+fn sack(w: &mut World<'static>) -> u64 {
+    let ids = ["bag_canvas", "bag_plastic", "hammer", "rock"]
+        .map(|id| w.place_single_by_id(AT, id).unwrap());
+    let [outer, inner, hammer, rock] = ids;
+    w.nest(rock, inner);
+    w.nest(inner, outer);
+    w.nest(hammer, outer);
+    outer
+}
+
+fn on_square(w: &World<'_>) -> Vec<String> {
+    let ids = w.blast_item_ids(AT).into_iter();
+    let mut names: Vec<_> = ids
+        .map(|id| w.item_id(w.instance(id).unwrap().kind).to_owned())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// The solids in a sack stay when a blast or a fire takes the sack: BN moves
+/// its direct contents to the square. The inner sack keeps what it holds, and
+/// a save keeps that too.
+#[test]
+fn solids_outlast_the_sack_around_them() {
+    for burnt in [false, true] {
+        let mut w = start();
+        let outer = sack(&mut w);
+        if burnt {
+            w.destroy_burnt_item(outer, AT);
+        } else {
+            w.drop_blast_contents(outer, AT, false);
+            w.dismiss_item(outer);
+        }
+        assert_eq!(on_square(&w), ["bag_plastic", "hammer"]);
+        let inner = w.blast_item_ids(AT)[0];
+        assert_eq!(w.nested(inner).count(), 1);
+        let saved = w.snapshot().unwrap();
+        let mut copy = start();
+        copy.restore_snapshot(&saved, |_| panic!("one map"))
+            .unwrap();
+        assert_eq!(on_square(&copy), on_square(&w));
+    }
+}
