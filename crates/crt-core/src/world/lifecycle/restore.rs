@@ -122,6 +122,15 @@ impl World<'_> {
             );
             // A horde member has its place in the roster as its number.
             SlotRange::check(original, actor)?;
+            // A catch was never alive here. A changed save must not wake it.
+            if z.body_only(slot) {
+                let fate = z.changed.get(&slot);
+                ensure!(
+                    !present.contains(&slot)
+                        && fate.is_some_and(|f| f.dead && f.revivals == 0 && f.stages.is_empty()),
+                    "a creature that was only caught"
+                );
+            }
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
             if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {

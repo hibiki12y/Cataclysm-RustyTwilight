@@ -16,6 +16,7 @@ pub(in crate::world) use crafting::Unfinished;
 mod durability;
 mod fire;
 mod firing;
+mod fish_traps;
 mod flaming;
 mod food;
 mod found;
