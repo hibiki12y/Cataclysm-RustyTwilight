@@ -639,3 +639,32 @@ fn native_items_allow_a_labeled_vehicle_cable() {
     let spool = w.vehicle_cables()[0].item;
     assert_eq!(vars(&w, spool), json!({"item_label":"Long one"}));
 }
+
+/// BN saves the altruism of a person and marks a shopkeeper with the mission
+/// 3. Import one of each and find both in the import, since altruism gives
+/// the credit of a trade and a shopkeeper has the room of a shop.
+#[test]
+fn native_items_import_altruism_and_the_shopkeeper() {
+    let files = Files::new();
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["personality"] =
+            json!({"aggression":0,"bravery":0,"collector":0,"altruism":7});
+        o["npcs"][0]["mission"] = json!(3);
+    });
+    let save = files.load().unwrap();
+    drop(files);
+    let text = json!(save).to_string();
+    let w = start(&save);
+    assert!(text.contains("\"altruism\":7"), "{text}");
+    assert!(text.contains("\"shopkeeper\":true"), "{text}");
+    let quote = w
+        .trade_quote(1, &crt_core::community::Deal::default(), 0)
+        .unwrap();
+    assert!(quote.shopkeeper);
+    assert_eq!((quote.room_ml, quote.room_mg), (5_000_000, 5_000_000_000));
+    let mut loaded = start(&save);
+    loaded
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&loaded), state(&w));
+}
