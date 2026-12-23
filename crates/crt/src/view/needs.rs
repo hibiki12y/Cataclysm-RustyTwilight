@@ -100,9 +100,14 @@ impl View {
 
     pub(super) fn needs_summary(&self, n: &Needs) -> String {
         let tr = |ko, en| self.language.text(ko, en);
+        // A trait that moves the calorie limit shows the reserve against it.
+        let kcal = if n.healthy_kcal == 17_500 {
+            n.stored_kcal.to_string()
+        } else {
+            format!("{}/{}", n.stored_kcal, n.healthy_kcal)
+        };
         format!(
-            "{} kcal   {} {}   {} {}",
-            n.stored_kcal,
+            "{kcal} kcal   {} {}   {} {}",
             tr("갈증", "Thirst"),
             n.thirst,
             tr("피로", "Fatigue"),

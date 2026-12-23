@@ -129,6 +129,14 @@ fn line(news: &BodyNews) -> Option<Message> {
             "You yawn. You should get some sleep.",
         );
     }
+    if let Some(sign) = news.drowsy {
+        return match sign {
+            1 => warn("피곤해서 눈을 비빕니다.", "You tiredly rub your eyes."),
+            2 => warn("작게 하품을 합니다.", "You let out a small yawn."),
+            3 => warn("등을 쭉 폅니다.", "You stretch your back."),
+            _ => warn("정신이 지칩니다.", "You feel mentally tired."),
+        };
+    }
     None
 }
 

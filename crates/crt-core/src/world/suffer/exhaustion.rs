@@ -162,6 +162,11 @@ impl World<'_> {
     fn debt_symptoms(&mut self, mut rolls: Random) {
         let felt = self.debt_felt();
         let second = self.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
+        // BN: one in 50 minutes a sign that the survivor owes sleep.
+        if one_in(&mut rolls, 3000) {
+            let sign = between(&mut rolls, 1, 4) as u8;
+            self.needs.as_mut().expect("needs").live.drowsy = Some(sign);
+        }
         if felt >= 4320 {
             if one_in(&mut rolls, 4500) {
                 self.lose_moves(10);
@@ -275,6 +280,33 @@ mod tests {
                 assert!(w.native_modifiers().any(|m| m.id == id), "{id}");
             }
         }
+    }
+
+    /// From two days of debt come BN's four signs of it, rubbing the eyes
+    /// among them, one in 3000 seconds. The test calls the rule once a second
+    /// and collects the signs that the client is told of.
+    #[test]
+    fn a_small_debt_shows_its_signs() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+            .unwrap();
+        w.needs.as_mut().unwrap().sleep_deprivation = 2880;
+        let mut signs = std::collections::BTreeSet::new();
+        for second in 0..100_000 {
+            w.debt_symptoms(stream(42, "without_sleep", second));
+            signs.extend(w.take_body_news().drowsy);
+        }
+        assert_eq!(signs.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4]);
+        assert_eq!(w.perceived_pain(), 0);
     }
 
     /// The table of BN for each hour of debt at perception 8: fatigue added,

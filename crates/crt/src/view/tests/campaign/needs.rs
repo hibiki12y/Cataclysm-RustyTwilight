@@ -631,3 +631,24 @@ fn the_greatest_sleep_debt_shows_its_speed_on_a_narrow_screen() {
         }
     }
 }
+
+/// A trait that raises the calorie limit makes the inventory show the reserve
+/// against that limit. The test imports a survivor with the trait and opens
+/// the inventory.
+#[test]
+fn a_raised_calorie_limit_is_shown() {
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({"turn":43200,"player":{
+        "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "traits":["EATHEALTH"],"stored_calories":22750,"worn":[{"typeid":"backpack"}]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    game.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            assert!(screen.contains("22750/22750 kcal"), "{screen}");
+        }
+    }
+}

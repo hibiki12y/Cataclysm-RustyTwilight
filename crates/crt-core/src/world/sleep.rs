@@ -163,6 +163,7 @@ pub(crate) struct Live {
     woken: bool,
     pub(super) lost_moves: u32,
     pub(super) yawned: bool,
+    pub(super) drowsy: Option<u8>,
     pub(super) hungry: Option<u8>,
     /// A sleep or an attempt ended and nobody has said so.
     untold: bool,
@@ -174,6 +175,8 @@ pub(crate) struct Live {
 pub struct BodyNews {
     /// `lack_sleep` began.
     pub yawned: bool,
+    /// A sign of sleep debt: one of BN's four, from 1.
+    pub drowsy: Option<u8>,
     /// A hunger warning from 1, mild, to 4, starving.
     pub hungry: Option<u8>,
     /// A sleep or an attempt ended.
@@ -196,6 +199,7 @@ impl World<'_> {
             .as_mut()
             .map_or_else(BodyNews::default, |n| BodyNews {
                 yawned: std::mem::take(&mut n.live.yawned),
+                drowsy: n.live.drowsy.take(),
                 hungry: n.live.hungry.take(),
                 woke: report.filter(|_| std::mem::take(&mut n.live.untold)),
                 asked: std::mem::take(&mut n.live.asked),
@@ -387,11 +391,17 @@ impl World<'_> {
         let web = self.field_at(here, FieldKind::Web);
         let furniture = cell.furniture;
         let terrain = cell.terrain.id.as_str();
-        let aid = |item: crate::Item| {
+        // BN takes the best of an item and what it holds.
+        let aid = |id: u64, kind: crate::Item| {
             let data = self.map.catalog();
-            data.definition_for_item(item)
-                .and_then(|d| data.recipe_catalog().ok()?.quality(&d.id, "SLEEP_AID"))
-                .map_or(0, i32::from)
+            let quality = |item| {
+                data.definition_for_item(item)
+                    .and_then(|d| data.recipe_catalog().ok()?.quality(&d.id, "SLEEP_AID"))
+                    .map_or(0, i32::from)
+            };
+            self.nested(id)
+                .map(|held| quality(held.kind))
+                .fold(quality(kind), i32::max)
         };
         if self.has_mutation("CHLOROMORPH") {
             let plant = if furniture.is_some() || self.vehicle_at(here).is_some() {
@@ -436,21 +446,26 @@ impl World<'_> {
         } else {
             -walk
         };
-        for &(item, count) in self.items_at(here) {
-            sum += aid(item) * i32::from(count);
+        if !self.items_at(here).is_empty() {
+            sum += self
+                .instances()
+                .filter(|item| item.position == Some(here))
+                .map(|item| aid(item.id, item.kind))
+                .sum::<i32>();
         }
         let mut bare = true;
         for id in self.worn_armor_ids() {
             let Some(item) = self.instance(id).map(|i| i.kind) else {
                 continue;
             };
-            sum += aid(item);
+            sum += aid(id, item);
             bare &= self
                 .item_definition(item)
                 .is_some_and(|d| d.flags.contains("SKINTIGHT") || d.flags.contains("OVERSIZE"));
         }
         sum += i32::from(bare);
-        sum += self.weapon().map_or(0, |item| 2 * aid(item));
+        let wielded = self.weapon_instance().and_then(|id| self.instance(id));
+        sum += wielded.map_or(0, |item| 2 * aid(item.id, item.kind));
         let fungal = self.has_mutation("M_SKIN3") && self.on_fungus();
         let water = self.has_mutation("WATERSLEEP") && cell.terrain.flags.contains("SWIMMABLE");
         if fungal || water {
