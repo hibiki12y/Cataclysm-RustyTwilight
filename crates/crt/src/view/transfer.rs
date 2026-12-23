@@ -1,6 +1,6 @@
 //! The transfer list as data, and what the game says after a transfer and
 //! after hauling.
-use crt_core::{TransferPlace as Place, TransferReport, TransferStays, World};
+use crt_core::{HaulBlock, TransferPlace as Place, TransferReport, TransferStays, World};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, Language, View};
 use crate::{
@@ -133,8 +133,68 @@ fn reason(reason: Option<TransferStays>) -> (&'static str, &'static str) {
     }
 }
 
-pub(crate) fn refusal(why: Option<TransferStays>) -> &'static str {
-    reason(why).1
+fn warning((ko, en): (&str, &str)) -> Message {
+    Message::new(Tone::Warn, ko, en)
+}
+
+/// A transfer that moved nothing.
+pub(crate) fn stayed(report: TransferReport) -> Message {
+    let (ko, en) = reason(report.reason);
+    match report.left {
+        0 => warning((ko, en)),
+        left => warning((
+            &format!("{left}개를 옮기지 못했습니다. {ko}"),
+            &format!("Nothing moved, left {left}. {en}"),
+        )),
+    }
+}
+
+pub(crate) fn same_place() -> Message {
+    warning((
+        "가져올 곳과 넣을 곳이 같습니다.",
+        "Source and destination are the same.",
+    ))
+}
+
+pub(crate) fn cannot_put() -> Message {
+    warning((
+        "거기에는 물품을 둘 수 없습니다.",
+        "You can't put items there.",
+    ))
+}
+
+pub(crate) fn no_hold() -> Message {
+    warning(("손이 닿는 화물칸이 없습니다.", "No cargo hold in reach."))
+}
+
+/// Why hauling does not start, in BN's words.
+pub(crate) fn no_haul(block: HaulBlock) -> Message {
+    warning(match block {
+        HaulBlock::Shell => (
+            "껍데기 안에서는 끌 수 없습니다.",
+            "You cannot haul in your shell.",
+        ),
+        HaulBlock::Riding => (
+            "타고 있는 동안에는 끌 수 없습니다.",
+            "You cannot haul while riding.",
+        ),
+        HaulBlock::Vehicle => (
+            "차량 안에서는 끌 수 없습니다.",
+            "You cannot haul inside vehicles.",
+        ),
+        HaulBlock::DeepWater => (
+            "깊은 물에서는 끌 수 없습니다.",
+            "You cannot haul while in deep water.",
+        ),
+        HaulBlock::NoItems => (
+            "여기서는 물품을 끌 수 없습니다.",
+            "You cannot haul items here.",
+        ),
+        HaulBlock::Nothing => (
+            "여기에는 끌 물품이 없습니다.",
+            "There are no items to haul here.",
+        ),
+    })
 }
 
 pub(crate) fn moved(world: &World, to: Place, report: TransferReport) -> Message {
