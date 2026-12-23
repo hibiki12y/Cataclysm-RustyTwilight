@@ -379,6 +379,7 @@ impl World<'_> {
             - start / u64::from(MOVES_PER_TURN)) as u32;
         if seconds > 0 && self.parasites_enabled() {
             delay = self.advance_symptoms(start, per_turn_stamina);
+            self.suffer(start);
             self.retire_ailments();
             if self.hp == 0 {
                 return 0;

@@ -37,6 +37,7 @@ mod senses;
 mod settlement;
 mod snapshot;
 mod start_site;
+mod suffer;
 mod survivor;
 mod symptoms;
 pub use symptoms::EffectSymptoms;
