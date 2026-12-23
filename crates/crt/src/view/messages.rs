@@ -1,9 +1,7 @@
 //! The messages of an action in both languages, and the list that shows
 //! the past ones. The texts are those of the status lines, so a message
 //! reads the same when it comes and in the list.
-use crt_core::{
-    AttackReport, AttackSource, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN,
-};
+use crt_core::{AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
@@ -251,7 +249,10 @@ impl View {
         // Campaigns with older rules do not keep who it was.
         let who = game.world.last_special_attacker();
         let who = who.map(|id| Combatant::Monster(id.to_owned()));
-        if let Some(who) = who.as_ref().filter(|who| in_sight(game, who)) {
+        // Another of its kind in sight must not name an unseen attacker.
+        let unseen =
+            blows(game).any(|blow| blow.unseen_attacker && who.as_ref() == Some(&blow.attacker));
+        if let Some(who) = who.as_ref().filter(|who| !unseen && in_sight(game, who)) {
             return Some(format!("{text}  {}", self.actor(game, who)));
         }
         let heard = matches!(attack, Shriek | ShriekAlert | ShriekStun | Howl | Rattle);
@@ -259,8 +260,8 @@ impl View {
         (heard || felt).then(|| text.to_owned())
     }
 
-    /// One blow against the survivor. The attacker has a name only while one
-    /// of its kind is in sight.
+    /// One blow against the survivor. It names the attacker as the combat
+    /// page does.
     fn blow(&self, game: &Mission, attack: &AttackReport) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let mut text = match attack.result {
@@ -280,15 +281,7 @@ impl View {
         if let Some(block) = &attack.block {
             text.push_str(&format!("  {} {}", tr("막음", "Block"), block.prevented));
         }
-        let who = match attack.source {
-            AttackSource::Blast => Some(tr("폭발", "Blast")),
-            AttackSource::Trap => Some(tr("함정", "Trap")),
-            _ => in_sight(game, &attack.attacker).then(|| self.actor(game, &attack.attacker)),
-        };
-        if let Some(who) = who {
-            text.push_str(&format!("  {who}"));
-        }
-        text
+        format!("{text}  {}", self.attacker(game, attack))
     }
 }
 

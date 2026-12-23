@@ -242,6 +242,17 @@ impl View {
         format!("{}{bonus:+}", self.language.text("명중", "Hit"))
     }
 
+    /// Who dealt a blow, as far as the survivor knows.
+    pub(super) fn attacker<'a>(&self, game: &'a Mission, attack: &'a AttackReport) -> &'a str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match attack.source {
+            AttackSource::Blast if attack.attacker == Combatant::Player => tr("폭발", "Blast"),
+            AttackSource::Trap => tr("함정", "Trap"),
+            _ if attack.unseen_attacker => tr("보이지 않는 공격자", "Unseen attacker"),
+            _ => self.actor(game, &attack.attacker),
+        }
+    }
+
     pub(super) fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
         let tr = |ko, en| self.language.text(ko, en);
         let id = match who {
@@ -310,17 +321,7 @@ impl View {
                 let result = self.language.hit_result(&attack.result);
                 let target = attack.part.map_or("", |part| self.language.body_part(part));
                 let suffix = format!("   {result}  {target}");
-                let attacker = if attack.source == AttackSource::Blast
-                    && attack.attacker == Combatant::Player
-                {
-                    tr("폭발", "Blast")
-                } else if attack.source == AttackSource::Trap {
-                    tr("함정", "Trap")
-                } else if attack.unseen_attacker {
-                    tr("보이지 않는 공격자", "Unseen attacker")
-                } else {
-                    self.actor(game, &attack.attacker)
-                };
+                let attacker = self.attacker(game, attack);
                 let defender = self.actor(game, &attack.defender);
                 // Keep the arrow and both roles even when the attacker has
                 // a long translated name and the result includes a body part.
