@@ -1,6 +1,6 @@
 //! The one list screen. A feature describes its list with a [`PanelDef`] in
-//! its own file and adds one entry to `PANELS` in `controls.rs`. Keys, the
-//! mouse, the filter, text entry, the map cursor, the record in the history
+//! its own file and adds one line to `panel_list.rs`. Keys, the mouse,
+//! the filter, text entry, the map cursor, the record in the history
 //! and the saved menu all come from here.
 
 pub(crate) mod record;

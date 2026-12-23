@@ -677,12 +677,20 @@
 - Check BN prefix matches with the complete base id, a suffixed id and
   an unrelated longer word. For a house search, house and house_33_west
   qualify, while houseboat does not.
-- One wave number separates new rules from those of earlier releases. Ask
-  `World::in_wave(n)` or `BnSave::in_wave(n)`; never add a flag, a
-  `CampaignRules` variant or a `Revision` for a new rule. To open a wave,
-  raise the workspace version in `Cargo.toml` and `Cargo.lock` and append
-  one row to `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a
-  new rule needs out of the snapshot while it is empty.
+- Each package has one gate in `crt-core/src/world/gates.rs`, which separates
+  its rules from those of earlier releases. Ask
+  `world.in_wave(gates::ITS_PACKAGE)`, or the same of a `BnSave`. Never write
+  a wave number or `gates::OPEN` in a rule, and never add a flag, a
+  `CampaignRules` variant or a `Revision` for one. Only a release changes
+  gates: it gives the finished ones their number, raises `OPEN`, raises the
+  workspace version in `Cargo.toml` and `Cargo.lock` and appends one row to
+  `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a new rule
+  needs out of the snapshot while it is empty.
+- What the rest of `crt-core` or another crate uses at the top of `world` or
+  of the crate is one line in `world/exports.rs` or `exports.rs`. These, the
+  gates and the lists of the client have one entry on each line, and Git
+  keeps the lines of both branches (`.gitattributes`). Run `cargo fmt` after
+  a merge, and never put logic or an attribute in such a file.
 - Give each new kind of state its one shared home instead of a new table:
   a monster in the slots of `world/actor_state.rs`, a resident in a row of
   `FEATURES` with the same name as its field in `Features`, a physical item
@@ -732,7 +740,7 @@
   sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
   `outputs/crt-port/client-boundary.md` before you change either client.
 - A new list screen is a `PanelDef` in its own file, its `mod` line and one
-  entry in `PANELS` (`crt/src/controls.rs`). Do not add a `Mode`, a command
+  line in `crt/src/controls/panel_list.rs`. Do not add a `Mode`, a command
   or a drawing branch. `choose` checks everything itself, because a replay
   calls it without an open list, and returns `Step::Changed` only when the
   game changed. Report with `Session::tell` and never with a new `Notice`.

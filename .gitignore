@@ -15,6 +15,8 @@ build
 !build.yml
 !build-scripts
 !build-data
+!/crates/**/build.rs
+!/crates/*/src/**/build/
 build-data/gettext
 build-data/mesa
 build-data/mesa*
