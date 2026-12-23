@@ -134,5 +134,8 @@ fn imported_countdowns_stand_still_in_a_carrier() {
     let after = left(&w);
     assert_eq!((after.0, after.1), (before.0, before.1));
     // The bond counts in whole seconds that are not yet over.
-    assert!(after.2.unwrap().abs_diff(before.2.unwrap()) <= 1, "{after:?} {before:?}");
+    assert!(
+        after.2.unwrap().abs_diff(before.2.unwrap()) <= 1,
+        "{after:?} {before:?}"
+    );
 }

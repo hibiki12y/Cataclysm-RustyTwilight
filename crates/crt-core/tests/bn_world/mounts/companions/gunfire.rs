@@ -615,7 +615,10 @@ fn an_imported_gun_cooldown_stands_still_in_a_carrier() {
         back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
         assert_eq!(back.monsters(), w.monsters());
         if guns {
-            assert_eq!(back.monster_gun_status(&back.monsters()[0])[0].cooldown, 100);
+            assert_eq!(
+                back.monster_gun_status(&back.monsters()[0])[0].cooldown,
+                100
+            );
         }
     }
 }
