@@ -30,7 +30,7 @@ const REACH: i32 = 3;
 pub(in crate::world) static LITTER: BirthCause = BirthCause {
     name: "litter",
     wave: gates::ANIMAL_BREEDING,
-    allows: |data, birth| litter_of(data, birth),
+    allows: litter_of,
     shape: |young, birth| {
         if let Some(origin) = &mut young.offspring {
             origin.pet = birth.side == Side::Friendly;

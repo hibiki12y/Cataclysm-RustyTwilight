@@ -16,13 +16,12 @@ impl Drain {
     /// The charges that fall due in `seconds`, and the new remainder: turns
     /// for `turns_per_charge`, else milliwatt-seconds. BN draws the latter at
     /// random on every turn. CRT adds them up, with the same mean.
-    #[allow(clippy::manual_checked_ops)] // zero means another rule
     pub(in crate::world) fn due(&self, used: u32, seconds: u64) -> (u64, u32) {
         let period = u64::from(self.turns_per_charge);
-        if period > 0 {
-            let total = u64::from(used).saturating_add(seconds);
-            // BN's test is strict: charge k is due on second k * T + 1.
-            let steps = total.saturating_sub(1) / period;
+        let total = u64::from(used).saturating_add(seconds);
+        // BN's test is strict: charge k is due on second k * T + 1. A period
+        // of zero means the other rule.
+        if let Some(steps) = total.saturating_sub(1).checked_div(period) {
             let cost = u64::from(self.per_use.max(1));
             return (steps.saturating_mul(cost), (total - steps * period) as u32);
         }
