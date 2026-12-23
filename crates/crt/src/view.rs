@@ -16,7 +16,7 @@ mod items;
 mod maintenance;
 pub(crate) mod marks;
 mod mobility;
-mod names;
+pub(crate) mod names;
 mod needs;
 pub(crate) mod notices;
 pub(crate) mod panels;

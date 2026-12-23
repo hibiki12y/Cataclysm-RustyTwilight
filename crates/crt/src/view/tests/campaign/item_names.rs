@@ -50,6 +50,30 @@ fn a_label_a_note_and_the_time_left_show_in_the_lists() {
     shows(&s, &[("메모: Lent by Bo", "Note: Lent by Bo")]);
 }
 
+/// A search has to find what the player reads in the list. The labelled
+/// hammer shows no other name than "Ada", so search for that in the pack and
+/// on the ground. The name of the type still finds it with the others, and
+/// the order by name puts it where its label belongs.
+#[test]
+fn a_search_finds_an_item_by_its_label() {
+    let mut s = hammers("search");
+    let ada = id_of(&s, "hammer", 0);
+    let found = |s: &Session| -> Vec<_> {
+        let rows = s.menu.rows(&s.mission.world, s.mode);
+        rows.iter().map(|it| it.id).collect()
+    };
+    s.replay(";/Ada.").unwrap();
+    assert_eq!(found(&s), [ada]);
+    shows(&s, &[("Ada", "Ada")]);
+    s.replay("/hammer.").unwrap();
+    assert_eq!(found(&s), [0, 1, 2].map(|nth| id_of(&s, "hammer", nth)));
+    s.replay("/.t").unwrap();
+    assert_eq!(found(&s)[0], ada);
+    s.cancel();
+    s.replay(&format!(";{ada}.,/ada.")).unwrap();
+    assert_eq!(found(&s), [ada]);
+}
+
 /// A label can hold signs that turn the direction of writing. One of them
 /// would reverse the rest of the row on a terminal, so no screen may hold it.
 #[test]

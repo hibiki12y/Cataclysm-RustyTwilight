@@ -50,23 +50,26 @@ fn written(text: &str) -> Option<String> {
     Some(line.trim().to_owned()).filter(|line| !line.is_empty())
 }
 
+/// The label of an item or of a switched-off robot. As in BN item::tname it
+/// takes the place of the type name in every list, so a search and the order
+/// by name have to use it as well.
+pub(crate) fn label(world: &World, id: u64) -> Option<String> {
+    let item = world.item_state(id).and_then(|s| s.label());
+    let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
+    [item, robot].into_iter().flatten().find_map(written)
+}
+
 impl View {
-    /// BN item::tname shows an inactive robot's label in place of the
-    /// type name.
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
-        let robot = game.world.robot_item(it.id);
-        let label = robot.and_then(|state| state.label.as_deref());
-        let plain = label.unwrap_or_else(|| self.item(game, it.kind).1);
-        self.own_name(&game.world, it.id, plain)
+        self.own_name(&game.world, it.id, self.item(game, it.kind).1)
     }
 
     /// As in BN, a label replaces `plain`, the time that a conjured item has
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
-        let label = state.and_then(|s| s.label()).and_then(written);
         let mut item = ItemName {
-            name: label.unwrap_or_else(|| plain.to_owned()),
+            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
