@@ -172,4 +172,81 @@ mod tests {
             assert!(screen.contains(text), "{screen}");
         }
     }
+
+    /// Stand beside a car on a river that has one generator of each kind,
+    /// with its reactor fuelled and on.
+    fn afloat(seed: u64) -> Session<'static> {
+        let data = &crate::client::tests::checkout().0;
+        let part = |id: &str, item: &str, location: &str, epower: u32, flag: &str| {
+            json!({"type":"vehicle_part","id":id,"item":item,"location":location,
+                "durability":50,"epower":epower,"power":100,"fuel_type":"plut_cell",
+                "flags":[flag]})
+        };
+        let rows = json!([
+            part("t_frame", "frame", "structure", 0, "MOUNTABLE"),
+            part("t_solar", "solar_panel", "on_roof", 500, "SOLAR_PANEL"),
+            part("t_turbine", "wind_turbine", "on_roof", 67, "WIND_TURBINE"),
+            part("t_wheel", "water_wheel", "center", 240, "WATER_WHEEL"),
+            part("t_reactor", "minireactor", "engine_block", 100_000, "REACTOR"),
+            {"type":"vehicle","id":"t_barge","name":"barge","parts":[
+                {"x":0,"y":0,"parts":["t_frame","t_turbine","t_wheel","t_reactor"]},
+                {"x":1,"y":0,"parts":["t_frame","t_solar"]}]},
+        ]);
+        let cars = crt_core::vehicles::VehicleCatalog::from_json(&rows.to_string()).unwrap();
+        let mut initial = parked().initial.clone();
+        let spec: crt_core::MapSpec = serde_json::from_value(
+            json!({"rows":vec![".".repeat(32); 32],"fill_ter":"t_water_moving_sh"}),
+        )
+        .unwrap();
+        let start = crt_core::Point { x: 9, y: 9 };
+        let mut world = crt_core::World::new(spec.build(data).unwrap(), start).unwrap();
+        let calendar = crt_core::Calendar::new(45, 12, 30).unwrap();
+        world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        world
+            .set_survivor(crt_core::Survivor::new(data))
+            .unwrap();
+        world
+            .enable_training(initial.character().unwrap())
+            .unwrap();
+        world.enable_needs().unwrap();
+        world.enable_environment(calendar, seed).unwrap();
+        world.enable_vehicles(&cars, calendar).unwrap();
+        let at = crt_core::Point { x: 10, y: 10 };
+        world
+            .spawn_vehicle("t_barge", at, Direction::East, 50)
+            .unwrap();
+        world.toggle_reactors(1).unwrap();
+        initial.world = world;
+        Session::new(initial)
+    }
+
+    /// What: the vehicle screen names each source with its own watts. Why: a
+    /// swapped label would mislead, and no list shows solar, wind or water.
+    /// How: a car with all four on a river, in both languages and sizes.
+    #[test]
+    fn the_vehicle_screen_shows_each_power_source() {
+        let shown = |seed| {
+            let game = afloat(seed);
+            let now = game.mission.world.vehicle_power_sources(1).unwrap();
+            (game, now)
+        };
+        let (mut game, now) = (0..100)
+            .map(shown)
+            .find(|(_, now)| now.wind > Some(0) && now.solar > Some(0))
+            .unwrap();
+        assert_eq!(now.water_wheel, Some(240));
+        assert_eq!(now.reactor, Some(100_000));
+        game.key('$').unwrap();
+        let (solar, wind) = (now.solar.unwrap(), now.wind.unwrap());
+        for (i, screen) in frames(&game).iter().enumerate() {
+            let names = if i < 2 {
+                ["태양", "풍력", "수차", "원자로"]
+            } else {
+                ["Solar", "Wind", "Water", "Reactor"]
+            };
+            for (name, watts) in names.into_iter().zip([solar, wind, 240, 100_000]) {
+                assert!(screen.contains(&format!("{name} {watts}W")), "{screen}");
+            }
+        }
+    }
 }

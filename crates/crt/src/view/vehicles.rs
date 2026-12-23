@@ -85,7 +85,8 @@ impl Language {
         .into_iter()
         .filter_map(|(name, watts)| Some(format!("{name} {}W", watts?)))
         .collect::<Vec<_>>();
-        (!parts.is_empty()).then(|| format!("{} {}", self.text("발전", "Power"), parts.join("  ")))
+        // No heading: all four with their watts must fit in 56 columns.
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
