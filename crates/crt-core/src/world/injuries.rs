@@ -425,7 +425,8 @@ enum Until<'f, W> {
     Landed,
     /// Work stops when the survivor is disturbed or this turns false.
     Idle(&'f dyn Fn(&W) -> bool),
-    /// A wait stops at the first attack, blast or rising body.
+    /// A wait stops at the first attack, blast, rising body, collapse or
+    /// notice of a waiting event.
     News,
 }
 
@@ -810,8 +811,9 @@ impl World<'_> {
     }
 
     /// Let up to `moves` pass for a survivor who waits. From wave 2 on the
-    /// wait ends in the second of the first attack or blast, or in which a
-    /// body rises in sight, also when the time until then had no monster.
+    /// wait ends in the second of the first attack, blast or collapse, or in
+    /// which a body rises in sight or a waiting event is noticed, also when
+    /// the time until then had no monster.
     pub fn advance_wait(&mut self, moves: u32) -> Result<()> {
         let until = if self.in_wave(2) {
             Until::News
@@ -848,6 +850,7 @@ impl World<'_> {
         };
         let landing = matches!(until, Until::Landed);
         let explosives = self.active_explosives().len();
+        let noticed = self.timed_event_report();
         ensure!(self.hp > 0, "the survivor is dead");
         // A free mounted stair crossing still enters the landing square.
         if moves == 0 && !(landing && self.native_mount_stairs_enabled() && self.is_riding()) {
@@ -928,6 +931,8 @@ impl World<'_> {
                 && (self.damage_taken > 0
                     || self.rising.is_some()
                     || self.combat_report().is_some()
+                    || self.collapse.is_some()
+                    || self.timed_event_report() != noticed
                     || self.active_explosives().len() != explosives)
             {
                 break;
