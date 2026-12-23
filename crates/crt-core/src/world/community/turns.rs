@@ -70,7 +70,10 @@ pub(super) const WALK: Feature = Feature {
     act: |w, &Actor { id, at, .. }| {
         let npc = w.resident(id);
         let walks = w.companion_strays(npc)
-            || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(npc));
+            || (npc.hostile
+                // A slanted wall between them keeps him from striking.
+                && (distance(at, w.player) > 1 || w.vehicle_wall(at, w.player))
+                && w.hostile_sees_player(npc));
         walks.then(|| {
             w.walk_npc(id, at, w.player);
             Turn::Done
@@ -506,7 +509,7 @@ impl World<'_> {
     /// Search for an accessible square beside a cache, including when the
     /// cache itself is on a counter. The player and other actors can block a
     /// corridor. A nearer inaccessible meal must not stall the entire camp.
-    fn forage_step(
+    pub(in crate::world) fn forage_step(
         &self,
         at: Point,
         base: Point,
@@ -524,7 +527,8 @@ impl World<'_> {
             }
             let neighbors = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
             if let Some(item) = std::iter::once(p)
-                .chain(neighbors.clone())
+                // BN takes nothing through the wall of a slanted vehicle.
+                .chain(neighbors.clone().filter(|&q| !self.vehicle_wall(p, q)))
                 .filter_map(|q| provisions.get(&q))
                 .min()
             {

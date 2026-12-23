@@ -878,7 +878,9 @@ impl World<'_> {
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
-        if self.hp == 0 || !item.position.is_some_and(|p| self.can_access_items(p)) {
+        // BN picks nothing up through the wall of a slanted vehicle.
+        let reached = |p| self.can_access_items(p) && !self.vehicle_wall(self.player, p);
+        if self.hp == 0 || !item.position.is_some_and(reached) {
             return Outcome::Blocked;
         }
         let kind = item.kind;
