@@ -194,9 +194,13 @@ impl World<'_> {
     pub(in crate::world) fn packed_item_ids(&self) -> Result<std::collections::HashSet<u64>> {
         let mut ids = std::collections::HashSet::new();
         // A package is never inside another item, and nothing is inside it:
-        // unfolding would not find the one and would consume the other.
+        // unfolding would not find the one and would consume the other. A BN
+        // save brings folded vehicles that CRT has no vehicle for. Those are
+        // ordinary items, which may be stacked or inside another one.
+        let imported = self.items.native_inventory;
         ensure!(
-            !self
+            imported
+                || !self
                 .items
                 .nested
                 .batches()
@@ -216,6 +220,9 @@ impl World<'_> {
             .chain(&self.items.cargo)
         {
             if self.item_id(batch.kind) == "generic_folded_vehicle" {
+                if imported && batch.count > 1 {
+                    continue;
+                }
                 ensure!(
                     batch.count == 1 && batch.contents.is_none() && !self.holds_solids(id),
                     "invalid vehicle package"

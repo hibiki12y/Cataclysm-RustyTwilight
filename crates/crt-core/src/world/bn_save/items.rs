@@ -90,6 +90,7 @@ pub(super) fn count(item: &Value) -> Result<Option<u32>> {
 /// BN's `item::INFINITE_CHARGES`. CRT has no endless stack.
 const ENDLESS: u32 = i32::MAX as u32;
 pub(super) const ENDLESS_WARNING: &str = "An endless BN stack was imported as a finite one.";
+const FOLDED_WARNING: &str = "A folded vehicle stays an item and cannot be unfolded.";
 
 fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
     match value.map(i32::deserialize).transpose()?.unwrap_or(-1) {
@@ -208,6 +209,10 @@ impl Inventory<'_> {
             return Ok(liquid);
         }
         self.read_package(&row, &mut gear)?;
+        // BN keeps the parts in the item. CRT builds no vehicle from them.
+        if row.raw["typeid"] == "generic_folded_vehicle" {
+            self.warnings.insert(FOLDED_WARNING.into());
+        }
         if row.def.count_by_charges {
             // BN gives a counted item without charges its default.
             gear.charges = gear.charges.filter(|&n| n > 0);

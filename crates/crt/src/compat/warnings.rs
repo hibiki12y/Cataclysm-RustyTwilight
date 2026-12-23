@@ -67,6 +67,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),
     ("Variables saved on a liquid were omitted.", "액체에 저장된 변수는 제외했습니다."),
     ("Variables saved on a digital file were omitted.", "디지털 파일에 저장된 변수는 제외했습니다."),
+    ("A folded vehicle stays an item and cannot be unfolded.", "접은 차량은 물품으로 남으며 펼칠 수 없습니다."),
     ("Oversized item variables were omitted.", "너무 큰 물품 변수는 제외했습니다."),
     ("Item variables beyond the limit for one save were omitted.", "저장 하나의 한도를 넘는 물품 변수는 제외했습니다."),
     ("A robot item name CRT cannot show was omitted.", "CRT가 표시할 수 없는 로봇 물품의 이름은 제외했습니다."),
