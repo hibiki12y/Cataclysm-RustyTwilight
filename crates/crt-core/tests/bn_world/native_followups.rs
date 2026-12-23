@@ -632,9 +632,7 @@ fn native_followups_abandoned_work_returns_the_files_of_a_drive() {
     let reload = |w: &World| {
         let mut other = begin();
         let state = w.snapshot().unwrap();
-        other
-            .restore_snapshot(&state, |_| unreachable!())
-            .unwrap();
+        other.restore_snapshot(&state, |_| unreachable!()).unwrap();
         assert_eq!(
             serde_json::to_value(other.snapshot().unwrap()).unwrap(),
             serde_json::to_value(state).unwrap()
@@ -656,7 +654,10 @@ fn native_followups_abandoned_work_returns_the_files_of_a_drive() {
             .instances()
             .find(|i| w.item_id(i.kind) == "laptop" && i.position.is_some());
         let back = back.unwrap().id;
-        assert!(matches!(w.apply(Action::Pickup(back)), Outcome::PickedUp(_)));
+        assert!(matches!(
+            w.apply(Action::Pickup(back)),
+            Outcome::PickedUp(_)
+        ));
         let w = reload(&w);
         let found = w.native_mission_files();
         assert_eq!(found.len(), 1);

@@ -889,9 +889,10 @@ impl World<'_> {
             ..Default::default()
         };
         for (&id, &origin) in &saved.moved_media {
+            let tags = self.items.native_tags.contains_key(&origin);
+            let files = self.items.analysis_files.as_ref();
             ensure!(
-                self.in_wave(2)
-                    && origin > 0
+                (tags || files.is_some_and(|f| f.contains_key(&origin)))
                     && origin < id
                     && id <= saved.last_id
                     && !saved.moved_media.contains_key(&origin),
