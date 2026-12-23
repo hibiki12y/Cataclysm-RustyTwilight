@@ -438,3 +438,68 @@ fn a_fiery_blast_leaves_fire() {
     assert!(catalog.fiery_round(catalog.item_kind("incendiary_hm_rocket").unwrap()));
     assert!(!catalog.fiery_round(catalog.item_kind("explosive_hm_rocket").unwrap()));
 }
+
+/// The death blast of a raptor runs through the same code as a thrown charge:
+/// only a new campaign loses the glass beside it.
+#[test]
+fn a_death_blast_damages_what_is_around() {
+    let left: Vec<usize> = [Wave::CURRENT, Wave::of_release("0.209.0").unwrap()]
+        .into_iter()
+        .map(|wave| {
+            let mut w = yard(wave, &[]);
+            w.place_item_by_id(at(1, 0), "bottle_glass", 20).unwrap();
+            w.spawn_monster(CENTER, "mon_spawn_raptor_unstable").unwrap();
+            assert!(w.kill_monster(0));
+            count(&w, at(1, 0), "bottle_glass")
+        })
+        .collect();
+    assert!(left[0] < 20 && left[1] == 20, "{left:?}");
+}
+
+/// A car beside a grenade loses health in random parts of the squares that
+/// the blast reaches. An earlier campaign leaves it whole. Both reload.
+#[test]
+fn a_blast_damages_vehicle_parts() {
+    let lost = |wave: Wave| {
+        let start = || {
+            let mut w = yard(wave, &[]);
+            let cars = w.map.catalog().vehicle_catalog().unwrap();
+            w.enable_vehicles(cars, Calendar::default()).unwrap();
+            w.spawn_vehicle("car", at(4, 0), crate::Direction::East, 0)
+                .unwrap();
+            w
+        };
+        let mut w = start();
+        let total = |w: &World<'_>| -> u32 {
+            w.vehicles()
+                .flat_map(|v| &v.parts)
+                .map(|p| u32::from(p.hp))
+                .sum()
+        };
+        let whole = total(&w);
+        let stats = charge(&w, "grenade_act");
+        let near = w
+            .vehicles()
+            .flat_map(|v| {
+                v.parts.iter().map(|p| {
+                    let x = i32::from(v.origin.x) + i32::from(p.offset[0]);
+                    let y = i32::from(v.origin.y) + i32::from(p.offset[1]);
+                    Point {
+                        x: x as u16,
+                        y: y as u16,
+                    }
+                })
+            })
+            .min_by_key(|p| (p.x, p.y.abs_diff(CENTER.y)))
+            .unwrap();
+        let center = Point {
+            x: near.x - 1,
+            y: near.y,
+        };
+        w.blast_at(center, stats, w.elapsed_moves);
+        reload(&w, start());
+        whole - total(&w)
+    };
+    assert!(lost(Wave::CURRENT) > 0);
+    assert_eq!(lost(Wave::of_release("0.209.0").unwrap()), 0);
+}
