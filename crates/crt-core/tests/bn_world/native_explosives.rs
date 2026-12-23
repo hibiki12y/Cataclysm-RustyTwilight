@@ -402,3 +402,35 @@ fn an_earlier_campaign_has_no_lit_items() {
     w.advance_time(2_000 - w.elapsed_moves() as u32).unwrap();
     assert_eq!(w.ranged_report().unwrap().impact, EAST);
 }
+
+/// Write a fuse on a stick in a checkpoint. The current release reads it,
+/// but a campaign that started with 0.208 must refuse the unknown record.
+#[test]
+fn an_earlier_checkpoint_cannot_gain_a_fuse() {
+    for (version, accepted) in [(None, true), (Some("0.208.0"), false)] {
+        let save = source(json!([{"typeid":STICK,"charges":5}]), json!([]), &[]);
+        let mut raw = serde_json::to_value(save).unwrap();
+        if let Some(version) = version {
+            rewind(&mut raw, version);
+        }
+        let save: BnSave = serde_json::from_value(raw).unwrap();
+        let mut saved = state(&layered(&save));
+        let stick = find(&mut saved, STICK).expect("the stick is in the checkpoint");
+        stick["native"] = json!({"fuse":6});
+        let snapshot = serde_json::from_value(saved).unwrap();
+        let result = layered(&save).restore_snapshot(&snapshot, |_| unreachable!());
+        assert_eq!(result.is_ok(), accepted, "{version:?} {result:?}");
+    }
+}
+
+/// The saved object of this kind, wherever the checkpoint keeps it.
+fn find<'a>(value: &'a mut Value, kind: &str) -> Option<&'a mut Value> {
+    if value.get("id").is_some() && value.get("kind").is_some_and(|k| k == kind) {
+        return Some(value);
+    }
+    match value {
+        Value::Array(rows) => rows.iter_mut().find_map(|v| find(v, kind)),
+        Value::Object(rows) => rows.values_mut().find_map(|v| find(v, kind)),
+        _ => None,
+    }
+}
