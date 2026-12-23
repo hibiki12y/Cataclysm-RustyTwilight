@@ -147,7 +147,8 @@ const PROBE: Job = Job {
             "forever" => Some(0),
             "fail_finish" => bail!("the finish fails"),
             "instant" => {
-                let roll = work.rolls.below(1_000_000).to_string();
+                let roll = [(); 4].map(|()| work.rolls.below(1_000_000).to_string());
+                let roll = roll.join(" ");
                 return Ok(Finish {
                     said: vec![Words::new(roll.clone(), roll)],
                     next: None,
@@ -690,6 +691,70 @@ fn jobs_without_duration_roll_their_own_dice() {
     assert_eq!(next.said, start(&mut world, PROBE.id, "instant", 100).said);
 }
 
+/// The numbers that an "instant" probe drew.
+fn drawn(report: &WorkReport) -> Vec<&str> {
+    report.said[0].en.split(' ').collect()
+}
+
+/// Why: a job such as a slot machine draws several times, and the next play
+/// must not get the same numbers one draw later. How: three jobs at one
+/// moment draw four numbers each, and no number comes back.
+#[test]
+fn the_next_job_without_duration_does_not_repeat_the_draws() {
+    let mut world = yard();
+    let plays = [(); 3].map(|()| start(&mut world, PROBE.id, "instant", 100));
+    let mut numbers: Vec<_> = plays.iter().flat_map(drawn).collect();
+    assert_eq!(numbers.len(), 12);
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), 12);
+}
+
+/// Why: the clock stands while a resident works, so the same order twice at
+/// one moment must still get other dice, with and without a duration. How:
+/// pairs of equal jobs, then one of them goes on after a JSON round trip and
+/// keeps its dice.
+#[test]
+fn equal_jobs_of_a_resident_roll_their_own_dice() {
+    let mut world = yard();
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"guard","name_suffix":"guard","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    world.enable_community(&people).unwrap();
+    world.spawn_npc("guard", Point { x: 2, y: 0 }).unwrap();
+    let new = |world: &World<'_>, pick: &str, moves| {
+        let order = Order {
+            worker: Worker::Resident(1),
+            ..probe(pick)
+        };
+        Work::new(world, &PROBE, order, &Plan { moves, note: None })
+    };
+    let [first, second] = [(); 2].map(|()| {
+        let mut work = new(&world, "instant", 0);
+        world.carry_on(&mut work, 100).unwrap()
+    });
+    assert_ne!(first.said, second.said);
+
+    let [one, mut two] = [(); 2].map(|()| {
+        let mut work = new(&world, "", 250);
+        world.carry_on(&mut work, 70).unwrap();
+        work
+    });
+    assert_ne!(one.rolls, two.rolls);
+    let rolls = two.rolls;
+    two = serde_json::from_str(&serde_json::to_string(&two).unwrap()).unwrap();
+    world = load(world.clone(), save(&world)).unwrap();
+    world.carry_on(&mut two, 10).unwrap();
+    assert_eq!(two.rolls, rolls);
+    assert_eq!(save(&world)["features"], json!({"work": {"instant": 4}}));
+}
+
 /// Why: a save must hold a record only while there is one, and refuse what
 /// play cannot write. How: the form of the record, then one damaged member at
 /// a time.
@@ -723,6 +788,7 @@ fn the_record_is_saved_and_checked() {
         ("beat", json!({"at": 31, "rate": 100})),
         ("notes", json!(10)),
         ("later", json!(1)),
+        ("counted", json!(true)),
     ] {
         let mut damaged = saved.clone();
         damaged["features"]["work"]["work"][key] = value.clone();
