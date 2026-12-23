@@ -279,6 +279,10 @@ impl World<'_> {
                 "invalid camp"
             );
         }
+        ensure!(
+            self.barters() || !saved.paid_with_goods(),
+            "goods for tuition need newer rules"
+        );
         saved.validate_events(
             community,
             self.elapsed_moves,

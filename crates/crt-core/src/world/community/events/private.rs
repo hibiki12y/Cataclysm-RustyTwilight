@@ -302,6 +302,13 @@ impl EventState {
 }
 
 impl State {
+    /// Whether a lesson of the history was paid with goods.
+    pub(in crate::world::community) fn paid_with_goods(&self) -> bool {
+        let history = self.events.iter().flat_map(|e| &e.history);
+        let mut phases = history.map(|step| step.phase);
+        phases.any(|phase| matches!(phase, Phase::Private(Booking::Start { goods: Some(_), .. })))
+    }
+
     /// All that a resident ever lent to the player.
     pub(in crate::world::community) fn lent(&self, id: u32) -> u64 {
         let history = self.events.iter().flat_map(|e| &e.history);
