@@ -215,10 +215,13 @@ impl World<'_> {
                     if let Some(actor) = actors.iter().find(|m| m.position == at) {
                         // Only the original actor on the same unobstructed aisle
                         // may remain there.
+                        // One that still is where BN saved it needs the
+                        // aisle of that save, in every wave.
+                        let original = actor.native.as_ref().is_some_and(|m| m.started_at(at));
                         ensure!(
-                            stands()
+                            !original && stands()
                                 || parked
-                                    && actor.native.as_ref().is_some_and(|m| m.started_at(at))
+                                    && original
                                     && self.monster_origin_in(&v.zone, actor).0 == v.zone
                                     && self.vehicle_aisle(&fleet.state.vehicles[i], at)
                                     && self.vehicle_aisle(v, at),
