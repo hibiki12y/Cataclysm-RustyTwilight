@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     character::{CorpseState, NativeItemState, StartingItem},
     map::NativeFloor,
+    world::combat::{AttackReport, Combatant},
     Calendar, Catalog, Direction, Map, Survivor, Wave,
 };
 
@@ -429,4 +430,46 @@ fn a_crushed_creature_keeps_the_wound_when_it_falls() {
         crushed += u32::from(debris > 0);
     }
     assert!(crushed > 0);
+}
+
+/// A thrown creature runs into a squirrel, breaks the wall behind it and is
+/// buried by what the wall carried. The flight ends there, and the log must
+/// still tell of the squirrel. Throw a hulk west with many dice until the
+/// debris kills it.
+#[test]
+fn a_buried_flight_still_reports_its_collisions() {
+    let squirrel = Combatant::Monster("mon_squirrel".into());
+    let mut buried = 0;
+    for rolls in 1..=300 {
+        let mut w = room(rolls);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.player = Point { x: 5, y: 1 };
+        let start = Point { x: 4, y: 1 };
+        w.spawn_monster(start, "mon_zombie_hulk").unwrap();
+        w.spawn_monster(BESIDE, "mon_squirrel").unwrap();
+        w.zombies[0].hp = 12;
+        w.zombies[1].hp = 1;
+        let report = AttackReport::new(
+            Combatant::Monster("mon_mech_lifter".into()),
+            Combatant::Monster("mon_zombie_hulk".into()),
+            0,
+            0,
+        );
+        w.hydraulic_strike(0, 400, report, Random(rolls));
+        let Some(report) = w.combat_report() else {
+            continue;
+        };
+        // A buried creature has no flight path to draw.
+        let cut = report.attacks[0].trajectory.is_none();
+        if cut && !w.monsters().iter().any(|m| m.kind.id() == "mon_squirrel") {
+            assert!(
+                report.attacks.iter().any(|a| a.defender == squirrel),
+                "{rolls}: {:?}",
+                report.attacks
+            );
+            buried += 1;
+        }
+    }
+    assert!(buried > 0);
 }
