@@ -443,6 +443,16 @@ fn a_move_debt_of_a_tied_special_reloads() {
     assert!(debt > 0);
     let copy = load(armed("mon_zombie_spitter", 3), &saved(&w)).unwrap();
     assert_eq!(copy.monsters()[0].move_debt_hundredths(), debt);
+    // Cut free, it still owes, and a save keeps that until it is paid.
+    let mut free = copy;
+    assert!(free.release_monster(0));
+    let mut free = load(armed("mon_zombie_spitter", 3), &saved(&free)).unwrap();
+    assert_eq!(free.monsters()[0].move_debt_hundredths(), debt);
+    for _ in 0..12 {
+        wait(&mut free, 100);
+    }
+    let timers = &saved(&free)["zones"][0]["monsters"][0]["timers"];
+    assert!(timers["state"]["conditions"].is_null(), "{timers}");
 }
 
 /// Whether the monster has used `kind` once: the attack then has a cooldown.

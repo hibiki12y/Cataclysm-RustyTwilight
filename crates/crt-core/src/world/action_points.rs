@@ -1,7 +1,7 @@
 //! Actor time is measured in hundredths of a move. At most one of
 //! available credit and outstanding cost may be positive. Keeping them
 //! separate lets a stun discard unused credit without forgiving a debt.
-use super::{death::BURST_DAZE, gates, Monster, World, MOVES_PER_TURN};
+use super::{death::BURST_DAZE, Monster, World, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 
 const SCALE: u64 = MOVES_PER_TURN as u64;
@@ -63,7 +63,7 @@ impl World<'_> {
         };
         // A tied monster pays a special attack although it may owe for it,
         // and it can be free again before the debt is paid.
-        let special_cost = if self.in_wave(gates::COMBAT_CONDITIONS) && self.tactics.is_some() {
+        let special_cost = if m.owes_for_special() {
             self.monster_definition(m.kind)
                 .into_iter()
                 .flat_map(|d| {

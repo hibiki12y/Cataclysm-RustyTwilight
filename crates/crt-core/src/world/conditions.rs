@@ -142,6 +142,10 @@ pub(super) struct Conditions {
         skip_serializing_if = "Option::is_none"
     )]
     tied: Option<Binding>,
+    /// A special of the tied monster left a move debt that is not paid yet.
+    /// The slot stays until it is, also when the monster gets free before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    owes: bool,
     /// The hash of the effect rules, so that a save keeps its numbers.
     rules: u64,
 }
@@ -224,6 +228,7 @@ impl ImportedConditions {
         actor.timers.state.conditions = Some(Box::new(Conditions {
             rows,
             tied: self.tied,
+            owes: false,
             rules: rules_hash(data)?,
         }));
         Ok(())
@@ -252,7 +257,8 @@ impl Slot for Conditions {
     fn validate(&self, world: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
         let data = world.map.catalog();
         ensure!(
-            (self.tied.is_some() || !self.rows.is_empty()) && self.rules == rules_hash(data)?,
+            (self.tied.is_some() || self.owes || !self.rows.is_empty())
+                && self.rules == rules_hash(data)?,
             "invalid monster condition"
         );
         // These deadlines run on the campaign clock, also on a parked map.
@@ -280,7 +286,7 @@ impl Slot for Conditions {
     }
 
     fn settled(&self, now: u64) -> bool {
-        self.tied.is_none() && self.rows.iter().all(|(&kind, r)| now > r.last(kind))
+        self.tied.is_none() && !self.owes && self.rows.iter().all(|(&kind, r)| now > r.last(kind))
     }
 }
 
@@ -311,6 +317,11 @@ impl Monster<'_> {
     /// What holds the monster, if it is tied.
     pub fn bound(&self) -> Option<Binding> {
         self.condition_state()?.tied
+    }
+
+    /// Whether a move debt may come from the special of a tied monster.
+    pub(in crate::world) fn owes_for_special(&self) -> bool {
+        self.condition_state().is_some_and(|c| c.owes)
     }
 
     /// Stunned, knocked down or tied.
@@ -614,10 +625,12 @@ impl World<'_> {
 
     /// Forget states that are over, and the slot with the last of them.
     fn prune_conditions(&mut self, index: usize, now: u64) {
+        let owing = self.zombies[index].move_debt_hundredths() > 0;
         let slot = &mut self.zombies[index].timers.state.conditions;
         if let Some(state) = slot {
             state.rows.retain(|&kind, r| now <= r.last(kind));
-            if state.rows.is_empty() && state.tied.is_none() {
+            state.owes &= owing;
+            if state.rows.is_empty() && state.tied.is_none() && !state.owes {
                 *slot = None;
             }
         }
@@ -697,7 +710,12 @@ impl World<'_> {
         };
         // A lunge from afar only gains moves, which a tied monster loses.
         if kind != SpecialAttack::Lunge || distance == 1 {
-            self.zombies[index].charge_moves(cost);
+            let m = &mut self.zombies[index];
+            m.charge_moves(cost);
+            let owes = m.move_debt_hundredths() > 0;
+            if let Some(state) = m.timers.state.conditions.as_deref_mut() {
+                state.owes = owes;
+            }
         }
         self.use_special(index, kind, now);
         true
