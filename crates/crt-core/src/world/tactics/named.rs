@@ -1,9 +1,9 @@
-//! Special attacks by the name that BN gives them. One line in [`NAMED`] is
-//! one attack. The choice between ready attacks, the cooldown, the cost, the
+//! Special attacks by the name that BN gives them. One line in `NAMED` of
+//! `named/table.rs` is one attack. The choice between ready attacks, the cooldown, the cost, the
 //! save and the notice for the player then need no further code.
 //!
 //! To add an attack, write a [`NamedAttack`] in a file of its own beside this
-//! one and add it to the table:
+//! one and add its row to the table:
 //!
 //! - `prepare` looks and `perform` acts. Only `perform` can roll dice, with
 //!   `World::combat_state().rolls`. Damage goes through the functions in
@@ -13,11 +13,15 @@
 //!   [`World::set_attack_memory`]. State of another monster, such as a buff, takes a
 //!   slot in `actor_state.rs` instead.
 //! - The clock starts by itself. `World::set_attack_wait` shortens it and
-//!   `World::switch_off_attack` ends an attack for good.
+//!   `World::switch_off_attack` ends an attack for good, for a rule with
+//!   [`NamedAttack::switches_off`]. A used attack waits one second at least,
+//!   also where BN declares no cooldown.
 //!
 //! The table is empty and nothing in play calls [`World::try_named_attack`]
 //! until combat-attack-registry connects it.
 #![cfg_attr(not(test), allow(dead_code))]
+
+mod table;
 
 use super::{Monster, World, SECOND};
 use crate::{
@@ -29,14 +33,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
-
-/// Every attack with a rule here.
-static NAMED: &[&NamedAttack] = &[
-    #[cfg(test)]
-    &tests::FUSE,
-    #[cfg(test)]
-    &tests::HICCUP,
-];
+use table::NAMED;
 
 /// The rule of one special attack.
 pub(in crate::world) struct NamedAttack {
@@ -50,6 +47,7 @@ pub(in crate::world) struct NamedAttack {
     /// a spell whose effect has a rule. A refused one counts as unsupported.
     pub(in crate::world) accepts: fn(&Catalog, &MonsterDefinition, &AttackDeclaration) -> bool,
     /// The longest wait after a use, in seconds. [`declared`] suits most.
+    /// Less than one second counts as one.
     pub(in crate::world) cooldown: fn(&AttackDeclaration) -> u32,
     /// Decide whether the attack is possible now, at what and for how many
     /// moves. It is asked in every turn of a monster while the clock allows
@@ -57,6 +55,9 @@ pub(in crate::world) struct NamedAttack {
     pub(in crate::world) prepare: fn(&World<'_>, &Turn<'_>) -> Option<Plan>,
     /// Carry out the plan at once. The monster may die or change species.
     pub(in crate::world) perform: fn(&mut World<'_>, &Turn<'_>, &Plan) -> Performed,
+    /// Whether `perform` ever calls `World::switch_off_attack`. A save
+    /// cannot switch off another attack.
+    pub(in crate::world) switches_off: bool,
     /// [`remembers`] of the type that the attack keeps in the save.
     pub(in crate::world) memory: Option<CheckMemory>,
 }
@@ -191,6 +192,12 @@ pub(in crate::world) fn declared(attack: &AttackDeclaration) -> u32 {
     attack.cooldown
 }
 
+/// In seconds. With no wait at all, an attack without a cost would be ready
+/// again at the moment of its use.
+fn longest_wait(rule: &NamedAttack, attack: &AttackDeclaration) -> u32 {
+    (rule.cooldown)(attack).max(1)
+}
+
 /// For [`NamedAttack::accepts`].
 pub(in crate::world) fn always(_: &Catalog, _: &MonsterDefinition, _: &AttackDeclaration) -> bool {
     true
@@ -250,7 +257,12 @@ impl Slot for AttackStates {
         ensure!(!self.0.is_empty(), "empty attack state");
         for (id, state) in &self.0 {
             let (rule, attack) = world.named_rule(def, id).context("unknown named attack")?;
-            let longest = u64::from((rule.cooldown)(attack)) * SECOND;
+            // Only a rule that can switch itself off has `off` in play.
+            ensure!(
+                !state.off || rule.switches_off,
+                "attack that cannot be switched off"
+            );
+            let longest = u64::from(longest_wait(rule, attack)) * SECOND;
             ensure!(
                 *state != AttackState::default() && state.ready_at <= now.saturating_add(longest),
                 "invalid clock of a named attack"
@@ -318,7 +330,7 @@ impl<'a> World<'a> {
         let index = self.monster_index(slot)?;
         let def = self.monster_definition(self.zombies[index].kind)?;
         let (rule, attack) = self.named_rule(def, id)?;
-        Some((index, rule, (rule.cooldown)(attack)))
+        Some((index, rule, longest_wait(rule, attack)))
     }
 
     /// Replace the memory of an attack. None clears it. A monster without
@@ -367,13 +379,15 @@ impl<'a> World<'a> {
 
     /// The monster never uses this attack again, for example without ammo.
     pub(in crate::world) fn switch_off_attack(&mut self, slot: usize, id: &str) {
-        if let Some((index, ..)) = self.attacker(slot, id) {
+        if let Some((index, rule, _)) = self.attacker(slot, id) {
+            debug_assert!(rule.switches_off, "{id} never switches off in its rule");
             self.zombies[index].edit_attack(id, |state| state.off = true);
         }
     }
 
     /// Use one of the attacks that are ready. BN tries them in random order
-    /// until one happens.
+    /// until one happens. With several ready, the order takes dice, also when
+    /// none of them happens.
     pub(in crate::world) fn try_named_attack(
         &mut self,
         slot: usize,
@@ -496,6 +510,7 @@ pub(super) mod tests {
         name: AttackText::new("시험 도화선", "Test fuse"),
         accepts: |_, _, attack| attack.read::<Settings>().is_ok(),
         cooldown: declared,
+        switches_off: true,
         prepare: |world, turn| {
             let actor = &world.zombies[world.monster_index(turn.slot)?];
             let target = turn.foe?;
@@ -530,9 +545,11 @@ pub(super) mod tests {
         name: AttackText::new("시험 딸꾹질", "Test hiccup"),
         accepts: always,
         cooldown: declared,
-        prepare: |_, _| {
+        switches_off: false,
+        prepare: |_, turn| {
+            let cost = turn.attack.read::<Hiccup>().ok()?.cost;
             Some(Plan {
-                cost: 10,
+                cost,
                 ..Plan::default()
             })
         },
@@ -546,6 +563,16 @@ pub(super) mod tests {
     #[derive(Deserialize)]
     struct Settings {
         reach: u16,
+    }
+
+    #[derive(Deserialize)]
+    struct Hiccup {
+        #[serde(default = "ten")]
+        cost: u32,
+    }
+
+    fn ten() -> u32 {
+        10
     }
 
     #[derive(Debug, Serialize, Deserialize)]
@@ -568,19 +595,30 @@ pub(super) mod tests {
                 {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
                 {"type":"MONSTER","id":"bomber","hp":8,"speed":0},
                 {"type":"MONSTER","id":"drunk","hp":8,"speed":0},
-                {"type":"MONSTER","id":"walker","hp":8,"speed":0}
+                {"type":"MONSTER","id":"walker","hp":8,"speed":0},
+                {"type":"MONSTER","id":"choir","hp":8,"speed":0},
+                {"type":"MONSTER","id":"eager","hp":8,"speed":0}
             ]);
             let mut data = Catalog::from_json(&rows.to_string()).unwrap();
-            for (monster, id, actor) in [
-                ("bomber", "TEST_FUSE", None),
-                ("bomber", "UNKNOWN", None),
-                ("drunk", "loud_hiccup", Some("test_hiccup")),
+            let hiccup = Some("test_hiccup");
+            for (monster, id, actor, cooldown, cost) in [
+                ("bomber", "TEST_FUSE", None, 5, None),
+                ("bomber", "UNKNOWN", None, 5, None),
+                ("drunk", "loud_hiccup", hiccup, 5, None),
+                ("choir", "alto", hiccup, 5, None),
+                ("choir", "bass", hiccup, 5, None),
+                ("choir", "tenor", hiccup, 5, None),
+                ("eager", "free_hiccup", hiccup, 0, Some(0)),
             ] {
+                let mut settings = json!({"id":id,"reach":2});
+                if let Some(cost) = cost {
+                    settings["cost"] = json!(cost);
+                }
                 let attack = AttackDeclaration {
                     id: id.into(),
                     actor: actor.map(str::to_owned),
-                    cooldown: 5,
-                    settings: json!({"id":id,"reach":2}),
+                    cooldown,
+                    settings,
                 };
                 data.declare_attack(monster, attack);
             }
@@ -610,8 +648,11 @@ pub(super) mod tests {
     }
 
     fn load(wave: Option<Wave>, saved: Value) -> Result<World<'static>> {
+        restore(yard(wave), saved)
+    }
+
+    fn restore(mut fresh: World<'static>, saved: Value) -> Result<World<'static>> {
         let saved: WorldSnapshot = serde_json::from_value(saved)?;
-        let mut fresh = yard(wave);
         fresh.restore_snapshot(&saved, |_| unreachable!())?;
         Ok(fresh)
     }
@@ -698,6 +739,66 @@ pub(super) mod tests {
         assert_eq!(w.try_named_attack(1, 300, None), NamedTurn::Acted);
     }
 
+    fn with_species(species: &str) -> World<'static> {
+        let mut w = yard(Some(Wave::CURRENT));
+        w.spawn_monster(Point { x: 5, y: 0 }, species).unwrap();
+        w.zombies[1].credit = 100 * SECOND;
+        w
+    }
+
+    /// Three attacks are ready at once. Each call uses one that still is,
+    /// in an order from the combat dice, so a loaded copy takes the same one.
+    #[test]
+    fn one_of_several_ready_attacks_is_chosen() {
+        let used = |w: &World<'_>| {
+            let notices = w.attack_notices();
+            notices.map(|n| n.attack.to_owned()).collect::<Vec<_>>()
+        };
+        let mut w = with_species("choir");
+        let mut copy = restore(with_species("choir"), save(&w)).unwrap();
+        for w in [&mut w, &mut copy] {
+            for _ in 0..3 {
+                assert_eq!(w.try_named_attack(1, 100, None), NamedTurn::Acted);
+            }
+            assert_eq!(w.try_named_attack(1, 100, None), NamedTurn::Idle);
+        }
+        assert_eq!(used(&w), used(&copy));
+        let mut all = used(&w);
+        all.sort();
+        assert_eq!(all, ["alto", "bass", "tenor"]);
+        assert_eq!(w.zombies[1].credit, 70 * SECOND);
+    }
+
+    /// BN declares some attacks without a cooldown. One that costs nothing
+    /// would then be used again and again at one moment, so it waits a second.
+    #[test]
+    fn a_free_attack_without_a_cooldown_is_not_ready_at_once() {
+        let mut w = with_species("eager");
+        assert_eq!(w.try_named_attack(1, 100, None), NamedTurn::Acted);
+        assert_eq!(w.try_named_attack(1, 100, None), NamedTurn::Idle);
+        w.advance_time(100).unwrap();
+        assert!(restore(with_species("eager"), save(&w)).is_ok());
+        assert_eq!(w.try_named_attack(1, 100 + SECOND, None), NamedTurn::Acted);
+    }
+
+    /// Branches that add a rule add a row at the same time. Git keeps the
+    /// lines of both only for a table with `merge=union`, and each row must be
+    /// one whole line.
+    #[test]
+    fn rows_of_two_rules_merge() {
+        let attributes = include_str!("../../../../../.gitattributes");
+        let rule = "crates/crt-core/src/world/tactics/named/table.rs merge=union";
+        assert!(attributes.lines().any(|line| line == rule));
+        let source = include_str!("named/table.rs");
+        let (head, rest) = source.split_once("&[&NamedAttack] = &[\n").unwrap();
+        assert!(head.contains("\n#[rustfmt::skip]\n"));
+        let (rows, _) = rest.split_once("\n];\n").unwrap();
+        for row in rows.lines().map(str::trim) {
+            let whole = row.ends_with(',') && row.matches('&').count() == 1;
+            assert!(whole || row.starts_with("//"), "{row}");
+        }
+    }
+
     /// Edit a save in ways that play cannot produce. A game from before the
     /// wave of the attack neither uses it nor accepts its state.
     #[test]
@@ -740,6 +841,13 @@ pub(super) mod tests {
         for wave in [None, first] {
             assert_eq!(attack(&mut yard(wave), 0), NamedTurn::Idle);
         }
+        // The rule of the hiccup never switches it off.
+        let mut saved = save(&with_species("drunk"));
+        saved["zones"][0]["monsters"][1]["timers"] = json!({"ready":{},"holding_until":0,
+            "state":{"attacks":{"loud_hiccup":{"off":true}}}});
+        let error = restore(with_species("drunk"), saved).map(drop).unwrap_err();
+        let cause = error.root_cause().to_string();
+        assert_eq!(cause, "attack that cannot be switched off");
         let mut saved = save(&yard(now));
         saved["tactics"]["notices"] = json!([{"attacker":"walker","attack":"TEST_FUSE"}]);
         assert!(load(now, saved).is_err());

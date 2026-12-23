@@ -41,6 +41,7 @@ lua_annotations.txt linguist-generated=true
 
 # Each branch with a new job adds a row here. Keep the rows of both.
 crates/crt-core/src/world/work/table.rs merge=union
+crates/crt-core/src/world/tactics/named/table.rs merge=union
 crates/crt-core/src/world/worksite.rs merge=union
 crates/crt-core/src/world/settlement/examine.rs merge=union
 
