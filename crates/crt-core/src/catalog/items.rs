@@ -1446,8 +1446,9 @@ impl Loaded {
             }
         } else if let Some(seed) = record.get("seed_data") {
             // A mod may give only the members that differ from its parent.
-            // Such a slot keeps the inherited seed instead of failing the load.
-            if let Ok(seed) = super::Seed::read(seed) {
+            // A slot that CRT cannot read keeps the inherited seed instead of
+            // failing the load.
+            if let Ok(seed) = super::Seed::read_over(seed, def.ammo_seed.as_ref()) {
                 def.ammo_seed = Some(seed);
             }
         }

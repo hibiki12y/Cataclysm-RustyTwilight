@@ -20,32 +20,50 @@ pub struct Seed {
 
 impl Seed {
     pub(super) fn read(v: &Value) -> Result<Self> {
-        let growth = duration(&v["grow"])
-            .filter(|&n| n > 0)
-            .context("invalid seed growth")?;
-        let fruit_div = v
-            .get("fruit_div")
-            .map_or(Some(1), Value::as_u64)
-            .and_then(|n| u16::try_from(n).ok())
-            .filter(|&n| n > 0)
-            .context("invalid fruit divisor")?;
-        Ok(Self {
-            fruit: v["fruit"]
+        Self::read_over(v, None)
+    }
+
+    /// BN assigns each member of `seed_data` on the inherited slot, so a
+    /// member that `v` leaves out comes from `base`.
+    pub(super) fn read_over(v: &Value, base: Option<&Self>) -> Result<Self> {
+        let grow_seconds = match (v.get("grow"), base) {
+            (None, Some(base)) => base.grow_seconds,
+            _ => duration(&v["grow"])
+                .filter(|&n| n > 0)
+                .context("invalid seed growth")? as u64,
+        };
+        let fruit_div = match v.get("fruit_div") {
+            None => base.map_or(1, |base| base.fruit_div),
+            Some(n) => n
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|&n| n > 0)
+                .context("invalid fruit divisor")?,
+        };
+        let fruit = match (v.get("fruit"), base) {
+            (None, Some(base)) => base.fruit.clone(),
+            _ => v["fruit"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .context("missing fruit")?
                 .to_owned(),
-            grow_seconds: growth as u64,
+        };
+        Ok(Self {
+            fruit,
+            grow_seconds,
             required_flag: v["required_terrain_flag"]
                 .as_str()
+                .or_else(|| base.map(|base| base.required_flag.as_str()))
                 .unwrap_or("PLANTABLE")
                 .to_owned(),
-            byproducts: v
-                .get("byproducts")
-                .map(|rows| serde_json::from_value(rows.clone()))
-                .transpose()?
-                .unwrap_or_default(),
-            spawn_seeds: v["spawn_seeds"].as_bool().unwrap_or(true),
+            byproducts: match v.get("byproducts") {
+                Some(rows) => serde_json::from_value(rows.clone())?,
+                None => base.map(|base| base.byproducts.clone()).unwrap_or_default(),
+            },
+            spawn_seeds: v["spawn_seeds"]
+                .as_bool()
+                .or_else(|| base.map(|base| base.spawn_seeds))
+                .unwrap_or(true),
             fruit_div,
         })
     }
