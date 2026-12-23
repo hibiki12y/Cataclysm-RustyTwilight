@@ -1842,8 +1842,10 @@ fn run() -> Result<()> {
                     }
                     .prepare(&data, maps)?;
                     // BN reports the fault data that it cannot use.
-                    for (id, why) in &data.recipe_catalog()?.fault_errors {
-                        eprintln!("fault {id}: {why}");
+                    if let Some(recipes) = game.recipes() {
+                        for (id, why) in &recipes.fault_errors {
+                            eprintln!("fault {id}: {why}");
+                        }
                     }
                     if let Some(save) = &imported {
                         for warning in save.warnings() {
