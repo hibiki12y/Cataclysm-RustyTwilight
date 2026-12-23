@@ -353,18 +353,29 @@ fn earlier_campaigns_keep_the_bare_loot() {
     }
 }
 
+/// What a sweep saw. A skipped map was not checked.
+struct Sweep {
+    worn: usize,
+    filled: usize,
+    skipped: usize,
+}
+
 /// Enter every `step`-th real map with a new campaign, save there and load
-/// the save. Return how many objects were damaged and how many vessels full.
-fn sweep(step: usize) -> [usize; 2] {
+/// the save. Count the damaged objects and the full vessels.
+fn sweep(step: usize) -> Sweep {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let (data, maps) = Catalog::load_with_maps(&root).unwrap();
     let base = armory(&data);
-    let mut seen = [0; 2];
+    let mut seen = Sweep {
+        worn: 0,
+        filled: 0,
+        skipped: 0,
+    };
     for (n, id) in maps.ids().enumerate().step_by(step) {
         let open = || World::from_sector(maps.build_populated(&data, id, n as u64)?, n as u64);
-        let Ok(site) = open() else { continue };
         let mut w = base.clone();
-        if w.enter_zone("site", Some(site)).is_err() {
+        if !open().is_ok_and(|site| w.enter_zone("site", Some(site)).is_ok()) {
+            seen.skipped += 1;
             continue;
         }
         let mut copy = base.clone();
@@ -372,8 +383,8 @@ fn sweep(step: usize) -> [usize; 2] {
             .unwrap_or_else(|e| panic!("{id}: {e:#}"));
         assert_eq!(state(&copy), state(&w), "{id}");
         for it in w.instances() {
-            seen[0] += usize::from(w.armor_damage(it.id).is_some_and(|n| n > 0));
-            seen[1] += usize::from(w.contents(it.id).is_some());
+            seen.worn += usize::from(w.armor_damage(it.id).is_some_and(|n| n > 0));
+            seen.filled += usize::from(w.contents(it.id).is_some());
         }
     }
     seen
@@ -384,14 +395,23 @@ fn sweep(step: usize) -> [usize; 2] {
 /// for this sample, so only the full sweep below asks for it.
 #[test]
 fn real_maps_can_be_saved_with_their_new_loot() {
-    let [_, filled] = sweep(40);
-    assert!(filled > 0);
+    let seen = sweep(40);
+    assert!(seen.filled > 0);
+    // Every map of the sample can be built and entered.
+    assert_eq!(seen.skipped, 0);
 }
 
 /// The same check for every indexed map.
 #[test]
 #[ignore = "extended save sweep of all indexed maps"]
 fn all_real_maps_can_be_saved_with_their_new_loot() {
-    let [worn, filled] = sweep(1);
+    let Sweep {
+        worn,
+        filled,
+        skipped,
+    } = sweep(1);
     assert!(worn > 0 && filled > 0, "{worn} {filled}");
+    // 25 indexed maps cannot be built on their own. More would leave maps
+    // without this check.
+    assert!(skipped <= 25, "{skipped}");
 }

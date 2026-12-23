@@ -463,3 +463,36 @@ fn all_morale_types_have_a_korean_text() {
         assert_eq!(Language::En.morale(id, data), kind.text);
     }
 }
+
+/// What: a new game counts days_since_cataclysm as BN's start_calendar does.
+/// A scenario with a season flag starts the cataclysm in spring and the
+/// survivor seasons later, all others start both on day 15. Why: residents say
+/// other things after a month or a season. How: start both kinds of scenario
+/// and let the default one run past midnight.
+#[test]
+fn a_new_game_counts_days_from_the_start_of_its_cataclysm() {
+    let (data, maps) = crate::client::tests::checkout();
+    let start = |scenario: &str| {
+        let character = CharacterOptions {
+            scenario: scenario.into(),
+            location: Some("sloc_shelter".into()),
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        start.build(data, Some(maps)).unwrap()
+    };
+    // Winter is the fourth season of 30 days.
+    let winter = start("ambushed");
+    assert_eq!(winter.world.days_since_cataclysm(), Some(90));
+    let mut default = start("evacuee");
+    assert_eq!(default.world.days_since_cataclysm(), Some(0));
+    // The game starts at eight o'clock.
+    default.world.advance_time(16 * 3600 * 100).unwrap();
+    assert_eq!(default.world.days_since_cataclysm(), Some(1));
+}

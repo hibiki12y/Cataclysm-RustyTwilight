@@ -60,6 +60,8 @@ pub fn rewind(import: &mut Value, release: &str) {
     // The first call sees every mark of the current import. A missing one is
     // a spelling mistake here or a fixture that was already edited by hand.
     let complete = fields.remove("wave").is_some();
+    // Wave 2 began to keep the start of the cataclysm.
+    fields.remove("cataclysm");
     if let Some(wave) = Wave::of_release(release) {
         fields.insert("wave".into(), json!(wave));
         return;

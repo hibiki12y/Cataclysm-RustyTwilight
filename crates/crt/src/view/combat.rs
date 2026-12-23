@@ -258,6 +258,17 @@ impl View {
         format!("{}{bonus:+}", self.language.text("명중", "Hit"))
     }
 
+    /// Who dealt a blow, as far as the survivor knows, or the blast or trap.
+    pub(super) fn attacker<'a>(&self, game: &'a Mission, attack: &'a AttackReport) -> &'a str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match attack.source {
+            AttackSource::Blast if attack.attacker == Combatant::Player => tr("폭발", "Blast"),
+            AttackSource::Trap => tr("함정", "Trap"),
+            _ if attack.unseen_attacker => tr("보이지 않는 공격자", "Unseen attacker"),
+            _ => self.actor(game, &attack.attacker),
+        }
+    }
+
     pub(super) fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
         let tr = |ko, en| self.language.text(ko, en);
         let id = match who {
@@ -282,20 +293,6 @@ impl View {
             return self.enemy(game, kind).2;
         }
         id
-    }
-
-    /// Who struck, as far as the survivor knows, or the blast or trap that did.
-    fn attacker<'a>(&self, game: &'a Mission, attack: &'a AttackReport) -> &'a str {
-        let tr = |ko, en| self.language.text(ko, en);
-        if attack.source == AttackSource::Blast && attack.attacker == Combatant::Player {
-            tr("폭발", "Blast")
-        } else if attack.source == AttackSource::Trap {
-            tr("함정", "Trap")
-        } else if attack.unseen_attacker {
-            tr("보이지 않는 공격자", "Unseen attacker")
-        } else {
-            self.actor(game, &attack.attacker)
-        }
     }
 
     pub(super) fn combat_totals(&self, game: &Mission, cols: u16) -> String {
@@ -492,7 +489,7 @@ impl View {
                     }
                 }
                 if world.last_weapon_wear().is_some() && lines.len() < 16 {
-                    lines.extend(self.action_line(game, cols));
+                    lines.extend(self.action_line(session, cols));
                 }
             }
             Some(CombatPage::Armor(events)) => {

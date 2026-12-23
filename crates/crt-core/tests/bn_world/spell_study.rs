@@ -236,7 +236,8 @@ mod spell_practice;
 
 /// BN sets the cost of a spell once, when the survivor starts to read. A cost
 /// that only an intelligence of 40 explains resumes in a new campaign, even if
-/// the survivor has 8 now. A campaign before that range refuses it.
+/// the survivor has 8 now. A campaign before that range refuses it, although
+/// it takes the same reading at the ordinary cost.
 #[test]
 fn a_reading_started_with_a_high_intelligence_resumes() {
     let files = books(json!([]), json!([]));
@@ -250,10 +251,18 @@ fn a_reading_started_with_a_high_intelligence_resumes() {
     world.enable_native_spell_study(&save).unwrap();
     assert_eq!(world.pending_spell_study().unwrap().required, 216_000);
 
-    let mut raw = serde_json::to_value(&save).unwrap();
-    rewind(&mut raw, "0.208.0");
-    let old: BnSave = serde_json::from_value(raw).unwrap();
-    let mut world = opening(&old).unwrap();
-    world.enable_spellbook_classes().unwrap();
-    assert!(world.enable_native_spell_study(&old).is_err());
+    let old = |save: &BnSave| {
+        let mut raw = serde_json::to_value(save).unwrap();
+        rewind(&mut raw, "0.208.0");
+        let save: BnSave = serde_json::from_value(raw).unwrap();
+        let mut world = opening(&save).unwrap();
+        world.enable_spellbook_classes().unwrap();
+        world.enable_native_spell_study(&save)
+    };
+    let error = old(&save).unwrap_err().to_string();
+    assert_eq!(error, "unavailable imported spell study");
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["activity"] = reading(200_000, 17)
+    });
+    old(&read(&files).unwrap()).unwrap();
 }

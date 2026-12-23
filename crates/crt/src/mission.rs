@@ -416,6 +416,7 @@ impl Start<'_> {
             let seed = self.seed.context("missing campaign seed")?;
             let mut start_maps = Vec::new();
             let mut implants = Vec::new();
+            let mut season_scenario = false;
             let profile = if let Some(save) = self.bn_import {
                 Some(save.profile().clone())
             } else if let Some(options) = self.character {
@@ -464,6 +465,9 @@ impl Start<'_> {
                     ..profile.survivor(data)
                 };
                 self.clock.day.get_or_insert(profile.start_day);
+                // A scenario with a season flag starts the cataclysm in spring
+                // and the survivor later. All others start both on day 15.
+                season_scenario = profile.start_day != 15;
                 Some(profile)
             } else if self.campaign_rules >= CampaignRules::Character {
                 Some(crt_core::character::CharacterProfile::valley(
@@ -729,6 +733,10 @@ impl Start<'_> {
                 }
             }
             let calendar = campaign.calendar;
+            if season_scenario {
+                let hour = i64::from(calendar.at(0).hour);
+                game.world.set_cataclysm_start(hour * 3600)?;
+            }
             if !campaign.starts_away() {
                 if let Some((kind, level)) = self.hazard {
                     game.world.add_field(game.world.player(), kind, level)?;

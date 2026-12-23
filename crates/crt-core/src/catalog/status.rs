@@ -4,7 +4,7 @@
 pub(crate) mod symptoms;
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use symptoms::SymptomRule;
@@ -92,8 +92,9 @@ pub struct ModifierRule {
 /// How an effect starts, grows and gets along with the others.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Dosing {
-    /// Share of a repeated dose that lengthens the effect.
-    percent: u32,
+    /// Share of a repeated dose that lengthens the effect. BN lets a mod
+    /// name a negative one, which shortens it.
+    percent: i32,
     /// Levels that a repeated dose without a level of its own adds.
     step: i16,
     /// A hit on a hand counts for the arm.
@@ -107,28 +108,41 @@ pub(crate) struct Dosing {
 }
 
 impl Dosing {
-    fn load(raw: &Value) -> Result<Self> {
+    /// Releases before wave 2 did not read these members. One that cannot be
+    /// read keeps its default, so a mod does not stop an old campaign.
+    fn load(raw: &Value) -> (Self, Vec<anyhow::Error>) {
+        let mut faults = Vec::new();
         let list = |key: &str| names(raw, key);
-        Ok(Self {
-            percent: raw
-                .get("dur_add_perc")
-                .map_or(Ok(100), |v| serde_json::from_value(v.clone()))
-                .context("invalid effect duration share")?,
-            step: raw
-                .get("int_add_val")
-                .map_or(Ok(0), |v| serde_json::from_value(v.clone()))
-                .context("invalid effect intensity step")?,
+        let percent = raw.get("dur_add_perc").map_or(Ok(100), i32::deserialize);
+        let percent = percent.context("invalid effect duration share");
+        let percent = tolerate(percent, 100, &mut faults);
+        if percent < 0 {
+            faults.push(anyhow::anyhow!("negative effect duration share"));
+        }
+        let step = raw.get("int_add_val").map_or(Ok(0), i16::deserialize);
+        let step = step.context("invalid effect intensity step");
+        let dosing = Self {
+            percent,
+            step: tolerate(step, 0, &mut faults),
             main_part: raw["main_parts_only"] == true,
-            removes: list("removes_effects")?,
-            blocks: list("blocks_effects")?,
-            onset: SymptomRule::onset(raw)?,
-        })
+            removes: tolerate(list("removes_effects"), Vec::new(), &mut faults),
+            blocks: tolerate(list("blocks_effects"), Vec::new(), &mut faults),
+            onset: tolerate(SymptomRule::onset(raw), Vec::new(), &mut faults),
+        };
+        (dosing, faults)
     }
 
     /// BN also refuses what the effect would remove a turn later.
     pub(crate) fn refuses(&self, id: &str) -> bool {
         self.removes.iter().chain(&self.blocks).any(|x| x == id)
     }
+}
+
+fn tolerate<T>(read: Result<T>, or: T, faults: &mut Vec<anyhow::Error>) -> T {
+    read.unwrap_or_else(|e| {
+        faults.push(e);
+        or
+    })
 }
 
 fn names(raw: &Value, key: &str) -> Result<Vec<String>> {
@@ -171,7 +185,31 @@ fn columns(raw: &Value) -> Result<[[f64; 2]; 5]> {
 }
 
 impl ModifierRule {
-    pub(super) fn load(table: &mut BTreeMap<String, Self>, raw: &Value) -> Result<()> {
+    pub(super) fn load(
+        table: &mut BTreeMap<String, Self>,
+        raw: &Value,
+        tolerated: &mut Vec<String>,
+    ) -> Result<()> {
+        match Self::read(table, raw, tolerated) {
+            // Releases before wave 2 did not look into the rows that only play
+            // can start, so a mod is not refused for one of them.
+            Err(e) => match raw["id"].as_str().filter(|id| !IDS.contains(id)) {
+                Some(id) => {
+                    table.remove(id);
+                    tolerated.push(format!("effect {id}: {e:#}"));
+                    Ok(())
+                }
+                None => Err(e),
+            },
+            ok => ok,
+        }
+    }
+
+    fn read(
+        table: &mut BTreeMap<String, Self>,
+        raw: &Value,
+        tolerated: &mut Vec<String>,
+    ) -> Result<()> {
         let Some(id) = raw["id"].as_str() else {
             return Ok(());
         };
@@ -203,6 +241,8 @@ impl ModifierRule {
                 .as_object()
                 .is_some_and(|obj| obj.keys().any(|key| !STATS.contains(&key.as_str())))
         });
+        let (dosing, faults) = Dosing::load(raw);
+        tolerated.extend(faults.iter().map(|e| format!("effect {id}: {e:#}")));
         table.insert(
             id.into(),
             Self {
@@ -218,7 +258,7 @@ impl ModifierRule {
                 after,
                 has_symptoms,
                 symptoms: SymptomRule::load(raw)?,
-                dosing: Dosing::load(raw)?,
+                dosing,
                 wave,
                 base: columns(&raw["base_mods"])?,
                 scaling: columns(&raw["scaling_mods"])?,
@@ -241,15 +281,17 @@ impl ModifierRule {
     /// an earlier one. A zero `level` leaves the choice to the effect.
     pub(crate) fn dose(&self, prior: Option<(u32, u16)>, seconds: u32, level: u16) -> (u32, u16) {
         let added = match prior {
-            Some(_) => u64::from(seconds) * u64::from(self.dosing.percent) / 100,
-            None => u64::from(seconds),
+            Some(_) => i64::from(seconds) * i64::from(self.dosing.percent) / 100,
+            None => i64::from(seconds),
         };
         let cap = match self.max_duration {
             0 => i32::MAX as u32,
             cap => cap,
         };
-        let left = prior.map_or(0, |(left, _)| u64::from(left));
-        let seconds = (left + added).min(u64::from(cap)) as u32;
+        let left = prior.map_or(0, |(left, _)| i64::from(left));
+        // A dose that shortens the effect lets it end with the next turn.
+        let least = i64::from(added < 0);
+        let seconds = (left + added).clamp(least, i64::from(cap)) as u32;
         let level = match prior {
             _ if self.intensity_period > 0 => i64::from(seconds / self.intensity_period) + 1,
             Some((_, old)) if level == 0 => i64::from(old) + i64::from(self.dosing.step),
@@ -297,7 +339,7 @@ mod tests {
         let mut raw = fields;
         raw["id"] = json!(id);
         let mut table = BTreeMap::new();
-        ModifierRule::load(&mut table, &raw).unwrap();
+        ModifierRule::load(&mut table, &raw, &mut Vec::new()).unwrap();
         table.remove(id).unwrap()
     }
 
@@ -340,11 +382,22 @@ mod tests {
         );
         assert!(shield.dosing.refuses("poison") && shield.dosing.refuses("dazed"));
         assert_eq!(shield.dosing.removes, ["poison"]);
-        for broken in [json!({"dur_add_perc": -1}), json!({"int_add_val": "2"})] {
-            let mut raw = broken;
+        for odd in [json!({"dur_add_perc": -100}), json!({"int_add_val": "2"})] {
+            let mut raw = odd;
             raw["id"] = json!("dazed");
-            assert!(ModifierRule::load(&mut BTreeMap::new(), &raw).is_err());
+            let (mut table, mut tolerated) = (BTreeMap::new(), Vec::new());
+            ModifierRule::load(&mut table, &raw, &mut tolerated).unwrap();
+            assert_eq!(tolerated.len(), 1, "{raw}: {tolerated:?}");
         }
+        let share = rule("dazed", json!({"dur_add_perc": -100}));
+        assert_eq!(share.dose(Some((5, 1)), 9, 0).0, 1);
+        // An effect that only play starts is left out when its row is broken.
+        // One that a save can bring keeps the refusal of earlier releases.
+        let broken = |id: &str| json!({"id": id, "max_intensity": 0});
+        let (mut table, mut tolerated) = (BTreeMap::new(), Vec::new());
+        ModifierRule::load(&mut table, &broken("pkill1"), &mut tolerated).unwrap();
+        assert!(table.is_empty() && tolerated.len() == 1);
+        assert!(ModifierRule::load(&mut table, &broken("dazed"), &mut tolerated).is_err());
     }
 
     /// A BN save must bring exactly what it brought before this list grew.

@@ -7,7 +7,7 @@
 use super::{
     events::tuition::Instructor,
     features::{Case, Feature},
-    CommunityCatalog, Duty, MissionTopic, Npc, NpcAction, NpcReport, Quest, QuestStatus,
+    CommunityCatalog, Duty, Goal, MissionTopic, Npc, NpcAction, NpcReport, Quest, QuestStatus,
     ResidentRewards, World,
 };
 use crate::random::Random;
@@ -930,6 +930,9 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn mission_lock(&self, out: &Outcome) -> Option<TalkLock> {
+        if let Some(lock) = self.closing_lock(out) {
+            return Some(lock);
+        }
         let accepts = out.effects.iter().any(|e| matches!(e, Effect::Accept));
         let fails = out.effects.iter().any(|e| matches!(e, Effect::Fail));
         if !accepts && !fails {
@@ -946,6 +949,32 @@ impl<'w, 'd> Scene<'w, 'd> {
                     .is_ok()
         });
         (!able).then_some(TalkLock::MissionUnavailable)
+    }
+
+    /// BN takes the goods of a job at the report. CRT takes them when the
+    /// job closes, so they can be gone by then.
+    fn closing_lock(&self, out: &Outcome) -> Option<TalkLock> {
+        let closes = |e: &Effect| matches!(e, Effect::Clear | Effect::Reward);
+        let (_, quest) = self.quest()?;
+        // A closed job is booked already, and the reply only leaves the topic.
+        if !out.effects.iter().any(closes) || quest.status != QuestStatus::Active || self.ready() {
+            return None;
+        }
+        let goal = self
+            .world
+            .mission_definition(&quest.id)
+            .map(|def| &def.goal);
+        Some(match goal {
+            Some(Goal::Item { item, count })
+                if self.world.carried_count(item) < u64::from(*count) =>
+            {
+                TalkLock::Items {
+                    item: item.clone(),
+                    count: *count,
+                }
+            }
+            _ => TalkLock::MissionUnavailable,
+        })
     }
 
     /// A topic must exist, and what it does at once must be possible.
@@ -1588,5 +1617,30 @@ impl<'d> World<'d> {
     fn date(&self) -> Option<crate::calendar::ClockReading> {
         let calendar = self.senses.as_ref()?.calendar;
         Some(calendar.at(self.elapsed_moves))
+    }
+
+    /// Set the start of the cataclysm of a new game that did not begin it at
+    /// midnight of the first day of play, as BN's season scenarios do.
+    pub fn set_cataclysm_start(&mut self, second: i64) -> Result<()> {
+        ensure!(self.elapsed_moves == 0, "the game has already started");
+        self.cataclysm = Some(second);
+        Ok(())
+    }
+
+    /// Whole days of calendar::turn - calendar::start_of_cataclysm.
+    pub fn days_since_cataclysm(&self) -> Option<u64> {
+        const DAY: i64 = 24 * 60 * 60;
+        let calendar = self.senses.as_ref()?.calendar;
+        let at = |moves| {
+            let now = calendar.at(moves);
+            let clock = i64::from(now.hour) * 3600 + i64::from(now.minute) * 60;
+            let day = i64::try_from(now.days).unwrap_or(i64::MAX / DAY);
+            day * DAY + clock + i64::from(now.second)
+        };
+        let start = self
+            .cataclysm
+            .unwrap_or_else(|| at(0).div_euclid(DAY) * DAY);
+        let passed = at(self.elapsed_moves).saturating_sub(start);
+        Some(u64::try_from(passed / DAY).unwrap_or(0))
     }
 }

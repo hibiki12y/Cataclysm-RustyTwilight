@@ -802,44 +802,75 @@ fn an_older_game_keeps_its_crafting_rules() {
 }
 
 /// Change one value of a saved job at a time. Too many or foreign parts,
-/// impossible progress and a missing half must all be refused, and the
-/// receiving world stays as it was.
+/// impossible progress and a missing half must all be refused, each for its
+/// own reason, and the receiving world stays as it was. The unchanged save
+/// resumes in such a world, so only the change can be the reason.
 #[test]
 fn impossible_jobs_are_refused() {
     let room = Room::default();
     let mut w = room.stocked();
     w.craft_for(recipes(), "box", 1, 250).unwrap();
     let good = save(&w);
-    let refuse = |change: &dyn Fn(&mut Value)| {
+    let control = serde_json::from_value(good.clone()).unwrap();
+    room.empty()
+        .restore_snapshot(&control, |_| unreachable!())
+        .unwrap();
+    let refuse = |why: &str, change: &dyn Fn(&mut Value)| {
         let mut state = good.clone();
         change(&mut state);
         assert_ne!(state, good);
         let mut other = room.empty();
         let before = bytes(&other);
-        let refused = serde_json::from_value(state).map_or(true, |s| {
-            other.restore_snapshot(&s, |_| unreachable!()).is_err()
-        });
-        assert!(refused);
+        let error = match serde_json::from_value(state) {
+            Ok(s) => other
+                .restore_snapshot(&s, |_| unreachable!())
+                .unwrap_err()
+                .to_string(),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains(why), "{why}: {error}");
         assert_eq!(bytes(&other), before);
     };
-    for (path, value) in [
-        ("/unfinished_craft/groups/0/choice", json!(1)),
-        ("/unfinished_craft/groups/0/parts/0/kind", json!("saw")),
-        ("/unfinished_craft/groups/0/parts/0/count", json!(2)),
-        ("/unfinished_craft/groups/1/parts/0/count", json!(6)),
-        ("/unfinished_craft/groups", json!([])),
-        ("/inventory/craft/worked", json!(0)),
-        ("/inventory/craft/worked", json!(251)),
-        ("/inventory/craft", json!(null)),
-        ("/unfinished_craft", json!(null)),
+    let parts = "invalid ingredients of a craft";
+    let steps = "invalid progress of a craft";
+    let work = "invalid crafting progress";
+    let half = "unexpected or missing ingredients of a craft";
+    for (path, value, why) in [
+        (
+            "/unfinished_craft/groups/0/choice",
+            json!(1),
+            "unknown component",
+        ),
+        (
+            "/unfinished_craft/groups/0/parts/0/kind",
+            json!("saw"),
+            parts,
+        ),
+        ("/unfinished_craft/groups/0/parts/0/count", json!(2), parts),
+        ("/unfinished_craft/groups/1/parts/0/count", json!(6), parts),
+        ("/unfinished_craft/groups", json!([]), steps),
+        ("/inventory/craft/worked", json!(0), work),
+        ("/inventory/craft/worked", json!(251), work),
+        ("/inventory/craft", json!(null), half),
+        ("/unfinished_craft", json!(null), "invalid type: null"),
     ] {
-        refuse(&|state| *state.pointer_mut(path).unwrap() = value.clone());
+        refuse(why, &|state| {
+            *state.pointer_mut(path).unwrap() = value.clone()
+        });
     }
-    refuse(&|state| state["unfinished_craft"]["steps"] = json!(20));
-    refuse(&|state| state["unfinished_craft"]["carry"] = json!(100));
-    refuse(&|state| state["unfinished_craft"]["failure"] = json!(u64::MAX));
-    refuse(&|state| state["inventory"]["craft"]["adjustment"] = json!(-25_001));
-    refuse(&|state| {
+    refuse(steps, &|state| {
+        state["unfinished_craft"]["steps"] = json!(20)
+    });
+    refuse(steps, &|state| {
+        state["unfinished_craft"]["carry"] = json!(100)
+    });
+    refuse(steps, &|state| {
+        state["unfinished_craft"]["failure"] = json!(u64::MAX)
+    });
+    refuse(work, &|state| {
+        state["inventory"]["craft"]["adjustment"] = json!(-25_001)
+    });
+    refuse(half, &|state| {
         state.as_object_mut().unwrap().remove("unfinished_craft");
     });
 }

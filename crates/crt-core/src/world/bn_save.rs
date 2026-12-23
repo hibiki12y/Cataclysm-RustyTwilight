@@ -43,6 +43,9 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) wave: Option<super::rules::Wave>,
+    /// BN `calendar_start`. Imports before 0.209.0 did not keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cataclysm: Option<i64>,
     #[serde(default, skip_serializing_if = "LootZones::is_empty")]
     loot_zones: LootZones,
     turn: u32,
@@ -474,6 +477,7 @@ impl BnSave {
         Ok(Self {
             version,
             wave: Some(wave),
+            cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
             loot_zones: LootZones::default(),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
@@ -1068,6 +1072,7 @@ impl World<'_> {
         save.validate()?;
         let mut next = self.clone();
         next.adopt_wave(save)?;
+        next.cataclysm = save.cataclysm;
         next.import_loot_zones(&save.loot_zones);
         next.base_speed = save.base_speed;
         if save.includes_native_pet_feeding() {

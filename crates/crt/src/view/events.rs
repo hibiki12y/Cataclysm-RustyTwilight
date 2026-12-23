@@ -3,7 +3,7 @@
 use crt_core::{Rising, TimedEventNotice, MOVES_PER_TURN};
 
 use super::{fit_name, View, DANGER};
-use crate::mission::Mission;
+use crate::{controls::Session, mission::Mission};
 
 impl View {
     /// What came down during the last action, the worst first.
@@ -57,11 +57,9 @@ impl View {
     }
 
     /// Tell of what a waiting event did during the last action.
-    pub(super) fn timed_event_line(&self, game: &Mission, cols: u16) -> Option<String> {
-        let report = game.world.timed_event_report()?;
-        let (_, spent) = game.last?;
-        let start = game.world.elapsed_moves().saturating_sub(spent);
-        if report.second * u64::from(MOVES_PER_TURN) <= start {
+    pub(super) fn timed_event_line(&self, session: &Session, cols: u16) -> Option<String> {
+        let report = session.mission.world.timed_event_report()?;
+        if report.second * u64::from(MOVES_PER_TURN) <= session.action_start() {
             return None;
         }
         let text = match report.notice {

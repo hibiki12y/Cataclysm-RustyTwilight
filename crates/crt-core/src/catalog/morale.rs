@@ -87,22 +87,39 @@ impl EffectMood {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Moods {
     types: BTreeMap<String, MoraleType>,
+    /// Abstract types. They only serve as parents.
+    templates: BTreeMap<String, MoraleType>,
     effects: BTreeMap<String, EffectMood>,
 }
 
 impl Moods {
-    /// A later mod replaces the type of an earlier one.
+    /// A later mod replaces the type of an earlier one. As in BN's generic
+    /// factory, a copy takes from its parent what it does not say itself.
     pub(super) fn add_type(&mut self, text: &str) -> Result<()> {
         let row: Value = serde_json::from_str(text)?;
-        let id = row["id"].as_str().filter(|id| !id.is_empty());
-        let id = id.context("missing morale type id")?;
+        let word = |key: &str| row[key].as_str().filter(|word| !word.is_empty());
+        let id = word("id")
+            .or_else(|| word("abstract"))
+            .context("missing morale type id")?;
+        let parent = word("copy-from").and_then(|parent| {
+            self.types
+                .get(parent)
+                .or_else(|| self.templates.get(parent))
+        });
         let name = &row["text"];
         let name = name.as_str().or_else(|| name["str"].as_str());
-        let kind = MoraleType {
-            text: name.context("missing morale type text")?.to_owned(),
-            permanent: row["permanent"] == true,
+        let text = name
+            .map(str::to_owned)
+            .or_else(|| parent.as_ref().map(|p| p.text.clone()))
+            .context("missing morale type text")?;
+        let permanent = row["permanent"]
+            .as_bool()
+            .unwrap_or_else(|| parent.is_some_and(|p| p.permanent));
+        let table = match word("id") {
+            Some(_) => &mut self.types,
+            None => &mut self.templates,
         };
-        self.types.insert(id.to_owned(), kind);
+        table.insert(id.to_owned(), MoraleType { text, permanent });
         Ok(())
     }
 

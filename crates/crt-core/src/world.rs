@@ -369,6 +369,10 @@ pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
     wave: Option<rules::Wave>,
+    /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
+    /// midnight of the first day of play. The import and the scenario set it
+    /// while the world is built, so no snapshot holds it.
+    cataclysm: Option<i64>,
     loot_zones: loot_zones::LootZones,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
@@ -477,6 +481,7 @@ impl<'a> World<'a> {
             map,
             zones: zones::Zones::default(),
             wave: None,
+            cataclysm: None,
             loot_zones: Default::default(),
             community: None,
             fleet: None,
