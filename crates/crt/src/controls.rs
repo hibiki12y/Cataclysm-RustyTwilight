@@ -38,8 +38,9 @@ use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
 use crate::{client::Question, messages::Told, mission::Mission};
 
-/// The causes of the mood that two columns hold on the smallest screen.
-const MOOD_PLACES: usize = 10;
+/// The causes of the mood that the smallest screen shows at the least: five
+/// rows, one of them for what else there is.
+const MOOD_LEAST_SHOWN: usize = 4;
 
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one entry here.
@@ -621,16 +622,9 @@ impl<'a> Session<'a> {
             }
             1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
-            _ => {
-                // The overview scrolls only if the smallest screen cannot show
-                // every cause of the mood, and then until it shows the last one.
-                let count = self.mood_causes().len();
-                return if count > MOOD_PLACES {
-                    count - (MOOD_PLACES - 1)
-                } else {
-                    0
-                };
-            }
+            // The overview scrolls until every screen has shown the last
+            // cause, so the limit does not depend on the screen or language.
+            _ => return self.mood_causes().len().saturating_sub(MOOD_LEAST_SHOWN),
         }
         .saturating_sub(1)
     }

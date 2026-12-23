@@ -242,55 +242,56 @@ impl View {
     }
 
     /// The causes of the mood, the strongest first. Two share a row, and a
-    /// long one takes a whole row if there are rows to spare. Otherwise all of
-    /// them stand in two columns, which scroll if there are too many.
+    /// long one takes a whole row. If they need more rows than there are, they
+    /// scroll, and then only the name of an item is cut to a column.
     fn morale_causes(&self, session: &Session, width: usize, rows: usize) -> Vec<String> {
         let game = &session.mission;
         let sources = session.mood_causes();
-        // A row is two spaces, a column, two spaces and a column.
+        // A row is two spaces, a column, two spaces and a column. A whole row
+        // may also use one column of the right margin.
         let column = width.saturating_sub(2) / 2;
-        let full = 2 * column + 2;
-        let cell = |source: &MoraleSource, room: usize| {
+        let full = width + 1;
+        let cell = |source: &MoraleSource, item_room: usize| {
             let points = format!("{:>+4} ", source.points);
-            let name = self.morale_name(game, source, room.saturating_sub(points.width()));
+            let room = item_room.saturating_sub(points.width());
+            let name = self.morale_name(game, source, room);
             let tone = if source.points > 0 { MINT } else { DANGER };
-            (tone, fit_name(&format!("{points}{name}"), room))
+            (tone, fit_name(&format!("{points}{name}"), full))
         };
         let pad = |text: &str| " ".repeat((column + 2).saturating_sub(text.width()));
-
-        let mut lines = Vec::new();
-        let mut half: Option<String> = None;
-        for source in &sources {
-            let (tone, text) = cell(source, full);
-            if text.width() > column {
-                lines.extend(half.take());
-                lines.push(format!("  {}", self.paint(tone, text)));
-            } else if let Some(mut row) = half.take() {
-                row.push_str(&self.paint(tone, text));
-                lines.push(row);
-            } else {
-                let gap = pad(&text);
-                half = Some(format!("  {}{gap}", self.paint(tone, text)));
+        let layout = |cells: Vec<(_, String)>| {
+            let mut lines = Vec::new();
+            let mut half: Option<String> = None;
+            for (tone, text) in cells {
+                if text.width() > column {
+                    lines.extend(half.take());
+                    lines.push(format!("  {}", self.paint(tone, &text)));
+                } else if let Some(mut row) = half.take() {
+                    row.push_str(&self.paint(tone, &text));
+                    lines.push(row);
+                } else {
+                    let gap = pad(&text);
+                    half = Some(format!("  {}{gap}", self.paint(tone, &text)));
+                }
             }
-        }
-        lines.extend(half.map(|row| row.trim_end().to_owned()));
+            lines.extend(half.map(|row| row.trim_end().to_owned()));
+            lines
+        };
+
+        let lines = layout(sources.iter().map(|source| cell(source, full)).collect());
         if lines.len() <= rows {
             return lines;
         }
 
-        let places = 2 * rows;
+        // The last place tells what else there is. The list ends where the
+        // screen does, and every step of the offset changes it on any screen.
         let count = sources.len();
-        let shown = if count > places {
-            places.saturating_sub(1)
-        } else {
-            count
-        };
-        let start = session.character_offset.min(count - shown);
-        let mut cells: Vec<_> = sources[start..start + shown]
-            .iter()
-            .map(|source| cell(source, column))
-            .collect();
-        if count > shown {
+        let start = session.character_offset.min(count.saturating_sub(1));
+        for shown in (0..=count - start).rev() {
+            let mut cells: Vec<_> = sources[start..start + shown]
+                .iter()
+                .map(|source| cell(source, column))
+                .collect();
             let text = if start == 0 {
                 let more = count - shown;
                 let word = self.language.text("외", "and");
@@ -300,20 +301,14 @@ impl View {
                 format!("     {}–{}/{count}  W/S", start + 1, start + shown)
             };
             cells.push((DIM, text));
+            let mut lines = layout(cells);
+            if lines.len() <= rows {
+                // The lines below stay in place while the list scrolls.
+                lines.resize(rows, String::new());
+                return lines;
+            }
         }
-        cells
-            .chunks(2)
-            .map(|pair| {
-                let mut row = String::from("  ");
-                for (i, (tone, text)) in pair.iter().enumerate() {
-                    row.push_str(&self.paint(*tone, text));
-                    if i + 1 < pair.len() {
-                        row.push_str(&pad(text));
-                    }
-                }
-                row
-            })
-            .collect()
+        Vec::new()
     }
 
     /// The name of a cause in at most `room` columns. The name of an item is
