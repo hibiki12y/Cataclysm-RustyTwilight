@@ -193,12 +193,14 @@ impl RawVehicle {
                         let mut base = p.base;
                         base["active"] = false.into();
                         base["charges"] = item.tool_capacity.into();
-                        result.clips.push(cables::Clip {
-                            mount: part.offset,
-                            remote,
-                            pivot,
-                            spool: inventory.item(&base, None, 0)?,
-                        });
+                        if let Some(spool) = inventory.lasting_item(&base, None)? {
+                            result.clips.push(cables::Clip {
+                                mount: part.offset,
+                                remote,
+                                pivot,
+                                spool,
+                            });
+                        }
                     }
                     continue;
                 } else {
@@ -256,11 +258,10 @@ impl RawVehicle {
                 }
             }
             for item in &p.items {
-                if inventory.omits_conjured(item) {
-                    continue;
+                if let Some(gear) = inventory.lasting_item(item, None)? {
+                    result.cargo.push(gear);
+                    result.cargo_parts.push(index);
                 }
-                result.cargo.push(inventory.item(item, None, 0)?);
-                result.cargo_parts.push(index);
             }
             result.parts.push(part);
         }
