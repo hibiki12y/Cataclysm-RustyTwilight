@@ -91,13 +91,6 @@ fn curable(reason: &NestDenial) -> bool {
     )
 }
 
-/// What a container that never takes solids says about itself.
-fn never(world: &World, id: u64, other: u64) -> Option<NestDenial> {
-    use NestDenial::{Bucket, Digital, Unsealable};
-    let reason = world.put_in_obstacle(other, id)?;
-    matches!(reason, Bucket | Unsealable | Digital).then_some(reason)
-}
-
 fn weight(world: &World, id: u64) -> String {
     let dimensions = world
         .instance(id)
@@ -114,11 +107,16 @@ fn entry(
     count: u16,
     depth: u8,
     place: &str,
-    other: u64,
 ) -> PanelRow {
-    let label = format!("{}{}", "  ".repeat(usize::from(depth.min(4))), name(world, id));
+    let label = format!(
+        "{}{}",
+        "  ".repeat(usize::from(depth.min(4))),
+        name(world, id)
+    );
     let room = world.container_room(id);
-    let size = room.map_or(format!("×{count}"), |(used, cap)| format!("{used}/{cap} ml"));
+    let size = room.map_or(format!("×{count}"), |(used, cap)| {
+        format!("{used}/{cap} ml")
+    });
     let mut row = PanelRow::new(id, [label, size, place.to_owned()]);
     let holds = world.nested(id).next().is_some();
     let mut detail = Vec::new();
@@ -143,7 +141,7 @@ fn entry(
             }
         }
     }
-    if let Some(reason) = never(world, id, other) {
+    if let Some(reason) = world.never_takes_solids(id) {
         detail.push(denial(language, &reason));
     } else if room.is_some() && !holds && depth == 0 {
         let item = name(world, id);
@@ -179,17 +177,13 @@ pub(crate) fn contents(game: &Session, _: &PanelMenu, language: Language) -> Lis
                 || world.container_room(it.id).is_some()
         })
         .collect();
-    // Another item to ask a container about what it takes.
-    let other = |id| world.instances().map(|it| it.id).find(|&o| o != id);
     for it in outer {
         let spot = place(language, it);
-        let probe = other(it.id).unwrap_or(0);
         list.rows
-            .push(entry(language, world, it.id, it.count, 0, &spot, probe));
+            .push(entry(language, world, it.id, it.count, 0, &spot));
         for n in world.nested(it.id) {
-            let probe = other(n.id).unwrap_or(0);
             list.rows
-                .push(entry(language, world, n.id, n.count, n.depth, &spot, probe));
+                .push(entry(language, world, n.id, n.count, n.depth, &spot));
         }
     }
     if list.rows.is_empty() {
@@ -278,7 +272,10 @@ pub(crate) fn taken(world: &World, report: &NestReport, emptied: bool) -> Messag
         let count = report.items.len();
         let floor = report.items.iter().filter(|i| i.2).count();
         let (ko, en) = if floor > 0 {
-            (format!(", {floor}개는 바닥"), format!(", {floor} on the ground"))
+            (
+                format!(", {floor}개는 바닥"),
+                format!(", {floor} on the ground"),
+            )
         } else {
             Default::default()
         };

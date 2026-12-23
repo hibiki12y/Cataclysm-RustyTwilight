@@ -270,7 +270,11 @@ impl World<'_> {
                 if self.items.cargo[&id].ages(self) {
                     cargo.push((id, delta));
                 }
-                inside.extend(self.aging_inside(id).into_iter().map(|child| (child, delta)));
+                inside.extend(
+                    self.aging_inside(id)
+                        .into_iter()
+                        .map(|child| (child, delta)),
+                );
             }
         }
         for (id, delta) in active {

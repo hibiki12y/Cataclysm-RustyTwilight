@@ -25,15 +25,56 @@ fn catalog() -> Catalog {
         json!({"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["FLAT","TRANSPARENT"]}),
         json!({"type":"terrain","id":"noitem","copy-from":"t_floor","flags":["TRANSPARENT","NOITEM"]}),
         json!({"type":"ARMOR","id":"jacket_leather","covers":["torso"],"coverage":50,"weight":"1 kg","volume":"2 L","storage":"60 L","material_thickness":1}),
-        container("bag_canvas", "400 g", "1000 ml", "15 L", json!({"rigid":false})),
-        container("bag_zipper", "5 g", "10 ml", "6 L", json!({"rigid":false,"watertight":true})),
+        container(
+            "bag_canvas",
+            "400 g",
+            "1000 ml",
+            "15 L",
+            json!({"rigid":false}),
+        ),
+        container(
+            "bag_zipper",
+            "5 g",
+            "10 ml",
+            "6 L",
+            json!({"rigid":false,"watertight":true}),
+        ),
         container("box_small", "151 g", "1000 ml", "1000 ml", json!({})),
-        container("bottle_plastic", "13 g", "500 ml", "500 ml", json!({"watertight":true})),
-        container("bucket", "725 g", "5000 ml", "5000 ml", json!({"seals":false,"watertight":true})),
-        container("bag_plastic", "5 g", "10 ml", "6 L", json!({"seals":false,"rigid":false})),
-        container("plastic_bag_vac", "2 g", "10 ml", "500 ml",
-            json!({"seals":false,"rigid":false,"preserves":true,"unseals_into":"bag_plastic"})),
-        container("disk", "10 g", "10 ml", "1 ml", json!({"flags":["DIGITAL_STORAGE"]})),
+        container(
+            "bottle_plastic",
+            "13 g",
+            "500 ml",
+            "500 ml",
+            json!({"watertight":true}),
+        ),
+        container(
+            "bucket",
+            "725 g",
+            "5000 ml",
+            "5000 ml",
+            json!({"seals":false,"watertight":true}),
+        ),
+        container(
+            "bag_plastic",
+            "5 g",
+            "10 ml",
+            "6 L",
+            json!({"seals":false,"rigid":false}),
+        ),
+        container(
+            "plastic_bag_vac",
+            "2 g",
+            "10 ml",
+            "500 ml",
+            json!({"seals":false,"rigid":false,"preserves":true,"unseals_into":"bag_plastic"}),
+        ),
+        container(
+            "disk",
+            "10 g",
+            "10 ml",
+            "1 ml",
+            json!({"flags":["DIGITAL_STORAGE"]}),
+        ),
         json!({"type":"GENERIC","id":"hammer","weight":"566 g","volume":"350 ml","bashing":8}),
         json!({"type":"GENERIC","id":"screwdriver","weight":"170 g","volume":"40 ml"}),
         json!({"type":"GENERIC","id":"2x4","weight":"2200 g","volume":"4400 ml"}),
@@ -44,9 +85,11 @@ fn catalog() -> Catalog {
         json!({"type":"COMESTIBLE","id":"meat_cooked","comestible_type":"FOOD","calories":90,"weight":"296 g","volume":"250 ml","spoils_in":"2 days"}),
         json!({"type":"COMESTIBLE","id":"aspirin","comestible_type":"MED","charges":20,"stack_size":200,"weight":"1 g","volume":"250 ml"}),
     ];
-    rows.push(json!({"type":"base_weather","id":"default","spring_temp":18,"summer_temp":18,
+    rows.push(
+        json!({"type":"base_weather","id":"default","spring_temp":18,"summer_temp":18,
         "autumn_temp":18,"winter_temp":18,"base_wind":"0 km/h","base_wind_season_variation":100,
-        "temperature_noise_amplitude":0,"temperature_daily_amplitude":0,"weather_types":["clear"]}));
+        "temperature_noise_amplitude":0,"temperature_daily_amplitude":0,"weather_types":["clear"]}),
+    );
     rows.push(json!({"type":"weather_type","id":"clear","precip":"none"}));
     Catalog::from_json(&Value::Array(rows).to_string()).unwrap()
 }
@@ -139,7 +182,11 @@ fn stuff(saved: &mut Value, parent: u64, child: u64) {
     let mut row = take_record(saved, child).expect("child");
     row["object"]["position"] = Value::Null;
     let parent = record(saved, parent).expect("parent");
-    let list = parent.as_object_mut().unwrap().entry("contents").or_insert(json!([]));
+    let list = parent
+        .as_object_mut()
+        .unwrap()
+        .entry("contents")
+        .or_insert(json!([]));
     list.as_array_mut().unwrap().push(row);
 }
 
@@ -272,7 +319,10 @@ fn a_container_takes_no_more_than_it_holds() {
     assert_eq!(save(&w), before);
 
     let two = carry(&mut w, "box_small");
-    let bottles = [carry(&mut w, "bottle_plastic"), carry(&mut w, "bottle_plastic")];
+    let bottles = [
+        carry(&mut w, "bottle_plastic"),
+        carry(&mut w, "bottle_plastic"),
+    ];
     for bottle in bottles {
         w.put_in(bottle, two).unwrap();
     }
@@ -351,17 +401,25 @@ fn refusals_name_their_reason_and_change_nothing() {
         (999, sack, NestDenial::Gone),
         (loose, sack, NestDenial::Gone),
     ] {
-        assert_eq!(w.put_in_preview(item, into), Err(reason.clone()), "{reason:?}");
+        assert_eq!(
+            w.put_in_preview(item, into),
+            Err(reason.clone()),
+            "{reason:?}"
+        );
         assert!(w.put_in(item, into).is_err(), "{reason:?}");
     }
     assert_eq!(save(&w), before);
-    w.update_item_state(rock, |s| s.conjured = Some(100)).unwrap();
+    w.update_item_state(rock, |s| s.conjured = Some(100))
+        .unwrap();
     assert_eq!(w.put_in_preview(rock, sack), Err(NestDenial::Conjured));
 
     let rocket = carry(&mut w, "rocket");
     w.apply(ToggleInstance(rocket));
     assert_eq!(w.weapon_instance(), Some(rocket));
-    assert_eq!(w.put_in_preview(rocket, sack), Err(NestDenial::CannotUnwield));
+    assert_eq!(
+        w.put_in_preview(rocket, sack),
+        Err(NestDenial::CannotUnwield)
+    );
     assert_eq!(w.weapon_instance(), Some(rocket));
 
     // A wielded item with no such flag leaves the hand.
@@ -438,7 +496,7 @@ fn pockets_and_floor_limit_both_directions() {
     for _ in 0..13 {
         near(&mut n, "2x4");
     }
-    for _ in 0..4 {
+    for _ in 0..5 {
         near(&mut n, "hammer");
     }
     assert!(n.load().volume_ml + 350 > n.load().storage_ml);
@@ -462,11 +520,7 @@ fn a_save_keeps_what_no_player_could_put_there() {
         .into();
     let children: Vec<Vec<_>> = [2, 1, 1, 1, 1]
         .iter()
-        .map(|&n| {
-            (0..n)
-                .map(|_| carry(&mut w, "2x4"))
-                .collect()
-        })
+        .map(|&n| (0..n).map(|_| carry(&mut w, "2x4")).collect())
         .collect();
     // A save binds the data of packages only once something is nested, so the
     // world that the edit starts from needs one nested item of its own.
@@ -527,7 +581,10 @@ fn a_nested_package_opens_when_emptied() {
     w.empty_container(pack).unwrap();
     assert_eq!(elapsed(&w) - before, 117);
     let opened = data.item_kind("bag_plastic").unwrap();
-    assert_eq!(w.nested(sack).map(|it| it.kind).collect::<Vec<_>>(), [opened]);
+    assert_eq!(
+        w.nested(sack).map(|it| it.kind).collect::<Vec<_>>(),
+        [opened]
+    );
     reload(&data, &w);
 }
 
@@ -549,19 +606,35 @@ fn a_bad_tree_is_refused() {
     let broken = |edit: &dyn Fn(&mut Value)| {
         let mut saved = good.clone();
         edit(&mut saved);
-        load(&data, Wave::CURRENT, &saved).err().map(|e| format!("{e:#}"))
+        load(&data, Wave::CURRENT, &saved)
+            .err()
+            .map(|e| format!("{e:#}"))
     };
     let child = |saved: &mut Value| record(saved, hammer).unwrap().clone();
     for (name, edit) in [
-        ("duplicate id", &(|v: &mut Value| {
-            let row = child(v);
-            record(v, sack).unwrap()["contents"].as_array_mut().unwrap().push(row);
-        }) as &dyn Fn(&mut Value)),
-        ("id above the last", &|v| record(v, hammer).unwrap()["object"]["id"] = json!(9999)),
-        ("position", &|v| record(v, hammer).unwrap()["object"]["position"] = json!({"x":1,"y":0})),
-        ("count", &|v| record(v, sack).unwrap()["object"]["count"] = json!(2)),
+        (
+            "duplicate id",
+            &(|v: &mut Value| {
+                let row = child(v);
+                record(v, sack).unwrap()["contents"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(row);
+            }) as &dyn Fn(&mut Value),
+        ),
+        ("id above the last", &|v| {
+            record(v, hammer).unwrap()["object"]["id"] = json!(9999)
+        }),
+        ("position", &|v| {
+            record(v, hammer).unwrap()["object"]["position"] = json!({"x":1,"y":0})
+        }),
+        ("count", &|v| {
+            record(v, sack).unwrap()["object"]["count"] = json!(2)
+        }),
         ("liquid and solids", &|v| stuff(v, bottle, hammer)),
-        ("lit", &|v| record(v, hammer).unwrap()["object"]["native"] = json!({"fuse":5})),
+        ("lit", &|v| {
+            record(v, hammer).unwrap()["object"]["native"] = json!({"fuse":5})
+        }),
     ] {
         assert!(broken(edit).is_some(), "{name} loaded");
     }
@@ -588,7 +661,10 @@ fn an_earlier_campaign_does_not_change() {
     let mut saved = before.clone();
     stuff(&mut saved, sack, hammer);
     let error = format!("{:#}", load(&data, older, &saved).unwrap_err());
-    assert!(error.contains("items inside items need the rules"), "{error}");
+    assert!(
+        error.contains("items inside items need the rules"),
+        "{error}"
+    );
 }
 
 /// Acceptance 5: a container with solids is never used up as material or
@@ -661,7 +737,10 @@ fn nested_food_ages_like_loose_food() {
         w.enable_settlement(time).unwrap();
         w.enable_food_temperature().unwrap();
         let sack = put(&mut w, EAST, "bag_canvas");
-        let meat = [put(&mut w, EAST, "meat_cooked"), put(&mut w, EAST, "meat_cooked")];
+        let meat = [
+            put(&mut w, EAST, "meat_cooked"),
+            put(&mut w, EAST, "meat_cooked"),
+        ];
         if !ground {
             w.apply(Pickup(sack));
             w.apply(Pickup(meat[0]));

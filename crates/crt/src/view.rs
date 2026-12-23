@@ -8,7 +8,7 @@ mod character;
 mod combat;
 mod community;
 mod console;
-mod containers;
+pub(crate) mod containers;
 mod crafting;
 mod diary;
 mod encounter;

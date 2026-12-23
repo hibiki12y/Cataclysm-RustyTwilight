@@ -169,7 +169,6 @@ mod tests {
             let def = data.item_definition(id).unwrap();
             let usable = def.container.is_some_and(|s| !s.watertight || s.seals)
                 && !def.count_by_charges
-                && def.unseals_into.is_none()
                 && !def.flags.contains("DIGITAL_STORAGE")
                 && !def.flags.contains("NO_DROP");
             if usable && def.name.width() > best.0 {
@@ -189,7 +188,11 @@ mod tests {
         let start = || game(CampaignRules::default(), &items);
         let (mut game, ids) = start();
         let mut table = Table::new(&game);
-        send(&mut table, json!({"cmd": "panel", "id": "put-in"}), &mut game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "put-in"}),
+            &mut game,
+        );
         let row = pair(ids[1], ids[0]).unwrap();
         check_rows(&mut game, "put-in");
         send(&mut table, choose("put-in", row, '.'), &mut game);
@@ -205,7 +208,11 @@ mod tests {
             copy
         };
         send(&mut table, json!({"cmd": "back"}), &mut game);
-        send(&mut table, json!({"cmd": "panel", "id": "containers"}), &mut game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "containers"}),
+            &mut game,
+        );
         check_rows(&mut game, "containers");
         send(&mut table, choose("containers", ids[0], 'e'), &mut game);
         assert_eq!(game.mission.world.nested(ids[0]).count(), 0);
@@ -265,7 +272,9 @@ mod tests {
     fn an_earlier_campaign_has_no_container_lists() {
         let older = CampaignRules::Wave(Wave::of_release("0.209.0").unwrap());
         let (mut game, ids) = game(older, &["bag_canvas", "hammer"]);
-        assert!(game.lists().all(|def| def.id != CONTENTS.id && def.id != PUT_IN.id));
+        assert!(game
+            .lists()
+            .all(|def| def.id != CONTENTS.id && def.id != PUT_IN.id));
         assert!(game.open_panel(PUT_IN.id).is_err());
         let row = pair(ids[1], ids[0]).unwrap();
         assert!(game.replay(&format!("{{put-in:{row}:.}}")).is_err());
