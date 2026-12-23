@@ -1518,3 +1518,33 @@ fn a_collapse_that_kills_both_ends_the_talk_and_the_job() {
         assert!(seen, "no dice kill the resident, survivor dies: {dies}");
     }
 }
+
+/// A reply can kill the resident or make an enemy of them. Either ends the talk,
+/// and death fails the accepted job, or the save is refused. Such a reply is a
+/// deed, so it takes a turn and the clock settles it. How: each reply leads
+/// back to the same topic, so only the death or the anger can end the
+/// conversation. Then the game is saved and loaded.
+#[test]
+fn a_reply_that_kills_or_angers_ends_the_talk() {
+    // With an accepted job the talk opens on the question about it.
+    let asked = json!({"type":"talk_topic","id":"TALK_MISSION_INQUIRE","responses":[
+        {"text":"die","topic":"TALK_MISSION_INQUIRE","effect":"npc_die"},
+        {"text":"attack","topic":"TALK_MISSION_INQUIRE","effect":"hostile"}
+    ]});
+    let rules = camp(json!([topic(json!([])), asked]));
+    let setup = Setup::new(&rules, "guide");
+    let mut start = setup.start();
+    start.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut start);
+    for (text, dies) in [("die", true), ("attack", false)] {
+        let mut w = start.clone();
+        assert_eq!(say(&mut w, text).elapsed, 100, "{text}");
+        for w in [&setup.resume(&w), &w] {
+            let npc = w.npc(ID).unwrap();
+            assert_eq!((!npc.alive(), npc.hostile), (dies, !dies), "{text}");
+            assert!(w.conversation(ID).is_none(), "{text}");
+            let status = npc.quest.as_ref().unwrap().status;
+            assert_eq!(status == QuestStatus::Failed, dies, "{text}");
+        }
+    }
+}

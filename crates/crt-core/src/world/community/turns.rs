@@ -324,7 +324,8 @@ impl World<'_> {
     /// End what a dead or hostile resident cannot keep: the conversation and,
     /// for the dead, the running jobs. A save with either of them is refused.
     /// The clock calls this last, and so do the actions that can end without
-    /// it, such as the collapse that also kills the survivor.
+    /// it, such as the collapse that also kills the survivor, and those that
+    /// hurt after their time, such as the shutters of the ranch.
     pub(in crate::world) fn settle_residents(&mut self) {
         let now = self.elapsed_moves;
         for id in 1..=self.npcs().count() as u32 {
