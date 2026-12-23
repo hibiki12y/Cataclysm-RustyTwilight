@@ -411,6 +411,17 @@ impl<'a> Session<'a> {
         self.action += 1;
     }
 
+    /// The reason under a menu for its last refusal is not part of a save.
+    /// Take it off, so that a resumed game shows the same screen.
+    pub(crate) fn forget_refusals(&mut self) {
+        self.tactics.blocked = false;
+        self.community.blocked = false;
+        self.homestead.blocked = false;
+        self.vehicle.blocked = false;
+        self.powers.blocked = false;
+        self.mobility.blocked = false;
+    }
+
     /// A crossing is a mission operation shared by two maps. On a rejected
     /// attempt keep the previous command and show the gate on the live HUD.
     fn travel(&mut self, key: char) -> Result<()> {
