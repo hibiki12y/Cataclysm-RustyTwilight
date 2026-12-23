@@ -991,11 +991,13 @@ impl World<'_> {
     /// Callers validate reach for a drop or the flight path for a throw.
     fn place_carried_and_leave(&mut self, id: u64, count: u16, position: Point) -> Outcome {
         let worn = self.worn_armor_ids().any(|it| it == id);
-        let outcome = self.place_carried(id, count, position);
-        if worn && matches!(outcome, Outcome::Dropped(_)) {
+        // BN item::on_takeoff switches a part off while the survivor still has
+        // it. A worn garment is one item, so placing it cannot fail after this.
+        if worn {
+            self.items.worn.remove(id);
             self.took_off(id);
         }
-        outcome
+        self.place_carried(id, count, position)
     }
 
     /// Callers validate reach for a drop or the flight path for a throw.
@@ -1144,7 +1146,13 @@ impl World<'_> {
             }
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
+                let before: Vec<_> = self.worn_armor_ids().collect();
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                for old in before {
+                    if !self.worn_armor_ids().any(|it| it == old) {
+                        self.took_off(old);
+                    }
+                }
                 self.put_on(id);
             }
             Outcome::Stowed(_) => self.items.equip_weapon(None),
@@ -1359,10 +1367,10 @@ impl World<'_> {
     /// A body change forces the garment off even if there is no pocket
     /// space. On a NOITEM tile keep it in hand luggage until it can be dropped.
     pub(super) fn push_off_armor(&mut self, id: u64) {
+        self.items.worn.remove(id);
+        self.took_off(id);
         if self.can_drop_at(self.player) {
             self.place_carried(id, 1, self.player);
-        } else {
-            self.items.worn.remove(id);
         }
     }
 }

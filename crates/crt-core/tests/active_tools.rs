@@ -359,6 +359,15 @@ fn set() -> &'static Catalog {
                 json!({"use_action": part("mask_on", false)})),
             piece("mask_on", json!(["RAD_PROOF", "SKINTIGHT", "PART"]),
                 json!({"use_action": part("mask", true)})),
+            // A part with its own power, and a garment that takes the place of
+            // the mask.
+            piece("hood", json!(["RAD_PROOF", "OUTER", "PART"]),
+                json!({"max_charges": 50, "initial_charges": 50,
+                    "use_action": part("hood_on", false)})),
+            piece("hood_on", json!(["RAD_PROOF", "OUTER", "PART"]),
+                json!({"max_charges": 50, "turns_per_charge": 1,
+                    "revert_to": "hood", "use_action": part("hood", true)})),
+            piece("scarf", json!(["RAD_PROOF", "SKINTIGHT"]), json!({})),
         ]);
         Catalog::from_json(&rows.to_string()).unwrap()
     })
@@ -421,20 +430,159 @@ fn a_changed_running_state_does_not_load() {
     let (lamp, _) = flashlight(&mut w, 3);
     use_it(&mut w, lamp, "transform");
     let good = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let refused = |saved: Value| {
+        let parsed = serde_json::from_value(saved).expect("still a snapshot");
+        fresh
+            .clone()
+            .restore_snapshot(&parsed, |_| unreachable!("one zone"))
+            .is_err()
+    };
     let text = good.to_string();
-    for (from, to) in [
-        (r#""running":0"#, r#""running":1000000"#),
-        (r#""magazine":"#, r#""lost":"#),
-    ] {
-        assert!(text.contains(from), "{from}");
-        let changed = serde_json::from_str(&text.replace(from, to));
-        let loaded = changed.map(|saved| {
-            fresh
-                .clone()
-                .restore_snapshot(&saved, |_| unreachable!("one zone"))
-        });
-        assert!(!matches!(loaded, Ok(Ok(()))), "{to}");
+    assert!(text.contains(r#""running":0"#));
+    let changed = text.replace(r#""running":0"#, r#""running":1000000"#);
+    assert!(refused(serde_json::from_str(&changed).unwrap()));
+
+    let mut lost = good.clone();
+    assert_eq!(remove_key(&mut lost, "magazine"), 1);
+    assert!(refused(lost));
+
+    // Types that no switch leaves running: the lamp that is off, and the lamp
+    // that would need fuel which CRT cannot give.
+    for id in ["flashlight", "oxylamp_on"] {
+        let kind = text.replace("flashlight_on", id);
+        assert!(refused(serde_json::from_str(&kind).unwrap()), "{id}");
     }
+}
+
+/// Removes every member `key` and says how many there were.
+fn remove_key(value: &mut Value, key: &str) -> usize {
+    match value {
+        Value::Object(map) => {
+            let here = usize::from(map.remove(key).is_some());
+            here + map.values_mut().map(|v| remove_key(v, key)).sum::<usize>()
+        }
+        Value::Array(list) => list.iter_mut().map(|v| remove_key(v, key)).sum(),
+        _ => 0,
+    }
+}
+
+/// News of a tool that went out must be news that play can make. The lamp runs
+/// out and leaves one line, then the line is changed and the save is refused.
+#[test]
+fn impossible_tool_news_does_not_load() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let (lamp, _) = flashlight(&mut w, 2);
+    use_it(&mut w, lamp, "transform");
+    wait(&mut w, 200);
+    assert_eq!(w.stopped_tools().len(), 1);
+    let text = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    reload(&w, fresh.clone());
+    let turn = w.stopped_tools()[0].turn;
+    let line = format!(r#""turn":{turn},"item":"flashlight_on","cause":"Empty""#);
+    assert!(text.contains(&line), "{line}");
+    for wrong in [
+        line.replace("flashlight_on", "flashlight"),
+        line.replace("flashlight_on", "chainsaw_on"),
+        line.replace(r#""Empty""#, r#""Wind""#),
+        line.replace(&format!(r#""turn":{turn}"#), r#""turn":0"#),
+    ] {
+        let changed = serde_json::from_str(&text.replace(&line, &wrong)).unwrap();
+        let loaded = fresh
+            .clone()
+            .restore_snapshot(&changed, |_| unreachable!("one zone"));
+        assert!(loaded.is_err(), "{wrong}");
+    }
+}
+
+fn a_set() -> World<'static> {
+    let mut w = game(set(), Wave::CURRENT, "t_floor");
+    w.enable_environment(Calendar::new(0, 0, 30).unwrap(), 42)
+        .unwrap();
+    w.enable_radiation(0).unwrap();
+    w
+}
+
+/// A running part that is dropped, or replaced by another garment, goes off
+/// while the survivor still has it, as BN item::on_takeoff does.
+#[test]
+fn a_part_that_leaves_the_body_goes_off() {
+    let fresh = a_set();
+    let mut w = fresh.clone();
+    let suit = wear(&mut w, "suit");
+    let mask = wear(&mut w, "mask");
+    use_it(&mut w, suit, "set_transform");
+    let mut replaced = w.clone();
+    let drop = Action::Drop {
+        id: mask,
+        count: 1,
+        position: BESIDE,
+    };
+    let outcome = w.apply(drop);
+    assert!(matches!(outcome, Outcome::Dropped(_)), "{outcome:?}");
+    assert_eq!(name(&w, mask), "mask");
+    assert!(!w.tool_running(mask));
+    assert_eq!(w.instance(mask).unwrap().position, Some(BESIDE));
+    let mut w = reload(&w, fresh.clone());
+    assert!(matches!(w.apply(Action::Pickup(mask)), Outcome::PickedUp(_)));
+    reload(&w, fresh.clone());
+
+    let scarf = give(&mut replaced, "scarf");
+    if !replaced.instance(scarf).unwrap().equipped {
+        let outcome = replaced.apply(Action::ToggleInstance(scarf));
+        assert!(matches!(outcome, Outcome::Worn(_)), "{outcome:?}");
+    }
+    assert!(!replaced.instance(mask).unwrap().equipped);
+    assert_eq!(name(&replaced, mask), "mask");
+    assert!(!replaced.tool_running(mask));
+    reload(&replaced, fresh);
+}
+
+/// A part with its own power pays for the same seconds in one long wait as in
+/// many short ones, also in the second in which the main piece runs out.
+#[test]
+fn a_set_part_pays_alike_in_long_and_short_waits() {
+    let fresh = a_set();
+    let mut w = fresh.clone();
+    let suit = wear(&mut w, "suit");
+    let hood = wear(&mut w, "hood");
+    use_it(&mut w, suit, "set_transform");
+    assert!(w.tool_running(hood));
+    let mut short = w.clone();
+    wait(&mut w, 30);
+    for _ in 0..30 {
+        wait(&mut short, 1);
+    }
+    assert_eq!(name(&w, hood), "hood");
+    let text = |w: &World<'_>| serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert_eq!(text(&w), text(&short));
+    reload(&w, fresh);
+}
+
+/// A main piece that runs out on the ground has no carrier, so BN leaves the
+/// worn parts alone. They follow the main piece that the survivor wears.
+#[test]
+fn a_main_piece_on_the_floor_leaves_the_parts_alone() {
+    let fresh = a_set();
+    let mut w = fresh.clone();
+    let first = wear(&mut w, "suit");
+    let mask = wear(&mut w, "mask");
+    use_it(&mut w, first, "set_transform");
+    let drop = Action::Drop {
+        id: first,
+        count: 1,
+        position: BESIDE,
+    };
+    assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
+    wait(&mut w, 10);
+    let second = wear(&mut w, "suit");
+    use_it(&mut w, second, "set_transform");
+    let left = u32::try_from(w.tool_seconds(first).unwrap()).unwrap();
+    wait(&mut w, left);
+    assert!(!w.tool_running(first));
+    assert!(w.tool_running(second));
+    assert_eq!(name(&w, mask), "mask_on");
+    reload(&w, fresh);
 }
 
 /// A candle that lies in shallow water is out at once. Water reaches no
@@ -592,4 +740,40 @@ fn water_puts_out_an_oil_lamp() {
         assert_eq!(name(&w, lamp) == "oil_lamp_on", lit, "{position:?}");
         reload(&w, fresh.clone());
     }
+}
+
+/// A lamp without a power rule shines from an open cargo part as it does from
+/// the floor. BN lights every item of a part without COVERED.
+#[test]
+fn a_fixed_lamp_shines_from_open_cargo() {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(30);30],"fill_ter":"t_pavement"}))
+            .unwrap();
+    let calendar = Calendar::new(45, 0, 30).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), Point { x: 9, y: 9 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), calendar)
+        .unwrap();
+    w.spawn_vehicle(
+        "shopping_cart",
+        Point { x: 10, y: 10 },
+        crt_core::Direction::East,
+        0,
+    )
+    .unwrap();
+    let far = Point { x: 16, y: 10 };
+    let dark = w.light_at(far);
+    let lamp = w
+        .give_starting_item(data().item_kind("wearable_atomic_light").unwrap())
+        .unwrap();
+    let held = w.light_at(far);
+    assert!(held > dark, "{held} {dark}");
+    w.vehicle_action(1, crt_core::vehicles::VehicleAction::Store(lamp))
+        .unwrap();
+    assert!(w.light_at(far) > dark, "{} {dark}", w.light_at(far));
 }

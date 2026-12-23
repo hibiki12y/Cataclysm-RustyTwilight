@@ -7,7 +7,7 @@
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     crafting::{Quality, Requirements},
-    world::items::active::{is_tool, refusal, ToolEffect},
+    world::items::active::{cannot_run, is_tool, ToolEffect},
     world::items::{ammunition::Load, Item},
     SetTransform, SetTransformed, Transform, UseRule,
 };
@@ -55,9 +55,7 @@ impl<'a> World<'a> {
         if !is_tool(def) {
             return None;
         }
-        let draws = def.power_draw > 0 || def.turns_per_charge > 0;
-        let unpowered = def.tool_capacity == 0 && def.tool_cells.is_empty();
-        refusal(def).or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
+        cannot_run(def)
     }
 
     /// The main piece changes, and then every worn part that waits for it.

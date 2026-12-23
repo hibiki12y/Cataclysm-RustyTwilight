@@ -628,7 +628,8 @@ impl World<'_> {
             self.active_tools_enabled()
                 && !installed
                 && active::is_tool(def)
-                && active::refusal(def).is_none(),
+                && active::cannot_run(def).is_none()
+                && active::left_running(self.map.catalog(), self.item_id(kind)),
             "this item cannot run"
         );
         let most = if def.turns_per_charge > 0 {

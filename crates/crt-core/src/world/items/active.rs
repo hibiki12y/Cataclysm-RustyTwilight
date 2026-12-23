@@ -22,7 +22,7 @@ use super::{ammunition::Installed, Item, World};
 use crate::{
     random::Random,
     world::{features::subsystem::Subsystem, gates, FADED_LIMIT},
-    ItemDefinition, Point, UseRule, MOVES_PER_TURN,
+    ArmorDamage, Catalog, ItemDefinition, Point, UseRule, MOVES_PER_TURN,
 };
 pub(in crate::world) use drain::{brightness, Drain};
 
@@ -48,15 +48,13 @@ pub enum ToolEffect {
 }
 
 /// Flags of a type that stand for an effect without a rule. The owner of each
-/// line is named.
+/// line is named; deleting the line lets the tool run.
 const FLAGS: &[(&str, ToolEffect)] = &[
     ("WATER_DISABLE", ToolEffect::Saw),        // combat-tools
-    ("MP3_ON", ToolEffect::Music),             // sm-recreation
     ("USE_UPS", ToolEffect::Ups),              // items-ups
     ("GNV_EFFECT", ToolEffect::NightSight),    // sm-senses
     ("GNVE_EFFECT", ToolEffect::NightSight),   // sm-senses
     ("REBREATHER", ToolEffect::Diving),        // sm-diving
-    ("FOODPERSON", ToolEffect::Other),         // nobody
     ("DIMENSIONAL_ANCHOR", ToolEffect::Other), // nobody
     ("LITCIG", ToolEffect::Other),             // b-active-tools
 ];
@@ -72,7 +70,18 @@ const ACTIONS: &[&str] = &[
     "deploy_furn",
 ];
 
-/// Why a type cannot run, if it cannot.
+/// The reasons for actions that a tick would run. Any action that is not in
+/// [`ACTIONS`] is refused, with or without a line here. The owner who adds such
+/// an effect deletes the line and adds the action to [`ACTIONS`].
+const EFFECT_ACTIONS: &[(&str, ToolEffect)] = &[
+    ("explosion", ToolEffect::Explosion),  // combat-blast-breach
+    ("GRENADE_INC_ACT", ToolEffect::Fire), // combat-incendiaries
+    ("MOLOTOV_LIT", ToolEffect::Fire),     // combat-incendiaries
+    ("MP3_ON", ToolEffect::Music),         // sm-recreation
+    ("FOODPERSON", ToolEffect::Other),     // nobody
+];
+
+/// Why the effects of a type keep it from running, if they do.
 pub(in crate::world) fn refusal(def: &ItemDefinition) -> Option<ToolEffect> {
     if let Some(&(_, effect)) = FLAGS.iter().find(|(flag, _)| def.flags.contains(*flag)) {
         return Some(effect);
@@ -84,11 +93,29 @@ pub(in crate::world) fn refusal(def: &ItemDefinition) -> Option<ToolEffect> {
         .uses
         .values()
         .find(|a| !ACTIONS.contains(&a.action.as_str()))?;
-    Some(match unknown.action.as_str() {
-        "explosion" => ToolEffect::Explosion,
-        "GRENADE_INC_ACT" | "MOLOTOV_LIT" => ToolEffect::Fire, // combat-incendiaries
-        "MP3_ON" => ToolEffect::Music,
-        _ => ToolEffect::Other,
+    let named = EFFECT_ACTIONS.iter().find(|(a, _)| *a == unknown.action);
+    Some(named.map_or(ToolEffect::Other, |&(_, effect)| effect))
+}
+
+/// Why a tool type cannot be left running: its effects, or a draw without any
+/// place for charges. Switching on and restoring a save share this test.
+pub(in crate::world) fn cannot_run(def: &ItemDefinition) -> Option<ToolEffect> {
+    let draws = def.power_draw > 0 || def.turns_per_charge > 0;
+    let unpowered = def.tool_capacity == 0 && def.tool_cells.is_empty();
+    refusal(def).or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
+}
+
+/// Whether some switch of the catalog leaves the type `id` running.
+pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
+    let mut uses = data.item_definitions().flat_map(|def| def.uses.values());
+    uses.any(|a| {
+        let rule = match &a.rule {
+            UseRule::Transform(rule) => &**rule,
+            UseRule::SetTransform(set) => &set.change,
+            UseRule::SetTransformed(set) => &set.change,
+            UseRule::Untyped | UseRule::Invalid(_) => return false,
+        };
+        rule.active && rule.target == id
     })
 }
 
@@ -106,6 +133,14 @@ pub(in crate::world) fn takes_cell(def: &ItemDefinition) -> bool {
     def.tool_capacity == 0 && !def.tool_cells.is_empty()
 }
 
+/// The flag of the main piece that a restricted part must have.
+fn dependency(def: &ItemDefinition) -> Option<&str> {
+    def.uses.values().find_map(|a| match &a.rule {
+        UseRule::SetTransformed(rule) if rule.restricted => Some(rule.dependencies.as_str()),
+        _ => None,
+    })
+}
+
 fn light(def: &ItemDefinition) -> u16 {
     let flags = def.flags.iter();
     flags
@@ -121,6 +156,20 @@ pub enum ToolStop {
     Water,
     Rain,
     Wind,
+}
+
+/// Whether a running tool of this type can go out for this cause.
+fn can_go_out(def: &ItemDefinition, cause: ToolStop) -> bool {
+    let water = def.flags.contains("WATER_EXTINGUISH");
+    let wind = def.flags.contains("WIND_EXTINGUISH");
+    cannot_run(def).is_none()
+        && match cause {
+            ToolStop::Empty => {
+                def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
+            }
+            ToolStop::Water | ToolStop::Rain => water || wind,
+            ToolStop::Wind => wind,
+        }
 }
 
 /// A carried tool that went out on `turn`.
@@ -154,12 +203,15 @@ impl Subsystem for Tools {
             "invalid tool news"
         );
         let turn = world.elapsed_moves / SECOND;
+        let data = world.map.catalog();
         ensure!(
             self.stopped.iter().all(|s| {
-                let def = world.map.catalog().item_definition(&s.item);
-                s.turn <= turn && def.is_some_and(is_tool)
+                let def = data.item_definition(&s.item);
+                (1..=turn).contains(&s.turn)
+                    && def.is_some_and(|d| is_tool(d) && can_go_out(d, s.cause))
+                    && left_running(data, &s.item)
             }),
-            "unknown or future tool news"
+            "impossible tool news"
         );
         ensure!(
             self.stopped
@@ -169,6 +221,16 @@ impl Subsystem for Tools {
         );
         Ok(())
     }
+}
+
+/// What the seconds of one pass do to one running tool.
+struct Step {
+    id: u64,
+    used: u32,
+    drain: Drain,
+    /// The last second whose power step it takes.
+    end: u64,
+    stop: Option<(u64, ToolStop)>,
 }
 
 /// Where a running tool is.
@@ -340,50 +402,53 @@ impl World<'_> {
         let Some(def) = self.tool_kind(id).and_then(|k| self.item_definition(k)) else {
             return false;
         };
-        let dependency = def.uses.values().find_map(|a| match &a.rule {
-            UseRule::SetTransformed(rule) if rule.restricted => Some(&rule.dependencies),
-            _ => None,
-        });
-        dependency.is_some_and(|flag| {
+        dependency(def).is_some_and(|flag| {
             !matches!(self.place(id), Some(Place::Carried))
-                || !self.worn_armor_ids().any(|worn| {
-                    self.tool_running(worn)
-                        && self
-                            .tool_kind(worn)
-                            .and_then(|k| self.item_definition(k))
-                            .is_some_and(|d| d.flags.contains(flag))
-                })
+                || self.main_pieces(flag).next().is_none()
         })
     }
 
-    /// A second passes at every multiple of 100 moves after `start`.
+    /// A second passes at every multiple of 100 moves after `start`. Every
+    /// tool pays for its seconds before any goes out, so a part of a set pays
+    /// the same in one long pass as in many short ones.
     pub(in crate::world) fn advance_running_tools(&mut self, start: u64) {
         let (from, to) = (start / SECOND, self.elapsed_moves / SECOND);
         if to == from {
             return;
         }
-        for id in self.running_tools() {
-            // A set main piece can have stopped this part already.
-            let Some(used) = self.running(id) else {
+        let mut steps: Vec<_> = self
+            .running_tools()
+            .into_iter()
+            .filter_map(|id| self.step(id, from, to))
+            .collect();
+        let limits: Vec<_> = steps
+            .iter()
+            .map(|s| self.part_limit(s.id, from, &steps))
+            .collect();
+        for (step, limit) in steps.iter_mut().zip(limits) {
+            let Some(limit) = limit else {
                 continue;
             };
-            let (Some(drain), Some(level)) = (self.drain_of(id), self.running_charges(id)) else {
-                continue;
-            };
-            let empty = drain.lasts(used, level).map(|n| from.saturating_add(n));
-            let end = empty.map_or(to, |n| n.min(to));
-            let quench = self
-                .flame(id)
-                .and_then(|_| (from + 1..=end).find_map(|s| Some((s, self.quenched(id, s)?))));
+            step.end = step.end.min(limit);
+            step.stop = step.stop.filter(|&(second, _)| second <= limit);
+        }
+        for step in &steps {
             // BN puts a flame out before the power step of the same second.
-            let billed = quench.map_or(end, |(s, _)| s - 1) - from;
-            let (charges, rest) = drain.due(used, billed);
-            self.drain_running(id, u32::try_from(charges).unwrap_or(u32::MAX));
-            self.set_running(id, Some(rest));
-            if let Some((second, cause)) = quench {
+            let quenched = step.stop.filter(|&(_, cause)| cause != ToolStop::Empty);
+            let billed = quenched.map_or(step.end, |(s, _)| s - 1) - from;
+            let (charges, rest) = step.drain.due(step.used, billed);
+            self.drain_running(step.id, u32::try_from(charges).unwrap_or(u32::MAX));
+            self.set_running(step.id, Some(rest));
+        }
+        let mut stops: Vec<_> = steps
+            .iter()
+            .filter_map(|s| s.stop.map(|(second, cause)| (second, s.id, cause)))
+            .collect();
+        stops.sort_unstable();
+        for (second, id, cause) in stops {
+            // A set main piece can have stopped this part already.
+            if self.tool_running(id) {
                 self.stop_tool(id, second, cause);
-            } else if empty.is_some_and(|n| n <= to) {
-                self.stop_tool(id, end, ToolStop::Empty);
             }
         }
         for id in self.running_tools() {
@@ -391,6 +456,68 @@ impl World<'_> {
                 self.part_off(id);
             }
         }
+    }
+
+    /// When the running tool `id` would go out on its own within `from..to`.
+    fn step(&self, id: u64, from: u64, to: u64) -> Option<Step> {
+        let used = self.running(id)?;
+        let (drain, level) = (self.drain_of(id)?, self.running_charges(id)?);
+        let empty = drain.lasts(used, level).map(|n| from.saturating_add(n));
+        let end = empty.map_or(to, |n| n.min(to));
+        let quench = self
+            .flame(id)
+            .and_then(|_| (from + 1..=end).find_map(|s| Some((s, self.quenched(id, s)?))));
+        let out = empty.filter(|&n| n <= to).map(|n| (n, ToolStop::Empty));
+        Some(Step {
+            id,
+            used,
+            drain,
+            end,
+            stop: quench.or(out),
+        })
+    }
+
+    /// The second on which the main pieces of a set switch the part `id` off.
+    fn part_limit(&self, id: u64, from: u64, steps: &[Step]) -> Option<u64> {
+        let def = self.item_definition(self.tool_kind(id)?)?;
+        let worn = self.worn_armor_ids().any(|it| it == id);
+        let empty_main = steps.iter().filter_map(|s| {
+            let (second, cause) = s.stop?;
+            let flag = self.set_flag(s.id)?;
+            let carried = matches!(self.place(s.id), Some(Place::Carried));
+            let takes = worn && carried && cause == ToolStop::Empty && def.flags.contains(flag);
+            takes.then_some(second)
+        });
+        let alone = dependency(def).and_then(|flag| {
+            if !matches!(self.place(id), Some(Place::Carried)) {
+                return Some(from + 1);
+            }
+            let mains = self.main_pieces(flag).map(|main| {
+                let step = steps.iter().find(|s| s.id == main);
+                step.and_then(|s| s.stop).map(|(second, _)| second)
+            });
+            let last = mains.collect::<Option<Vec<_>>>()?;
+            Some(last.into_iter().max().unwrap_or(from + 1))
+        });
+        empty_main.chain(alone).min()
+    }
+
+    /// The worn running main pieces that a part with `flag` as dependency
+    /// follows.
+    fn main_pieces<'b>(&'b self, flag: &'b str) -> impl Iterator<Item = u64> + 'b {
+        self.worn_armor_ids().filter(move |&worn| {
+            let def = self.tool_kind(worn).and_then(|k| self.item_definition(k));
+            self.tool_running(worn) && def.is_some_and(|d| d.flags.contains(flag))
+        })
+    }
+
+    /// The flag of the parts that the main piece `id` switches.
+    fn set_flag(&self, id: u64) -> Option<&str> {
+        let def = self.item_definition(self.tool_kind(id)?)?;
+        def.uses.values().find_map(|a| match &a.rule {
+            UseRule::SetTransform(rule) => Some(rule.flag.as_str()),
+            _ => None,
+        })
     }
 
     /// Cut a long wait at the next second on which a tool goes out.
@@ -422,10 +549,7 @@ impl World<'_> {
         };
         let def = self.item_definition(kind).expect("running tool");
         let data = self.map.catalog();
-        let flag = def.uses.values().find_map(|a| match &a.rule {
-            UseRule::SetTransform(rule) => Some(rule.flag.clone()),
-            _ => None,
-        });
+        let flag = self.set_flag(id).map(str::to_owned);
         let mut next = def.revert_to.as_deref().and_then(|to| data.item_kind(to));
         if next.is_none() && cause != ToolStop::Empty {
             next = def.uses.values().find_map(|a| match &a.rule {
@@ -449,8 +573,9 @@ impl World<'_> {
                 cause,
             });
         }
-        // A main piece without power switches off every part of its set.
-        if let Some(flag) = flag.filter(|_| cause == ToolStop::Empty) {
+        // A carried main piece without power switches off every part of its
+        // set. BN asks for the carrier.
+        if let Some(flag) = flag.filter(|_| carried && cause == ToolStop::Empty) {
             let parts: Vec<_> = self.worn_armor_ids().collect();
             for part in parts {
                 let def = self.tool_kind(part).and_then(|k| self.item_definition(k));
@@ -497,6 +622,11 @@ impl World<'_> {
         let capacity = self.item_definition(to).map_or(0, |d| d.tool_capacity);
         let level = self.running_charges(id).unwrap_or(0);
         let limit = self.damage_limit(to);
+        // A full count cannot take one more. The tool keeps its type, off.
+        let full = self.items.quantities.get(&to);
+        if full.is_some_and(|q| q.total == u16::MAX) {
+            return;
+        }
         let cargo = self.items.cargo.contains_key(&id);
         let batch = if cargo {
             self.items.cargo.get_mut(&id).expect("stowed tool")
@@ -521,6 +651,7 @@ impl World<'_> {
         if let Some(workshop) = &mut self.items.workshop {
             workshop.forget(id);
         }
+        self.rename_reports(id, to);
         if !carried {
             return;
         }
@@ -533,7 +664,6 @@ impl World<'_> {
             if selected.is_some_and(|key| !self.weapon_attacks().any(|a| a.id == key)) {
                 self.items.attack = None;
             }
-            self.clear_action_feedback();
         }
         if self.worn_armor_ids().any(|it| it == id) {
             let mut next = self.clone();
@@ -542,8 +672,37 @@ impl World<'_> {
             } else {
                 self.items.worn.remove(id);
             }
-            self.clear_action_feedback();
         }
+    }
+
+    /// The reports of the action that runs name a worn or held item by its
+    /// type. Only those of `id` change; the rest of the action stays.
+    fn rename_reports(&mut self, id: u64, to: Item) {
+        let armor = self.armor_profile(to).map(|p| p.max_damage);
+        let name = self.item_id(to).to_owned();
+        let report = self.combat_rules.as_mut().and_then(|s| s.report.as_mut());
+        if let Some(report) = report {
+            for attack in &mut report.attacks {
+                if attack.block.as_ref().is_some_and(|b| b.id == id) {
+                    attack.block = None;
+                }
+            }
+            report.armor_damage.retain(|w| w.id != id || armor.is_some());
+            if let Some(max) = armor {
+                for wear in report.armor_damage.iter_mut().filter(|w| w.id == id) {
+                    *wear = ArmorDamage {
+                        id,
+                        item: to,
+                        item_id: name.clone(),
+                        damage: wear.damage.min(max),
+                        destroyed: false,
+                    };
+                }
+            }
+        }
+        let mut rust = std::mem::take(&mut self.last_rust);
+        rust.retain(|&it| it != id || self.valid_rust(it));
+        self.last_rust = rust;
     }
 
     /// A tool without a type to revert to is gone, like a burned candle.
@@ -682,6 +841,11 @@ impl World<'_> {
             let held = fixed.iter().filter(|(&kind, _)| self.count(kind) > 0);
             carried = held.map(|(_, &p)| p).fold(carried, u16::max);
             ground.extend(self.items.ground_lights(&fixed));
+            ground.extend(self.items.cargo.iter().filter_map(|(&id, batch)| {
+                let &power = fixed.get(&batch.kind)?;
+                let (at, covered) = self.cargo_tile(id)?;
+                (!covered).then_some((at, power))
+            }));
         }
         ground.sort_unstable_by_key(|&(p, power)| (p.x, p.y, power));
         (carried, ground)
@@ -693,7 +857,82 @@ mod tests {
     use std::{collections::BTreeSet, path::Path};
 
     use super::*;
-    use crate::Catalog;
+    use crate::{Catalog, CombatReport, MapSpec, Survivor, Wave};
+    use std::sync::OnceLock;
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        })
+    }
+
+    /// A dark room with a wielded, burning torch.
+    fn torch() -> (World<'static>, u64) {
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let here = Point { x: 1, y: 0 };
+        let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        let id = w
+            .give_starting_item(data().item_kind("torch_lit").unwrap())
+            .unwrap();
+        w.items.equip_weapon(Some(id));
+        w.set_running(id, Some(0));
+        (w, id)
+    }
+
+    /// A tool that goes out in the second of a fight leaves what the fight
+    /// did: the damage totals and the report stay.
+    #[test]
+    fn a_tool_that_goes_out_keeps_the_news_of_the_action() {
+        let (mut w, id) = torch();
+        w.damage_taken = 7;
+        w.damage_dealt = 5;
+        w.combat_rules.as_mut().unwrap().report = Some(CombatReport::default());
+        w.stop_tool(id, 1, ToolStop::Rain);
+        assert!(!w.tool_running(id));
+        assert_eq!((w.damage_taken(), w.damage_dealt()), (7, 5));
+        assert!(w.combat_report().is_some());
+    }
+
+    /// A count that cannot take one more item of the new type leaves the tool
+    /// off and as it is. The automatic stop never fails.
+    #[test]
+    fn a_stop_into_a_full_count_does_not_overflow() {
+        let (mut w, id) = torch();
+        let lit = w.tool_kind(id).unwrap();
+        let def = w.item_definition(lit).unwrap();
+        let out = data()
+            .item_kind(def.revert_to.as_deref().unwrap())
+            .unwrap();
+        w.items.quantities.entry(out).or_default().total = u16::MAX;
+        w.stop_tool(id, 1, ToolStop::Rain);
+        assert!(!w.tool_running(id));
+        assert_eq!(w.tool_kind(id), Some(lit));
+    }
+
+    /// Every row of the two tables is a flag or an action of BN. A row that
+    /// matches nothing would not open its tool when its owner deletes it.
+    #[test]
+    fn every_refusal_row_matches_a_type() {
+        let data = data();
+        for (flag, _) in FLAGS {
+            let used = data.item_definitions().any(|d| d.flags.contains(*flag));
+            assert!(used, "no type has the flag {flag}");
+        }
+        for (action, _) in EFFECT_ACTIONS {
+            let used = data
+                .item_definitions()
+                .any(|d| d.uses.values().any(|a| a.action == *action));
+            assert!(used && !ACTIONS.contains(action), "no action {action}");
+        }
+    }
 
     /// Every tool of the BN files that a switch can leave running, sorted by
     /// why it is refused. A line lost from the tables, or a new type of BN,
