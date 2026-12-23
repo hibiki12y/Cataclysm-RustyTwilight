@@ -6,7 +6,7 @@ use super::*;
 /// Both the digestive rolls and early wake-up must survive reloading.
 #[test]
 fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let meal = crt.replay(&["--campaign", "--replay", "~8,14!,17!~z", "--save", SAVE]);
     assert_eq!(meal["elapsed_moves"], 2_880_500);
     assert_eq!(meal["waiting"], true);
@@ -42,7 +42,7 @@ fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
 /// Check the carried canteen separately from the adjacent food pile.
 #[test]
 fn refused_food_and_carried_drinks_preserve_physical_ids() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let full = crt.replay(&["--campaign", "--replay", ",17!,17!", "--save", SAVE]);
     assert_eq!(full["elapsed_moves"], 250);
     assert_eq!(instance(&full, 17)["food"]["portions"], 7);
@@ -79,7 +79,7 @@ fn refused_food_and_carried_drinks_preserve_physical_ids() {
 /// at the lethal tick. A second process can inspect the same death.
 #[test]
 fn dehydration_stops_time_and_survives_reload() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let alive = crt.replay(&["--campaign", "--replay", "~7~7~7~7", "--save", SAVE]);
     assert_eq!(alive["needs"]["thirst"], 1152);
     let dead = crt.replay(&["--load", SAVE, "--replay", "~7", "--save", SAVE]);
@@ -117,7 +117,7 @@ fn an_old_sunset_keeps_the_original_rules_after_upgrade() {
 /// edible, while both the consumed hours and its food temperature persist.
 #[test]
 fn frozen_food_has_a_paused_countdown_across_processes() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let winter = crt.replay(&[
         "--campaign",
         "--seed",

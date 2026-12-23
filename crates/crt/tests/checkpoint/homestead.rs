@@ -70,7 +70,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
 /// waits for power and turning it off must stop the scheduled drain.
 #[test]
 fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let on = crt.replay(&["--campaign", "--replay", "|7v.~2~2|7", "--save", SAVE]);
     assert_eq!(on["homestead"]["furniture"], "f_olight_on");
     assert_eq!(on["grid"]["capacity_kj"], 10_000);
@@ -94,7 +94,7 @@ fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
 /// harvest or a fill attempt with no free capacity must not rewrite the slot.
 #[test]
 fn the_east_plot_and_west_pump_survive_a_round_trip() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let planted = crt.replay(&[
         "--campaign",
         "--start-day",
@@ -126,7 +126,7 @@ fn the_east_plot_and_west_pump_survive_a_round_trip() {
 #[test]
 #[ignore = "seven days of field work and four restarts"]
 fn seven_days_from_planting_to_a_saved_harvest() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mut keys = format!("{GARDEN}~7");
     crt.replay(&[
         "--campaign",
@@ -183,7 +183,7 @@ fn seven_days_from_planting_to_a_saved_harvest() {
 /// can finish its batch but cannot retroactively acquire a power grid.
 #[test]
 fn previous_workbench_and_construction_queries_use_distinct_rules() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     assert_eq!(crt.success(&["--list-constructions"]).lines().count(), 549);
     let plan = crt.replay(&["--construction-info", "constr_chair"]);
     assert_eq!(plan["duration_moves"], 180_000);
@@ -216,7 +216,7 @@ fn previous_workbench_and_construction_queries_use_distinct_rules() {
 /// process must apply exactly the displayed time and use just one tablet.
 #[test]
 fn water_source_roll_and_purification_resume_on_the_same_liquid() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let pump = crt.replay(&[
         "--campaign",
         "--seed",
@@ -264,7 +264,7 @@ fn water_source_roll_and_purification_resume_on_the_same_liquid() {
 /// both the illness and the remaining serving intact on reload.
 #[test]
 fn water_source_poison_survives_drinking_and_reloading() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let poisoned = crt.replay(&[
         "--campaign",
         "--seed",

@@ -5,7 +5,7 @@ use super::*;
 /// A loaded service rifle must not cause a second kit to appear on restart.
 #[test]
 fn a_rifleman_keeps_his_issued_magazine_and_scrolled_skill_sheet() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let preview = crt.replay(&["--character-info", "--profession", "soldier"]);
     let open = crt.replay(&[
         "--campaign",
@@ -43,7 +43,7 @@ fn a_rifleman_keeps_his_issued_magazine_and_scrolled_skill_sheet() {
 /// focus and total experience after the rest of the magazine is fired.
 #[test]
 fn skill_gain_changes_the_next_shot_across_processes() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let sequence = |n| format!(":{}", "*d.".repeat(n));
     let mid = crt.replay(&[
         "--campaign",
@@ -76,7 +76,7 @@ fn skill_gain_changes_the_next_shot_across_processes() {
 /// Saving there retains the map, nearby loot, occupation and calendar.
 #[test]
 fn scenarios_place_real_starts_and_preserve_their_layout() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (scenario, job, location) in [
         ("last_flight", "medic_pilot", "sloc_field"),
         ("missed", "neighborhood_watch", "sloc_house"),
@@ -128,7 +128,7 @@ fn old_lamp_and_wait_survive_a_character_upgrade() {
 /// filters, incompatible combinations and over-budget builds before saving.
 #[test]
 fn character_queries_apply_the_same_constraints_as_play() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (flag, n) in [
         ("--list-scenarios", 40),
         ("--list-professions", 274),
@@ -173,7 +173,7 @@ fn character_queries_apply_the_same_constraints_as_play() {
 /// its magazine. After a pistol shot, swap guns across two file rewrites.
 #[test]
 fn explicit_sidearm_preserves_both_magazines() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let fired = crt.replay(&[
         "--campaign",
         "--profession",

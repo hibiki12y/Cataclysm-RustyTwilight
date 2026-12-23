@@ -5,7 +5,7 @@ use super::*;
 /// process, then compare the successful attempt with one continuous replay.
 #[test]
 fn web_resume_keeps_the_field_consumed_and_the_next_escape_roll() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let trapped = crt.replay(&[
         "--campaign",
         "--seed",
@@ -45,7 +45,7 @@ fn web_resume_keeps_the_field_consumed_and_the_next_escape_roll() {
 /// across an immediate reload and check the forecast again three hours later.
 #[test]
 fn a_saved_forecast_matches_the_later_sky() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let now = crt.replay(&["--campaign", "--replay", "#", "--save", SAVE]);
     assert_eq!(now["elapsed_moves"], 0);
     assert_eq!(now["weather"]["id"], "drizzle");
@@ -69,7 +69,7 @@ fn a_saved_forecast_matches_the_later_sky() {
 /// its current intensity and from the accumulated physiological dose.
 #[test]
 fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (id, level, moves, hp) in [
         ("fd_fire", 3, 100, 91),
         ("fd_smoke", 2, 1_000, 98),
@@ -135,7 +135,7 @@ fn pre_contact_fire_keeps_torso_only_damage() {
 /// face or prepared. Only a worn, prepared mask filters all 61 breaths.
 #[test]
 fn the_mask_has_to_be_worn_to_filter_the_air() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let opts = ["--campaign", "--hazard", "fd_toxic_gas:3", "--replay"];
     for (keys, worn, active, poison) in [
         ("ws~1#", false, false, 24),
@@ -171,7 +171,7 @@ fn the_mask_has_to_be_worn_to_filter_the_air() {
 /// one itself starts a campaign.
 #[test]
 fn a_hazard_above_its_highest_intensity_is_explained() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (language, reason) in [
         (
             "en",
@@ -199,7 +199,7 @@ fn refused_hazard(crt: &Sandbox, options: &[&str], field: &str, language: &str) 
 /// line, so check the length too.
 #[test]
 fn hazard_refusals_come_in_both_languages() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let campaign = &["--campaign"][..];
     for (options, field, word) in [
         (campaign, "fd_nowhere:1", "\"fd_nowhere\""),
@@ -227,7 +227,7 @@ fn hazard_refusals_come_in_both_languages() {
 /// and malformed new hazards without replacing an existing checkpoint.
 #[test]
 fn old_grids_and_invalid_hazards_cannot_acquire_weather() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     fs::write(crt.dir.join(SAVE), include_bytes!("fixtures/grid-026.json")).unwrap();
     let grid = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
     assert!(grid.get("weather").is_none());
@@ -257,7 +257,7 @@ fn old_grids_and_invalid_hazards_cannot_acquire_weather() {
 /// a turn after loading with the same turn without a save.
 #[test]
 fn a_campaign_can_start_in_water_bile_or_milk() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (field, kind) in [
         ("fd_water:1", "fd_water"),
         ("fd_bile:3", "fd_bile"),
@@ -277,7 +277,7 @@ fn a_campaign_can_start_in_water_bile_or_milk() {
 /// that the failed request leaves the seed, soil, clock and save untouched.
 #[test]
 fn cold_ground_refuses_a_seed_without_spending_it() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--season-days",
@@ -297,7 +297,7 @@ fn cold_ground_refuses_a_seed_without_spending_it() {
 /// of using the electric hotplate, then save the smoke after dousing it.
 #[test]
 fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let preview = crt.replay(&["--campaign", "--replay", "|3l", "--save", SAVE]);
     assert_eq!(preview["homestead"]["input"], "light");
     assert_eq!(instance(&preview, 77)["tool_charges"], 20);
@@ -347,7 +347,7 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
 /// against the unprotected hands and resume in a new process partway through.
 #[test]
 fn winter_boots_insulate_feet_across_a_checkpoint() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--start-day",
@@ -415,7 +415,7 @@ fn fire_before_sprinklers_keeps_its_original_field_rules() {
 /// kind works by its id alone.
 #[test]
 fn a_saved_plume_of_a_new_kind_continues_the_same() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for field in ["fd_tear_gas:3", "fd_gas_vent:2", "fd_blood:3"] {
         let start = ["--campaign", "--seed", "9", "--hazard", field, "--replay"];
         let half = crt.replay(&[&start[..], &["...", "--save", SAVE]].concat());
@@ -439,7 +439,7 @@ fn a_saved_plume_of_a_new_kind_continues_the_same() {
 /// one continuous replay.
 #[test]
 fn a_storm_goes_on_after_a_reload() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = ["--campaign", "--replay"];
     let first = crt.replay(&[&start[..], &["~3~3~3~1", "--save", SAVE]].concat());
     assert_eq!(first["weather"]["id"], "lightning");

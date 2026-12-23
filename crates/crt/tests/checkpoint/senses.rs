@@ -6,7 +6,7 @@ use super::*;
 /// active shout and overwrite the slot after its three-second echo ends.
 #[test]
 fn a_shout_expires_but_lit_terrain_stays_in_memory() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let dark = crt.replay(&["--campaign", "--start-hour", "0", "--replay", ""]);
     let before = &dark["senses"];
     assert_eq!(before["light"], 0);
@@ -55,7 +55,7 @@ fn a_shout_expires_but_lit_terrain_stays_in_memory() {
 /// must stay local, with the same clock and lamp as uninterrupted play.
 #[test]
 fn a_portable_lamp_crosses_the_boundary_but_the_shout_does_not() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let city = crt.replay(&[
         "--campaign",
         "--replay",

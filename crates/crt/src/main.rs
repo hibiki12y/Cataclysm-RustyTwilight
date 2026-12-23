@@ -49,7 +49,7 @@ const HELP: &str =
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
-    [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
+    [--rules RELEASE] [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
      --list-recipes | --recipe-info ID | --list-constructions | --construction-info ID |
      --list-maps [--expanded] | --list-sites | --audit-missions | --audit-mission ID |
@@ -287,6 +287,9 @@ const HELP: &str =
   --wound PART:TYPE:DAMAGE   Start injured (enables --injuries). Parts are torso, head,
                    eyes, arm_l, arm_r, leg_l or leg_r. Types are bash, cut, stab, bullet
                    and bite. Try --survival --wound leg_l:cut:18 --replay sf5
+  --rules RELEASE  Start a new --campaign with the rules of an earlier release,
+                   for example 0.209.0. A save keeps its rules: omit it on --load.
+                   It cannot be combined with --import-bn or --import-bn-world.
   --strength N     Survival strength, 1-20 (default 8)
   --dexterity N    Survival dexterity, 1-20 (default 8)
   --melee N        Survival melee skill, 0-10 (default 0)
@@ -534,6 +537,7 @@ fn run() -> Result<()> {
     let mut shelter_item = None;
     let mut kit = ShelterKit::Standard;
     let mut weapon_wear = None;
+    let mut rules = None;
     let mut data_dir = None;
     let mut compatibility = compat::Options::default();
     let mut load_path = None;
@@ -683,6 +687,35 @@ fn run() -> Result<()> {
                     })
                     .context("--quest-id requires a mission id")?;
                 quest_id = Some(id);
+                continue;
+            }
+            Some("--rules") => {
+                if rules.is_some() {
+                    return Err(Notice::new(
+                        "--rules는 한 번만 쓸 수 있습니다",
+                        "--rules can only be used once",
+                    )
+                    .into());
+                }
+                let release = args
+                    .next()
+                    .and_then(|arg| arg.into_string().ok())
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .ok_or_else(|| {
+                        Notice::new(
+                            "--rules에는 릴리스 번호가 필요합니다 (예: --rules 0.209.0)",
+                            "--rules requires a release, for example --rules 0.209.0",
+                        )
+                    })?;
+                const VERSION: &str = env!("CARGO_PKG_VERSION");
+                let chosen = mission::CampaignRules::of_release(&release).ok_or_else(|| {
+                    let release = release.escape_default();
+                    Notice::new(
+                        format!("규칙을 알 수 없는 릴리스입니다: {release}. 0.207.0부터 {VERSION}까지의 릴리스를 쓰세요"),
+                        format!("no rules are known for release {release}. Name a release from 0.207.0 to {VERSION}"),
+                    )
+                })?;
+                rules = Some(chosen);
                 continue;
             }
             Some("--quest-giver") => {
@@ -1045,6 +1078,29 @@ fn run() -> Result<()> {
             campaign = true;
         }
     }
+    if rules.is_some() {
+        if load_path.is_some() {
+            return Err(Notice::new(
+                "저장 파일은 시작할 때의 규칙을 유지합니다. --rules를 --load와 함께 쓰지 마세요",
+                "a saved game keeps its rules. Omit --rules with --load",
+            )
+            .into());
+        }
+        if compatibility.import.is_some() {
+            return Err(Notice::new(
+                "BN에서 가져온 캠페인은 최신 규칙을 씁니다. --rules를 --import-bn, --import-bn-world와 함께 쓰지 마세요",
+                "a BN import plays by the newest rules. Omit --rules with --import-bn and --import-bn-world",
+            )
+            .into());
+        }
+        if !campaign {
+            return Err(Notice::new(
+                "--rules는 새 --campaign에만 쓸 수 있습니다",
+                "--rules requires a new --campaign",
+            )
+            .into());
+        }
+    }
     ensure!(
         compatibility.lua.is_none()
             || (matches!(command, Command::Play | Command::Replay(_))
@@ -1310,7 +1366,7 @@ fn run() -> Result<()> {
     };
     let start = |data: &Catalog| Start {
         campaign,
-        campaign_rules: mission::CampaignRules::default(),
+        campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
         powers,
         hazard,

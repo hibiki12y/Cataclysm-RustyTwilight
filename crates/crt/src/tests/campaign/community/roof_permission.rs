@@ -57,7 +57,7 @@ fn merchant(rules: CampaignRules) -> Session<'static> {
 /// The unlocked metal doors and open cardboard door survive a reload.
 #[test]
 fn roof_permission_uses_the_shops_original_contact_and_walks_into_daves_home() {
-    let mut s = merchant(CampaignRules::default());
+    let mut s = merchant(CampaignRules::pinned());
     for _ in 0..2 {
         let exit = s.mission.region_exit(Direction::East).unwrap();
         super::solar_array::walk_to(&mut s, exit);
@@ -170,7 +170,7 @@ fn check_dave_frame(s: &Session<'_>, ko: &str, en: &str) {
 fn dave_permission_offer_persists_the_topic_and_confirmed_selection() {
     use crate::controls::CommunityInput;
     use crt_core::community::DaveReply;
-    let mut s = deliveries(CampaignRules::default(), true);
+    let mut s = deliveries(CampaignRules::pinned(), true);
     s.key('"').unwrap();
     check_dave_frame(&s, "상자로 뭘 할지", "Ask about the boxes");
     assert!(s.key('3').is_err());

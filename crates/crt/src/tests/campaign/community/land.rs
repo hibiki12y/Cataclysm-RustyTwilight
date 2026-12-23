@@ -31,7 +31,7 @@ fn only_a_new_campaign_visits_the_whole_ranch() {
     for (rules, ground) in [
         (CampaignRules::RanchWorks, 28),
         (before(), 28),
-        (CampaignRules::default(), 81),
+        (CampaignRules::pinned(), 81),
     ] {
         let mut run = to_the_foreman(rules);
         run.replay("\"a.aedd").unwrap();
@@ -48,7 +48,7 @@ fn only_a_new_campaign_visits_the_whole_ranch() {
 /// him, and every screen size must show the ranch in both languages.
 #[test]
 fn the_road_into_the_whole_ranch_leads_to_the_foreman() {
-    let mut run = to_the_foreman(CampaignRules::default());
+    let mut run = to_the_foreman(CampaignRules::pinned());
     run.replay("\"a.aeddvag").unwrap();
     let gate = run.mission.region_exit(Direction::East).unwrap();
     for _ in 0..96 {
@@ -111,7 +111,7 @@ fn the_road_into_the_whole_ranch_leads_to_the_foreman() {
 fn the_outbuilding_belongs_to_the_family_only_in_a_new_campaign() {
     for (rules, owner) in [
         (before(), None),
-        (CampaignRules::default(), Some("isherwood_family")),
+        (CampaignRules::pinned(), Some("isherwood_family")),
     ] {
         let mut run = farm::opening(rules, true);
         run.replay("aeddva").unwrap();
@@ -151,7 +151,7 @@ fn items_that_stay_on_owned_ground_name_the_owner() {
     };
     for (rules, owner) in [
         (before(), None),
-        (CampaignRules::default(), Some("Isherwood family")),
+        (CampaignRules::pinned(), Some("Isherwood family")),
     ] {
         let mut run = farm::opening(rules, true);
         run.replay("aeddva").unwrap();

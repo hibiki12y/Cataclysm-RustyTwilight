@@ -525,6 +525,10 @@ mod tests {
     /// the reason away. A wait that reaches its goal has nothing to explain.
     #[test]
     fn an_early_end_names_its_reason() {
+        let start = |stamina| Start {
+            campaign_rules: crate::mission::CampaignRules::pinned(),
+            ..start(stamina)
+        };
         let told = |game: &Session, reason: Option<(&str, &str, u64)>| {
             each_screen(game, |language, frame| {
                 let head = language.text("대기 중단: ", "Wait stopped: ");
@@ -576,7 +580,7 @@ mod tests {
         // Walk up to the camp of the bandits. Its hostile residents are not
         // on the list of monsters.
         let quest = Some("MISSION_FREE_MERCHANTS_EVAC_2");
-        let mut game = campaign(CampaignRules::default(), quest);
+        let mut game = campaign(CampaignRules::pinned(), quest);
         game.replay("\"a.aeddvag>>>>>>>>d").unwrap();
         let waited = wait(&mut game, WEATHER);
         told(&game, Some((hostile.0, hostile.1, waited)));

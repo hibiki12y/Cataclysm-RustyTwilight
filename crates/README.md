@@ -49,6 +49,7 @@ Lua 모드가 필요한 저장 파일은 명령줄에서 허용할 모드를 함
 ## 계곡 밖으로 탐험하기
 
 `--campaign`은 시드 42의 황혼 계곡에서 시작합니다. 중계탑 송신과 시간 제한이 없으며 부상·전투·사격 규칙을 함께 사용합니다.
+`--rules 0.209.0`처럼 릴리스를 지정하면 새 캠페인을 그 릴리스의 규칙으로 시작합니다(0.207.0부터). 저장 파일은 시작할 때의 규칙을 유지하므로 `--load`에는 붙이지 않으며, BN 가져오기와는 함께 쓰지 않습니다. 지정하지 않으면 최신 규칙을 씁니다.
 **M**으로 현재 지역과 주위의 도시·도로·야생지·특수 지역을 확인하세요. 지도에 표시되는 출구는 현재 지도 안의 칸이고, 지역 주소는 계곡 `(0,0)`을 기준으로 합니다.
 **G**를 누르면 동→남→서→북→안내 끄기 순으로 바뀝니다. **>**로 선택한 출구까지 걷습니다. 공격하거나 피격되면 멈추므로 전투가 끝난 후 **>**를 다시 누르세요.
 출구에서 바깥 방향으로 한 걸음 더 이동하면 이웃 지역으로 넘어갑니다.
@@ -1782,9 +1783,11 @@ cargo run --quiet --locked -- --mission-info MISSION_KILL_JABBERWOCK
 자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 남쪽 도로를 따라 동쪽으로 가다가 북쪽으로 올라가면 (89, 182)에 감독관이 있습니다. 감독관이 내준 198번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
+
+이 키 파일은 0.209.0 규칙에 맞춰 만들었으므로 첫 명령에서 `--rules`로 지정합니다. 새 규칙에서는 전투 결과가 달라져 키가 어긋날 수 있습니다.
 
 재개하면 **8**을 두 번 눌러 밖으로 나가고 **|**, **6**, **G**, **.** 순서로 바깥 윈치를 돌립니다. 안팎의 윈치는 같은 열 칸짜리 문을 움직입니다. 문 아래에 동료나 짐이 없는지 확인하세요.
 
@@ -1877,10 +1880,10 @@ cargo run --quiet --locked -- --load bike-v133.json --replay '5s'
 ```sh
 cargo run --quiet --locked -- --audit-mission MISSION_RANCH_FOREMAN_1 --seed 42
 cargo run --quiet --locked -- --audit-mission MISSION_ROBOFAC_MERC_1_RADIO --seed 42
-cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
 ```
 
-마지막 명령은 폐품업자의 의뢰를 받고 피난민 센터 상인에게 계약서를 받아 돌아오는 키 입력을 재생합니다. 돌아온 뒤 `npcs[0].completed`에 의뢰가 한 번 기록되고 `credit`은 10,000입니다. 직접 플레이할 때는 상인과 대화를 열고 **I**, **.**으로 계약서를 받은 뒤 바닥에서 주워 가세요. 의뢰인 옆에서 **"**, **C**, **.**으로 제출합니다.
+마지막 명령은 폐품업자의 의뢰를 받고 피난민 센터 상인에게 계약서를 받아 돌아오는 키 입력을 재생합니다. 돌아온 뒤 `npcs[0].completed`에 의뢰가 한 번 기록되고 `credit`은 10,000입니다. 직접 플레이할 때는 상인과 대화를 열고 **I**, **.**으로 계약서를 받은 뒤 바닥에서 주워 가세요. 의뢰인 옆에서 **"**, **C**, **.**으로 제출합니다. 이 키 입력도 0.209.0 규칙으로 재생합니다.
 
 [의뢰 연결](crt-core/src/world/community/chains.rs)은 종료 표식을 제외하고 반복 제안은 한 번만 표시합니다. `--audit-missions`는 시드 42에서 시작·재개할 수 있는 175개 의뢰의 연결을 확인합니다. [납품 검사](crt-core/src/world/community/field/tests/chains.rs)는 물품·기술·경과일 조건을 미리 갖춘 108건의 수락과 보고, 중복 보상 차단 및 다음 제안을 확인합니다. 이 검사에는 모든 물품을 직접 구하는 과정은 포함되지 않습니다.
 
