@@ -334,11 +334,10 @@ fn older_games_and_plain_rain_do_not_change() {
             w.advance_time(30 * MIN + 250).unwrap();
             let mut saved = save(&w);
             saved.as_object_mut().unwrap().remove("wave").unwrap();
-            // The new rules have their own fingerprint.
-            saved["environment"]
-                .as_object_mut()
-                .unwrap()
-                .remove("rules");
+            // The new rules have their own fingerprint, the senses' too.
+            for part in ["environment", "senses"] {
+                saved[part].as_object_mut().unwrap().remove("rules");
+            }
             saved
         });
         assert_eq!(old, new);
