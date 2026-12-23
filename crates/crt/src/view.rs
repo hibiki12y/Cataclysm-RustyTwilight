@@ -7,7 +7,7 @@ mod campaign;
 mod character;
 mod combat;
 mod community;
-mod console;
+pub(crate) mod console;
 mod containers;
 mod crafting;
 mod diary;
