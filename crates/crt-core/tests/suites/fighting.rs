@@ -13,6 +13,8 @@ mod combat;
 mod combat_catalog;
 #[path = "../combat_effects.rs"]
 mod combat_effects;
+#[path = "../combat_practice.rs"]
+mod combat_practice;
 #[path = "../combat_rules.rs"]
 mod combat_rules;
 #[path = "../conditions.rs"]

@@ -677,6 +677,7 @@ impl<'a> World<'a> {
             self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
             self.running = false;
             self.reset_aim();
+            self.blow_after_grab(slot, now);
         }
     }
 

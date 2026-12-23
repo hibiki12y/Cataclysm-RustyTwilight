@@ -152,7 +152,10 @@ impl World<'_> {
             (Combatant::Player, combined(&[], self.attack_damage()))
         };
         let blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
+        let lesson = self.swing_lesson(self.weapon());
         self.damage_dealt = self.hit_resident(id, blow, Impact::ordinary(&units));
+        // Nothing for a pilot, which practice_swing sees itself.
+        self.practice_swing(lesson, true);
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
@@ -463,6 +466,16 @@ impl World<'_> {
         blow.damage.push(row);
         blow.cap_damage(self.damage_taken.saturating_sub(before));
         self.record_blow(blow);
+        // BN on_hit: the melee skill of the resident is the lesson.
+        let melee = self.community.as_ref().and_then(|c| {
+            let mut skills = c.teacher_levels(self.resident(id))?;
+            skills
+                .find(|&(skill, ..)| skill == "melee")
+                .map(|row| row.2)
+        });
+        self.practice_failed_dodge(
+            crate::world::combat::Contact::Contest.struck(f32::from(melee.unwrap_or(0))),
+        );
         Some(if self.hp == 0 {
             Turn::Murder
         } else {

@@ -751,6 +751,9 @@ impl<'a> World<'a> {
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
         }
+        if let Some(training) = &mut self.training {
+            training.gains.clear();
+        }
         if let Some(life) = &mut self.lifecycle {
             life.clear_flames();
         }

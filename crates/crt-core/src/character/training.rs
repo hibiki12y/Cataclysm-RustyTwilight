@@ -67,6 +67,46 @@ pub struct Training {
     traits: BTreeSet<String>,
     rolls: Random,
     next_decay: u8,
+    /// Levels gained by practice during the last action, for its messages.
+    #[serde(skip)]
+    pub(crate) gains: Vec<SkillGain>,
+}
+
+/// The mutation flags PRED2, PRED3 and PRED4.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Predator {
+    pub two: bool,
+    pub three: bool,
+    pub four: bool,
+}
+
+/// A level that practice has just given.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillGain {
+    pub skill: String,
+    pub level: u8,
+    /// The level is above what the practice could teach.
+    pub trivial: bool,
+}
+
+/// BN marks these with `combat_skill`. PACIFIST and the PRED flags ask.
+fn combat_skill(id: &str) -> bool {
+    matches!(
+        id,
+        "melee"
+            | "unarmed"
+            | "bashing"
+            | "cutting"
+            | "stabbing"
+            | "gun"
+            | "pistol"
+            | "rifle"
+            | "archery"
+            | "shotgun"
+            | "smg"
+            | "throw"
+            | "launcher"
+    )
 }
 
 /// The normal valley start uses its existing starter pile. Choosing a BN
@@ -150,12 +190,23 @@ impl Training {
             damaged_soul: false,
             rolls: Random(seed ^ 0x6c65_6172_6e69_6e67),
             next_decay: 10,
+            gains: Vec::new(),
         };
         for level in state.skills.values_mut() {
             *level = (*level).min(10);
         }
         state.morale = state.baseline();
         state
+    }
+
+    /// The levels that practice gave during the last action.
+    pub fn skill_gains(&self) -> &[SkillGain] {
+        &self.gains
+    }
+
+    /// One number of practice. Both ends are included.
+    pub(crate) fn roll(&mut self, lo: u32, hi: u32) -> u32 {
+        lo + self.rolls.below(u64::from(hi - lo + 1)) as u32
     }
 
     pub fn level(&self, id: &str) -> u8 {
@@ -271,6 +322,18 @@ impl Training {
     /// One award can grant one level. BN resets the exercise counter on
     /// level-up, without carrying leftover exercise into the next level.
     pub fn gain(&mut self, skill: &str, amount: u32, cap: u8) -> u32 {
+        self.gain_as(skill, amount, cap, None)
+    }
+
+    /// `predator` is given by the rules of combat practice, which also follow
+    /// BN for the PRED flags and for the SAVANT choice of an unknown skill.
+    pub(crate) fn gain_as(
+        &mut self,
+        skill: &str,
+        amount: u32,
+        cap: u8,
+        predator: Option<Predator>,
+    ) -> u32 {
         let level = self.level(skill);
         if level >= 10
             || level > cap
@@ -284,32 +347,31 @@ impl Training {
         let scaled = u64::from(amount) * u64::from(self.effective_focus());
         let mut earned = (scaled / 100 + u64::from(self.rolls.below(100) < scaled % 100))
             .min(u64::from(u32::MAX)) as u32;
-        if self.has_trait("PACIFIST")
-            && matches!(
-                skill,
-                "melee"
-                    | "unarmed"
-                    | "bashing"
-                    | "cutting"
-                    | "stabbing"
-                    | "gun"
-                    | "pistol"
-                    | "rifle"
-                    | "archery"
-                    | "shotgun"
-                    | "smg"
-                    | "throw"
-                    | "launcher"
-            )
-            && self.rolls.below(3) != 0
-        {
+        if self.has_trait("PACIFIST") && combat_skill(skill) && self.rolls.below(3) != 0 {
             return 0;
         }
+        let hunter = predator.unwrap_or_default();
+        if combat_skill(skill) {
+            if hunter.two && self.rolls.below(3) == 0 {
+                earned = earned.saturating_mul(2);
+            }
+            if hunter.three {
+                earned = earned.saturating_mul(2);
+            }
+            if hunter.four {
+                earned = earned.saturating_mul(3);
+            }
+        }
         if self.has_trait("SAVANT") {
+            // BN enters the practiced skill before it picks the best one.
+            let unknown = (predator.is_some() && !self.skills.contains_key(skill)).then_some(0);
+            let skill_name = skill.to_owned();
             let best = self
                 .skills
                 .iter()
-                .min_by_key(|(id, level)| (std::cmp::Reverse(**level), *id));
+                .map(|(id, level)| (id, *level))
+                .chain(unknown.iter().map(|&level| (&skill_name, level)))
+                .min_by_key(|&(id, level)| (std::cmp::Reverse(level), id));
             if best.is_some_and(|(id, _)| id != skill) {
                 earned /= 2;
             }
@@ -320,8 +382,10 @@ impl Training {
         let earned = Self::award(earned, level, self.recovery_target(skill));
         self.experience = self.experience.saturating_add(u64::from(earned));
         self.apply_exercise(skill, earned);
-        let drain =
-            self.focus / 100 + u16::from(self.rolls.below(100) < u64::from(self.focus % 100));
+        // PRED4 spares the fraction of a combat lesson.
+        let extra = self.rolls.below(100) < u64::from(self.focus % 100);
+        let spared = hunter.four && combat_skill(skill);
+        let drain = self.focus / 100 + u16::from(extra && !spared);
         self.focus = self.focus.saturating_sub(drain).max(1);
         earned
     }

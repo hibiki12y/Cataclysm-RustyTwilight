@@ -1,7 +1,10 @@
 //! The messages of an action in both languages, and the list that shows
 //! the past ones. The texts are those of the status lines, so a message
 //! reads the same when it comes and in the list.
-use crt_core::{AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN};
+use crt_core::{
+    character::SkillGain, AttackReport, Combatant, HitResult, Outcome, SpecialAttack,
+    MOVES_PER_TURN,
+};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
@@ -189,6 +192,8 @@ fn events(session: &Session) -> Vec<Message> {
         .ranged_report()
         .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
+    let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
+    news.extend(gains.flat_map(skill_gain));
     news.extend(blows(game).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
             Tone::Danger
@@ -246,6 +251,30 @@ fn events(session: &Session) -> Vec<Message> {
         Some(line)
     }));
     news
+}
+
+/// BN's two notices of a level that practice gave.
+fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
+    let level = gain.level;
+    let up = both(Tone::Good, |view| {
+        let name = view.language.skill(&gain.skill);
+        Some(if view.language.korean() {
+            format!("{name} 기술 레벨이 {level}(으)로 올랐습니다!")
+        } else {
+            format!("Your skill in {name} has increased to {level}!")
+        })
+    });
+    let trivial = gain.trivial.then(|| {
+        both(Tone::Muted, |view| {
+            let name = view.language.skill(&gain.skill);
+            Some(if view.language.korean() {
+                format!("이 수준의 {name} 연습은 이제 너무 쉽습니다.")
+            } else {
+                format!("You feel that {name} tasks of this level are becoming trivial.")
+            })
+        })
+    });
+    up.into_iter().chain(trivial.flatten())
 }
 
 impl View {
