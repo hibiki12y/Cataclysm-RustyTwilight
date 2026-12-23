@@ -1,0 +1,289 @@
+//! Breaking the walls of the real BN data, and who is under or above them.
+use std::{path::Path, sync::OnceLock};
+
+use super::*;
+use crate::{map::NativeFloor, Calendar, Catalog, Direction, Map, Survivor, Wave};
+
+const TARGET: Point = Point { x: 2, y: 1 };
+
+fn checkout() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load(&root).unwrap()
+    })
+}
+
+fn yard(target: &str, wave: Wave) -> World<'static> {
+    let data = checkout();
+    let tile = |id: &str| Cell {
+        terrain: data.terrain(id).unwrap(),
+        furniture: None,
+    };
+    let mut cells = vec![tile("t_dirt"); 12 * 12];
+    cells[12 + 2] = tile(target);
+    let map = Map::from_cells(data, 12, 12, cells);
+    let mut w = World::new(map, Point { x: 5, y: 5 }).unwrap();
+    w.enable_wave(wave).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w
+}
+
+fn found(w: &World<'_>) -> String {
+    w.map.at(TARGET).unwrap().terrain.id.clone()
+}
+
+/// Every wall of BN whose result is `t_null` leaves ground under a body
+/// as well as under a blast, and both ways end on the same tile. Before
+/// wave 2 only the blast could do it, and it still can.
+#[test]
+fn walls_without_a_result_leave_ground_for_every_caller() {
+    let old = Wave::of_release("0.208.0").unwrap();
+    let mut walls = 0;
+    for terrain in checkout().terrains() {
+        let Some(bash) = &terrain.site.bash else {
+            continue;
+        };
+        let wall = terrain.flags.contains("WALL") && terrain.cost == 0;
+        if !wall || bash.terrain.as_deref() != Some("t_null") {
+            continue;
+        }
+        walls += 1;
+        for wave in [old, Wave::CURRENT] {
+            let mut hit = yard(&terrain.id, wave);
+            let result = hit.bash_with_force(TARGET, u16::MAX);
+            assert_eq!(result.is_ok(), wave == Wave::CURRENT, "{}", terrain.id);
+            let mut blast = yard(&terrain.id, wave);
+            blast.breach_cover(TARGET, u16::MAX, &mut Random(7));
+            assert_eq!(found(&blast), "t_rock_floor_no_roof", "{}", terrain.id);
+            if wave == Wave::CURRENT {
+                assert_eq!(found(&hit), found(&blast));
+            }
+        }
+    }
+    assert!(walls > 20, "{walls}");
+}
+
+/// The ground left by a wall depends on the floor below: nothing under
+/// the deepest one, the roof the lower tile brings along, or dirt.
+#[test]
+fn a_broken_wall_shows_the_roof_of_the_floor_below() {
+    for (z, below, expected) in [
+        (-10, None, "t_rock_floor"),
+        (-9, None, "t_rock_floor"),
+        (-9, Some("t_dirt"), "t_rock_floor"),
+        (-8, None, "t_rock_floor_no_roof"),
+        (0, None, "t_rock_floor_no_roof"),
+        (3, None, "t_flat_roof"),
+        (1, Some("t_wall"), "t_flat_roof"),
+        (1, Some("t_dirt"), "t_dirt"),
+        (-3, Some("t_dirt"), "t_rock_floor_no_roof"),
+    ] {
+        let mut w = yard("t_brick_wall", Wave::CURRENT);
+        let origin = [0, 0, z];
+        w.map.native = Some(Arc::new(native(origin)));
+        w.map.set_elevation(z as i8);
+        if let Some(id) = below {
+            let mut lower = yard(id, Wave::CURRENT).map;
+            lower.native = Some(Arc::new(native([0, 0, z - 1])));
+            lower.set_elevation(z as i8 - 1);
+            let home = World::new(lower, Point { x: 5, y: 5 }).unwrap();
+            w.enter_zone("cellar", Some(home)).unwrap();
+            w.enter_zone("valley", None).unwrap();
+        }
+        assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
+        assert_eq!(found(&w), expected, "{z} {below:?}");
+    }
+}
+
+fn native(origin: [i32; 3]) -> NativeFloor {
+    NativeFloor {
+        origin,
+        saved: 1,
+        connections: [0; 6],
+        offsets: Default::default(),
+        sky: [((0, 0), [0; 12])].into(),
+    }
+}
+
+fn build(w: &mut World<'_>, p: Point, id: &str) {
+    let recipes = crate::crafting::RecipeCatalog::default();
+    let skills = [("fabrication".to_owned(), 10)].into();
+    assert!(w.construct(p, id, &skills, &recipes).unwrap().completed);
+}
+
+fn give(w: &mut World<'_>, item: &str, count: usize) {
+    for _ in 0..count {
+        let kind = checkout().item_kind(item).unwrap();
+        w.give_starting_item(kind).unwrap();
+    }
+}
+
+/// An imported map remembers which squares had a ceiling. Breaking a
+/// support opens its square, and loading the change opens it again. A new
+/// wall closes it, and one in the yard shuts out the sky there too. Setting
+/// the glass into a window frame leaves the ceiling alone.
+#[test]
+fn an_imported_ceiling_opens_with_its_support() {
+    const YARD: Point = Point { x: 1, y: 2 };
+    const FRAME: Point = Point { x: 3, y: 1 };
+    let mut w = yard("t_brick_wall", Wave::CURRENT);
+    let frame = Cell {
+        terrain: checkout().terrain("t_window_empty").unwrap(),
+        furniture: None,
+    };
+    w.map.rebuild_tile(FRAME, frame);
+    let mut floor = native([0, 0, 0]);
+    floor.sky.get_mut(&(0, 0)).unwrap()[2] = 1 << 1;
+    w.map.native = Some(Arc::new(floor));
+    w.player = Point { x: 2, y: 2 };
+    give(&mut w, "alien_pod_resin", 4);
+    give(&mut w, "glass_sheet", 1);
+    let base = w.map.clone();
+    let check = |w: &mut World<'static>, open: [bool; 3]| {
+        let mut fresh = base.clone();
+        w.restore_site("valley", &mut fresh, 0).unwrap();
+        for map in [&w.map, &fresh] {
+            assert_eq!([TARGET, YARD, FRAME].map(|p| map.admits_daylight(p)), open);
+        }
+    };
+    check(&mut w, [false, true, false]);
+    build(&mut w, FRAME, "constr_window_no_curtains");
+    check(&mut w, [false, true, false]);
+    w.breach_cover(TARGET, u16::MAX, &mut Random(7));
+    check(&mut w, [true, true, false]);
+    w.edit_site(TARGET, w.map.at(FRAME).unwrap());
+    check(&mut w, [true, true, false]);
+    w.edit_site(TARGET, w.map.at(Point { x: 5, y: 5 }).unwrap());
+    // A site has to be clear before the work.
+    w.drop_ground(("valley", TARGET), ("valley", Point { x: 8, y: 8 }));
+    build(&mut w, TARGET, "constr_wall_resin");
+    build(&mut w, YARD, "constr_wall_resin");
+    check(&mut w, [false, false, false]);
+    w.breach_cover(YARD, u16::MAX, &mut Random(7));
+    check(&mut w, [false, true, false]);
+}
+
+/// A room whose floors fall with their wall. `rolls` are the dice of the
+/// survivor's blows.
+fn room(rolls: u64) -> World<'static> {
+    let data = checkout();
+    let mut w = yard("t_brick_wall", Wave::CURRENT);
+    let floor = Cell {
+        terrain: data.terrain("t_floor").unwrap(),
+        furniture: None,
+    };
+    w.map.rebuild_tile(BESIDE, floor);
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    w.settlement.as_mut().unwrap().rolls = Random(rolls.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    w
+}
+
+/// The floor beside the wall.
+const BESIDE: Point = Point { x: 3, y: 1 };
+
+fn saved(w: &World<'_>) -> serde_json::Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn reload(w: &World<'_>, mut fresh: World<'static>) {
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&fresh), saved(w));
+}
+
+/// A resident under a falling floor loses up to 40 points. Nobody is hurt
+/// where the floor holds, and a save keeps the wound.
+#[test]
+fn a_falling_floor_hurts_a_resident() {
+    let mut hurt = 0;
+    for rolls in 1..=300 {
+        let mut w = room(rolls);
+        let id = w.spawn_npc("science_rep", BESIDE).unwrap();
+        let whole = w.npc(id).unwrap().hp;
+        assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
+        let lost = whole - w.npc(id).unwrap().hp;
+        if w.map.at(BESIDE).unwrap().furniture.is_none() {
+            assert_eq!(lost, 0);
+            continue;
+        }
+        assert!(lost <= 40, "{lost}");
+        hurt += u32::from(lost > 0);
+        if lost > 0 {
+            reload(&w, room(rolls));
+        }
+    }
+    assert!(hurt > 0);
+}
+
+/// The part of a vehicle that stands under a falling floor takes the damage,
+/// and the others stay as they were.
+#[test]
+fn a_falling_floor_dents_the_vehicle_below() {
+    let mut dented = 0;
+    for rolls in 1..=300 {
+        let mut w = room(rolls);
+        let id = w
+            .spawn_vehicle("shopping_cart", BESIDE, Direction::East, 0)
+            .unwrap();
+        let before = w.vehicle(id).unwrap().clone();
+        assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
+        let after = w.vehicle(id).unwrap();
+        let fell = w.map.at(BESIDE).unwrap().furniture.is_some();
+        for (old, new) in before.parts.iter().zip(&after.parts) {
+            let below = before.position(old.offset) == Some(BESIDE);
+            assert!(new.hp <= old.hp && (fell && below || new.hp == old.hp));
+        }
+        let dent = before.parts != after.parts;
+        assert_eq!(dent, fell);
+        dented += u32::from(dent);
+        if dent {
+            reload(&w, room(rolls));
+        }
+    }
+    assert!(dented > 0);
+}
+
+/// The nymphs of a pregnant cockroach are counted from its body, so a load has
+/// to find that body where it died. Its floor stays until the body is gone.
+#[test]
+fn the_body_of_a_parent_keeps_its_floor() {
+    let floor = |target: &str, z: i32| {
+        let mut w = yard(target, Wave::CURRENT);
+        w.map.native = Some(Arc::new(native([0, 0, z])));
+        w.map.set_elevation(z as i8);
+        w
+    };
+    for (kind, falls) in [
+        ("mon_pregnant_giant_cockroach", false),
+        ("mon_zombie", true),
+    ] {
+        let mut w = floor("t_brick_wall", 0);
+        w.set_survivor(Survivor::new(checkout())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_death_effects().unwrap();
+        w.enable_death_spawns().unwrap();
+        let mut above = World::new(floor("t_flat_roof", 1).map, Point { x: 5, y: 5 }).unwrap();
+        above.spawn_monster(TARGET, kind).unwrap();
+        w.enter_zone("above", Some(above)).unwrap();
+        assert!(w.kill_monster(0));
+        while let Some(last) = w.monsters().len().checked_sub(1) {
+            assert!(w.kill_monster(last));
+        }
+        assert!(w.corpses().any(|c| c.position == TARGET));
+        w.enter_zone("valley", None).unwrap();
+        assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
+        assert_eq!(w.corpses().any(|c| c.position == TARGET), falls, "{kind}");
+        let tile = w.zone_map("above").unwrap().at(TARGET).unwrap();
+        assert_eq!(tile.terrain.id == "t_open_air", falls, "{kind}");
+    }
+}

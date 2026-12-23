@@ -677,6 +677,144 @@ fn a_burst_never_staggers_a_creature_in_its_flight() {
     }
 }
 
+/// A frontier tile with a storey above it. The mech stands upstairs beside
+/// the stairs, and `below` and `above` are the terrain of both floors.
+fn storeys(below: Value, above: Value, others: Vec<Value>) -> World<'static> {
+    let files = Files::new();
+    fs::remove_file(files.0.join("master.gsav")).unwrap();
+    fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],"terrain":below}]));
+    let folder = files.0.join("maps/-1.-1.1");
+    fs::create_dir_all(&folder).unwrap();
+    let above = json!([{"version":30,"coordinates":[-1,-1,1],"terrain":above}]);
+    fs::write(folder.join("-1.-1.1.map"), above.to_string()).unwrap();
+    let mut raw = frame("mon_mech_lifter", 90001);
+    raw["player"]["abs_pos"] = json!([-7, -7, 1]);
+    raw["player"]["str_max"] = json!(20);
+    raw["active_monsters"][0]["pos_abs"] = json!([-7, -7, 1]);
+    raw["active_monsters"]
+        .as_array_mut()
+        .unwrap()
+        .extend(others);
+    files.write("test.sav", raw);
+    let s = files.load().unwrap();
+    let w = fear::game_with(&s, |w| {
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_senses(s.calendar()).unwrap();
+        w.enable_settlement(s.calendar()).unwrap();
+    });
+    let mut w = with_companions(combat::complete(w));
+    w.enable_native_companion_actions().unwrap();
+    w
+}
+
+/// Throw a hulk into a wall that carries a zombie on the storey above. The
+/// zombie falls onto the square of the broken wall while the hulk is still in
+/// front of it, so the hulk has to hit the zombie and cannot share its
+/// square, with a bulkhead behind the wall that stops the flight.
+#[test]
+fn a_flung_creature_hits_whoever_falls_in_its_way() {
+    let zombie = json!({"typeid":"mon_zombie","hp":80,"pos_abs":[-5,-7,1],"speed":1,"moves":0});
+    let fresh = storeys(
+        json!([
+            ["t_grass", 65],
+            "t_stairs_up",
+            "t_grass",
+            "t_wall",
+            "t_wall_bulkhead",
+            ["t_grass", 75]
+        ]),
+        json!([
+            ["t_flat_roof", 53],
+            ["t_wall", 4],
+            ["t_flat_roof", 8],
+            "t_stairs_down",
+            "t_wall",
+            "t_flat_roof",
+            "t_wall",
+            ["t_flat_roof", 9],
+            ["t_wall", 4],
+            ["t_flat_roof", 62]
+        ]),
+        vec![hulk(-6, -7, 480), zombie],
+    );
+    let mut start = fresh.clone();
+    start
+        .travel_native(crt_core::overmap::Vertical::Down)
+        .unwrap();
+    let wall = Point {
+        x: start.player().x + 2,
+        y: start.player().y,
+    };
+    let mut struck = 0;
+    for seed in 0..200 {
+        let mut w = start.clone();
+        w.seed_combat(seed);
+        w.apply(Action::Step(East));
+        if w.map().at(wall).unwrap().terrain.id == "t_wall" {
+            continue;
+        }
+        let squares: HashSet<_> = w.monsters().iter().map(|m| m.position).collect();
+        assert_eq!(squares.len(), w.monsters().len(), "{seed}");
+        let attacks = &w.combat_report().unwrap().attacks;
+        let zombie = Combatant::Monster("mon_zombie".into());
+        if attacks.iter().any(|a| a.defender == zombie) {
+            struck += 1;
+            resume_from(fresh.clone(), &w);
+        }
+    }
+    assert!(struck > 0);
+}
+
+/// The same with a body in an imported house. Kill a zombie upstairs, break
+/// the window frame under it and wait until it rises on the ground floor.
+#[test]
+fn a_body_falls_through_an_imported_floor() {
+    use crt_core::overmap::Vertical::Down;
+    let zombie = json!({"typeid":"mon_zombie","hp":1,"pos_abs":[-6,-7,1],"speed":1,"moves":0});
+    let fresh = storeys(
+        json!([
+            ["t_grass", 65],
+            "t_stairs_up",
+            "t_window_empty",
+            ["t_grass", 77]
+        ]),
+        json!([["t_flat_roof", 65], "t_stairs_down", ["t_flat_roof", 78]]),
+        vec![zombie],
+    );
+    let at = fresh.player().neighbor(East).unwrap();
+    let mut w = (0..200)
+        .find_map(|seed| {
+            let mut w = fresh.clone();
+            w.seed_combat(seed);
+            w.apply(Action::Step(East));
+            let body = w
+                .corpses()
+                .any(|c| c.position == at && c.revive_at.is_some());
+            body.then_some(w)
+        })
+        .expect("a body upstairs");
+    w.travel_native(Down).unwrap();
+    for _ in 0..50 {
+        if w.map().at(at).unwrap().terrain.id != "t_window_empty" {
+            break;
+        }
+        w.bash_at(at).unwrap();
+    }
+    assert_eq!(w.corpses().next().unwrap().position, at);
+    let mut w = resume_from(fresh.clone(), &w);
+    for _ in 0..420 {
+        if w.corpses().next().is_none() {
+            break;
+        }
+        w.advance_time(6000).unwrap();
+    }
+    assert_eq!(w.corpses().count(), 0);
+    let risen = w.monsters().iter().find(|m| m.kind.id() == "mon_zombie");
+    assert!(w.map().standing_cost(risen.unwrap().position).is_some());
+    resume_from(fresh, &w);
+}
+
 fn shooter(kind: &str, mount: &str, aggro: bool, blocker: Option<Value>) -> Value {
     let mut raw = hostile(mount, true, aggro);
     let rows = raw["active_monsters"].as_array_mut().unwrap();

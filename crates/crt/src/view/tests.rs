@@ -1,6 +1,7 @@
 //! Fixed 5d1 attacks keep HP predictable. Gear bonuses differ from BN to catch hardcoded labels.
 
 mod campaign;
+mod collapse;
 mod combat;
 mod ranged;
 mod scene;

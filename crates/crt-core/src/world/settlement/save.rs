@@ -76,6 +76,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         self.repair_spell_edits(id, map, now);
         let fluids = self.trap_scripts_enabled();
+        let collapses = self.in_wave(super::smash::WAVE);
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -105,6 +106,7 @@ impl<'a> World<'a> {
             };
             map.rebuild_tile(p, tile);
         }
+        site.restore_overhead(map, collapses)?;
         for (&i, crop) in &site.crops {
             ensure!(
                 i < len

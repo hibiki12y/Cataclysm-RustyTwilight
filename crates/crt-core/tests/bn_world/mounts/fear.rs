@@ -4,6 +4,11 @@ use super::*;
 use crt_core::{BodyPart, CombatCondition, Direction::North};
 
 pub(super) fn game(save: &BnSave) -> World<'static> {
+    game_with(save, |_| ())
+}
+
+/// `rules` adds what only a world without its other floors accepts.
+pub(super) fn game_with(save: &BnSave, rules: impl FnOnce(&mut World<'static>)) -> World<'static> {
     let mut w = save.build_nearby(data()).unwrap();
     w.import_bn_save(save).unwrap();
     w.enable_monster_tactics().unwrap();
@@ -12,6 +17,7 @@ pub(super) fn game(save: &BnSave) -> World<'static> {
     w.enable_lifecycle(81).unwrap();
     w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
         .unwrap();
+    rules(&mut w);
     w.enable_mobility(0).unwrap();
     w.enable_environment(save.calendar(), 9).unwrap();
     w.enable_thermoregulation().unwrap();

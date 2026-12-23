@@ -160,6 +160,57 @@ impl World<'_> {
     }
 }
 
+/// The items of one floor, by id and by square.
+type Piles<'g> = (
+    &'g mut BTreeMap<u64, Batch>,
+    &'g mut HashMap<Point, Vec<(Item, u16)>>,
+);
+
+impl World<'_> {
+    /// Everything on a square falls to a square of another visited map. The
+    /// items keep their ids, contents, age and wear.
+    pub(in crate::world) fn drop_ground(
+        &mut self,
+        (from, at): (&str, Point),
+        (to, landing): (&str, Point),
+    ) {
+        let mut fallen = Ground {
+            batches: BTreeMap::new(),
+            stacks: HashMap::new(),
+        };
+        let (batches, stacks) = self.ground_of(from);
+        if stacks.remove(&at).is_none() {
+            return;
+        }
+        batches.retain(|&id, batch| {
+            let falls = batch.position == Some(at);
+            if falls {
+                fallen.batches.insert(id, *batch);
+            }
+            !falls
+        });
+        if to == self.active_zone() {
+            self.resume_food_temperature(&mut fallen);
+        }
+        let (batches, stacks) = self.ground_of(to);
+        for (id, mut batch) in fallen.batches {
+            batch.position = Some(landing);
+            let pile = stacks.entry(landing).or_default();
+            Items::add_to_stacks(pile, batch.kind, batch.count);
+            batches.insert(id, batch);
+        }
+    }
+
+    fn ground_of(&mut self, zone: &str) -> Piles<'_> {
+        if zone == self.active_zone() {
+            return (&mut self.items.batches, &mut self.items.ground);
+        }
+        let floor = self.zones.parked.get_mut(zone).expect("visited floor");
+        let ground = &mut std::sync::Arc::make_mut(floor).ground;
+        (&mut ground.batches, &mut ground.stacks)
+    }
+}
+
 impl Ground {
     pub(in crate::world) fn has_object(&self, id: u64) -> bool {
         self.batches

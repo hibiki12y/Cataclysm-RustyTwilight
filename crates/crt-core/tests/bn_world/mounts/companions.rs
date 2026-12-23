@@ -11,7 +11,10 @@ mod robots;
 const CELL: &str = "huge_atomic_battery_cell";
 
 fn game(s: &BnSave) -> World<'static> {
-    let mut w = combat::game(s);
+    with_companions(combat::game(s))
+}
+
+fn with_companions(mut w: World<'static>) -> World<'static> {
     if !w.ranged_enabled() {
         w.enable_ranged().unwrap();
     }

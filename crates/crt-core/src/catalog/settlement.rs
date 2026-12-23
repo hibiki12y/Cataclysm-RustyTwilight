@@ -117,6 +117,16 @@ pub struct Bash {
     pub terrain: Option<String>,
     pub furniture: Option<String>,
     pub debris: Vec<Debris>,
+    // Bound by `Catalog::smash_hash`, separately from the site rules.
+    /// A floor, which an ordinary blow does not dig up.
+    #[serde(skip)]
+    pub(crate) below: bool,
+    /// Lowest and highest force while furniture blocks a door, and on a floor
+    /// with a support below. `None` keeps the ordinary value.
+    #[serde(skip)]
+    pub(crate) blocked: [Option<u16>; 2],
+    #[serde(skip)]
+    pub(crate) supported: [Option<u16>; 2],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -154,6 +164,7 @@ impl Bash {
     fn read(v: &Value) -> Option<Self> {
         let min = u16::try_from(v["str_min"].as_u64()?).ok()?;
         let max = u16::try_from(v["str_max"].as_u64()?).ok()?;
+        let force = |key: &str| v[key].as_u64().and_then(|n| u16::try_from(n).ok());
         (max >= min).then(|| Self {
             min,
             max,
@@ -168,6 +179,9 @@ impl Bash {
                 .flatten()
                 .filter_map(Debris::read)
                 .collect(),
+            below: v["bash_below"].as_bool().unwrap_or(false),
+            blocked: ["str_min_blocked", "str_max_blocked"].map(force),
+            supported: ["str_min_supported", "str_max_supported"].map(force),
         })
     }
 }
@@ -343,6 +357,23 @@ impl Catalog {
         for def in self.item_definitions() {
             if let Some(seed) = &def.seed {
                 hash.record(&(&def.id, seed))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
+impl Catalog {
+    /// Extend the site rules by what rule wave 2 reads of a tile that breaks.
+    /// Older games neither use nor record it.
+    pub(crate) fn smash_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("smash", site))?;
+        for table in [&self.terrain, &self.furniture] {
+            for (name, entry) in &table.entries {
+                if let Some(b) = &entry.site.bash {
+                    hash.record(&(name, b.below, b.blocked, b.supported))?;
+                }
             }
         }
         Ok(hash.finish())

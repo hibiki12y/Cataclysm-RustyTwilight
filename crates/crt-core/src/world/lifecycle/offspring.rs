@@ -211,6 +211,11 @@ impl Population {
         (b.sites & (1 << (n % SITES)) != 0).then_some(b.at)
     }
 
+    /// Whether a brood on record came out of the body in this slot.
+    pub(super) fn is_parent(&self, slot: usize) -> bool {
+        self.broods.iter().any(|birth| birth.parent == slot)
+    }
+
     pub(super) fn validate_parents(&self, world: &World<'_>, now: u64) -> Result<()> {
         let mut parents = BTreeSet::new();
         for (i, birth) in self.broods.iter().enumerate() {

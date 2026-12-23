@@ -178,7 +178,7 @@ impl World<'_> {
         }
         let (_, cell) = self.blueprint(p, id, skills)?;
         let consumed = self.consume_requirements(recipes, &needs, 1)?;
-        self.edit_site(p, cell);
+        self.finish_build(p, plan, cell);
         Ok(BuildReport {
             moves,
             consumed,
