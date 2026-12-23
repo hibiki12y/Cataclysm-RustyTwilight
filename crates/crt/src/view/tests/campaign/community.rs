@@ -16,10 +16,16 @@ fn neighbors(templates: &[&str]) -> Session<'static> {
 }
 
 fn neighbors_of(catalog: &CommunityCatalog, templates: &[&str]) -> Session<'static> {
+    neighbors_on(5, catalog, templates)
+}
+
+/// The column beside the map is as high as the map. A test that reads it needs
+/// more than the usual five rows.
+fn neighbors_on(rows: usize, catalog: &CommunityCatalog, templates: &[&str]) -> Session<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
     let map: MapSpec = serde_json::from_value(serde_json::json!({
-        "rows":[".....",".....",".....",".....","....."], "fill_ter":"t_floor"
+        "rows": vec!["....."; rows], "fill_ter":"t_floor"
     }))
     .unwrap();
     let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
@@ -261,7 +267,14 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
 /// Stand the neighbors around the survivor and kill a huge boomer in the
 /// northeast. Its bile lands on every square beside it.
 fn burst_boomer(templates: &[&str]) -> Session<'static> {
-    let mut game = neighbors(templates);
+    burst_boomer_after(neighbors(templates), |_| ())
+}
+
+/// The same after `prepare`, which sees every rule and the living boomer.
+fn burst_boomer_after(
+    mut game: Session<'static>,
+    prepare: impl FnOnce(&mut World),
+) -> Session<'static> {
     let w = &mut game.mission.world;
     w.enable_wave(crt_core::Wave::CURRENT).unwrap();
     w.enable_injuries().unwrap();
@@ -278,6 +291,7 @@ fn burst_boomer(templates: &[&str]) -> Session<'static> {
     weak["zones"][0]["monsters"][0]["hp"] = serde_json::json!(1);
     w.restore_snapshot(&serde_json::from_value(weak).unwrap(), |_| unreachable!())
         .unwrap();
+    prepare(w);
     while w.kills() == 0 {
         w.apply(crt_core::Action::Step(Direction::NorthEast));
     }
@@ -393,6 +407,90 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     screens(&game, |lang, screen| {
         assert!(screen.contains("2/2"), "{screen}");
         assert!(!screen.contains(lang.text("담즙", "Bile")), "{screen}");
+    });
+}
+
+/// Wrap a patient with asthma in a web, then burst a boomer beside them. The
+/// talk menu must name the web, both effects of the bile and the trait at the
+/// same time, because each one alone used to hide the others. The keys of the
+/// menu still fit on the smallest screen.
+#[test]
+fn a_resident_shows_every_state_at_once() {
+    let (catalog, owner) = community()
+        .with_mission("MISSION_GET_INHALER", None)
+        .unwrap();
+    let game = neighbors_of(&catalog, &[owner.as_str()]);
+    let mut game = burst_boomer_after(game, |w| {
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_resident_webs().unwrap();
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        let at = w.npc(1).unwrap().position;
+        w.add_field(at, crt_core::FieldKind::Web, 3).unwrap();
+    });
+    game.key('"').unwrap();
+    screens(&game, |lang, screen| {
+        for text in [
+            lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("빛나는 점액 2", "Glowing goo 2"),
+            lang.text("특성 Asthmatic", "Traits Asthmatic"),
+            lang.text("A 수락", "A accept"),
+        ] {
+            assert!(screen.contains(text), "{text} missing in {screen}");
+        }
+    });
+}
+
+/// Stand beside a bandit. The column beside the map names him with his state
+/// and square instead of claiming that nothing is there, also with bile in the
+/// eyes of the survivor. A friend is no threat, and the blinded survivor
+/// learns nothing of a second bandit two squares away.
+#[test]
+fn a_hostile_resident_in_view_is_named_beside_the_map() {
+    let nobody = |lang: Language| lang.text("보이는 몬스터 없음", "No monsters in view");
+    for burst in [false, true] {
+        for template in ["bandit", "survivor_camper"] {
+            let mut game = neighbors_on(17, community(), &[template]);
+            if burst {
+                game = burst_boomer_after(game, |w| {
+                    w.enable_senses(Default::default()).unwrap();
+                    w.enable_advanced_tactics().unwrap();
+                    w.enable_combat_effects().unwrap();
+                });
+            }
+            let w = &mut game.mission.world;
+            if burst {
+                let far = w.spawn_npc("thug", Point { x: 2, y: 4 }).unwrap();
+                assert!(!w.can_see(w.npc(far).unwrap().position));
+            }
+            let npc = w.npc(1).unwrap().clone();
+            screens(&game, |lang, screen| {
+                assert_eq!(screen.contains(nobody(lang)), !npc.hostile, "{screen}");
+                let name = format!("X {}", npc.name);
+                assert_eq!(screen.contains(&name), npc.hostile, "{screen}");
+                let state = format!("{}   HP {}", lang.text("적대", "Hostile"), npc.hp);
+                assert_eq!(screen.contains(&state), npc.hostile, "{screen}");
+            });
+        }
+    }
+}
+
+/// With a monster in view as well, both are named: neither hides the other.
+#[test]
+fn a_hostile_resident_and_a_monster_are_both_named_beside_the_map() {
+    let mut game = neighbors_on(17, community(), &["bandit"]);
+    let w = &mut game.mission.world;
+    w.spawn_monster(Point { x: 0, y: 2 }, "mon_boomer").unwrap();
+    let name = w.npc(1).unwrap().name.clone();
+    screens(&game, |lang, screen| {
+        let place = lang.text("동 1", "E 1");
+        assert!(screen.contains(&format!("X {name}  {place}")), "{screen}");
+        let place = lang.text("서 2", "W 2");
+        assert!(screen.contains(&format!("boomer  {place}")), "{screen}");
     });
 }
 

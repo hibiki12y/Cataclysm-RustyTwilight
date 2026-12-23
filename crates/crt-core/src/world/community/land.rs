@@ -137,6 +137,17 @@ impl World<'_> {
             .collect()
     }
 
+    /// The name of the faction that holds a square, or its id when the
+    /// world has no residents to know it by.
+    pub fn land_owner(&self, at: Point) -> Option<&str> {
+        let id = self.map.faction_owner(at)?;
+        let known = self
+            .community
+            .as_ref()
+            .and_then(|c| c.data.factions().get(id));
+        Some(known.map_or(id, |faction| &faction.name))
+    }
+
     /// Bring every visited floor up to date after a report or an arrival.
     pub(super) fn claim_land(&mut self) {
         let Some(community) = &self.community else {

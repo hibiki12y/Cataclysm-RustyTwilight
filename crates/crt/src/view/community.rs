@@ -1,8 +1,6 @@
 //! Show the exact physical trade row and faction balance before an action.
 
-use unicode_width::UnicodeWidthStr;
-
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHint, Session};
 use crate::mission::Mission;
 use crt_core::{
@@ -12,6 +10,7 @@ use crt_core::{
     },
     Point, World,
 };
+use unicode_width::UnicodeWidthStr;
 
 impl Language {
     pub(super) fn dave_reply(self, choice: crt_core::community::DaveReply) -> &'static str {
@@ -407,6 +406,65 @@ impl View {
             return None;
         }
         game.world.npc_at(p).map(|npc| npc.hostile)
+    }
+
+    /// Everything that ails a resident at the moment, then the traits. Short
+    /// notes share a row, and no note hides another one.
+    fn resident_state(&self, world: &World, npc: &Npc, width: usize) -> Vec<String> {
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let mut notes = Vec::new();
+        if npc.webbed > 0 {
+            let note = format!(
+                "{} ×{}   {} -{}",
+                tr("거미줄 얽힘", "Webbed"),
+                npc.webbed,
+                tr("속도", "Speed"),
+                npc.web_speed_penalty()
+            );
+            notes.push((DANGER, note));
+        }
+        for (kind, left) in world.resident_conditions(npc.id) {
+            let note = format!("{} {}s", lang.combat_condition(kind), seconds(left));
+            notes.push((AMBER, note));
+        }
+        let changes = world.mission_rewards();
+        if let Some(status) = changes.and_then(|r| r.residents.get(&npc.id)) {
+            if status.infection {
+                notes.push((
+                    DANGER,
+                    tr("감염   속도 -80", "Infection   Speed -80").into(),
+                ));
+            }
+            let now = world.elapsed_moves();
+            if status.revival_until.is_some_and(|at| at > now) {
+                let note = tr("발효종 회복 중", "Sourdough starter recovering");
+                notes.push((AMBER, note.into()));
+            }
+        }
+        let traits = world.shown_resident_traits(npc.id);
+        if !traits.is_empty() {
+            let note = format!("{} {}", tr("특성", "Traits"), traits.join(", "));
+            notes.push((PALE, note));
+        }
+        let mut rows: Vec<String> = Vec::new();
+        let mut used = 0;
+        for (tint, note) in notes {
+            let note = fit_name(&note, width);
+            let size = note.width();
+            let note = self.paint(tint, note);
+            match rows.last_mut() {
+                Some(row) if used + 3 + size <= width => {
+                    row.push_str(&format!("   {note}"));
+                    used += 3 + size;
+                }
+                _ => {
+                    rows.push(format!("  {note}"));
+                    used = size;
+                }
+            }
+        }
+        rows
     }
 
     pub(super) fn community_feedback(&self, game: &Mission, width: usize) -> Option<String> {
@@ -1416,7 +1474,10 @@ impl View {
             return lines;
         }
         let rep = world.reputation(&npc.faction).expect("known faction");
-        let soiled = world.resident_conditions(npc.id);
+        let mut state = self.resident_state(world, npc, width);
+        if state.is_empty() {
+            state.push(rule.clone());
+        }
         let mut lines = vec![
             title,
             self.paint(
@@ -1444,52 +1505,9 @@ impl View {
                 "{}   {}   {},{}",
                 npc.faction, npc.template, npc.position.x, npc.position.y
             )),
-            if npc.webbed > 0 {
-                self.paint(
-                    DANGER,
-                    line(&format!(
-                        "{} ×{}   {} -{}",
-                        tr("거미줄 얽힘", "Webbed"),
-                        npc.webbed,
-                        tr("속도", "Speed"),
-                        npc.web_speed_penalty()
-                    )),
-                )
-            } else if !soiled.is_empty() {
-                let effects: Vec<_> = soiled
-                    .iter()
-                    .map(|(&kind, &left)| {
-                        format!("{} {}s", lang.combat_condition(kind), seconds(left))
-                    })
-                    .collect();
-                self.paint(AMBER, line(&effects.join("   ")))
-            } else if let Some(status) = world
-                .mission_rewards()
-                .and_then(|r| r.residents.get(&npc.id))
-            {
-                if status.infection {
-                    self.paint(DANGER, line(tr("감염   속도 -80", "Infection   Speed -80")))
-                } else if status
-                    .revival_until
-                    .is_some_and(|at| at > world.elapsed_moves())
-                {
-                    self.paint(
-                        AMBER,
-                        line(tr("발효종 회복 중", "Sourdough starter recovering")),
-                    )
-                } else {
-                    let traits = world.shown_resident_traits(npc.id);
-                    if traits.is_empty() {
-                        rule.clone()
-                    } else {
-                        let label = tr("특성", "Traits");
-                        line(&format!("{label} {}", traits.join(", ")))
-                    }
-                }
-            } else {
-                rule.clone()
-            },
         ];
+        let mut reserved = 14 + state.len() as u16;
+        lines.extend(state);
         if let Some(gear) = &npc.gear {
             let arm = gear
                 .weapon
@@ -1503,8 +1521,8 @@ impl View {
                 tr("소지", "Carried"),
                 gear.carried.len()
             )));
+            reserved += 1;
         }
-        let mut reserved = 15 + u16::from(npc.gear.is_some());
         if let Some(offer) = world
             .negotiation(npc.id)
             .filter(|_| menu.input == Talk || menu.input.negotiation())

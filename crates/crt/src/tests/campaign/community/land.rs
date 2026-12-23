@@ -127,3 +127,56 @@ fn the_outbuilding_belongs_to_the_family_only_in_a_new_campaign() {
         }
     }
 }
+
+/// Drop the bandages in the yard, step off and back on. Ground of the family
+/// keeps them, so the row below the map and the list of nearby items must name
+/// the owner, also after a load. In a campaign of 0.207.0 the yard has no owner:
+/// the same step picks them up and nobody is named.
+#[test]
+fn items_that_stay_on_owned_ground_name_the_owner() {
+    let shown = |run: &Session, owner: Option<&str>| {
+        for (language, label) in [(Language::Ko, "소유"), (Language::En, "Owner")] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let color = false;
+                let frame = View { language, color }.frame(run, cols, rows);
+                assert!(frame.lines().count() <= rows.into(), "{frame}");
+                assert_eq!(
+                    frame.contains("Isherwood family"),
+                    owner.is_some(),
+                    "{frame}"
+                );
+                assert_eq!(frame.contains(label), owner.is_some(), "{frame}");
+            }
+        }
+    };
+    for (rules, owner) in [
+        (before(), None),
+        (CampaignRules::default(), Some("Isherwood family")),
+    ] {
+        let mut run = farm::opening(rules, true);
+        run.replay("aeddva").unwrap();
+        farm::east(&mut run);
+        let w = &run.mission.world;
+        let bandages = w
+            .instances()
+            .find(|i| i.kind == Item::Bandage && i.position.is_none())
+            .unwrap()
+            .id;
+        run.replay("dd").unwrap();
+        shown(&run, None);
+        let at = run.mission.world.player();
+        run.replay(&format!(";{bandages}.da")).unwrap();
+        let w = &run.mission.world;
+        assert_eq!(w.player(), at);
+        let left = w.instance(bandages).unwrap().position;
+        assert_eq!(left, owner.map(|_| at));
+        shown(&run, owner);
+        let mut copy = resume(&run);
+        shown(&copy, owner);
+        copy.key(',').unwrap();
+        if owner.is_some() {
+            copy.replay(&bandages.to_string()).unwrap();
+        }
+        shown(&copy, owner);
+    }
+}

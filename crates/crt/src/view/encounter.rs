@@ -1,5 +1,5 @@
 //! Populated BN maps can be explored alone or entered from the timed valley.
-use crt_core::{Item, Monster, MonsterAttitude, ZombieKind};
+use crt_core::{community::Npc, Item, Monster, MonsterAttitude, Point, ZombieKind};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
@@ -8,6 +8,23 @@ use super::{
 };
 use crate::controls::Session;
 use crate::mission::{Mission, Phase};
+
+/// The nearest monster or hostile resident in view, for the sidebar.
+struct Threat {
+    at: Point,
+    tint: u8,
+    glyph: char,
+    name: String,
+    state: String,
+}
+
+impl Threat {
+    /// The sign and the name. The tail stays when the name is cut.
+    fn title(&self, tail: &str) -> String {
+        let room = usize::from(SIDEBAR_COLS).saturating_sub(2 + tail.width());
+        format!("{} {}{tail}", self.glyph, fit_name(&self.name, room))
+    }
+}
 
 impl View {
     /// A target's definition outlives its map occupant, including on the killing blow.
@@ -93,10 +110,47 @@ impl View {
         format!("{}{}", self.paint(PALE, keys), self.paint(WATER, weapon))
     }
 
+    fn monster_threat(&self, game: &Mission, monster: &Monster) -> Threat {
+        let (glyph, _, name) = self.live_monster(game, monster);
+        let (tint, mood) = self.reaction(monster.attitude(game.world.player()));
+        let mood = if monster.is_docile() {
+            self.language.text("온순", "Docile")
+        } else {
+            mood
+        };
+        let state = if on_fire(&game.world, monster) {
+            let fire = self.language.text("불붙음", "On fire");
+            fit_name(
+                &format!("{mood}  HP {}  {fire}", monster.hp),
+                usize::from(SIDEBAR_COLS),
+            )
+        } else {
+            format!("{mood}   HP {}", monster.hp)
+        };
+        Threat {
+            at: monster.position,
+            tint,
+            glyph,
+            name: name.to_owned(),
+            state,
+        }
+    }
+
+    /// A resident who attacks the survivor, with the sign of the map.
+    fn resident_threat(&self, npc: &Npc) -> Threat {
+        Threat {
+            at: npc.position,
+            tint: DANGER,
+            glyph: 'X',
+            name: npc.name.clone(),
+            state: format!("{}   HP {}", self.language.text("적대", "Hostile"), npc.hp),
+        }
+    }
+
     pub(super) fn encounter_sidebar(
         &self,
         session: &Session,
-        visible: &[&Monster],
+        (monsters, foes): (&[&Monster], &[&Npc]),
         guide: Option<&Guide>,
         exits: &[super::campaign::Exit],
     ) -> Vec<String> {
@@ -193,43 +247,41 @@ impl View {
             labels.push(self.paint(DANGER, tr("시간 초과  R 재시작", "Time up  R restart")));
         } else if game.phase.finished() {
             labels.push(self.paint(DANGER, tr("사망  R 재시작", "Dead  R restart")));
-        } else if let Some(monster) = visible.iter().min_by_key(|m| {
-            let pos = m.position;
-            here.x.abs_diff(pos.x).max(here.y.abs_diff(pos.y))
-        }) {
-            let (glyph, _, name) = self.live_monster(game, monster);
-            let (color, mood) = self.reaction(monster.attitude(here));
-            let mood = if monster.is_docile() {
-                tr("온순", "Docile")
-            } else {
-                mood
-            };
-            let direction = offset(self.language, here, monster.position);
-            let name = fit_name(name, usize::from(SIDEBAR_COLS) - 2);
-            if game.encounter.is_some() {
-                labels.push(self.paint(DIM, tr("가까운 몬스터", "Nearest in view")));
-            }
-            labels.extend([
-                self.paint(color, format!("{glyph} {name}")),
-                self.paint(
-                    color,
-                    if on_fire(world, monster) {
-                        let fire = tr("불붙음", "On fire");
-                        fit_name(
-                            &format!("{mood}  HP {}  {fire}", monster.hp),
-                            usize::from(SIDEBAR_COLS),
-                        )
-                    } else {
-                        format!("{mood}   HP {}", monster.hp)
-                    },
-                ),
-                format!(
-                    "{direction}  ({},{})",
-                    monster.position.x, monster.position.y
-                ),
-            ]);
         } else {
-            labels.push(self.paint(DIM, tr("보이는 몬스터 없음", "No monsters in view")));
+            let far = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
+            let monster = monsters.iter().min_by_key(|m| far(m.position));
+            let resident = foes.iter().min_by_key(|n| far(n.position));
+            let mut threats: Vec<_> = monster
+                .map(|m| self.monster_threat(game, m))
+                .into_iter()
+                .chain(resident.map(|n| self.resident_threat(n)))
+                .collect();
+            threats.sort_by_key(|t| far(t.at));
+            if let [threat] = &threats[..] {
+                if game.encounter.is_some() {
+                    labels.push(self.paint(DIM, tr("가까운 몬스터", "Nearest in view")));
+                }
+                let direction = offset(self.language, here, threat.at);
+                labels.extend([
+                    self.paint(threat.tint, threat.title("")),
+                    self.paint(threat.tint, &threat.state),
+                    format!("{direction}  ({},{})", threat.at.x, threat.at.y),
+                ]);
+            }
+            // A low terminal cuts this column. Name both before the details.
+            if let [_, _] = &threats[..] {
+                labels.extend(threats.iter().map(|threat| {
+                    let direction = offset(self.language, here, threat.at);
+                    self.paint(threat.tint, threat.title(&format!("  {direction}")))
+                }));
+                labels.extend(threats.iter().map(|threat| {
+                    let text = format!("{} {}", threat.glyph, threat.state);
+                    self.paint(threat.tint, fit_name(&text, usize::from(SIDEBAR_COLS)))
+                }));
+            }
+            if threats.is_empty() {
+                labels.push(self.paint(DIM, tr("보이는 몬스터 없음", "No monsters in view")));
+            }
         }
         let unplaced = world.unplaced_monsters();
         if unplaced > 0 {
