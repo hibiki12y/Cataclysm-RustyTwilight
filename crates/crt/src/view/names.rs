@@ -130,6 +130,16 @@ impl View {
         }
     }
 
+    /// The name below a list and in the lists of a vehicle. They give the id
+    /// of a type, but a lit explosive has its name there as in the pack.
+    pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
+        if game.world.fuse_burning(it.id) {
+            return self.instance_name(game, it).to_string();
+        }
+        let id = game.world.item_id(it.kind);
+        self.own_name(&game.world, it.id, id).to_string()
+    }
+
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
         self.own_name(&game.world, it.id, self.item(game, it.kind).1)
     }

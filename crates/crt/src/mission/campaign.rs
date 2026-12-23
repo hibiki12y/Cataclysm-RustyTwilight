@@ -632,6 +632,13 @@ impl Mission<'_> {
         Ok(())
     }
 
+    /// The stairs are under the survivor, but a fuse burns on this floor.
+    pub(crate) fn fuse_holds_stairs(&self, dir: Vertical) -> bool {
+        let world = &self.world;
+        let here = world.map().at(world.player());
+        !world.active_explosives().is_empty() && here.is_some_and(|cell| dir.available(cell))
+    }
+
     pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
         if let Some(block) = self.world.mount_stair_block(dir) {
             anyhow::bail!(match block {
@@ -639,6 +646,10 @@ impl Mission<'_> {
                 crt_core::MountStairBlock::Ladder => "dismount before using this ladder",
             });
         }
+        ensure!(
+            !self.fuse_holds_stairs(dir),
+            "wait for the active explosive"
+        );
         ensure!(
             self.can_travel_vertical(dir),
             "no accessible stairs in that direction"

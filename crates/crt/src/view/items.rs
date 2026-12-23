@@ -454,7 +454,7 @@ impl View {
                 Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
             };
-            let name = world.item_id(it.kind);
+            let name = &self.line_name(&session.mission, it);
             if let Some((t, c)) = &tailoring {
                 let prefix = format!("{action} ×{count} {time} #{} ", it.id);
                 let cost = format!(

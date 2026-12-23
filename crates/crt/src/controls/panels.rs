@@ -541,7 +541,15 @@ impl Session<'_> {
                 };
                 let (id, row) = (menu.id.clone(), menu.row.unwrap_or(0));
                 // A refused text stays open, so the player can correct it.
-                return self.choose(&id, row, deed);
+                let result = self.choose(&id, row, deed);
+                if result.is_err() {
+                    self.notice = Some(Notice::Kept(Message::new(
+                        Tone::Warn,
+                        "이 값은 받을 수 없습니다. 고쳐 쓰세요.",
+                        "That entry is not accepted. Change it.",
+                    )));
+                }
+                return result;
             }
             '\u{8}' => {
                 edit.text.pop();
