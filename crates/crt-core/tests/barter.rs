@@ -47,6 +47,11 @@ fn rules() -> &'static CommunityCatalog {
                        {"skill":"speech","level":{"constant":6}}]}),
             person("guide", 0, "TALK_GUIDE"),
             person("keeper", 3, "TALK_GUIDE"),
+            json!({"type":"faction","id":"your_followers","name":"yours","likes_u":100,
+                   "respects_u":100,"power":1}),
+            json!({"type":"npc","id":"friend","name_suffix":"friend","class":"helper",
+                   "faction":"your_followers","gender":"female","mission_offered":"job",
+                   "chat":"TALK_GUIDE"}),
             json!({"type":"mission_definition","id":"job","name":"Rocks","value":14400,
                    "difficulty":2,"goal":"MGOAL_FIND_ITEM","item":"rock","dialogue":{
                    "describe":"I need help.","offer":"Bring me a rock.","accepted":"Thanks.",
@@ -258,6 +263,25 @@ fn a_stranger_keeps_no_credit() {
     .unwrap();
     assert_eq!(w.npc(ID).unwrap().balance(), 0);
     assert_eq!(w.npc(ID).unwrap().stock["knife_combat"], 1);
+    setup.resume(&w);
+}
+
+/// Acceptance: a trade with a companion keeps no balance. Goods move both ways
+/// for nothing, and the save holds no credit or debt.
+#[test]
+fn a_companion_trades_without_a_balance() {
+    let setup = Setup::new("friend");
+    let mut w = setup.start();
+    let knife = carry(&mut w, "knife_combat", 1)[0];
+    let offer = deal(&[knife], &[("light_disposable_cell", 1), ("jerky", 2)]);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert!(quote.free);
+    assert_eq!((quote.settled, quote.refusal), (0, None));
+    let report = barter(&mut w, offer).unwrap();
+    assert_eq!(report.received.len(), 3);
+    let npc = w.npc(ID).unwrap();
+    assert_eq!((npc.credit, npc.debt), (0, 0));
+    assert_eq!(npc.stock["knife_combat"], 1);
     setup.resume(&w);
 }
 
