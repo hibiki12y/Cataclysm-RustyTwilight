@@ -193,9 +193,9 @@ impl MapLibrary {
 
     /// Generate a map by the new rules of `W_MAPGEN_RULES`: conditions on nested maps ask
     /// `around`, `predecessor_mapgen` draws its ground first, and the map lies `turns`
-    /// quarter turns from the way it was written. An id without such a record is built as
-    /// `build_populated` builds it, which cannot turn. The games without the rules must
-    /// keep to `build_populated` and `build_start`.
+    /// quarter turns from the way it was written. An id without a record that needs these
+    /// rules is built as `build_populated` builds it, unless it has to turn. The games
+    /// without the rules must keep to `build_populated` and `build_start`.
     pub fn build_on<'a>(
         &self,
         catalog: &'a Catalog,
@@ -206,10 +206,15 @@ impl MapLibrary {
     ) -> Result<GeneratedMap<'a>> {
         let index = self.rules.as_ref().context("start map index not loaded")?;
         let variants: Vec<_> = index.variants(catalog, id).collect();
-        if variants.is_empty() {
-            ensure!(turns % 4 == 0, "no record of {id:?} can turn");
+        // An id whose records `build_populated` reads all keeps the map it had there.
+        let older = self
+            .sections
+            .get(id)
+            .map_or_else(|| self.extended.variants(catalog, id).count(), Vec::len);
+        if turns % 4 == 0 && variants.len() <= older {
             return self.build_populated(catalog, id, seed);
         }
+        ensure!(!variants.is_empty(), "no record of {id:?} can turn");
         let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         let section = choices.pick(&mut Random(!seed));
         let (mut generated, turns) =
