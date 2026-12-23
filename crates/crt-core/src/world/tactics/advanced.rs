@@ -219,7 +219,8 @@ mod tests {
         w.set_survivor(Survivor::new(data)).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
         w.set_manual_pickup(true);
-        w.place_item_by_id(here, "rock", 1).unwrap();
+        let rock = data.item_kind("rock").unwrap();
+        w.place_ground_stack(here, rock, 1).unwrap();
         assert!(w.toggle_haul().unwrap());
         w.knock_player_back(Point { x: 2, y: 0 }, 40);
         assert_eq!(w.player(), here);
