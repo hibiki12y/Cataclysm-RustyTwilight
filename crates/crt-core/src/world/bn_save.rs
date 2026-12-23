@@ -669,10 +669,6 @@ impl BnSave {
             "invalid BN base speed"
         );
         if let Some(statistics) = &self.statistics {
-            ensure!(
-                self.in_wave(super::gates::MISC_STATISTICS_EVENTS),
-                "statistics of a later wave"
-            );
             statistics.check()?;
         }
         fn text(value: &str) -> bool {
@@ -1236,7 +1232,8 @@ impl World<'_> {
             next.tend_fuses();
         }
         // Last, so that the starting skills do not count twice.
-        next.import_statistics(save.statistics.as_ref());
+        let counted = save.in_wave(super::gates::MISC_STATISTICS_EVENTS);
+        next.import_statistics(save.statistics.as_ref().filter(|_| counted));
         *self = next;
         Ok(equipment)
     }
