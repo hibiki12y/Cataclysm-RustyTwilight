@@ -978,3 +978,6 @@ pub(in crate::world) const CAUTERIZE_AT: Job = Job {
     pace: |_, _| Pace::Fixed(100),
     ..Job::PLAIN
 };
+
+#[cfg(test)]
+mod tests;

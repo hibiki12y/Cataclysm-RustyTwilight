@@ -379,6 +379,7 @@ mod tests {
         let data = Catalog::load(&root).unwrap();
         let mut transforms = 0;
         let (mut drugs, mut practices, mut instruments) = (0, 0, 0);
+        let (mut heals, mut burns, mut hot_plates) = (0, 0, 0);
         for id in data.item_ids() {
             let def = data.item_definition(id).unwrap();
             for name in &def.use_actions {
@@ -393,6 +394,24 @@ mod tests {
                     UseRule::Drug(_) => drugs += 1,
                     UseRule::Practice(_) => practices += 1,
                     UseRule::Instrument(_) => instruments += 1,
+                    // No heal item of BN cures an infection or gives HP at once.
+                    UseRule::Heal(heal) => {
+                        heals += 1;
+                        assert_eq!(heal.infect.ppm, 0, "{id}");
+                        for level in 0..=10 {
+                            for now in [heal.head, heal.torso, heal.limb] {
+                                assert_eq!(now.at(level), 0, "{id}");
+                            }
+                        }
+                    }
+                    UseRule::Cauterize(rule) => {
+                        assert_eq!((rule.flame, rule.cost), (false, None), "{id}");
+                        if key == "~cauterize" {
+                            hot_plates += 1;
+                        } else {
+                            burns += 1;
+                        }
+                    }
                     UseRule::Untyped => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
@@ -400,6 +419,7 @@ mod tests {
         }
         assert!(transforms > 250, "{transforms}");
         assert_eq!((drugs, practices, instruments), (60, 24, 15));
+        assert_eq!((heals, burns, hot_plates), (17, 7, 15));
         let of = |id: &str| &data.item_definition(id).unwrap().uses;
         assert_eq!(rule(of("roller_shoes_off"), "transform").moves, 500);
         assert_eq!(keys(of("compbow")), ["loosen_limbs", "transform"]);
@@ -407,6 +427,51 @@ mod tests {
         assert_eq!(needs, BTreeMap::from([("SCREW_FINE".to_owned(), 1)]));
         assert!(data.transforms_into("compbow_low", "compbow_high"));
         assert!(!data.transforms_into("compbow", "baton"));
+    }
+
+    /// What: each heal item keeps its own chances, levels and time. Why: the
+    /// levels grow with first aid from the item's own power. How: read three
+    /// real items.
+    #[test]
+    fn heal_items_keep_their_own_numbers() {
+        let of = |id: &str| {
+            let data = crate::catalog::checkout::data();
+            let uses = &data.item_definition(id).unwrap().uses;
+            let found = uses.values().find_map(|a| match &a.rule {
+                UseRule::Heal(heal) => Some(heal.clone()),
+                _ => None,
+            });
+            found.unwrap()
+        };
+        let levels = |s: crate::Strength| [s.at(0), s.at(3), s.at(10)];
+        assert_eq!(levels(of("bandages").bandage), [4, 7, 14]);
+        assert_eq!(levels(of("disinfectant").disinfect), [4, 7, 14]);
+        assert_eq!(levels(of("disinfectant_makeshift").disinfect), [3, 5, 10]);
+        assert_eq!(of("bandages").bleed.ppm, 900_000);
+        assert_eq!(of("disinfectant").bite.ppm, 950_000);
+        assert_eq!(of("disinfectant").bandage.at(10), 0);
+    }
+
+    /// What: a heal action with a wrong value is a data error, and the item
+    /// still loads. Why: BN refuses it while loading. How: one bad field each.
+    #[test]
+    fn a_wrong_heal_value_is_invalid() {
+        for (field, value) in [
+            ("move_cost", json!(null)),
+            ("bleed", json!("much")),
+            ("bleed", json!(-1)),
+            ("used_up_item", json!(5)),
+            ("long_action", json!(true)),
+        ] {
+            let mut action = json!({"type": "heal", "move_cost": 100});
+            action[field] = value;
+            let uses = uses(
+                json!([row("tool", json!({ "use_action": action }))]),
+                "tool",
+            );
+            let kept = &uses["heal"].rule;
+            assert!(matches!(kept, UseRule::Invalid(_)), "{field}: {kept:?}");
+        }
     }
 
     fn parameters(id: &str, key: &str) -> UseRule {
