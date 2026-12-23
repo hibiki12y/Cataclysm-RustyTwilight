@@ -1111,7 +1111,7 @@ impl Map<'_> {
 mod tests {
     use super::*;
     use crate::{map::NativeFloor, Catalog, MapSpec, Survivor, Wave};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::sync::{Arc, OnceLock};
 
     fn data() -> &'static Catalog {
