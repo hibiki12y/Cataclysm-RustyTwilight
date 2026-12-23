@@ -46,6 +46,12 @@ impl View {
             "f_chair" => tr("의자", "Chair"),
             "f_counter" => tr("조리대", "Counter"),
             "f_bookcase" => tr("책장", "Bookcase"),
+            "t_stairs_up" | "t_stairs_down" | "t_stairs_down_no_roof" => tr("계단", "Stairs"),
+            "t_stairs_up_underwater" | "t_stairs_down_underwater" => {
+                tr("물속 계단", "Underwater stairs")
+            }
+            "t_wood_stairs_up" | "t_wood_stairs_down" => tr("나무 계단", "Wooden stairs"),
+            "t_ladder_up" | "t_ladder_down" | "t_ladder_up_down" => tr("사다리", "Ladder"),
             _ => &obj.name,
         };
         if visible {

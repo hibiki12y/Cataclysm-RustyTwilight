@@ -40,7 +40,7 @@ mod vehicles;
 mod wiring;
 use super::{items::MAX_STATE_BYTES, BnSave, Inventory, StartingItem, World, LIMIT};
 use crate::map::conditions::{Conditions, LoadedField};
-use crate::world::loot_zones::LootZones;
+use crate::world::{loot_zones::LootZones, SaveFault};
 use crate::{Catalog, Cell, Map, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -175,7 +175,7 @@ fn origin([x, y, z]: Abs) -> Result<Abs> {
     Ok([(x.div_euclid(24) - 2) * 24, (y.div_euclid(24) - 2) * 24, z])
 }
 fn offset(at: Point, x: u16, y: u16) -> Result<Point> {
-    ensure!(x < SUB && y < SUB, "BN position outside submap");
+    ensure!(x < SUB && y < SUB, SaveFault::OutsideSubmap);
     Ok(Point {
         x: at.x + x,
         y: at.y + y,

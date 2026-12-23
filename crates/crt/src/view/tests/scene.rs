@@ -165,6 +165,11 @@ fn floor() -> Session<'static> {
 /// map, 50 squares from the survivor, and the last 12 columns before the way
 /// out hold these traps.
 fn floor_beside(edge: Option<Value>) -> Session<'static> {
+    floor_of(json!([["t_pavement", 144]]), edge)
+}
+
+/// The same world with this ground in the submap of the survivor.
+fn floor_of(terrain: Value, edge: Option<Value>) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
         "crt-scene-{}-{:?}",
@@ -179,7 +184,7 @@ fn floor_beside(edge: Option<Value>) -> Session<'static> {
         "stamina":8000,"skills":{"melee":{"level":10}},
         "worn":[{"typeid":"backpack"}],"inv":[{"typeid":"grenade"}]}});
     std::fs::write(&path, format!("# version 30\n{save}")).unwrap();
-    let cells = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_pavement",144]],
+    let cells = json!([{"version":30,"coordinates":[0,0,0],"terrain":terrain,
         "furniture":[[5,8,"f_table"],[6,8,"f_table"]],
         "traps":[[3,5,"tr_nailboard"]]}]);
     std::fs::write(map.join("0.0.0.map"), cells.to_string()).unwrap();
@@ -340,6 +345,36 @@ fn a_known_trap_disappears_out_of_sight() {
     let foggy = honest(&game);
     assert!(contents(&foggy, at, |c| c.trap).is_none());
     assert!(!foggy.ids.iter().any(|id| id == "tr_nailboard"));
+}
+
+/// The zone cursor and the window name a square. Stairs and ladders, which
+/// lead to other floors, have Korean names like the floor. Put each kind next
+/// to the survivor and read both languages.
+#[test]
+fn stairs_and_ladders_are_named_in_korean() {
+    for (id, names) in [
+        ("t_stairs_up", ["계단", "Stairs"]),
+        ("t_stairs_down", ["계단", "Stairs"]),
+        ("t_wood_stairs_up", ["나무 계단", "Wooden stairs"]),
+        ("t_ladder_up", ["사다리", "Ladder"]),
+    ] {
+        // The survivor stands on column 2 of row 5. A trap lies to the east.
+        let terrain = json!([["t_pavement", 61], id, ["t_pavement", 82]]);
+        let game = floor_of(terrain, None);
+        let here = game.mission.world.player();
+        let at = Point {
+            x: here.x - 1,
+            y: here.y,
+        };
+        let lines = [Language::Ko, Language::En].map(|language| {
+            let view = View {
+                language,
+                color: false,
+            };
+            view.inspect(&game.mission, at)
+        });
+        assert_eq!(lines, names, "{id}");
+    }
 }
 
 /// The window describes one square in a single line. A stain must not replace

@@ -1776,14 +1776,6 @@ impl View {
             ),
             format!(" {}", self.objective(session, cols)),
             match &session.notice {
-                Some(Notice::SectorGate) if !game.world.active_explosives().is_empty() => self
-                    .paint(
-                        DANGER,
-                        tr(
-                            " 폭발 전에는 구역을 이동할 수 없습니다.",
-                            " You cannot change maps until the blast.",
-                        ),
-                    ),
                 Some(Notice::SectorGate) => self.sector_hint(game, cols),
                 Some(notice) => {
                     let (tone, text) = self.notice(game, notice);
@@ -1811,7 +1803,8 @@ impl View {
                         | Mode::Vehicle
                         | Mode::Weather
                         | Mode::Panel
-                ) && !game.world.active_explosives().is_empty() =>
+                ) && !game.phase.finished()
+                    && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }

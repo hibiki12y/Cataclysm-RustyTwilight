@@ -720,7 +720,7 @@ impl<'a> World<'a> {
             .iter()
             .position(|m| m.position == upper.at);
         if let Some(i) = falling {
-            hurts.extend(self.drop_monster(i, &upper, (&landing, storeys), rolls));
+            self.drop_monster(i, &upper, (&landing, storeys), rolls, hurts);
         }
         self.clear_away(
             &upper,
@@ -802,7 +802,8 @@ impl<'a> World<'a> {
         upper: &Spot,
         (lower, storeys): (&Spot, u32),
         rolls: &mut Random,
-    ) -> Option<Hurt> {
+        hurts: &mut Vec<Hurt>,
+    ) -> Option<()> {
         let now = self.clock(&lower.zone);
         let parked = self.zones.parked.get_mut(&upper.zone)?;
         let mut actor = Arc::make_mut(parked).monsters.remove(i);
@@ -829,11 +830,21 @@ impl<'a> World<'a> {
             &mut Arc::make_mut(self.zones.parked.get_mut(&lower.zone)?).monsters
         };
         floor.insert(floor.partition_point(|m| m.spawn_index < slot), actor);
-        Some(Hurt {
+        // What already struck the creature follows it down.
+        for hurt in hurts.iter_mut() {
+            if hurt.zone == upper.zone
+                && matches!(hurt.victim, Victim::Monster(old) if old == prior)
+            {
+                hurt.zone.clone_from(&lower.zone);
+                hurt.victim = Victim::Monster(slot);
+            }
+        }
+        hurts.push(Hurt {
             zone: lower.zone.clone(),
             victim: Victim::Monster(slot),
             damage: (6 * scale * storeys).saturating_sub(armor / 2) as u16,
-        })
+        });
+        Some(())
     }
 
     fn deal(&mut self, hurts: Vec<Hurt>) {

@@ -134,6 +134,30 @@ fn an_eyebot_in_view_is_told_in_both_languages() {
     assert!(!tells(&game));
 }
 
+/// A wait of five minutes must end when an eyebot comes down in view, so
+/// that the player can react. Wait through one search after another until
+/// one does, then compare the clock with the second of its news.
+#[test]
+fn a_long_wait_ends_when_an_eyebot_comes_into_view() {
+    let mut game = start(CampaignRules::default());
+    for _ in 0..100 {
+        let before = game.mission.world.timed_event_report();
+        let world = &mut game.mission.world;
+        if !world.event_queued(TimedEventKind::Wanted) {
+            world.schedule_event(TimedEventKind::Wanted, 1800).unwrap();
+        }
+        game.replay("~2").unwrap();
+        let world = &game.mission.world;
+        if let Some(report) = world.timed_event_report().filter(|&r| Some(r) != before) {
+            let second = report.second * u64::from(crt_core::MOVES_PER_TURN);
+            assert_eq!(world.elapsed_moves(), second);
+            assert!(tells(&game));
+            return;
+        }
+    }
+    panic!("no eyebot came down in view");
+}
+
 /// Lists report in their own words and leave no plain outcome. Work through
 /// a list until an eyebot comes down in view. The row under the map and the
 /// message log must still tell of it, and the next action takes it away.

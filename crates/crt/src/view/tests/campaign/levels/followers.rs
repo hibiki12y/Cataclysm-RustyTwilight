@@ -285,3 +285,22 @@ fn a_rope_only_a_tether_and_a_legacy_campaign_do_not_promise_stair_travel() {
         assert!(s.mission.world.monsters().is_empty());
     }
 }
+
+/// A burning fuse keeps the survivor on this floor. The stair key has to say
+/// so: import a lit stick beside the stairs, press the key and read the row.
+#[test]
+fn a_stair_key_says_that_a_fuse_holds_the_survivor() {
+    let lit = json!([{"typeid":"dynamite_act","active":true,"charges":30}]);
+    let mut s = followers_native_lit(lit);
+    assert!(s.key(']').is_err());
+    assert_eq!(s.commands(), "");
+    assert_eq!(s.mission.world.elevation(), 0);
+    shows(&s, &[("폭발 전에는", "until the blast")]);
+}
+
+fn followers_native_lit(items: serde_json::Value) -> Session<'static> {
+    native_floors("fuse", Start::default(), false, false, |save| {
+        save["player"]["inv"] = items;
+        save["active_monsters"] = json!([]);
+    })
+}

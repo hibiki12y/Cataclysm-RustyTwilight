@@ -7,8 +7,8 @@
 //! structs and its checks to [`Extras::validate`]. A field stays out of the
 //! save while it is empty.
 use super::{offset, Abs, BnSave};
-use crate::Point;
-use anyhow::{ensure, Context, Result};
+use crate::{world::SaveFault, Point};
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -56,11 +56,11 @@ fn ordered(list: &TileVars) -> bool {
 }
 
 fn read_vars(at: Point, rows: Vec<Value>, list: &mut TileVars) -> Result<()> {
-    ensure!(rows.len() % 2 == 0, "truncated BN tile variables");
+    ensure!(rows.len() % 2 == 0, SaveFault::TileVarsTruncated);
     let mut rows = rows.into_iter();
     while let (Some(place), Some(vars)) = (rows.next(), rows.next()) {
-        let [x, y] = serde_json::from_value(place).context("invalid BN tile variable position")?;
-        let vars = serde_json::from_value(vars).context("invalid BN tile variables")?;
+        let [x, y] = serde_json::from_value(place).map_err(SaveFault::TileVarPosition)?;
+        let vars = serde_json::from_value(vars).map_err(SaveFault::TileVarValue)?;
         list.push((offset(at, x, y)?, vars));
     }
     Ok(())
@@ -81,7 +81,7 @@ impl Extras {
     pub(super) fn finish(mut self) -> Result<Option<Self>> {
         for list in [&mut self.furniture_vars, &mut self.terrain_vars] {
             list.sort_by_key(|row| order(row.0));
-            ensure!(ordered(list), "duplicate BN tile variables");
+            ensure!(ordered(list), SaveFault::TileVarsTwice);
             // A look at a square creates an empty set in BN.
             list.retain(|(_, vars)| !vars.is_empty());
         }
@@ -93,7 +93,7 @@ impl Extras {
         for list in [&self.furniture_vars, &self.terrain_vars] {
             ensure!(
                 ordered(list) && list.iter().all(|(p, vars)| saved(*p) && !vars.is_empty()),
-                "invalid or duplicate BN tile variables"
+                SaveFault::TileVarsMisplaced
             );
         }
         Ok(())
@@ -111,7 +111,7 @@ impl BnSave {
             ensure!(self.in_wave(2), "BN extras need the rules of wave 2");
             left = left
                 .checked_sub(serde_json::to_string(extras)?.len())
-                .context("BN tile variables are too long")?;
+                .ok_or(SaveFault::TileVarsTooLong)?;
         }
         Ok(())
     }

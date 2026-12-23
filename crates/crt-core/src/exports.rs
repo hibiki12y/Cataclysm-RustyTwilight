@@ -274,6 +274,7 @@ pub use crate::world::RobotCard;
 pub use crate::world::RobotDeployment;
 pub use crate::world::RobotReload;
 pub use crate::world::RobotShutdown;
+pub use crate::world::SaveFault;
 pub use crate::world::Scan;
 pub use crate::world::SpellHit;
 pub use crate::world::SpellPracticeDuration;
