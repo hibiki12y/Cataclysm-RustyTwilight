@@ -215,11 +215,7 @@ impl World<'_> {
                 self.lose_moves(10);
                 let braced = self.has_mutation("LEG_TENT_BRACE") && self.bare_feet();
                 let standing = !self.downed_at(self.elapsed_moves);
-                if self.combat_effects_enabled()
-                    && standing
-                    && !braced
-                    && one_in(&mut rolls, 10)
-                {
+                if self.combat_effects_enabled() && standing && !braced && one_in(&mut rolls, 10) {
                     let seconds = between(&mut rolls, 3, 10) as u16;
                     self.inflict(CombatCondition::Downed, self.elapsed_moves, seconds);
                 }

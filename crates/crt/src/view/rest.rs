@@ -275,27 +275,29 @@ impl View {
             ));
         }
         rows.extend([
-            line(if session.sleeping && game.world.sleep_rules() && game.world.light_on() {
-                tr(
-                    "등불을 켜 두면 잠에서 깰 수 있습니다.",
-                    "The lamp can wake you.",
-                )
-            } else if session.sleeping && game.world.sleep_rules() {
-                tr(
-                    "소리, 빛, 추위와 통증에도 깹니다.",
-                    "Noise, light, cold and pain wake you.",
-                )
-            } else if session.sleeping {
-                tr(
-                    "피로가 풀리거나 다치면 일찍 깹니다.",
-                    "You wake early when rested or hurt.",
-                )
-            } else {
-                tr(
-                    "전투, 피격, 폭발 시 대기가 중단됩니다.",
-                    "Combat, a hit or a blast interrupts waiting.",
-                )
-            }),
+            line(
+                if session.sleeping && game.world.sleep_rules() && game.world.light_on() {
+                    tr(
+                        "등불을 켜 두면 잠에서 깰 수 있습니다.",
+                        "The lamp can wake you.",
+                    )
+                } else if session.sleeping && game.world.sleep_rules() {
+                    tr(
+                        "소리, 빛, 추위와 통증에도 깹니다.",
+                        "Noise, light, cold and pain wake you.",
+                    )
+                } else if session.sleeping {
+                    tr(
+                        "피로가 풀리거나 다치면 일찍 깹니다.",
+                        "You wake early when rested or hurt.",
+                    )
+                } else {
+                    tr(
+                        "전투, 피격, 폭발 시 대기가 중단됩니다.",
+                        "Combat, a hit or a blast interrupts waiting.",
+                    )
+                },
+            ),
             exits,
         ]);
         rows

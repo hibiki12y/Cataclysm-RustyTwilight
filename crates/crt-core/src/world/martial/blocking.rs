@@ -315,9 +315,7 @@ impl World<'_> {
                 ..Guard::default()
             };
         }
-        if units.iter().all(|u| u.amount == 0)
-            || (!projectile && self.in_sleep_state())
-        {
+        if units.iter().all(|u| u.amount == 0) || (!projectile && self.in_sleep_state()) {
             return Guard::default();
         }
 
