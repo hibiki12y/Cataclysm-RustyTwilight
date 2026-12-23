@@ -350,7 +350,7 @@ fn lent_equipment_is_a_debt_at_its_value() {
     assert!(stock.contains_key(name));
     let debt = w.npc(ID).unwrap().debt;
     // The market values of one bandage, one jerky and the charged cell.
-    assert!(debt >= 22 && debt <= 4800, "{name} {debt}");
+    assert!((22..=4800).contains(&debt), "{name} {debt}");
     if name == "bandages" {
         assert_eq!(debt, 22);
     } else if name == "light_disposable_cell" {

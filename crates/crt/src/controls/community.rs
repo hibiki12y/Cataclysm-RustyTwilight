@@ -1075,6 +1075,16 @@ impl Session<'_> {
                     !input.negotiation() || world.negotiation(npc.id).is_some(),
                     "no pending supply negotiation"
                 );
+                // A fee above the credit is left to pay with goods. Read it
+                // before a Lua topic borrows the world again.
+                let lesson = (deals(world) && menu.input == PrivateLesson)
+                    .then(|| {
+                        let fee = menu.private_offer(world, npc);
+                        let fee = fee.and_then(|o| menu.lessons(world, npc).price(menu.index, o));
+                        fee.filter(|&fee| fee > npc.credit).map(|_| menu.index)
+                    })
+                    .flatten()
+                    .filter(|_| matches!(input, Buy | Sell));
                 #[cfg(feature = "lua")]
                 let mut lua = menu.lua.clone();
                 #[cfg(feature = "lua")]
@@ -1094,15 +1104,6 @@ impl Session<'_> {
                         _ => None,
                     };
                 }
-                // A fee above the credit is left to pay with goods.
-                let lesson = (deals(world) && menu.input == PrivateLesson)
-                    .then(|| {
-                        let fee = menu.private_offer(world, npc);
-                        let fee = fee.and_then(|o| menu.lessons(world, npc).price(menu.index, o));
-                        fee.filter(|&fee| fee > npc.credit).map(|_| menu.index)
-                    })
-                    .flatten()
-                    .filter(|_| matches!(input, Buy | Sell));
                 *menu = CommunityMenu {
                     #[cfg(feature = "lua")]
                     lua,
