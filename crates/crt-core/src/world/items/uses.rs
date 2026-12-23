@@ -122,6 +122,7 @@ impl<'a> World<'a> {
         self.use_rule(action)?;
         match &action.rule {
             UseRule::Transform(rule) => self.transform(id, rule),
+            UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
             UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }

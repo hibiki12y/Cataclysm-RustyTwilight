@@ -70,11 +70,12 @@ pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
-pub use food::{FoodStats, Medicine, NeedsRates};
+pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub(crate) use items::RobotUse;
 pub use items::{
-    BatteryStats, ContainerStats, ItemDefinition, Transform, UseAction, UseActions, UseRule,
+    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SkillPractice,
+    Transform, UseAction, UseActions, UseRule,
 };
 pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
@@ -870,7 +871,15 @@ impl Sources {
             }
             "MONSTER_FACTION" => return self.factions.add(text),
             // Item types registered by DynamicDataLoader in src/init.cpp.
-            "material" => return self.items.materials.add(&serde_json::from_str(text)?),
+            "material" => {
+                let record = serde_json::from_str(text)?;
+                self.items.nutrition.material(&record);
+                return self.items.materials.add(&record);
+            }
+            "vitamin" | "json_flag" => {
+                self.items.nutrition.add(&serde_json::from_str(text)?);
+                return Ok(());
+            }
             "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO" | "GUN" | "PET_ARMOR"
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
@@ -1085,6 +1094,7 @@ impl Sources {
         // Item and monster queries can use a stand-alone pack. A map or mission still
         // validates the actual terrain and furniture it needs when it builds.
         let mut injuries = self.injuries;
+        self.items.nutrition.no_vitamins = options.bool("NO_VITAMINS").unwrap_or(false);
         let items = self.items.resolve(&mut injuries)?;
         let mut monsters = self.monsters.resolve(&self.factions)?;
         for monster in monsters.definitions.values_mut() {

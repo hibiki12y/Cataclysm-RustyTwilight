@@ -9,7 +9,9 @@ mod definitions;
 mod firestarter;
 mod members;
 mod toolmods;
-pub use actions::{Transform, UseAction, UseActions, UseRule};
+pub use actions::{
+    DrugUse, EffectDose, Instrument, SkillPractice, Transform, UseAction, UseActions, UseRule,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
@@ -328,6 +330,7 @@ impl ItemDefinition {
 pub(super) struct ItemCatalog {
     pub(super) rotting_materials: BTreeSet<String>,
     pub(super) food: BTreeMap<Item, super::FoodStats>,
+    pub(super) food_details: BTreeMap<Item, super::FoodDetails>,
     pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
     definitions: definitions::Definitions,
@@ -583,6 +586,8 @@ pub(super) struct Sources {
     pub(super) overlay: bool,
     pub(super) ranged: ranged::Rules,
     pub(super) materials: weapon::Materials,
+    /// Query-only food values: materials, vitamins and tastes.
+    pub(super) nutrition: food::Nutrition,
     concrete: BTreeMap<String, Box<Loaded>>,
     templates: BTreeMap<String, Box<Loaded>>,
     deferred: Vec<Source>,
@@ -756,6 +761,7 @@ impl Sources {
             .filter(|(_, mat)| mat.rotting)
             .map(|(id, _)| id.clone())
             .collect();
+        self.nutrition.resolve();
         let opened = self
             .concrete
             .values()
@@ -1006,6 +1012,9 @@ impl Sources {
             def.medicine = loaded.food.medicine(def, &loaded.slot["use_action"]);
             if let Some(stats) = loaded.food.resolve(def) {
                 catalog.food.insert(item, stats);
+            }
+            if let Some(details) = self.nutrition.details(&loaded.food, def) {
+                catalog.food_details.insert(item, details);
             }
             #[cfg(feature = "lua")]
             if id == "stick_long" && def.kind == "GENERIC" && def.bashing == 0 {
