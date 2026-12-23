@@ -155,7 +155,13 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
         (&["--campaign"], "aeddva g>>>>>>>>d;2.", "ad"),
         (&["--campaign", "--seed", "42"], "aeddvag>>", "@v1"),
         (
-            &["--campaign", "--melee", "5", "--shelter-item", "manual_boxing"],
+            &[
+                "--campaign",
+                "--melee",
+                "5",
+                "--shelter-item",
+                "manual_boxing",
+            ],
             "w@m.@s2.@t2",
             "._c",
         ),
@@ -172,7 +178,13 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
             "4f",
         ),
         (
-            &["--campaign", "--seed", "24", "--shelter-item", "pur_tablets"],
+            &[
+                "--campaign",
+                "--seed",
+                "24",
+                "--shelter-item",
+                "pur_tablets",
+            ],
             "aeddvawssssssssssssss;58!|4f",
             ".;58",
         ),
@@ -188,7 +200,10 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
         let whole = format!("{first}{rest}");
         let through = outcome(&crt, &[start, &["--replay", &whole]].concat());
         let _ = fs::remove_file(crt.dir.join(SAVE));
-        let half = outcome(&crt, &[start, &["--replay", first, "--save", SAVE]].concat());
+        let half = outcome(
+            &crt,
+            &[start, &["--replay", first, "--save", SAVE]].concat(),
+        );
         let resumed = match half {
             Ok(_) => outcome(&crt, &["--load", SAVE, "--replay", rest]),
             Err(cause) => Err(cause),
