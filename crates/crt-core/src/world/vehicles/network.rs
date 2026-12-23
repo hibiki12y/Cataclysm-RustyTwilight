@@ -315,7 +315,12 @@ impl Fleet {
     ) -> (BTreeSet<u32>, Option<Circuits>, bool) {
         let mut members = BTreeSet::new();
         let mut darkened = false;
-        if self.state.cables.as_ref().map_or(true, |c| c.grid.is_empty()) {
+        if self
+            .state
+            .cables
+            .as_ref()
+            .map_or(true, |c| c.grid.is_empty())
+        {
             return (members, None, darkened);
         }
         let links = world.resolve_links(&self.state);
