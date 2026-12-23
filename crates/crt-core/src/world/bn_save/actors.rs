@@ -251,7 +251,6 @@ impl Actors {
                     id,
                     "sleep_deprived"
                         | "recently_coughed"
-                        | "lying_down"
                         | "alarm_clock"
                         | "slept_through_alarm"
                 ) {

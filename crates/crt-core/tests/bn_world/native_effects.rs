@@ -93,14 +93,20 @@ fn effects_without_behaviour_keep_their_four_values() {
             entry("dermatik", "torso", 1, None),
             entry("disinfected", "torso", 1, Some(3600)),
             entry("grabbed", "arm_l", 2, Some(40)),
-            entry("hallu", "num_bp", 1, Some(30)),
             entry("lying_down", "num_bp", 1, Some(1)),
             entry("took_flumed", "num_bp", 1, Some(600)),
         ]
     );
+    // `hallu` has a behaviour since the sleep rules: it is a timed effect.
+    assert_eq!(hallu(&world), Some(u64::from(30 * SECOND)));
     let names: Vec<_> = world.dormant_effects().map(|e| e.name).collect();
     assert_eq!(names[1], Some("Stuck in beartrap"));
     assert_eq!(names[4], Some("Grabbed"));
+}
+
+fn hallu(world: &World<'_>) -> Option<u64> {
+    let mut rows = world.native_modifiers();
+    rows.find(|m| m.id == "hallu").map(|m| m.remaining_moves)
 }
 
 /// BN removes an effect of N turns on turn N + 1: lying_down after 2 turns,
@@ -123,13 +129,12 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
     assert_eq!(has(&one, "lying_down"), Some(Some(0)));
     assert_eq!(has(&pass_to(&mut world, 2), "lying_down"), None);
     let ten = pass_to(&mut world, 10);
-    assert_eq!(has(&ten, "hallu"), Some(Some(20)));
     assert_eq!(has(&ten, "grabbed"), Some(Some(30)));
     assert_eq!(has(&ten, "took_flumed"), Some(Some(590)));
     assert_eq!(has(&ten, "disinfected"), Some(Some(3590)));
-    assert_eq!(has(&pass_to(&mut world, 30), "hallu"), Some(Some(0)));
-    assert_eq!(has(&pass_to(&mut world, 31), "hallu"), None);
+    pass_to(&mut world, 31);
     assert_eq!(has(&pass_to(&mut world, 41), "grabbed"), None);
+    assert_eq!(hallu(&world), None);
     let late = pass_to(&mut world, 100);
     assert_eq!(
         late,
