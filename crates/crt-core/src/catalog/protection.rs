@@ -2,6 +2,9 @@
 
 mod portions;
 
+pub(super) use portions::{inherit, is_sided, Portions};
+pub use portions::{CoverPart, SplitArmor};
+
 use std::collections::BTreeSet;
 
 use anyhow::{ensure, Context, Result};
@@ -225,7 +228,7 @@ impl ArmorProfile {
             ensure!(base <= f32::from(u16::MAX), "excessive {key} resistance");
             Ok(base as u16)
         };
-        let covered_parts = BodyPart::ALL
+        let single = BodyPart::ALL
             .into_iter()
             .filter(|&part| stats.covers_on(part, Some(Side::Left)))
             .count()
@@ -237,6 +240,8 @@ impl ArmorProfile {
                 .into_iter()
                 .filter(|&foot| stats.covers_foot(foot))
                 .count();
+        // A split item counts the parts of all portions, the mouth too.
+        let covered_parts = stats.portion_count().map_or(single, usize::from);
         let sturdy = def.flags.contains("STURDY");
         Ok(Self {
             layer: ArmorLayer::read(&def.flags),

@@ -1266,7 +1266,10 @@ impl World<'_> {
             }
         }
         if self.combat_enabled() {
-            self.map.catalog().combat_armor_stats(item)
+            self.map
+                .catalog()
+                .combat_armor_stats(item)
+                .or_else(|| self.split_armor(item).map(|split| split.stats))
         } else {
             self.map.catalog().armor_stats(item)
         }

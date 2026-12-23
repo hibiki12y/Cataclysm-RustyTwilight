@@ -32,6 +32,7 @@ impl StaminaRules {
             running,
             None,
             crate::MutationEffects::default(),
+            0.0,
         )
     }
 
@@ -42,6 +43,7 @@ impl StaminaRules {
         running: bool,
         injuries: Option<&Injuries>,
         traits: crate::MutationEffects,
+        burden: f32,
     ) -> u32 {
         let mut cost = base as f32;
         if diagonal {
@@ -58,6 +60,7 @@ impl StaminaRules {
         if flat {
             cost *= traits.movecost_flatground_modifier;
         }
+        cost += burden;
         if running {
             cost /= 2.0;
         }
@@ -185,7 +188,14 @@ impl World<'_> {
         self.map
             .catalog()
             .stamina_rules()
-            .adjusted_cost(base, diagonal, running, self.injuries.as_ref(), modifiers)
+            .adjusted_cost(
+                base,
+                diagonal,
+                running,
+                self.injuries.as_ref(),
+                modifiers,
+                self.split_stride(),
+            )
             .saturating_mul(self.posture().cost())
     }
 

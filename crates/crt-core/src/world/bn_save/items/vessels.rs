@@ -20,6 +20,7 @@ impl Inventory<'_> {
         let id = child["typeid"]
             .as_str()
             .context("missing contained item typeid")?;
+        let id = super::current_id(self.data, id);
         let content = self
             .data
             .item_definition(id)

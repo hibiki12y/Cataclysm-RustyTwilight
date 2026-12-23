@@ -4,7 +4,8 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{positive, string_set};
+use super::protection::{is_sided, Portions};
+use super::{positive, string_set, CoverPart};
 use crate::{Item, ItemDefinition};
 
 /// A shield can move between sides. A glove can be fixed to one hand.
@@ -164,6 +165,25 @@ pub struct ArmorStats {
     /// a glove or mask slot. Only hazard campaigns interpret these bits.
     #[serde(skip)]
     pub(crate) suit_contact: [bool; 3],
+    /// Values per body part. `coverage` and `encumbrance` are then the
+    /// averages that screens show. Skipped so that other hashes stay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portions: Option<Portions>,
+}
+
+/// BN equipment that needs rules which CRT's plain clothing does not have.
+fn modular(def: &ItemDefinition) -> bool {
+    def.flags.iter().any(|flag| {
+        matches!(
+            flag.as_str(),
+            "POWERARMOR_EXO"
+                | "POWERARMOR_EXTERNAL"
+                | "POWERARMOR_PLATING"
+                | "POWERARMOR_MOD"
+                | "ARMOR_PLATE"
+                | "BLOCK_WHILE_WORN"
+        )
+    })
 }
 
 impl ArmorStats {
@@ -178,11 +198,15 @@ impl ArmorStats {
             hand_armor: None,
             feet: None,
             suit_contact: [false; 3],
+            portions: None,
         }
     }
 
     /// Feet have no independent hit weight. A boot never covers the full leg.
     pub fn covers_foot(self, side: Side) -> bool {
+        if let Some(portions) = self.portions {
+            return portions.covers(CoverPart::Foot(side));
+        }
         self.feet.is_some_and(|[left, right]| match side {
             Side::Left => left,
             Side::Right => right,
@@ -232,6 +256,9 @@ impl ArmorStats {
     /// Inspect either possible side of an unworn shield with `None`. Fixed
     /// gloves retain their own coverage regardless of the shield's side.
     pub fn covers_hand(self, hand: Side, worn_side: Option<Side>) -> bool {
+        if let Some(portions) = self.portions {
+            return portions.covers(CoverPart::Hand(hand));
+        }
         match self.hand_armor {
             Some(HandArmor::Gloves { left, right }) => match hand {
                 Side::Left => left,
@@ -264,14 +291,153 @@ impl ArmorStats {
 
     /// A single armor layer hinders movement on every part it covers, regardless of hit rolls.
     pub fn encumbrance_on(self, part: BodyPart) -> u32 {
-        if self.covers(part) {
-            u32::from(self.encumbrance)
-        } else {
-            0
+        match self.portions {
+            Some(portions) => u32::from(portions.encumbrance(CoverPart::Body(part))),
+            None if self.covers(part) => u32::from(self.encumbrance),
+            None => 0,
         }
     }
 
+    pub fn encumbrance_hand(self, hand: Side) -> u32 {
+        match self.portions {
+            Some(portions) => u32::from(portions.encumbrance(CoverPart::Hand(hand))),
+            None if self.covers_hand(hand, None) => u32::from(self.encumbrance),
+            None => 0,
+        }
+    }
+
+    /// Only split items burden a foot so far.
+    pub(crate) fn encumbrance_foot(self, foot: Side) -> u32 {
+        self.portions
+            .map_or(0, |p| u32::from(p.encumbrance(CoverPart::Foot(foot))))
+    }
+
+    /// The percentage that a hit on this part rolls against.
+    pub fn coverage_on(self, part: BodyPart) -> u8 {
+        match self.portions {
+            Some(portions) => portions.coverage(CoverPart::Body(part)),
+            None if self.covers(part) => self.coverage,
+            None => 0,
+        }
+    }
+
+    pub fn coverage_hand(self, hand: Side) -> u8 {
+        match self.portions {
+            Some(portions) => portions.coverage(CoverPart::Hand(hand)),
+            None if self.covers_hand(hand, None) => self.coverage,
+            None => 0,
+        }
+    }
+
+    pub fn coverage_foot(self, foot: Side) -> u8 {
+        match self.portions {
+            Some(portions) => portions.coverage(CoverPart::Foot(foot)),
+            None if self.covers_foot(foot) => self.coverage,
+            None => 0,
+        }
+    }
+
+    pub(crate) fn coverage_mouth(self) -> u8 {
+        match self.portions {
+            Some(portions) => portions.coverage(CoverPart::Mouth),
+            None if self.suit_contact[2] => self.coverage,
+            None => 0,
+        }
+    }
+
+    /// The mouth of a split item or of a sealed suit.
+    pub(crate) fn covers_mouth(self) -> bool {
+        self.suit_contact[2]
+    }
+
+    /// Apply fit and size to each part, then take the average again.
+    pub(crate) fn map_encumbrance(mut self, change: impl Fn(u16) -> u16) -> Self {
+        if let Some(portions) = self.portions {
+            let portions = portions.map_encumbrance(change);
+            self.encumbrance = portions.average_encumbrance();
+            self.portions = Some(portions);
+        } else {
+            self.encumbrance = change(self.encumbrance);
+        }
+        self
+    }
+
+    /// Values differ per body part.
+    pub fn is_split(self) -> bool {
+        self.portions.is_some()
+    }
+
+    /// BN gives a size only to clothing that can encumber.
+    pub(crate) fn is_sized(self) -> bool {
+        self.portions
+            .map_or(self.encumbrance > 0, Portions::is_sized)
+    }
+
+    pub(super) fn portion_count(self) -> Option<u8> {
+        self.portions.map(Portions::count)
+    }
+
+    /// Neighbouring parts of a split item with equal values, in body order:
+    /// the parts, their coverage and their encumbrance.
+    pub fn portion_groups(self) -> Vec<(Vec<CoverPart>, u8, u16)> {
+        let mut groups: Vec<(Vec<CoverPart>, u8, u16)> = Vec::new();
+        let Some(portions) = self.portions else {
+            return groups;
+        };
+        for part in CoverPart::ALL.into_iter().filter(|&p| portions.covers(p)) {
+            let values = (portions.coverage(part), portions.encumbrance(part));
+            match groups.last_mut() {
+                Some(group) if (group.1, group.2) == values => group.0.push(part),
+                _ => groups.push((vec![part], values.0, values.1)),
+            }
+        }
+        groups
+    }
+
+    /// A clothing item with armor_portion_data. Zero thickness is valid: it
+    /// stops no physical damage, but warms and stores like any garment.
+    pub(super) fn split(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        let Some(portions) = record.get("armor_portion_data") else {
+            return Ok(None);
+        };
+        if !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
+            || record.get("consumed_slots").is_some()
+            || is_sided(record)
+            || modular(def)
+        {
+            return Ok(None);
+        }
+        let Some(protection) = record
+            .get("material_thickness")
+            .map_or(Some(0), Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(portions) = Portions::read(portions)? else {
+            return Ok(None);
+        };
+        let mut parts = [false; BodyPart::ALL.len()];
+        for part in BodyPart::ALL {
+            parts[part as usize] = portions.covers(CoverPart::Body(part));
+        }
+        Ok(Some(Self {
+            protection,
+            coverage: portions.average_coverage(),
+            encumbrance: portions.average_encumbrance(),
+            parts,
+            hand_armor: None,
+            feet: None,
+            suit_contact: [false, false, portions.covers(CoverPart::Mouth)],
+            portions: Some(portions),
+        }))
+    }
+
     pub(super) fn read(item: Item, def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        // The portions of a jacket or a named glove are read by `split`.
+        if record.get("armor_portion_data").is_some() {
+            return Ok(None);
+        }
         let hand_armor = match (item, def.id.as_str()) {
             (Item::Jacket | Item::Kevlar, _) => None,
             (Item::Dynamic(_), "gloves_leather" | "gauntlet_fencing" | "gauntlet_fencing_l") => {
@@ -321,17 +487,7 @@ impl ArmorStats {
                 .is_some_and(|n| (1..=100).contains(&n))
             || record.get("armor_portion_data").is_some()
             || record.get("consumed_slots").is_some()
-            || def.flags.iter().any(|flag| {
-                matches!(
-                    flag.as_str(),
-                    "POWERARMOR_EXO"
-                        | "POWERARMOR_EXTERNAL"
-                        | "POWERARMOR_PLATING"
-                        | "POWERARMOR_MOD"
-                        | "ARMOR_PLATE"
-                        | "BLOCK_WHILE_WORN"
-                )
-            })
+            || modular(def)
         {
             return Ok(None);
         }
@@ -419,12 +575,16 @@ impl ArmorStats {
             }),
             suit_contact: [false; 3],
             feet: (feet > 0).then_some([feet & 1 != 0, feet & 2 != 0]),
+            portions: None,
         })
     }
 
     /// Mouth protection has no melee hit weight. Do not turn a filter mask
     /// into a helmet or give it any eye coverage that was not in the definition.
     pub(super) fn respirator(record: &Value) -> Result<Option<Self>> {
+        if record.get("armor_portion_data").is_some() {
+            return Ok(None);
+        }
         let Some(parts) = string_set(&record["covers"]).ok() else {
             return Ok(None);
         };
@@ -455,6 +615,7 @@ impl ArmorStats {
             hand_armor: None,
             suit_contact: [false; 3],
             feet: None,
+            portions: None,
         }))
     }
 
@@ -478,6 +639,7 @@ impl ArmorStats {
                     hand_armor,
                     suit_contact: [false; 3],
                     feet: None,
+                    portions: None,
                 }))
             }
             (Some(parts), Some(percent)) => (parts, percent),
@@ -527,6 +689,7 @@ impl ArmorStats {
             hand_armor,
             suit_contact: [false; 3],
             feet: None,
+            portions: None,
         }))
     }
 }

@@ -50,6 +50,7 @@ impl Inventory<'_> {
         let name = row["typeid"]
             .as_str()
             .context("missing BN resident item id")?;
+        let name = super::super::items::current_id(self.data, name);
         if self.data.item_definition(name).is_none() {
             self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
             self.warnings
