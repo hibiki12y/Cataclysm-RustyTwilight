@@ -13,10 +13,14 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::Point;
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, Mode, Session, PANELS};
-use crate::view::{
-    panels::{self as data, ListPanel},
-    Language,
+use super::{direction_for_key, Mode, Notice, Session, PANELS};
+use crate::{
+    messages::Message,
+    view::{
+        marks::Tone,
+        panels::{self as data, ListPanel},
+        Language,
+    },
 };
 use record::Record;
 
@@ -352,6 +356,14 @@ impl Session<'_> {
             list.actions.iter().any(|item| item.key == Some(action)),
             "no such action in this list"
         );
+        if !self.shown(panel, row)?.1 {
+            // Old news would look like the answer to this key.
+            self.notice = Some(Notice::Kept(Message::new(
+                Tone::Warn,
+                "지금은 할 수 없습니다.",
+                "You cannot do that now.",
+            )));
+        }
         self.choose(panel, row, Deed::Act(action))
     }
 

@@ -318,7 +318,11 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             .map(|text| line(indent(text), Some(MINT)))
             .collect()
     } else {
-        let hints = list.actions.iter().map(|item| match item.key {
+        // A refused row cannot be confirmed. Its detail says why.
+        let refused = chosen.is_some_and(|i| !list.rows[i].enabled);
+        let offered = list.actions.iter();
+        let offered = offered.filter(|item| !(refused && item.key == Some('.')));
+        let hints = offered.map(|item| match item.key {
             Some('.') => format!("Enter {}", item.label),
             Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
             None => item.label.clone(),
