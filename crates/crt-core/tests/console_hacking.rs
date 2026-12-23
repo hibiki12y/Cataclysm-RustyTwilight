@@ -53,7 +53,8 @@ impl Scene {
         let rows: Vec<String> = rows.into_iter().map(String::from_iter).collect();
         let terrain = |id: &str, cost: u16, flags: &[&str]| json!({"type":"terrain","id":id,"name":id,"symbol":"x","move_cost":cost,"flags":flags});
         let robot = |id: &str, volume: &str, flags: &[&str]| json!({"type":"MONSTER","id":id,"name":id,"speed":0,"hp":80,"volume":volume,"flags":flags});
-        let thing = |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"10 ml","weight":"10 g"});
+        let thing =
+            |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"10 ml","weight":"10 g"});
         let content = json!([
             terrain("floor", 2, &["TRANSPARENT"]),
             terrain("t_floor", 2, &["TRANSPARENT"]),
@@ -502,7 +503,12 @@ fn a_shock_hurts_every_part_alike() {
     for seed in 0..100 {
         let who = Who { seed, ..NOVICE };
         let mut w = data.world(who);
-        let before: Vec<u16> = w.injuries().unwrap().parts().map(|(_, part)| part.hp).collect();
+        let before: Vec<u16> = w
+            .injuries()
+            .unwrap()
+            .parts()
+            .map(|(_, part)| part.hp)
+            .collect();
         let HackReport::Shock(loss) = w.hack_terminal(AT).unwrap() else {
             panic!("no shock");
         };
@@ -542,7 +548,10 @@ fn a_worn_suit_stops_the_shock() {
         // Armor of the data is worn only with the combat rules.
         w.enable_combat().unwrap();
         let suit = w.place_single_by_id(p(13, 12), "suit").unwrap();
-        assert!(matches!(w.apply(Action::Pickup(suit)), Outcome::PickedUp(_)));
+        assert!(matches!(
+            w.apply(Action::Pickup(suit)),
+            Outcome::PickedUp(_)
+        ));
         if wear {
             let outcome = w.apply(Action::ToggleInstance(suit));
             assert!(matches!(outcome, Outcome::Worn(_)), "{outcome:?}");
@@ -612,10 +621,18 @@ fn a_spin_destroys_a_blood_sample() {
     let data = scene.mark('c', p(15, 12)).load("blood");
     for (items, liquid, expected) in [
         (&[][..], None, SampleError::Nothing),
-        (&["vacutainer", "vacutainer"][..], None, SampleError::Several),
+        (
+            &["vacutainer", "vacutainer"][..],
+            None,
+            SampleError::Several,
+        ),
         (&["rock"][..], None, SampleError::WrongItem),
         (&["vacutainer"][..], None, SampleError::Empty),
-        (&["vacutainer"][..], Some("water"), SampleError::WrongContent),
+        (
+            &["vacutainer"][..],
+            Some("water"),
+            SampleError::WrongContent,
+        ),
         (&["vacutainer"][..], Some("blood"), SampleError::Destroyed),
     ] {
         let mut w = data.world(NOVICE);
@@ -635,13 +652,35 @@ fn a_spin_destroys_a_blood_sample() {
 #[test]
 fn what_crt_lacks_is_refused_before_it_costs() {
     for (name, security, options, failures, block) in [
-        ("amigara", 3, &[("unlock", 0)][..], &["amigara"][..], HackBlock::Failure),
-        ("pump", 3, &[("unlock", 0)][..], &["alarm", "pump_leak"][..], HackBlock::Failure),
-        ("maps", 3, &[("maps", 0)][..], &["alarm"][..], HackBlock::Commands),
+        (
+            "amigara",
+            3,
+            &[("unlock", 0)][..],
+            &["amigara"][..],
+            HackBlock::Failure,
+        ),
+        (
+            "pump",
+            3,
+            &[("unlock", 0)][..],
+            &["alarm", "pump_leak"][..],
+            HackBlock::Failure,
+        ),
+        (
+            "maps",
+            3,
+            &[("maps", 0)][..],
+            &["alarm"][..],
+            HackBlock::Commands,
+        ),
     ] {
         let data = Scene::new(record(security, options, failures)).load(name);
         let mut w = data.world(NOVICE);
-        assert_eq!(w.terminal(AT).unwrap().login.unwrap().block, Some(block), "{name}");
+        assert_eq!(
+            w.terminal(AT).unwrap().login.unwrap().block,
+            Some(block),
+            "{name}"
+        );
         let before = save(&w);
         assert!(w.hack_terminal(AT).is_err());
         assert_eq!(save(&w), before);
@@ -649,7 +688,10 @@ fn what_crt_lacks_is_refused_before_it_costs() {
     let data = Scene::new(record(0, &[("unlock", 3), ("maps", 3)], &["amigara"])).load("closed");
     let mut w = data.world(NOVICE);
     let view = w.terminal(AT).unwrap();
-    assert_eq!(view.commands[0].hack.unwrap().block, Some(HackBlock::Failure));
+    assert_eq!(
+        view.commands[0].hack.unwrap().block,
+        Some(HackBlock::Failure)
+    );
     assert_eq!(view.commands[1].hack, None);
     let before = save(&w);
     for option in [0, 1] {

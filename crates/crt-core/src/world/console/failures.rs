@@ -175,7 +175,10 @@ impl World<'_> {
         };
         let mut released = 0;
         for _ in 0..count {
-            let free: Vec<_> = self.around(3).filter(|&p| self.robot_fits(def, p)).collect();
+            let free: Vec<_> = self
+                .around(3)
+                .filter(|&p| self.robot_fits(def, p))
+                .collect();
             if free.is_empty() {
                 break;
             }

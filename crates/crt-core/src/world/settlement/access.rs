@@ -1,9 +1,7 @@
 //! BN's iexamine::cardreader and doors::open_locked_door_rows. A deactivated
 //! turret disappears without counting as a combat kill or dropping loot.
 use super::World;
-use crate::{
-    gates, overmap::Overmap, Direction, Monster, MonsterAttitude, Point, MOVES_PER_TURN,
-};
+use crate::{gates, overmap::Overmap, Direction, Monster, MonsterAttitude, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use std::collections::HashSet;
 

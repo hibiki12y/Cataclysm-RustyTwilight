@@ -178,11 +178,12 @@ fn login_row(
             let all = view.commands.len();
             if attempt.idle > 0 {
                 let some = all.saturating_sub(attempt.idle.into());
-                let works = language.text(
-                    &format!("명령 {all}개 중 {some}개를 쓸 수 있습니다."),
-                    &format!("{some} of {all} commands work."),
-                )
-                .to_owned();
+                let works = language
+                    .text(
+                        &format!("명령 {all}개 중 {some}개를 쓸 수 있습니다."),
+                        &format!("{some} of {all} commands work."),
+                    )
+                    .to_owned();
                 lines = if lines.is_empty() {
                     works
                 } else {

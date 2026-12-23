@@ -6,6 +6,7 @@
 /// least S: a security from here on is never beaten, and no edited save can
 /// make the roll throw billions of dice.
 pub(super) const UNBEATABLE: u64 = 1531;
+const _: () = assert!(UNBEATABLE > 6 * 255);
 
 /// The security that dice, time and lesson all use. Each alert counts twice
 /// here and BN sets no upper limit.
@@ -93,6 +94,5 @@ mod tests {
                 "{security} {skill} {intelligence}"
             );
         }
-        assert!(UNBEATABLE > 6 * 255);
     }
 }

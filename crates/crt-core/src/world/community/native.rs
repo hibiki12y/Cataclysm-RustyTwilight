@@ -267,10 +267,7 @@ impl World<'_> {
         let Some(c) = &self.community else {
             return false;
         };
-        let delivered = |log: &[Action]| {
-            log.iter()
-                .any(|a| matches!(a.event, Event::Delivered(_)))
-        };
+        let delivered = |log: &[Action]| log.iter().any(|a| matches!(a.event, Event::Delivered(_)));
         let tagged = self.items.native_tags.get(&drive);
         tagged.is_some_and(|tags| {
             tags.iter()
@@ -280,9 +277,10 @@ impl World<'_> {
             .native_actions
             .values()
             .any(|log| download(log) == Some(drive) && !delivered(log))
-            || c.state.hospital.as_ref().is_some_and(|p| {
-                p.download.as_ref().is_some_and(|d| d.drive == drive)
-            })
+            || c.state
+                .hospital
+                .as_ref()
+                .is_some_and(|p| p.download.as_ref().is_some_and(|d| d.drive == drive))
             || c.state.npcs.iter().flat_map(Npc::quests).any(|q| {
                 matches!(&q.evidence, Some(QuestEvidence::Field {
                     progress: FieldProgress::Terminal { download: Some(d) }, ..

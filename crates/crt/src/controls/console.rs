@@ -359,7 +359,11 @@ mod tests {
         );
         assert_eq!(game.mission.world.elapsed_moves(), before + u64::from(time));
         // The list is still there, open or locked, and the row is gone.
-        assert!(game.mission.world.terminal(at).map_or(true, |v| v.login.is_none()));
+        assert!(game
+            .mission
+            .world
+            .terminal(at)
+            .map_or(true, |v| v.login.is_none()));
 
         let copy = reload(&game);
         assert_same(&game, &copy, "saved after the attempt");
