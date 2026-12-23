@@ -264,6 +264,15 @@ class Lanes(unittest.TestCase):
         self.assertIn("in_wave(3)", after(world, "gates::SM_DIET", "3"))
         self.assertIn("in_wave(3)", after(world, "gates::SM_DIET", "3", package=False))
         self.assertEqual(after(world, "gates::SM_DIET", "2", package=False), "")
+        # A number can also come in a constant or a table row, and the open wave is as wrong there.
+        row = "pub struct Row {\n    pub wave: u16,\n}\npub const ROW: Row = Row { wave: 3 };\n"
+        named = "const WAVE: u16 = 3;\npub fn named() -> bool {\n    in_wave(WAVE)\n}\n"
+        for package in (True, False):
+            self.assertIn("wave: 3", after(world, ask, ask + row, package))
+            self.assertIn("const WAVE: u16 = 3", after(world, ask, ask + named, package))
+            self.assertIn("reaches(3)", after(world, ask, ask + "pub fn r(w: W) -> bool {\n    w.reaches(3)\n}\n", package))
+        self.assertEqual(after(world, ask, ask + row.replace("3", "2"), package=False), "", "the end of wave 2 writes 2")
+        self.assertEqual(after(world, ask, ask + "const SIZE: u16 = 3;\n"), "", "no wave is asked with it")
         self.assertIn("gates::OPEN", after(world, "SM_DIET", "OPEN"))
         self.assertIn("add a new gate", after(world, "SM_DIET", "SM_OLD"))
         self.assertEqual(after(world, "SM_DIET", "SM_OLD", package=False), "")

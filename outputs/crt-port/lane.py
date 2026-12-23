@@ -255,13 +255,22 @@ def guard(lane, base, package=True):
     if after[:len(before)] != before:
         errors.append(f"{RULES}: a released row of RELEASES changed")
     uses, file = {}, ""
+    # Rules must not name a wave by number, in a call, a table row or a constant: the open wave moves on with the next cut.
+    number = lambda n: package or int(n) >= int(wave or 0)
+
+    def constant(name):
+        """Whether the code asks a wave with this constant."""
+        return git(lane, "grep", "-qE", rf"((in_wave|reaches)\(|\bwave:\s*)(\w+::)*{name}\b", "HEAD", "--", "crates", ok=True) is not None
     for line in git(lane, "diff", "-U0", "--no-renames", base, "HEAD", "--", "crates").splitlines():
         if line.startswith(("--- ", "+++ ")):
             file = line[6:] if line[4:] != "/dev/null" else file
         elif line[:1] in "+-" and file.endswith(".rs") and file != GATES:
             sign = 1 if line[0] == "+" else -1
-            # Rules must not name the open wave itself: it moves on with the next cut.
-            found = [f"in_wave({n})" for n in re.findall(r"\bin_wave\(\s*(\d+)", line) if package or int(n) >= int(wave or 0)] if "/tests" not in file else []
+            found = []
+            if "/tests" not in file:
+                found += [f"{call}({n})" for call, n in re.findall(r"\b(in_wave|reaches)\(\s*(\d+)", line) if number(n)]
+                found += [f"wave: {n}" for n in re.findall(r"\bwave:\s*(\d+)\b", line) if number(n)]
+                found += [f"const {name}: u16 = {n}" for name, n in re.findall(r"\bconst\s+(\w+)\s*:\s*u16\s*=\s*(\d+)\s*;", line) if number(n) and constant(name)]
             found += ["gates::OPEN"] if re.search(r"\bgates::(\{[^}]*)?\bOPEN\b", line) else []
             found += [f"gate {n}" for n in set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", line)) if package and n != "OPEN" and was.get(n, "OPEN") != "OPEN"]
             for use in found:
