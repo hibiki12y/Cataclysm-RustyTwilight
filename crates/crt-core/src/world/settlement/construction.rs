@@ -351,3 +351,123 @@ impl<'a> World<'a> {
         Ok(report)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, path::Path};
+
+    use crate::{world::Wave, Calendar, Catalog, MapSpec, Point, World};
+
+    fn p(x: u16, y: u16) -> Point {
+        Point { x, y }
+    }
+
+    /// All 93 constructions with by-products of the real data give only the
+    /// ids of their list, in the amounts of BN, on or around the survivor's
+    /// square. `finish_with_leftovers` is called directly, so no materials
+    /// are needed. Many seeds cover the random ranges.
+    #[test]
+    fn every_byproduct_list_of_the_data_drops_within_its_ranges() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, _) = Catalog::load_with_maps(&path).unwrap();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".....", ".....", "....."], "fill_ter": "t_dirt",
+        }))
+        .unwrap();
+        let mut base = World::new(spec.build(&data).unwrap(), p(1, 1)).unwrap();
+        base.enable_wave(Wave::CURRENT).unwrap();
+        base.enable_settlement(Calendar::default()).unwrap();
+        let site = p(2, 1);
+        let plans: Vec<_> = data
+            .constructions()
+            .filter(|plan| !data.byproduct_ranges(plan).is_empty())
+            .collect();
+        assert_eq!(plans.len(), 93);
+        let mut zero_glass = BTreeMap::new();
+        for plan in plans {
+            let ranges = data.byproduct_ranges(plan);
+            for seed in 0..20_u64 {
+                let mut w = base.clone();
+                w.settlement.as_mut().unwrap().rolls =
+                    crate::random::Random(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+                let mut cell = w.map.at(site).unwrap();
+                if let Some(id) = &plan.post_terrain {
+                    cell.terrain = data.terrain(id).unwrap();
+                }
+                if let Some(id) = &plan.post_furniture {
+                    cell.furniture = data.furniture(id);
+                }
+                let leftovers = w.finish_with_leftovers(site, plan, cell).unwrap();
+                let mut found = BTreeMap::<String, u32>::new();
+                for item in w.instances().filter(|it| it.position.is_some()) {
+                    let at = item.position.unwrap();
+                    assert!(at.x.abs_diff(1).max(at.y.abs_diff(1)) <= 2, "{}", plan.id);
+                    *found.entry(w.item_id(item.kind).into()).or_default() +=
+                        u32::from(w.pack_charges(item.id).unwrap_or(1));
+                }
+                for (id, n) in &found {
+                    let row = ranges.iter().find(|r| &r.0 == id);
+                    let row = row.unwrap_or_else(|| panic!("{}: {id}", plan.id));
+                    assert!((row.1..=row.2).contains(n), "{}: {id} {n}", plan.id);
+                }
+                for row in &ranges {
+                    assert!(row.1 == 0 || found.contains_key(&row.0), "{}", plan.id);
+                }
+                assert_eq!(leftovers, found.values().sum::<u32>(), "{}", plan.id);
+                if plan.id == "constr_clean_broken_window" {
+                    zero_glass.insert(leftovers, ());
+                }
+            }
+        }
+        assert_eq!(zero_glass.keys().copied().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    /// A hole is a dump spot in BN, and what lands over it falls. With only
+    /// open air around the upper site, the pile ends on the floor below.
+    /// A generated upper floor has its elevation set, so the test sets it.
+    #[test]
+    fn a_pile_moved_over_a_hole_falls_to_the_floor_below() {
+        let tile = |id: &str, flags: &[&str]| {
+            serde_json::json!({"type":"terrain","id":id,"name":id,"symbol":".",
+                "move_cost":2,"flags":flags})
+        };
+        let data = Catalog::from_json(
+            &serde_json::json!([
+                tile("t_dirt", &["FLAT", "TRANSPARENT"]),
+                tile("t_stone", &["FLAT", "TRANSPARENT"]),
+                tile("t_noitem", &["FLAT", "NOITEM"]),
+                tile("t_open_air", &["NO_FLOOR", "TRANSPARENT"]),
+                {"type":"GENERIC","id":"anvil","name":"anvil","weight":"1 g","volume":"1 ml"},
+                {"type":"construction","id":"plain","time":"1 m","post_terrain":"t_stone"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let floor = |rows: [&str; 3], z: i8| {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": rows, "fill_ter": "t_dirt",
+                "terrain": {"n":"t_noitem","a":"t_open_air"},
+            }))
+            .unwrap();
+            let mut map = spec.build(&data).unwrap();
+            map.set_elevation(z);
+            World::new(map, p(1, 1)).unwrap()
+        };
+        let flat = [".....", ".....", "....."];
+        let mut w = floor(flat, 0);
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enter_zone("frontier/1/0", Some(floor(flat, 0))).unwrap();
+        let upper = floor([".aaa.", ".n.a.", ".aaa."], 1);
+        w.enter_zone("level/1/0/1", Some(upper)).unwrap();
+        w.place_item_by_id(p(2, 1), "anvil", 1).unwrap();
+        let recipes = crate::crafting::RecipeCatalog::default();
+        let report = w.construct(p(2, 1), "plain", &BTreeMap::new(), &recipes);
+        assert!(report.unwrap().completed);
+        assert_eq!(w.instances().count(), 0);
+        w.enter_zone("frontier/1/0", None).unwrap();
+        let fell: Vec<_> = w.instances().filter_map(|it| it.position).collect();
+        assert_eq!(fell.len(), 1);
+        assert_ne!(fell[0], p(2, 1));
+    }
+}
