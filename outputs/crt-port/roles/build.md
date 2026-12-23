@@ -5,8 +5,11 @@ Brief: $brief. It names the BN rules with their source lines, the places in CRT,
 GPT check of the brief: $gpt. If the file exists, answer every finding in brief_findings: right or wrong, with the proof from the source.
 Measured BN values: $measured. They win over the brief and over the reading of the source. If they name a commit, take it over first with git cherry-pick. If the plan entry has native_capture "new" and nothing was measured, work from the source and list this under left_out.
 From the agent before you: $previous
+Notes of other packages about this one: $handed
+They say what their authors left to you and how to use their code. Do what belongs to this package when their code is in your lane (state merged, or after you have merged the trunk). Name each note that you did not follow in the summary, with the reason.
 
 1. Port the behaviour, not the text. When the acceptance contradicts BN, follow BN and write the difference into deviations. Such a criterion counts as met when a test shows the behaviour of BN; say so in its evidence.
+   A criterion, or a part of one, that needs another package which is not in the trunk yet counts as met when everything on this side is built, the place where the other one connects exists and is tested, and one line of left_out names that package by its id and says exactly what it must do. Its author gets that line. Say it in the evidence too. This is only for what truly cannot be done now.
 2. Put new rules in new modules (new_files). Put code that does not need World into its own file with its own unit tests. Look for an existing helper before you write one.
 3. Your write set is exclusive_files, new_files, and in the other files only the functions that "regions" names ("+NAME" means: add an entry there). In seam files add registration lines only. Many packages change the same files today, so every other line you touch becomes a conflict. Do not edit README files, todo.md or crates/AGENTS.md: put the text for them into the summary.
 4. The gate of this package is gates::$gate. An earlier campaign, an earlier import and an earlier checkpoint must behave and save as before.

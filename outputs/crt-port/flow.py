@@ -775,6 +775,17 @@ def role_file(l):
     return ROLES / f"{l['role']}.md"
 
 
+def handed(s, k):
+    """What the reports of other packages say about this one: what they left to it, and how it uses their code."""
+    named = re.compile(rf"(?<![\w-]){re.escape(k)}(?![\w-])")
+    found = []
+    for other, p in s["packages"].items():
+        r = p.get("report") or {}
+        lines = [*map(str, r.get("left_out") or []), *re.split(r"(?<=[.;])\s+", str(r.get("summary") or ""))]
+        found += [{"from": other, "state": p["state"], "note": line[:600]} for line in dict.fromkeys(lines) if other != k and named.search(line)]
+    return found
+
+
 def variables(s, l, again):
     k = l["ids"][0] if l["ids"] else ""
     p, t, e = s["packages"].get(k, {}), s["tasks"].get(k, {}), entry(k)
@@ -803,7 +814,7 @@ def variables(s, l, again):
         "findings": show(orders or need_capture or (p.get("findings") if l["role"] != "train" else None) or []), "previous": said or "nothing",
         "measured": show(capture) if capture else "a BN capture is planned but not measured yet: work from the BN source and say so under left_out" if e.get("native_capture") == "new" else "no new BN capture is planned",
         "base": l.get("compare") or l["base"], "branch": l["branch"] or l["base"], "gate": plan.gate_name(k) if e else "none: a repair keeps the gate of the rule that it repairs",
-        "wave": str(s["wave"]),
+        "wave": str(s["wave"]), "handed": show(handed(s, k)) if e else "[]",
         "trunk": TRUNK, "repo": str(REPO), "root": str(ROOT)}
 
 

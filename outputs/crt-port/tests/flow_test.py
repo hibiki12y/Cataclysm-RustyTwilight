@@ -851,6 +851,14 @@ class Flow(unittest.TestCase):
         self.call("status")
         self.call("startable")
 
+    def test_notes_reach_the_package_they_name(self):
+        """What an author leaves to another package, by its id in left_out or in the summary, is shown to the author of that one, and only to that one."""
+        s = {"packages": {"veh-noise": {"state": "merged", "report": {"left_out": ["Imported speakers (b-vehicle-parts)."], "summary": "Horns work. veh-rack must add carried parts; b-vehicle-parts calls noise::play. Done."}},
+                          "veh-rack": {"state": "building"}, "veh-rack-two": {"state": "todo", "report": {"left_out": None, "summary": None}}}}
+        self.assertEqual([r["note"] for r in flow.handed(s, "veh-rack")], ["veh-rack must add carried parts;"])
+        self.assertEqual(flow.handed(s, "b-vehicle-parts"), [{"from": "veh-noise", "state": "merged", "note": n} for n in ("Imported speakers (b-vehicle-parts).", "b-vehicle-parts calls noise::play.")])
+        self.assertEqual([flow.handed(s, k) for k in ("veh-noise", "vehicle-parts", "veh-rack-two")], [[], [], []])
+
     def test_role_texts(self):
         """Every variable that a role text uses exists. An unknown one would reach the agents as "$name"."""
         flow.ROLES = HERE.parent / "roles"
