@@ -235,7 +235,10 @@ impl<'a> World<'a> {
         gun: &TurretGun<'_>,
     ) -> Option<Item> {
         if !gun.tanks {
-            return gun.item.and_then(|id| self.mounted_load(id).1).map(|l| l.0);
+            return gun
+                .item
+                .and_then(|id| self.mounted_load(id).rounds)
+                .map(|l| l.0);
         }
         let (_, part) = self.turret_part(at).ok()?;
         let data = &self.fleet.as_ref()?.data;
@@ -259,7 +262,7 @@ impl<'a> World<'a> {
     /// Rounds that the turret can draw on now.
     pub(in crate::world) fn turret_rounds(&self, at: TurretRef, gun: &TurretGun<'_>) -> u64 {
         if !gun.tanks {
-            let load = gun.item.and_then(|id| self.mounted_load(id).1);
+            let load = gun.item.and_then(|id| self.mounted_load(id).rounds);
             return load.map_or(0, |l| u64::from(l.1));
         }
         let Ok((v, _)) = self.turret_part(at) else {
@@ -330,8 +333,7 @@ impl<'a> World<'a> {
             .any(|p| p.offset == part.offset && data.parts()[&p.part].flags.contains("MANUAL"));
         let aboard = self.boarded_vehicle().is_some_and(|b| b.id == v.id);
         let fleet = self.fleet.as_ref().expect("turrets");
-        let driving =
-            aboard && !fleet.state.passenger_only && v.seat(data) == Some(self.player);
+        let driving = aboard && !fleet.state.passenger_only && v.seat(data) == Some(self.player);
         let here = self.player == square;
         if driving && !manual {
             return Ok(TurretPost::Controls);
@@ -414,7 +416,7 @@ impl<'a> World<'a> {
         let catalog = self.map.catalog();
         let magazine = gun
             .item
-            .and_then(|id| self.mounted_load(id).0)
+            .and_then(|id| self.mounted_load(id).magazine)
             .map(|m| m.1)
             .or_else(|| {
                 let name = gun.stats.default_magazine.as_ref()?;
@@ -449,8 +451,7 @@ impl<'a> World<'a> {
         let kind = self.turret_gun(at).ok().context("no turret")?.kind;
         let part = &self.vehicle(at.vehicle).context("no vehicle")?.parts[at.part];
         ensure!(
-            part.systems.turret.is_none()
-                && self.instance(gun).is_some_and(|it| it.kind == kind),
+            part.systems.turret.is_none() && self.instance(gun).is_some_and(|it| it.kind == kind),
             "wrong gun for this turret"
         );
         self.store_cargo(gun)?;
@@ -477,7 +478,7 @@ impl<'a> World<'a> {
             !gun.tanks && gun.stats.accepts_ammo(stats),
             "wrong round for this turret"
         );
-        let installed = gun.item.and_then(|id| self.mounted_load(id).0);
+        let installed = gun.item.and_then(|id| self.mounted_load(id).magazine);
         let mut magazine = None;
         let capacity = if let Some((_, mag)) = installed {
             catalog
@@ -573,7 +574,8 @@ impl<'a> World<'a> {
             return Err(TurretFault::NoUnload);
         }
         let id = gun.item.ok_or(TurretFault::Empty)?;
-        let (magazine, load) = self.mounted_load(id);
+        let held = self.mounted_load(id);
+        let (magazine, load) = (held.magazine, held.rounds);
         if magazine.is_none() && load.is_none() {
             return Err(TurretFault::Empty);
         }
@@ -663,7 +665,9 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             "wrong turret gun"
         );
         if let Some(liquid) = &state.liquid {
-            let (_, gun) = catalog.mounted_gun(item.kind).context("unknown turret gun")?;
+            let (_, gun) = catalog
+                .mounted_gun(item.kind)
+                .context("unknown turret gun")?;
             let round = catalog
                 .item_kind(liquid)
                 .and_then(|kind| catalog.turret_ammo(kind));

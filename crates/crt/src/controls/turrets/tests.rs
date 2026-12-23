@@ -10,9 +10,7 @@ use crate::{
     mission::Start,
     view::panels,
 };
-use crt_core::{
-    vehicles::VehicleAction, Direction, MapSpec, Point, Survivor, Wave, World,
-};
+use crt_core::{vehicles::VehicleAction, Direction, MapSpec, Point, Survivor, Wave, World};
 use serde_json::json;
 
 fn open() -> Command {
@@ -116,7 +114,10 @@ fn a_turret_is_aimed_from_the_driver_seat_and_replays() {
     table.done(aim(row), &mut game);
     let cursor = game.map_cursor().unwrap().at;
     for screen in frames(&game) {
-        assert!(screen.contains("AIM") || screen.contains("조준"), "{screen}");
+        assert!(
+            screen.contains("AIM") || screen.contains("조준"),
+            "{screen}"
+        );
     }
     let free = game.commands().len();
     let start = game.mission.world.elapsed_moves();
@@ -129,7 +130,10 @@ fn a_turret_is_aimed_from_the_driver_seat_and_replays() {
     assert!(game.commands().len() > free);
     assert!(game.mission.world.elapsed_moves() > start);
     for screen in frames(&game) {
-        assert!(screen.contains("포탑") || screen.contains("urret"), "{screen}");
+        assert!(
+            screen.contains("포탑") || screen.contains("urret"),
+            "{screen}"
+        );
     }
     let saved = json!(game.mission.world.snapshot().unwrap());
     let copy = replayed(&game);

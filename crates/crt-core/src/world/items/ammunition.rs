@@ -40,6 +40,14 @@ pub(super) struct Ammunition {
     pub(super) installed: BTreeMap<u64, Installed>,
 }
 
+/// What a turret gun holds.
+pub(in crate::world) struct MountedLoad {
+    /// The id and type of its magazine.
+    pub magazine: Option<(u64, Item)>,
+    /// The type and number of the rounds in the magazine or in the gun.
+    pub rounds: Option<(Item, u16)>,
+}
+
 impl Ammunition {
     pub(super) fn has_payload(&self, id: u64) -> bool {
         self.installed.contains_key(&id) || self.loads.contains_key(&id)
@@ -654,11 +662,7 @@ impl World<'_> {
         Ok((cost / 2).clamp(1, 200))
     }
 
-    /// The magazine of a turret gun and the rounds in it or in the gun.
-    pub(in crate::world) fn mounted_load(
-        &self,
-        weapon: u64,
-    ) -> (Option<(u64, Item)>, Option<(Item, u16)>) {
+    pub(in crate::world) fn mounted_load(&self, weapon: u64) -> MountedLoad {
         let magazine = self
             .items
             .ammo
@@ -667,12 +671,15 @@ impl World<'_> {
             .map(|m| (m.id, m.batch.kind));
         let holder = magazine.map_or(weapon, |m| m.0);
         let load = self.items.ammo.loads.get(&holder);
-        (magazine, load.map(|l| (l.ammo, l.rounds)))
+        MountedLoad {
+            magazine,
+            rounds: load.map(|l| (l.ammo, l.rounds)),
+        }
     }
 
     #[cfg_attr(not(test), allow(dead_code))] // Used by `load_turret`.
     pub(in crate::world) fn set_mounted_load(&mut self, weapon: u64, ammo: Item, rounds: u16) {
-        let holder = self.mounted_load(weapon).0.map_or(weapon, |m| m.0);
+        let holder = self.mounted_load(weapon).magazine.map_or(weapon, |m| m.0);
         if rounds == 0 {
             self.items.ammo.loads.remove(&holder);
         } else {
@@ -681,7 +688,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn take_mounted_rounds(&mut self, weapon: u64, count: u16) {
-        let holder = self.mounted_load(weapon).0.map_or(weapon, |m| m.0);
+        let holder = self.mounted_load(weapon).magazine.map_or(weapon, |m| m.0);
         if let Some(load) = self.items.ammo.loads.get_mut(&holder) {
             load.rounds = load.rounds.saturating_sub(count);
             if load.rounds == 0 {
@@ -697,7 +704,10 @@ impl World<'_> {
         let kind = self.cargo_item(weapon).ok_or(Outcome::NoGun)?.kind;
         let gun = self.mounted_stats(weapon, kind).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
-        let (magazine, load) = self.mounted_load(weapon);
+        let MountedLoad {
+            magazine,
+            rounds: load,
+        } = self.mounted_load(weapon);
         if let Some((id, mag)) = magazine {
             let def = self.item_definition(mag).expect("installed magazine");
             let position = self.return_location(def.volume_for(1))?;

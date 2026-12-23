@@ -1,9 +1,10 @@
 //! Vehicle turrets fired and loaded by the survivor, with the guns and rounds
 //! of BN and small made-up vehicles.
 use crt_core::{
-    DamageType,
     vehicles::{TurretFault, TurretPost, TurretRef, VehicleAction, VehicleCatalog, VehicleWork},
-    Calendar, Catalog, Direction::East, MapSpec, Point, Survivor, Wave, World,
+    Calendar, Catalog, DamageType,
+    Direction::East,
+    MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -26,12 +27,32 @@ fn part(id: &str, item: &str, location: &str, flags: &[&str]) -> Value {
 /// and a tank stand.
 fn cars(turret: &str, mount: &str) -> VehicleCatalog {
     let mut rows = vec![
-        part("frame", "frame", "structure", &["MOUNTABLE", "INITIAL_PART"]),
-        part("bench", "frame", "center", &["SEAT", "BOARDABLE", "CONTROLS"]),
+        part(
+            "frame",
+            "frame",
+            "structure",
+            &["MOUNTABLE", "INITIAL_PART"],
+        ),
+        part(
+            "bench",
+            "frame",
+            "center",
+            &["SEAT", "BOARDABLE", "CONTROLS"],
+        ),
         part("turret_mount", "turret_mount", "center", &["TURRET_MOUNT"]),
-        part("manual_mount", "frame", "center", &["TURRET_MOUNT", "MANUAL"]),
+        part(
+            "manual_mount",
+            "frame",
+            "center",
+            &["TURRET_MOUNT", "MANUAL"],
+        ),
         part("glass", "frame", "center", &["OBSTACLE", "OPAQUE"]),
-        part("designator", "frame", "center", &["TURRET_MOUNT", "LASER_DESIGNATOR"]),
+        part(
+            "designator",
+            "frame",
+            "center",
+            &["TURRET_MOUNT", "LASER_DESIGNATOR"],
+        ),
         part("battery", "storage_battery", "fuel_source", &[]),
         part("tank", "metal_tank", "fuel_source", &["FLUIDTANK"]),
     ];
@@ -71,7 +92,10 @@ fn p(x: u16, y: u16) -> Point {
 
 const SEAT: Point = Point { x: 10, y: 10 };
 const TURRET: Point = Point { x: 11, y: 10 };
-const AT: TurretRef = TurretRef { vehicle: 1, part: 4 };
+const AT: TurretRef = TurretRef {
+    vehicle: 1,
+    part: 4,
+};
 
 /// A new campaign on an open floor, before any vehicle stands there.
 fn fresh(turret: &str, mount: &str) -> World<'static> {
@@ -310,7 +334,10 @@ fn the_laser_designator_quarters_the_spread_for_one_kilojoule() {
     };
     let mut w = lit(100);
     let shown = w.turret_preview(AT, p(20, 10)).unwrap().dispersion;
-    let plain = loaded_m249().turret_preview(AT, p(20, 10)).unwrap().dispersion;
+    let plain = loaded_m249()
+        .turret_preview(AT, p(20, 10))
+        .unwrap()
+        .dispersion;
     assert!(shown.abs_diff(plain / 4) <= 1, "{shown} {plain}");
     let before = w.vehicle_network_charge_j(1).unwrap();
     let report = w.fire_turret(AT, p(20, 10)).unwrap();

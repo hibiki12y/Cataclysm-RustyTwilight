@@ -280,7 +280,10 @@ fn tell_shots(session: &mut Session, report: &TurretReport) {
                 )
                 .to_owned(),
             1 => lang
-                .text("포탑 발사: {f}발 중 {h}발 명중", "Turret fired: {h} of {f} hit")
+                .text(
+                    "포탑 발사: {f}발 중 {h}발 명중",
+                    "Turret fired: {h} of {f} hit",
+                )
                 .to_owned(),
             _ => lang
                 .text(

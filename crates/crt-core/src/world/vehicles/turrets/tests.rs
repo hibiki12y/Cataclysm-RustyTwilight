@@ -52,7 +52,8 @@ fn park(flag: &str) -> World<'static> {
     w.prepare_advanced_gun_mods().unwrap();
     w.prepare_burst_fire().unwrap();
     w.enable_vehicles(&cars, Calendar::default()).unwrap();
-    w.spawn_vehicle("rig", Point { x: 3, y: 4 }, East, 0).unwrap();
+    w.spawn_vehicle("rig", Point { x: 3, y: 4 }, East, 0)
+        .unwrap();
     w
 }
 
@@ -128,10 +129,7 @@ fn a_manual_turret_is_fired_by_hand_from_its_square() {
     let bat = armed.instances().next().unwrap().id;
     armed.wield_starting_item(bat).unwrap();
     armed.reload_turret(AT).unwrap();
-    assert_eq!(
-        armed.fire_turret(AT, target),
-        Err(TurretFault::ArmedHands)
-    );
+    assert_eq!(armed.fire_turret(AT, target), Err(TurretFault::ArmedHands));
     w.player = Point { x: 2, y: 4 };
     assert_eq!(w.fire_turret(AT, target), Err(TurretFault::HandOnly));
 }

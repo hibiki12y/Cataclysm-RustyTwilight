@@ -128,11 +128,7 @@ impl<'a> World<'a> {
     }
 
     /// The stats of a turret gun, carried for the moment or in its mount.
-    pub(in crate::world) fn mounted_stats(
-        &self,
-        id: u64,
-        kind: Item,
-    ) -> Option<Cow<'a, GunStats>> {
+    pub(in crate::world) fn mounted_stats(&self, id: u64, kind: Item) -> Option<Cow<'a, GunStats>> {
         let data = self.map.catalog();
         if !self.gun_mods_enabled() {
             return data.mounted_gun(kind).map(|(_, gun)| Cow::Borrowed(gun));
@@ -147,9 +143,7 @@ impl<'a> World<'a> {
                 .map(|(_, b)| b.damage)
                 .or_else(|| self.cargo_damage(id))?;
             let max = self.item_definition(kind)?.gun_durability;
-            let level = max.map_or(0, |d| {
-                crate::catalog::damage_level(damage, d.max_damage)
-            });
+            let level = max.map_or(0, |d| crate::catalog::damage_level(damage, d.max_damage));
             if level > 0 {
                 gun.to_mut().wear_level = level;
             }

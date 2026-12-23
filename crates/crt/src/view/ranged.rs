@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use crt_core::{
-    vehicles::TurretFault, AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, ShotLine,
-    ShotStop, World,
+    vehicles::TurretFault, AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview,
+    RangedWeaponState, ShotLine, ShotStop, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -55,7 +55,10 @@ pub(crate) fn turret_fault(language: Language, fault: TurretFault, tanks: bool) 
     let (ko, en) = match fault {
         NoPower { need_kj, .. } => {
             return language
-                .text("전력이 부족합니다: {} kJ 필요", "Not enough power: needs {} kJ")
+                .text(
+                    "전력이 부족합니다: {} kJ 필요",
+                    "Not enough power: needs {} kJ",
+                )
                 .replace("{}", &need_kj.to_string())
         }
         Broken => ("부서진 포탑입니다.", "The turret is broken."),
@@ -74,9 +77,15 @@ pub(crate) fn turret_fault(language: Language, fault: TurretFault, tanks: bool) 
             "포탑 칸에 서야 쏠 수 있습니다.",
             "You must stand at this turret to fire it.",
         ),
-        ArmedHands => ("손에 든 무기를 먼저 내리세요.", "Put away your weapon first."),
+        ArmedHands => (
+            "손에 든 무기를 먼저 내리세요.",
+            "Put away your weapon first.",
+        ),
         OutOfReach => ("포탑 옆에서 하세요.", "Stand next to the turret."),
-        NoMagazine => ("맞는 탄약이나 탄창이 없습니다.", "No fitting ammo or magazine."),
+        NoMagazine => (
+            "맞는 탄약이나 탄창이 없습니다.",
+            "No fitting ammo or magazine.",
+        ),
         Full => ("이미 가득 찼습니다.", "It is already full."),
         Empty => ("장전된 탄약이 없습니다.", "It is not loaded."),
         TanksOnly => (

@@ -11,8 +11,8 @@ use super::{
     Dispersion, RangedPreview, Shot,
 };
 use crate::{
-    world::{combat::Marksman, vehicles::TurretGun},
     vehicles::{TurretFault, TurretPost, TurretRef},
+    world::{combat::Marksman, vehicles::TurretGun},
     Point, ShotStats, World,
 };
 
@@ -108,12 +108,13 @@ impl<'a> World<'a> {
         stats.range = self.turret_range(at, &gun);
         let requested = self.turret_shots(&gun);
         let required = u64::from(gun.required());
-        let shots = if required == 0 {
-            requested
-        } else {
-            let loaded = self.turret_rounds(at, &gun) / required;
-            requested.min(u16::try_from(loaded).unwrap_or(u16::MAX))
-        };
+        // A gun that takes no rounds is not limited by them.
+        let shots = self
+            .turret_rounds(at, &gun)
+            .checked_div(required)
+            .map_or(requested, |loaded| {
+                requested.min(u16::try_from(loaded).unwrap_or(u16::MAX))
+            });
         let square = self.turret_square(at).ok_or(TurretFault::Unsupported)?;
         let skill = if computer {
             COMPUTER_SKILL
@@ -174,9 +175,7 @@ impl<'a> World<'a> {
                     .saturating_sub(reduction.saturating_mul(u32::from(skill)))
                     .max(minimum);
             }
-            let spent = gun
-                .item
-                .is_some_and(|id| self.turret_chamber_spent(id));
+            let spent = gun.item.is_some_and(|id| self.turret_chamber_spent(id));
             cost.saturating_add(if spent { 50 } else { 0 })
         };
         let preview = RangedPreview {
@@ -465,9 +464,7 @@ impl<'a> World<'a> {
                 self.practice("gun", 6, 10);
             }
             let base: i32 = if gun.stats.str_draw { 45 } else { 130 };
-            let volume = base
-                .saturating_add(gun.stats.mounts.loudness)
-                .clamp(0, 255) as u8;
+            let volume = base.saturating_add(gun.stats.mounts.loudness).clamp(0, 255) as u8;
             self.noise(square, volume, self.elapsed_moves);
         }
         Ok(TurretShot {

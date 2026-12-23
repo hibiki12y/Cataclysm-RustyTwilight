@@ -402,13 +402,7 @@ impl World<'_> {
 
     /// ranged::get_pellet_target: each pellet gets a square of its own around
     /// the square of the shell, and whoever stands there is its target.
-    fn pellet_line(
-        &self,
-        from: Point,
-        shell: &Line,
-        half_angle: u16,
-        rolls: &mut Random,
-    ) -> Line {
+    fn pellet_line(&self, from: Point, shell: &Line, half_angle: u16, rolls: &mut Random) -> Line {
         let square = if half_angle == 0 {
             shell.end
         } else {
@@ -446,6 +440,7 @@ impl World<'_> {
 
     /// Trace one projectile. `by` selects the graded rules; without it the
     /// flight and its draws are those of earlier campaigns.
+    #[allow(clippy::too_many_arguments)]
     fn flight(
         &self,
         muzzle: Muzzle,
