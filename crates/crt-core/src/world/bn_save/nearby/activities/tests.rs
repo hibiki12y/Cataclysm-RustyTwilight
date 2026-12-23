@@ -114,7 +114,7 @@ fn a_row_takes_only_the_front_of_the_queue() {
 }
 
 /// A row with a misspelled id would never run, and an id in two rows would
-/// be read twice. The seven types that CRT imports must stay registered.
+/// be read twice. The types that CRT imports must stay registered.
 #[test]
 fn every_row_names_real_types() {
     let mut ids = BTreeSet::new();
@@ -130,6 +130,7 @@ fn every_row_names_real_types() {
         "ACT_SHEAR",
         "ACT_STASH",
         "ACT_STUDY_SPELL",
+        "ACT_CRAFT",
     ] {
         assert!(ids.contains(id), "{id}");
     }

@@ -12,6 +12,8 @@ use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+pub(in crate::world) use craft::NativeCraft;
+
 /// Where a row stands in the save.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
@@ -48,8 +50,13 @@ struct Row {
     read: Reader,
 }
 
-/// These seven readers write their own warnings, so they never fail here.
+/// Only the reader of a craft can fail. The others write their own warnings.
 static ROWS: &[Row] = &[
+    Row {
+        ids: &["ACT_CRAFT"],
+        paused: true,
+        read: Reader::Records(craft::read),
+    },
     Row {
         ids: &["ACT_TRAIN"],
         paused: true,

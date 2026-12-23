@@ -106,6 +106,7 @@ impl Inventory<'_> {
             // The constructor marks every gun and tool without a built-in
             // magazine. BN never reads the mark.
             "magazine_converted" => true,
+            "craft_tools_fully_prepaid" => row.unfinished(),
             // CRT cannot fire some guns, and then neither has a meaning.
             "item::mode" | "dirt" => {
                 row.def.kind == "GUN" || self.data.gun_stats(row.kind).is_some()
@@ -151,7 +152,8 @@ impl Inventory<'_> {
     /// count cannot stand for it.
     pub(in crate::world::bn_save) fn keeps_state(&self, raw: &Value) -> Result<bool> {
         let row = Row::read(raw, self.data, self.native_world, 0)?;
-        let keeps = row.conjured().is_some()
+        let keeps = row.unfinished()
+            || row.conjured().is_some()
             || row.burnt()? > 0
             || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
@@ -287,6 +289,7 @@ mod tests {
             items: Budget::new(ImportLimit::WorldItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: 0,
+            parts: Inventory::part_room(),
             owner: None,
         };
         let (mut guns, mut typed) = (0, 0);
@@ -330,6 +333,7 @@ mod tests {
                 items: Budget::new(ImportLimit::WorldItems),
                 read: Budget::new(ImportLimit::ReadRecords),
                 state_bytes: usize::MAX,
+                parts: Inventory::part_room(),
                 owner,
             };
             let raw = json!({"typeid":"hammer","item_vars":{"activity_var":name}});

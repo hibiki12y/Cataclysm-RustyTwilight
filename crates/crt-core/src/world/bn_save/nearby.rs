@@ -16,6 +16,7 @@ mod husbandry;
 mod journal;
 mod lesson;
 mod limits;
+pub(in crate::world) use activities::NativeCraft;
 pub(in crate::world::bn_save) use limits::{check_values, Budget};
 pub use limits::{ImportLimit, LimitExceeded};
 pub(in crate::world) use limits::{MAX_AREAS, MAX_NEW_OBJECTS};
@@ -576,6 +577,7 @@ impl BnSave {
             items: Budget::new(ImportLimit::WorldItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: MAX_STATE_BYTES,
+            parts: Inventory::part_room(),
             owner: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::UI_LOOT_SORTING))

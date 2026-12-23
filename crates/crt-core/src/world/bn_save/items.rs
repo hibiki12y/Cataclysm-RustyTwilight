@@ -47,6 +47,8 @@ pub(super) struct Inventory<'a> {
     /// Room left for records of item variables. Unlike too many items, more
     /// text than this does not stop the import.
     pub(super) state_bytes: usize,
+    /// Room left for the ingredients of unfinished items.
+    pub(super) parts: super::nearby::Budget,
     /// The name of the survivor, whose mark on fetched items CRT writes as
     /// its own. None leaves every mark as BN saved it.
     pub(super) owner: Option<&'a str>,
@@ -186,7 +188,12 @@ impl Inventory<'_> {
         let mut gear = StartingItem {
             id: row.id.to_owned(),
             count: 1,
-            charges: count(raw)?,
+            // BN raises a negative batch to zero. The work reads it.
+            charges: if row.unfinished() {
+                None
+            } else {
+                count(raw)?
+            },
             mission_uid: mission_tag(raw.get("mission_id"))?,
             flags: flag.into_iter().map(str::to_owned).collect(),
             native: self.unread_state(&row),
@@ -198,6 +205,13 @@ impl Inventory<'_> {
         }
         self.read_burnt(&row, &mut gear)?;
         self.read_wear(&row, &mut gear)?;
+        if row.unfinished() {
+            // The counter is progress and the tags come from an ingredient:
+            // no timer and no food rule applies.
+            self.read_craft(&row, &mut gear);
+            self.read_package(&row, &mut gear)?;
+            return Ok(gear);
+        }
         self.read_faults(&row, &mut gear)?;
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;

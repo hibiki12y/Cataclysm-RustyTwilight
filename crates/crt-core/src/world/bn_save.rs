@@ -106,6 +106,12 @@ pub struct BnSave {
         deserialize_with = "crate::present",
         skip_serializing_if = "Option::is_none"
     )]
+    craft: Option<nearby::NativeCraft>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pet_play_activity: Option<super::dogs::NativePlay>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
@@ -419,6 +425,7 @@ impl BnSave {
             items: Budget::new(ImportLimit::CarriedItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: items::MAX_STATE_BYTES,
+            parts: Inventory::part_room(),
             owner: wave
                 .reaches(super::gates::UI_LOOT_SORTING)
                 .then_some(player.name.as_str()),
@@ -545,6 +552,7 @@ impl BnSave {
             missions,
             native_lesson: None,
             spell_study: None,
+            craft: None,
             pet_play_activity: None,
             turn,
             name: player.name,
@@ -725,6 +733,7 @@ impl BnSave {
                             .iter()
                             .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
+                            && (s.craft.is_none() || valid_craft_item(item, save))
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
                             // The importer resumes no running tool yet.
@@ -759,8 +768,28 @@ impl BnSave {
                 );
                 gear(&item.gun_mods, budget, depth + 1, save)?;
                 gear(&item.contents, budget, depth + 1, save)?;
+                if let Some(craft) = item.native.as_ref().and_then(|s| s.craft.as_ref()) {
+                    // Ingredients have a room of their own, as when BN is read.
+                    let mut room = Inventory::part_room();
+                    ensure!(
+                        craft
+                            .parts
+                            .iter()
+                            .all(|p| p.shield_side.is_none() && p.water_poison.is_none()),
+                        "invalid imported BN ingredient"
+                    );
+                    gear(&craft.parts, &mut room, depth + 1, save)?;
+                }
             }
             Ok(())
+        }
+        fn valid_craft_item(item: &StartingItem, save: &BnSave) -> bool {
+            save.in_wave(super::gates::B_CRAFT_IN_PROGRESS_IMPORT)
+                && item.id == "craft"
+                && item.charges.is_none()
+                && item.ammo.is_none()
+                && item.magazine.is_none()
+                && item.container.is_none()
         }
         let p = &self.profile;
         let stats = &p.stats;
@@ -834,6 +863,9 @@ impl BnSave {
         }
         if let Some(study) = &self.spell_study {
             study.validate(self)?;
+        }
+        if let Some(craft) = self.craft {
+            self.validate_native_craft(craft)?;
         }
         let mut remaining = Budget::new(ImportLimit::WorldItems);
         for area in self.native_areas() {
@@ -1103,6 +1135,11 @@ impl BnSave {
         fn contains_mask(items: &[StartingItem]) -> bool {
             items.iter().any(|item| {
                 item.gas_mask.is_some()
+                    || item
+                        .native
+                        .as_ref()
+                        .and_then(|s| s.craft.as_ref())
+                        .is_some_and(|c| contains_mask(&c.parts))
                     || contains_mask(&item.contents)
                     || contains_mask(&item.gun_mods)
             })

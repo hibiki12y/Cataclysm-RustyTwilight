@@ -17,14 +17,25 @@ fn conjured(raw: &Value) -> bool {
 /// Take every conjured item out of `raw` at any depth, and tell whether there
 /// was one. `children` reports contents of another shape later.
 fn remove_conjured(raw: &mut Value) -> bool {
+    // The ingredients of unfinished work are items too.
+    let mut removed = false;
+    if super::components::holds_work(raw) {
+        if let Some(Value::Array(parts)) = raw.get_mut("components") {
+            removed = remove_from(parts);
+        }
+    }
     let contents = match raw.get_mut("contents") {
         Some(Value::Array(items)) => Some(items),
         Some(Value::Object(pockets)) => pockets.get_mut("items").and_then(Value::as_array_mut),
         _ => None,
     };
-    let Some(items) = contents else {
-        return false;
-    };
+    match contents {
+        Some(items) => remove_from(items) | removed,
+        None => removed,
+    }
+}
+
+fn remove_from(items: &mut Vec<Value>) -> bool {
     let before = items.len();
     items.retain(|item| !conjured(item));
     let mut removed = items.len() < before;
