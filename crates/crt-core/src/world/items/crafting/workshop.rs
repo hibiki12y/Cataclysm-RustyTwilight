@@ -6,8 +6,8 @@ mod weapons;
 use super::{history::Part, World};
 use crate::{
     crafting::{
-        Adjustment, Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice,
-        RepairOutcome, RepairResult, TailoringPreview, Usage, WorkReport,
+        Adjustment, Consumption, ItemWork, Lesson, RecipeCatalog, Recovery, RepairChance,
+        RepairChoice, RepairOutcome, RepairResult, TailoringPreview, Usage, WorkReport,
     },
     random::Random,
     Direction, Point,
@@ -115,7 +115,8 @@ impl World<'_> {
             self.elapsed_moves == 0 && self.items.workshop.is_none(),
             "workshop rules require a fresh world"
         );
-        let rules = self.map().catalog().recipe_catalog()?.workshop_rules;
+        let learning = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
+        let rules = self.map().catalog().recipe_catalog()?.rules(learning);
         self.items.workshop = Some(Workshop {
             seed,
             rules,
@@ -593,8 +594,9 @@ impl World<'_> {
         budget: u32,
         known: &BTreeSet<String>,
     ) -> Result<()> {
+        let learning = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
         ensure!(
-            recipes.workshop_rules == self.items.workshop.as_ref().unwrap().rules,
+            recipes.rules(learning) == self.items.workshop.as_ref().unwrap().rules,
             "workshop catalog changed"
         );
         let id = report.item;
@@ -710,6 +712,15 @@ impl World<'_> {
                 report.recovery = Some(recovery);
                 if let Some(skill) = &report.skill {
                     report.practice = self.practice(skill, u32::from(difficulty) * 2, difficulty);
+                }
+                // BN asks for the lesson last, so practice counts first.
+                if let Some((id, lesson)) =
+                    self.parts_lesson(recipes, &report.kind, known, &mut rng)
+                {
+                    report.lesson = Some(lesson);
+                    if lesson == Lesson::Learned {
+                        report.learned.insert(id);
+                    }
                 }
             }
         }

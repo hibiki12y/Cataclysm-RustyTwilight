@@ -658,5 +658,6 @@ fn report(work: &Work<'_>, moves: u32) -> CraftReport {
         consumption: work.spent.clone(),
         completed: false,
         outcome: None,
+        recall: None,
     }
 }

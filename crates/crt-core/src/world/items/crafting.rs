@@ -264,6 +264,7 @@ impl World<'_> {
                 consumption: Consumption::default(),
                 completed: false,
                 outcome: None,
+                recall: None,
             });
         }
         let destination = self.product_square()?;
@@ -286,6 +287,7 @@ impl World<'_> {
             consumption,
             completed: false,
             outcome: None,
+            recall: None,
         };
         if budget.is_some() {
             self.items.craft = None;

@@ -3,7 +3,7 @@
 use super::World;
 use crate::{
     crafting::{Component, Consumption, RecipeCatalog, Requirements, Usage},
-    Freshness, Item,
+    Freshness, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeMap;
@@ -317,6 +317,13 @@ impl World<'_> {
         self.plan_requirements(recipes, requirements, batch, false)
     }
 
+    /// Whether work can use a thing that lies at `position`, or is carried.
+    pub(super) fn within_reach(&self, position: Option<Point>, underfoot: bool) -> bool {
+        position.map_or(true, |p| {
+            (!underfoot || p == self.player) && self.can_access_items(p)
+        })
+    }
+
     pub(in crate::world) fn plan_requirements(
         &self,
         recipes: &RecipeCatalog,
@@ -338,10 +345,7 @@ impl World<'_> {
         );
         let mut stock = Vec::new();
         for (first, placed) in self.items.batches() {
-            if placed
-                .position
-                .is_some_and(|p| (underfoot && p != self.player) || !self.can_access_items(p))
-            {
+            if !self.within_reach(placed.position, underfoot) {
                 continue;
             }
             let name = self.item_id(placed.kind);
