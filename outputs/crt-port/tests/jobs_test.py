@@ -183,10 +183,13 @@ class Pool(unittest.TestCase):
             self.assertEqual(jobs.running(self.room), [])
 
     def test_owner_takes_memory(self):
-        """The owner takes 34 of 57 GiB with 3 GiB/s, more than twice as fast as a real training. Our commands stop, start again later and all end well. 100 MB stand for 1 GiB."""
+        """The owner takes 34 of 57 GiB with 3 GiB/s, more than twice as fast as a real training. Our commands stop, start again later and all end well. 100 MB stand for 1 GiB.
+
+        The commands hold their memory until the test lets them go. With commands that end by themselves the memory
+        was often never short while one still ran, and then there was nothing to give back."""
         scale = {"reserve": 3, "shed": 2.2, "shed_all": 1.5, "cpus": 400}
         os.environ["CRT_POOL"] = json.dumps(self.limits | scale)
-        owner, low, over = [0.], [], threading.Event()
+        owner, low, over, go = [0.], [], threading.Event(), self.room / "go"
 
         def machine():
             while not over.is_set():
@@ -194,6 +197,19 @@ class Pool(unittest.TestCase):
                 low.append(free)
                 self.show(max(free, 0))
                 time.sleep(.05)
+
+        def full(least=4, still=1.5):
+            """The commands that run, when all of them hold their memory and no other one has started for a moment."""
+            now, since = None, time.time()
+
+            def settled():
+                nonlocal now, since
+                rows = jobs.running(self.room)
+                bosses = sorted(j["boss"] for j in rows)
+                if bosses != now or not all(j["use"] >= .25 for j in rows):
+                    now, since = bosses, time.time()
+                return len(rows) >= least and time.time() - since >= still and rows
+            return self.until(settled, 60)
 
         watch = threading.Thread(target=machine)
         self.show(5.7)
@@ -203,17 +219,20 @@ class Pool(unittest.TestCase):
         watch.start()
         try:
             words = [("cargo check -p x", .28), ("cargo test -p crt-core --lib", .4)]
-            people = [self.start(sys.executable, "-c", HOG, words[i % 2][1], 4, words[i % 2][0]) for i in range(16)]
-            time.sleep(3)
+            hog = HOG.replace("time.sleep(float(sys.argv[2]))", "import os\nwhile not os.path.exists(sys.argv[2]):time.sleep(.05)")
+            people = [self.start(sys.executable, "-c", hog, words[i % 2][1], go, words[i % 2][0]) for i in range(16)]
+            busy = len(full())
             calm = min(low)
-            busy = len(jobs.running(self.room))
             while owner[0] < 3.4:
                 owner[0] += .03
                 time.sleep(.1)
-            time.sleep(1)
+            self.until(lambda: len(jobs.running(self.room)) < busy and low[-1] >= scale["shed"], 60)
             owner[0] = .5
+            full()
+            go.touch()
             text = "".join(p.communicate(timeout=60)[1] for p in people)
         finally:
+            go.touch()
             over.set()
             watch.join()
         self.assertEqual({p.returncode for p in people}, {0})
