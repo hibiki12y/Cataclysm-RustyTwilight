@@ -171,9 +171,8 @@ fn the_catalog_reads_the_throwing_data_of_bn_and_the_mods() {
         rows(&data_dir(dir), &mut all);
         techniques(all).unwrap()
     };
-    let count = |c: &Catalog, f: fn(&crt_core::Technique) -> bool| {
-        c.techniques().filter(|t| f(t)).count()
-    };
+    let count =
+        |c: &Catalog, f: fn(&crt_core::Technique) -> bool| c.techniques().filter(|t| f(t)).count();
     let core = load("json");
     assert_eq!(count(&core, |t| t.knockback > 0), 32);
     assert_eq!(count(&core, |t| t.push.powerful), 10);
@@ -187,10 +186,16 @@ fn the_catalog_reads_the_throwing_data_of_bn_and_the_mods() {
         .collect();
     assert_eq!(
         follow,
-        BTreeSet::from(["tec_wingchun_hook_knockback", "tec_wingchun_punch_knockback"])
+        BTreeSet::from([
+            "tec_wingchun_hook_knockback",
+            "tec_wingchun_punch_knockback"
+        ])
     );
     let grab = core.technique("tec_pankration_grabthrow").unwrap();
-    assert_eq!((grab.knockback, grab.push.spread, grab.push.controlled), (2, 2, true));
+    assert_eq!(
+        (grab.knockback, grab.push.spread, grab.push.controlled),
+        (2, 2, true)
+    );
     let mods = load("mods");
     assert!(count(&mods, |t| t.knockback > 0) >= 11);
     assert_eq!(count(&mods, |t| t.push.powerful), 3);
@@ -210,7 +215,15 @@ fn a_bad_throwing_number_is_a_load_error() {
     for bad in [json!(-1), json!(0.5), json!(9), json!("1")] {
         assert!(load(bad.clone()).is_err(), "{bad}");
     }
-    assert_eq!(load(json!(1.0)).unwrap().technique("t").unwrap().push.spread, 1);
+    assert_eq!(
+        load(json!(1.0))
+            .unwrap()
+            .technique("t")
+            .unwrap()
+            .push
+            .spread,
+        1
+    );
 }
 
 /// Acceptance: a throw hurts on open ground too. A powerful kick has speed
@@ -310,7 +323,10 @@ fn a_target_that_the_throw_kills_takes_no_blow() {
         let attacks = &w.combat_report().unwrap().attacks;
         assert!(w.monsters().is_empty() && w.kills() == 1);
         assert!(attacks[0].damage.is_empty());
-        assert_eq!(flight(&w).unwrap().trajectory.as_ref().unwrap().landing, p(4));
+        assert_eq!(
+            flight(&w).unwrap().trajectory.as_ref().unwrap().landing,
+            p(4)
+        );
     }
 }
 
@@ -394,7 +410,8 @@ fn punch(row: &str, seed: u64, hp: &'static str) -> (World<'static>, u64) {
     let mut w = new(row, "style_wingchun", seed);
     w.spawn_monster(p(3), hp).unwrap();
     w.apply(Wait);
-    w.set_technique(Some("tec_wingchun_punch_knockback")).unwrap();
+    w.set_technique(Some("tec_wingchun_punch_knockback"))
+        .unwrap();
     let start = w.elapsed_moves();
     w.apply(Step(East));
     let spent = w.elapsed_moves() - start;
@@ -557,7 +574,14 @@ fn an_earlier_campaign_pushes_as_before() {
             assert_eq!(attacks.len(), 1);
             assert!(attacks[0].trajectory.is_none());
             assert_eq!((w.monsters()[0].position, down(&w)), (p(4), 0));
-            assert_eq!(u32::from(1500 - w.monsters()[0].hp), attacks[0].damage.iter().map(|r| u32::from(r.dealt)).sum::<u32>());
+            assert_eq!(
+                u32::from(1500 - w.monsters()[0].hp),
+                attacks[0]
+                    .damage
+                    .iter()
+                    .map(|r| u32::from(r.dealt))
+                    .sum::<u32>()
+            );
             hits += 1;
         }
         assert!(hits > 0);

@@ -8,12 +8,10 @@ use super::{
     targets::Target,
     AttackPath, AttackReport, Combatant, Impact, Random,
 };
-use crate::world::{
-    death::KillCredit, gates, items::has_flag, ranged::BlastQueue,
-};
+use crate::world::{death::KillCredit, gates, items::has_flag, ranged::BlastQueue};
 use crate::{
-    BodyPart, CombatCondition, DamageType, DamageUnit, Direction, HitResult, Outcome, Point, Side, Technique, World,
-    MOVES_PER_TURN,
+    BodyPart, CombatCondition, DamageType, DamageUnit, Direction, HitResult, Outcome, Point, Side,
+    Technique, World, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
 
@@ -28,11 +26,7 @@ pub(in crate::world) struct Course {
 impl Course {
     /// The line that points by `(dx, dy)`. `(0, 0)` is east, as atan2 gives.
     pub(in crate::world) fn toward(dx: i32, dy: i32) -> Self {
-        let (dx, dy) = if (dx, dy) == (0, 0) {
-            (1, 0)
-        } else {
-            (dx, dy)
-        };
+        let (dx, dy) = if (dx, dy) == (0, 0) { (1, 0) } else { (dx, dy) };
         let length = f64::from(dx).hypot(f64::from(dy));
         let share = |n: i32| (100.0 * f64::from(n.abs()) / length).round() as i32;
         Self {
@@ -391,20 +385,24 @@ impl World<'_> {
         let flag = |at, name| self.map.at(at).is_some_and(|c| has_flag(c, name));
         let new = |name| flag(p, name) && !flag(self.player, name);
         if new("ROUGH")
-            && [Side::Left, Side::Right].into_iter().any(|side| {
-                self.worn_resistance(DamageType::Bash, |a, _| a.covers_foot(side)) < 5
-            })
+            && [Side::Left, Side::Right]
+                .into_iter()
+                .any(|side| self.worn_resistance(DamageType::Bash, |a, _| a.covers_foot(side)) < 5)
         {
             return true;
         }
         let dexterity = self.survivor.map_or(8, |s| s.dexterity);
         new("SHARP")
             && dexterity < 78
-            && (BodyPart::MAIN.into_iter().chain([BodyPart::Eyes]).any(|part| {
-                self.worn_resistance(DamageType::Cut, |a, worn| a.covers_on(part, worn)) < 10
-            }) || [Side::Left, Side::Right].into_iter().any(|side| {
-                self.worn_resistance(DamageType::Cut, |a, _| a.covers_foot(side)) < 10
-            }))
+            && (BodyPart::MAIN
+                .into_iter()
+                .chain([BodyPart::Eyes])
+                .any(|part| {
+                    self.worn_resistance(DamageType::Cut, |a, worn| a.covers_on(part, worn)) < 10
+                })
+                || [Side::Left, Side::Right].into_iter().any(|side| {
+                    self.worn_resistance(DamageType::Cut, |a, _| a.covers_foot(side)) < 10
+                }))
     }
 
     /// The armor of the worn layers that `covers` picks, plus the mutations.
@@ -710,12 +708,13 @@ impl World<'_> {
         }
         let percent = self.combat_state().rolls.below(41) as u32 + 60;
         let bash = (hit.force * percent / 100).min(u32::from(u16::MAX)) as u16;
-        let units = [(DamageType::Bash, bash), (DamageType::Cut, hit.cut)]
-            .map(|(kind, amount)| DamageUnit {
+        let units = [(DamageType::Bash, bash), (DamageType::Cut, hit.cut)].map(|(kind, amount)| {
+            DamageUnit {
                 kind,
                 amount,
                 penetration: 0,
-            });
+            }
+        });
         let units = &units[..if hit.cut > 0 { 2 } else { 1 }];
         let report = AttackReport::landed(throw.by.clone(), Combatant::Resident(id));
         self.hit_resident(id, report, Impact::ordinary(units));
@@ -997,7 +996,16 @@ mod tests {
     #[test]
     fn a_spread_bends_the_first_step_with_bn_odds() {
         for (spread, expected) in [
-            (1, vec![((0, -1), 1), ((0, 1), 1), ((1, -1), 1), ((1, 0), 5), ((1, 1), 1)]),
+            (
+                1,
+                vec![
+                    ((0, -1), 1),
+                    ((0, 1), 1),
+                    ((1, -1), 1),
+                    ((1, 0), 5),
+                    ((1, 1), 1),
+                ],
+            ),
             (
                 2,
                 vec![
@@ -1015,9 +1023,7 @@ mod tests {
             let mut seen = std::collections::BTreeMap::new();
             for x in -spread..=spread {
                 for y in -spread..=spread {
-                    *seen
-                        .entry(Course::toward(1 - x, -y).advance())
-                        .or_insert(0) += 1;
+                    *seen.entry(Course::toward(1 - x, -y).advance()).or_insert(0) += 1;
                 }
             }
             assert_eq!(seen.into_iter().collect::<Vec<_>>(), expected, "{spread}");
@@ -1217,7 +1223,10 @@ mod tests {
         burning.add_field(p(2), FieldKind::Fire, 3).unwrap();
         assert!(!burning.may_follow(p(2)), "fire");
         burning.add_field(p(1), FieldKind::Fire, 3).unwrap();
-        assert!(burning.may_follow(p(2)), "already in the same kind of field");
+        assert!(
+            burning.may_follow(p(2)),
+            "already in the same kind of field"
+        );
         let mut crowded = lane("......", 1, 1);
         crowded.spawn_monster(p(2), "mon_zombie").unwrap();
         assert!(!crowded.may_follow(p(2)), "occupied");

@@ -56,9 +56,7 @@ fn line(from: Point, to: Point) -> Option<Direction> {
     }
     Direction::ALL.into_iter().find(|&dir| {
         let step = Point { x: 1, y: 1 }.neighbor(dir);
-        step.is_some_and(|p| {
-            (i32::from(p.x) - 1, i32::from(p.y) - 1) == (dx.signum(), dy.signum())
-        })
+        step.is_some_and(|p| (i32::from(p.x) - 1, i32::from(p.y) - 1) == (dx.signum(), dy.signum()))
     })
 }
 
@@ -214,7 +212,11 @@ mod tests {
         let records = |s: &Session| {
             let log = s.mission.world.combat_report();
             log.map_or(0, |log| {
-                log.attacks.iter().filter(|a| a.trajectory.is_some()).count() * log.attacks.len()
+                log.attacks
+                    .iter()
+                    .filter(|a| a.trajectory.is_some())
+                    .count()
+                    * log.attacks.len()
             })
         };
         let seed = (0..64)
@@ -227,9 +229,10 @@ mod tests {
         let initial = crowded(seed);
         let mut s = Session::new(initial.clone());
         open(&mut s).unwrap();
-        for (frame, title) in frames(&s)
-            .iter()
-            .zip(["던질 방향", "던질 방향", "Aim a throw", "Aim a throw"])
+        for (frame, title) in
+            frames(&s)
+                .iter()
+                .zip(["던질 방향", "던질 방향", "Aim a throw", "Aim a throw"])
         {
             assert!(frame.contains(title), "{frame}");
         }

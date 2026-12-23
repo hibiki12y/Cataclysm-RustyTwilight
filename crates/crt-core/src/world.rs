@@ -824,10 +824,7 @@ impl<'a> World<'a> {
         let speed = self.speed_with_load(load);
         let mut cost = MOVES_PER_TURN;
         let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
-            && matches!(
-                action,
-                Action::Step(_) | Action::Hurl { .. } | Action::Wait
-            );
+            && matches!(action, Action::Step(_) | Action::Hurl { .. } | Action::Wait);
         let result = match action {
             Action::Step(_) | Action::Hurl { .. } if self.knocked_down() => {
                 self.try_stand();

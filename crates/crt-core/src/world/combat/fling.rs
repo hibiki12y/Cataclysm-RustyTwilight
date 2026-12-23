@@ -32,7 +32,7 @@ impl World<'_> {
         let def = self.zombies[index].definition;
         let grams = def.map_or(60_000, |d| d.weight_mg.max(0) / 1000);
         let size = def.map_or(0, |d| d.combat.size_penalty);
-        obstacle_strength(grams.max(0) as u64, size as i16, twice_velocity)
+        obstacle_strength(grams.max(0) as u64, size, twice_velocity)
     }
 
     /// The flung creature first, then everybody it ran into.
