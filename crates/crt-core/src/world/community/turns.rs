@@ -515,7 +515,8 @@ impl World<'_> {
                     || self.vehicle_at(q).is_some()
                     || self.zombies.iter().any(|z| z.position == q)
                     || !self.map.can_walk_or_open(q)
-                    || !self.may_open(q, p) && self.map.at(q).and_then(crate::Cell::move_cost).is_none()
+                    || !self.may_open(q, p)
+                        && self.map.at(q).and_then(crate::Cell::move_cost).is_none()
                     || self
                         .map
                         .at(q)

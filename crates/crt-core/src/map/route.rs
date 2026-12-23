@@ -66,11 +66,20 @@ impl<'a> Map<'a> {
     /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
     /// The live map is unchanged. A second leg should be planned after playing the first.
     pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
-        self.route_with(from, to, distance, MOVES_PER_TURN, None, false, |base, _| base)
+        self.route_with(
+            from,
+            to,
+            distance,
+            MOVES_PER_TURN,
+            None,
+            false,
+            |base, _| base,
+        )
     }
 
     /// Apply the same character modifiers to each edge and to the A* lower bound.
     /// Opening a door has a separate cost, independent of the ground beneath it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn route_with(
         &self,
         from: Point,

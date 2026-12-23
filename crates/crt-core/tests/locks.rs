@@ -294,16 +294,25 @@ fn pulling_nails_gives_nails_and_planks() {
     give(&mut strong, "crowbar");
     assert_eq!(run(&mut strong, "pull_nails").moves, 2831);
     assert_eq!(terrain(&strong, AT), "t_window_boarded");
-    assert_eq!((count(&strong, HOME, "nail"), count(&strong, HOME, "2x4")), (16, 8));
+    assert_eq!(
+        (count(&strong, HOME, "nail"), count(&strong, HOME, "2x4")),
+        (16, 8)
+    );
     run(&mut strong, "pull_nails");
     assert_eq!(terrain(&strong, AT), "t_window_frame");
-    assert_eq!((count(&strong, HOME, "nail"), count(&strong, HOME, "2x4")), (24, 12));
+    assert_eq!(
+        (count(&strong, HOME, "nail"), count(&strong, HOME, "2x4")),
+        (24, 12)
+    );
 
     let mut fence = Yard::new("t_fence").world();
     give(&mut fence, "hammer");
     run(&mut fence, "pull_nails");
     assert_eq!(terrain(&fence, AT), "t_fence_post");
-    assert_eq!((count(&fence, HOME, "nail"), count(&fence, HOME, "2x4")), (8, 5));
+    assert_eq!(
+        (count(&fence, HOME, "nail"), count(&fence, HOME, "2x4")),
+        (8, 5)
+    );
 
     for (level, gained) in [(1, 1), (2, 0)] {
         let mut yard = Yard::new("t_fence");
@@ -353,8 +362,14 @@ fn picking_a_lock_follows_the_tool_and_the_skill() {
             damaged += u32::from(damages(&w) == [1]);
         }
     }
-    assert!((f64::from(opened) / 1200. - 22. / 120.).abs() < 0.05, "{opened}");
-    assert!((f64::from(damaged) / 1200. - 87. / 120.).abs() < 0.05, "{damaged}");
+    assert!(
+        (f64::from(opened) / 1200. - 22. / 120.).abs() < 0.05,
+        "{opened}"
+    );
+    assert!(
+        (f64::from(damaged) / 1200. - 87. / 120.).abs() < 0.05,
+        "{damaged}"
+    );
 
     let mut durable = Yard::new("t_door_locked").world();
     give(&mut durable, "picklocks");
@@ -423,7 +438,9 @@ fn a_safe_keeps_its_items_until_it_is_open() {
 
     let mut bar = w.clone();
     give(&mut bar, "halligan");
-    let (pried, _) = seek(&bar, "pry", |w, _| furniture(w, AT).as_deref() == Some("f_safe_o"));
+    let (pried, _) = seek(&bar, "pry", |w, _| {
+        furniture(w, AT).as_deref() == Some("f_safe_o")
+    });
     assert!(pried.can_access_items(AT));
 
     let skilled = yard.mechanics(5).world();
@@ -499,7 +516,9 @@ fn a_powered_tool_pays_each_attempt() {
     give(&mut w, "large_repairkit");
     let cell = give(&mut w, "medium_battery_cell");
     w.set_initial_charge(cell, 25).unwrap();
-    let (mut used, _) = seek(&w, "pry", |w, _| furniture(w, AT).as_deref() == Some("f_crate_c"));
+    let (mut used, _) = seek(&w, "pry", |w, _| {
+        furniture(w, AT).as_deref() == Some("f_crate_c")
+    });
     assert_eq!(used.battery(cell).unwrap().charges, 0);
     let refused = offer(&used, "pry").unwrap().plan.unwrap_err();
     assert_eq!(refused.en, "The tool lacks charges.");
@@ -700,8 +719,18 @@ fn a_window_latches_from_inside_too() {
 fn a_save_in_the_middle_of_a_job_changes_nothing() {
     let cases: [(Yard, &str, &str, u32); 3] = [
         (Yard::new("t_window_boarded"), "hammer", "pull_nails", 1000),
-        (Yard::furniture("f_safe_l"), "stethoscope", "crack_safe", 5000),
-        (Yard::new("t_door_locked"), "crude_picklock", "pick_lock", 5000),
+        (
+            Yard::furniture("f_safe_l"),
+            "stethoscope",
+            "crack_safe",
+            5000,
+        ),
+        (
+            Yard::new("t_door_locked"),
+            "crude_picklock",
+            "pick_lock",
+            5000,
+        ),
     ];
     for (yard, tool, job, part) in cases {
         let mut whole = yard.world();
@@ -728,10 +757,10 @@ fn saved_picks_and_records_are_checked() {
     give(&mut base, "hairpin_picklock");
     let (w, _) = seek(&base, "pick_lock", |w, _| damages(w) == [1]);
     let load = |yard: &Yard, state: &Value| {
-        yard.world()
-            .restore_snapshot(&serde_json::from_value(state.clone()).unwrap(), |_| {
-                unreachable!()
-            })
+        yard.world().restore_snapshot(
+            &serde_json::from_value(state.clone()).unwrap(),
+            |_| unreachable!(),
+        )
     };
     let state = saved(&w);
     load(&yard, &state).unwrap();

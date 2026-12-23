@@ -62,11 +62,11 @@ impl Inventory<'_> {
             )
             // An import always has the rules of this release.
             .max(
-                Some(def.max_damage)
-                    .filter(|_| {
-                        Wave::CURRENT.reaches(gates::W_LOCKS) && data.pick_wears(row.id)
-                    })
-                    .unwrap_or(0),
+                if Wave::CURRENT.reaches(gates::W_LOCKS) && data.pick_wears(row.id) {
+                    def.max_damage
+                } else {
+                    0
+                },
             )
     }
 

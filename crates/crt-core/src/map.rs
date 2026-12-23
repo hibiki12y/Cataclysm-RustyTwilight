@@ -254,7 +254,9 @@ impl<'a> Map<'a> {
     /// BN `!is_outside`: no open sky over the square or over one next to it.
     pub(crate) fn inside(&self, p: Point) -> bool {
         let near = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
-        !std::iter::once(p).chain(near).any(|q| self.outdoors(q) && self.at(q).is_some())
+        !std::iter::once(p)
+            .chain(near)
+            .any(|q| self.outdoors(q) && self.at(q).is_some())
     }
 
     /// Whether somebody at `from` can open or close `door`, as far as its

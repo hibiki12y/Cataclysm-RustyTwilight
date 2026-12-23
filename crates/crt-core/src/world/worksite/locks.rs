@@ -12,8 +12,8 @@ use crate::{
     random::Random,
     world::{
         work::{
-            Activity, Finish, Flow, Interruption, Job, Order, Plan, Resumed, Target, Tool,
-            Words, Work, Worker,
+            Activity, Finish, Flow, Interruption, Job, Order, Plan, Resumed, Target, Tool, Words,
+            Work, Worker,
         },
         World,
     },
@@ -24,20 +24,14 @@ const FINGERPICK_BIONIC: &str = "bio_lockpick";
 
 /// Moves of picking with a lock pick of this quality.
 pub(super) fn pick_moves(quality: i16, dexterity: u8, mechanics: u8) -> u32 {
-    let moves = 60_000
-        - 6000 * i64::from(quality)
-        - (i64::from(dexterity) + i64::from(mechanics)) * 2300;
+    let moves =
+        60_000 - 6000 * i64::from(quality) - (i64::from(dexterity) + i64::from(mechanics)) * 2300;
     moves.clamp(1000, 60_000) as u32
 }
 
 /// How well a pick does, against a lock roll of 1 to 120. `damage` counts the
 /// whole levels of CRT, two for each 4 points that BN subtracts per thousand.
-pub(super) fn pick_roll(
-    quality: i16,
-    dexterity: u8,
-    mechanics: u8,
-    damage: u32,
-) -> i32 {
+pub(super) fn pick_roll(quality: i16, dexterity: u8, mechanics: u8, damage: u32) -> i32 {
     let skill = 1.3_f64.powi(mechanics.into()) + f64::from(quality) - f64::from(damage) / 2.;
     (5. * skill + f64::from(dexterity) / 4.) as i32
 }
@@ -170,7 +164,9 @@ fn lock_target<'a>(
         Some(f) => (true, f.site.lock.picked.as_deref()?),
         None => (false, cell.terrain.site.lock.picked.as_deref()?),
     };
-    world.has_tile(furniture, next).then_some((at, cell, furniture))
+    world
+        .has_tile(furniture, next)
+        .then_some((at, cell, furniture))
 }
 
 /// Open the lock and say what BN says. Returns the square.
@@ -261,7 +257,8 @@ fn plan_pick(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
 
 fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let target = lock_target(world, work.order.worker, &work.order.target);
-    let (Some((at, cell, furniture)), Some(tool)) = (target, world.lockpick(work.order.tool)) else {
+    let (Some((at, cell, furniture)), Some(tool)) = (target, world.lockpick(work.order.tool))
+    else {
         return Ok(Finish::default());
     };
     let mechanics = world.skill("mechanics");
@@ -294,9 +291,7 @@ fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     // A picked lock of an alarmed door turns into a door without an alarm.
     let alarmed = world.map.at(at).is_some_and(|cell| {
         cell.terrain.flags.contains("ALARMED")
-            || cell
-                .furniture
-                .is_some_and(|f| f.flags.contains("ALARMED"))
+            || cell.furniture.is_some_and(|f| f.flags.contains("ALARMED"))
     });
     if picked.loud && alarmed {
         world.trip_alarm(90, &mut said);
@@ -310,7 +305,11 @@ fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     })
 }
 
-fn read_lockpick(worker: Worker, data: &serde_json::Value, saved: &crate::world::work::SavedActivity<'_>) -> Result<Resumed> {
+fn read_lockpick(
+    worker: Worker,
+    data: &serde_json::Value,
+    saved: &crate::world::work::SavedActivity<'_>,
+) -> Result<Resumed> {
     anyhow::ensure!(
         data["fake_lockpick"].is_null(),
         "the fingerpick is the job pick_lock_bionic"
@@ -337,9 +336,7 @@ pub(super) const PICK: Job = Job {
     name: ("자물쇠 따기", "Pick the lock"),
     activities: &[Activity {
         id: "ACT_LOCKPICK",
-        read: |_, worker, saved| {
-            read_lockpick(worker, &saved.row["actor"]["actor_data"], saved)
-        },
+        read: |_, worker, saved| read_lockpick(worker, &saved.row["actor"]["actor_data"], saved),
     }],
     tools: &[Tool::Quality("LOCKPICK", 1)],
     interruption: Interruption::Restart,
@@ -348,7 +345,10 @@ pub(super) const PICK: Job = Job {
     start: |world, work| world.pay_tool(work.order.tool),
     ready: |world, work| {
         lock_ready(world, work)?;
-        world.lockpick(work.order.tool).map(drop).ok_or_else(blocked_refusal)
+        world
+            .lockpick(work.order.tool)
+            .map(drop)
+            .ok_or_else(blocked_refusal)
     },
     pace: |world, work| world.activity_pace("ACT_LOCKPICK", work.order.worker),
     finish: finish_pick,
@@ -371,10 +371,7 @@ pub(super) const FINGERPICK: Job = Job {
     name: ("손가락 만능열쇠로 따기", "Pick with Fingerpick"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| {
-        only(
-            world.has_bionic(FINGERPICK_BIONIC)
-                && lock_target(world, worker, target).is_some(),
-        )
+        only(world.has_bionic(FINGERPICK_BIONIC) && lock_target(world, worker, target).is_some())
     },
     plan: |world, order| {
         if world.is_riding() {
@@ -401,8 +398,7 @@ pub(super) const FINGERPICK: Job = Job {
     },
     ready: lock_ready,
     finish: |world, work| {
-        let Some((at, cell, furniture)) =
-            lock_target(world, work.order.worker, &work.order.target)
+        let Some((at, cell, furniture)) = lock_target(world, work.order.worker, &work.order.target)
         else {
             return Ok(Finish::default());
         };

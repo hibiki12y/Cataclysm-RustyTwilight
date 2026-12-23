@@ -24,6 +24,7 @@ mod style_training;
 mod teacher_skills;
 
 use super::*;
+use crate::mission::CampaignRules;
 use crt_core::{
     character::CharacterOptions,
     community::{Duty, QuestStatus},
@@ -265,6 +266,14 @@ fn field_job(giver: &str) -> Session<'static> {
         }),
         quest_giver: Some(giver),
         shelter_item: (giver == "isherwood_carlos").then_some("anvil"),
+        // The combat trip climbs into the cabin through a window. Since
+        // 0.210.0 such a window opens only from inside, and the client has no
+        // command to pry or smash it yet, so the trip keeps the older rules.
+        campaign_rules: if giver == "old_guard_rep" {
+            CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap())
+        } else {
+            Start::default().campaign_rules
+        },
         ..Default::default()
     };
     let mut s = Session::new(start.build(data, Some(maps)).unwrap());

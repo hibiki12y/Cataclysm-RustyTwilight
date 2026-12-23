@@ -199,7 +199,13 @@ impl<'a> World<'a> {
     pub(super) fn pry_rule(cell: Cell<'a>) -> Option<(bool, &'a Pry)> {
         match cell.furniture.and_then(|f| f.site.lock.pry.as_ref()) {
             Some(rule) => Some((true, rule)),
-            None => cell.terrain.site.lock.pry.as_ref().map(|rule| (false, rule)),
+            None => cell
+                .terrain
+                .site
+                .lock
+                .pry
+                .as_ref()
+                .map(|rule| (false, rule)),
         }
     }
 
@@ -263,7 +269,11 @@ impl<'a> World<'a> {
             None if self.bionic_active("bio_tools") => "toolset",
             None => return None,
         };
-        self.map.catalog().recipe_catalog().ok()?.quality(item, "PRY")
+        self.map
+            .catalog()
+            .recipe_catalog()
+            .ok()?
+            .quality(item, "PRY")
     }
 
     /// The loot of a broken or opened square.
@@ -406,7 +416,11 @@ pub(super) const PRY: Job = Job {
     ..Job::PLAIN
 };
 
-fn nail_target<'a>(world: &World<'a>, worker: Worker, target: &Target) -> Option<(Point, Cell<'a>)> {
+fn nail_target<'a>(
+    world: &World<'a>,
+    worker: Worker,
+    target: &Target,
+) -> Option<(Point, Cell<'a>)> {
     let (at, cell) = square(world, worker, target)?;
     let next = cell.terrain.site.lock.unnailed.as_deref()?;
     world.has_tile(false, next).then_some((at, cell))
@@ -580,9 +594,8 @@ mod tests {
                 *seen.entry((item.id, item.count)).or_insert(0u32) += 1;
             }
         }
-        let share = |id: &str, count| {
-            f64::from(*seen.get(&(id.into(), count)).unwrap_or(&0)) / 30_000.
-        };
+        let share =
+            |id: &str, count| f64::from(*seen.get(&(id.into(), count)).unwrap_or(&0)) / 30_000.;
         for (id, count, expected) in [
             ("2x4", 1, 0.25),
             ("wood_panel", 1, 0.10),
