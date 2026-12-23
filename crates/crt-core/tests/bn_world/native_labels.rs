@@ -1,11 +1,7 @@
 //! Names, notes and other item variables of BN, and the recipes that are
 //! stored on a digital reader.
 use super::*;
-use crt_core::{
-    character::CharacterProfile,
-    crafting::RecipeCatalog,
-    Action, MapSpec, Survivor,
-};
+use crt_core::{character::CharacterProfile, crafting::RecipeCatalog, Action, MapSpec, Survivor};
 
 fn recipes() -> &'static RecipeCatalog {
     static RECIPES: OnceLock<RecipeCatalog> = OnceLock::new();
@@ -197,11 +193,7 @@ fn native_labels_offer_old_tablets_and_digital_books() {
         .values()
         .find(|r| r.book_learn.contains_key(&book))
         .unwrap();
-    let expert: Vec<_> = taught
-        .skill_used
-        .iter()
-        .map(|s| (s.as_str(), 10))
-        .collect();
+    let expert: Vec<_> = taught.skill_used.iter().map(|s| (s.as_str(), 10)).collect();
     let mut w = student(&expert, Wave::CURRENT);
     w.place_single_by_id(pos(2), &book).unwrap();
     assert!(w.books_in_reach(recipes()).is_empty());

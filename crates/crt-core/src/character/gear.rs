@@ -178,7 +178,11 @@ impl NativeItemState {
                 .chain(self.books.iter().map(String::len))
                 .sum::<usize>()
                 <= Self::MAX_BYTES
-            && self.recipes.keys().chain(&self.books).all(|id| !id.is_empty())
+            && self
+                .recipes
+                .keys()
+                .chain(&self.books)
+                .all(|id| !id.is_empty())
             && self
                 .magazine
                 .as_ref()
