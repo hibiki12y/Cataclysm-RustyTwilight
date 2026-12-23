@@ -7,7 +7,7 @@
 //! structs and its checks to [`Extras::validate`]. A field stays out of the
 //! save while it is empty.
 use super::{offset, valid_id, Abs, BnSave, Inventory};
-use crate::map::sites::{SavedSite, DONE};
+use crate::map::sites::{Rest, SavedSite, DONE};
 use crate::world::{gates, items::max_water_poison};
 use crate::Point;
 use anyhow::{ensure, Context, Result};
@@ -162,6 +162,21 @@ fn find(list: &TileVars, p: Point) -> Option<&Variables> {
 }
 
 impl Extras {
+    fn site(&self, p: Point) -> Option<&SavedSite> {
+        let i = self
+            .sites
+            .binary_search_by_key(&order(p), |row| order(row.0));
+        Some(&self.sites[i.ok()?].1)
+    }
+
+    /// False without a site on the square.
+    fn set_rest(&mut self, p: Point, rest: Rest) -> bool {
+        let i = self
+            .sites
+            .binary_search_by_key(&order(p), |row| order(row.0));
+        i.map(|i| self.sites[i].1.rest = Some(rest)).is_ok()
+    }
+
     pub(super) fn read_submap(
         &mut self,
         at: Point,
@@ -229,6 +244,29 @@ impl BnSave {
             .find_map(|area| Some((area.extras.as_ref()?, area.local(at)?)))
     }
 
+    /// The construction that BN had begun on this map square. For the running
+    /// build activity, which `b-activity-work` reads.
+    #[allow(dead_code)]
+    pub(in crate::world::bn_save) fn unfinished_at(&self, at: Abs) -> Option<&SavedSite> {
+        let (extras, p) = self.extras_at(at)?;
+        extras.site(p)
+    }
+
+    /// Keep the exact rest of that activity. False without a site there.
+    #[allow(dead_code)]
+    pub(in crate::world::bn_save) fn set_site_rest(&mut self, at: Abs, rest: Rest) -> bool {
+        let mut areas = self
+            .nearby
+            .iter_mut()
+            .chain(self.floors.iter_mut().flatten());
+        areas
+            .find_map(|area| {
+                let p = area.local(at)?;
+                Some(area.extras.as_mut()?.set_rest(p, rest))
+            })
+            .unwrap_or(false)
+    }
+
     /// The variables that the furniture of this BN map square had at the
     /// moment of the import. None when it had none.
     pub fn furniture_vars(&self, at: [i32; 3]) -> Option<&BTreeMap<String, String>> {
@@ -260,5 +298,32 @@ impl BnSave {
     pub(super) fn unfinished_count(&self) -> Option<usize> {
         let count = self.extras().map(|extras| extras.sites.len()).sum();
         (count > 0).then_some(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A running construction keeps its exact rest only on the square that
+    /// has a site; any other square says no.
+    #[test]
+    fn the_rest_of_a_running_construction_goes_to_its_site() {
+        let at = Point { x: 3, y: 4 };
+        let site = SavedSite {
+            plan: None,
+            counter: 0,
+            parts: Vec::new(),
+            poison: BTreeMap::new(),
+            rest: None,
+        };
+        let mut extras = Extras {
+            sites: vec![(at, site)],
+            ..Extras::default()
+        };
+        let rest = Rest { left: 7, total: 10 };
+        assert!(!extras.set_rest(Point { x: 4, y: 3 }, rest));
+        assert!(extras.set_rest(at, rest));
+        assert_eq!(extras.site(at).and_then(|s| s.rest), Some(rest));
     }
 }
