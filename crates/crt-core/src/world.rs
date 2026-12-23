@@ -43,6 +43,7 @@ mod symptoms;
 pub use symptoms::EffectSymptoms;
 mod tactics;
 pub use tactics::CombatCondition;
+mod timed_events;
 mod training;
 mod traps;
 pub use traps::{TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, WheelHit};
@@ -100,6 +101,7 @@ pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, Wir
 pub use snapshot::WorldSnapshot;
 pub use start_site::StartSite;
 pub use survivor::Survivor;
+pub use timed_events::{TimedEvent, TimedEventKind, TimedEventNotice, TimedEventReport};
 pub use wear::{WeaponWear, WeaponWearEvent};
 
 use crate::{
@@ -408,6 +410,7 @@ pub struct World<'a> {
     mounts: Option<mounts::Mounts>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
+    timed_events: timed_events::TimedEvents,
     arts: Option<martial::Arts>,
     magic: Option<magic::Magic>,
     bionics: Option<bionics::Bionics>,
@@ -510,6 +513,7 @@ impl<'a> World<'a> {
             mounts: None,
             tactics: None,
             lifecycle: None,
+            timed_events: Default::default(),
             arts: None,
             magic: None,
             bionics: None,
@@ -692,6 +696,7 @@ impl<'a> World<'a> {
         let ridden = copy.ridden_slot();
         copy.zombies.retain(|m| Some(m.spawn_index) == ridden);
         copy.community = None;
+        copy.timed_events = Default::default();
         // Terrain-only previews never draw or track a pursuer.
         copy.senses = None;
         if let Some(state) = &mut copy.traps {
@@ -1098,6 +1103,7 @@ impl<'a> World<'a> {
         self.retire_combat_conditions();
         self.advance_lifecycle(start, false);
         self.advance_hordes(start);
+        self.advance_timed_events(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         let symptom_delay = self.advance_needs(start, per_turn_stamina);

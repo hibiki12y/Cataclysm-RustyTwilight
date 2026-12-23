@@ -7,6 +7,7 @@ mod ranged;
 mod scene;
 mod screen;
 mod sector;
+mod timed_events;
 mod underground_hordes;
 mod wounds;
 

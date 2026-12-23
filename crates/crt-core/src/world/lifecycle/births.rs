@@ -119,6 +119,7 @@ pub(in crate::world) struct BirthCause {
 /// Every cause of a permanent birth without a record of its own.
 static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
+    &crate::world::timed_events::robots::ROBOT_RESPONSE,
     #[cfg(test)]
     &tests::NEST,
 ];

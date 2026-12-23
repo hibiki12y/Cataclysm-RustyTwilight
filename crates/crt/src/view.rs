@@ -7,6 +7,7 @@ mod combat;
 mod community;
 mod crafting;
 mod encounter;
+mod events;
 mod flames;
 pub(crate) mod graphical;
 mod hands;
@@ -735,7 +736,10 @@ impl View {
                 && !stacks[0].own
                 && !matches!(stacks[0].kind, Item::Dynamic(_)))
         {
-            return None;
+            // News of the action comes first. A storm is noted behind this line.
+            return (!game.phase.finished())
+                .then(|| self.timed_event_line(game, cols))
+                .flatten();
         }
         let mut names = String::new();
         let mut icons = String::new();
