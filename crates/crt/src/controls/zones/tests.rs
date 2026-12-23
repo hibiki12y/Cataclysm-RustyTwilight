@@ -444,7 +444,6 @@ fn the_list_sorts_loot() {
         x: player.x - n,
         y: player.y,
     };
-    let world = &mut game.mission.world;
     table.done(open(), &mut game);
     let unsorted = template(&game, "LOOT_UNSORTED");
     let world = &mut game.mission.world;
@@ -458,13 +457,12 @@ fn the_list_sorts_loot() {
         assert_eq!(found.label, label);
     }
     assert!(frames(&game).iter().all(|f| f.contains('g')));
-    let kind = game.mission.world.items_at(west(1))[0].0;
     table.done(act(unsorted, SORT), &mut game);
-    assert!(!game
-        .mission
-        .world
-        .items_at(west(1))
-        .iter()
-        .any(|&(other, _)| other == kind));
+    let world = &game.mission.world;
+    let holds = |at| {
+        let found = world.items_at(at);
+        found.iter().any(|&(kind, _)| world.item_id(kind) == "stick")
+    };
+    assert!(holds(west(2)) && !holds(west(1)));
     assert!(game.mission.world.elapsed_moves() > 0);
 }
