@@ -9,7 +9,7 @@ mod definitions;
 mod firestarter;
 mod members;
 mod toolmods;
-pub use actions::{Transform, UseAction, UseActions, UseRule};
+pub use actions::{SetTransform, SetTransformed, Transform, UseAction, UseActions, UseRule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
@@ -166,6 +166,15 @@ pub struct ItemDefinition {
     /// Turns that an active tool runs on one charge. Zero burns no charges.
     #[serde(skip)]
     pub(crate) turns_per_charge: u32,
+    /// Power that a running tool draws, in mW.
+    #[serde(skip)]
+    pub(crate) power_draw: u32,
+    /// The type that a tool becomes when its power is gone.
+    #[serde(skip)]
+    pub(crate) revert_to: Option<String>,
+    /// An effect of a running tool that only its data names.
+    #[serde(skip)]
+    pub(crate) unknown_effect: Option<crate::ToolEffect>,
     #[serde(skip)]
     pub(crate) shear_quality: u16,
     /// Bound separately so existing item and trap fingerprints remain stable.
@@ -1354,6 +1363,7 @@ impl Loaded {
             for (key, target) in [
                 ("charges_per_use", &mut def.charges_per_use),
                 ("turns_per_charge", &mut def.turns_per_charge),
+                ("power_draw", &mut def.power_draw),
                 ("max_charges", &mut def.tool_capacity),
                 ("initial_charges", &mut def.tool_initial),
             ] {
@@ -1361,6 +1371,14 @@ impl Loaded {
                     *target = u32::try_from(n).with_context(|| format!("invalid {key}"))?;
                 }
             }
+        }
+        if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
+                def.revert_to = Some(id.to_owned());
+            }
+        }
+        if let Some(effect) = actions::hidden_effect(record.row) {
+            def.unknown_effect = effect;
         }
         if let Some(stackable) = record.get("stackable") {
             def.count_by_charges = stackable.as_bool().context("invalid stackable")?;

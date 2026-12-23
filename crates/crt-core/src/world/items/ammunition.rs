@@ -189,12 +189,9 @@ impl World<'_> {
         if let Some(mag) = storage.installed.get(&id) {
             holder = mag.id;
             let def = self.item_definition(mag.batch.kind).expect("magazine");
-            let well = self
-                .map
-                .catalog()
-                .gun_stats(kind)
-                .expect("gun")
-                .magazine_well_ml;
+            // The cell in a running tool has no well.
+            let well = self.map.catalog().gun_stats(kind);
+            let well = well.map_or(0, |gun| gun.magazine_well_ml);
             extra_weight = def.weight_for(1);
             volume = volume.saturating_add(def.volume_for(1).saturating_sub(well));
         }

@@ -193,6 +193,7 @@ impl World<'_> {
                 && self.contents(id).is_none()
                 && !self.items.ammo.loads.contains_key(&id)
                 && !self.items.ammo.has_attachments(id)
+                && !self.tool_running(id)
                 && !def.flags.contains("NO_DROP")
                 && !def.flags.contains("NO_UNLOAD")
                 && !def.flags.contains("NO_DISASSEMBLE"),

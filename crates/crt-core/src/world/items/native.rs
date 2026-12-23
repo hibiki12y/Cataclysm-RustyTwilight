@@ -37,6 +37,12 @@ impl NativeStates {
         self.0.get(&id).map(Arc::as_ref)
     }
 
+    /// The ids of the running tools, in order.
+    pub(super) fn ids_running(&self) -> impl Iterator<Item = u64> + '_ {
+        let states = self.0.iter();
+        states.filter_map(|(&id, state)| state.running.map(|_| id))
+    }
+
     pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
         self.0.insert(id, Arc::new(state));
     }
@@ -209,7 +215,9 @@ impl World<'_> {
             "a loose liquid has no state of its own"
         );
         let mut state = self.item_state(id).cloned().unwrap_or_default();
+        let running = state.running;
         change(&mut state);
+        ensure!(state.running == running, "only a use switches a tool");
         let state = state.nonempty();
         ensure!(
             state

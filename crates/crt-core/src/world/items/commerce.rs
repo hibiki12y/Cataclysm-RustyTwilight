@@ -42,6 +42,7 @@ impl World<'_> {
             && self.caged_cat(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
+            && !self.tool_running(id)
             && !self
                 .food_for_npc(id)
                 .is_some_and(|f| f.freshness == Freshness::Rotten)

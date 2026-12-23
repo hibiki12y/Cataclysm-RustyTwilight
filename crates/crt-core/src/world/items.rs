@@ -1,6 +1,6 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
-mod active;
+pub(in crate::world) mod active;
 mod ammunition;
 mod armor;
 mod auto_pickup;
@@ -928,6 +928,7 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
+        self.put_on(id);
         self.last_pickups.push((item.kind, item.count));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
@@ -980,7 +981,17 @@ impl World<'_> {
         if !self.can_drop_at(position) {
             return Outcome::Blocked;
         }
-        self.place_carried(id, count, position)
+        self.place_carried_and_leave(id, count, position)
+    }
+
+    /// Callers validate reach for a drop or the flight path for a throw.
+    fn place_carried_and_leave(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        let worn = self.worn_armor_ids().any(|it| it == id);
+        let outcome = self.place_carried(id, count, position);
+        if worn && matches!(outcome, Outcome::Dropped(_)) {
+            self.took_off(id);
+        }
+        outcome
     }
 
     /// Callers validate reach for a drop or the flight path for a throw.
@@ -1130,9 +1141,13 @@ impl World<'_> {
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                self.put_on(id);
             }
             Outcome::Stowed(_) => self.items.equip_weapon(None),
-            Outcome::Removed(_) => self.items.worn.remove(id),
+            Outcome::Removed(_) => {
+                self.items.worn.remove(id);
+                self.took_off(id);
+            }
             _ => {}
         }
         outcome

@@ -303,6 +303,9 @@ impl World<'_> {
             .and_then(|s| s.passive.as_ref())
             .map_or_else(passive::Sources::default, |lights| lights.sources(self));
         passive.ground.extend(self.glowing_residents());
+        let (held, lit) = self.tool_lights();
+        passive.carried = passive.carried.max(held);
+        passive.ground.extend(lit);
         Sight {
             blinded: self.blinded(),
             player: self.player,

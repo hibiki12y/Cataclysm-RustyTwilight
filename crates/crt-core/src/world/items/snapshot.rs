@@ -1,6 +1,7 @@
 //! Store physical batches, not the derived inventory counts, ground piles or
 //! load. Rebuild those indexes from checked disjoint ranges on restoration.
 
+use super::active;
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -337,6 +338,16 @@ impl World<'_> {
                         .map(|m| (&m.modes, m.mode_difficulty)),
                 ))?;
             }
+            if self.active_tools_enabled() {
+                if let Some(d) = definition.filter(|d| active::is_tool(d)) {
+                    hash.record(&(
+                        "BN running tool",
+                        (d.turns_per_charge, d.power_draw, d.charges_per_use),
+                        (d.tool_capacity, d.tool_initial, &d.tool_cells),
+                        (&d.revert_to, &d.flags, active::refusal(d)),
+                    ))?;
+                }
+            }
             self.record_uses(kind, &mut hash)?;
             if self.ranged_enabled() {
                 hash.record(&(
@@ -588,6 +599,9 @@ impl World<'_> {
                     && state.magazine.is_none(),
                 "invalid item state"
             );
+            if let Some(used) = state.running {
+                self.check_running(kind, installed, used, obj.charges)?;
+            }
             self.items.native.insert(obj.id, state.clone());
         }
         if let Some(history) = &obj.provenance {
@@ -601,6 +615,37 @@ impl World<'_> {
         Ok(batch)
     }
 
+    /// A state of a running tool that play can reach.
+    fn check_running(
+        &self,
+        kind: Item,
+        installed: bool,
+        used: u32,
+        charges: Option<u32>,
+    ) -> Result<()> {
+        let def = self.item_definition(kind).context("running non-item")?;
+        ensure!(
+            self.active_tools_enabled()
+                && !installed
+                && active::is_tool(def)
+                && active::refusal(def).is_none(),
+            "this item cannot run"
+        );
+        let most = if def.turns_per_charge > 0 {
+            def.turns_per_charge
+        } else if def.power_draw > 0 {
+            999_999
+        } else {
+            0
+        };
+        ensure!(used <= most, "invalid used part of a charge");
+        ensure!(
+            def.tool_capacity == 0 || charges.is_some(),
+            "a running tool without its charge"
+        );
+        Ok(())
+    }
+
     fn restore_record(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
         let batch = self.restore_object(&rec.object, ids, false)?;
         let id = rec.object.id;
@@ -608,8 +653,36 @@ impl World<'_> {
         // A death can place rounds or a detached, loaded magazine even
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
-        if rec.magazine.is_some() || rec.load.is_some() {
-            let detached = rec.magazine.is_none() && data.magazine_stats(batch.kind).is_some();
+        // A running tool holds the cell that powers it.
+        let tool = data.definition_for_item(batch.kind).filter(|d| {
+            active::takes_cell(d)
+                && rec.object.native.as_ref().is_some_and(|s| s.running.is_some())
+        });
+        let draws = tool.is_some_and(|d| {
+            d.power_draw > 0 || d.turns_per_charge > 0 || d.charges_per_use > 0
+        });
+        ensure!(!draws || rec.magazine.is_some(), "a running tool without its cell");
+        if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
+            ensure!(
+                batch.units() == 1 && rec.load.is_none() && rec.loose.is_none(),
+                "unexpected ammunition state"
+            );
+            let cell = self.restore_object(mag, ids, true)?;
+            ensure!(
+                def.tool_cells.contains(&mag.kind) && cell.stored_charges.is_some(),
+                "invalid cell of a running tool"
+            );
+            self.items.ammo.installed.insert(
+                id,
+                Installed {
+                    id: mag.id,
+                    batch: cell,
+                },
+            );
+        }
+        let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
+        if rec_magazine.is_some() || rec.load.is_some() {
+            let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
                 (self.ranged_enabled() || salvaged && detached) && batch.units() == 1,
                 "unexpected ammunition state"
@@ -681,7 +754,7 @@ impl World<'_> {
         }
         let mut holder = id;
         let mut magazine = None;
-        if let Some(mag) = &rec.magazine {
+        if let Some(mag) = rec_magazine {
             let gun = gun.context("magazine without gun")?;
             let inserted = self.restore_object(mag, ids, true)?;
             ensure!(
