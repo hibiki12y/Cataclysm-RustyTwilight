@@ -9,6 +9,9 @@ use serde_json::Value;
 use super::{Group, ItemSource, Source, Target, EMPTY};
 use crate::{fingerprint::Fingerprint, Catalog};
 
+/// More pieces or charges of one id than this make a list unsupported.
+const MOST: u32 = 100_000;
+
 /// The items that the bound sources can create, and the named groups that are
 /// already in the fingerprint.
 #[derive(Default)]
@@ -45,6 +48,11 @@ impl ItemSource {
         ensure!(
             !source.packaged(data, &mut BTreeSet::new()),
             "a by-product with a container or contents"
+        );
+        // BN has no limit, but one piece is made in memory for each item.
+        ensure!(
+            source.ranges(data).iter().all(|row| row.2 <= MOST),
+            "too many by-products"
         );
         Ok(Some(source))
     }

@@ -731,5 +731,25 @@ fn construction_moves_an_imported_body_and_the_save_loads() {
     let mut forged = state(&w);
     let place = "/lifecycle/zones/valley/bodies/0/remains/position";
     *forged.pointer_mut(place).unwrap() = json!({"x":60,"y":60});
+    assert!(open(forged.clone()).is_err());
+    // Forging the record of the move too does not help outside the map.
+    let shifted = "/lifecycle/zones/valley/bodies/0/shifted";
+    let far = json!({"x":60000,"y":60000});
+    *forged.pointer_mut(place).unwrap() = far.clone();
+    *forged.pointer_mut(shifted).unwrap() = far;
     assert!(open(forged).is_err());
+    // Without settlement work nothing can move a body.
+    let still = || {
+        let mut w = play(&save);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w
+    };
+    let mut forged = state(&still());
+    let there = json!({"x":moved.x,"y":moved.y});
+    *forged.pointer_mut(place).unwrap() = there.clone();
+    forged["lifecycle"]["zones"]["valley"]["bodies"][0]["shifted"] = there;
+    let mut next = still();
+    assert!(next
+        .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+        .is_err());
 }

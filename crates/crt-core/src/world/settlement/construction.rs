@@ -112,8 +112,8 @@ impl<'a> World<'a> {
                 .map_or(true, |t| t == &cell.terrain.id)
                 && plan
                     .pre_furniture
-                    .as_ref()
-                    .map_or(true, |f| cell.furniture.is_some_and(|c| &c.id == f)),
+                    .as_deref()
+                    .map_or(true, |f| f == cell.furniture.map_or("f_null", |c| &c.id)),
             "wrong construction starting tile"
         );
         if start && plan.check_empty {
@@ -150,6 +150,7 @@ impl<'a> World<'a> {
                 !plan.rules.needs_diggable || cell.terrain.diggable,
                 "construction requires diggable ground"
             );
+            ensure!(!plan.rules.malformed, "unsupported construction");
             self.map.catalog().byproducts(plan)?;
         }
         // Each layer on its own, as BN compares them.
@@ -221,7 +222,7 @@ impl<'a> World<'a> {
         }
         self.place_tile(p, plan, cell);
         let data = self.map.catalog();
-        let mut leftovers = 0;
+        let mut leftovers = 0_u32;
         if let Some(source) = data.byproducts(plan)? {
             let pieces = source.pieces(data, &mut rolls)?;
             let drops = self.place_overflowing(self.player, &pieces, true)?;
@@ -231,9 +232,9 @@ impl<'a> World<'a> {
                     let stack = data
                         .item_definition(&piece.id)
                         .filter(|d| d.count_by_charges);
-                    leftovers += stack.map_or(1, |d| {
+                    leftovers = leftovers.saturating_add(stack.map_or(1, |d| {
                         piece.charges.unwrap_or(u32::from(d.default_charges.max(1)))
-                    });
+                    }));
                 }
             }
         }
@@ -245,6 +246,8 @@ impl<'a> World<'a> {
                 self.drop_through(at);
             }
         }
+        // Light and sight follow the new tile and what now lies around it.
+        self.refresh_senses();
         Ok(leftovers)
     }
 
@@ -309,7 +312,7 @@ impl<'a> World<'a> {
         self.noise(p, 72, start);
         self.work(self.construction_time(plan.duration_moves))?;
         let completed = self.hp > 0 && self.work_site_clear(p);
-        let mut leftovers = 0;
+        let mut leftovers = 0_u32;
         if completed {
             leftovers = self.finish_build(p, plan, cell)?;
         }
@@ -334,14 +337,18 @@ impl<'a> World<'a> {
         self.check_build_light(plan, Stage::Start)?;
         let start = self.elapsed_moves;
         self.noise(p, 72, start);
-        self.work(self.construction_time(plan.duration_moves))?;
+        let needed = self.construction_time(plan.duration_moves);
+        self.work(needed)?;
         let mut report = BuildReport {
             moves: (self.elapsed_moves - start) as u32,
             consumed: Consumption::default(),
             completed: false,
             leftovers: 0,
         };
-        if self.hp > 0 && self.work_site_clear(p) {
+        // BN ends a job only at full progress. Time stops short when the
+        // survivor passes out, for one.
+        let whole = self.elapsed_moves - start >= u64::from(needed);
+        if whole && self.hp > 0 && self.work_site_clear(p) {
             let (_, cell) = self.blueprint(p, id, skills, Stage::Finish)?;
             report.consumed = self.consume_requirements(recipes, &needs, 1)?;
             report.leftovers = self.finish_build(p, plan, cell)?;
@@ -363,8 +370,7 @@ mod tests {
 
     /// All 93 constructions with by-products of the real data give only the
     /// ids of their list, in the amounts of BN, on or around the survivor's
-    /// square. `finish_with_leftovers` is called directly, so no materials
-    /// are needed. Many seeds cover the random ranges.
+    /// square. `finish_build` is called directly, so no materials are needed. Many seeds cover the random ranges.
     #[test]
     fn every_byproduct_list_of_the_data_drops_within_its_ranges() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
@@ -389,18 +395,26 @@ mod tests {
                 let mut w = base.clone();
                 w.settlement.as_mut().unwrap().rolls =
                     crate::random::Random(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+                // The tile that the construction starts from.
                 let mut cell = w.map.at(site).unwrap();
+                if let Some(id) = &plan.pre_terrain {
+                    cell.terrain = data.terrain(id).unwrap();
+                }
+                if let Some(id) = &plan.pre_furniture {
+                    cell.furniture = data.furniture(id);
+                }
+                w.set_site_tile(site, cell);
                 if let Some(id) = &plan.post_terrain {
                     cell.terrain = data.terrain(id).unwrap();
                 }
                 if let Some(id) = &plan.post_furniture {
                     cell.furniture = data.furniture(id);
                 }
-                let leftovers = w.finish_with_leftovers(site, plan, cell).unwrap();
+                let leftovers = w.finish_build(site, plan, cell).unwrap();
                 let mut found = BTreeMap::<String, u32>::new();
                 for item in w.instances().filter(|it| it.position.is_some()) {
                     let at = item.position.unwrap();
-                    assert!(at.x.abs_diff(1).max(at.y.abs_diff(1)) <= 2, "{}", plan.id);
+                    assert_eq!(at, p(1, 1), "{}: on the survivor's square", plan.id);
                     *found.entry(w.item_id(item.kind).into()).or_default() +=
                         u32::from(w.pack_charges(item.id).unwrap_or(1));
                 }
@@ -468,5 +482,137 @@ mod tests {
         let fell: Vec<_> = w.instances().filter_map(|it| it.position).collect();
         assert_eq!(fell.len(), 1);
         assert_ne!(fell[0], p(2, 1));
+    }
+
+    fn yard(extra: serde_json::Value) -> &'static Catalog {
+        let mut rows = serde_json::json!([
+            {"type":"terrain","id":"t_dirt","name":"d","symbol":".","move_cost":2,
+                "flags":["FLAT","TRANSPARENT"]},
+            {"type":"terrain","id":"t_stone","name":"s","symbol":".","move_cost":2,
+                "flags":["FLAT","TRANSPARENT"]},
+            {"type":"terrain","id":"t_wall","name":"w","symbol":"#","move_cost":0,
+                "flags":["NOITEM"]},
+            {"type":"construction","id":"slow","time":"1 h","post_terrain":"t_stone",
+                "dark_craftable":true}
+        ]);
+        let rows_list = rows.as_array_mut().unwrap();
+        rows_list.extend(extra.as_array().unwrap().iter().cloned());
+        Box::leak(Box::new(Catalog::from_json(&rows.to_string()).unwrap()))
+    }
+
+    fn small_world(data: &'static Catalog) -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".......", ".......", ".......", ".......", "......."],
+            "fill_ter": "t_dirt",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), p(2, 2)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w
+    }
+
+    /// Without mobility a job whose time is cut short, here by passing out,
+    /// is not complete. BN completes only at full progress.
+    #[test]
+    fn a_job_cut_short_by_passing_out_is_not_complete() {
+        let mut w = small_world(yard(serde_json::json!([])));
+        w.enable_needs().unwrap();
+        let state = crate::world::EffectSymptoms::new(1, 0, 0);
+        let mut state = serde_json::to_value(state).unwrap();
+        state["pending_sleep_seconds"] = 5.into();
+        let recipes = crate::crafting::RecipeCatalog::default();
+        let mut whole = w.clone();
+        let report = whole.construct(p(3, 2), "slow", &BTreeMap::new(), &recipes);
+        assert!(report.unwrap().completed);
+        w.needs.as_mut().unwrap().effect_symptoms = Some(serde_json::from_value(state).unwrap());
+        let report = w.construct(p(3, 2), "slow", &BTreeMap::new(), &recipes);
+        let report = report.unwrap();
+        assert!(!report.completed && report.moves < w.construction_time(360_000));
+        assert_eq!(w.map.at(p(3, 2)).unwrap().terrain.id, "t_dirt");
+    }
+
+    /// A pack of bandages is one object with several charges. Where no square
+    /// takes it, BN loses all of it, not one charge.
+    #[test]
+    fn a_pack_of_bandages_that_fits_nowhere_is_lost_whole() {
+        let data = yard(serde_json::json!([
+            {"type":"GENERIC","id":"bandages","name":"bandage","weight":"1 g","volume":"1 ml"}
+        ]));
+        let mut w = small_world(data);
+        let wall = w.map.at(p(0, 0)).map(|c| crate::Cell {
+            terrain: data.terrain("t_wall").unwrap(),
+            ..c
+        });
+        for y in 0..5 {
+            for x in 0..7 {
+                w.set_site_tile(p(x, y), wall.unwrap());
+            }
+        }
+        w.place_item_by_id(p(3, 2), "bandages", 3).unwrap();
+        let pack = w.instances().next().unwrap().id;
+        assert_eq!(w.instances().count(), 1);
+        assert_eq!(w.instance(pack).unwrap().count, 3);
+        assert!(w.shift_pile(p(3, 2), p(2, 2)).is_empty());
+        assert_eq!(w.instances().count(), 0);
+    }
+
+    /// A folded vehicle lives in its package. CRT cannot remove a vehicle
+    /// from its list, so a package that fits nowhere stays with the survivor
+    /// and the save still loads.
+    #[test]
+    fn a_folded_vehicle_that_fits_nowhere_stays_with_the_survivor() {
+        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        let data = DATA.get_or_init(|| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load_with_start_maps(&path).unwrap().0
+        });
+        let fresh = || {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement",
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), p(9, 9)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_manual_pickup(true);
+            w.set_survivor(crate::Survivor::new(data)).unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_vehicle_assembly().unwrap();
+            w
+        };
+        let mut w = fresh();
+        let id = w
+            .spawn_vehicle("bicycle_plastic", p(10, 10), crate::Direction::East, 0)
+            .unwrap();
+        let item = w.fold_vehicle(id).unwrap().produced[0];
+        let from = w.instance(item).unwrap().position.unwrap();
+        let spot = Point {
+            x: from.x + 4,
+            y: from.y,
+        };
+        let wall = crate::Cell {
+            terrain: data.terrain("t_wall").unwrap(),
+            furniture: None,
+        };
+        for y in spot.y - 2..=spot.y + 2 {
+            for x in spot.x - 2..=spot.x + 2 {
+                w.set_site_tile(Point { x, y }, wall);
+            }
+        }
+        assert_eq!(w.shift_pile(from, spot), [p(9, 9)]);
+        assert_eq!(w.instance(item).unwrap().position, Some(p(9, 9)));
+        let state = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let mut next = fresh();
+        next.restore_snapshot(&serde_json::from_slice(&state).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(&next.snapshot().unwrap()).unwrap(),
+            state
+        );
     }
 }

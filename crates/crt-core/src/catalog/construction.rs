@@ -23,26 +23,31 @@ pub struct BuildRules {
     pub keep_items: bool,
     /// As written. A mod can name a group that this catalog did not load.
     pub byproducts: Option<Value>,
+    /// The flags cannot be read. Older games never read them, so only a new
+    /// game refuses the construction.
+    pub malformed: bool,
 }
 
 impl BuildRules {
-    pub fn read(raw: &Value) -> Result<Self> {
-        let flags = |key: &str| {
-            raw.get(key)
-                .map(super::string_set)
-                .transpose()
-                .with_context(|| format!("invalid {key}"))
-                .map(Option::unwrap_or_default)
+    pub fn read(raw: &Value) -> Self {
+        let mut malformed = false;
+        let mut flags = |key: &str| {
+            let set = raw.get(key).map(super::string_set).transpose();
+            malformed |= set.is_err();
+            set.ok().flatten().unwrap_or_default()
         };
-        Ok(Self {
+        let deny_flags = flags("deny_flags");
+        let keep_items = flags("post_flags").contains("keep_items");
+        Self {
             group: raw["group"].as_str().unwrap_or_default().to_owned(),
             needs_diggable: raw["needs_diggable"].as_bool().unwrap_or(false),
             dark_craftable: raw["dark_craftable"].as_bool().unwrap_or(false),
             dark_group: false,
-            deny_flags: flags("deny_flags")?,
-            keep_items: flags("post_flags")?.contains("keep_items"),
+            deny_flags,
+            keep_items,
             byproducts: raw.get("byproducts").cloned(),
-        })
+            malformed,
+        }
     }
 }
 
@@ -55,7 +60,9 @@ pub(super) fn resolve_builds(
     let mut builds = BTreeMap::new();
     let mut dark = BTreeSet::new();
     for (id, row) in rows {
-        if row["dark_craftable"].as_bool() == Some(true) {
+        // An abstract record, such as a revision that a mod replaced, is no
+        // construction in BN.
+        if row.get("abstract").is_none() && row["dark_craftable"].as_bool() == Some(true) {
             dark.extend(row["group"].as_str().map(str::to_owned));
         }
         if let Some(build) = Construction::read(row)? {
@@ -140,9 +147,18 @@ impl Catalog {
                 r.keep_items,
                 &r.byproducts,
             ))?;
-            // A group that cannot be made is refused when it is used.
-            if let Ok(Some(source)) = self.byproducts(plan) {
-                source.bind(self, &mut hash, &mut seen)?;
+            if r.malformed {
+                hash.record(&("malformed", &plan.id))?;
+            }
+            // Nothing drops, or a group that is refused when it is used, or
+            // one that is made: a save must tell them apart.
+            match self.byproducts(plan) {
+                Ok(None) => hash.record(&"nothing")?,
+                Err(_) => hash.record(&"refused")?,
+                Ok(Some(source)) => {
+                    hash.record(&"made")?;
+                    source.bind(self, &mut hash, &mut seen)?;
+                }
             }
         }
         for terrain in self.terrains() {
@@ -189,5 +205,33 @@ impl Catalog {
         }
         self.bind_drop_sites(&mut hash)?;
         Ok(hash.finish())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// A revision that a mod replaced stays as an abstract record. BN has no
+    /// such construction, so it must not let its group start in the dark.
+    #[test]
+    fn a_replaced_revision_does_not_light_its_group() {
+        let row = |dark: bool| {
+            json!({"type":"construction","id":"a","group":"g","time":"1 m",
+                "post_terrain":"t_stone","dark_craftable":dark})
+        };
+        let mut old = row(true);
+        old.as_object_mut().unwrap().remove("id");
+        old["abstract"] = json!("prior");
+        let dark = |rows: Vec<(String, serde_json::Value)>| {
+            super::resolve_builds(rows).unwrap()["a"].rules.dark_group
+        };
+        assert!(!dark(vec![
+            ("prior".into(), old.clone()),
+            ("a".into(), row(false))
+        ]));
+        old.as_object_mut().unwrap().remove("abstract");
+        old["id"] = json!("b");
+        assert!(dark(vec![("b".into(), old), ("a".into(), row(false))]));
     }
 }

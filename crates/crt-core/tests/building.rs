@@ -62,6 +62,22 @@ fn small() -> &'static Catalog {
                 tile("t_sealed", 2, &["TRANSPARENT", "FLAT", "SEALED"]),
                 tile("t_open_air", 2, &["TRANSPARENT", "NO_FLOOR"]),
                 tile("t_basin", 2, &["TRANSPARENT", "FLAT", "LIQUIDCONT"]),
+                {"type":"terrain","id":"t_tub","name":"tub","symbol":".","move_cost":2,
+                    "max_volume":"100 ml","flags":["TRANSPARENT","FLAT","LIQUIDCONT"]},
+                tile("t_wall", 0, &["NOITEM"]),
+                {"type":"COMESTIBLE","id":"ooze","name":"ooze","weight":"1 g","volume":"1 ml",
+                    "phase":"liquid","comestible_type":"DRINK","charges":1,
+                    "flags":["DESTROY_ON_DROP"]},
+                build("wall", json!({"post_terrain":"t_wall"})),
+                build("unwall", json!({"post_terrain":"t_dirt","dark_craftable":true})),
+                build("needs_flag", json!({"pre_flags":"FLAMMABLE_HARD"})),
+                build("needs_rag", json!({"pre_flags":["FLAMMABLE"]})),
+                build("refuses_hard", json!({"deny_flags":["FLAMMABLE_HARD"]})),
+                build("refuses_rag", json!({"deny_flags":["FLAMMABLE"]})),
+                build("bare", json!({"pre_furniture":"f_null"})),
+                build("clay_bog", json!({"group":"clay","dark_craftable":true})),
+                build("clay_stirred", json!({"group":"clay","time":"30 m"})),
+                build("long_straw", json!({"time":"30 m","byproducts":[{"item":"plank","count":2}]})),
                 small_tile,
                 crate_o,
                 crate_c,
@@ -104,7 +120,8 @@ fn spec(rows: [&str; 3]) -> MapSpec {
     serde_json::from_value(json!({
         "rows": rows, "fill_ter": "t_dirt",
         "terrain": {"s":"t_stone","f":"t_plank_floor","m":"t_lake_moss","n":"t_noitem",
-            "q":"t_sealed","a":"t_open_air","b":"t_basin","v":"t_small"},
+            "q":"t_sealed","a":"t_open_air","b":"t_basin","v":"t_small","u":"t_tub",
+            "w":"t_wall"},
         "furniture": {"o":"f_crate_o","c":"f_crate_c","r":"f_rag"},
     }))
     .unwrap()
@@ -595,3 +612,271 @@ fn the_ranges_and_the_construction_list_match_bn() {
         ("constr_firering", "constr_remove_grass_long")
     );
 }
+
+/// BN `ter_set` drops the cached transparency. A new wall hides what is
+/// behind it at once, a removed one opens it, and a reload sees the same.
+#[test]
+fn a_finished_construction_changes_what_is_seen() {
+    let beyond = p(3, 1);
+    let mut w = new_game(FLOOR);
+    assert!(w.can_see(beyond));
+    assert!(build(&mut w, "wall").unwrap().completed);
+    assert!(!w.can_see(beyond));
+    assert!(!reload(&w, new_game(FLOOR)).can_see(beyond));
+    assert!(build(&mut w, "unwall").unwrap().completed);
+    assert!(w.can_see(beyond));
+    assert!(reload(&w, new_game(FLOOR)).can_see(beyond));
+}
+
+/// BN `can_construct` reads `pre_flags` and `deny_flags` from the furniture
+/// if there is some, else from the terrain, never from both. A crate on a
+/// burnable plank floor hides the floor's flags.
+#[test]
+fn flags_come_from_the_furniture_where_there_is_some() {
+    let plank = [".....", "..f..", "....."];
+    let rag = [".....", "..r..", "....."];
+    let crated = || {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", "..x..", "....."], "fill_ter": "t_dirt",
+            "terrain": {"x":"t_plank_floor"}, "furniture": {"x":"f_crate_c"},
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(small()).unwrap(), PLAYER).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(small())).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w
+    };
+    assert_eq!(
+        refusal(&crated(), "needs_flag"),
+        "terrain flags do not match"
+    );
+    assert!(build(&mut crated(), "refuses_hard").unwrap().completed);
+    assert!(build(&mut new_game(plank), "needs_flag").unwrap().completed);
+    assert_eq!(
+        refusal(&new_game(plank), "refuses_hard"),
+        "flammable construction site"
+    );
+    assert_eq!(
+        refusal(&new_game(FLOOR), "needs_flag"),
+        "terrain flags do not match"
+    );
+    assert!(build(&mut new_game(rag), "needs_rag").unwrap().completed);
+    assert_eq!(
+        refusal(&new_game(rag), "refuses_rag"),
+        "flammable construction site"
+    );
+}
+
+/// BN compares `pre_furniture` with the furniture id, and a bare tile has
+/// `f_null`.
+#[test]
+fn a_bare_tile_is_the_null_furniture() {
+    assert!(build(&mut new_game(FLOOR), "bare").unwrap().completed);
+    assert_eq!(
+        refusal(&new_game([".....", "..r..", "....."]), "bare"),
+        "wrong construction starting tile"
+    );
+}
+
+/// BN `player_can_see_to_build` asks the whole group at the start, and a
+/// resume asks only the record. In a mixed group the other record starts in
+/// the dark and cannot go on there.
+#[test]
+fn a_mixed_group_starts_in_the_dark_but_does_not_resume_there() {
+    let mut w = game(small(), FLOOR, Some(Wave::CURRENT), true, 0);
+    let skills = BTreeMap::new();
+    let recipes = RecipeCatalog::default();
+    let turn = 600 * 100;
+    let first = w
+        .construct_for(SITE, "clay_stirred", &skills, &recipes, turn)
+        .unwrap();
+    assert!(!first.completed);
+    let before = saved(&w);
+    let error = w
+        .construct_for(SITE, "clay_stirred", &skills, &recipes, turn)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "too dark for construction");
+    assert_eq!(saved(&w), before);
+}
+
+/// A job with by-products that is saved in the middle goes on after a load
+/// and drops them.
+#[test]
+fn a_saved_job_with_byproducts_finishes_after_a_load() {
+    let mobile = || game(small(), FLOOR, Some(Wave::CURRENT), true, 12);
+    let skills = BTreeMap::new();
+    let recipes = RecipeCatalog::default();
+    let mut w = mobile();
+    w.construct_for(SITE, "long_straw", &skills, &recipes, 600 * 100)
+        .unwrap();
+    let mut w = reload(&w, mobile());
+    let report = w
+        .construct_for(SITE, "long_straw", &skills, &recipes, u32::MAX)
+        .unwrap();
+    assert!(report.completed);
+    assert_eq!((report.leftovers, count(&w, PLAYER, "plank")), (2, 2));
+}
+
+/// BN asks `on_drop` on the first square only if the item fits there, and on
+/// an overflow square before its limits. A liquid that breaks on the ground
+/// keeps in a basin, so from a full basin it breaks on the next square.
+#[test]
+fn a_drop_effect_is_asked_where_the_item_arrives() {
+    // A basin is the only spot.
+    let rows = [".nnn.", ".n.u.", ".nnn."];
+    let basin = p(3, 1);
+    let mut w = new_game(rows);
+    w.place_item_by_id(SITE, "ooze", 1).unwrap();
+    assert!(build(&mut w, "plain").unwrap().completed);
+    assert_eq!(count(&w, basin, "ooze"), 1);
+    // Full, with plain squares further out: it breaks on the first of them.
+    let mut w = new_game(rows);
+    w.place_item_by_id(basin, "anvil", 1).unwrap();
+    w.place_item_by_id(SITE, "ooze", 1).unwrap();
+    assert!(build(&mut w, "plain").unwrap().completed);
+    assert_eq!(w.instances().count(), 1);
+}
+
+/// A game of a small catalog of its own, without the special squares of
+/// [`spec`].
+fn open_game(data: &'static Catalog, wave: Option<Wave>, mobile: bool) -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": FLOOR, "fill_ter": "t_dirt"})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), PLAYER).unwrap();
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
+    let calendar = Calendar::new(0, 12, 14).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    if mobile {
+        w.enable_mobility(0).unwrap();
+    }
+    w
+}
+
+/// Older games never read `post_flags` and `deny_flags`. A record with
+/// malformed ones still loads and works there, and new games refuse it.
+#[test]
+fn malformed_flags_stop_only_new_games() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"d","symbol":".","move_cost":2,
+                    "flags":["FLAT","TRANSPARENT"]},
+                {"type":"terrain","id":"t_stone","name":"s","symbol":".","move_cost":2,
+                    "flags":["FLAT","TRANSPARENT"]},
+                {"type":"construction","id":"odd","group":"odd","time":"1 m",
+                    "post_terrain":"t_stone","post_flags":null,"deny_flags":7}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    });
+    let mut old = open_game(data, older(), false);
+    assert!(build(&mut old, "odd").unwrap().completed);
+    let w = open_game(data, Some(Wave::CURRENT), false);
+    assert_eq!(refusal(&w, "odd"), "unsupported construction");
+}
+
+/// A by-product group in the three states a catalog can give it.
+fn grouped(entry: Option<Value>) -> &'static Catalog {
+    let mut rows = json!([
+        {"type":"terrain","id":"t_dirt","name":"d","symbol":".","move_cost":2,
+            "flags":["FLAT","TRANSPARENT"]},
+        {"type":"terrain","id":"t_stone","name":"s","symbol":".","move_cost":2,
+            "flags":["FLAT","TRANSPARENT"]},
+        {"type":"GENERIC","id":"plank","name":"plank","weight":"1 g","volume":"1 ml"},
+        {"type":"item_group","id":"other","subtype":"collection","entries":[{"item":"plank"}]},
+        {"type":"construction","id":"job","group":"job","time":"30 m",
+            "post_terrain":"t_stone","byproducts":"scraps"}
+    ]);
+    if let Some(entry) = entry {
+        rows.as_array_mut().unwrap().push(json!(
+            {"type":"item_group","id":"scraps","subtype":"collection","entries":[entry]}
+        ));
+    }
+    Box::leak(Box::new(Catalog::from_json(&rows.to_string()).unwrap()))
+}
+
+/// A job saved while its group is missing does not load with a catalog that
+/// defines the group, whether CRT can make it or not: the job could else
+/// never end. A list with absurd amounts is refused before the work.
+#[test]
+fn a_save_tells_a_missing_group_from_a_refused_one() {
+    let mobile = |data| open_game(data, Some(Wave::CURRENT), true);
+    let mut w = mobile(grouped(None));
+    w.construct_for(
+        SITE,
+        "job",
+        &BTreeMap::new(),
+        &RecipeCatalog::default(),
+        600 * 100,
+    )
+    .unwrap();
+    let state = serde_json::from_value(saved(&w)).unwrap();
+    let packaged = json!({"item":"plank","contents-item":"plank"});
+    for entry in [json!({"item":"plank"}), packaged.clone()] {
+        let mut other = mobile(grouped(Some(entry)));
+        assert!(other.restore_snapshot(&state, |_| unreachable!()).is_err());
+    }
+    for entry in [packaged, json!({"item":"plank","count":2000000000})] {
+        let w = open_game(grouped(Some(entry)), Some(Wave::CURRENT), false);
+        assert_eq!(refusal(&w, "job"), "unsupported construction");
+    }
+}
+
+/// FNV-1a, to pin long values.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The accepted constructions and their order, which recorded commands use,
+/// are those of the release before this package.
+#[test]
+fn the_construction_list_is_the_released_one() {
+    let ids: Vec<_> = real().constructions().map(|c| c.id.as_str()).collect();
+    assert_eq!(fnv(ids.join("\n").as_bytes()), LIST);
+}
+
+/// A build in a game of 0.209.0 saves the same bytes as the code before this
+/// package did. The value was recorded with that code.
+#[test]
+fn an_older_build_saves_what_it_saved_before() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"d","symbol":".","move_cost":2,
+                    "flags":["FLAT","TRANSPARENT"]},
+                {"type":"terrain","id":"t_stone","name":"s","symbol":".","move_cost":2,
+                    "flags":["FLAT","TRANSPARENT"]},
+                {"type":"GENERIC","id":"plank","name":"plank","weight":"1 g","volume":"1 ml"},
+                {"type":"construction","id":"job","group":"job","time":"30 m",
+                    "post_terrain":"t_stone","byproducts":[{"item":"plank","count":2}],
+                    "deny_flags":["FLAT"],"needs_diggable":true}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    });
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": FLOOR, "fill_ter": "t_dirt"})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), PLAYER).unwrap();
+    w.enable_wave(older().unwrap()).unwrap();
+    let calendar = Calendar::new(0, 0, 14).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    w.place_item_by_id(p(3, 1), "plank", 1).unwrap();
+    assert!(build(&mut w, "job").unwrap().completed);
+    assert_eq!(fnv(&serde_json::to_vec(&saved(&w)).unwrap()), OLDER);
+}
+
+const LIST: u64 = 0;
+const OLDER: u64 = 0;

@@ -175,9 +175,7 @@ impl Population {
         world: &World<'_>,
         saved: &Lifecycle,
         fresh: &[Body],
-        zone: &str,
     ) -> Result<()> {
-        let map = world.zone_map(zone).unwrap_or(world.map());
         ensure!(self.bodies.len() == fresh.len(), "missing or extra bodies");
         let mut creatures = BTreeSet::new();
         for (body, first) in self.bodies.iter().zip(fresh) {
@@ -186,9 +184,11 @@ impl Population {
                 "a body changed its origin"
             );
             let before = first.remains.as_ref().context("a body without remains")?;
-            let moved = world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
+            // Only finished construction moves a body.
+            let moved = world.settlement_enabled()
+                && world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
             ensure!(
-                body.shifted.map_or(true, |p| moved && map.at(p).is_some()),
+                body.shifted.map_or(true, |_| moved),
                 "a body changed its place"
             );
             match (&body.remains, body.risen) {
@@ -216,6 +216,22 @@ impl Population {
             self.births.iter().filter(|b| risen(&b.cause)).count() == creatures.len(),
             "a creature rose without a body"
         );
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    /// A moved body lies on the map of its own floor. The floors are restored
+    /// after the lifecycle records, so a load asks this at its end.
+    pub(in crate::world) fn check_shifted_bodies(&self) -> Result<()> {
+        let zones = self.lifecycle.iter().flat_map(|l| &l.zones);
+        for (zone, population) in zones {
+            for place in population.bodies.iter().filter_map(|b| b.shifted) {
+                // A save without zones has one map.
+                let map = self.zone_map(zone).unwrap_or(self.map());
+                ensure!(map.at(place).is_some(), "a body changed its place");
+            }
+        }
         Ok(())
     }
 }

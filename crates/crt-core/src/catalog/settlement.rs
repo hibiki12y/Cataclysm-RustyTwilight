@@ -311,7 +311,7 @@ impl Construction {
             .transpose()?
             .unwrap_or_default();
         let check_empty = raw["pre_special"] == "check_empty";
-        let rules = super::BuildRules::read(&raw)?;
+        let rules = super::BuildRules::read(&raw);
         let mut field = |key: &str| raw[key].take().as_str().map(str::to_owned);
         let pre_terrain = field("pre_terrain");
         let post_terrain = field("post_terrain");

@@ -599,6 +599,7 @@ impl<'a> World<'a> {
                 next.zones.parked.insert(area.id.clone(), Arc::new(zone));
             }
         }
+        next.check_shifted_bodies()?;
         // A delayed creature can have followed the survivor to another map.
         let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
         for m in next.zombies.iter().chain(parked) {
