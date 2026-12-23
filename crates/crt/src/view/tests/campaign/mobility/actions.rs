@@ -590,6 +590,9 @@ fn enter_does_nothing_after_an_action_removed_its_row() {
     let mut s = dog("gone-row", Start::default());
     act(&mut s, "Juniper", "Attach bag: #2");
     assert!(list(&s).iter().all(|row| !row.selected), "{:?}", list(&s));
+    // No key is offered for a row that is not chosen.
+    let actions = current(&s, Language::En).expect("an open list").actions;
+    assert!(actions.is_empty(), "{actions:?}");
     let before = bytes(&s);
     let mut s = reload(&s);
     assert!(s.key('.').is_err());

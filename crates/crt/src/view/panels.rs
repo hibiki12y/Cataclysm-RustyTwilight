@@ -152,6 +152,10 @@ fn content(game: &Session, language: Language) -> Option<ListPanel> {
         };
         list = filtered(&menu);
     }
+    // Enter confirms the chosen row. Without one it would do nothing.
+    if row == NO_ROW && !list.rows.is_empty() {
+        list.actions.retain(|item| item.key != Some('.'));
+    }
     Some(list)
 }
 
