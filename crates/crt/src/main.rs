@@ -2838,8 +2838,8 @@ fn report(game: &Mission) -> serde_json::Value {
                     result["tactics"]["possible_symptoms"] = json!(symptoms);
                 }
             }
-            if world.native_blind_moves() > 0 {
-                result["tactics"]["blind_moves"] = world.native_blind_moves().into();
+            if world.blind_moves() > 0 {
+                result["tactics"]["blind_moves"] = world.blind_moves().into();
             }
             if world.native_invisible_moves() > 0 {
                 result["tactics"]["invisible_moves"] = world.native_invisible_moves().into();

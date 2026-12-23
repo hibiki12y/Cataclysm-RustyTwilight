@@ -316,11 +316,13 @@ impl<'a> World<'a> {
         let Ok(i) = src.monsters.binary_search_by_key(&slot, |m| m.spawn_index) else {
             return false;
         };
-        let m = &mut src.monsters[i];
+        let m = &src.monsters[i];
         if m.bound().is_some() || m.disabled_until() >= chase.ticked {
             return true;
         }
-        m.earn_moves(u64::from(m.stats.speed) * SECOND);
+        let since = chase.ticked.saturating_sub(SECOND);
+        let speed = self.travel_speed(m, since, m.stats.speed);
+        src.monsters[i].earn_moves(u64::from(speed) * SECOND);
         loop {
             let Some((next, cost)) = self.approach_exit(from, src, i, chase.exit) else {
                 src.monsters[i].credit = 0;

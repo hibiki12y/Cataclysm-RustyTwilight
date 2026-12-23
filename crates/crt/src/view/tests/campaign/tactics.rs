@@ -1369,3 +1369,22 @@ fn survivor_states_are_named_on_the_effects_page() {
         shows(&session, &[(ko, en)]);
     }
 }
+
+/// Blindness has its own summary entry, so the Effects line of a survivor who
+/// is only blind gives the count without saying it again.
+#[test]
+fn blindness_alone_is_not_named_twice() {
+    let mut session = campaign(None);
+    session
+        .mission
+        .world
+        .take_dose(crt_core::Dose {
+            id: "blind",
+            seconds: 90,
+            ..Default::default()
+        })
+        .unwrap();
+    session.key('@').unwrap();
+    shows(&session, &[("실명 91.00s", "Blind 91.00s")]);
+    shows(&session, &[("E 상태 효과 1", "E Effects 1")]);
+}

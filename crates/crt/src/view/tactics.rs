@@ -142,17 +142,18 @@ impl Language {
         }
         let effects: Vec<_> = game.world.native_modifiers().collect();
         // Blindness has its own entry above.
-        let shown = effects.iter().find(|e| e.id != "blind").or(effects.first());
-        if let Some(first) = shown {
-            let count = effects.len();
-            conditions.push(format!(
-                "E {} {count}   {} ×{} {}s",
-                self.text("상태 효과", "Effects"),
-                self.effect_name(first.id, first.intensity)
-                    .unwrap_or(first.id),
-                first.intensity,
-                seconds(first.remaining_moves)
-            ));
+        if !effects.is_empty() {
+            let mut line = format!("E {} {}", self.text("상태 효과", "Effects"), effects.len());
+            if let Some(first) = effects.iter().find(|e| e.id != "blind") {
+                line += &format!(
+                    "   {} ×{} {}s",
+                    self.effect_name(first.id, first.intensity)
+                        .unwrap_or(first.id),
+                    first.intensity,
+                    seconds(first.remaining_moves)
+                );
+            }
+            conditions.push(line);
         }
         conditions
     }
@@ -412,10 +413,14 @@ impl View {
                     ));
                     if i == menu.index {
                         let blind = m.native_blind_moves(world.elapsed_moves());
-                        if blind > 0 {
+                        let states = world.monster_conditions(m);
+                        let timed = states.iter().any(|s| {
+                            s.kind == crt_core::MonsterCondition::Blind && s.remaining_moves > blind
+                        });
+                        if blind > 0 && !timed {
                             details.push(format!("{} {}s", tr("실명", "Blind"), seconds(blind)));
                         }
-                        for state in world.monster_conditions(m) {
+                        for state in states {
                             // The longer of the two blindnesses is enough.
                             if state.kind == crt_core::MonsterCondition::Blind
                                 && blind >= state.remaining_moves

@@ -208,6 +208,7 @@ impl ImportedConditions {
     pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
         let mut rows = BTreeMap::new();
         for (&kind, &(seconds, level)) in &self.rows {
+            ensure!(kind != MonsterCondition::Blind, "invalid monster condition");
             check(data, kind, seconds, level)?;
             let until = u64::from(seconds) * SECOND;
             rows.insert(
@@ -380,6 +381,9 @@ impl World<'_> {
 
     /// BN's `get_dodge` without the fall: skill, states, then half when tied.
     pub(super) fn monster_dodge(&self, m: &Monster<'_>, base: u16, now: u64) -> f32 {
+        if m.down_until() > now && self.in_wave(gates::COMBAT_CONDITIONS) {
+            return 0.;
+        }
         let dodge = m.trained_dodge(base) + self.sums_at(m, now).dodge as f32;
         if m.bound().is_some() {
             dodge / 2.
@@ -423,6 +427,17 @@ impl World<'_> {
         let floor = (i32::from(m.stats.speed) + 2) / 4;
         let speed = (i32::from(spell) + sap + states).max(floor);
         m.web_speed(speed.clamp(0, i32::from(u16::MAX)) as u16)
+    }
+
+    /// The speed of a monster that walks outside the turn loop. Without a
+    /// state it keeps the speed that the caller has always used.
+    pub(super) fn travel_speed(&self, m: &Monster<'_>, from: u64, usual: u16) -> u16 {
+        let stated = m.condition_state().is_some_and(|c| !c.rows.is_empty());
+        if stated && self.in_wave(gates::COMBAT_CONDITIONS) {
+            self.monster_speed(m, from)
+        } else {
+            usual
+        }
     }
 
     /// The moves earned between two points of a slice, in pieces that end
@@ -529,7 +544,8 @@ impl World<'_> {
             .filter(|r| r.active(kind, now))
             .map(|r| {
                 let left = r.until.saturating_sub(now).div_ceil(SECOND);
-                (left as u32, r.level(rule, epoch, kind, now))
+                // BN extends what the last turn has left, one move on.
+                (left as u32, r.level(rule, epoch, kind, now + 1))
             });
         let (seconds, level) = rule.dose(prior, seconds, level);
         let rules = rules_hash(data)?;
@@ -699,6 +715,10 @@ impl World<'_> {
     fn struggle_bonds(&mut self, index: usize) {
         let m = &self.zombies[index];
         let Some(binding) = m.bound() else { return };
+        // A pet keeps still. An imported map without combat draws nothing.
+        if m.bn_friendly() || !self.combat_enabled() {
+            return;
+        }
         let slips = m
             .definition
             .or_else(|| self.monster_definition(m.kind))
@@ -1048,6 +1068,65 @@ mod world_tests {
         let short = burns(100);
         assert!(!short.is_empty());
         assert_eq!(burns(600), short);
+    }
+
+    /// A dose at the moment of a decay extends what is left: BN has already
+    /// taken the level away. Give paralysis again after ten minutes.
+    #[test]
+    fn a_new_dose_extends_the_faded_level() {
+        let mut w = yard("mon_zombie");
+        w.afflict_monster(0, MonsterCondition::Paralyzed, 1_800, 2)
+            .unwrap();
+        w.elapsed_moves = 600 * SECOND;
+        w.afflict_monster(0, MonsterCondition::Paralyzed, 60, 0)
+            .unwrap();
+        let state = w.zombies[0].condition_state().unwrap();
+        assert_eq!(state.rows[&MonsterCondition::Paralyzed].level, 2);
+    }
+
+    /// BN's blindness from a save lasts in its released form, so the new
+    /// slot refuses a second copy of it.
+    #[test]
+    fn a_save_brings_no_blindness_into_the_slot() {
+        let mut w = yard("mon_zombie");
+        let blind = ImportedConditions {
+            rows: [(MonsterCondition::Blind, (9, 1))].into(),
+            tied: None,
+        };
+        assert!(blind.apply(&mut w.zombies[0], data()).is_err());
+    }
+
+    /// A map that was loaded without combat keeps a tie and draws nothing.
+    #[test]
+    fn a_tie_waits_without_combat() {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["............"],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.spawn_monster(Point { x: 9, y: 0 }, "mon_zombie").unwrap();
+        let tie = ImportedConditions {
+            rows: BTreeMap::new(),
+            tied: Some(Binding::Loose),
+        };
+        tie.apply(&mut w.zombies[0], data()).unwrap();
+        w.zombies[0].earn_moves(100 * 100);
+        assert!(!w.bound_turn(0, 100));
+        assert_eq!(w.zombies[0].bound(), Some(Binding::Loose));
+    }
+
+    /// A fallen monster has no dodge against a shot or a throw. Off the map a
+    /// slimed one walks slower, and one without states keeps its usual speed.
+    #[test]
+    fn a_fall_stops_the_dodge_and_slime_slows_travel() {
+        let mut w = yard("mon_dog");
+        let speed = w.zombies[0].stats.speed;
+        assert_eq!(w.travel_speed(&w.zombies[0], 0, speed), speed);
+        w.afflict_monster(0, MonsterCondition::Slimed, 60, 0)
+            .unwrap();
+        assert_eq!(w.travel_speed(&w.zombies[0], 0, speed), speed - 25);
+        assert!(w.monster_dodge(&w.zombies[0], 3, 0) > 0.);
+        w.zombies[0].timers.down_until = 100;
+        assert_eq!(w.monster_dodge(&w.zombies[0], 3, 0), 0.);
     }
 
     /// Paralysis loses a level at each full ten minutes of the calendar.
