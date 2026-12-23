@@ -542,6 +542,8 @@ impl World<'_> {
             .condition_state()
             .and_then(|c| c.rows.get(&kind))
             .filter(|r| r.active(kind, now))
+            // BN has removed a lingering state when its last turn ends.
+            .filter(|r| !kind.lingers() || now < r.last(kind))
             .map(|r| {
                 let left = r.until.saturating_sub(now).div_ceil(SECOND);
                 // BN extends what the last turn has left, one move on.
@@ -657,35 +659,42 @@ impl World<'_> {
         let m = &self.zombies[index];
         let distance = gap(m.position, self.player);
         let aim_mount = self.targets_mount(index, now);
-        let Some((kind, cost)) = self
-            .ready_special(index, now, distance)
-            .filter(|&(kind, _)| {
-                kind != SpecialAttack::Leap
-                    && (!aim_mount
-                        || kind.companion_projectile()
-                        || matches!(kind, SpecialAttack::Acid | SpecialAttack::Boomer))
-            })
-        else {
-            return false;
-        };
-        let m = &self.zombies[index];
         let attitude = if aim_mount {
             MonsterAttitude::Attack
         } else {
             m.attitude(self.player)
         };
-        let willing = if kind == SpecialAttack::Rattle {
-            attitude != MonsterAttitude::Friend || distance == 1
-        } else {
-            attitude == MonsterAttitude::Attack
-                && self
-                    .perceived_target(m, now)
-                    .or_else(|| self.pack_target(index, now))
-                    == Some(self.player)
+        let sees = self
+            .perceived_target(m, now)
+            .or_else(|| self.pack_target(index, now))
+            == Some(self.player);
+        // BN drops an attack that fails and tries the next one, so whatever a
+        // tied monster cannot use must not hide the others.
+        let usable = |kind: SpecialAttack| {
+            let willing = if kind == SpecialAttack::Rattle {
+                attitude != MonsterAttitude::Friend || distance == 1
+            } else {
+                attitude == MonsterAttitude::Attack && sees
+            };
+            willing
+                && kind != SpecialAttack::Leap
+                && (!aim_mount
+                    || kind.companion_projectile()
+                    || matches!(kind, SpecialAttack::Acid | SpecialAttack::Boomer))
         };
-        if !willing {
-            return false;
+        let mut ready = self.ready_special_where(index, now, distance, usable);
+        // BN's lunge from afar starts in one turn of five.
+        if distance > 1
+            && matches!(ready, Some((SpecialAttack::Lunge, _)))
+            && !self.tactics.as_mut().is_some_and(|t| t.lunge_ready())
+        {
+            ready = self.ready_special_where(index, now, distance, |kind| {
+                kind != SpecialAttack::Lunge && usable(kind)
+            });
         }
+        let Some((kind, cost)) = ready else {
+            return false;
+        };
         // A lunge from afar only gains moves, which a tied monster loses.
         if kind != SpecialAttack::Lunge || distance == 1 {
             self.zombies[index].charge_moves(cost);
@@ -1094,6 +1103,53 @@ mod world_tests {
             tied: None,
         };
         assert!(blind.apply(&mut w.zombies[0], data()).is_err());
+    }
+
+    /// BN's coded specials test the dodge with `get_hit`, which counts the
+    /// states. Its data attacks use the plain skill. Roll the same dice with
+    /// and without slime and compare the attack rolls.
+    #[test]
+    fn slime_weakens_the_coded_specials_only() {
+        let rolls = |special, slimed| {
+            (0..16)
+                .map(|seed| {
+                    let mut w = yard("mon_zombie");
+                    w.enable_monster_tactics().unwrap();
+                    w.zombies[0].position = Point { x: 1, y: 0 };
+                    if slimed {
+                        w.afflict_monster(0, MonsterCondition::Slimed, 60, 0)
+                            .unwrap();
+                    }
+                    w.combat_state().rolls = crate::world::Random(seed);
+                    w.monster_strike(0, 0, special);
+                    w.combat_report().unwrap().attacks[0].attack_roll
+                })
+                .collect::<Vec<_>>()
+        };
+        for coded in [SpecialAttack::Smash, SpecialAttack::Grab] {
+            assert_ne!(rolls(Some(coded), false), rolls(Some(coded), true));
+        }
+        let data = Some(SpecialAttack::Scratch);
+        assert_eq!(rolls(data, false), rolls(data, true));
+    }
+
+    /// BN tries the next attack when one fails. The mothman's leap comes first
+    /// and a tied monster cannot leap, so tie an angry one and see that it
+    /// still shrieks.
+    #[test]
+    fn a_leap_does_not_hide_the_shriek_of_a_tied_monster() {
+        let mut w = yard("mon_mothman");
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.zombies[0].position = Point { x: 3, y: 0 };
+        // Without its own definition a monster attacks on sight.
+        w.zombies[0].definition = None;
+        w.bind_monster(0, Binding::Bolas).unwrap();
+        w.advance_time(100).unwrap();
+        let used = |kind| w.zombies[0].special_ready_at(kind).is_some();
+        assert!(used(SpecialAttack::ShriekAlert));
+        assert!(!used(SpecialAttack::Leap));
     }
 
     /// A map that was loaded without combat keeps a tie and draws nothing.

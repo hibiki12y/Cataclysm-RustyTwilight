@@ -535,6 +535,17 @@ impl<'a> World<'a> {
         now: u64,
         distance: u16,
     ) -> Option<(SpecialAttack, u32)> {
+        self.ready_special_where(index, now, distance, |_| true)
+    }
+
+    /// The first ready special that `accept` lets through.
+    pub(super) fn ready_special_where(
+        &self,
+        index: usize,
+        now: u64,
+        distance: u16,
+        accept: impl Fn(SpecialAttack) -> bool,
+    ) -> Option<(SpecialAttack, u32)> {
         self.tactics.as_ref()?;
         let actor = &self.zombies[index];
         let def = self.monster_definition(actor.kind)?;
@@ -546,7 +557,8 @@ impl<'a> World<'a> {
                 self.native_companion_actions_enabled(),
             )
             .find_map(|(&kind, timing)| {
-                if actor.special_disabled(kind)
+                if !accept(kind)
+                    || actor.special_disabled(kind)
                     || actor
                         .special_ready_at(kind)
                         .is_some_and(|deadline| deadline > now || deadline == u64::MAX)

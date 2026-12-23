@@ -955,9 +955,16 @@ impl<'a> World<'a> {
             || def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill)),
             f32::from,
         );
-        // Only an ordinary blow takes the hit bonus of the states.
+        // The hit bonus of the states counts where BN asks `get_hit`: for an
+        // ordinary blow and its coded specials, not for a data attack.
+        let coded = match special {
+            None | Some(Grab | GrabDrag | RangedPull | Lunge | Tazer) => true,
+            // The data attack `smash` has a profile, the coded `SMASH` none.
+            Some(Smash) => profile.is_none(),
+            Some(_) => false,
+        };
         let accuracy = accuracy
-            + if special.is_none() {
+            + if coded {
                 self.condition_hit(actor, now)
             } else {
                 0.

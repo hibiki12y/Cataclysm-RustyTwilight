@@ -2,7 +2,7 @@
 //! BN's effects.json, `effect::decay` and `monster::process_one_effect`.
 use crt_core::{
     Binding, Calendar, Catalog, CombatCondition, Dose, DoseOutcome, FieldKind, MapSpec,
-    MonsterCondition, Point, Survivor, ThermalPart, Wave, World,
+    MonsterCondition, Point, SpecialAttack, Survivor, ThermalPart, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -376,7 +376,13 @@ fn a_tied_monster_does_nothing() {
 
 /// A yard whose monsters use their specials and guns.
 fn armed(id: &str, x: u16) -> World<'static> {
+    seeded(id, x, 42)
+}
+
+/// The attack rules take their dice from the seed when they are switched on.
+fn seeded(id: &str, x: u16, seed: u64) -> World<'static> {
     let mut w = yard(Wave::CURRENT);
+    w.seed_combat(seed);
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
     w.enable_combat_effects().unwrap();
@@ -418,6 +424,57 @@ fn a_tied_monster_still_spits_and_shoots_but_does_not_leap() {
         });
         assert_eq!(hit, hurts, "{id}");
     }
+}
+
+/// A tied monster pays a special attack even when it has too few moves, so it
+/// owes the rest. Let a tied spitter attack, save and load while it still owes,
+/// and compare the debt.
+#[test]
+fn a_move_debt_of_a_tied_special_reloads() {
+    let mut w = armed("mon_zombie_spitter", 3);
+    w.bind_monster(0, Binding::Bolas).unwrap();
+    for _ in 0..12 {
+        wait(&mut w, 100);
+        if w.monsters()[0].move_debt_hundredths() > 0 {
+            break;
+        }
+    }
+    let debt = w.monsters()[0].move_debt_hundredths();
+    assert!(debt > 0);
+    let copy = load(armed("mon_zombie_spitter", 3), &saved(&w)).unwrap();
+    assert_eq!(copy.monsters()[0].move_debt_hundredths(), debt);
+}
+
+/// Whether the monster has used `kind` once: the attack then has a cooldown.
+fn used(w: &World<'_>, kind: SpecialAttack) -> bool {
+    w.monsters()[0].special_ready_at(kind).is_some()
+}
+
+/// BN's lunge from afar starts in one turn of five and else stays ready. Tie
+/// thirty lungers three squares away and count who used it in the first turn.
+#[test]
+fn a_tied_monster_seldom_lunges_from_afar() {
+    let lunged = (0..30)
+        .filter(|&seed| {
+            let mut w = seeded("mon_irradiated_wanderer_1", 3, seed);
+            w.bind_monster(0, Binding::Bolas).unwrap();
+            wait(&mut w, 100);
+            used(&w, SpecialAttack::Lunge)
+        })
+        .count();
+    assert!((1..15).contains(&lunged), "{lunged}");
+}
+
+/// BN removes paralysis when its last turn ends, so a dose at that very move
+/// starts a new effect at level one and does not add to the old level.
+#[test]
+fn a_dose_after_the_last_turn_starts_again() {
+    let mut w = with("mon_zombie", 9);
+    w.afflict_monster(0, Paralyzed, 1, 5).unwrap();
+    wait(&mut w, 200);
+    let again = w.afflict_monster(0, Paralyzed, 60, 0).unwrap();
+    assert_eq!(again, DoseOutcome::Started);
+    assert_eq!(states(&w), [(Paralyzed, 1, 6_000)]);
 }
 
 /// BN frees snakes, blobs and robots at once, but the turn is lost.
