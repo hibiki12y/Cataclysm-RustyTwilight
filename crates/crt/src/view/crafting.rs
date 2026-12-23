@@ -1,8 +1,12 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
-use crt_core::crafting::{
-    Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements, WorkPlace,
+use crt_core::{
+    crafting::{
+        Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements,
+        WorkPlace,
+    },
+    World,
 };
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
@@ -15,7 +19,12 @@ use crate::mission::Mission;
 
 impl Language {
     fn product<'a>(self, mission: &'a Mission, recipe: &'a Recipe) -> &'a str {
-        let data = mission.world.map().catalog();
+        self.result_name(&mission.world, recipe)
+    }
+
+    /// The name of what a recipe makes.
+    pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
+        let data = world.map().catalog();
         let name = data
             .item_definition(&recipe.result)
             .map_or(recipe.result.as_str(), |def| def.name.as_str());
@@ -28,7 +37,7 @@ impl Language {
         }
     }
 
-    fn craft_problem(self, reason: &str) -> &'static str {
+    pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
             "not enough liquid storage" => self.text(
                 "액체를 담을 용기가 부족합니다.",
@@ -73,7 +82,7 @@ impl Language {
         }
     }
 
-    fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
+    pub(super) fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
         let parts: Vec<_> = parts
             .into_iter()
             .map(|(id, count)| format!("{id} ×{count}"))

@@ -365,7 +365,11 @@ impl<'a> Mission<'a> {
     pub fn craft(&mut self, id: &str, batch: u16) -> Result<CraftReport> {
         let recipes = self.recipes().context("crafting is unavailable")?;
         ensure!(
-            !self.phase.finished() && self.knows_recipe(id),
+            !self.phase.finished()
+                && match self.world.current_craft() {
+                    Some(job) if job.recipe == id => self.may_continue(id),
+                    _ => self.knows_recipe(id),
+                },
             "unknown recipe {id}"
         );
         let recipe = recipes.get(id).context("missing recipe")?;
@@ -398,14 +402,14 @@ impl<'a> Mission<'a> {
         let recipes = self.recipes().context("unexpected crafting data")?;
         self.world.validate_craft(recipes)?;
         if let Some(job) = self.world.current_craft() {
-            ensure!(self.knows_recipe(&job.recipe), "unknown saved craft");
+            ensure!(self.may_continue(&job.recipe), "unknown saved craft");
         }
         if let Some(r) = &report {
             let ruined = r.outcome.as_ref().is_some_and(|o| {
                 o.stop == Some(CraftStop::Ruined) && self.world.current_craft().is_none()
             });
             ensure!(
-                self.knows_recipe(&r.recipe)
+                self.may_continue(&r.recipe)
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.moves <= 600 * MOVES_PER_TURN
                     && r.outcome.as_ref().map_or(true, |outcome| {

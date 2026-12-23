@@ -37,7 +37,7 @@ mod throws;
 mod toolmods;
 mod transfer;
 mod turrets;
-mod unfinished;
+pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
 pub(crate) use vehicles::{devices, install_suffix};

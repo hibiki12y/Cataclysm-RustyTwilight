@@ -174,10 +174,9 @@ impl NativeItemState {
                 + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
             && self.craft.as_ref().map_or(true, |c| c.valid())
-            && self
-                .magazine
-                .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.craft.is_none() && m.valid())
+            && self.magazine.as_ref().map_or(true, |m| {
+                m.magazine.is_none() && m.craft.is_none() && m.valid()
+            })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
     }
 }

@@ -86,16 +86,16 @@ impl Part {
         let data = world.map().catalog();
         let kind = data.item_kind(&gear.id)?;
         let def = data.definition_for_item(kind)?;
-        let spoils = data
-            .food_stats(kind)
-            .is_some_and(|s| s.spoils_seconds > 0);
+        let spoils = data.food_stats(kind).is_some_and(|s| s.spoils_seconds > 0);
         let mut part = Self::plain(gear.id.clone(), 1);
         part.age_seconds = (spoils && world.ingredient_age_enabled())
             .then(|| u64::from(gear.rot_seconds.unwrap_or(0)));
         part.own = OwnState::of_gear(gear);
         let mut parts = Vec::new();
         if def.count_by_charges {
-            let each = gear.charges.unwrap_or(u32::from(def.default_charges.max(1)));
+            let each = gear
+                .charges
+                .unwrap_or(u32::from(def.default_charges.max(1)));
             let mut left = gear.count.checked_mul(each).filter(|&n| n > 0)?;
             while left > 0 {
                 let count = left.min(u32::from(u16::MAX));

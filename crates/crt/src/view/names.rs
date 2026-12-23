@@ -142,8 +142,14 @@ impl View {
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
+        let unfinished = || {
+            let craft = state?.craft.as_deref()?;
+            Some(self.language.unfinished_name(world, craft))
+        };
         let mut item = ItemName {
-            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
+            name: label(world, id)
+                .or_else(unfinished)
+                .unwrap_or_else(|| plain.to_owned()),
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),

@@ -356,11 +356,7 @@ impl World<'_> {
 
     /// Turn the item into the current job and pay the charges that are still
     /// owed. Only call this on a copy: a refusal leaves it half done.
-    fn open_item(
-        &mut self,
-        recipes: &RecipeCatalog,
-        id: u64,
-    ) -> Result<Consumption, ResumeDenial> {
+    fn open_item(&mut self, recipes: &RecipeCatalog, id: u64) -> Result<Consumption, ResumeDenial> {
         let craft = self.reachable_craft(id).map_err(work)?.clone();
         if self.is_riding() {
             return Err(ResumeDenial::Mounted);
@@ -378,8 +374,8 @@ impl World<'_> {
         for row in &craft.parts {
             pool.extend(Part::from_gear(self, row).ok_or(ResumeDenial::Parts)?);
         }
-        let groups = distribute(options, chosen, craft.batch, pool)
-            .ok_or(ResumeDenial::RecipeChanged)?;
+        let groups =
+            distribute(options, chosen, craft.batch, pool).ok_or(ResumeDenial::RecipeChanged)?;
         let mut job = self.open_job(recipe, craft.batch).map_err(work)?;
         job.imported = Some(id);
         // Before the payment, so that the item is never its own tool.
@@ -515,8 +511,8 @@ impl World<'_> {
             let mut needs = Requirements::default();
             let mut consumed = Vec::new();
             for group in &due {
-                let counted = !group.counted.is_empty()
-                    && (counted_first || group.ordinary.is_empty());
+                let counted =
+                    !group.counted.is_empty() && (counted_first || group.ordinary.is_empty());
                 if counted {
                     needs.components.push(group.counted.clone());
                     consumed.push(group.group);
@@ -568,9 +564,7 @@ impl World<'_> {
     fn row_size(&self, row: &StartingItem) -> (u64, u64) {
         let data = self.map().catalog();
         let copies = u64::from(row.count);
-        let stacked = data
-            .item_definition(&row.id)
-            .filter(|d| d.count_by_charges);
+        let stacked = data.item_definition(&row.id).filter(|d| d.count_by_charges);
         let (mut mass, mut volume) = match (stacked, data.item_definition(&row.id)) {
             (Some(def), _) => {
                 // All copies of a stack share the sum of their charges.
@@ -641,7 +635,9 @@ impl World<'_> {
                 row_names(part, &mut names);
             }
         }
-        let imported = self.current_craft().is_some_and(|job| job.imported.is_some());
+        let imported = self
+            .current_craft()
+            .is_some_and(|job| job.imported.is_some());
         if let Some(held) = self.items.unfinished.as_ref().filter(|_| imported) {
             names.extend(held.parts().map(|p| p.kind.as_str()));
         }
