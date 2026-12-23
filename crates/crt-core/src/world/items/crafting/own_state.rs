@@ -34,6 +34,10 @@ pub(super) struct OwnState {
 }
 
 impl OwnState {
+    pub(super) fn medium_origin(&self) -> Option<u64> {
+        self.medium
+    }
+
     /// The rules for the same state of a loose item, see restore_object.
     pub(super) fn validate(&self, w: &World<'_>, kind: Item, charges: Option<u32>) -> Result<()> {
         let data = w.map().catalog();
@@ -47,10 +51,6 @@ impl OwnState {
                 && *self != Self::default()
                 && (!def.count_by_charges || !def.liquid && *self == only_native),
             "unexpected state of an ingredient"
-        );
-        ensure!(
-            self.medium.map_or(true, |id| id > 0),
-            "invalid medium of an ingredient"
         );
         if let Some(state) = &self.native {
             ensure!(
@@ -146,14 +146,27 @@ impl World<'_> {
 
     fn recorded_medium(&self, id: u64) -> Option<u64> {
         let origin = self.medium(id);
+        self.keeps_records(origin).then_some(origin)
+    }
+
+    /// Whether imported files or mission logs are kept under `origin`, the
+    /// first id of a medium. The tables are not there while a single item is
+    /// checked, so ask only for a whole game.
+    pub(in crate::world::items) fn keeps_records(&self, origin: u64) -> bool {
         let files = self.items.analysis_files.as_ref();
-        (self.items.native_tags.contains_key(&origin)
-            || files.is_some_and(|f| f.contains_key(&origin)))
-        .then_some(origin)
+        origin <= self.items.last_id
+            && !self.items.moved_media.contains_key(&origin)
+            && (self.items.native_tags.contains_key(&origin)
+                || files.is_some_and(|f| f.contains_key(&origin)))
     }
 
     /// Give a new id the imported files of the medium it was before.
     pub(in crate::world::items) fn carry_records(&mut self, id: u64, origin: u64) {
+        // The history of a product can come from a damaged save. An id
+        // without records would make the next save unreadable.
+        if !self.keeps_records(origin) {
+            return;
+        }
         self.items.moved_media.insert(id, origin);
         if let Some(tags) = self.items.native_tags.get(&origin).cloned() {
             self.items.native_tags.insert(id, tags);
@@ -163,5 +176,25 @@ impl World<'_> {
                 files.insert(id, data);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Catalog, MapSpec, Point, World};
+
+    /// The history of a product in a damaged save can name a medium that has
+    /// no records. Taking it apart must not write that id down, because the
+    /// next save with it would not load. How: give a new id the records of an
+    /// id that has none.
+    #[test]
+    fn an_id_without_records_is_not_written_down() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec = serde_json::json!({"rows":[".."],"fill_ter":"t_floor"});
+        let spec: MapSpec = serde_json::from_value(spec).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.carry_records(2, 999_999);
+        assert!(w.items.moved_media.is_empty());
     }
 }

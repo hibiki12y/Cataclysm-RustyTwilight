@@ -647,6 +647,17 @@ fn native_followups_abandoned_work_returns_the_files_of_a_drive() {
         w.craft_for(recipes, "control_laptop", 1, 100).unwrap();
         assert!(w.instance(id).is_none() && w.native_mission_files().is_empty());
         let mut w = reload(&w);
+        // A damaged save that names a medium without records is refused at
+        // once. Accepted, it would end in a save that does not load.
+        let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let groups = state["unfinished_craft"]["groups"].as_array_mut().unwrap();
+        let mut held = groups
+            .iter_mut()
+            .flat_map(|g| g["parts"].as_array_mut().unwrap());
+        let medium = held.find_map(|p| p.pointer_mut("/own/medium")).unwrap();
+        *medium = json!(999_999);
+        let state = serde_json::from_value(state).unwrap();
+        assert!(begin().restore_snapshot(&state, |_| unreachable!()).is_err());
         w.cancel_craft().unwrap().unwrap();
         let mut w = reload(&w);
         // The job puts what comes back on the floor.

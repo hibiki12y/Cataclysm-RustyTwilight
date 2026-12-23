@@ -889,13 +889,8 @@ impl World<'_> {
             ..Default::default()
         };
         for (&id, &origin) in &saved.moved_media {
-            let tags = self.items.native_tags.contains_key(&origin);
-            let files = self.items.analysis_files.as_ref();
             ensure!(
-                (tags || files.is_some_and(|f| f.contains_key(&origin)))
-                    && origin < id
-                    && id <= saved.last_id
-                    && !saved.moved_media.contains_key(&origin),
+                self.keeps_records(origin) && origin < id && id <= saved.last_id,
                 "invalid moved item records"
             );
             self.carry_records(id, origin);
