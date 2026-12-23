@@ -307,6 +307,25 @@ fn at_a_trunk(rules: CampaignRules, turn: u32) -> Session<'static> {
     )
 }
 
+/// The same trunk in a long wall of boards, so that the only way south is
+/// through both leaves.
+fn at_a_walled_trunk() -> Session<'static> {
+    let mount = |id: &str, x: i32, y: i32| json!({"id":id,"base":{"typeid":"frame"},"mount_dx":x,"mount_dy":y});
+    let parts: Vec<Value> = (-5..=5)
+        .flat_map(|x| [0, 1].map(|y| (x, y)))
+        .flat_map(|(x, y)| {
+            let top = if x == 0 { "door_trunk" } else { "board_vertical" };
+            [mount("xlframe_vertical_2", x, y), mount(top, x, y)]
+        })
+        .collect();
+    parked_vehicles(
+        CampaignRules::default(),
+        43200,
+        json!([]),
+        json!([{"type":"none","posx":5,"posy":6,"faceDir":0,"parts":parts}]),
+    )
+}
+
 /// Open the trunk with `o`, walk in, save and replay, and be told why a
 /// second open fails. Why: the commands are the old ones, so a checkpoint must
 /// read back the same, and the warning is part of it.
@@ -340,13 +359,17 @@ fn a_door_opens_by_key_and_a_refusal_is_kept() {
 /// survivor instead.
 #[test]
 fn auto_walk_opens_a_trunk_and_arrives() {
-    let mut game = at_a_trunk(CampaignRules::default(), 43200);
+    let mut game = at_a_walled_trunk();
     let from = game.mission.world.player();
-    let target = crt_core::Point {
+    let south = |n| crt_core::Point {
         x: from.x,
-        y: from.y + 2,
+        y: from.y + n,
     };
+    let target = south(3);
     let mut walk = crate::client::walk::Walk::plan(&game, target).unwrap();
+    let squares: Vec<_> = walk.steps.iter().map(|&(_, p)| p).collect();
+    // The first step only opens both leaves.
+    assert_eq!(squares, [south(1), south(1), south(2), target]);
     for _ in 0..8 {
         let Some(key) = walk.next(&game) else { break };
         game.key(key).unwrap();
@@ -355,7 +378,7 @@ fn auto_walk_opens_a_trunk_and_arrives() {
         }
     }
     assert_eq!(game.mission.world.player(), target);
-    assert_eq!(game.mission.world.vehicle_door(target), Some(true));
+    assert_eq!(game.mission.world.vehicle_door(south(2)), Some(true));
 }
 
 /// The map data marks an open door that is seen and says nothing of one out

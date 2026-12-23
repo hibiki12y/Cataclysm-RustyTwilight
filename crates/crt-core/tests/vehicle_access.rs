@@ -592,9 +592,11 @@ fn riders_work_doors_with_the_right_animal() {
 
 /// A BN save of a survivor beside a saddled animal on a floor.
 fn rider_save(animal: &str) -> BnSave {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "crt vehicle_access {} {animal}",
-        std::process::id()
+        "crt vehicle_access {} {}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
@@ -641,4 +643,211 @@ fn a_closed_door_takes_the_blow_at_its_motor() {
     assert_eq!(w.apply(Action::Open(South)), Outcome::Opened);
     blow(&mut w, 500);
     assert_eq!(hp(&w), (100, 0));
+}
+
+/// A route that only opens a door on its first step is planned also at the
+/// edge of the map. Why: the price check followed the directions and not the
+/// squares, and stepped off the map.
+#[test]
+fn a_route_through_a_door_at_the_edge_is_planned() {
+    let mut w = ground(p(1, 10), &[]);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_vehicles(garage(), Calendar::default()).unwrap();
+    w.spawn_vehicle("porch", p(0, 9), East, 0).unwrap();
+    let route = w.walking_route(p(0, 10)).unwrap();
+    assert_eq!(route.squares, [p(1, 10), p(0, 10)]);
+}
+
+/// A square that the caller avoids stays shut although a vehicle stands on
+/// it. Why: the vehicle squares were written over the avoided ones.
+#[test]
+fn an_avoided_vehicle_square_stays_avoided() {
+    let walls: Vec<Point> = (0..24).flat_map(|y| [p(9, y), p(11, y)]).collect();
+    let w = yard(p(10, 9), &walls, true, "trunk", East);
+    let goal = p(10, 12);
+    assert!(w.walking_route(goal).is_some());
+    assert_eq!(w.walking_route_avoiding(goal, Some(p(10, 10))), None);
+}
+
+/// A save that names an unknown part on the mount under the survivor is
+/// refused. Why: the check of the square read all parts before their ids.
+#[test]
+fn an_unknown_part_is_refused_and_does_not_panic() {
+    let mut w = bus(p(10, 12));
+    w.apply(Action::Open(North));
+    for step in [North, North] {
+        assert_eq!(w.apply(Action::Step(step)), Outcome::Moved);
+    }
+    let text = String::from_utf8(bytes(&w))
+        .unwrap()
+        .replacen("\"t_roof\"", "\"t_nope\"", 1);
+    let error = restore(&serde_json::from_str(&text).unwrap()).err().unwrap();
+    assert!(format!("{error:#}").contains("unknown vehicle part"), "{error:#}");
+}
+
+/// The broken door that let the survivor onto a drum cannot be taken off.
+/// Why: without it the save of that game would not load.
+#[test]
+fn work_keeps_the_broken_door_that_let_somebody_in() {
+    let mut w = yard(p(10, 11), &[], true, "hinged", East);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    let door = w
+        .vehicle(1)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "t_hinged")
+        .unwrap();
+    w.damage_vehicle_part(1, door, DamageType::True, 500)
+        .unwrap();
+    assert_eq!(w.foothold(w.player()), None);
+    let refusal = w
+        .vehicle_work(
+            1,
+            VehicleWork::Remove(door),
+            data().recipe_catalog().unwrap(),
+            &Default::default(),
+        )
+        .unwrap_err();
+    assert_eq!(refusal.to_string(), "someone is standing there");
+    resume(&w);
+}
+
+/// Nothing is picked up through the wall of a slanted vehicle. Why: BN leaves
+/// such a square out of what is nearby.
+#[test]
+fn nothing_is_picked_up_through_a_slanted_wall() {
+    for (facing, outcome) in [(SouthEast, false), (East, true)] {
+        let mut w = yard(p(10, 12), &[], true, "corner", facing);
+        if facing == East {
+            w = yard(p(10, 12), &[], true, "boards", SouthEast);
+        }
+        let item = w.place_single_by_id(p(11, 10), "spear_wood").unwrap();
+        assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+        assert_eq!(w.player(), p(10, 11));
+        assert_eq!(
+            matches!(w.apply(Action::Pickup(item)), Outcome::PickedUp(_)),
+            outcome,
+            "{facing:?}"
+        );
+    }
+}
+
+/// A mounted survivor is never restored onto a vehicle square. Why: play and
+/// BN let nobody ride into a vehicle.
+#[test]
+fn a_saved_rider_on_a_vehicle_is_refused() {
+    let save = rider_save("mon_pig");
+    let start = || {
+        let mut w = save.build_nearby(data()).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_environment(save.calendar(), 9).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_animal_mounts(save.base_height().unwrap()).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        w
+    };
+    let mut w = start();
+    w.mount_animal(East).unwrap();
+    // Ride away from the square where BN saved the animal.
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Moved);
+    let at = w.player();
+    // The driver's seat of BN's `car` is its origin.
+    w.spawn_vehicle("car", p(at.x, at.y + 2), East, 0).unwrap();
+    let mut saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    let load = |saved: &Value| {
+        let mut fresh = start();
+        fresh.restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
+            unreachable!()
+        })
+    };
+    load(&saved).unwrap();
+    let origin = serde_json::to_value(p(at.x, at.y + 2)).unwrap();
+    let here = serde_json::to_value(at).unwrap();
+    let text = saved.to_string().replace(
+        &format!("\"origin\":{origin}"),
+        &format!("\"origin\":{here}"),
+    );
+    assert_ne!(text, saved.to_string());
+    saved = serde_json::from_str(&text).unwrap();
+    let error = load(&saved).err().unwrap();
+    assert!(
+        format!("{error:#}").contains("vehicle overlaps player"),
+        "{error:#}"
+    );
+}
+
+/// On foot in a car in shallow water the survivor stays dry. Why: BN counts
+/// whoever stands on a boardable part as aboard, out of the water.
+#[test]
+fn a_boardable_square_keeps_the_feet_dry() {
+    let wetness = |steps: usize| {
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows":vec![".".repeat(24); 24],"fill_ter":"t_water_sh","terrain":{}}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), p(10, 12)).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_environment(Calendar::default(), 9).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_vehicles(garage(), Calendar::default()).unwrap();
+        w.spawn_vehicle("bus", p(10, 10), East, 0).unwrap();
+        if steps > 0 {
+            assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+            for _ in 0..steps {
+                assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+            }
+        }
+        for _ in 0..200 {
+            w.apply(Action::Wait);
+        }
+        w.exposure().unwrap().wetness
+    };
+    // What got wet on the way in dries; outside it stays wet.
+    assert!(wetness(2) < wetness(0), "{} {}", wetness(2), wetness(0));
+}
+
+/// A running vehicle is not walked into, a spear does not reach across a
+/// slanted wall and a curtain closes from inside. Why: acceptance paths that
+/// no other test takes.
+#[test]
+fn running_vehicles_walls_and_curtains_from_inside() {
+    let mut w = yard(p(10, 11), &[], true, "curtained", East);
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);
+    assert_eq!(
+        w.door_refusal(w.player(), p(10, 10), true),
+        Some(DoorRefusal::InsideOnly)
+    );
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    assert_eq!(w.door_refusal(w.player(), p(10, 10), false), {
+        Some(DoorRefusal::Occupied(p(10, 10)))
+    });
+
+    let mut w = yard(p(10, 12), &[], true, "corner", SouthEast);
+    let spear = w.place_single_by_id(p(10, 13), "spear_wood").unwrap();
+    assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);
+    assert!(matches!(
+        w.apply(Action::Pickup(spear)),
+        Outcome::PickedUp(_)
+    ));
+    w.apply(Action::ToggleInstance(spear));
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    assert_eq!(w.player(), p(10, 11));
+    w.spawn_monster(p(12, 9), "mon_zombie").unwrap();
+    assert_eq!(w.apply(Action::Reach(NorthEast)), Outcome::NoTarget);
 }
