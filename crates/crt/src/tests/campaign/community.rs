@@ -1413,3 +1413,34 @@ fn mission_chains_restrict_distant_contacts_to_the_requested_message() {
         .in_talking_range(s.mission.world.npc(contact).unwrap()));
     turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 0);
 }
+
+/// A resident without a request only has something to say. The first screen
+/// must not offer to confirm, and pressing '.' anyway must explain that,
+/// instead of naming requirements. Talk to the first guard in both languages.
+#[test]
+fn a_greeting_alone_offers_nothing_to_confirm() {
+    let mut game = campaign(42, None, None);
+    game.key('"').unwrap();
+    for (language, hint, answer) in [
+        (
+            Language::Ko,
+            ". 실행",
+            "이 말이 전부입니다. 의뢰·명령·거래를 고르세요.",
+        ),
+        (
+            Language::En,
+            ". confirm",
+            "That is all. Pick a job, order or trade.",
+        ),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let before = view.frame(&game, 56, 21);
+        assert!(!before.contains(hint), "{before}");
+        assert!(game.key('.').is_err());
+        let after = view.frame(&game, 56, 21);
+        assert!(after.contains(answer), "{after}");
+    }
+}
