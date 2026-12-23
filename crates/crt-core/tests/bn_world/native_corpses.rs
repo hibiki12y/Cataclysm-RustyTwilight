@@ -1,6 +1,7 @@
 //! Bodies that a BN save left on the ground. The tests go from the BN files
 //! to a restored checkpoint. BN's own numbers come from the capture of
 //! `tests/rusty_twilight/corpse_test.cpp`, which has the same nine bodies.
+use crt_core::Wave;
 use super::*;
 use crt_core::{character::CorpseState, crafting::RecipeCatalog, Corpse, Outcome};
 
@@ -330,7 +331,11 @@ fn native_corpses_can_be_pulped_and_butchered() {
         s["player"]["worn"] = json!([{"typeid":"backpack"}]);
         s["player"]["inv"] = json!([{"typeid":"knife_butcher"}]);
     });
-    let save = files.load().unwrap();
+    // A clean dressing takes no flesh in BN. The share of the weight that
+    // this test sees belongs to the rules of 0.209.0.
+    let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
+    old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    let save: BnSave = serde_json::from_value(old).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let recipes = RecipeCatalog::load(&root).unwrap();
     let mut w = resume(&save, &play(&save));

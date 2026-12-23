@@ -189,7 +189,7 @@ pub struct CorpseState {
 impl CorpseState {
     pub const MAX_DAMAGE: u32 = 4000;
     /// The tags that decide whether a body rises and how much of it is left.
-    pub const MARKS: [&'static str; 7] = [
+    pub const MARKS: [&'static str; 8] = [
         "FIELD_DRESS",
         "FIELD_DRESS_FAILED",
         "GIBBED",
@@ -197,6 +197,7 @@ impl CorpseState {
         "QUARTERED",
         "REVIVE_SPECIAL",
         "SKINNED",
+        "BLED",
     ];
 
     pub fn valid(&self) -> bool {

@@ -83,6 +83,11 @@ fn no_damage(n: &u16) -> bool {
 }
 
 impl Corpse {
+    /// BN's item::damage_level(4), from 0 for a sound body to 4.
+    pub fn damage_level(&self) -> u8 {
+        yields::damage_level(self.damage.into())
+    }
+
     /// Pulping hits a body until its damage is the maximum.
     pub(in crate::world) fn smash(&mut self, yields: bool) {
         self.pulped = true;

@@ -19,3 +19,5 @@ mod lifecycle;
 mod monsters;
 #[path = "../tactics.rs"]
 mod tactics;
+#[path = "../yields.rs"]
+mod yields;

@@ -157,6 +157,15 @@ impl World<'_> {
             && !self.open_to_butchery()
     }
 
+    /// Whether the body in `slot` is that of a person.
+    pub fn human_remains(&self, slot: usize) -> bool {
+        let data = self.map.catalog();
+        self.corpses().filter(|c| c.slot == slot).any(|c| {
+            data.monster_definition(&c.monster)
+                .is_some_and(MonsterDefinition::human_remains)
+        })
+    }
+
     /// Whether the survivor asks before cutting up the body in `slot`.
     pub fn dreads_butchering(&self, slot: usize) -> bool {
         self.corpses()
