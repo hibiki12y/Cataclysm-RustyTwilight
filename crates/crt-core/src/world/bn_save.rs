@@ -299,6 +299,12 @@ impl BnSave {
         ensure!(root.is_object(), "BN save body must be a JSON object");
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
         let missions = Some(Journal::read(&root, turn)?);
+        // A world import reads them in load_world, once the map is known.
+        let omitted = if native_world {
+            BTreeSet::new()
+        } else {
+            nearby::omitted(&root["player"], data)
+        };
         // BN spawns this gun only while mounted. Reconstruct it from
         // the mech, never as a second, detachable inventory item.
         let mech_weapon = root["player"]["mounted_creature"]
@@ -327,6 +333,7 @@ impl BnSave {
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
         ]);
+        warnings.extend(omitted);
         let wave = super::rules::Wave::CURRENT;
         let progress = Some(progress::Progress::read(
             &mut player,

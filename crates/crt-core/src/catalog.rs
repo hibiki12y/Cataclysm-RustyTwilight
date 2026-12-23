@@ -306,6 +306,8 @@ pub struct Catalog {
     implants: bionics::Implants,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     arts: martial::MartialArts,
+    /// What a survivor does in each activity_type, for example "crafting".
+    activity_verbs: BTreeMap<String, String>,
     pub(crate) gates: BTreeMap<String, settlement::Gate>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
@@ -501,6 +503,11 @@ impl Catalog {
     /// The creatures that only spells of a later wave call.
     pub(crate) fn later_monsters(&self) -> impl Iterator<Item = &MonsterDefinition> {
         self.monsters.later.values()
+    }
+
+    /// What the survivor is doing in an activity of BN, such as "crafting".
+    pub fn activity_verb(&self, id: &str) -> Option<&str> {
+        self.activity_verbs.get(id).map(String::as_str)
     }
 
     /// Concrete monster definitions, sorted by their BN ids.
@@ -721,6 +728,14 @@ struct Header<'a> {
     kind: Cow<'a, str>,
 }
 
+/// The part of an activity_type that names it in a warning.
+#[derive(Deserialize)]
+struct Activity {
+    id: String,
+    #[serde(default)]
+    verb: serde_json::Value,
+}
+
 /// Flags, aliases and armor covers accept a single string as well as an array.
 fn read_strings<'de, D: serde::Deserializer<'de>>(
     input: D,
@@ -841,6 +856,7 @@ struct Sources {
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     arts: martial::MartialArts,
+    activity_verbs: BTreeMap<String, String>,
     gates: BTreeMap<String, settlement::Gate>,
     groups: MonsterGroups,
     item_groups: ItemGroups,
@@ -928,6 +944,17 @@ impl Sources {
                 return self.arts.add(kind, text);
             }
             "technique" => return self.arts.add(kind, text),
+            "activity_type" => {
+                // These records were skipped before. An odd one must not
+                // refuse data that loads today.
+                if let Ok(row) = serde_json::from_str::<Activity>(text) {
+                    let verb = row.verb.as_str().or_else(|| row.verb["str"].as_str());
+                    let name = verb.unwrap_or(&row.id).to_owned();
+                    // BN reports a second record of one id and keeps the first.
+                    self.activity_verbs.entry(row.id).or_insert(name);
+                }
+                return Ok(());
+            }
             "enchantment" => {
                 let record: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = record["id"].as_str() {
@@ -1219,6 +1246,7 @@ impl Sources {
             gates: self.gates,
             harvests: self.harvests,
             arts: self.arts,
+            activity_verbs: self.activity_verbs,
             magic: self.magic,
             implants: self.implants,
             mutation_categories: self.mutation_categories,
