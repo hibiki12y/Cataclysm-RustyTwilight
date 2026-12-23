@@ -8,7 +8,7 @@
 use super::{range, World, MEMORY, SCALE};
 use crate::attitude::{flees, stance, Stance};
 use crate::world::{gates, Monster};
-use crate::{AttackReport, Combatant, FactionRelation, MonsterAttitude, Point};
+use crate::{AttackReport, Combatant, Distance, FactionRelation, MonsterAttitude, Point};
 use anyhow::{ensure, Result};
 
 /// How much a monster wants a target: the smaller distance / power wins.
@@ -93,6 +93,15 @@ fn squares_toward(from: Point, to: Point) -> Vec<Point> {
             })
         })
         .collect()
+}
+
+/// The squares to the survivor as BN's rate_target counts them: the circular
+/// distance is cut to whole squares. The one to a monster is rounded.
+fn survivor_gap(distance: Distance, from: Point, to: Point) -> u16 {
+    match distance {
+        Distance::Square => from.x.abs_diff(to.x).max(from.y.abs_diff(to.y)),
+        Distance::Circular => (squared_distance(from, to) as f64).sqrt() as u16,
+    }
 }
 
 fn squared_distance(a: Point, b: Point) -> u64 {
@@ -314,7 +323,7 @@ impl World<'_> {
             return None;
         }
         let clever = actor.has_monster_flag("PRIORITIZE_TARGETS");
-        let gap = self.distance_to(actor.position, self.player);
+        let gap = survivor_gap(self.distance, actor.position, self.player);
         let survivor =
             ((clever || gap < sight) && self.sees_survivor(actor, now)).then(|| Rating {
                 distance: gap,
@@ -356,7 +365,8 @@ impl World<'_> {
             && morale < 100
             && match actor.attitude(self.player) {
                 MonsterAttitude::Flee => true,
-                MonsterAttitude::Follow => gap <= 4,
+                // BN rounds this distance, unlike the one of the rating.
+                MonsterAttitude::Follow => self.distance_to(actor.position, self.player) <= 4,
                 _ => false,
             };
         // The end of monster::attitude. BN measures to its goal, which for a

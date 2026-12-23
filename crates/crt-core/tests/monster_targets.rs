@@ -1,6 +1,6 @@
 //! Monsters of hostile factions fight each other. The numbers follow BN's
-//! monster::compute_plan: rl_dist to the survivor against rl_dist to the
-//! other monster. Every fixture blow hits (accuracy 50 * 5 against a
+//! monster::compute_plan: the cut distance to the survivor against rl_dist to
+//! the other monster. Every fixture blow hits (accuracy 50 * 5 against a
 //! deviation of 25) and takes exactly five health.
 use crt_core::{
     community::{CommunityCatalog, NpcAction},
@@ -294,6 +294,22 @@ fn keep_distance_keeps_away_from_a_near_quarry() {
         let mut w = world(data(), new_game(), &[behind_wall], &monsters);
         second(&mut w);
         assert_eq!(x_of(&w, 0), x, "{kind}");
+    }
+}
+
+/// BN cuts the circular distance to the survivor to whole squares, but rounds
+/// the one to a monster. The survivor at offset (3, 2) is 3.61 away and
+/// counts as 3, so a plain monster keeps them beside a rival at 3. At offset
+/// (2, 2) they count as 2: a clever monster rates them 2 / 2, better than the
+/// hostile rival's 4 / 3.
+#[test]
+fn the_distance_to_the_survivor_is_cut_to_whole_squares() {
+    for (hunter, x, other, rival) in [("hunter", 3, "stone", 6), ("clever", 2, "foe", 6)] {
+        let rows = [OPEN; 5];
+        let mut w = world(data(), new_game(), &rows, &[]);
+        w.spawn_monster(at(x, 0), hunter).unwrap();
+        w.spawn_monster(at(rival, 0), other).unwrap();
+        assert_eq!(w.monster_quarry(0), None, "{hunter}");
     }
 }
 
