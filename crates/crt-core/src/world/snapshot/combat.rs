@@ -338,7 +338,8 @@ fn validate_path(
             // part of the mount, stab or heat.
             let at_part = world.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE)
                 && matches!(attack.defender, Combatant::Vehicle(_))
-                && hit;
+                && matches!(attack.damage.as_slice(), [row]
+                    if matches!(row.kind, crate::DamageType::Stab | crate::DamageType::Heat));
             if at_part {
                 // What arrives is at most the whole round, cut to a whole
                 // number, and it is heat only from a burning round.
@@ -350,7 +351,7 @@ fn validate_path(
                 };
                 ensure!(
                     matches!(attack.damage.as_slice(), [row]
-                        if row.kind == kind
+                        if hit && row.kind == kind
                             && row.raw <= energy.total() as u16
                             && u32::from(row.dealt) + u32::from(row.blocked)
                                 == u32::from(row.raw)),

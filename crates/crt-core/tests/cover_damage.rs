@@ -45,6 +45,9 @@ fn fixture(door_takes: u16) -> Catalog {
         {"type":"AMMO","id":"shell","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,
             "damage":{"damage_type":"bullet","amount":30,"armor_penetration":20},
             "shot":{"count":8,"half_angle":30}},
+        {"type":"AMMO","id":"soft","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,
+            "damage":{"damage_type":"bullet","amount":25,"armor_penetration":2},
+            "effects":["NO_PENETRATE_OBSTACLES"]},
         {"type":"GENERIC","id":"stone","weight":"500 g","volume":"250 ml","bashing":30},
         {"type":"GENERIC","id":"net","weight":"500 g","volume":"250 ml","bashing":30,
             "flags":["NO_DAMAGE"]},
@@ -382,4 +385,28 @@ fn pellets_beside_the_target_fly_on() {
 /// Two rows of windows, at columns 6 and 8.
 fn data_rows() -> Vec<&'static str> {
     vec!["......w.w."; 9]
+}
+
+/// Checks a round that penetrates nothing through the whole flight: it breaks
+/// the window that it strikes and the zombie behind it is never touched. A
+/// round that deviates can go around the window, so those seeds say nothing.
+#[test]
+fn a_non_penetrating_round_does_not_fly_past_a_window() {
+    let data = fixture(10);
+    let mut struck = 0;
+    for seed in 0..20 {
+        let mut w = armed(&data, "..w...", Some(Wave::CURRENT), "soft");
+        w.spawn_monster(p(3), "dummy").unwrap();
+        w.seed_combat(seed);
+        assert_eq!(w.apply(Shoot(p(3))), Outcome::Fired);
+        let path = &w.ranged_report().unwrap().path;
+        if !path.contains(&p(2)) {
+            continue;
+        }
+        assert_eq!(path.last(), Some(&p(2)), "seed {seed}");
+        assert_eq!(ground(&w, 2), "t_frame", "seed {seed}");
+        assert_eq!(w.monsters()[0].hp, 120, "seed {seed}");
+        struck += 1;
+    }
+    assert!(struck > 0);
 }

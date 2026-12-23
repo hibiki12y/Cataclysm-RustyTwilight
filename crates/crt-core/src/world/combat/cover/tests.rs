@@ -690,6 +690,11 @@ const GUNNER: Point = Point { x: 2, y: 2 };
 /// A hostile turret at `GUNNER` with every rule that a gun and a death blast
 /// need, on real ground.
 fn gunnery(actors: &[(&str, Point)], seed: u64) -> World<'static> {
+    gunnery_on(&[], actors, seed)
+}
+
+/// `gunnery` with the given terrain on some squares.
+fn gunnery_on(tiles: &[(Point, &str)], actors: &[(&str, Point)], seed: u64) -> World<'static> {
     let data = real();
     let dirt = Cell {
         terrain: data.terrain("t_dirt").unwrap(),
@@ -697,7 +702,13 @@ fn gunnery(actors: &[(&str, Point)], seed: u64) -> World<'static> {
     };
     let noon = Calendar::new(0, 12, 30).unwrap();
     let mut w = World::new(
-        Map::from_cells(data, 24, 5, vec![dirt; 24 * 5]),
+        Map::from_cells(data, 24, 5, {
+            let mut cells = vec![dirt; 24 * 5];
+            for &(p, id) in tiles {
+                cells[usize::from(p.y) * 24 + usize::from(p.x)].terrain = data.terrain(id).unwrap();
+            }
+            cells
+        }),
         Point { x: 23, y: 0 },
     )
     .unwrap();
@@ -804,4 +815,21 @@ fn a_gunner_shoots_past_the_ally_beside_it() {
         volley_at(&mut w, slot);
         assert_eq!(w.zombies[1].hp, hp, "seed {seed}");
     }
+}
+
+/// Checks that the flight of a monster round wakes the alarm hook of a window
+/// that it crosses, once, on the way to its target.
+#[test]
+fn a_monster_round_wakes_the_alarm_of_a_window_on_its_way() {
+    let (window, far) = (Point { x: 5, y: 2 }, Point { x: 8, y: 2 });
+    let mut w = gunnery_on(&[(window, "t_window")], &[("mon_zombie", far)], 3);
+    let slot = w.zombies[1].spawn_index;
+    ALARMS.with(|a| a.borrow_mut().clear());
+    volley_at(&mut w, slot);
+    let woken = ALARMS.with(|a| a.borrow().clone());
+    assert_eq!(
+        woken.iter().filter(|&&p| p == window).count(),
+        1,
+        "{woken:?}"
+    );
 }

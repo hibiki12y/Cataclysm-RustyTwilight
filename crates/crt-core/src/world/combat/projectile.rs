@@ -785,3 +785,77 @@ impl World<'_> {
         self.place_field_area(FieldKind::Acid, fields);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, Cell, Map, Wave};
+
+    /// Checks which square of a monster round counts as aimed: the end of the
+    /// flight, which a wild shot moves away from the aim. The flight is given
+    /// by hand with its end past the aim. A table stands on the aim square and
+    /// the round penetrates nothing, so it stops there only if it meets the
+    /// table. An unaimed round flies over a table in three of four shots.
+    #[test]
+    fn a_wild_shot_is_not_aimed_at_its_first_aim() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load_with_maps(&root).unwrap().0;
+        let [origin, aim, end] = [2, 5, 7].map(|x| Point { x, y: 2 });
+        let mut cells = vec![
+            Cell {
+                terrain: data.terrain("t_dirt").unwrap(),
+                furniture: None,
+            };
+            12 * 5
+        ];
+        cells[2 * 12 + 5].furniture = data.furniture("f_table");
+        let gun = &data.monster_guns().unwrap().for_kind("mon_turret_light")[0];
+        let loaded = &gun.rounds[0];
+        let mut round = Round {
+            id: loaded.id.clone(),
+            volume: loaded.volume,
+            shot: loaded.shot.clone(),
+        };
+        round.shot.flight.stops = true;
+        let mut over = 0;
+        for seed in 0..40 {
+            let map = Map::from_cells(&data, 12, 5, cells.clone());
+            let mut w = World::new(map, Point { x: 11, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(crate::Survivor::new(&data)).unwrap();
+            w.seed_combat(seed);
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.spawn_monster(origin, "mon_turret_light").unwrap();
+            let shot = Shot {
+                payload: Payload::Bullet {
+                    gun,
+                    round: &round,
+                    friendly: false,
+                },
+                origin,
+                aim,
+                range: 10,
+                delta: 0.5,
+                error: 10.0,
+                size: 1.0,
+                defender: Target::Player,
+            };
+            let path = AttackPath {
+                gun: None,
+                origin,
+                aim: Some(aim),
+                path: Vec::new(),
+                landing: origin,
+            };
+            let missed = AttackReport::incoming(w.zombies[0].kind, 1000, 10_000);
+            let steps = origin.line_to(end).collect();
+            w.enable_monster_tactics().unwrap();
+            w.fly_monster_shot(0, &shot, path, missed, (steps, Some(end)), 0);
+            let report = w.combat_report().unwrap().attacks.last().unwrap();
+            over += u32::from(report.trajectory.as_ref().unwrap().landing.x > aim.x);
+        }
+        assert!(over > 10, "{over}");
+    }
+}
