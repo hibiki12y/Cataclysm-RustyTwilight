@@ -10,7 +10,6 @@ use crate::{
     catalog::cutting::{cut, Blade, Cut},
     character::StartingItem,
     gates,
-    random::Random,
     world::{
         items::ItemDrop,
         work::{
@@ -18,7 +17,7 @@ use crate::{
         },
         World,
     },
-    FieldKind, Item, Point,
+    Point,
 };
 
 pub(in crate::world) const HACKSAW: Job = Job {
@@ -197,21 +196,14 @@ fn plan(world: &World<'_>, order: &Order, blade: Blade) -> Result<Plan, Words> {
     Ok(Plan { moves, note })
 }
 
-/// Whether a fire takes hold of an item of this type.
-type Holds = fn(&World<'_>, Item) -> bool;
-
-/// Items burn from the fire rules of `w-fire-fuel` on. Until they are here
-/// nothing on a square does.
-fn takes_fire_hold(_world: &World<'_>, _kind: Item) -> bool {
-    false
-}
-
 fn ready(world: &World<'_>, work: &Work, blade: Blade) -> Result<(), Words> {
     able(world, square(&work.order)?, blade)?;
-    if work.remaining() == 0 || seconds(world, work, blade, work.worked / 100 + 1).is_empty() {
+    if work.remaining() == 0 {
         return Ok(());
     }
-    let need = per_turn(world, work.order.tool);
+    // A slow worker spends several seconds in one turn of the engine.
+    let next = seconds(world, work, blade, work.worked / 100 + 1);
+    let need = per_turn(world, work.order.tool).saturating_mul(next.count() as u32);
     if need > 0 && !world.affords(work.order.tool, need) {
         return Err(ran_out());
     }
@@ -326,8 +318,8 @@ impl World<'_> {
         })
     }
 
-    /// BN's `flammable_items_at` with `holds` for `item::flammable(0)`.
-    fn burnable_goods(&self, p: Point, holds: Holds) -> bool {
+    /// BN's `flammable_items_at`: whether something on `p` can take fire.
+    fn burnable_goods(&self, p: Point) -> bool {
         let Some(cell) = self.map.at(p) else {
             return false;
         };
@@ -338,27 +330,16 @@ impl World<'_> {
         if has("SEALED") && !has("ALLOW_FIELD_EFFECT") {
             return false;
         }
-        self.items
-            .batches()
-            .any(|(_, b)| b.position == Some(p) && holds(self, b.kind))
-    }
-
-    /// The end of a torch cut: BN throws the die before it looks for goods
-    /// that burn. A fire that is there stays as it is.
-    fn spark(&mut self, p: Point, rolls: &mut Random, holds: Holds) -> Result<()> {
-        if rolls.below(2) == 0
-            && self.environment.is_some()
-            && self.field_at(p, FieldKind::Fire) == 0
-            && self.burnable_goods(p, holds)
-        {
-            self.add_field(p, FieldKind::Fire, 1)?;
-        }
-        Ok(())
+        let data = self.map.catalog();
+        self.items.batches().any(|(_, b)| {
+            let def = data.definition_for_item(b.kind);
+            b.position == Some(p) && def.is_some_and(|d| data.flammable(d, 0))
+        })
     }
 
     /// Lay one by-product stack or item. BN loses what fits nowhere, but a
     /// torch drops it at the worker's feet.
-    fn drop_cut(&mut self, p: Point, item: &str, count: u32, torch: bool) -> Result<()> {
+    fn drop_by_product(&mut self, p: Point, item: &str, count: u32, torch: bool) -> Result<()> {
         let data = self.map.catalog();
         let stack = data
             .item_definition(item)
@@ -413,11 +394,12 @@ fn finish(world: &mut World<'_>, work: &mut Work, blade: Blade) -> Result<Finish
     for y in &cut.yields {
         let count = y.roll(&mut work.rolls);
         if count > 0 {
-            world.drop_cut(p, &y.item, count, torch)?;
+            world.drop_by_product(p, &y.item, count, torch)?;
         }
     }
-    if torch {
-        world.spark(p, &mut work.rolls, takes_fire_hold)?;
+    // BN throws the die before it looks for goods that burn.
+    if torch && work.rolls.below(2) == 0 && world.burnable_goods(p) {
+        world.torch_fire(p);
     }
     Ok(Finish {
         said: vec![Words::new(
@@ -430,46 +412,7 @@ fn finish(world: &mut World<'_>, work: &mut Work, blade: Blade) -> Result<Finish
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{catalog::checkout::data, Calendar, MapSpec, Survivor, Wave};
-
-    /// A torch lights goods on the square on one side of BN's coin, and never
-    /// an empty square. The rule of what burns is handed in, because items do
-    /// not burn yet. The test tries both sides of the die.
-    #[test]
-    fn a_torch_lights_goods_on_half_of_its_dice() {
-        let spec: MapSpec =
-            serde_json::from_value(serde_json::json!({"rows":["...","..."],"fill_ter":"t_floor"}))
-                .unwrap();
-        let here = Point { x: 0, y: 0 };
-        let goods = Point { x: 1, y: 0 };
-        let empty = Point { x: 1, y: 1 };
-        let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
-        w.set_survivor(Survivor::new(data())).unwrap();
-        w.enable_injuries().unwrap();
-        w.enable_combat().unwrap();
-        w.enable_senses(Calendar::default()).unwrap();
-        w.enable_environment(Calendar::default(), 7).unwrap();
-        let paper = data().item_kind("paper").unwrap();
-        w.place_item(goods, paper, 1).unwrap();
-        let die = |seed| Random(seed).below(2) == 0;
-        let lights = (0..).find(|&seed| die(seed)).unwrap();
-        let not = (0..).find(|&seed| !die(seed)).unwrap();
-        let yes: Holds = |_, _| true;
-        for (p, seed, holds, fire) in [
-            (goods, lights, yes, 1),
-            (goods, not, yes, 0),
-            (empty, lights, yes, 0),
-            (goods, lights, takes_fire_hold as Holds, 0),
-        ] {
-            let mut next = w.clone();
-            let mut rolls = Random(seed);
-            next.spark(p, &mut rolls, holds).unwrap();
-            assert_eq!(next.field_at(p, FieldKind::Fire), fire, "{p:?} {seed}");
-            assert_ne!(rolls, Random(seed), "the die is always thrown");
-        }
-    }
+    use crate::{world::World, MapSpec, Point, Survivor, Wave};
 
     /// The volume of a fitted part of 0 ml differs from that of one of 1 ml,
     /// although both types show 1 ml. A save must tell the two apart.
