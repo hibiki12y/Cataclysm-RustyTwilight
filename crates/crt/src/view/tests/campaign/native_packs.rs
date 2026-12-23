@@ -188,7 +188,7 @@ fn an_incomplete_cabin_does_not_promise_a_cat_or_a_cage() {
 fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
     let mut s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::Backpack);
     s.replay("\"a.").unwrap();
-    carry_cat_home(s, true);
+    carry_cat_home(s, 3, 26);
 }
 
 /// The real BN mission already owns the cage and a pending submap spawn.
@@ -196,7 +196,7 @@ fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
 #[test]
 fn an_original_pending_cat_can_be_caught_and_returned() {
     let s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::AssignedCat);
-    carry_cat_home(s, false);
+    carry_cat_home(s, 2, 27);
 }
 
 /// Old saves keep automatic placement and the fixed one-turn cost. A
@@ -238,7 +238,9 @@ fn reload(s: &Session) -> Session<'static> {
     resumed
 }
 
-fn carry_cat_home(mut s: Session<'static>, escapes: bool) {
+/// BN's cats hear the survivor and flee, so he has to corner the marked one
+/// at the southern edge. `east` is how far from the cabin road that happens.
+fn carry_cat_home(mut s: Session<'static>, escapes: u64, east: i32) {
     s.replay(&"d".repeat(273)).unwrap();
     s.replay("m").unwrap();
     shows(
@@ -255,7 +257,8 @@ fn carry_cat_home(mut s: Session<'static>, escapes: bool) {
         );
     });
     s.replay("m").unwrap();
-    s.replay(&"s".repeat(10)).unwrap();
+    s.replay(&"s".repeat(11)).unwrap();
+    s.replay(&"d".repeat(east as usize)).unwrap();
     let (_, at, release) = s.mission.cat_action().unwrap();
     assert!(!release);
     let address = format!("({},{})", at.x, at.y);
@@ -285,7 +288,7 @@ fn carry_cat_home(mut s: Session<'static>, escapes: bool) {
     s.replay("\"").unwrap();
     assert_eq!(s.mission.world.elapsed_moves(), before);
     assert_eq!(s.mission.world.native_cat_cage(7), None);
-    if escapes {
+    for attempt in 1..=escapes {
         s.replay("\"e.").unwrap();
         shows(
             &s,
@@ -296,7 +299,7 @@ fn carry_cat_home(mut s: Session<'static>, escapes: bool) {
         );
         assert_eq!(s.mission.cat_report().unwrap().outcome, CatOutcome::Escaped);
         assert_eq!(s.mission.world.native_cat_cage(7), None);
-        assert_eq!(s.mission.world.elapsed_moves(), before + 100);
+        assert_eq!(s.mission.world.elapsed_moves(), before + 100 * attempt);
         s = reload(&s);
     }
     let paid = s.mission.world.elapsed_moves();
@@ -330,8 +333,8 @@ fn carry_cat_home(mut s: Session<'static>, escapes: bool) {
     );
     screens(&s, |_, screen| assert!(!screen.contains("OMT"), "{screen}"));
     s.replay("m").unwrap();
-    s.replay(&"w".repeat(10)).unwrap();
-    s.replay(&"a".repeat(273)).unwrap();
+    s.replay(&"w".repeat(11)).unwrap();
+    s.replay(&"a".repeat((273 + east) as usize)).unwrap();
     s.replay("m").unwrap();
     shows(&s, &[("\" E . 방생", "\" E . Release cat")]);
     s.replay("m\"e").unwrap();
