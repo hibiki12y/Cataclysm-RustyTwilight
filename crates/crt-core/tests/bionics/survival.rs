@@ -2,8 +2,8 @@
 use super::{carry, p, saved};
 use crt_core::{
     character::{CharacterProfile, MoraleSubject},
-    Action, BnSave, BodyPart, Calendar, Catalog, CombatCondition, Direction, Dose, MapSpec,
-    Point, SignKind, Survivor, Wave, World,
+    Action, BnSave, BodyPart, Calendar, Catalog, CombatCondition, Direction, Dose, MapSpec, Point,
+    SignKind, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
@@ -691,9 +691,20 @@ fn import(save: &BnSave) -> World<'static> {
 /// a line of the status screen. Both stay gone after a load.
 #[test]
 fn blood_filter_ends_the_imported_drugs() {
-    let drugs = ["took_xanax", "took_prozac", "dermatik", "stung", "iodine", "hallu"];
+    let drugs = [
+        "took_xanax",
+        "took_prozac",
+        "dermatik",
+        "stung",
+        "iodine",
+        "hallu",
+    ];
     let effects: Vec<_> = drugs.iter().map(|&id| (id, 1800)).collect();
-    let save = imported(&["bio_power_storage", "bio_blood_filter"], &effects, json!([]));
+    let save = imported(
+        &["bio_power_storage", "bio_blood_filter"],
+        &effects,
+        json!([]),
+    );
     let listed = |w: &World| -> BTreeSet<String> {
         let dormant = w.dormant_effects().map(|e| e.id.to_owned());
         let moods = w.training().unwrap().morale_sources().into_iter();
@@ -722,7 +733,11 @@ fn blood_filter_ends_the_imported_drugs() {
 /// A BN save made during a spasm keeps all ten turns of the knockdown.
 #[test]
 fn an_imported_knockdown_keeps_ten_turns() {
-    let save = imported(&["bio_power_storage", "bio_spasm"], &[("downed", 10)], json!([]));
+    let save = imported(
+        &["bio_power_storage", "bio_spasm"],
+        &[("downed", 10)],
+        json!([]),
+    );
     let make = || {
         let mut w = import(&save);
         w.enable_monster_tactics().unwrap();
@@ -743,7 +758,8 @@ fn a_full_draw_is_free() {
     let make = || {
         let mut w = game(&["bio_water_extractor"], 100_000);
         w.enable_lifecycle(81).unwrap();
-        w.spawn_monster(Point { x: 1, y: 0 }, "mon_squirrel").unwrap();
+        w.spawn_monster(Point { x: 1, y: 0 }, "mon_squirrel")
+            .unwrap();
         w
     };
     let mut w = make();

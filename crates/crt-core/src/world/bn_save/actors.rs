@@ -321,11 +321,7 @@ impl Actors {
                         let max = condition
                             .max_seconds(data, native_world)
                             .max(condition.burst_seconds())
-                            .max(if spasms {
-                                condition.spasm_seconds()
-                            } else {
-                                0
-                            });
+                            .max(if spasms { condition.spasm_seconds() } else { 0 });
                         if max > 0 {
                             if seconds > u32::from(max) {
                                 warnings.insert(
