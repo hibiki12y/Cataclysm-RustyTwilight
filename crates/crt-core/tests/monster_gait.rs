@@ -340,6 +340,83 @@ fn flags_named_as_bn_saves_them_avoid_fire() {
     }
 }
 
+/// A stunned monster does not pursue. It stumbles one second in ten, so over
+/// 200 seconds it moves about 20 times. The stun is written into the save,
+/// which keeps the longest one of BN.
+#[test]
+fn stunned_monsters_stumble() {
+    let rows = [".........", ".........", ".........", "........."];
+    let start = [(p(8, 3), "walker")];
+    let mut saved = save(&game(&rows, p(0, 0), &start));
+    // A monster with a timer shows the whole record of the timers.
+    let mut bitten = game(&["............"], p(0, 0), &[(p(1, 0), "biter")]);
+    bitten.advance_time(100).unwrap();
+    let mut timers = save(&bitten)["zones"][0]["monsters"][0]["timers"].clone();
+    timers.as_object_mut().unwrap().remove("state");
+    timers["stunned_until"] = json!(255 * 100);
+    saved["zones"][0]["monsters"][0]["timers"] = timers;
+    let mut w = load(&rows, p(0, 0), &start, &saved);
+    let mut steps = 0;
+    for _ in 0..200 {
+        let before = at(&w, 0);
+        w.advance_time(100).unwrap();
+        steps += u32::from(at(&w, 0) != before);
+    }
+    assert!((5..45).contains(&steps), "{steps}");
+}
+
+/// Without the advanced tactics PUSH_MON pushes nobody: the pusher stays
+/// behind the monster that fills the corridor.
+#[test]
+fn pushing_needs_the_advanced_tactics() {
+    let rows = ["#########", ".........", "#########"];
+    let mut w = World::new(spec(&rows).build(data()).unwrap(), p(0, 1)).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.seed_combat(7);
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_lifecycle(3).unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.spawn_monster(p(5, 1), "pusher").unwrap();
+    w.spawn_monster(p(4, 1), "post").unwrap();
+    for _ in 0..20 {
+        w.advance_time(100).unwrap();
+        assert!(at(&w, 0).x > 4);
+        assert_eq!(at(&w, 1), p(4, 1));
+    }
+}
+
+/// A save cannot give a flight, a push lock or a heard step that the game
+/// could not have made, and a refused restore changes nothing.
+#[test]
+fn forged_movement_state_is_refused() {
+    let rows = ["............"];
+    let start = [(p(1, 0), "biter")];
+    let mut w = game(&rows, p(0, 0), &start);
+    w.advance_time(100).unwrap();
+    let good = save(&w);
+    let slot = "/zones/0/monsters/0/timers/state";
+    for (key, value) in [
+        ("retreat", json!({"until": 100 + 3601 * 100 + 1})),
+        ("shoved", json!({"until": 100 + 200 + 1})),
+    ] {
+        let mut wrong = good.clone();
+        wrong.pointer_mut(slot).unwrap()[key] = value;
+        let wrong: WorldSnapshot = serde_json::from_value(wrong).unwrap();
+        let mut target = game(&rows, p(0, 0), &start);
+        let before = save(&target);
+        assert!(
+            target
+                .restore_snapshot(&wrong, |_| unreachable!())
+                .is_err(),
+            "{key}"
+        );
+        assert_eq!(save(&target), before);
+    }
+}
+
 /// A campaign without the wave keeps the plain pursuit: the fence stops the
 /// climber, the biter stays beside its victim, and nothing new is saved.
 #[test]
