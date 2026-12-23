@@ -510,6 +510,7 @@ fn a_broken_mod_record_does_not_load() {
     let part = give(&mut w, MEDIUM_MOD);
     fit(&mut w, lamp, part);
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let original = saved.to_string();
     let mut replaced = 0;
     for (from, to) in [
         (
@@ -520,8 +521,8 @@ fn a_broken_mod_record_does_not_load() {
         (r#""fixed":true"#, r#""fixed":true,"damage":999999"#),
         (r#""id":"magazine_battery_medium_mod""#, r#""id":"""#),
     ] {
-        let changed = saved.to_string().replace(from, to);
-        replaced += usize::from(changed != saved.to_string());
+        let changed = original.replace(from, to);
+        replaced += usize::from(changed != original);
         let bad: Value = serde_json::from_str(&changed).unwrap();
         let restored = serde_json::from_value(bad).map_err(anyhow::Error::from);
         let restored = restored.and_then(|s| game().restore_snapshot(&s, |_| unreachable!()));
