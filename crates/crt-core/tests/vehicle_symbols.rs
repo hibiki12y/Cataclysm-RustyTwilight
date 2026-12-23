@@ -27,13 +27,17 @@ impl Data {
 /// Terrain, parts and models of the tests, and the maps given.
 fn load(extra: Value) -> Data {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let item = |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
+    let item =
+        |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
     let part = |id: &str, location: &str, flags: &[&str]| {
         json!({"type":"vehicle_part","id":id,"item":"scrap","location":location,
             "durability":40,"flags":flags})
     };
     let frames = |id: &str, xs: &[i32]| {
-        let parts: Vec<_> = xs.iter().map(|x| json!({"x":x,"y":0,"part":"frame"})).collect();
+        let parts: Vec<_> = xs
+            .iter()
+            .map(|x| json!({"x":x,"y":0,"part":"frame"}))
+            .collect();
         json!({"type":"vehicle","id":id,"name":id,"parts":parts})
     };
     let terrain = |id: &str, cost: u16| {
@@ -117,7 +121,11 @@ fn all<'a>(w: &'a World<'_>) -> Vec<&'a Vehicle> {
 }
 
 fn squares(v: &Vehicle) -> Vec<Point> {
-    let mut list: Vec<Point> = v.parts.iter().map(|p| v.position(p.offset).unwrap()).collect();
+    let mut list: Vec<Point> = v
+        .parts
+        .iter()
+        .map(|p| v.position(p.offset).unwrap())
+        .collect();
     list.sort_by_key(|p| (p.y, p.x));
     list.dedup();
     list
@@ -175,7 +183,9 @@ fn a_symbol_places_its_vehicles() {
 fn a_missing_chance_is_one_percent() {
     let marks: Vec<_> = (0..500).map(|i| (i % 24, i / 24, 'V')).collect();
     let d = symbols(&marks, json!({"V":{"vehicle":"one","status":0}}));
-    let found: usize = (0..4).map(|seed| all(&populated(&d, "m", seed)).len()).sum();
+    let found: usize = (0..4)
+        .map(|seed| all(&populated(&d, "m", seed)).len())
+        .sum();
     assert!((5..=45).contains(&found), "{found}");
 }
 
@@ -188,14 +198,24 @@ fn a_nested_map_places_its_vehicles_as_bn_does() {
         object["mapgensize"] = json!(size);
         json!({"type":"mapgen","method":"json","nested_mapgen_id":id,"object":object})
     };
-    let call = |id: &str, x: u16, y: u16, turns: u16| {
-        json!({"place_nested":[{"chunks":[id],"x":x,"y":y,"rotation":turns}]})
-    };
+    let call = |id: &str, x: u16, y: u16, turns: u16| json!({"place_nested":[{"chunks":[id],"x":x,"y":y,"rotation":turns}]});
     let mut content = vec![
-        chunk("room", [5, 3], json!({"place_vehicles":[request("bar", 1, 0, 90)]})),
-        chunk("yard", [3, 3], json!({"place_vehicles":[request("one", 0, 3, 0)]})),
+        chunk(
+            "room",
+            [5, 3],
+            json!({"place_vehicles":[request("bar", 1, 0, 90)]}),
+        ),
+        chunk(
+            "yard",
+            [3, 3],
+            json!({"place_vehicles":[request("one", 0, 3, 0)]}),
+        ),
         chunk("outer", [3, 3], call("yard", 0, 0, 0)),
-        chunk("never", [3, 3], json!({"place_vehicles":[request("one", 0, 24, 0)]})),
+        chunk(
+            "never",
+            [3, 3],
+            json!({"place_vehicles":[request("one", 0, 24, 0)]}),
+        ),
         map("low", &[], call("yard", 20, 20, 0)),
         map("edge", &[], call("yard", 20, 21, 0)),
         map("deep", &[], call("outer", 20, 20, 0)),
@@ -210,11 +230,15 @@ fn a_nested_map_places_its_vehicles_as_bn_does() {
     let d = load(Value::Array(content));
     // A turn of the whole section turns the heading too.
     let w = populated(&d, "whole", 42);
-    let [v] = all(&w)[..] else { panic!("one vehicle") };
+    let [v] = all(&w)[..] else {
+        panic!("one vehicle")
+    };
     assert_eq!((v.origin, v.facing), (p(20, 4), Direction::West));
     for (turns, origin) in [p(4, 3), p(5, 4), p(6, 5), p(3, 6)].into_iter().enumerate() {
         let w = populated(&d, &format!("turn{turns}"), 42);
-        let [v] = all(&w)[..] else { panic!("one vehicle") };
+        let [v] = all(&w)[..] else {
+            panic!("one vehicle")
+        };
         assert_eq!((v.origin, v.facing), (origin, Direction::South), "{turns}");
     }
     for id in ["low", "deep"] {
@@ -231,20 +255,27 @@ fn a_nested_map_places_its_vehicles_as_bn_does() {
 #[test]
 fn a_wall_under_a_vehicle_breaks() {
     let d = load(json!([
-        map("m", &[(6, 5, '#')], json!({"place_vehicles":[request("bar", 5, 5, 0)]})),
-        map("s", &[(6, 5, 'S')], json!({"place_vehicles":[request("bar", 5, 5, 0)]})),
+        map(
+            "m",
+            &[(6, 5, '#')],
+            json!({"place_vehicles":[request("bar", 5, 5, 0)]})
+        ),
+        map(
+            "s",
+            &[(6, 5, 'S')],
+            json!({"place_vehicles":[request("bar", 5, 5, 0)]})
+        ),
     ]));
     for seed in 0..8 {
         let w = populated(&d, "m", seed);
-        let [v] = all(&w)[..] else { panic!("one vehicle {:?}", (w.player(), all(&w).len())) };
+        let [v] = all(&w)[..] else {
+            panic!("one vehicle {:?}", (w.player(), all(&w).len()))
+        };
         assert!(!v.is_wreck());
         assert_eq!(terrain(&w, p(6, 5)), "t_dirt");
         // A loss of 0.1 to 1.2 times 40. One part in a thousand is spared.
         assert!(v.parts.iter().all(|part| part.hp <= 36 || part.hp == 40));
-        let debris: Vec<Point> = w
-            .instances()
-            .filter_map(|item| item.position)
-            .collect();
+        let debris: Vec<Point> = w.instances().filter_map(|item| item.position).collect();
         assert!(!debris.is_empty());
         assert!(debris
             .iter()
@@ -265,7 +296,9 @@ fn crossing_vehicles_become_one_wreck() {
         json!({"place_vehicles":[request("bar", 5, 5, 0), request("bar", 6, 4, 90)]})
     )]));
     let w = populated(&d, "m", 3);
-    let [v] = all(&w)[..] else { panic!("one vehicle {:?}", (w.player(), all(&w).len())) };
+    let [v] = all(&w)[..] else {
+        panic!("one vehicle {:?}", (w.player(), all(&w).len()))
+    };
     assert!(v.is_wreck());
     assert_eq!((v.id, v.prototype.as_str()), (1, "bar"));
     assert_eq!((v.origin, v.facing), (p(6, 4), Direction::South));
@@ -285,19 +318,35 @@ fn crossing_vehicles_become_one_wreck() {
 #[test]
 fn a_wreck_takes_all_it_meets_or_loses_them() {
     let d = load(json!([
-        map("three", &[], json!({"place_vehicles":[
-            request("bar", 5, 3, 90), request("bar", 7, 3, 90), request("bar", 5, 4, 0)]})),
-        map("lost", &[(7, 5, 'S')], json!({"place_vehicles":[
-            request("bar", 5, 4, 90), request("bar", 5, 5, 0)]})),
-        map("kept", &[(5, 5, 'S')], json!({"place_vehicles":[
-            request("bar", 7, 4, 90), request("bar", 5, 5, 0)]})),
+        map(
+            "three",
+            &[],
+            json!({"place_vehicles":[
+            request("bar", 5, 3, 90), request("bar", 7, 3, 90), request("bar", 5, 4, 0)]})
+        ),
+        map(
+            "lost",
+            &[(7, 5, 'S')],
+            json!({"place_vehicles":[
+            request("bar", 5, 4, 90), request("bar", 5, 5, 0)]})
+        ),
+        map(
+            "kept",
+            &[(5, 5, 'S')],
+            json!({"place_vehicles":[
+            request("bar", 7, 4, 90), request("bar", 5, 5, 0)]})
+        ),
     ]));
     let w = populated(&d, "three", 5);
-    let [v] = all(&w)[..] else { panic!("one wreck") };
+    let [v] = all(&w)[..] else {
+        panic!("one wreck")
+    };
     assert_eq!((v.id, v.parts.len()), (1, 7));
     assert!(all(&populated(&d, "lost", 5)).is_empty());
     let w = populated(&d, "kept", 5);
-    let [v] = all(&w)[..] else { panic!("the first") };
+    let [v] = all(&w)[..] else {
+        panic!("the first")
+    };
     assert_eq!((v.origin, v.is_wreck()), (p(7, 4), false));
     assert!(v.parts.iter().all(|part| part.hp == 40));
 }
@@ -307,10 +356,26 @@ fn a_wreck_takes_all_it_meets_or_loses_them() {
 fn a_cart_gives_way() {
     let cart = |x, y| request("shopping_cart", x, y, 0);
     let d = load(json!([
-        map("first", &[], json!({"place_vehicles":[cart(6, 5), request("bar", 5, 5, 0)]})),
-        map("later", &[], json!({"place_vehicles":[request("bar", 5, 5, 0), cart(6, 5)]})),
-        map("wall", &[(3, 3, '#')], json!({"place_vehicles":[cart(3, 3)]})),
-        map("held", &[(7, 5, 'S')], json!({"place_vehicles":[cart(5, 5), request("bar", 5, 5, 0)]})),
+        map(
+            "first",
+            &[],
+            json!({"place_vehicles":[cart(6, 5), request("bar", 5, 5, 0)]})
+        ),
+        map(
+            "later",
+            &[],
+            json!({"place_vehicles":[request("bar", 5, 5, 0), cart(6, 5)]})
+        ),
+        map(
+            "wall",
+            &[(3, 3, '#')],
+            json!({"place_vehicles":[cart(3, 3)]})
+        ),
+        map(
+            "held",
+            &[(7, 5, 'S')],
+            json!({"place_vehicles":[cart(5, 5), request("bar", 5, 5, 0)]})
+        ),
     ]));
     for id in ["first", "later"] {
         let w = populated(&d, id, 1);
@@ -341,7 +406,9 @@ fn a_tile_places_symbols_then_coordinates_then_nested_maps() {
     let w = populated(&d, "two", 1);
     assert_eq!(all(&w)[0].origin, p(6, 4));
     let w = populated(&d, "three", 1);
-    let [v] = all(&w)[..] else { panic!("one wreck") };
+    let [v] = all(&w)[..] else {
+        panic!("one wreck")
+    };
     assert_eq!((v.origin, v.facing), (p(7, 4), Direction::South));
 }
 
@@ -396,7 +463,10 @@ fn new_vehicles_and_broken_walls_survive_a_reload() {
         .unwrap();
     assert_eq!(bytes(&restored), saved);
     assert_eq!(terrain(&restored, p(17, 9)), "t_dirt");
-    assert!(restored.populate_vehicle_sections(None, 7).unwrap().is_empty());
+    assert!(restored
+        .populate_vehicle_sections(None, 7)
+        .unwrap()
+        .is_empty());
     assert_eq!(all(&restored).len(), count);
     let mut old = world(&d, "plain", Wave::of_release("0.209.0"), 7);
     assert!(old
@@ -482,7 +552,10 @@ fn certain(object: &mut Value) -> bool {
         entry["status"] = json!(0);
         found = true;
     };
-    if let Some(list) = object.get_mut("place_vehicles").and_then(Value::as_array_mut) {
+    if let Some(list) = object
+        .get_mut("place_vehicles")
+        .and_then(Value::as_array_mut)
+    {
         list.iter_mut().for_each(&mut force);
     }
     if let Some(map) = object.get_mut("vehicles").and_then(Value::as_object_mut) {
@@ -570,7 +643,8 @@ fn bundled() -> (Data, Vec<Record>, [usize; 4]) {
                         counts[3] += row["object"]["place_vehicles"].as_array().unwrap().len();
                     }
                     copy["nested_mapgen_id"] = json!(format!("vn{n}"));
-                    let at = |i: usize| 6.min(24 - row["object"]["mapgensize"][i].as_u64().unwrap());
+                    let at =
+                        |i: usize| 6.min(24 - row["object"]["mapgensize"][i].as_u64().unwrap());
                     extra.push(copy);
                     extra.push(json!({"type":"mapgen","method":"json","om_terrain":id,
                         "object":{"fill_ter":"t_floor",
@@ -601,7 +675,11 @@ fn bundled() -> (Data, Vec<Record>, [usize; 4]) {
         }
         std::fs::write(target, rows.to_string()).unwrap();
     }
-    std::fs::write(root.join("vehicle_copies.json"), Value::Array(extra).to_string()).unwrap();
+    std::fs::write(
+        root.join("vehicle_copies.json"),
+        Value::Array(extra).to_string(),
+    )
+    .unwrap();
     let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
     data.vehicle_catalog().unwrap();
     std::fs::remove_dir_all(root).unwrap();
@@ -626,67 +704,73 @@ fn every_bundled_record_places_its_vehicles() {
             let mut best: Option<(usize, Vec<String>)> = None;
             let mut built = false;
             for corner in [[0_u16, 0], [23, 23]] {
-            let map = match d.maps.build_start(&d.data, id, 11) {
-                Ok(generated) => generated.map,
-                Err(_) => break,
-            };
-            built = true;
-            let open = (0..24)
-                .flat_map(|y| (0..24).map(move |x| [x, y]))
-                .map(|[x, y]| p(corner[0].abs_diff(x), corner[1].abs_diff(y)))
-                .find(|&at| map.at(at).is_some_and(|c| c.move_cost().is_some()));
-            let Some(Ok(mut w)) = open.map(|at| World::new(map, at)) else {
-                continue;
-            };
-            let mut found = vec![];
-            let mut count = 0;
-            w.enable_wave(Wave::CURRENT).unwrap();
-            w.enable_settlement(Calendar::default()).unwrap();
-            w.enable_vehicles(d.vehicles(), Calendar::default())
-                .unwrap();
-            let notes: Vec<_> = w
-                .annotated_map()
-                .unwrap()
-                .annotations()
-                .filter_map(|a| match &a.note {
-                    Note::Vehicle(v) if v.source != VehicleSource::Section => {
-                        Some((a.position, v.clone()))
+                let map = match d.maps.build_start(&d.data, id, 11) {
+                    Ok(generated) => generated.map,
+                    Err(_) => break,
+                };
+                built = true;
+                let open = (0..24)
+                    .flat_map(|y| (0..24).map(move |x| [x, y]))
+                    .map(|[x, y]| p(corner[0].abs_diff(x), corner[1].abs_diff(y)))
+                    .find(|&at| map.at(at).is_some_and(|c| c.move_cost().is_some()));
+                let Some(Ok(mut w)) = open.map(|at| World::new(map, at)) else {
+                    continue;
+                };
+                let mut found = vec![];
+                let mut count = 0;
+                w.enable_wave(Wave::CURRENT).unwrap();
+                w.enable_settlement(Calendar::default()).unwrap();
+                w.enable_vehicles(d.vehicles(), Calendar::default())
+                    .unwrap();
+                let notes: Vec<_> = w
+                    .annotated_map()
+                    .unwrap()
+                    .annotations()
+                    .filter_map(|a| match &a.note {
+                        Note::Vehicle(v) if v.source != VehicleSource::Section => {
+                            Some((a.position, v.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                w.populate_vehicle_sections(None, 11).unwrap();
+                // A dense layer crowds itself at a sure chance, so there one square of each
+                // request is enough. A map with few requests must place every one.
+                let few = notes.len() <= 6;
+                let mut placed_names = std::collections::BTreeSet::new();
+                let mut lost = vec![];
+                for (at, note) in notes {
+                    count += 1;
+                    let placed = w.vehicle_at(at).is_some_and(|v| {
+                        let known = v.prototype == note.vehicle
+                            || groups
+                                .get(&note.vehicle)
+                                .is_some_and(|g| g.iter().any(|(name, _)| *name == v.prototype));
+                        v.is_wreck() || v.origin == at && known
+                    });
+                    if placed {
+                        placed_names.insert(note.vehicle);
+                    } else {
+                        let reason = why(&d, &w, &note, at);
+                        lost.push((note.vehicle, at, reason));
                     }
-                    _ => None,
-                })
-                .collect();
-            w.populate_vehicle_sections(None, 11).unwrap();
-            // A dense layer crowds itself at a sure chance, so there one square of each
-            // request is enough. A map with few requests must place every one.
-            let few = notes.len() <= 6;
-            let mut placed_names = std::collections::BTreeSet::new();
-            let mut lost = vec![];
-            for (at, note) in notes {
-                count += 1;
-                let placed = w.vehicle_at(at).is_some_and(|v| {
-                    let known = v.prototype == note.vehicle
-                        || groups
-                            .get(&note.vehicle)
-                            .is_some_and(|g| g.iter().any(|(name, _)| *name == v.prototype));
-                    v.is_wreck() || v.origin == at && known
-                });
-                if placed {
-                    placed_names.insert(note.vehicle);
-                } else {
-                    let reason = why(&d, &w, &note, at);
-                    lost.push((note.vehicle, at, reason));
                 }
-            }
-            for (name, at, reason) in lost {
-                if few {
-                    found.push(format!("{}: {name} at {},{} | {reason}", record.label, at.x, at.y));
-                } else if placed_names.insert(name.clone()) {
-                    found.push(format!("{}: {name}", record.label));
+                for (name, at, reason) in lost {
+                    if few {
+                        found.push(format!(
+                            "{}: {name} at {},{} | {reason}",
+                            record.label, at.x, at.y
+                        ));
+                    } else if placed_names.insert(name.clone()) {
+                        found.push(format!("{}: {name}", record.label));
+                    }
                 }
-            }
-            if best.as_ref().is_none_or(|(_, lost)| found.len() < lost.len()) {
-                best = Some((count, found));
-            }
+                if best
+                    .as_ref()
+                    .is_none_or(|(_, lost)| found.len() < lost.len())
+                {
+                    best = Some((count, found));
+                }
             }
             if !built {
                 missing.push(format!("{}: not built", record.label));
@@ -711,14 +795,17 @@ fn why(d: &Data, w: &World<'_>, note: &crt_core::annotations::VehicleNote, at: P
         |g| g.iter().map(|(n, _)| n.clone()).collect(),
     );
     let turns = note.rotation / 90;
-    let outside = names.iter().filter(|name| {
-        d.vehicles().prototypes()[*name].parts.iter().any(|part| {
-            let [x, y] = part.offset.map(i32::from);
-            let (x, y) = [(x, y), (-y, x), (-x, -y), (y, -x)][turns as usize];
-            let (x, y) = (x + i32::from(at.x), y + i32::from(at.y));
-            !(0..24).contains(&x) || !(0..24).contains(&y)
+    let outside = names
+        .iter()
+        .filter(|name| {
+            d.vehicles().prototypes()[*name].parts.iter().any(|part| {
+                let [x, y] = part.offset.map(i32::from);
+                let (x, y) = [(x, y), (-y, x), (-x, -y), (y, -x)][turns as usize];
+                let (x, y) = (x + i32::from(at.x), y + i32::from(at.y));
+                !(0..24).contains(&x) || !(0..24).contains(&y)
+            })
         })
-    }).count();
+        .count();
     let cell = w.map().at(at).unwrap();
     format!(
         "outside {outside}/{} models, {} {:?}, player {:?}, on {:?}",

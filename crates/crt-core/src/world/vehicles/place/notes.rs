@@ -39,7 +39,7 @@ enum Fit {
 }
 
 fn solid(world: &World<'_>, p: Point) -> bool {
-    world.map.at(p).is_none_or(|c| c.move_cost().is_none())
+    world.map.at(p).map_or(true, |c| c.move_cost().is_none())
 }
 
 fn deep(world: &World<'_>, p: Point) -> bool {
@@ -108,9 +108,12 @@ impl World<'_> {
                 self.settle_note(*at, note, &mut lot)?;
             }
             for (index, request) in requests.iter().enumerate() {
-                let Ok(v) =
-                    self.instantiate_vehicle(&request.model, request.at, request.facing, request.fuel)
-                else {
+                let Ok(v) = self.instantiate_vehicle(
+                    &request.model,
+                    request.at,
+                    request.facing,
+                    request.fuel,
+                ) else {
                     continue;
                 };
                 let mut v = Draft::of(v, &data, items);
@@ -120,9 +123,8 @@ impl World<'_> {
                     let health = (u32::from(part.hp) * u32::from(request.wear) / 100).max(1);
                     v.set_health(i, durability, health);
                 }
-                let mut rolls = Random(
-                    seed ^ REQUEST_STREAM ^ ((number as u64) << 32) ^ index as u64,
-                );
+                let mut rolls =
+                    Random(seed ^ REQUEST_STREAM ^ ((number as u64) << 32) ^ index as u64);
                 self.settle_vehicle(v, &mut lot, &mut rolls);
             }
             for (at, note) in here(true) {

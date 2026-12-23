@@ -30,9 +30,7 @@ fn battery_kj(items: &Catalog, def: &PartDefinition) -> u32 {
 }
 
 fn max_damage(items: &Catalog, def: &PartDefinition) -> u32 {
-    let steps = items
-        .item_definition(&def.item)
-        .map_or(4, |d| d.max_damage);
+    let steps = items.item_definition(&def.item).map_or(4, |d| d.max_damage);
     steps.saturating_mul(1000).max(1)
 }
 
@@ -188,13 +186,7 @@ impl Condition {
     }
 
     /// Fill the stores and damage the parts, in the order of the parts.
-    pub fn apply(
-        &self,
-        v: &mut Draft,
-        data: &VehicleCatalog,
-        items: &Catalog,
-        rolls: &mut Random,
-    ) {
+    pub fn apply(&self, v: &mut Draft, data: &VehicleCatalog, items: &Catalog, rolls: &mut Random) {
         let rate = crate::mapgen::spawn_rates::fuel_rate(items);
         let has = |i: usize, v: &Draft, flag: &str| {
             data.parts()[&v.vehicle.parts[i].part].flags.contains(flag)
@@ -216,7 +208,7 @@ impl Condition {
                         .and_then(|d| d.container)
                         .map_or(0, |c| c.capacity_ml);
                     let stack = items.item_definition(&fuel).map_or(1, |d| d.stack_size);
-                    let units = tank_charge(size as u32, stack as u32, self.fuel, rate, rolls);
+                    let units = tank_charge(size as u32, stack, self.fuel, rate, rolls);
                     v.vehicle.parts[i].charges = units.min(cap);
                 }
             }

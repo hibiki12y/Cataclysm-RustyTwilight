@@ -3,7 +3,8 @@ use crate::{Direction, Point};
 use serde_json::json;
 
 fn catalogs() -> (Catalog, VehicleCatalog) {
-    let item = |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
+    let item =
+        |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
     let mut motor = item("motor");
     motor["faults"] = json!(["fault_belt"]);
     let items = Catalog::from_json(&json!([item("scrap"), motor]).to_string()).unwrap();

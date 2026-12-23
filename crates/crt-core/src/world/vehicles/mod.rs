@@ -332,11 +332,13 @@ impl World<'_> {
             }
         }
         if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
-            // Which engines mapgen can only break outright.
+            // Mapgen breaks an engine outright unless its item can get a fault. Only the
+            // engines that can are recorded, so data without faults keeps its number.
             for part in data.parts().values() {
-                if part.flags.contains("ENGINE") {
-                    let item = items.item_definition(&part.item);
-                    hash.record(&(&part.item, item.is_some_and(|i| i.faults)))?;
+                if part.flags.contains("ENGINE")
+                    && items.item_definition(&part.item).is_some_and(|i| i.faults)
+                {
+                    hash.record(&("faults", &part.item))?;
                 }
             }
         }

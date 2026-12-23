@@ -59,7 +59,13 @@ impl World<'_> {
     }
 
     /// One blow on the furniture, else on the terrain. The drops fall before the tile changes.
-    fn break_for_vehicle(&mut self, zone: &str, p: Point, cell: Cell<'_>, rolls: &mut Random) -> bool {
+    fn break_for_vehicle(
+        &mut self,
+        zone: &str,
+        p: Point,
+        cell: Cell<'_>,
+        rolls: &mut Random,
+    ) -> bool {
         let data = self.map.catalog();
         let Some(mut next) = self.map.at(p) else {
             return false;
@@ -100,11 +106,7 @@ impl World<'_> {
             }
         }
         let valley = zone == "valley";
-        if let Some(site) = self
-            .settlement
-            .as_mut()
-            .and_then(|s| s.zones.get_mut(zone))
-        {
+        if let Some(site) = self.settlement.as_mut().and_then(|s| s.zones.get_mut(zone)) {
             let i = super::super::index(&self.map, p);
             site.crops.remove(&i);
             site.tanks.remove(&i);

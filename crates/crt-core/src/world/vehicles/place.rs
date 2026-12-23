@@ -4,11 +4,11 @@ mod condition;
 mod notes;
 mod office;
 mod wreck;
-#[allow(unused_imports)] // For vehicles from mission updates.
-pub(in crate::world) use condition::{Condition, Draft};
 use super::{data::Rules, World, FACINGS};
 use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
 use anyhow::{ensure, Context, Result};
+#[allow(unused_imports)] // For vehicles from mission updates.
+pub(in crate::world) use condition::{Condition, Draft};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::sync::Arc;
@@ -261,8 +261,7 @@ impl World<'_> {
                                 fuel,
                                 wear,
                             });
-                        } else if let Ok(id) =
-                            self.spawn_mapgen_vehicle(model, at, dir, fuel, wear)
+                        } else if let Ok(id) = self.spawn_mapgen_vehicle(model, at, dir, fuel, wear)
                         {
                             ids.push(id);
                         }

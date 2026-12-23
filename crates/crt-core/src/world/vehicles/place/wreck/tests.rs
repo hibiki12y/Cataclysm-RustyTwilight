@@ -6,7 +6,8 @@ use crate::{
 use serde_json::json;
 
 fn catalogs() -> (Catalog, VehicleCatalog) {
-    let item = |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
+    let item =
+        |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
     let battery = json!({"type":"BATTERY","id":"cell","name":"cell","volume":"1 L",
         "weight":"1 kg","capacity":100});
     let items = Catalog::from_json(&json!([item("scrap"), battery]).to_string()).unwrap();
