@@ -3,7 +3,7 @@
 
 Run: python3 -B outputs/crt-port/tests/lane_test.py   (about a minute)
 """
-import hashlib, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time, unittest
+import hashlib, json, os, pathlib, re, shutil, signal, string, subprocess, sys, tempfile, time, unittest
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -310,6 +310,26 @@ class Lanes(unittest.TestCase):
         self.assertLessEqual(len(text.encode()), 7600)
         self.assertIn("src/a.rs:3", text)
         self.assertTrue(text.endswith("test result: FAILED"))
+
+
+class Roles(unittest.TestCase):
+    """The texts are filled in and obeyed at night without a second look, so a wrong name in them would stop every agent of a role."""
+    NAMES = "id ids title role attempt token lane x result finish brief gpt package measured findings previous base branch gate wave release trunk repo root".split()
+    EXTRA = {"build": "acceptance tests unplanned_files deviations left_out brief_findings", "review": "accept problems gpt", "confirm": "confirmed refuted",
+             "train": "merged rejected conflicts", "check-tests": "passed not_run failures", "capture": "captures", "settle": "changed open", "docs": "text_ko"}
+    SAME = {"fix": "build", "second": "review", "play": "check-tests", "check-saves": "check-tests", "check-diff": "check-tests"}
+
+    def test_the_texts_fit_to_the_tools(self):
+        """Fill in every text, parse its example of a result and look up every lane command that it names."""
+        folder = HERE.parent / "roles"
+        common, found = (folder / "COMMON.md").read_text(), {p.stem for p in folder.glob("*.md")}
+        self.assertEqual(found, {"COMMON", *self.EXTRA, *self.SAME})
+        for role in found - {"COMMON"}:
+            text = string.Template(common + (folder / f"{role}.md").read_text()).substitute({n: f"<{n}>" for n in self.NAMES} | {"x": "LANE"})
+            result = json.loads(re.search(r"^Result: (.*)$", text, re.M)[1])
+            self.assertLessEqual({"status", "summary", "commit", *self.EXTRA[self.SAME.get(role, role)].split()}, set(result), role)
+            used = set(re.findall(r"`LANE ([\w-]+)", text))
+            self.assertLessEqual(used, lane.BUILDS | {"open", "more", "stop", "log", "cut", "--help"}, role)
 
 
 if __name__ == "__main__":

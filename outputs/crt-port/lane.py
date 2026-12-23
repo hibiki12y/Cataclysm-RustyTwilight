@@ -3,7 +3,7 @@
 
 open                  create or refresh the checkout of the task and say what is in it
 check [ARGS]          cargo check; without ARGS the whole workspace. Fastest while you write: check -p crt-core
-test [SELECTION]      run-tests.py, for example: test -p crt-core --test death, or: test -p crt-core --lib world::rules
+test [SELECTION]      run-tests.py, for example: test -p crt-core --test reach, or: test -p crt-core --lib world::rules
 clippy [ARGS]         clippy with warnings as errors
 client [ARGS]         build the client; it is then $CARGO_TARGET_DIR/debug/crt inside "sh". With --release: release/crt
 sh SCRIPT             any other command in the checkout, for example a script that plays the client
@@ -352,7 +352,7 @@ def chains(command, args):
             parts.append([]) if word == "," else parts[-1].append(word)
         selections = [p for p in parts if p]
         if not selections:
-            sys.exit("ready needs the tests that this change can affect, for example: ready -p crt-core --test death , -p cataclysm-rusty-twilight --bin crt campaign::")
+            sys.exit("ready needs the tests that this change can affect, for example: ready -p crt-core --test reach , -p cataclysm-rusty-twilight --bin crt campaign::")
         return [[fmt("stable"), step("guard"), step("clippy", *clippy, "--all-features", *warnings),
                  *(step(f"test-{i}", *tests(*s)) for i, s in enumerate(selections, 1))]]
     if command == "verify":
@@ -578,7 +578,7 @@ def stop(work):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "_work":
         return worker(pathlib.Path(sys.argv[2]))
-    if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
+    if len(sys.argv) < 3 or {"-h", "--help"} & set(sys.argv[1:3]):
         sys.exit(__doc__)
     token, command, *args = sys.argv[1:]
     if token.startswith("main:"):  # the main session works in the trunk or looks after a lane without a task
