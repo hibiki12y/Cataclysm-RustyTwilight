@@ -43,7 +43,7 @@ def native_item_vars(stage, slot, source):
     """Match every text of the named, noted and probed items, and each list."""
     world = json.loads(slot.read_bytes())["game"]["state"]["world"]
     states = {}
-    for row in rows(world["inventory"]):
+    for row in rows(world):
         if "native" in row:
             states.setdefault(row["kind"], []).append(row["native"])
     seen = 0
@@ -81,7 +81,7 @@ def resume(run):
 
     def inventory(name):
         game = json.loads((run.folder / name).read_bytes())["game"]
-        return [row.get("native") for row in rows(game["state"]["world"]["inventory"])]
+        return [row.get("native") for row in rows(game["state"]["world"])]
 
     for stage in run.initial:
         waited = run.play("waited", ["--load", stage], "..")
