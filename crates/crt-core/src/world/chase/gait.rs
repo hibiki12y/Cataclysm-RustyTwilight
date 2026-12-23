@@ -16,9 +16,10 @@ pub(in crate::world) use state::{
 };
 
 use super::super::{death::KillCredit, gates, items::has_flag, Monster, World, MOVES_PER_TURN};
+use super::targets::Hunt;
 use crate::{
-    random::Random, DamageType, Direction, FieldKind, Map, MonsterAttitude, MonsterDefinition,
-    Point,
+    attitude::Stance, random::Random, DamageType, Direction, FieldKind, Map, MonsterAttitude,
+    MonsterDefinition, Point,
 };
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -44,6 +45,8 @@ enum Step {
     Door(Point),
     Bash(Point),
     Push(Point),
+    /// A blow at the monster on the square.
+    Strike(Point),
     /// The chosen square turned out to be closed.
     Fail,
 }
@@ -261,6 +264,16 @@ impl<'a> World<'a> {
         self.in_wave(gates::COMBAT_MONSTER_GAIT) && self.gait(actor).digging()
     }
 
+    /// ATTACKMON: a brute strikes whatever monster is in its way. One that can
+    /// push does that instead.
+    fn whacks(&self, actor: &Monster<'_>) -> bool {
+        self.faction_fights()
+            && self.gait_flag(actor, "ATTACKMON")
+            && !self.gait_flag(actor, "PUSH_MON")
+            && !self.gait_flag(actor, "STATIONARY")
+            && !actor.on_survivors_side()
+    }
+
     /// The other creature on `p` as a candidate square of the monster.
     fn candidate(&self, index: usize, p: Point, routed: bool, now: u64) -> Choice {
         let actor = &self.zombies[index];
@@ -269,12 +282,17 @@ impl<'a> World<'a> {
         }
         let mut occupied = false;
         if let Some(other) = self.zombies.iter().find(|m| m.position == p) {
-            // A friend of the survivor is an enemy, which this rule does not attack.
-            if !self.advanced_tactics_enabled()
-                || !self.gait_flag(actor, "PUSH_MON")
-                || other.attitude(self.player) == MonsterAttitude::Friend
-                    && actor.attitude(self.player) != MonsterAttitude::Friend
-            {
+            let fights = self.faction_fights();
+            if fights && self.attitude_to_monster(actor, other) == Stance::Hostile {
+                return Choice::Enemy;
+            }
+            // Without fights a friend of the survivor is an enemy that this
+            // rule does not attack.
+            let spared = !fights
+                && other.attitude(self.player) == MonsterAttitude::Friend
+                && actor.attitude(self.player) != MonsterAttitude::Friend;
+            let pushes = self.advanced_tactics_enabled() && self.gait_flag(actor, "PUSH_MON");
+            if spared || !pushes && !self.whacks(actor) {
                 return Choice::Closed;
             }
             occupied = true;
@@ -340,9 +358,11 @@ impl<'a> World<'a> {
         let p = offset(origin, step).expect("candidate on the map");
         let other = self.zombies.iter().any(|m| m.position == p);
         match (choice, self.gait_cost(actor, origin, p, now)) {
+            (Choice::Enemy, _) => Step::Strike(p),
             (Choice::Door, _) => Step::Door(p),
             (Choice::Bash(_), _) => Step::Bash(p),
             (_, None) if self.monster_bash_force(index, p).is_some() => Step::Bash(p),
+            (_, _) if other && self.whacks(actor) => Step::Strike(p),
             (_, _) if other => Step::Push(p),
             (_, Some(cost)) => Step::Walk(p, cost),
             (_, None) => Step::Fail,
@@ -630,6 +650,15 @@ impl<'a> World<'a> {
                         .monster_index(slot)
                         .is_some_and(|i| self.action_failed(i));
                 }
+            }
+            Step::Strike(p) => {
+                let actor = &self.zombies[index];
+                let tame = self.gait_flag(actor, "PACIFIST") || actor.stats.melee_dice == 0;
+                let enemy = self.zombies.iter().position(|m| m.position == p);
+                let Some(enemy) = enemy.filter(|_| !tame) else {
+                    return self.action_failed(index);
+                };
+                return self.strike_rival(index, enemy, now) == Hunt::Acted;
             }
             Step::Fail => return self.action_failed(index),
             Step::Idle | Step::Stale => {

@@ -346,7 +346,7 @@ impl World<'_> {
                 self.start_retreat(slot, now);
                 continue;
             }
-            match self.hunt(index, now) {
+            match self.hunt(index, now, &mut opened) {
                 targets::Hunt::Acted => continue,
                 targets::Hunt::Waits => return,
                 targets::Hunt::Survivor => (),

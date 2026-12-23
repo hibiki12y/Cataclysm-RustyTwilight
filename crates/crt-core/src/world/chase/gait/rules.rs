@@ -129,6 +129,8 @@ impl Gait {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Choice {
     Closed,
+    /// A hostile creature. BN goes straight for it.
+    Enemy,
     Free,
     Occupied,
     Door,
@@ -188,6 +190,7 @@ pub(super) fn choose(
     for (i, &((x, y), choice)) in options.iter().enumerate() {
         match choice {
             Choice::Closed => continue,
+            Choice::Enemy => return Some(i),
             Choice::Door => {
                 chosen = Some(i);
                 continue;
