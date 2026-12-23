@@ -178,6 +178,15 @@ fn priority(value: Value<'_>) -> Option<i32> {
     }
 }
 
+/// Empty a list. `Table::clear` of mlua 0.9 leaves the table on the Lua stack,
+/// which overflows after a few calls.
+fn empty(list: &Table<'_>) -> mlua::Result<()> {
+    for index in (1..=list.raw_len()).rev() {
+        list.raw_set(index, Value::Nil)?;
+    }
+    Ok(())
+}
+
 /// Read one list of `game.hooks` as BN's `build_hook_entries` does and write
 /// its functions, highest priority first, to the list that callers run.
 fn rebuild(lua: &Lua, name: &str, list: Option<Table<'_>>) -> mlua::Result<()> {
@@ -231,7 +240,7 @@ fn rebuild(lua: &Lua, name: &str, list: Option<Table<'_>>) -> mlua::Result<()> {
     found.sort_by_key(|entry| Reverse(entry.0));
     // Fill the same table, because a caller may already hold it.
     let run: Table = lua.named_registry_value(name)?;
-    run.clear()?;
+    empty(&run)?;
     let entries: Table = lua.named_registry_value("crt.hook_entries")?;
     let described = lua.create_table()?;
     for (priority, mod_id, stamp, f) in found {
@@ -588,7 +597,7 @@ impl<'p> Bus<'p> {
             let keys = ["params", "fns", "results", "prev"].map(|k| format!("crt.bus.{k}.{name}"));
             let [params_key, fns_key, results_key, prev_key] = &keys;
             let log: Table = checked(lua.named_registry_value("crt.log"))?;
-            checked(log.clear())?;
+            checked(empty(&log))?;
             let params = match checked(lua.named_registry_value::<Option<Table>>(params_key))? {
                 Some(params) => params,
                 None => {
