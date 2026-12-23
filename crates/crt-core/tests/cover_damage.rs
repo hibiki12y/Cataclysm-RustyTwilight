@@ -42,7 +42,14 @@ fn fixture(door_takes: u16) -> Catalog {
             "range":14,"reload":80},
         ammo("round", 25, 2),
         ammo("rifle", 55, 24),
-        {"type":"GENERIC","id":"stone","weight":"500 g","volume":"250 ml","bashing":30}
+        {"type":"AMMO","id":"shell","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,
+            "damage":{"damage_type":"bullet","amount":30,"armor_penetration":20},
+            "shot":{"count":8,"half_angle":30}},
+        {"type":"GENERIC","id":"stone","weight":"500 g","volume":"250 ml","bashing":30},
+        {"type":"GENERIC","id":"net","weight":"500 g","volume":"250 ml","bashing":30,
+            "flags":["NO_DAMAGE"]},
+        {"type":"MONSTER","id":"plated","hp":120,"speed":100,"flags":["IMMOBILE"],
+            "armor_bullet":30,"aggression":100,"melee_dice":1,"melee_dice_sides":1}
     ]);
     Catalog::from_json(&rows.to_string()).unwrap()
 }
@@ -131,18 +138,25 @@ fn a_shot_breaks_a_window_and_hits_what_is_behind() {
 }
 
 /// Checks that a door that stands is still shot through: a 55 damage round with
-/// 24 penetration keeps 55 and loses 10 penetration, and hits the zombie.
+/// 24 penetration keeps 55, loses 10 penetration and hits the zombie behind.
+/// The zombie is out of sight, so the shot cannot be aimed and some seeds miss.
 #[test]
 fn a_standing_door_is_shot_through() {
     let data = fixture(10);
-    let mut w = armed(&data, "..d...", Some(Wave::CURRENT), "rifle");
-    w.spawn_monster(p(3), "dummy").unwrap();
-    // The zombie is out of sight, so the shot is not aimed.
-    assert_eq!(w.apply(Shoot(p(3))), Outcome::Fired);
-    assert_eq!(ground(&w, 2), "t_door");
-    let report = w.ranged_report().unwrap();
-    assert_eq!(report.cover.as_ref().unwrap().effect, CoverEffect::Pierced);
-    assert!(report.path.contains(&p(3)));
+    let mut hits = 0;
+    for seed in 0..20 {
+        let mut w = armed(&data, "..d...", Some(Wave::CURRENT), "rifle");
+        w.spawn_monster(p(3), "dummy").unwrap();
+        w.seed_combat(seed);
+        assert_eq!(w.apply(Shoot(p(3))), Outcome::Fired);
+        assert_eq!(ground(&w, 2), "t_door");
+        let report = w.ranged_report().unwrap();
+        if report.path.contains(&p(3)) {
+            assert_eq!(report.cover.as_ref().unwrap().effect, CoverEffect::Pierced);
+        }
+        hits += u32::from(w.monsters()[0].hp < 120);
+    }
+    assert!(hits > 0);
 }
 
 /// A world as a save expects it: nothing done, the zombie in place.
@@ -260,4 +274,112 @@ fn each_creature_takes_its_share_of_the_round() {
     let attacks = &w.combat_report().unwrap().attacks;
     let raw: Vec<_> = attacks.iter().map(|a| a.damage[0].raw).collect();
     assert_eq!(raw, [55, 45]);
+}
+
+/// Checks that the penetration that a body takes is gone: the round passes one
+/// unarmored monster and arrives at an armored one with 45 damage and 19 of 24
+/// penetration, so its armor of 30 stops 11.
+#[test]
+fn the_next_armor_meets_less_penetration() {
+    let data = fixture(10);
+    let mut w = armed(&data, "......", Some(Wave::CURRENT), "rifle");
+    w.spawn_monster(p(1), "dummy").unwrap();
+    w.spawn_monster(p(2), "plated").unwrap();
+    assert_eq!(w.apply(Shoot(p(2))), Outcome::Fired);
+    let row = &w.combat_report().unwrap().attacks[1].damage[0];
+    assert_eq!((row.raw, row.blocked), (45, 11));
+}
+
+/// Checks a thrown net: it flies and is reported, and does no damage to the body
+/// that it hits, as BN. The save of this game opens again.
+#[test]
+fn a_thrown_net_does_no_damage() {
+    let data = fixture(10);
+    let blank = || {
+        let mut w = world(&data, "......", Some(Wave::CURRENT));
+        w.spawn_monster(p(2), "dummy").unwrap();
+        w
+    };
+    let mut hits = 0;
+    for seed in 0..20 {
+        let mut w = blank();
+        w.seed_combat(seed);
+        let net = take(&mut w, "net");
+        let thrown = w.apply(Throw {
+            id: net,
+            target: p(2),
+        });
+        assert_eq!(thrown, Outcome::Thrown);
+        assert_eq!(w.monsters()[0].hp, 120);
+        let attacks = w.combat_report().map(|r| r.attacks.clone());
+        hits += u32::from(
+            attacks.is_some_and(|a| a.iter().any(|a| a.result == crt_core::HitResult::Hit)),
+        );
+        load(blank(), &save(&w)).unwrap();
+    }
+    assert!(hits > 0);
+}
+
+/// Checks that the cover data binds a world without settlement rules too: its
+/// save is refused when a reduction changed.
+#[test]
+fn a_world_without_settlement_is_bound_to_the_cover_values() {
+    let (data, other) = (fixture(10), fixture(11));
+    let bare = |data| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "fill_ter":"floor","rows":["..d..."],"terrain":{"d":"t_door"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), p(0)).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w
+    };
+    let saved = save(&bare(&data));
+    load(bare(&data), &saved).unwrap();
+    assert!(load(bare(&other), &saved).is_err());
+}
+
+/// Checks that shot pellets fly as BN fires them: each at a point of its own in
+/// the cone, so a pellet that goes beside a window at the target can break the
+/// row of windows behind it.
+#[test]
+fn pellets_beside_the_target_fly_on() {
+    let data = fixture(10);
+    let rows = data_rows();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "fill_ter":"floor","rows":rows,"terrain":{"w":"t_window"}
+    }))
+    .unwrap();
+    let mut behind = 0;
+    for seed in 0..10 {
+        let start = Point { x: 0, y: 4 };
+        let mut w = World::new(spec.build(&data).unwrap(), start).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.seed_combat(seed);
+        let near = Point { x: 1, y: 4 };
+        let gun = w.place_single_by_id(near, "pistol").unwrap();
+        w.apply(Pickup(gun));
+        w.apply(ToggleInstance(gun));
+        let shells = w.place_single_by_id(near, "shell").unwrap();
+        w.apply(Pickup(shells));
+        assert_eq!(w.apply(Reload), Outcome::Reloaded);
+        assert_eq!(w.apply(Shoot(Point { x: 6, y: 4 })), Outcome::Fired);
+        let broken = |y| w.map().at(Point { x: 8, y }).unwrap().terrain.id == "t_frame";
+        behind += u32::from((0..9).any(|y| y != 4 && broken(y)));
+    }
+    assert!(behind > 0);
+}
+
+/// Two rows of windows, at columns 6 and 8.
+fn data_rows() -> Vec<&'static str> {
+    vec!["......w.w."; 9]
 }

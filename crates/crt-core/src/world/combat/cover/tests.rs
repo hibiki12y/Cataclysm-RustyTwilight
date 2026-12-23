@@ -59,6 +59,8 @@ fn data() -> &'static Catalog {
                 "bash":{"ranged":{"block_unaimed_chance":"100%"}}}),
             tile("t_door", 0, json!([]), bash(10, 80, "t_dirt", door)),
             tile("t_wall", 0, json!([]), bash(40, 210, "t_dirt", wall)),
+            // Solid, opaque and without cover values, like t_card_science.
+            tile("t_card", 0, json!([]), bash(4, 4, "t_dirt", Value::Null)),
             tile("t_chainfence", 0, see(), bash(10, 150, "t_dirt", Value::Null)),
             furniture("f_table", json!(["TRANSPARENT","BASH_TRANSFORM"]),
                 json!({"str_min":12,"str_max":50,"ranged":cover(12, 50, "25%")})),
@@ -73,7 +75,7 @@ fn data() -> &'static Catalog {
             json!({"type":"AMMO","id":"nail","ammo_type":"nail","weight":"1 g","volume":"5 ml",
                 "count":100}),
         ];
-        rows[8]["transforms_into"] = json!("f_table_flipped");
+        rows[9]["transforms_into"] = json!("f_table_flipped");
         Catalog::from_json(&Value::from(rows).to_string()).unwrap()
     })
 }
@@ -91,6 +93,12 @@ fn cars() -> VehicleCatalog {
         part("panel", "on_roof", 20, json!([]), 0),
         part("frame", "structure", 400, json!(["MOUNTABLE"]), 52),
         part("board", "center", 10, json!(["OBSTACLE", "OPAQUE"]), 0),
+        json!({"type":"vehicle_part","id":"skin","item":"plate","symbol":"#","durability":100,
+            "location":"center","flags":["OBSTACLE"],"damage_reduction":{"stab":30},
+            "folded_volume":"1 L",
+            "requirements":{"install":{"time":100},"removal":{"time":100}}}),
+        model("skinned", json!(["skin"])),
+        model("plated", json!(["plating"])),
         model("wall", json!(["board"])),
         model("glass", json!(["windshield"])),
         model("roofed", json!(["panel", "plating"])),
@@ -455,4 +463,343 @@ fn a_broken_tile_drops_every_counted_item() {
     resumed
         .restore_snapshot(&saved, |_| unreachable!())
         .unwrap();
+}
+
+/// Checks that opaque solid terrain without cover values takes an ordinary blow
+/// from a shot without physical damage too: a heat ray shoots at a card reader
+/// many times and sometimes breaks it, as BN calls `bash` without a condition.
+#[test]
+fn a_heat_ray_bashes_an_opaque_square() {
+    let ray = DamageUnit {
+        kind: DamageType::Heat,
+        amount: 25,
+        penetration: 0,
+    };
+    let mut w = world("t_card", None);
+    let shot = Energy::of_units(&[ray], FlightTags::default());
+    assert_eq!(shoot(&mut w, FAR, shot, false, 1).ter, "t_dirt");
+}
+
+/// Checks the name in the news when opaque furniture stands on a plain floor: a
+/// weak round passes the bookcase values, the opaque square stops it, and the
+/// report names the bookcase and never the floor.
+#[test]
+fn opaque_furniture_is_the_obstacle_not_the_floor() {
+    for seed in 0..40 {
+        let mut w = world("t_dirt", Some("f_bookcase"));
+        let mut rolls = Random(seed);
+        let mut shot = energy(24, 11, &[]);
+        let met = w.shoot_square(FAR, AT, &mut shot, false, &mut rolls);
+        let hit = met.cover.unwrap();
+        assert_eq!(
+            (hit.kind, hit.id.as_str()),
+            (CoverKind::Furniture, "f_bookcase")
+        );
+    }
+}
+
+/// Checks that the news does not name a broken tile that stands: in a world
+/// without settlement rules nothing can break, so the round that would break a
+/// window only passes through it.
+#[test]
+fn a_tile_that_cannot_break_is_not_reported_broken() {
+    let dirt = Cell {
+        terrain: data().terrain("t_dirt").unwrap(),
+        furniture: None,
+    };
+    let mut cells = vec![dirt; 12 * 5];
+    cells[2 * 12 + 5].terrain = data().terrain("t_window").unwrap();
+    let mut w = World::new(Map::from_cells(data(), 12, 5, cells), FAR).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let mut shot = energy(24, 11, &[]);
+    let met = w.shoot_square(FAR, AT, &mut shot, false, &mut Random(1));
+    assert_eq!(met.cover.unwrap().effect, CoverEffect::Pierced);
+    assert_eq!(w.map.at(AT).unwrap().terrain.id, "t_window");
+}
+
+/// Checks the news of a part that is broken already: everything passes it, so
+/// there is nothing to say, and a later obstacle can still be named.
+#[test]
+fn a_broken_part_is_no_news() {
+    let mut w = parked("glass");
+    let mut rolls = Random(1);
+    for _ in 0..4 {
+        w.shoot_vehicle(AT, 40, DamageType::Stab, true, &mut rolls);
+    }
+    assert_eq!(hp(&w, 0), 0);
+    let met = w.shoot_square(FAR, AT, &mut energy(24, 0, &[]), true, &mut rolls);
+    assert_eq!(met.cover, None);
+    assert_eq!(met.part.unwrap().left, 24);
+}
+
+/// Checks the report of armor that is itself the part: BN strikes it twice, 100
+/// stab against a resistance of 56 costs 44 and then nothing, and the report
+/// names the 44.
+#[test]
+fn armor_that_is_the_part_reports_what_it_lost() {
+    let mut w = parked("plated");
+    let shot = w
+        .shoot_vehicle(AT, 100, DamageType::Stab, true, &mut Random(1))
+        .unwrap();
+    assert_eq!((hp(&w, 0), shot.lost), (660 - 44, 44));
+}
+
+/// Checks the kind of damage that a part takes: a part that resists stab but not
+/// heat loses 10 of a 40 round and 40 of a burning one.
+#[test]
+fn a_burning_round_does_heat_damage_to_a_part() {
+    for (tags, left) in [(&[][..], 90), (&["INCENDIARY"][..], 60)] {
+        let mut w = parked("skinned");
+        shoot(&mut w, FAR, energy(40, 0, tags), true, 1);
+        assert_eq!(hp(&w, 0), left);
+    }
+}
+
+/// Checks that a flame or other stream thrower passes thin obstacles of the
+/// furniture too, as BN asks terrain and furniture for the flag.
+#[test]
+fn thin_furniture_counts_as_a_thin_obstacle() {
+    let w = real_range(&[(AT, "t_dirt", Some("f_sandbag_half"))]);
+    assert!(w.shot_thin(AT));
+    assert!(!w.shot_thin(NEAR));
+}
+
+fn real() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_with_maps(&root).unwrap().0
+    })
+}
+
+/// The real tiles on a strip of bare dirt, with a survivor in the west.
+fn real_range(tiles: &[(Point, &str, Option<&str>)]) -> World<'static> {
+    let data = real();
+    let cells = (0..5)
+        .flat_map(|y| (0..12).map(move |x| Point { x, y }))
+        .map(|p| {
+            let (ter, furn) = tiles
+                .iter()
+                .find(|t| t.0 == p)
+                .map_or(("t_dirt", None), |t| (t.1, t.2));
+            Cell {
+                terrain: data.terrain(ter).unwrap(),
+                furniture: furn.map(|id| data.furniture(id).unwrap()),
+            }
+        })
+        .collect();
+    let mut w = World::new(Map::from_cells(data, 12, 5, cells), FAR).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w
+}
+
+/// Checks the inherited `bash` in the real data: each of these windows,
+/// curtains, carpets and taped windows inherits its force or its result, and a
+/// rifle round at the glass ones leaves the tile that BN leaves.
+#[test]
+fn inherited_tiles_of_the_data_can_break() {
+    let w = real_range(&[]);
+    for id in [
+        "t_window_domestic",
+        "t_window_domestic_taped",
+        "t_window_no_curtains",
+        "t_window_no_curtains_open",
+        "t_window_no_curtains_taped",
+        "t_window_open",
+        "t_curtains",
+        "t_wall_glass_taped",
+        "t_wall_glass_alarm_taped",
+        "t_carpet_concrete",
+        "t_carpet_metal",
+        "t_window_taped",
+        "t_window_empty_taped",
+        "t_window_empty_domestic_taped",
+        "t_window_alarm_taped",
+    ] {
+        let rule = w.bash_rule(real().terrain(id).unwrap());
+        assert!(
+            rule.is_some_and(|b| b.max > 0 && b.terrain.is_some()),
+            "{id}"
+        );
+    }
+    for id in [
+        "t_window_domestic",
+        "t_window_taped",
+        "t_window_empty_taped",
+        "t_window_empty_domestic_taped",
+        "t_window_alarm_taped",
+    ] {
+        let next = w.bash_rule(real().terrain(id).unwrap()).unwrap();
+        let next = next.terrain.clone().unwrap();
+        let mut w = real_range(&[(AT, id, None)]);
+        assert_eq!(
+            shoot(&mut w, FAR, energy(55, 24, &[]), true, 1).ter,
+            next,
+            "{id}"
+        );
+    }
+}
+
+/// Checks the sound volumes that BN writes as "90 dB": a window of the real data
+/// is that loud when it breaks, and has its own volume for a blow that fails.
+#[test]
+fn a_window_is_as_loud_as_the_data_says() {
+    let window = &real().terrain("t_window").unwrap().site.whole;
+    assert_eq!(window.noise(6), Some(90));
+    assert_eq!(window.fail_volume, Some(80));
+}
+
+/// Checks that the power of a vehicle follows a shot at once: a charged battery
+/// of a real part is shot until it breaks, and its charge is gone with it.
+#[test]
+fn a_broken_battery_loses_its_charge_at_once() {
+    let mut w = real_range(&[]);
+    let cars = real().vehicle_catalog().unwrap();
+    w.enable_vehicles(cars, Calendar::default()).unwrap();
+    w.spawn_vehicle("car", AT, Direction::East, 100).unwrap();
+    let v = w.vehicle(1).unwrap();
+    let battery = (0..v.parts.len())
+        .find(|&i| v.parts[i].part.contains("battery"))
+        .unwrap();
+    let at = v.position(v.parts[battery].offset).unwrap();
+    assert!(v.charge() > 0);
+    let mut rolls = Random(1);
+    for _ in 0..200 {
+        w.shoot_vehicle(at, 200, DamageType::Stab, true, &mut rolls);
+        if hp(&w, battery) == 0 {
+            break;
+        }
+    }
+    assert_eq!(hp(&w, battery), 0);
+    assert_eq!(w.vehicle(1).unwrap().charge(), 0);
+}
+
+/// Checks that the `drop` item of a round reaches the flight: BN lets such a
+/// round stick in a body like a recovered one.
+#[test]
+fn a_round_with_a_drop_carries_it() {
+    let flare = real().item_kind("signal_flare").unwrap();
+    assert!(real().ammo_stats(flare).unwrap().effects.flight.leaves_item);
+    let ball = real().item_kind("9mm").unwrap();
+    assert!(!real().ammo_stats(ball).unwrap().effects.flight.leaves_item);
+}
+
+const GUNNER: Point = Point { x: 2, y: 2 };
+
+/// A hostile turret at `GUNNER` with every rule that a gun and a death blast
+/// need, on real ground.
+fn gunnery(actors: &[(&str, Point)], seed: u64) -> World<'static> {
+    let data = real();
+    let dirt = Cell {
+        terrain: data.terrain("t_dirt").unwrap(),
+        furniture: None,
+    };
+    let noon = Calendar::new(0, 12, 30).unwrap();
+    let mut w = World::new(
+        Map::from_cells(data, 24, 5, vec![dirt; 24 * 5]),
+        Point { x: 23, y: 0 },
+    )
+    .unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(crate::Survivor::new(data)).unwrap();
+    w.seed_combat(seed);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_lifecycle(seed).unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_monster_guns().unwrap();
+    w.enable_settlement(noon).unwrap();
+    w.enable_environment(noon, 7).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_death_effects().unwrap();
+    w.enable_death_spawns().unwrap();
+    w.enable_death_blasts().unwrap();
+    w.enable_senses(noon).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.spawn_monster(GUNNER, "mon_turret_light").unwrap();
+    for &(id, p) in actors {
+        w.spawn_monster(p, id).unwrap();
+    }
+    w
+}
+
+/// Fire one 9 mm round of the turret at the monster with this spawn slot.
+fn volley_at(w: &mut World<'_>, slot: usize) {
+    let gun = &real().monster_guns().unwrap().for_kind("mon_turret_light")[0];
+    let round = gun.rounds.iter().find(|r| r.id == "9mmfmj").unwrap();
+    w.fire_at(
+        0,
+        crate::world::combat::targets::Target::Monster(slot),
+        gun,
+        round,
+        0,
+        0,
+    );
+}
+
+/// Checks a shot whose target dies while the shot flies: an unstable monster
+/// stands before the target, the round kills it and its blast kills the target.
+/// The flight must go on over the empty square without a panic.
+#[test]
+fn a_target_that_dies_in_flight_is_passed_over() {
+    let (near, far) = (Point { x: 7, y: 2 }, Point { x: 8, y: 2 });
+    let mut burst = 0;
+    for seed in 0..200 {
+        let mut w = gunnery(
+            &[("mon_hazmatbot", near), ("mon_zombie", far)],
+            seed,
+        );
+        w.zombies[1].hp = 1;
+        w.zombies[2].hp = 1;
+        let slot = w.zombies[2].spawn_index;
+        volley_at(&mut w, slot);
+        burst += u32::from(w.monsters().len() == 1);
+    }
+    assert!(burst > 0, "the blast never happened");
+}
+
+/// Checks that the round goes on with what the first body let through, also
+/// when that body explodes and the blast reports come after the hit: the target
+/// behind is still hit by the round.
+#[test]
+fn a_death_blast_does_not_change_what_passed() {
+    let (near, far) = (Point { x: 7, y: 2 }, Point { x: 8, y: 2 });
+    let mut through = 0;
+    for seed in 0..200 {
+        let mut w = gunnery(
+            &[("mon_hazmatbot", near), ("mon_zombie", far)],
+            seed,
+        );
+        w.zombies[1].hp = 1;
+        let slot = w.zombies[2].spawn_index;
+        volley_at(&mut w, slot);
+        let report = w.combat_report().unwrap();
+        let burst = w.monsters().len() == 2;
+        let shots = report.attacks.iter().filter(|a| {
+            a.source == crate::AttackSource::Projectile
+                && a.trajectory.is_some()
+                && a.result == crate::HitResult::Hit
+        });
+        through += u32::from(burst && shots.count() == 2);
+    }
+    assert!(through > 0, "the round never passed the burst body");
+}
+
+/// Checks the adjacent ally: a hostile gunner does not hit another monster of
+/// its faction that stands next to it on the line, it shoots past it.
+#[test]
+fn a_gunner_shoots_past_the_ally_beside_it() {
+    let (beside, far) = (Point { x: 3, y: 2 }, Point { x: 9, y: 2 });
+    for seed in 0..60 {
+        let mut w = gunnery(&[("mon_turret_light", beside), ("mon_zombie", far)], seed);
+        let hp = w.zombies[1].hp;
+        let slot = w.zombies[2].spawn_index;
+        volley_at(&mut w, slot);
+        assert_eq!(w.zombies[1].hp, hp, "seed {seed}");
+    }
 }

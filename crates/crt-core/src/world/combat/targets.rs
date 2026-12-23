@@ -377,6 +377,19 @@ mod tests {
             assert_eq!(shoot(&mut again, target), shoot(&mut w, target));
             assert_eq!(save(&again), save(&w));
 
+            if chance {
+                // No round of the gun gives this much, nor this kind.
+                for (field, value) in [("raw", json!(65535)), ("kind", json!("heat"))] {
+                    let mut forged = saved.clone();
+                    let row = &mut forged.pointer_mut(&path).unwrap()["damage"][0];
+                    row[field] = value;
+                    if field == "raw" {
+                        row["blocked"] = json!(65535 - row["dealt"].as_u64().unwrap());
+                    }
+                    assert!(load(begin(), forged).is_err(), "{field}");
+                }
+            }
+
             for (field, value) in [("defender", unknown), ("part", json!("torso"))] {
                 if (target, field) == (resident, "part") {
                     continue;
