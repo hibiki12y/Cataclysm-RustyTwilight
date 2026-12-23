@@ -1901,7 +1901,10 @@ fn run() -> Result<()> {
                     .as_ref()
                     .is_some_and(|s| s.campaign || s.encounter.is_some() || s.sector.is_some())
             {
-                let (catalog, maps) = if site.is_some()
+                // Map extras of a campaign's regions draw with the start maps.
+                let (catalog, maps) = if campaign
+                    || saved.as_ref().is_some_and(|s| s.campaign)
+                    || site.is_some()
                     || quest_giver.is_some()
                     || quest_id.is_some()
                     || character.is_some()

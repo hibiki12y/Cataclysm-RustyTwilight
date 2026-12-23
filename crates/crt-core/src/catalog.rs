@@ -1077,6 +1077,9 @@ impl Sources {
             "item_group" => return self.item_groups.add(input),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
+                }
                 if let Some(settings) = RegionSettings::read(text)? {
                     ensure!(
                         self.region.is_none() || self.region_layer != self.layer,
@@ -1084,6 +1087,12 @@ impl Sources {
                     );
                     self.region_layer = self.layer;
                     self.region = Some(settings);
+                }
+                return Ok(());
+            }
+            "region_overlay" | "map_extra" | "overmap_terrain" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
                 }
                 return Ok(());
             }

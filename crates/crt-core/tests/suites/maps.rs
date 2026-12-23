@@ -33,6 +33,8 @@ mod library;
 mod look;
 #[path = "../map_annotations.rs"]
 mod map_annotations;
+#[path = "../map_extras.rs"]
+mod map_extras;
 #[path = "../map_loot.rs"]
 mod map_loot;
 #[path = "../mapgen.rs"]
