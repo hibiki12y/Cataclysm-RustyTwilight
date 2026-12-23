@@ -133,7 +133,7 @@ impl Operations {
                 event.moves > 0
                     && event.end <= w.elapsed_moves
                     && event.end.saturating_sub(last) >= u64::from(event.moves)
-                    && (4..=256).contains(&event.skill)
+                    && (4..=w.surgery_skill_limit()).contains(&event.skill)
                     && (data.implant_rules() || (!event.manual && event.assistant.is_none()))
                     && (!event.manual || event.anesthesia == 0)
                     && event.assistant != Some(0)
@@ -410,6 +410,11 @@ impl<'a> World<'a> {
             );
         }
         Ok(())
+    }
+    /// Four points for each point of intelligence. The rest is more than
+    /// skills and traits can add.
+    fn surgery_skill_limit(&self) -> u16 {
+        4 * u16::from(self.stat_limit(20)) + 176
     }
     fn surgery_skill(&self, manual: bool) -> (u16, bool) {
         let intel = self.operations().expect("enabled").intelligence;

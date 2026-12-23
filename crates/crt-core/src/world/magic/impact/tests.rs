@@ -415,3 +415,33 @@ fn equipment_changes_clear_the_previous_block() {
         assert_eq!(saved(&copy), saved(&next));
     }
 }
+
+/// The record of a spell that hits its caster holds the damage, and loading
+/// compares it with the most the abilities allow. Cast one with an
+/// intelligence of 100 beyond what 20 could do, survive it and reload.
+#[test]
+fn a_brilliant_caster_can_reload_after_hitting_himself() {
+    let start = || {
+        let mut w = world(20, true, None);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.survivor.as_mut().unwrap().strength = 100;
+        w.resize_mutation_health();
+        w.magic = None;
+        w.enable_magic(100, &[("gravity_well", 2)]).unwrap();
+        w
+    };
+    let mut w = start();
+    let spell = w.cast_spell("gravity_well", ORIGIN).unwrap();
+    assert!(spell.success && w.hp() > 0);
+    let raw = w.combat_report().unwrap().attacks[0].damage[0].raw;
+    assert!(raw > 218, "{raw}");
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&copy), saved(&w));
+    let mut bad = saved(&w);
+    bad["combat"]["report"]["attacks"][0]["damage"][0]["raw"] = json!(2000);
+    assert!(start()
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+        .is_err());
+}

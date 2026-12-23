@@ -50,11 +50,11 @@ impl DialogueModifiers {
             .filter_map(|(b, _)| self.implants.get(&b.id));
         mutations.chain(implants).map(|v| i32::from(v[i])).sum()
     }
-    fn valid(&self, choice: Approach, score: i32) -> bool {
+    fn valid(&self, choice: Approach, score: i32, ability: i32) -> bool {
         let (i, mut lo, mut hi) = match choice {
-            Approach::Persuade => (0, 2, 70),
+            Approach::Persuade => (0, 2, 2 * ability + 30),
             // Two points for stimulants and four lost while drunk.
-            Approach::Intimidate => (1, -2, 57),
+            Approach::Intimidate => (1, -2, 2 * ability + 17),
             Approach::Buy => return score == 0,
         };
         for a in self.mutations.values().chain(self.implants.values()) {
@@ -477,6 +477,8 @@ impl World<'_> {
                             .is_some_and(|at| drop.attempts.first().map_or(true, |a| at <= a.at)))),
             "invalid supply encounter"
         );
+        // Either score counts two abilities, or strength twice.
+        let ability = i32::from(self.stat_limit(20));
         let mut opinion = Opinion::default();
         let mut earliest = self.civilian_arrival(&drop.zone);
         let mut acquired = false;
@@ -488,10 +490,10 @@ impl World<'_> {
                     && modifiers.map_or_else(
                         || match a.choice {
                             Approach::Buy => a.score == 0,
-                            Approach::Persuade => (2..=70).contains(&a.score),
-                            Approach::Intimidate => (2..=55).contains(&a.score),
+                            Approach::Persuade => (2..=2 * ability + 30).contains(&a.score),
+                            Approach::Intimidate => (2..=2 * ability + 15).contains(&a.score),
                         },
-                        |m| m.valid(a.choice, a.score)
+                        |m| m.valid(a.choice, a.score, ability)
                     ),
                 "invalid negotiation"
             );

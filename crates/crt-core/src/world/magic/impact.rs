@@ -62,11 +62,12 @@ impl World<'_> {
             AttackSource::Projectile => spell.rules.as_ref().is_some_and(|r| {
                 // Buffs can expire and a weapon can break during the cast.
                 // Bound pure spell damage across all levels and stat bonuses.
-                let delta = 12
+                let above = |limit| i32::from(self.stat_limit(limit)) - 8;
+                let delta = above(20)
                     * (i32::from(spell.scale_int)
                         + i32::from(spell.scale_dex)
                         + i32::from(r.scale_per))
-                    + 32 * i32::from(spell.scale_str);
+                    + above(40) * i32::from(spell.scale_str);
                 let base = spell.power(0).1.max(spell.power(spell.level_cap).1);
                 let limit = f64::from(base) * (1. + data.spell_stat_scale() * f64::from(delta));
                 // An exact hit deals 90% to 110% of the amount.

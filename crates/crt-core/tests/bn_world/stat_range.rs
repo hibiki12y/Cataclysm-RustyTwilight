@@ -330,3 +330,55 @@ fn an_earlier_campaign_refuses_a_recorded_ability_above_twenty() {
         assert_eq!(range, !allowed);
     }
 }
+
+/// An operation stores a skill that counts intelligence four times. Install
+/// and remove an implant at the highest intelligence of an earlier campaign
+/// and of a new one, and reload after both. A record beyond the limit of its
+/// campaign is refused, and one at the limit is not.
+#[test]
+fn an_operation_keeps_the_intelligence_of_its_campaign() {
+    let brilliant = |intelligence| {
+        let files = Files::new();
+        set(&files, [8, 8, intelligence, 8]);
+        edit_native(&files, "test.sav", |s| {
+            s["active_monsters"] = json!([]);
+            s["player"]["skills"] =
+                json!({"firstaid":{"level":10},"computer":{"level":10},"electronics":{"level":10}});
+        });
+        files.load().unwrap()
+    };
+    for (save, skill, limit) in [
+        (older(&brilliant(20), "0.208.0"), 160, 256),
+        (stored(&brilliant(63)), 332, 576),
+        (stored(&brilliant(100)), 480, 576),
+    ] {
+        let clinic = || {
+            let mut w = start(&save);
+            let at = w.player().neighbor(East).unwrap();
+            for id in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+                w.place_single_by_id(at, id).unwrap();
+            }
+            let kind = data().item_kind("bio_flashlight").unwrap();
+            let module = w.give_starting_item(kind).unwrap();
+            (w, module)
+        };
+        let (mut w, module) = clinic();
+        assert!(w.install_bionic(module).unwrap());
+        let mut w = resume(clinic().0, &w);
+        assert!(w.has_bionic("bio_flashlight"));
+        let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+        assert_eq!(saved["bionics"]["surgery"]["history"][0]["skill"], skill);
+        for (value, allowed) in [(limit, true), (limit + 1, false)] {
+            let mut forged = saved.clone();
+            let record = &mut forged["bionics"]["surgery"]["history"][0];
+            record["skill"] = json!(value);
+            record["chance"] = json!(99);
+            let result = clinic()
+                .0
+                .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!());
+            assert_eq!(result.is_ok(), allowed, "{value}: {result:?}");
+        }
+        w.uninstall_bionic("bio_flashlight").unwrap().unwrap();
+        resume(clinic().0, &w);
+    }
+}

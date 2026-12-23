@@ -1,7 +1,7 @@
 //! Direct starts and trade use the BN supply field, NPC class and actual
 //! physical stock. Only walking between the two regions is shortened.
 use super::*;
-use crate::community::Approach;
+use crate::{character::CharacterProfile, community::Approach};
 const JOB: &str = "MISSION_SCIENCE_REP_1";
 const TOOL: &str = "microcentrifuge";
 const KEY: &str = "npctalk_var_mission_docmission_1_micro_got";
@@ -311,4 +311,48 @@ fn dialogue_modifiers_drunk_penalty_expires_on_the_native_clock() {
         w.negotiation(other).unwrap().intimidate,
         old.negotiation(id).unwrap().intimidate
     );
+}
+
+/// Every attempt stores a score that counts two abilities, or strength twice.
+/// Negotiate at the highest abilities of an earlier game and of the current
+/// one and reload, with and without the dialogue modifiers. A score above
+/// what the abilities of that game allow is refused.
+#[test]
+fn negotiation_scores_follow_the_ability_range_of_the_game() {
+    for (wave, ability) in [(None, 20), (Some(crate::Wave::CURRENT), 100)] {
+        for revised in [false, true] {
+            let start = || {
+                conversation(revised, |w| {
+                    let mut profile =
+                        CharacterProfile::valley(crate::Survivor::new(&data().data), 60);
+                    profile.skills.insert("speech".into(), 10);
+                    if let Some(wave) = wave {
+                        w.enable_wave(wave).unwrap();
+                    }
+                    w.set_survivor(profile.survivor(&data().data)).unwrap();
+                    w.enable_training(&profile).unwrap();
+                    w.survivor.as_mut().unwrap().strength = ability;
+                    let stats = &mut w.training.as_mut().unwrap().stats;
+                    stats.strength = ability;
+                    stats.intelligence = ability;
+                    stats.perception = ability;
+                })
+            };
+            for (choice, bonus) in [(NpcAction::Persuade, 30), (NpcAction::Intimidate, 0)] {
+                let (mut w, initial, b, id) = start();
+                w.interact_npc(id, choice.clone()).unwrap();
+                let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+                let score = &saved["community"]["supply_drop"]["attempts"][0]["score"];
+                assert_eq!(*score, 2 * i32::from(ability) + bonus);
+                restore(&w, &b, &initial);
+                let mut forged = saved.clone();
+                forged["community"]["supply_drop"]["attempts"][0]["score"] =
+                    json!(2 * i32::from(ability) + if revised { 1000 } else { 31 });
+                assert!(initial
+                    .clone()
+                    .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| b.fresh(0))
+                    .is_err());
+            }
+        }
+    }
 }
