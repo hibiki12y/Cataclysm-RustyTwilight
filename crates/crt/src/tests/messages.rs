@@ -1,6 +1,6 @@
 //! Messages are written down by play and read through the commands and the
 //! data that every client uses.
-use crt_core::{Direction, FieldKind, SpecialAttack, Survivor};
+use crt_core::{BodyPart, Direction, FieldKind, InjuryKind, SpecialAttack, Survivor};
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
@@ -393,6 +393,74 @@ fn a_wound_without_an_enemy_is_written_down() {
             assert_eq!(lines.count(), 1, "{report}: {all:?}");
         }
     }
+}
+
+/// Bleeding costs health without a blow. The log must call it by that name
+/// and give the loss once, not also in the line of the wait.
+#[test]
+fn bleeding_is_named_and_counted_once() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let part = |game: &Session| {
+        let injuries = game.mission.world.injuries().unwrap();
+        injuries.parts().any(|(_, part)| part.bleeding > 0)
+    };
+    for limb in [
+        BodyPart::LegL,
+        BodyPart::LegR,
+        BodyPart::ArmL,
+        BodyPart::ArmR,
+    ] {
+        if !part(&game) {
+            let world = &mut game.mission.world;
+            world.injure_with(limb, 20, InjuryKind::Cut).unwrap();
+        }
+    }
+    // The cuts themselves are not the loss that the wait is about.
+    game.mission.world.clear_action_feedback();
+    assert!(part(&game), "no cut bleeds");
+    let mut turns = 0;
+    while game.mission.world.damage_taken() == 0 {
+        table.type_keys(".", &mut game);
+        turns += 1;
+        assert!(turns < 200, "the cut does not cost health");
+    }
+    let hp = game.mission.world.damage_taken();
+    for (language, word, other) in [
+        (Language::Ko, "출혈", "피격"),
+        (Language::En, "Bleeding", "You"),
+    ] {
+        let all = texts(&game, language);
+        assert_eq!(all[0].0, format!("{word} -{hp} HP"), "{all:?}");
+        assert!(all.iter().all(|(text, _)| !text.contains(other)), "{all:?}");
+    }
+}
+
+/// The newest line of a dead survivor's log tells of the death. Stand in a
+/// fire until it kills, then read the list, which stays open to the dead.
+#[test]
+fn a_death_is_the_last_message() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let at = game.mission.world.player();
+    game.mission
+        .world
+        .add_field(at, FieldKind::Fire, 3)
+        .unwrap();
+    let mut turns = 0;
+    while game.mission.world.hp() > 0 {
+        table.type_keys(".", &mut game);
+        turns += 1;
+        assert!(turns < 2000, "the fire does not kill");
+    }
+    assert_eq!(texts(&game, Language::En)[0], ("You died.".into(), 1));
+    assert_eq!(texts(&game, Language::Ko)[0].0, "당신은 죽었습니다.");
+    for (frame, hint) in frames(&game).iter().zip(["기록", "기록", "Log", "Log"]) {
+        assert!(frame.contains(&format!("[\\] {hint}")), "{frame}");
+    }
+    table.type_keys("\\", &mut game);
+    assert!(frames(&game)[3].contains("You died."));
+    assert_same(&game, &reload(&game), "dead");
 }
 
 /// Erasing is a recorded action without time. A replay of the same keys ends

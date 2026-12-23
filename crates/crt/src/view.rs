@@ -1923,8 +1923,8 @@ impl View {
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(
-                        " M 지역 지도   I 소지품   [;] 상세 정보",
-                        " M overmap   I inventory   [;] Item details",
+                        " M 지역 지도   I 소지품   [;] 상세 정보   [\\] 기록",
+                        " M overmap   I inventory   [;] Item details   [\\] Log",
                     )
                     .into(),
                 );
@@ -1944,10 +1944,11 @@ impl View {
                 );
             } else if game.phase.finished() && game.world.injuries().is_some() {
                 lines.push(format!(
-                    " {}  {} s   {}",
+                    " {}  {} s   {}   {}",
                     tr("소요 시간", "Elapsed"),
                     seconds(game.world.elapsed_moves()),
-                    tr("[;] 소지품 상세", "[;] Item details")
+                    tr("[;] 소지품 상세", "[;] Item details"),
+                    tr("[\\] 기록", "[\\] Log")
                 ));
                 lines.push(
                     if game.world.combat_enabled() {
