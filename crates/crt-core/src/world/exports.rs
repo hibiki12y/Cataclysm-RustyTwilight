@@ -159,7 +159,7 @@ pub use super::ranged::RangedPreview;
 pub use super::ranged::RangedReport;
 pub use super::rules::Wave;
 pub use super::save_fault::SaveFault;
-pub use super::senses::Visibility;
+pub use super::senses::{HearingProtection, Visibility};
 pub use super::settlement::BuildActivity;
 pub use super::settlement::BuildReport;
 pub use super::settlement::BuildSite;

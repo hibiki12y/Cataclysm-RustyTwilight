@@ -337,9 +337,7 @@ impl<'a> World<'a> {
                 || self.eyes_fail()
                 || self.bionic_active("bio_blindfold")
                 || wears("BLIND"),
-            farsighted: has_trait("HYPEROPIC")
-                && !wears("FIX_FARSIGHT")
-                && !self.has_bionic("bio_eye_optic"),
+            farsighted: self.farsighted() && !self.has_bionic("bio_eye_optic"),
         }
         .denial()
     }

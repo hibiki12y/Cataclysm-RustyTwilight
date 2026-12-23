@@ -52,6 +52,9 @@ pub(crate) struct Mounts {
     pub(crate) sights: Vec<(u16, u16)>,
     pub(crate) disable_sights: bool,
     pub(crate) loudness: i32,
+    /// A fitted part muffles the shot, which caps its volume.
+    #[serde(skip)]
+    pub(crate) suppressed: bool,
 }
 
 fn locations(value: &Value) -> Result<Locations> {
@@ -369,6 +372,7 @@ impl GunModStats {
             gun.handling = gun.handling.saturating_add(self.handling);
         }
         gun.mounts.loudness = gun.mounts.loudness.saturating_add(self.loudness);
+        gun.mounts.suppressed |= self.loudness < -20;
         gun.projectile.range = gun.projectile.range.saturating_add(self.range);
         gun.projectile.dispersion = gun.projectile.dispersion.saturating_add(self.dispersion);
         gun.projectile.speed = gun.projectile.speed.saturating_add(self.speed);

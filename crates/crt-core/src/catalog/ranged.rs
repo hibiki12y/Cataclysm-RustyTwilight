@@ -122,6 +122,9 @@ pub struct GunStats {
     #[serde(skip)]
     pub(crate) wear_level: u8,
     pub(crate) handling: i32,
+    /// The gun's own part of the loudness of a shot, in dB.
+    #[serde(skip)]
+    pub(crate) loudness: i32,
     divider: f64,
     projectile: Projectile,
 }
@@ -153,6 +156,23 @@ impl GunStats {
             1.0
         };
         ((cost as f32 * factor.max(0.25)) as u32).max(25)
+    }
+
+    /// BN ranged::calc_gun_volume: how loud a shot is, in dB.
+    pub(crate) fn volume(&self, ammo: Option<&AmmoStats>) -> u8 {
+        let round = ammo.map_or(0, |a| a.loudness);
+        let mut noise = round
+            .saturating_add(self.loudness)
+            .saturating_add(self.mounts.loudness);
+        if self.mounts.suppressed {
+            let speed = self.projectile.speed + ammo.map_or(0, |a| a.projectile.speed);
+            noise = if speed < 344 {
+                noise.saturating_sub(15).min(100)
+            } else {
+                noise.min(120)
+            };
+        }
+        noise.clamp(0, 191) as u8
     }
 
     pub fn integral(&self) -> bool {

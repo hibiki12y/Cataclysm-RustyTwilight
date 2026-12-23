@@ -161,6 +161,19 @@ impl World<'_> {
             .filter(move |passive| self.relic_applies(id, passive))
     }
 
+    /// Whether a carried device with an active effect shows warmth.
+    pub(super) fn relic_infrared(&self) -> bool {
+        let data = self.map.catalog();
+        self.items
+            .batches()
+            .filter(|(_, batch)| {
+                batch.position.is_none()
+                    && data.relic_passives(batch.kind).iter().any(|p| p.infrared)
+            })
+            .flat_map(|(first, batch)| (0..batch.units()).map(move |n| first + u64::from(n)))
+            .any(|id| self.item_passives(id).any(|p| p.infrared))
+    }
+
     /// The sum over everything carried, worn and wielded. Copies stack.
     fn relic_values(&self) -> Values {
         let mut sum = Values::default();

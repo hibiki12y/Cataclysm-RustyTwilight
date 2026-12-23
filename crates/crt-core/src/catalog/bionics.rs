@@ -52,6 +52,9 @@ pub struct Bionic {
     pub light: u16,
     #[serde(skip_deserializing)]
     pub night_vision: u16,
+    /// The switched on bionic shows warm creatures in the dark.
+    #[serde(skip)]
+    pub(crate) infrared: bool,
     #[serde(skip_deserializing)]
     pub speed_bonus: f32,
     #[serde(skip_deserializing)]
@@ -251,6 +254,8 @@ impl Implants {
             let active = e["conditions"]
                 .as_array()
                 .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
+            let vision = e["special_vision"].as_array();
+            b.infrared |= active && vision.is_some_and(|v| v.iter().any(|v| v == "INFRARED"));
             for v in e["values"].as_array().into_iter().flatten() {
                 match (active, v["value"].as_str()) {
                     (false, Some(key @ ("LIE" | "PERSUADE" | "INTIMIDATE")))

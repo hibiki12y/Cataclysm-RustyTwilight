@@ -25,6 +25,38 @@ pub(in crate::world) struct SenseSave {
 }
 
 impl World<'_> {
+    /// The rules of the body's senses, which only new campaigns bind.
+    fn hash_body_rules(&self, hash: &mut Fingerprint) -> Result<()> {
+        let data = self.map.catalog();
+        data.check_mutation_traits()?;
+        hash.update(b"keen-senses");
+        for m in data.mutations() {
+            let t = &m.traits;
+            if t.values.ugliness != 0
+                || t.values.scent_modifier != 1.
+                || t.scent_intensity.is_some()
+                || t.scent_mask.is_some()
+                || t.scent_type.is_some()
+                || !t.special_vision.is_empty()
+            {
+                hash.record(&(
+                    &m.id,
+                    t.values.ugliness,
+                    t.values.scent_modifier,
+                    t.scent_intensity,
+                    t.scent_mask,
+                    &t.scent_type,
+                    &t.special_vision,
+                ))?;
+            }
+        }
+        hash.record(&data.scent_types)?;
+        for (id, hearing) in data.hearing_gear() {
+            hash.record(&(id, hearing))?;
+        }
+        Ok(())
+    }
+
     /// Keep rules that affect only perception out of legacy fingerprints.
     fn sense_rules(&self, s: &Senses) -> Result<u64> {
         let mut hash = Fingerprint::new();
@@ -43,6 +75,10 @@ impl World<'_> {
             if !s.passages.is_empty() {
                 hash.record(&s.passages)?;
             }
+        }
+        let keen = self.in_wave(crate::world::gates::SM_SENSES);
+        if keen {
+            self.hash_body_rules(&mut hash)?;
         }
         let mut definitions = BTreeMap::new();
         let mut actors = BTreeSet::new();
@@ -66,6 +102,10 @@ impl World<'_> {
             hash.record(&(key, d.light_emitted, &d.roof, d.symbol, d.cost, &d.flags))?;
         }
         for id in actors {
+            if keen {
+                let def = self.map.catalog().monster_definition(id);
+                hash.record(&def.map(|d| (&d.species, &d.scents_tracked, &d.scents_ignored)))?;
+            }
             hash.record(&(
                 id,
                 self.map
@@ -81,6 +121,7 @@ impl World<'_> {
         let Some(s) = &self.senses else {
             return Ok(None);
         };
+        let life = s.trail_life;
         let mut zones: BTreeMap<_, _> = s
             .parked
             .iter()
@@ -95,7 +136,7 @@ impl World<'_> {
                     .retain(|n| self.elapsed_moves.saturating_sub(n.at) < super::ACOUSTIC_WINDOW);
                 trace
                     .trail
-                    .retain(|_, at| super::age(self.elapsed_moves, *at) < super::SCENT);
+                    .retain(|_, at| super::age(self.elapsed_moves, *at) < life);
             }
         }
         zones.insert(self.active_zone().to_owned(), s.here.clone());
@@ -110,7 +151,14 @@ impl World<'_> {
 
     pub(in crate::world) fn restore_senses(&mut self, saved: Option<&SenseSave>) -> Result<()> {
         let Some(saved) = saved else { return Ok(()) };
+        // The scent spreads again below, with the strength of this survivor.
+        let own = self.own_scent();
+        let keen = self.keen_senses();
         let mut s = self.senses.take().context("perception disabled")?;
+        if keen {
+            s.own_scent = own;
+            s.trail_life = super::KEEN_TRAIL;
+        }
         self.validate_passages(&saved.passages, s.layered)?;
         s.passages.clone_from(&saved.passages);
         ensure!(

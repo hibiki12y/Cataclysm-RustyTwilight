@@ -52,8 +52,6 @@ pub enum ToolEffect {
 const FLAGS: &[(&str, ToolEffect)] = &[
     ("WATER_DISABLE", ToolEffect::Saw),        // combat-tools
     ("USE_UPS", ToolEffect::Ups),              // items-ups
-    ("GNV_EFFECT", ToolEffect::NightSight),    // sm-senses
-    ("GNVE_EFFECT", ToolEffect::NightSight),   // sm-senses
     ("REBREATHER", ToolEffect::Diving),        // sm-diving
     ("DIMENSIONAL_ANCHOR", ToolEffect::Other), // nobody
     ("LITCIG", ToolEffect::Other),             // b-active-tools

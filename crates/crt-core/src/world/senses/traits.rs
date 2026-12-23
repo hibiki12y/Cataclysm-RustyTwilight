@@ -1,1 +1,202 @@
-//! Planned for the package `sm-senses`.
+//! What the body of the survivor changes about the senses of both sides: weak
+//! eyes, sight in the dark, the looks and the scent. BN `character.cpp` and
+//! the trait members of `mutations.json`.
+
+use std::collections::BTreeMap;
+
+use anyhow::{ensure, Result};
+
+use super::{distance, World, SCENT, VIEW};
+use crate::{catalog::Mutation, Point};
+
+/// How far a nearsighted survivor makes anything out.
+const NEARSIGHT: u16 = 4;
+/// The scent strength of an ordinary human in BN.
+const HUMAN: i32 = 500;
+/// Why a far-sighted survivor cannot read a book or a screen.
+pub(in crate::world) const EYES_WONT_FOCUS: &str =
+    "your eyes won't focus without reading glasses";
+
+/// How the survivor smells to a monster.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Scent {
+    /// The strength at the own square.
+    pub(super) strength: u8,
+    /// The BN scent type.
+    pub(super) kind: String,
+}
+
+impl Default for Scent {
+    fn default() -> Self {
+        Self {
+            strength: SCENT,
+            kind: "sc_human".into(),
+        }
+    }
+}
+
+/// The scent of traits in the order of their ids: the strongest intensity
+/// replaces the human one, masks add to it and modifiers scale the sum.
+fn scent_of<'m>(traits: impl Iterator<Item = &'m Mutation> + Clone) -> Scent {
+    let values = traits.clone().map(|m| &m.traits);
+    let base = values.clone().filter_map(|t| t.scent_intensity).max();
+    let mask: i32 = values.clone().filter_map(|t| t.scent_mask).sum();
+    let factor: f32 = values.map(|t| t.values.scent_modifier).product();
+    let norm = (base.unwrap_or(HUMAN).saturating_add(mask) as f32 * factor).max(0.);
+    let kind = traits.filter_map(|m| m.traits.scent_type.as_ref()).last();
+    let mut scent = Scent::default();
+    scent.strength = (f32::from(SCENT) * norm / HUMAN as f32).min(255.) as u8;
+    if let Some(kind) = kind {
+        scent.kind.clone_from(kind);
+    }
+    scent
+}
+
+impl<'a> World<'a> {
+    /// Whether the rules of the senses of the body apply.
+    pub(in crate::world) fn keen_senses(&self) -> bool {
+        self.in_wave(crate::world::gates::SM_SENSES) && self.senses_enabled()
+    }
+
+    /// The mutations in force and the traits of the start, each once.
+    fn born_traits(&self) -> impl Iterator<Item = &'a Mutation> + Clone {
+        let data = self.map.catalog();
+        let started = data
+            .mutations()
+            .filter(|m| self.training().is_some_and(|t| t.has_trait(&m.id)));
+        let traits: BTreeMap<&str, &Mutation> = self
+            .mutations()
+            .chain(started)
+            .map(|m| (m.id.as_str(), m))
+            .collect();
+        traits.into_values().collect::<Vec<_>>().into_iter()
+    }
+
+    fn born_with(&self, id: &str) -> bool {
+        self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
+    }
+
+    fn contact_lenses(&self) -> bool {
+        self.native_modifiers().any(|e| e.id == "contacts")
+    }
+
+    /// Short sight without glasses, lenses or a bionic eye.
+    pub fn nearsighted(&self) -> bool {
+        self.keen_senses()
+            && self.born_with("MYOPIC")
+            && !self.wears("FIX_NEARSIGHT")
+            && !self.contact_lenses()
+            && !self.has_bionic("bio_eye_optic")
+    }
+
+    /// Far sight without reading glasses, or lenses in a campaign that has
+    /// them. It troubles the hands: melee hits and work on small parts.
+    pub fn farsighted(&self) -> bool {
+        self.born_with("HYPEROPIC")
+            && !self.wears("FIX_FARSIGHT")
+            && !(self.keen_senses() && self.contact_lenses())
+    }
+
+    /// Far sight that keeps the survivor from a book or a screen.
+    pub fn cannot_read_small(&self) -> bool {
+        self.keen_senses() && self.farsighted() && !self.has_bionic("bio_eye_optic")
+    }
+
+    /// Refuse to read a book or a screen with far sight.
+    pub(in crate::world) fn ensure_focus(&self) -> Result<()> {
+        ensure!(!self.cannot_read_small(), EYES_WONT_FOCUS);
+        Ok(())
+    }
+
+    /// The farthest square that weak eyes make out.
+    pub(super) fn sight_limit(&self) -> Option<u16> {
+        self.nearsighted().then_some(NEARSIGHT)
+    }
+
+    /// BN's sum of how ugly the traits make the survivor. NPCs and animals
+    /// ask for it.
+    pub fn ugliness(&self) -> i32 {
+        self.born_traits().map(|m| m.traits.values.ugliness).sum()
+    }
+
+    pub(super) fn own_scent(&self) -> Scent {
+        if !self.keen_senses() {
+            return Scent::default();
+        }
+        scent_of(self.born_traits())
+    }
+
+    /// The dark sight of switched on night vision goggles.
+    pub(super) fn goggle_sight(&self) -> f32 {
+        if !self.keen_senses() {
+            0.
+        } else if self.wears("GNVE_EFFECT") {
+            18.
+        } else if self.wears("GNV_EFFECT") {
+            10.
+        } else {
+            0.
+        }
+    }
+
+    /// Whether a trait, a bionic or a device shows warmth.
+    pub fn infrared(&self) -> bool {
+        self.keen_senses()
+            && (self
+                .born_traits()
+                .any(|m| m.traits.special_vision.contains("INFRARED"))
+                || self
+                    .installed_bionics()
+                    .any(|(b, _)| b.infrared && self.bionic_active(&b.id))
+                || self.relic_infrared())
+    }
+
+    /// The warm creatures that only their warmth shows. They are not in view.
+    pub fn warmth(&self) -> Vec<Point> {
+        if !self.infrared()
+            || self.sight().blinded
+            || self.needs.as_ref().is_some_and(|n| n.sleeping)
+            || self.bionic_active("bio_blindfold")
+        {
+            return Vec::new();
+        }
+        let shell = self.mutation_powered("SHELL2");
+        let reach = if shell {
+            2
+        } else {
+            self.sight_limit().unwrap_or(VIEW)
+        };
+        let monsters = self
+            .monsters()
+            .iter()
+            .filter(|m| {
+                m.definition
+                    .or_else(|| self.monster_definition(m.kind))
+                    .is_some_and(|d| d.flags.contains("WARM"))
+            })
+            .map(|m| m.position);
+        let people = self
+            .npcs()
+            .filter(|n| n.alive() && n.zone == self.active_zone())
+            .map(|n| n.position);
+        let mut found: Vec<_> = monsters
+            .chain(people)
+            .filter(|&p| distance(self.player, p) <= reach && !self.can_see(p))
+            .filter(|&p| self.clear_line(p))
+            .collect();
+        found.sort_by_key(|p| (p.y, p.x));
+        found.dedup();
+        found
+    }
+
+    /// Nothing solid and no dense field stands between the survivor and `p`.
+    fn clear_line(&self, p: Point) -> bool {
+        self.senses
+            .as_ref()
+            .is_some_and(|s| s.unobstructed(&self.map, self.player, p))
+            && self
+                .environment
+                .as_ref()
+                .map_or(true, |e| e.unobscured(&self.map, self.player, p))
+    }
+}

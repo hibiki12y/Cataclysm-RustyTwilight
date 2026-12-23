@@ -439,6 +439,36 @@ impl World<'_> {
         Ok(DoseOutcome::Started)
     }
 
+    /// BN's add_effect with a duration below zero: take time off an active
+    /// effect. Return whether there was one.
+    pub(super) fn shorten_effect(&mut self, id: &str, seconds: u32, second: u64) -> bool {
+        let data = self.map.catalog();
+        let Some(rule) = data.effect_rule(id) else {
+            return false;
+        };
+        let mut next = self.schedule_for_change();
+        next.settle(data, second);
+        let lingers = next.lingers;
+        let Some(i) = next
+            .rows
+            .iter()
+            .rposition(|r| r.id == id && r.active(second, lingers) && !self.treated(r, second))
+        else {
+            return false;
+        };
+        let row = &mut next.rows[i];
+        let left = (row.end().saturating_sub(second)) as u32;
+        let part = row.part.clone();
+        row.cut(second);
+        if left > seconds {
+            row.settled = rule.after.is_some();
+            let (left, level) = rule.dose(None, left - seconds, 0);
+            next.rows.push(Span::new(id, &part, second, (left, level)));
+        }
+        self.adopt_schedule(next);
+        true
+    }
+
     /// End an effect early, on one part or everywhere. What follows it in BN
     /// also follows here. Return whether there was anything to end.
     pub fn end_effect(&mut self, id: &str, part: Option<&str>) -> Result<bool> {

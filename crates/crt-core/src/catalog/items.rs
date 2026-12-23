@@ -179,6 +179,9 @@ pub struct ItemDefinition {
     /// The type that a tool becomes when its power is gone.
     #[serde(skip)]
     pub(crate) revert_to: Option<String>,
+    /// BN hearing_protection and hearing_protection_advanced, in dB.
+    #[serde(skip)]
+    pub(crate) hearing: Option<(u8, u8)>,
     /// An effect of a running tool that only its data names.
     #[serde(skip)]
     pub(crate) unknown_effect: Option<crate::ToolEffect>,
@@ -386,12 +389,28 @@ pub(super) struct ItemCatalog {
     pub(super) split: BTreeMap<Item, super::SplitArmor>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
+    ear_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
     pub(super) battery_capacity: Option<u16>,
 }
 
 impl Catalog {
+    /// Every item that protects the hearing, by id.
+    pub(crate) fn hearing_gear(&self) -> BTreeMap<&str, (u8, u8)> {
+        let kinds = self.items.kinds.iter();
+        kinds
+            .filter_map(|(id, &item)| {
+                let hearing = self.definition_for_item(item)?.hearing?;
+                Some((id.as_str(), hearing))
+            })
+            .collect()
+    }
+
+    pub(crate) fn ear_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.ear_gear.get(&item).copied()
+    }
+
     pub(crate) fn filter_hood(&self, item: Item) -> Option<(ArmorStats, ArmorProfile, u16)> {
         self.items.filter_hoods.get(&item).copied()
     }
@@ -486,6 +505,9 @@ impl Catalog {
             }
             // Legacy standalone books were registered as generic items only.
             if equipment {
+                if let Some(piece) = extra.ear_gear.remove(&old) {
+                    self.items.ear_gear.insert(key, piece);
+                }
                 if let Some(piece) = extra.blockers.remove(&old) {
                     self.items.blockers.insert(key, piece);
                 }
@@ -973,6 +995,15 @@ impl Sources {
                         ) {
                             catalog.extremities.insert(item, (stats, profile));
                         }
+                    }
+                }
+                let taken = armor.is_some()
+                    || catalog.blockers.contains_key(&item)
+                    || catalog.extremities.contains_key(&item);
+                if let Some(stats) = ArmorStats::ear_gear(def, &loaded.slot).filter(|_| !taken) {
+                    let max = loaded.max_damage.unwrap_or(4);
+                    if let Ok(profile) = ArmorProfile::read(stats, def, &loaded.slot, &cloth, max) {
+                        catalog.ear_gear.insert(item, (stats, profile));
                     }
                 }
             }
@@ -1490,6 +1521,25 @@ impl Loaded {
             if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
                 def.revert_to = Some(id.to_owned());
             }
+        }
+        if matches!(kind, "ARMOR" | "TOOL_ARMOR") {
+            let (mut passive, mut active) = def.hearing.unwrap_or_default();
+            let mut declared = def.hearing.is_some();
+            for (key, target) in [
+                ("hearing_protection", &mut passive),
+                ("hearing_protection_advanced", &mut active),
+            ] {
+                // Earlier releases did not read these members.
+                match assigned(&record, key, i64::from(*target), Value::as_i64) {
+                    Ok(Some(n)) => {
+                        *target = n.clamp(0, 191) as u8;
+                        declared = true;
+                    }
+                    Ok(None) => {}
+                    Err(e) => tolerated.push(format!("{id}: {key}: {e:#}")),
+                }
+            }
+            def.hearing = declared.then_some((passive, active));
         }
         if let Some(effect) = actions::hidden_effect(record.row) {
             def.unknown_effect = effect;

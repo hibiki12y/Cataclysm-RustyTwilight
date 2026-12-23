@@ -480,6 +480,33 @@ impl ArmorStats {
 
     /// Plain single-coverage clothing can use the existing hit targets. Leave
     /// mounted plates, segmented armor and specialty equipment as ordinary loot.
+    /// Gear that protects the hearing and that no other table holds, such as
+    /// ear plugs. BN gives it no cover of a part that `covers` does not name.
+    pub(super) fn ear_gear(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        def.hearing?;
+        if record.get("armor_portion_data").is_some()
+            || modular(def)
+            || def.flags.contains("POWERARMOR_EXO")
+            || def.flags.contains("POWERARMOR_EXTERNAL")
+        {
+            return None;
+        }
+        if record.get("covers").is_some() {
+            return Self::from_fields(record, None).ok().flatten();
+        }
+        let number = |key| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+        Some(Self {
+            protection: u16::try_from(number("material_thickness")).ok()?,
+            coverage: number("coverage").min(100) as u8,
+            encumbrance: u16::try_from(number("encumbrance")).ok()?,
+            parts: [false; BodyPart::ALL.len()],
+            hand_armor: None,
+            suit_contact: [false; 3],
+            feet: None,
+            portions: None,
+        })
+    }
+
     pub(super) fn garment(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
         if !record["material_thickness"].as_u64().is_some_and(|n| n > 0)
             || !record["coverage"]

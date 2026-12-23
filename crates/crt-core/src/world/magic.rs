@@ -254,6 +254,7 @@ impl<'a> World<'a> {
             .definition_for_item(item.kind)
             .context("unknown spellbook")?;
         let spell = data.spell(id).context("unknown spell")?;
+        self.ensure_focus()?;
         ensure!(
             self.hp > 0
                 && self.can_study_spell(id)

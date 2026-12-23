@@ -81,6 +81,9 @@ pub(crate) struct Passive {
     /// Value ids and effect kinds without a rule.
     #[serde(skip)]
     pub(crate) unsupported: BTreeSet<String>,
+    /// BN special_vision INFRARED: warm creatures show in the dark.
+    #[serde(skip)]
+    pub(crate) infrared: bool,
 }
 
 /// The suffixes of the damage values in enchantment_values.json.
@@ -204,6 +207,11 @@ fn one(effect: &Value) -> Passive {
             }
         }
     }
+    passive.infrared = effect["special_vision"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|v| v == "INFRARED");
     for key in OTHER {
         let present = match &effect[key] {
             Value::Null => false,
@@ -238,6 +246,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
             Some(same) => {
                 same.values.merge(&next.values);
                 same.unsupported.extend(next.unsupported);
+                same.infrared |= next.infrared;
             }
             None => list.push(next),
         }

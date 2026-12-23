@@ -104,7 +104,7 @@ impl World<'_> {
         let mut sky = self.map.catalog().storm_sky(e.calendar, seed);
         let mut news = e.storm.unwrap_or_default();
         let awake = !self.needs.as_ref().is_some_and(|n| n.sleeping);
-        let hears = awake && !self.deafened();
+        let hears = awake && !self.is_deaf();
         for second in from + 1..=to {
             let effects = sky.at(second * SECOND);
             if let Some(n) = effects.thunder.filter(|_| hears) {
@@ -125,7 +125,7 @@ impl World<'_> {
         }
     }
 
-    fn wears(&self, flag: &str) -> bool {
+    pub(in crate::world) fn wears(&self, flag: &str) -> bool {
         self.worn_armor_ids()
             .filter_map(|id| self.instance(id))
             .any(|it| self.item_has_flag(it.kind, flag))
@@ -134,12 +134,6 @@ impl World<'_> {
     fn item_has_flag(&self, item: crate::Item, flag: &str) -> bool {
         self.item_definition(item)
             .is_some_and(|def| def.flags.contains(flag))
-    }
-
-    fn deafened(&self) -> bool {
-        self.has_mutation("DEAF")
-            || self.wears("DEAF")
-            || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")
     }
 
     /// One chance to get wet in falling snow. Warm clothes slow it down.

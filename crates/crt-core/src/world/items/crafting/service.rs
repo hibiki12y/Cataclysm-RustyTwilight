@@ -83,6 +83,7 @@ impl World<'_> {
             .context("select a readable book")?;
         let student = self.training().context("reading requires a character")?;
         ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
+        self.ensure_focus()?;
         if let Some(skill) = &book.skill {
             ensure!(
                 student.level(skill) >= book.required,

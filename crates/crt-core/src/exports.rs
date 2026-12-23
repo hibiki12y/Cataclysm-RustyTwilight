@@ -315,6 +315,7 @@ pub use crate::world::TrapEvent;
 pub use crate::world::TrapOutcome;
 pub use crate::world::UseDenial;
 pub use crate::world::UseReport;
+pub use crate::world::HearingProtection;
 pub use crate::world::Visibility;
 pub use crate::world::WaterPurification;
 pub use crate::world::Wave;

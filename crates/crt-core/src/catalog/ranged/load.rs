@@ -239,6 +239,11 @@ impl Slot {
             }
         }
         if kind == "GUN" {
+            // Earlier releases did not read this member of a gun.
+            let base = number(slot, "loudness", 0).unwrap_or(0);
+            if let Ok(Some(n)) = assigned(&record, "loudness", base, Value::as_i64) {
+                slot["loudness"] = n.into();
+            }
             if let Some(ml) = assigned(
                 &record,
                 "magazine_well",
@@ -367,6 +372,7 @@ impl Items {
                     attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
                     modes: super::modes::base(data)?,
                     handling,
+                    loudness: number(data, "loudness", 0).unwrap_or(0),
                     legacy_durability: number(data, "durability", 0)?,
                     reliability: super::GunReliability {
                         durability: u8::try_from(slot.firing_durability)?,
