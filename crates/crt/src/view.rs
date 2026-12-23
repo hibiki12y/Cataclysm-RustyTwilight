@@ -39,6 +39,7 @@ mod treatment;
 mod valley;
 mod vehicles;
 mod weather;
+pub(crate) mod zones;
 
 use std::fmt::Display;
 

@@ -69,10 +69,10 @@ pub(crate) enum Deed {
 
 /// What the shared code does next. Only `Changed` is recorded and committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
 pub(crate) enum Step {
     Changed,
     Free,
+    #[cfg_attr(not(test), allow(dead_code))] // Until a list closes itself.
     Close,
     /// Ask for a text of at most `limit` bytes. The answer is `Deed::Text`.
     Text {
@@ -81,6 +81,7 @@ pub(crate) enum Step {
         text: String,
         limit: usize,
     },
+    #[cfg_attr(not(test), allow(dead_code))] // Until a list asks for one square.
     Square {
         from: Point,
     },
