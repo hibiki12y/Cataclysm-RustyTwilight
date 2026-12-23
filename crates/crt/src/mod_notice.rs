@@ -18,6 +18,32 @@ const IGNORED: (&str, &str) = (
     "Mod options ignored for a wrong type:",
 );
 
+#[cfg(any(feature = "lua", test))]
+const HOOKS: (&str, &str) = (
+    "아직 부르지 않는 Lua 훅:",
+    "Lua hooks not called yet:",
+);
+
+/// Name the hooks that mods registered and CRT does not call yet, by mod.
+#[cfg(feature = "lua")]
+pub(crate) fn print_hooks(waiting: &[(&str, Vec<&str>)], language: Language) {
+    for line in hook_lines(waiting, language) {
+        eprintln!("{line}");
+    }
+}
+
+#[cfg(any(feature = "lua", test))]
+fn hook_lines(waiting: &[(&str, Vec<&str>)], language: Language) -> Vec<String> {
+    if waiting.is_empty() {
+        return vec![];
+    }
+    let mut text = vec![language.text(HOOKS.0, HOOKS.1).to_owned()];
+    for (id, names) in waiting {
+        text.extend(lines(&format!("{id}:"), names));
+    }
+    text
+}
+
 /// Print the notice once, before the client takes over the terminal.
 /// Standard output stays free for the replay report.
 pub(crate) fn print(data: &Catalog, scripts: &[String], language: Language) {
@@ -58,6 +84,30 @@ fn lines(heading: &str, names: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mods can register many hooks that CRT does not call, with names of up
+    /// to 35 characters. Check both languages at the smallest width, that
+    /// each mod and name is complete and that no mod prints nothing.
+    #[test]
+    fn waiting_hooks_wrap_whole_at_the_smallest_width() {
+        let names = vec![
+            "on_character_get_consume_values",
+            "on_monster_get_examine_menu_entries",
+            "on_shoot",
+            "on_throw",
+        ];
+        let waiting = [("first", names.clone()), ("second", vec!["on_shoot"])];
+        for (language, heading) in [(Language::Korean, HOOKS.0), (Language::English, HOOKS.1)] {
+            assert!(hook_lines(&[], language).is_empty());
+            let text = hook_lines(&waiting, language);
+            assert_eq!(text[0], heading);
+            assert!(text.iter().all(|l| l.width() <= COLUMNS), "{text:?}");
+            assert_eq!(text[1], "first:");
+            assert_eq!(text[text.len() - 2..], ["second:", "on_shoot"]);
+            let first = text[2..text.len() - 2].join(" ");
+            assert_eq!(first.split(", ").collect::<Vec<_>>(), names);
+        }
+    }
 
     /// The notice appears in a plain terminal. Check that no line is wider
     /// than the smallest window in either language, that every name is

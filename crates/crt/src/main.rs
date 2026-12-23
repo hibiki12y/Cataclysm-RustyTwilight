@@ -1857,6 +1857,8 @@ fn run() -> Result<()> {
                     Session::new(game)
                 }
             };
+            #[cfg(feature = "lua")]
+            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
             let interactive = graphics
                 || (matches!(command, Command::Play)
                     && io::stdin().is_terminal()
