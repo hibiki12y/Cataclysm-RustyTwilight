@@ -264,6 +264,15 @@ impl BnSave {
 
     /// The checks of crops that need the definitions.
     pub(super) fn validate_crops(&self, data: &Catalog) -> Result<()> {
+        // A seed without a birthday takes its age from this copy of BN's
+        // calendar start, so it must be the one of the validated clock.
+        ensure!(
+            self.native_areas().all(|area| area.crops().is_empty())
+                || self
+                    .native_evolution()
+                    .is_some_and(|clock| Some(clock.calendar_start) == self.cataclysm),
+            "invalid BN calendar start"
+        );
         for area in self.native_areas() {
             let mut planted = HashSet::new();
             for (at, crop) in area.crops() {
