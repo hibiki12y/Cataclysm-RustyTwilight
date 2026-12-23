@@ -1,6 +1,6 @@
 //! The use menu as list data, and what the game says after a use.
 use crt_core::{
-    Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+    CarrierDenial, CarrierOutcome, CarrierReport, Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
@@ -16,6 +16,7 @@ use crate::{
 const LABELS: &[(&str, &str)] = &[
     ("Activate", "작동"),
     ("Activate Flashlight", "손전등 켜기"),
+    ("Capture/place", "가두기/내려놓기"),
     ("Arm mininuke", "소형 핵폭탄 장전하기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
@@ -109,7 +110,11 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
                 (None, false) => format!("×{}", it.count),
             };
             let action = label(language, it.label);
-            let cells = [name(world, it.kind).to_owned(), action.clone(), state];
+            let mut shown = name(world, it.kind).to_owned();
+            if let Some(inside) = world.carried_creature(it.item) {
+                shown = format!("{shown} ({})", world.creature_name(inside));
+            }
+            let cells = [shown, action.clone(), state];
             let mut entry = PanelRow::new(row(it)?, cells);
             entry.enabled = it.denial.is_none();
             // The table can shorten a long name or action. Here both are whole.
@@ -156,6 +161,9 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
 /// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
+    if it.action.action == "CAPTURE_MONSTER_ACT" {
+        return carrier_preview(language, world, it.item);
+    }
     let Some(rule) = change(&it.action.rule) else {
         return String::new();
     };
@@ -191,11 +199,118 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     parts.join("   ")
 }
 
+/// The squares of a carrier: the direction, the species and the chance.
+fn carrier_preview(language: Language, world: &World, item: u64) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    let targets = world.carrier_targets(item).unwrap_or_default();
+    if let Some(inside) = world.carried_creature(item) {
+        let name = world.creature_name(inside);
+        return language
+            .text(
+                &format!("{name} · 놓을 방향 선택"),
+                &format!("Choose where to place the {name}"),
+            )
+            .to_owned();
+    }
+    let player = world.player();
+    let directions = language.direction_commands();
+    let parts: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            let found = directions
+                .iter()
+                .find(|(d, _)| player.neighbor(*d) == Some(target.at));
+            let way = found.map_or("", |&(_, name)| name);
+            let chance = target.one_in.map_or_else(
+                || tr("확실", "certain").to_owned(),
+                |n| format!("1/{n}"),
+            );
+            format!("{way} {} {chance}", target.creature)
+        })
+        .collect();
+    parts.join("   ")
+}
+
+/// Why a carrier cannot act, with the species where BN names it.
+fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierDenial) -> String {
+    let item = name(world, it.kind);
+    let inside = world.carried_creature(it.item);
+    let player = world.player();
+    let near = world.monsters().iter().find(|m| {
+        let at = m.position;
+        at.x.abs_diff(player.x).max(at.y.abs_diff(player.y)) == 1
+    });
+    let creature = inside
+        .or(near)
+        .map_or_else(String::new, |m| world.creature_name(m));
+    let (ko, en) = match why {
+        CarrierDenial::Mounted => (
+            "탄 채로는 가둘 수 없습니다.".to_owned(),
+            "You cannot capture a creature mounted.".to_owned(),
+        ),
+        CarrierDenial::NoCreature => (
+            "근처에 가둘 동물이 없습니다.".to_owned(),
+            "There is no creature nearby you can capture.".to_owned(),
+        ),
+        CarrierDenial::TooBig => (
+            "너무 커서 들어가지 않습니다.".to_owned(),
+            format!("The {creature} is too big to put in your {item}."),
+        ),
+        CarrierDenial::Bound => (
+            "의뢰나 장치에 묶여 있어 가둘 수 없습니다.".to_owned(),
+            "It belongs to a job or a device.".to_owned(),
+        ),
+        CarrierDenial::TwoHanded => (
+            "방패를 든 채로는 너무 무겁습니다.".to_owned(),
+            "Too heavy to hold with a shield.".to_owned(),
+        ),
+        CarrierDenial::Conjured => (
+            "마법으로 만든 물품에는 가둘 수 없습니다.".to_owned(),
+            "A conjured item cannot hold it.".to_owned(),
+        ),
+        CarrierDenial::NoRoom => (
+            "놓을 자리가 없습니다.".to_owned(),
+            format!("There is no place to put the {creature}."),
+        ),
+        CarrierDenial::QuestCage => (
+            "의뢰 고양이입니다. 의뢰 명령으로 놓아주세요.".to_owned(),
+            "Use the job command for this cat.".to_owned(),
+        ),
+    };
+    language.text(&ko, &en).to_owned()
+}
+
+/// BN's own message in English, and the same in Korean.
+pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
+    let creature = &report.creature;
+    let kind = world.instance(report.item).map(|it| it.kind);
+    let item = kind.map_or("", |kind| name(world, kind));
+    let (tone, korean, english) = match report.outcome {
+        CarrierOutcome::Caught => (
+            Tone::Good,
+            format!("{creature}을(를) {item}에 가뒀습니다."),
+            format!("You capture the {creature} in your {item}."),
+        ),
+        CarrierOutcome::Escaped => (
+            Tone::Warn,
+            format!("{creature}이(가) {item}을(를) 피했습니다."),
+            format!("The {creature} avoids your attempts to put it in the {item}."),
+        ),
+        CarrierOutcome::Released => (
+            Tone::Good,
+            format!("{creature}을(를) 놓아주었습니다."),
+            format!("You release the {creature}."),
+        ),
+    };
+    Message::new(tone, &korean, &english)
+}
+
 fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -> String {
     let item = name(world, it.kind);
     let rule = change(&it.action.rule);
     let own = |text: Option<&String>, usual: &str| filled(text.map_or(usual, |t| t), item);
     let (ko, en) = match denial {
+        UseDenial::Carrier(why) => return carrier_reason(language, world, it, *why),
         UseDenial::NotWorn => (
             "먼저 착용해야 합니다.".to_owned(),
             format!("You need to wear the {item} before activating it."),

@@ -44,6 +44,9 @@ impl View {
         if world.caged_cat(it.id).is_some() {
             return self.language.text("고양이 1마리", "1 cat").into();
         }
+        if let Some(inside) = world.carried_creature(it.id) {
+            return fit_name(&world.creature_name(inside), 12).to_string();
+        }
         if world.ranged_enabled() {
             if let Some((ammo, rounds)) = world.magazine_load(it.id) {
                 return format!("{} ×{rounds}", fit_name(world.item_id(ammo), 10));
@@ -286,7 +289,7 @@ impl View {
                     .is_some_and(|def| def.container.is_some())
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
-                    || world.caged_cat(it.id).is_some()
+                    || world.holds_animal(it.id)
                     || world.robot_deployment(it.id).is_some()
                     || (!nearby && world.can_blow_dog_whistle(it.id))
             });
@@ -655,6 +658,19 @@ impl View {
                         "{} · HP {hp} · {} #{uid}",
                         tr("닭장에 고양이 있음", "Cat in cage"),
                         tr("의뢰", "Mission")
+                    );
+                } else if let Some(inside) =
+                    selected.and_then(|it| world.carried_creature(it.id))
+                {
+                    let nickname = inside
+                        .pet_nickname()
+                        .map_or_else(String::new, |n| format!(" \"{n}\""));
+                    contents = format!(
+                        "{}: {}{nickname} · HP {}/{}",
+                        tr("안에 있음", "Contains"),
+                        world.creature_name(inside),
+                        inside.hp,
+                        inside.max_hp()
                     );
                 } else if let Some((it, mask)) =
                     selected.and_then(|it| Some((it, world.gas_mask(it.id)?)))

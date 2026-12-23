@@ -385,7 +385,7 @@ impl Language {
                     actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
                 if mission.recipes().is_some()
-                    && !selected.is_some_and(|it| world.caged_cat(it.id).is_some())
+                    && !selected.is_some_and(|it| world.holds_animal(it.id))
                 {
                     actions.extend([
                         ('b', tr("읽기", "Read")),

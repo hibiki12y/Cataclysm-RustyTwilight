@@ -7,7 +7,7 @@ use super::{
     panels::{Deed, PanelDef, Step},
     Session,
 };
-use crate::view::uses::{done, list};
+use crate::view::uses::{carried, done, list};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "use-item",
@@ -35,16 +35,51 @@ pub(crate) fn row(it: &ItemUse) -> Option<u64> {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    if *deed != Deed::Act('.') {
-        bail!("no such action");
-    }
     let (item, slot) = (row / SLOTS, usize::try_from(row % SLOTS)?);
     let world = &mut game.mission.world;
     let kind = world.instance(item).context("no such item")?.kind;
+    let def = world.map().catalog().definition_for_item(kind);
+    let action = def.and_then(|def| def.uses.values().nth(slot));
+    // The capture action of BN is the one that asks for a square.
+    if action.is_some_and(|a| a.action == "CAPTURE_MONSTER_ACT") {
+        return carrier(game, item, slot, deed);
+    }
+    if *deed != Deed::Act('.') {
+        bail!("no such action");
+    }
     let report = world.use_item(item, slot)?;
     let def = world.map().catalog().definition_for_item(kind);
     let action = def.and_then(|def| def.uses.values().nth(slot));
     let message = done(world, report, action.context("no such action")?);
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
+/// Catch a creature or set it down. As with BN's default option, the only
+/// adjacent creature is taken without a question. A release always asks.
+fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            let Ok(targets) = world.carrier_targets(item) else {
+                bail!("the carrier cannot be used now");
+            };
+            let player = world.player();
+            let beside = world.monsters().iter().filter(|m| {
+                let at = m.position;
+                at.x.abs_diff(player.x).max(at.y.abs_diff(player.y)) == 1
+            });
+            if world.carried_creature(item).is_none() && beside.count() == 1 {
+                targets[0].at
+            } else {
+                return Ok(Step::Square { from: player });
+            }
+        }
+        _ => bail!("no such action"),
+    };
+    let report = world.use_item_at(item, slot, at)?;
+    let message = carried(world, &report);
     game.tell(message);
     Ok(Step::Changed)
 }

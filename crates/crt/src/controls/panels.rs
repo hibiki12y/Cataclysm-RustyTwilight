@@ -89,7 +89,6 @@ pub(crate) enum Step {
         text: String,
         limit: usize,
     },
-    #[cfg_attr(not(test), allow(dead_code))] // Until a list asks for one square.
     Square {
         from: Point,
     },
