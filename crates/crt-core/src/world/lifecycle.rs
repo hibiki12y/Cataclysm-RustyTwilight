@@ -8,6 +8,7 @@ pub(super) use births::CHAR;
 pub(super) use births::{BirthCause, Newborn};
 pub(super) use offspring::Side;
 mod breeding;
+pub(super) use breeding::State as Breeding;
 mod butchery;
 mod catches;
 mod decay;

@@ -129,6 +129,7 @@ static BIRTHS: &[&BirthCause] = &[
     &imported::RISEN[1],
     &imported::RISEN[2],
     &imported::RISEN[3],
+    &super::breeding::LITTER,
     #[cfg(test)]
     &tests::NEST,
 ];

@@ -17,6 +17,7 @@ pub(super) mod subsystem;
 mod tests;
 
 subsystems! {
+    breeding: super::lifecycle::Breeding,
     #[cfg(test)] bell: tests::Bell,
     #[cfg(test)] tally: tests::Tally,
 }
