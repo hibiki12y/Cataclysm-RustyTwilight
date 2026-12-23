@@ -414,6 +414,8 @@ pub struct World<'a> {
     mutations: Option<mutations::Mutations>,
     running: bool,
     stopped_running: bool,
+    /// The square of the last look around a corner, until the next action.
+    peeked: Option<Point>,
     pub distance: Distance,
     zombies: Vec<Monster<'a>>,
     /// The slot of a thrown creature in the middle of its flight.
@@ -529,6 +531,7 @@ impl<'a> World<'a> {
             mutations: None,
             running: false,
             stopped_running: false,
+            peeked: None,
             distance: Distance::default(),
             zombies: Vec::new(),
             airborne: None,
@@ -783,6 +786,7 @@ impl<'a> World<'a> {
         self.last_treated = None;
         self.stopped_running = false;
         self.features.broken_weapon = None;
+        self.peeked = None;
     }
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.

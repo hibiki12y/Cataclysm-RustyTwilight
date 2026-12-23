@@ -16,7 +16,7 @@ pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, Ta
 mod items;
 mod layers;
 mod levels;
-mod look;
+pub(crate) mod look;
 pub(crate) mod messages;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
