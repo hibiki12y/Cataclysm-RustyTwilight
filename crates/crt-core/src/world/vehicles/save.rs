@@ -313,7 +313,7 @@ impl World<'_> {
             saved
                 .vehicles
                 .iter()
-                .all(|v| !v.lights_on || saved.supplied(v)),
+                .all(|v| !v.lights_on || self.vehicle_supplied(saved, v)),
             "unpowered vehicle lights"
         );
         ensure!(

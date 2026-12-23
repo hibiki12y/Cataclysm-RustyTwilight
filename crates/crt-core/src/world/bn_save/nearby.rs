@@ -331,6 +331,7 @@ impl Nearby {
         };
         let mut conditions = Conditions::default();
         let mut extras = extras::Extras::default();
+        let mut tiles = vec![];
         for y in oy / 24..oy / 24 + 5 {
             for x in ox / 24..ox / 24 + 5 {
                 let path = format!(
@@ -354,7 +355,14 @@ impl Nearby {
                     let at = area
                         .local([sx * 12, sy * 12, z])
                         .context("BN submap outside import")?;
-                    conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
+                    conditions.read_submap(
+                        at,
+                        &sm.fields,
+                        &sm.active_furniture,
+                        sm.version,
+                        &mut tiles,
+                        inventory,
+                    )?;
                     extras.read_submap(at, sz, sm.extras, inventory)?;
                     ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
                     extras.add_crops(crops::take_seeds(
@@ -412,6 +420,7 @@ impl Nearby {
         if !starting && area.chunks.is_empty() {
             return Ok(None);
         }
+        area.resolve_active_tiles(tiles, inventory)?;
         area.resolve_vehicle_cables(inventory)?;
         area.validate(player, starting)?;
         if area.chunks.len() < 100 {
@@ -643,6 +652,16 @@ impl BnSave {
             preview.enable_tank_liquids()?;
         }
         save.populate_nearby(&mut preview)?;
+        let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
+        let (entry, cable) = preview.unlinked_grids(&nodes.unwrap_or_default());
+        if entry {
+            save.warnings
+                .insert("A grid connector without its saved vehicle was left disconnected.".into());
+        }
+        if cable {
+            save.warnings
+                .insert("A power cable beyond this BN area was left disconnected.".into());
+        }
         Ok(save)
     }
     pub fn has_world(&self) -> bool {

@@ -1,9 +1,15 @@
 //! Electrical connections between parked vehicles. A cable carries current
 //! both ways. Draw from (or charge) the local battery first, then visit each
 //! remote chassis once in order of attachment, breadth first.
-use super::{refrigeration::Blackouts, systems::Systems, Fleet, State, Vehicle, World};
-use crate::MOVES_PER_TURN;
+use super::{
+    grid::{Pool, Step, Store},
+    refrigeration::Blackouts,
+    systems::Systems,
+    Fleet, State, Vehicle, World,
+};
+use crate::{world::settlement::Circuits, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
+use std::collections::BTreeSet;
 
 /// Both directions use joules. Only transfers to handheld cells must round
 /// down to whole kJ, and only after adding the entire network's reserves.
@@ -66,6 +72,9 @@ impl World<'_> {
     pub fn vehicle_network_charge_j(&self, id: u32) -> Option<u64> {
         let v = self.vehicle(id).filter(|v| v.folded_item.is_none())?;
         let state = &self.fleet.as_ref()?.state;
+        if let Some(joules) = self.linked_charge_j(state, id) {
+            return Some(joules);
+        }
         Some(
             state
                 .cables
@@ -78,6 +87,14 @@ impl World<'_> {
     /// Called after a cable, battery or mount changes outside the clock.
     /// A disconnected appliance never switches itself back on.
     pub(in crate::world) fn reconcile_vehicle_power(&mut self) {
+        // Asked first: a grid cable reaches batteries outside the fleet.
+        let supplied = self.fleet.as_ref().map_or_else(Vec::new, |f| {
+            f.state
+                .vehicles
+                .iter()
+                .map(|v| self.vehicle_supplied(&f.state, v))
+                .collect()
+        });
         let Some(fleet) = self.fleet.as_mut() else {
             return;
         };
@@ -89,7 +106,7 @@ impl World<'_> {
             if !v.lights_on && v.cooling_parts.is_empty() && !running {
                 continue;
             }
-            let powered = fleet.state.supplied(v);
+            let powered = supplied[i];
             let v = &mut fleet.state.vehicles[i];
             v.cooling_parts
                 .retain(|&part| powered && v.parts[part].hp > 0);
@@ -114,6 +131,9 @@ impl World<'_> {
         amount: u32,
         charge_cell: bool,
     ) -> Result<u32> {
+        if let Some(n) = self.linked_cell_transfer(id, item, amount, charge_cell)? {
+            return Ok(n);
+        }
         let cell = self.battery(item).context("not a battery")?;
         let fleet = self.fleet.as_ref().context("vehicles disabled")?;
         let order = fleet.state.power_order(id);
@@ -166,6 +186,7 @@ impl Fleet {
         start: u64,
         end: u64,
         blackouts: &mut Blackouts,
+        linked: &BTreeSet<u32>,
     ) -> bool {
         let Some(cables) = self.state.cables.as_ref().filter(|_| start < end) else {
             return false;
@@ -175,6 +196,9 @@ impl Fleet {
         let mut capacities = Vec::new();
         let second = u64::from(MOVES_PER_TURN);
         for component in cables.components() {
+            if component.iter().any(|id| linked.contains(id)) {
+                continue;
+            }
             let mut loads = Vec::new();
             let mut panels = Vec::new();
             for &id in component {
@@ -275,5 +299,117 @@ impl Fleet {
             }
         }
         darkened
+    }
+}
+
+impl Fleet {
+    /// Vehicles with a grid cable, and all that their walks reach, run
+    /// together second by second: they share the batteries of the grids.
+    /// Returns those vehicles, the changed banks and whether sight changed.
+    pub(super) fn advance_grid_vehicles(
+        &mut self,
+        world: &World<'_>,
+        start: u64,
+        end: u64,
+        blackouts: &mut Blackouts,
+    ) -> (BTreeSet<u32>, Option<Circuits>, bool) {
+        let mut members = BTreeSet::new();
+        let mut darkened = false;
+        if self
+            .state
+            .cables
+            .as_ref()
+            .map_or(true, |c| c.grid.is_empty())
+        {
+            return (members, None, darkened);
+        }
+        let links = world.resolve_links(&self.state);
+        for id in links.cabled() {
+            for (store, _) in links.walk(Store::Vehicle(id)) {
+                if let Store::Vehicle(id) = store {
+                    members.insert(id);
+                    members.extend(self.state.power_order(id));
+                }
+            }
+        }
+        if start >= end || members.is_empty() {
+            return (members, None, darkened);
+        }
+        let systems = world.systems();
+        let second = u64::from(MOVES_PER_TURN);
+        let mut capacities = vec![0; self.state.vehicles.len()];
+        let mut loads = Vec::<(u32, Vec<Step>, u64)>::new();
+        let mut panels = Vec::<(u32, Vec<Step>, u64)>::new();
+        for &id in &members {
+            let v = &self.state.vehicles[id as usize - 1];
+            capacities[id as usize - 1] = v.capacity(&self.data, world.map.catalog());
+            let order = links.walk(Store::Vehicle(id));
+            let watts = v.accessory_watts(&self.data, systems);
+            if watts > 0 {
+                loads.push((id, order.clone(), watts));
+            }
+            let watts = v.panel_watts(world, &self.data);
+            if watts > 0
+                || systems
+                    .supply(world, v, &self.data, start / 60 * 60)
+                    .is_some()
+            {
+                panels.push((id, order, watts));
+            }
+        }
+        if loads.is_empty() && panels.is_empty() {
+            return (members, None, darkened);
+        }
+        let mut banks = world.circuits(start * second);
+        let cables = self.state.cables.as_mut().expect("checked");
+        let mut time = start;
+        while time < end {
+            let minute = time / 60 * 60;
+            let next = end.min(minute + 60);
+            let scale = if panels.is_empty() {
+                0.0
+            } else {
+                f64::from(self.calendar.at(minute * second).solar_light)
+            };
+            let given = panels
+                .iter()
+                .map(|(id, _, watts)| {
+                    let v = &self.state.vehicles[*id as usize - 1];
+                    let supply = systems.supply(world, v, &self.data, minute);
+                    ((*watts as f64 * scale / 100.).round() as u64)
+                        .saturating_add(supply.unwrap_or(0))
+                })
+                .collect::<Vec<_>>();
+            while time < next {
+                let mut pool = Pool {
+                    vehicles: &mut self.state.vehicles,
+                    capacities: &capacities,
+                    banks: &mut banks,
+                    cables: &mut cables.grid,
+                };
+                for (_, order, watts) in &loads {
+                    pool.draw(order, *watts);
+                }
+                time += 1;
+                loads.retain(|(id, order, _)| {
+                    if pool.reach(order) > 0 {
+                        return true;
+                    }
+                    let v = &mut pool.vehicles[*id as usize - 1];
+                    darkened |= v.lights_on;
+                    v.lights_on = false;
+                    systems.dark(v);
+                    if !v.cooling_parts.is_empty() {
+                        blackouts
+                            .insert(*id, (time * second, std::mem::take(&mut v.cooling_parts)));
+                    }
+                    false
+                });
+                for ((_, order, _), &watts) in panels.iter().zip(&given) {
+                    pool.store(order, watts);
+                }
+            }
+        }
+        (members, Some(banks), darkened)
     }
 }

@@ -18,7 +18,7 @@ mod grid;
 mod network;
 mod overhead;
 pub use network::WirePlan;
-pub(super) use network::Wiring;
+pub(super) use network::{Circuits, Wiring};
 mod processing;
 mod save;
 mod sites;
@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{gates, items::has_flag, World};
 use crate::{
+    catalog::ActiveSpecial,
     crafting::{Consumption, RecipeCatalog},
     random::Random,
     Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
@@ -92,6 +93,16 @@ struct Site {
     /// Signs of mapgen that went with a furniture that was taken apart.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     erased: BTreeSet<u32>,
+    /// Elapsed second at which the countdown of a square ends.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    timers: BTreeMap<u32, u64>,
+    /// The countdown furniture of the floor.
+    #[serde(skip)]
+    countdowns: BTreeMap<u32, ActiveSpecial>,
+    /// The deadlines that the import gave. A saved rest can be longer than
+    /// the timer of the definition.
+    #[serde(skip)]
+    start_timers: BTreeMap<u32, u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -270,6 +281,15 @@ impl Site {
     fn update_fixture(&mut self, i: u32, old: Cell<'_>, cell: Cell<'_>) {
         if old.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id) {
             self.tanks.remove(&i);
+            self.timers.remove(&i);
+            self.countdowns.remove(&i);
+            let countdown = cell
+                .furniture
+                .and_then(|f| f.site.special.as_ref())
+                .filter(|s| matches!(s, ActiveSpecial::Countdown { .. }));
+            if let Some(countdown) = countdown {
+                self.countdowns.insert(i, countdown.clone());
+            }
         }
         self.devices.remove(&i);
         if let Some(d) = cell.furniture.and_then(|f| f.site.device.as_ref()) {
@@ -399,7 +419,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         ensure!(
             self.grid_in_zone(zone, base)
-                .is_some_and(|g| g.stored_kj >= u64::from(kj)),
+                .is_some_and(|g| g.available_kj() >= u64::from(kj)),
             "insufficient grid charge"
         );
         let active = zone == self.active_zone();
@@ -496,8 +516,50 @@ impl<'a> World<'a> {
         });
     }
 
+    /// Countdown furniture changes when its time is up, on every floor, by
+    /// the global clock. Only imported grids run them. Returns whether the
+    /// active floor changed.
+    fn advance_tile_timers(&mut self, start: u64) -> bool {
+        if !self.in_wave(gates::B_ACTIVE_TILES) || !self.has_native_networks() {
+            return false;
+        }
+        let now = self.elapsed_moves / SECOND;
+        let active = self.active_zone().to_owned();
+        let mut due = Vec::new();
+        for (id, site) in &mut self.settlement.as_mut().expect("native grid").zones {
+            for (&i, countdown) in &site.countdowns {
+                if let ActiveSpecial::Countdown { seconds, next } = countdown {
+                    let end = *site
+                        .timers
+                        .entry(i)
+                        .or_insert(start / SECOND + u64::from(*seconds));
+                    if end <= now {
+                        due.push((id.clone(), i, next.clone()));
+                    }
+                }
+            }
+        }
+        let mut changed = false;
+        for (id, i, next) in due {
+            let next = next.and_then(|name| self.map.catalog().furniture(&name));
+            let Some(map) = self.zone_map(&id) else {
+                continue;
+            };
+            let p = point(map, i);
+            let Some(mut cell) = map.at(p) else {
+                continue;
+            };
+            cell.furniture = next;
+            changed |= id == active;
+            self.edit_floor(&id, p, cell).expect("visited zone");
+        }
+        changed
+    }
+
     pub(super) fn advance_settlement(&mut self, start: u64) {
+        self.prune_grid_entries();
         let mut changed = self.settle_floor();
+        changed |= self.advance_tile_timers(start);
         changed |= self.advance_networks(start);
         if self.food_temperature_enabled()
             && start / (60 * SECOND) != self.elapsed_moves / (60 * SECOND)

@@ -191,18 +191,38 @@ impl World<'_> {
         &mut self,
         start: u64,
     ) -> super::refrigeration::Blackouts {
+        self.prune_grid_entries();
+        if self.has_grid_links()
+            && self.vehicle_refrigeration_enabled()
+            && self.has_native_networks()
+        {
+            return self.advance_linked_power(start);
+        }
+        self.advance_vehicle_span(start, self.elapsed_moves)
+    }
+
+    pub(super) fn advance_vehicle_span(
+        &mut self,
+        start: u64,
+        end: u64,
+    ) -> super::refrigeration::Blackouts {
         let mut blackouts = super::refrigeration::Blackouts::new();
         let Some(mut fleet) = self.fleet.take() else {
             return blackouts;
         };
         let second = u64::from(MOVES_PER_TURN);
-        let end = self.elapsed_moves / second;
+        let end = end / second;
         let systems = self.systems();
-        let mut darkened = fleet.advance_networks(self, start / second, end, &mut blackouts);
+        let (linked, banks, mut darkened) =
+            fleet.advance_grid_vehicles(self, start / second, end, &mut blackouts);
+        darkened |= fleet.advance_networks(self, start / second, end, &mut blackouts, &linked);
         let cables = fleet.state.cables.as_ref();
         let data = &fleet.data;
         for v in &mut fleet.state.vehicles {
-            if v.folded_item.is_some() || cables.is_some_and(|c| c.members(v.id).is_some()) {
+            if v.folded_item.is_some()
+                || linked.contains(&v.id)
+                || cables.is_some_and(|c| c.members(v.id).is_some())
+            {
                 continue;
             }
             let mut time = start / second;
@@ -256,6 +276,9 @@ impl World<'_> {
             }
         }
         self.fleet = Some(fleet);
+        if let Some(banks) = banks {
+            self.commit_banks(&banks);
+        }
         if darkened {
             self.refresh_vehicle_sight();
         }

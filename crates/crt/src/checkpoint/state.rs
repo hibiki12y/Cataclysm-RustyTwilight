@@ -240,20 +240,24 @@ impl MissionState {
                                         .world
                                         .boarded_vehicle()
                                         .is_some_and(|v| v.id == report.id)
-                                    && (report.produced < game.world.vehicles().count()
-                                        // A tower drops the power cables of both
+                                    && {
+                                        // The power cables of a parting vehicle, to
+                                        // the grid too. A tower drops those of both
                                         // ends, and its line if it snaps.
-                                        || (report.produced + 2
-                                            <= 2 * game.world.vehicles().count()
-                                            && (game
-                                                .world
-                                                .vehicle_tows()
-                                                .iter()
-                                                .any(|t| t.tower == report.id)
-                                                || game.world.instances().any(|i| {
-                                                    i.position.is_some()
-                                                        && game.world.is_tow_cable(i.id)
-                                                })))),
+                                        let grid = game.world.imported_grid_cables();
+                                        let cars = game.world.vehicles().count();
+                                        report.produced < cars + grid
+                                            || (report.produced + 2 <= 2 * cars + grid
+                                                && (game
+                                                    .world
+                                                    .vehicle_tows()
+                                                    .iter()
+                                                    .any(|t| t.tower == report.id)
+                                                    || game.world.instances().any(|i| {
+                                                        i.position.is_some()
+                                                            && game.world.is_tow_cable(i.id)
+                                                    })))
+                                    },
                             VehicleInput::Remove | VehicleInput::Fold | VehicleInput::Cables =>
                                 report.produced == 1,
                             _ => false,

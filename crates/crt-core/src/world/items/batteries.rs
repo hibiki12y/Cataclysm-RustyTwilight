@@ -172,6 +172,22 @@ impl World<'_> {
             .collect()
     }
 
+    /// The room in the first loose cell on this square that is not full, in
+    /// the order in which `charge_ground_cells` fills them.
+    pub(in crate::world) fn first_missing_charge(&self, zone: &str, p: Point) -> Option<u64> {
+        let batches = if self.active_zone() == zone {
+            &self.items.batches
+        } else {
+            &self.zones.parked[zone].ground.batches
+        };
+        batches.values().find_map(|batch| {
+            let cell = self.item_definition(batch.kind)?.battery?;
+            let charges = batch.stored_charges?;
+            (batch.position == Some(p) && cell.rechargeable && charges < cell.capacity)
+                .then(|| u64::from(cell.capacity - charges))
+        })
+    }
+
     /// A working BN charging station can hold several different batteries.
     /// Fill them in physical id order and bill only the energy accepted.
     /// Split only the affected prefixes, retaining all ids across floors.
