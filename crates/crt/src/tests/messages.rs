@@ -968,3 +968,49 @@ fn a_trivial_lesson_is_told() {
         }
     }
 }
+
+/// What: a meal of a resident in sight is told in Korean and English, and the
+/// message list shows it at both supported sizes. Why: BN prints what an NPC
+/// eats. How: find the five minutes in which a camper first eats, go back to
+/// one second before and wait that second as the player would.
+#[test]
+fn a_meal_of_a_resident_reaches_the_messages() {
+    let tick = 300 * MOVES_PER_TURN;
+    let mut game = campaign(CampaignRules::default(), None);
+    let world = &mut game.mission.world;
+    let near = Direction::ALL.map(|way| world.player().neighbor(way));
+    let id = near
+        .into_iter()
+        .flatten()
+        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .expect("a free square beside the player");
+    let name = world.npc(id).unwrap().name.clone();
+    let mut before = world.clone();
+    for _ in 0..600 {
+        before = world.clone();
+        world.advance_time(tick).unwrap();
+        if !world.resident_deeds().is_empty() {
+            break;
+        }
+    }
+    assert!(!world.resident_deeds().is_empty(), "no meal in two days");
+    let passed = before.elapsed_moves() % u64::from(tick);
+    before
+        .advance_time(tick - passed as u32 - MOVES_PER_TURN)
+        .unwrap();
+    game.mission.world = before;
+    let mut table = Table::new(&game);
+    table.type_keys(".", &mut game);
+    let said = |language| {
+        let rows = texts(&game, language);
+        let meal = rows.into_iter().find(|(text, _)| text.starts_with(&name));
+        meal.unwrap_or_else(|| panic!("{:?}", texts(&game, language)))
+            .0
+    };
+    assert!(said(Language::En).contains(" eats a "), "{}", said(Language::En));
+    assert!(said(Language::Ko).ends_with("먹습니다."), "{}", said(Language::Ko));
+    table.done(open(), &mut game);
+    for frame in frames(&game) {
+        assert!(frame.contains(&name), "{frame}");
+    }
+}

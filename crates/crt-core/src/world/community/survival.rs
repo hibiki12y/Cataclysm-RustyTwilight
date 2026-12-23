@@ -762,8 +762,8 @@ impl<'a> World<'a> {
         Some(rules::worth(points, price, def.tool_capacity > 0 && !owned))
     }
 
-    /// Things on a square that a resident may take, the oldest first.
-    fn lying(&self, npc: &Npc, at: Point) -> Vec<u64> {
+    /// Whether a resident may take what lies on a square.
+    fn open_square(&self, npc: &Npc, at: Point) -> bool {
         let owned = self
             .map
             .faction_owner(at)
@@ -772,7 +772,12 @@ impl<'a> World<'a> {
             .map
             .at(at)
             .is_some_and(|cell| super::super::items::has_flag(cell, "SEALED"));
-        if owned || sealed {
+        !owned && !sealed
+    }
+
+    /// Things on a square that a resident may take, the oldest first.
+    fn lying(&self, npc: &Npc, at: Point) -> Vec<u64> {
+        if !self.open_square(npc, at) {
             return Vec::new();
         }
         let mut ids: Vec<_> = self
@@ -806,29 +811,29 @@ impl<'a> World<'a> {
         }
         let room = self.pickup_room(npc)?;
         let list = self.pickup_list(npc);
-        let mut squares: Vec<_> = self
+        // The nearest square first and there the oldest thing, in one pass.
+        let mut near: Vec<_> = self
             .instances()
-            .filter_map(|i| i.position)
-            .filter(|&p| distance(npc.position, p) <= SIGHT)
+            .filter_map(|i| {
+                let at = i.position?;
+                let far = distance(npc.position, at);
+                (far <= SIGHT).then_some(((far, at.y, at.x, i.id), at, i.kind))
+            })
             .collect();
-        squares.sort_unstable_by_key(|&p| (distance(npc.position, p), p.y, p.x));
-        squares.dedup();
+        near.sort_unstable_by_key(|row| row.0);
         // Collector is zero: an import does not read the personality.
         let mut best = 20;
         let mut wanted = None;
-        for at in squares {
-            if !self.sees(npc.position, at) {
+        for ((.., id), at, item) in near {
+            if !self.open_square(npc, at) || !self.sees(npc.position, at) {
                 continue;
             }
-            for id in self.lying(npc, at) {
-                let Some(value) = self.ground_worth(npc, id, list.as_deref()) else {
-                    continue;
-                };
-                if value > best && self.room_left(id, room).is_some() {
-                    best = value;
-                    let item = self.instance(id)?.kind;
-                    wanted = Some(Plan::Fetch { at, item });
-                }
+            let Some(value) = self.ground_worth(npc, id, list.as_deref()) else {
+                continue;
+            };
+            if value > best && self.room_left(id, room).is_some() {
+                best = value;
+                wanted = Some(Plan::Fetch { at, item });
             }
         }
         match wanted {

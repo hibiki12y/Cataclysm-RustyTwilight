@@ -2,8 +2,9 @@
 //! the past ones. The texts are those of the status lines, so a message
 //! reads the same when it comes and in the list.
 use crt_core::{
-    character::SkillGain, AttackReport, Combatant, HitResult, Outcome, SpecialAttack,
-    MOVES_PER_TURN,
+    character::SkillGain,
+    community::{Deed, ResidentDeed},
+    AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
@@ -190,6 +191,13 @@ fn events(session: &Session) -> Vec<Message> {
         view.rising_line(game).map(str::to_owned)
     }));
     news.extend(both(Tone::Warn, |view| view.special_attack(game)));
+    news.extend(world.resident_deeds().iter().filter_map(|deed| {
+        let tone = match deed.act {
+            Deed::Treats { .. } | Deed::Coming { .. } => Tone::Good,
+            _ => Tone::Plain,
+        };
+        both(tone, |view| view.resident_deed(game, deed))
+    }));
     // The blast comes before the blows that it deals.
     let blast = world
         .ranged_report()
@@ -291,6 +299,105 @@ fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
 }
 
 impl View {
+    /// What BN prints when a resident the survivor sees looks after itself.
+    fn resident_deed(&self, game: &Mission, deed: &ResidentDeed) -> Option<String> {
+        let korean = self.language.korean();
+        let name = |id: u32| game.world.npc(id).map(|npc| npc.name.clone());
+        let item = |kind| self.item(game, kind).1;
+        let who = name(deed.who)?;
+        Some(match &deed.act {
+            Deed::Treats {
+                patient: Some(patient),
+                item: used,
+            } if *patient == deed.who => {
+                let used = item(*used);
+                if korean {
+                    format!("{who}: {used} 사용")
+                } else {
+                    format!("{who} applies a {used}.")
+                }
+            }
+            Deed::Treats {
+                patient: Some(patient),
+                ..
+            } => {
+                let patient = name(*patient)?;
+                if korean {
+                    format!("{who}이(가) {patient}을(를) 치료합니다.")
+                } else {
+                    format!("{who} heals {patient}.")
+                }
+            }
+            Deed::Treats { patient: None, .. } => {
+                if korean {
+                    format!("{who}이(가) 당신을 치료합니다.")
+                } else {
+                    format!("{who} heals you.")
+                }
+            }
+            Deed::Coming { patient } => {
+                let patient = match patient {
+                    Some(patient) => name(*patient)?,
+                    None => self.language.text("너", "you").into(),
+                };
+                if korean {
+                    format!("{who}: \"가만히 있어, {patient}. 지금 갈게.\"")
+                } else {
+                    format!("{who}: \"Hold still {patient}, I'm coming to help you.\"")
+                }
+            }
+            Deed::Eats { item: eaten } => {
+                let eaten = item(*eaten);
+                if korean {
+                    format!("{who}이(가) {eaten}을(를) 먹습니다.")
+                } else {
+                    format!("{who} eats a {eaten}.")
+                }
+            }
+            Deed::Medicates { item: taken } => {
+                let taken = item(*taken);
+                if korean {
+                    format!("{who}이(가) {taken}을(를) 복용합니다.")
+                } else {
+                    format!("{who} takes some {taken}.")
+                }
+            }
+            Deed::Wants { item: seen } => {
+                let seen = item(*seen);
+                if korean {
+                    format!("{who}: \"잠깐, 저 {seen} 좀 주울게.\"")
+                } else {
+                    format!("{who}: \"Hold on, I want to pick up that {seen}.\"")
+                }
+            }
+            Deed::Takes { items } => match items[..] {
+                [one] => {
+                    let one = item(one);
+                    if korean {
+                        format!("{who}이(가) {one}을(를) 줍습니다.")
+                    } else {
+                        format!("{who} picks up a {one}.")
+                    }
+                }
+                [one, other] => {
+                    let (one, other) = (item(one), item(other));
+                    if korean {
+                        format!("{who}이(가) {one}과(와) {other}을(를) 줍습니다.")
+                    } else {
+                        format!("{who} picks up a {one} and a {other}.")
+                    }
+                }
+                _ => {
+                    if korean {
+                        format!("{who}이(가) 물품 여러 개를 줍습니다.")
+                    } else {
+                        format!("{who} picks up several items.")
+                    }
+                }
+            },
+        })
+    }
+
     /// The status line of the last action without what the list shows in
     /// other places. Steps and short waits say nothing on their own.
     fn outcome(&self, session: &Session, passed: bool) -> Option<String> {
