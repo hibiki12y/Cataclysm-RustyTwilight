@@ -196,6 +196,7 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    plant_data: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -212,6 +213,33 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// BN `plant_data`. Bound by `Catalog::plant_hash`, separately from the
+    /// site rules.
+    #[serde(skip)]
+    pub(crate) plant: Option<Plant>,
+}
+
+/// What BN's `plant_data` says about the next growth step of a plant.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Plant {
+    /// `None` for `f_null`.
+    pub next: Option<String>,
+    /// A growth or harvest multiplier other than 1.0, which CRT cannot play.
+    pub scaled: bool,
+}
+
+impl Plant {
+    fn read(v: &Value) -> Self {
+        Self {
+            next: v["transform"]
+                .as_str()
+                .filter(|&id| id != "f_null")
+                .map(str::to_owned),
+            scaled: ["growth_multiplier", "harvest_multiplier"]
+                .iter()
+                .any(|&key| v.get(key).is_some_and(|n| n.as_f64() != Some(1.))),
+        }
+    }
 }
 
 impl SiteRules {
@@ -251,6 +279,9 @@ impl SiteRules {
         }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
+        }
+        if let Some(plant) = &s.plant_data {
+            self.plant = Some(Plant::read(plant));
         }
     }
 }
@@ -380,6 +411,26 @@ impl Catalog {
                 if let Some(b) = &entry.site.bash {
                     hash.record(&(name, b.below, b.blocked, b.supported))?;
                 }
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
+impl Catalog {
+    /// Extend the site rules by the growth chains of plant furniture and the
+    /// seeds that are not food. Older games neither use nor record them.
+    pub(crate) fn plant_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("plant", site))?;
+        for (name, entry) in &self.furniture.entries {
+            if let Some(plant) = &entry.site.plant {
+                hash.record(&(name, &plant.next, plant.scaled))?;
+            }
+        }
+        for def in self.item_definitions() {
+            if let Some(seed) = &def.ammo_seed {
+                hash.record(&(&def.id, seed))?;
             }
         }
         Ok(hash.finish())

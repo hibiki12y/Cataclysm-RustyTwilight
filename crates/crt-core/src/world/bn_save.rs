@@ -795,6 +795,9 @@ impl BnSave {
         }
         let mut remaining = nearby::MAX_ITEMS;
         for area in self.native_areas() {
+            remaining = remaining
+                .checked_sub(area.crop_count())
+                .context("too many BN items")?;
             if self.includes_actors() {
                 for count in area.stock_counts() {
                     remaining = remaining

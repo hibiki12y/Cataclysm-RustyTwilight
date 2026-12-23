@@ -6,7 +6,8 @@
 //! positions of that area. A further kind of record adds one field to both
 //! structs and its checks to [`Extras::validate`]. A field stays out of the
 //! save while it is empty.
-use super::{offset, Abs, BnSave};
+use super::{crops::Planted, offset, valid_id, Abs, BnSave};
+use crate::world::gates;
 use crate::Point;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,9 @@ pub(super) struct Extras {
     furniture_vars: TileVars,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     terrain_vars: TileVars,
+    /// The seeds under the plants of this area.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) crops: Vec<(Point, Planted)>,
 }
 
 fn order(p: Point) -> (u16, u16) {
@@ -50,7 +54,7 @@ fn order(p: Point) -> (u16, u16) {
 }
 
 /// Every square comes once and after the squares to the north and west.
-fn ordered(list: &TileVars) -> bool {
+fn ordered<T>(list: &[(Point, T)]) -> bool {
     list.windows(2)
         .all(|pair| order(pair[0].0) < order(pair[1].0))
 }
@@ -77,6 +81,10 @@ impl Extras {
         read_vars(at, rows.terrain_vars, &mut self.terrain_vars)
     }
 
+    pub(super) fn add_crops(&mut self, crops: Vec<(Point, Planted)>) {
+        self.crops.extend(crops);
+    }
+
     /// Call this after the last submap. None when no square has a record.
     pub(super) fn finish(mut self) -> Result<Option<Self>> {
         for list in [&mut self.furniture_vars, &mut self.terrain_vars] {
@@ -85,6 +93,8 @@ impl Extras {
             // A look at a square creates an empty set in BN.
             list.retain(|(_, vars)| !vars.is_empty());
         }
+        self.crops.sort_by_key(|row| order(row.0));
+        ensure!(ordered(&self.crops), "invalid or duplicate BN crop");
         Ok((self != Self::default()).then_some(self))
     }
 
@@ -96,6 +106,14 @@ impl Extras {
                 "invalid or duplicate BN tile variables"
             );
         }
+        ensure!(
+            ordered(&self.crops)
+                && self
+                    .crops
+                    .iter()
+                    .all(|(p, crop)| saved(*p) && valid_id(crop.seed())),
+            "invalid or duplicate BN crop"
+        );
         Ok(())
     }
 }
@@ -109,6 +127,10 @@ impl BnSave {
         let mut left = MAX_BYTES;
         for extras in self.extras() {
             ensure!(self.in_wave(2), "BN extras need the rules of wave 2");
+            ensure!(
+                extras.crops.is_empty() || self.in_wave(gates::B_PLANTED_CROPS),
+                "BN crops need newer rules"
+            );
             left = left
                 .checked_sub(serde_json::to_string(extras)?.len())
                 .context("BN tile variables are too long")?;

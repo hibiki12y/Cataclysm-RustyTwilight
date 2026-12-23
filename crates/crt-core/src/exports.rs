@@ -160,6 +160,7 @@ pub use crate::world::CombatReport;
 pub use crate::world::Combatant;
 pub use crate::world::Corpse;
 pub use crate::world::Crop;
+pub use crate::world::{Before, Taint};
 pub use crate::world::CropStage;
 pub use crate::world::DamageReport;
 pub use crate::world::DeployedRobot;

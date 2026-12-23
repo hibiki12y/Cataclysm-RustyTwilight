@@ -303,6 +303,10 @@ impl Nearby {
         }
         if let Some(extras) = &self.extras {
             extras.validate(saved)?;
+            ensure!(
+                extras.crops.iter().all(|(at, _)| !stacks.contains(at)),
+                "invalid or duplicate BN crop"
+            );
         }
         Ok(())
     }
@@ -339,7 +343,7 @@ impl Nearby {
                 let raw: Vec<Raw> = serde_json::from_slice(&bytes)
                     .with_context(|| format!("invalid BN map {path}"))?;
                 ensure!((1..=4).contains(&raw.len()), "invalid BN submap group");
-                for sm in raw {
+                for mut sm in raw {
                     let [sx, sy, sz] = sm.coordinates;
                     ensure!(
                         (29..=30).contains(&sm.version)
@@ -351,6 +355,13 @@ impl Nearby {
                         .context("BN submap outside import")?;
                     conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
                     extras.read_submap(at, sm.extras)?;
+                    ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
+                    extras.add_crops(crops::take_seeds(
+                        at,
+                        &mut sm.furniture,
+                        &mut sm.items,
+                        inventory,
+                    )?);
                     let terrain = sm
                         .terrain
                         .into_iter()
@@ -374,7 +385,6 @@ impl Nearby {
                     for vehicle in sm.vehicles {
                         area.fleet.push(vehicle.parse(at, inventory)?);
                     }
-                    ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
                     for row in sm.items.chunks_exact(3) {
                         let pos = offset(
                             at,
@@ -575,6 +585,7 @@ impl BnSave {
         let mut warnings = std::mem::take(&mut save.warnings);
         journal.resolve(&mut source, &body, data, &save, &mut warnings)?;
         save.missions = Some(journal);
+        save.settle_crops(data)?;
         save.age_queued_spawns(data)?;
         save.warnings = warnings;
         save.read_lesson(&body["player"]);
@@ -698,6 +709,9 @@ impl BnSave {
         if let Some(counts) = self.tile_vars_info() {
             info["tile_vars"] = counts;
         }
+        if let Some(count) = self.crops_info() {
+            info["crops"] = json!(count);
+        }
         if self.radiation().is_some() {
             let mut counts = std::collections::BTreeMap::<i32, u64>::new();
             for floor in self.native_areas() {
@@ -739,6 +753,7 @@ impl BnSave {
     pub fn build_nearby_with_seed<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         self.validate()?;
         self.validate_dropped_ammo(data)?;
+        self.validate_crops(data)?;
         let area = self.nearby.as_ref().context("no BN world")?;
         let at = area
             .local(self.position.context("no BN position")?)
@@ -749,8 +764,10 @@ impl BnSave {
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
         self.validate()?;
         self.validate_dropped_ammo(world.map.catalog())?;
+        self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        self.plant_crops(&mut next)?;
         next.tend_fuses();
         if let Some(clock) = self.native_evolution() {
             next.start_native_evolution(clock);

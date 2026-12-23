@@ -4,8 +4,32 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{point, Settlement, Site, Tile, World};
+use super::{growable, point, Settlement, Site, Tile, World, SECOND};
 use crate::{Cell, Map};
+
+/// Compare the saved crops with those of the fresh world from the import. A
+/// crop of the import can only disappear, or give its square to a sown one.
+fn check_crops(fresh: &Settlement, saved: &Settlement) -> Result<()> {
+    for (id, zone) in &saved.zones {
+        let start = fresh.zones.get(id);
+        for (i, crop) in &zone.crops {
+            let first = start.and_then(|s| s.crops.get(i));
+            let ok = match (crop.before, first) {
+                (Some(before), Some(first)) => {
+                    first.before == Some(before)
+                        && first.seed == crop.seed
+                        && first.planted_at == crop.planted_at
+                }
+                (Some(_), None) => false,
+                // Sowing takes 30 s before the seed goes into the soil.
+                (None, Some(first)) if first.before.is_some() => crop.planted_at >= 30 * SECOND,
+                (None, _) => true,
+            };
+            ensure!(ok, "BN crop changed");
+        }
+    }
+    Ok(())
+}
 
 impl<'a> World<'a> {
     pub(in crate::world) fn restore_settlement<'b>(
@@ -25,16 +49,27 @@ impl<'a> World<'a> {
                     && saved.zones.keys().map(String::as_str).eq(ids),
                 "settlement rules or zones changed"
             );
+            check_crops(current, saved)?;
             let networks = super::network::Networks::restore(
                 current.networks.as_ref(),
                 saved.networks.as_ref(),
                 self.elapsed_moves,
             )?;
-            self.settlement = Some(Settlement {
+            let mut restored = Settlement {
                 networks,
                 calendar: current.calendar,
                 ..saved.clone()
-            });
+            };
+            for (id, zone) in &mut restored.zones {
+                if let Some(fresh) = current.zones.get(id) {
+                    zone.imported = fresh
+                        .crops
+                        .iter()
+                        .filter_map(|(&i, crop)| crop.before.map(|_| i))
+                        .collect();
+                }
+            }
+            self.settlement = Some(restored);
         }
         Ok(())
     }
@@ -109,13 +144,39 @@ impl<'a> World<'a> {
         site.restore_overhead(map, collapses)?;
         for (&i, crop) in &site.crops {
             ensure!(
-                i < len
-                    && crop.expected(map, s.calendar, now) == Some(crop.stage)
-                    && map
-                        .at(point(map, i))
-                        .and_then(|c| c.furniture)
-                        .is_some_and(|f| f.id == crop.stage.furniture()),
+                i < len && crop.expected(map, s.calendar, now) == Some(crop.stage),
                 "invalid planted crop"
+            );
+            let here = map.at(point(map, i)).and_then(|c| c.furniture);
+            let grown = match crop.before {
+                None => map.catalog().furniture(crop.stage.furniture()),
+                // BN's own chain, from what the square had before the edits.
+                Some(_) => {
+                    let original = match site.changes.get(&i) {
+                        Some(edit) => edit.original.furniture.as_deref(),
+                        None => here.map(|f| f.id.as_str()),
+                    };
+                    original
+                        .and_then(|id| map.catalog().furniture(id))
+                        .and_then(|from| crop.furniture(map.catalog(), from, crop.stage))
+                }
+            };
+            ensure!(
+                here.zip(grown).is_some_and(|(a, b)| a.id == b.id),
+                "invalid planted crop"
+            );
+        }
+        // Whatever removes a crop also changes its furniture, so a plant of
+        // the import without a record was damaged.
+        for &i in &site.imported {
+            ensure!(
+                site.crops.contains_key(&i)
+                    || !(i < len
+                        && map
+                            .at(point(map, i))
+                            .and_then(|c| c.furniture)
+                            .is_some_and(|f| growable(map.catalog(), f))),
+                "BN crop changed"
             );
         }
         // Legacy saves keep one balance per floor. Network saves keep
