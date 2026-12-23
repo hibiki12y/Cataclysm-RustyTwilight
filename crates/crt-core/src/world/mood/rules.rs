@@ -167,7 +167,10 @@ mod tests {
         // Values that a mod may write stay inside the integers.
         assert_eq!(step_towards(-1, i32::MAX), 0);
         assert_eq!(step_towards(i32::MAX, i32::MIN), i32::MAX - 1);
-        assert_eq!(healing(50, [factor(i32::MAX, i32::MAX, 3)].into_iter()), u16::MAX);
+        assert_eq!(
+            healing(50, [factor(i32::MAX, i32::MAX, 3)].into_iter()),
+            u16::MAX
+        );
         assert_eq!(healing(50, [factor(i32::MIN, i32::MIN, 3)].into_iter()), 0);
     }
 }

@@ -886,8 +886,10 @@ fn a_vehicle_blames_its_driver() {
     assert!(!feels(&w, moose).2);
     // It stands still for the car to reach it.
     w.zombies[moose].charge_moves(100_000);
-    w.vehicle_action(id, crate::vehicles::VehicleAction::Board).unwrap();
-    w.vehicle_action(id, crate::vehicles::VehicleAction::Start).unwrap();
+    w.vehicle_action(id, crate::vehicles::VehicleAction::Board)
+        .unwrap();
+    w.vehicle_action(id, crate::vehicles::VehicleAction::Start)
+        .unwrap();
     let drive = crate::vehicles::VehicleAction::Drive {
         steer: 0,
         throttle: 1,

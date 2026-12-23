@@ -835,10 +835,7 @@ impl super::Catalog {
     /// What the monster faction `name` thinks of the faction `of`. The load
     /// has refused a faction with a cycle for every species.
     pub(crate) fn faction_relation(&self, name: &str, of: &str) -> crate::FactionRelation {
-        self.monsters
-            .factions
-            .between(name, of)
-            .unwrap_or_default()
+        self.monsters.factions.between(name, of).unwrap_or_default()
     }
 }
 

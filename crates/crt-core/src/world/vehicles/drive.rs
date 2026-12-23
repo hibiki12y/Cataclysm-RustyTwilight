@@ -444,10 +444,7 @@ impl World<'_> {
                     let hit = self.land_harm(index, by, |world| {
                         world.finish_strike(index, u32::from(damage) * 2)
                     });
-                    ensure!(
-                        hit != Outcome::Blocked,
-                        "blocked collision loot"
-                    );
+                    ensure!(hit != Outcome::Blocked, "blocked collision loot");
                 }
                 if let Some(other) = self.vehicle_at(at).filter(|o| o.id != v.id) {
                     let mut other = other.clone();

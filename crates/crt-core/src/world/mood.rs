@@ -783,9 +783,7 @@ impl World<'_> {
     fn hear(&mut self, index: usize, def: &MonsterDefinition, second: u64) {
         let afraid = def.fear_triggers.contains("SOUND");
         let actor = &self.zombies[index];
-        if !actor.flagged(def, "HEARS")
-            || !(afraid || def.traits.temper.anger.contains("SOUND"))
-        {
+        if !actor.flagged(def, "HEARS") || !(afraid || def.traits.temper.anger.contains("SOUND")) {
             return;
         }
         let end = second * SECOND;
@@ -837,9 +835,9 @@ impl World<'_> {
         let grouped = self.zombies[index].flagged(def, "GROUP_MORALE");
         // Spare the sight of a species that the plan cannot move.
         if !grouped
-            && !PLANNED.iter().any(|&t| {
-                def.traits.temper.anger.contains(t) || def.fear_triggers.contains(t)
-            })
+            && !PLANNED
+                .iter()
+                .any(|&t| def.traits.temper.anger.contains(t) || def.fear_triggers.contains(t))
         {
             return;
         }
@@ -966,9 +964,9 @@ impl World<'_> {
                 }
             }
         }
-        if let Some(target) = target.filter(|_| {
-            anger_at("PLAYER_WEAK") && def.player_relation != FactionRelation::Friendly
-        }) {
+        if let Some(target) = target
+            .filter(|_| anger_at("PLAYER_WEAK") && def.player_relation != FactionRelation::Friendly)
+        {
             let percent = match target {
                 Target::Survivor => self.survivor_health_percent(),
                 Target::Resident(id) => self.resident_health_percent(id),
@@ -1003,9 +1001,7 @@ impl World<'_> {
             return 100;
         };
         match npc.profile().and_then(|p| p.parts.as_ref()) {
-            Some(parts) => {
-                rules::hp_percentage(parts.iter().map(|(part, p)| (part, p.hp, p.max)))
-            }
+            Some(parts) => rules::hp_percentage(parts.iter().map(|(part, p)| (part, p.hp, p.max))),
             None => u32::from(npc.hp) * 100 / u32::from(npc.max_hp().max(1)),
         }
     }
