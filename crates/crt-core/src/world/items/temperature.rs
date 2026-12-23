@@ -178,6 +178,13 @@ impl World<'_> {
         }
     }
 
+    /// Food inside the item `id`, at any depth.
+    fn aging_inside(&self, id: u64) -> Vec<u64> {
+        let tree = self.items.nested.descendants(id).into_iter();
+        tree.filter(|&child| self.items.nested.get(child).is_some_and(|b| b.ages(self)))
+            .collect()
+    }
+
     /// Use the climate and operating appliances from the beginning of this
     /// interval, before weather and grid updates switch to the next minute.
     pub(in crate::world) fn advance_food_temperature(&mut self, start: u64) {
@@ -190,21 +197,30 @@ impl World<'_> {
         let moves = i128::from(self.elapsed_moves - start);
         let correction = |t: FoodTemperature| moves * (i128::from(t.rot_per_hour) - HOUR);
         let mut active = Vec::new();
+        // Food inside an item has the place of the outermost item.
+        let mut inside = Vec::new();
         for (&id, b) in &self.items.batches {
-            if b.ages(self) {
-                active.push((
-                    id,
-                    correction(self.food_temperature_at(self.active_zone(), b.position, false)),
-                ));
+            let children = self.aging_inside(id);
+            if b.ages(self) || !children.is_empty() {
+                let delta =
+                    correction(self.food_temperature_at(self.active_zone(), b.position, false));
+                if b.ages(self) {
+                    active.push((id, delta));
+                }
+                inside.extend(children.into_iter().map(|child| (child, delta)));
             }
         }
         for (zone, parked) in &self.zones.parked {
             for (&id, b) in &parked.ground.batches {
-                if b.ages(self) {
+                let children = self.aging_inside(id);
+                if b.ages(self) || !children.is_empty() {
                     let delta = correction(self.food_temperature_at(zone, b.position, false));
-                    if delta != 0 {
+                    if delta != 0 && b.ages(self) {
                         *clock.parked.entry(id).or_default() += delta;
                     }
+                    // The nested table is not part of the shared floor, so
+                    // its correction does not wait in the clock.
+                    inside.extend(children.into_iter().map(|child| (child, delta)));
                 }
             }
         }
@@ -221,7 +237,9 @@ impl World<'_> {
         for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
             if refrigerated {
                 for (&id, &part) in v.cargo.iter().zip(&v.cargo_parts) {
-                    if !self.items.cargo[&id].ages(self) {
+                    let children = self.aging_inside(id);
+                    let ages = self.items.cargo[&id].ages(self);
+                    if !ages && children.is_empty() {
                         continue;
                     }
                     let current =
@@ -235,7 +253,10 @@ impl World<'_> {
                         delta += i128::from(*at - start)
                             * (i128::from(cooled.rot_per_hour) - i128::from(current.rot_per_hour));
                     }
-                    cargo.push((id, delta));
+                    if ages {
+                        cargo.push((id, delta));
+                    }
+                    inside.extend(children.into_iter().map(|child| (child, delta)));
                 }
                 continue;
             }
@@ -249,6 +270,7 @@ impl World<'_> {
                 if self.items.cargo[&id].ages(self) {
                     cargo.push((id, delta));
                 }
+                inside.extend(self.aging_inside(id).into_iter().map(|child| (child, delta)));
             }
         }
         for (id, delta) in active {
@@ -256,6 +278,13 @@ impl World<'_> {
                 .batches
                 .get_mut(&id)
                 .expect("active food")
+                .rot_delta += delta;
+        }
+        for (id, delta) in inside {
+            self.items
+                .nested
+                .get_mut(id)
+                .expect("nested food")
                 .rot_delta += delta;
         }
         for (id, delta) in cargo {

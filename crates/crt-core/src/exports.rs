@@ -276,6 +276,7 @@ pub use crate::world::TrapEffect;
 pub use crate::world::TrapEvent;
 pub use crate::world::TrapOutcome;
 pub use crate::world::UseDenial;
+pub use crate::world::{NestDenial, NestReport, NestedItem};
 pub use crate::world::UseReport;
 pub use crate::world::Visibility;
 pub use crate::world::WaterPurification;

@@ -33,5 +33,7 @@ mod layering;
 mod liquids;
 #[path = "../loot.rs"]
 mod loot;
+#[path = "../nesting.rs"]
+mod nesting;
 #[path = "../transfer.rs"]
 mod transfer;

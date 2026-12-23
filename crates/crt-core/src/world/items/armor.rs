@@ -134,6 +134,7 @@ impl World<'_> {
     pub(in crate::world) fn destroy_armor(&mut self, id: u64) {
         debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
         self.items.worn.remove(id);
+        self.spill_at_item(id);
         self.items.consume_one(id);
     }
 

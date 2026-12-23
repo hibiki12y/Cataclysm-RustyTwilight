@@ -114,8 +114,18 @@ impl World<'_> {
             .any(|&(_, interval)| now / interval != from / interval);
         // BN remembers that the carrier processed this item even between
         // ticks. Do not walk the entire map when no such item is carried.
-        if !due && !cells.iter().any(|&(kind, _)| self.count(kind) > 0) {
+        let inside = self.nested_carried(&cells);
+        if !due && inside.is_empty() && !cells.iter().any(|&(kind, _)| self.count(kind) > 0) {
             return;
+        }
+        // Items inside others are processed like the outermost one.
+        let nested: Vec<u64> = self.items.nested.batches().map(|(id, _)| id).collect();
+        for id in nested {
+            let carried = self.carries_root(id);
+            if due || carried {
+                let batch = self.items.nested.get_mut(id).expect("nested cell");
+                batch.recharge(data, from, now, carried);
+            }
         }
         for batch in self.items.batches.values_mut() {
             if due || batch.position.is_none() {
@@ -142,6 +152,24 @@ impl World<'_> {
                 }
             }
         }
+    }
+
+    /// Whether the outermost item around `id` is in the pocket, not on a
+    /// floor or in cargo.
+    fn carries_root(&self, id: u64) -> bool {
+        let root = self.items.nested.root(id);
+        self.items
+            .batches
+            .get(&root)
+            .is_some_and(|b| b.position.is_none())
+    }
+
+    /// Self-charging cells inside items in the pocket.
+    fn nested_carried(&self, cells: &[(Item, u64)]) -> Vec<u64> {
+        let all = self.items.nested.batches();
+        all.filter(|(id, b)| cells.iter().any(|c| c.0 == b.kind) && self.carries_root(*id))
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// A working BN charging station can hold several different batteries.

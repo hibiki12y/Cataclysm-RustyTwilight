@@ -190,7 +190,7 @@ impl World<'_> {
         ensure!(
             !it.equipped
                 && !def.liquid
-                && self.contents(id).is_none()
+                && !self.holds_items(id)
                 && !self.items.ammo.loads.contains_key(&id)
                 && !self.items.ammo.has_attachments(id)
                 && !def.flags.contains("NO_DROP")
