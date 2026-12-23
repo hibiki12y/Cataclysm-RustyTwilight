@@ -2,9 +2,7 @@
 //! leaves in the saved report.
 
 use anyhow::{Context, Result};
-use crt_core::{
-    overmap::LevelCoord, Construction, Point, Takedown, TakedownFailure, Takedowned, World,
-};
+use crt_core::{Construction, Point, Takedown, TakedownFailure, Takedowned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -98,14 +96,23 @@ impl HomesteadMenu {
     }
 
     /// Put the cursor on the way to take this square apart, if there is one.
+    /// A building that the player has moved to stays selected.
     pub(super) fn start_on_takedown(&mut self, game: &Mission) {
         if self.input != HomesteadInput::Build || !self.filter.is_empty() {
             return;
         }
+        let chosen = self.index != 0
+            && !self
+                .rows(game)
+                .get(self.index)
+                .is_some_and(|r| r.takedown());
         let here = self.square(game).and_then(|p| game.world.takedown_here(p));
-        let row = here.and_then(|plan| number(game, &plan.id).ok());
-        self.index = row.unwrap_or(0);
-        self.detail = 0;
+        if let Some(row) = here.and_then(|plan| number(game, &plan.id).ok()) {
+            if !chosen {
+                self.index = row;
+                self.detail = 0;
+            }
+        }
     }
 }
 
@@ -122,22 +129,16 @@ pub struct TakedownNote {
 }
 
 impl TakedownNote {
-    pub(super) fn new(world: &World, done: &Takedowned) -> Self {
-        let level = |zone: &str| LevelCoord::from_zone_id(zone).map_or(0, |c| c.z);
-        let here = level(world.active_zone());
-        let mut note = Self {
+    pub(super) fn new(done: &Takedowned) -> Self {
+        // A mod can name absurd counts, so the totals stop at the top.
+        let total = |amounts: &mut dyn Iterator<Item = u32>| amounts.fold(0, u32::saturating_add);
+        let on = |above| done.pieces.iter().filter(move |p| p.above == above);
+        Self {
+            placed: total(&mut on(false).map(|p| p.amount)),
+            above: total(&mut on(true).map(|p| p.amount)),
+            lost: total(&mut done.lost.iter().map(|row| row.1)),
             failed: done.failed,
-            lost: done.lost.iter().map(|row| row.1).sum(),
-            ..Self::default()
-        };
-        for piece in &done.pieces {
-            if level(&piece.zone) > here {
-                note.above += piece.amount;
-            } else {
-                note.placed += piece.amount;
-            }
         }
-        note
     }
 
     pub(crate) fn valid(self) -> bool {

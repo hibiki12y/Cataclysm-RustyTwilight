@@ -364,7 +364,7 @@ impl Mission<'_> {
                 } else {
                     next.construct(target, plan.id(), &training.skills, recipes)?
                 };
-                takedown = done.takedown.map(|d| TakedownNote::new(&next, &d));
+                takedown = done.takedown.map(|d| TakedownNote::new(&d));
                 done.completed
             }
             Till => {

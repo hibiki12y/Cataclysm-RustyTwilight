@@ -81,10 +81,21 @@ impl View {
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let data = world.map().catalog();
         let cell = world.map().at(target).expect("adjacent work site");
+        // Completion takes apart what stands there, also when that is a
+        // chair on the terrain of the plan. A square that the plan does not
+        // fit shows what the plan is for.
+        let fits = plan
+            .pre_terrain
+            .as_ref()
+            .map_or(true, |id| *id == cell.terrain.id)
+            && plan
+                .pre_furniture
+                .as_ref()
+                .map_or(true, |id| cell.furniture.is_some_and(|f| f.id == *id));
         let block = match (&plan.pre_furniture, &plan.pre_terrain) {
-            (Some(id), _) => data.furniture_takedown(id),
-            (None, Some(id)) => data.terrain_takedown(id),
-            (None, None) => match cell.furniture {
+            (Some(id), _) if !fits => data.furniture_takedown(id),
+            (None, Some(id)) if !fits => data.terrain_takedown(id),
+            _ => match cell.furniture {
                 Some(f) => data.furniture_takedown(&f.id),
                 None => data.terrain_takedown(&cell.terrain.id),
             },

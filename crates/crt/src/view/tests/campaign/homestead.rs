@@ -255,3 +255,59 @@ fn an_unsupported_construction_is_named() {
         assert!(screen.contains(text), "{screen}");
     });
 }
+
+/// Choosing a direction keeps the building that the player has selected, also
+/// in a campaign of an earlier release, and puts an untouched cursor on the
+/// take-apart plan. Why: the cursor picks what `.` starts. How: move the
+/// cursor and then look at a chair and at empty ground.
+#[test]
+fn a_direction_keeps_the_chosen_building() {
+    let mut older = plot();
+    older.replay("|bjj").unwrap();
+    for keys in ["1", "6", "4"] {
+        older.replay(keys).unwrap();
+        assert_eq!(older.homestead.index, 2, "{keys}");
+    }
+    let mut game = takedown_plot();
+    game.replay("|bjj").unwrap();
+    for keys in ["4", "6", "8"] {
+        game.replay(keys).unwrap();
+        assert_eq!(game.homestead.index, 2, "{keys}");
+    }
+    // Close the menu and open it again with an untouched cursor.
+    game.replay("||6b").unwrap();
+    assert!(game.homestead.index >= 549, "{}", game.homestead.index);
+    game.replay("4").unwrap();
+    assert!(game.homestead.index >= 549, "{}", game.homestead.index);
+}
+
+/// The panel lists the pieces of what stands on the square. Why: completion
+/// takes apart the chair, not the console under it, as in BN. How: select the
+/// console plan on a chair that stands on a console.
+#[test]
+fn the_panel_shows_the_pieces_of_the_furniture_on_top() {
+    let mut game = takedown_plot();
+    let (data, _) = populated_catalog();
+    let console = data.terrain("t_console").unwrap();
+    let chair = data.furniture("f_chair").unwrap();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".....", ".....", "...c.", ".....", "....."],
+        "fill_ter": "t_dirt",
+        "terrain": {"c": console.id}, "furniture": {"c": chair.id}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let mut profile = game.mission.character().unwrap().clone();
+    profile.skills.insert("electronics".into(), 8);
+    profile.skills.insert("fabrication".into(), 8);
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    game.mission.world = world;
+    game.replay("|6b/constr_remove_t_console.").unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("constr_remove_t_console"), "{screen}");
+        assert!(screen.contains("2x4 4"), "{screen}");
+    });
+}

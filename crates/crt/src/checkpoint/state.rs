@@ -642,6 +642,57 @@ mod tests {
         }
     }
 
+    /// A take-apart report is saved with its numbers, and one that no job
+    /// could leave is refused. Why: a checkpoint stores the report. How: give
+    /// the report of a real campaign a note, then break one rule at a time.
+    #[test]
+    fn a_takedown_report_is_saved_and_checked() {
+        use crate::controls::{HomesteadInput, TakedownNote};
+        use crate::mission::Start;
+        use crt_core::TakedownFailure;
+        let (data, maps) = crate::client::tests::checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps)).unwrap());
+        session.replay("|7v.").unwrap();
+        let bytes = checkpoint::encode(data, &session).unwrap();
+        type Edit = fn(&mut crate::controls::HomesteadReport);
+        let load = |edit: Edit| {
+            let mut file: FileContents = serde_json::from_slice(&bytes).unwrap();
+            let state = file.game.state.as_mut().unwrap();
+            let report = state.homestead_report.as_mut().unwrap();
+            report.input = HomesteadInput::Build;
+            report.takedown = Some(TakedownNote {
+                placed: 12,
+                above: 3,
+                lost: 1,
+                failed: None,
+            });
+            edit(report);
+            file.checksum = checksum(&serde_json::to_vec(&file.game).unwrap());
+            checkpoint::decode_with_maps(&serde_json::to_vec(&file).unwrap(), data, maps)
+        };
+        let restored = load(|_| {}).unwrap();
+        let note = restored.mission.homestead_report().unwrap().takedown;
+        assert_eq!(note.map(|n| (n.placed, n.above, n.lost)), Some((12, 3, 1)));
+        let edits: [Edit; 3] = [
+            |r| r.input = HomesteadInput::Switch,
+            |r| r.completed = false,
+            |r| r.takedown.as_mut().unwrap().failed = Some(TakedownFailure::NoBlock),
+        ];
+        for edit in edits {
+            let error = load(edit).err().unwrap();
+            assert!(
+                format!("{error:#}").contains("invalid homestead report"),
+                "{error:#}"
+            );
+        }
+    }
+
     /// Re-checksum both setting changes and roster edits. Neither opening
     /// a campaign nor changing its save revision can silently add a horde.
     #[test]
