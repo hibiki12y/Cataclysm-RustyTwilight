@@ -195,6 +195,9 @@ pub(super) struct Condition {
     storm: StormEffects,
     #[serde(skip)]
     storm_fault: Option<String>,
+    /// `sun_intensity` is normal or high, which a lens needs.
+    #[serde(skip)]
+    sunny: bool,
 }
 impl Condition {
     pub(super) fn read(mut row: Value) -> Result<Self> {
@@ -222,7 +225,9 @@ impl Condition {
             Ok(storm) => (storm, None),
             Err(fault) => (StormEffects::default(), Some(format!("{fault:#}"))),
         };
+        let sunny = matches!(row["sun_intensity"].as_str(), Some("normal" | "high"));
         Ok(Self {
+            sunny,
             precipitation,
             storm,
             storm_fault,
@@ -287,6 +292,11 @@ impl StormSky<'_> {
 const STORM_GEAR: [&str; 4] = ["DEAF", "RAINPROOF", "RAIN_PROTECT", "WATERPROOF"];
 
 impl Catalog {
+    /// Whether the sun of this weather is strong enough for a lens.
+    pub(crate) fn sunny_weather(&self, id: &str) -> bool {
+        self.climate.types.get(id).is_some_and(|w| w.sunny)
+    }
+
     pub(crate) fn storm_sky(&self, calendar: Calendar, seed: u64) -> StormSky<'_> {
         StormSky {
             catalog: self,

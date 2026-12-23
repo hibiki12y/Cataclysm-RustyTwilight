@@ -626,7 +626,7 @@ impl World<'_> {
                 job = old.clone();
             }
         }
-        self.advance_activity(budget.min(job.total - job.worked))?;
+        self.advance_tending_activity(budget.min(job.total - job.worked))?;
         job.worked += u32::try_from(self.elapsed_moves - started)?;
         let workshop = self.items.workshop.as_mut().unwrap();
         workshop.job = None;

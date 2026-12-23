@@ -77,9 +77,10 @@ pub(crate) use food::duration;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub(crate) use items::RobotUse;
+pub(crate) use items::{after_turn, sun_power, turns, Fuel};
 pub use items::{
-    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
-    SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
+    BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, Instrument, ItemDefinition,
+    SetTransform, SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};

@@ -132,7 +132,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::SetTransform(set) => Some(&set.change),
         UseRule::SetTransformed(set) => Some(&set.change),
         UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
-        UseRule::Untyped | UseRule::Invalid(_) => None,
+        UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }
 

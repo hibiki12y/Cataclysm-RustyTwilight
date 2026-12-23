@@ -15,6 +15,8 @@ mod container_definitions;
 mod crafting;
 #[path = "../filled_weapon.rs"]
 mod filled_weapon;
+#[path = "../firestarting.rs"]
+mod firestarting;
 #[path = "../food_temperature.rs"]
 mod food_temperature;
 #[path = "../gear.rs"]

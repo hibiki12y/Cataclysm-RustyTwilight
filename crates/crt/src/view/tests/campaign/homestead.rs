@@ -184,3 +184,53 @@ fn homestead_validates_search_and_move_independently() {
     assert!(game.homestead.valid(&game.mission, Mode::Move));
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
+
+/// A new game lights a fire by the job: the panel names BN's refusal, one key
+/// press lights a stick with a lighter and the replay does the same.
+#[test]
+fn a_new_game_lights_a_fire_from_the_homestead_panel() {
+    let mut game = plot();
+    let world = &mut game.mission.world;
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_environment(Calendar::default(), 42).unwrap();
+    let (data, _) = populated_catalog();
+    let lighter = world
+        .give_starting_item(data.item_kind("lighter").unwrap())
+        .unwrap();
+    world.set_initial_charge(lighter, 20).unwrap();
+    let initial = game.mission.clone();
+    game.replay("|l6").unwrap();
+    screens(&game, |lang, screen| {
+        let refused = lang.text(
+            "불을 붙일 것이 없습니다.",
+            "There's nothing to light there.",
+        );
+        assert!(screen.contains(refused), "{screen}");
+    });
+    assert!(game.key('.').is_err());
+    let at = Point { x: 3, y: 2 };
+    game.mission.world.place_item_by_id(at, "stick", 1).unwrap();
+    screens(&game, |lang, screen| {
+        let ready = lang.text("선택한 칸에 불을 붙입니다.", "Light a fire there.");
+        assert!(screen.contains(ready), "{screen}");
+    });
+    game.key('.').unwrap();
+    let report = game.mission.homestead_report().unwrap();
+    assert!(report.completed);
+    assert_eq!(report.moves, 500);
+    assert_eq!(
+        game.mission.world.field_at(at, crt_core::FieldKind::Fire),
+        1
+    );
+    let mut replay = Session::new(initial);
+    replay
+        .mission
+        .world
+        .place_item_by_id(at, "stick", 1)
+        .unwrap();
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(replay.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
+}

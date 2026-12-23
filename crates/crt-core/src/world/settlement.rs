@@ -591,6 +591,7 @@ impl<'a> World<'a> {
         let f = a.furniture.context("no furniture")?;
         ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
+        self.carry_fire(from, to);
         self.set_site_tile(from, a);
         self.edit_site(to, b);
         self.noise(to, 65, self.elapsed_moves);

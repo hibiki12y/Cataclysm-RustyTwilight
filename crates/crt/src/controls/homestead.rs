@@ -442,6 +442,7 @@ impl Mission<'_> {
                 true
             }
             Bash => next.bash_at(target)?,
+            Light if next.lights_by_job() => next.light_by_job(target, u32::MAX)?,
             Light => {
                 next.ignite_at(target)?;
                 true

@@ -438,11 +438,16 @@ impl World<'_> {
     }
 
     fn daylight(&self) -> u8 {
-        self.senses.as_ref().map_or(100, |s| {
+        self.sky_light().max(1.) as u8
+    }
+
+    /// BN `natural_light_level` above ground, before it is cut for sight.
+    pub(in crate::world) fn sky_light(&self) -> f32 {
+        self.senses.as_ref().map_or(100., |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
             let sky = self.lightning_glow().map_or(sky, |glow| sky.max(glow));
             let light = sky + self.weather().map_or(0., |w| f32::from(w.light_modifier));
-            self.event_light(light).max(1.) as u8
+            self.event_light(light)
         })
     }
 

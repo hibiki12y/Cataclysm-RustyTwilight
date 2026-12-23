@@ -13,6 +13,7 @@ pub use actions::{
     DrugUse, EffectDose, Instrument, SetTransform, SetTransformed, SkillPractice, Transform,
     UseAction, UseActions, UseRule,
 };
+pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;

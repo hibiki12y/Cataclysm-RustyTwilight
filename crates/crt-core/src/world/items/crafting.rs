@@ -236,7 +236,7 @@ impl World<'_> {
             self.craft_preview(recipes, id, batch)?;
             let before = self.elapsed_moves;
             if interruptible {
-                self.advance_activity(step.min(moves))?;
+                self.advance_tending_activity(step.min(moves))?;
             } else {
                 self.advance_time(step.min(moves))?;
             }

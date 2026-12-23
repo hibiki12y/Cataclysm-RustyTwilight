@@ -158,7 +158,7 @@ impl World<'_> {
         let start = self.elapsed_moves;
         self.noise(p, 72, start);
         let rate = self.construction_rate();
-        self.advance_activity(remaining.min(budget))?;
+        self.advance_tending_activity(remaining.min(budget))?;
         let moves = (self.elapsed_moves - start) as u32;
         job.worked += moves;
         job.bonus += u64::from(rate - 100) * u64::from(moves);

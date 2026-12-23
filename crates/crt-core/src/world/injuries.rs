@@ -430,6 +430,8 @@ enum Until<'f, W> {
     Idle(&'f dyn Fn(&W) -> bool),
     /// A wait stops at the first attack, blast or rising body.
     News,
+    /// As [`Until::Idle`], for an activity during which BN refuels fires.
+    Tending(&'f dyn Fn(&W) -> bool),
 }
 
 impl World<'_> {
@@ -828,6 +830,20 @@ impl World<'_> {
         self.advance_guided_activity(moves, |_| true).map(drop)
     }
 
+    /// [`World::advance_activity`] for one of BN's activities with
+    /// `refuel_fires`, such as crafting, building or reading.
+    pub(super) fn advance_tending_activity(&mut self, moves: u32) -> Result<()> {
+        self.advance_tending(moves, |_| true).map(drop)
+    }
+
+    pub(super) fn advance_tending(
+        &mut self,
+        moves: u32,
+        available: impl Fn(&Self) -> bool,
+    ) -> Result<bool> {
+        self.advance_interval(moves, Until::Tending(&available))
+    }
+
     /// Return false when the activity was interrupted, even on its last
     /// tick. A participant who moves out of reach ends the current session.
     pub(super) fn advance_guided_activity(
@@ -846,10 +862,12 @@ impl World<'_> {
 
     fn advance_interval(&mut self, mut moves: u32, until: Until<'_, Self>) -> Result<bool> {
         let working = match until {
-            Until::Idle(available) => Some(available),
+            Until::Idle(available) | Until::Tending(available) => Some(available),
             _ => None,
         };
         let landing = matches!(until, Until::Landed);
+        // BN waits with `ACT_WAIT`, which refuels too.
+        let tends = matches!(until, Until::News | Until::Tending(_));
         let explosives = self.active_explosives().len();
         ensure!(self.hp > 0, "the survivor is dead");
         // A free mounted stair crossing still enters the landing square.
@@ -903,6 +921,7 @@ impl World<'_> {
             let slice = self.until_horde_tick(slice);
             let slice = self.until_timed_event(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
+            let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;

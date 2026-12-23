@@ -36,6 +36,7 @@ pub use crate::catalog::DurabilityStats;
 pub use crate::catalog::EffectDose;
 pub use crate::catalog::ExplosionStats;
 pub use crate::catalog::FieldKind;
+pub use crate::catalog::Firestarter;
 pub use crate::catalog::FoodStats;
 pub use crate::catalog::GameOption;
 pub use crate::catalog::GameOptions;

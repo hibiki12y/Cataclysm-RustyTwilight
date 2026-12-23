@@ -154,7 +154,7 @@ impl<'a> World<'a> {
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
             UseRule::SetTransform(rule) => self.set_transform(id, rule),
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
-            UseRule::Untyped | UseRule::Invalid(_) => None,
+            UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
 
@@ -254,7 +254,10 @@ impl<'a> World<'a> {
     pub(super) fn record_uses(&self, kind: Item, hash: &mut Fingerprint) -> Result<()> {
         for (key, action) in self.uses_of(kind).into_iter().flatten() {
             let usable = !matches!(action.rule, UseRule::Invalid(_));
-            if usable && self.use_rule(action).is_some() {
+            // A firestarter has no line in the use menu, but a job reads it.
+            let job = matches!(action.rule, UseRule::Firestarter(_))
+                && self.in_wave(gates::ITEMS_FIRESTARTING);
+            if usable && (job || self.use_rule(action).is_some()) {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
             }
         }
@@ -263,7 +266,7 @@ impl<'a> World<'a> {
 
     /// Charges in the tool itself, in the cell that a running tool holds, or
     /// in the best carried cell that fits it.
-    fn power(&self, id: u64) -> Option<(u64, u32)> {
+    pub(super) fn power(&self, id: u64) -> Option<(u64, u32)> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }
@@ -281,7 +284,7 @@ impl<'a> World<'a> {
     }
 
     /// Take charges that [`World::power`] has found.
-    fn drain(&mut self, holder: u64, charges: u32) -> bool {
+    pub(super) fn drain(&mut self, holder: u64, charges: u32) -> bool {
         if self.running_cell(holder).is_some_and(|(_, n)| n >= charges) {
             self.drain_running(holder, charges);
             return true;
@@ -340,6 +343,10 @@ impl<'a> World<'a> {
         let kind = self.items.batch(id).expect("carried tool").1.kind;
         let def = self.item_definition(kind).expect("checked tool");
         if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+            // BN `Character::has_fire` asks `can_use`, also for a lens.
+            if self.in_wave(gates::ITEMS_FIRESTARTING) {
+                return self.fire_tool_ready(id);
+            }
             return def.firestarter_moves.is_some();
         }
         self.power(id)

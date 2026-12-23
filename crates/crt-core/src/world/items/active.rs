@@ -114,7 +114,7 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
             UseRule::SetTransform(set) => &set.change,
             UseRule::SetTransformed(set) => &set.change,
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return false,
-            UseRule::Untyped | UseRule::Invalid(_) => return false,
+            UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => return false,
         };
         rule.active && rule.target == id
     })
@@ -965,6 +965,7 @@ mod tests {
                 UseRule::SetTransform(set) => &set.change,
                 UseRule::SetTransformed(set) => &set.change,
                 UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return None,
+                UseRule::Firestarter(_) => return None,
                 UseRule::Untyped | UseRule::Invalid(_) => return None,
             };
             let to = data.item_definition(&rule.target)?;
