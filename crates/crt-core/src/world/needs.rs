@@ -225,6 +225,13 @@ impl Needs {
         }
     }
 
+    /// The food poisoning of a rotten meal: `short` to `long` seconds.
+    pub(super) fn poison_by_food(&mut self, short: u32, long: u32) {
+        let span = u64::from(long.saturating_sub(short)) + 1;
+        let seconds = short + self.rolls.below(span) as u32;
+        self.sickness_seconds = self.sickness_seconds.saturating_add(seconds).min(86400);
+    }
+
     pub(super) fn ingest(&mut self, stats: FoodStats, no_bloat: bool, rates: NeedsRates) {
         self.absorb(stats, no_bloat);
         if stats.parasites > 0 && self.rolls.below(u64::from(stats.parasites)) == 0 {

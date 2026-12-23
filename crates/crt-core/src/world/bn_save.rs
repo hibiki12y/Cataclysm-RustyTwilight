@@ -244,6 +244,8 @@ struct Player {
     effects: Value,
     #[serde(default)]
     morale: Value,
+    #[serde(default)]
+    consumption_history: Value,
     focus_pool: Option<i32>,
     #[serde(default)]
     martial_arts_data: MartialArts,

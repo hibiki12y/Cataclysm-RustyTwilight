@@ -5,11 +5,14 @@
 mod alcohol;
 mod diet;
 mod drugs;
-mod history;
+pub(super) mod history;
 mod marloss;
 mod meal;
 mod smoking;
 mod stimulant;
+
+pub use diet::{MealRefusal, MealWarning, Taste};
+pub use meal::MealPreview;
 
 use super::{gates, Item, Outcome, World};
 use crate::{FoodStats, Freshness, Medicine, Needs};
@@ -84,6 +87,11 @@ const SOURCES: &[Source] = &[
             medicine.map(|(_, stats)| stats)
         },
     },
+    // INEDIBLE food that is for no animal, or for the one the survivor is.
+    Source {
+        gate: Some(gates::SM_DIET),
+        stats: |world, kind, survivor| survivor.then(|| world.wild_food(kind)).flatten(),
+    },
 ];
 
 /// BN `can_eat`.
@@ -109,13 +117,21 @@ const CAN_EAT: &[Check] = &[
                 .then_some(Outcome::Blocked)
         },
     },
+    Check {
+        gate: Some(gates::SM_DIET),
+        ask: |world, serving| world.diet_refusal(serving).map(Outcome::MealRefused),
+    },
 ];
 
 /// BN `will_eat`, after every `CAN_EAT` row.
 const WILL_EAT: &[Check] = &[
     Check {
         gate: None,
-        ask: |_, serving| (serving.freshness == Freshness::Rotten).then_some(Outcome::Spoiled),
+        // The diet rules eat rotten food after a warning.
+        ask: |world, serving| {
+            (serving.freshness == Freshness::Rotten && !world.diet_applies(serving.kind))
+                .then_some(Outcome::Spoiled)
+        },
     },
     Check {
         gate: None,
@@ -152,6 +168,12 @@ const BEFORE: &[Effect] = &[Effect {
         }
     }),
     moves: None,
+}, Effect {
+    gate: Some(gates::SM_DIET),
+    attempt: None,
+    apply: |world, serving| world.apply_rot(serving),
+    preview: Some(|world, serving, needs| world.preview_rot(serving, needs)),
+    moves: Some(|world, kind, moves| world.diet_moves(kind, moves)),
 }];
 
 /// After the nutrition.
@@ -286,12 +308,17 @@ impl World<'_> {
         if self.bypasses_stomach(serving.kind) {
             Self::med_effects(needs, serving.stats);
         } else {
-            needs.absorb(serving.stats, self.has_item_flag(serving.kind, "NO_BLOAT"));
+            let no_bloat = self.has_item_flag(serving.kind, "NO_BLOAT")
+                || self.diet_no_bloat(serving, needs);
+            needs.absorb(serving.stats, no_bloat);
         }
     }
 
     pub(in crate::world) fn digest(&mut self, serving: &Serving) {
-        let no_bloat = self.has_item_flag(serving.kind, "NO_BLOAT");
+        let no_bloat = self.has_item_flag(serving.kind, "NO_BLOAT")
+            || self
+                .needs()
+                .is_some_and(|needs| self.diet_no_bloat(serving, needs));
         let bypass = self.bypasses_stomach(serving.kind);
         let rates = self.map.catalog().needs_rates();
         let needs = self.needs.as_mut().expect("needs enabled");

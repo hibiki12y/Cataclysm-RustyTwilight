@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Serialize;
 use serde_json::Value;
 
 use super::{FoodStats, Slot};
@@ -35,6 +36,51 @@ pub struct FoodDetails {
     /// `ALLERGEN_*`, `CARNIVORE_OK` and `URSINE_HONEY`. BN keeps these flags
     /// apart from the allergen vitamins, and the two can disagree.
     pub allergens: BTreeSet<String>,
+    /// A material of the item cannot be eaten as it is.
+    pub inedible: bool,
+}
+
+/// What the passive enchantments of a mutation or an implant say about meals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub(crate) struct DietTraits {
+    pub eat_rotten: bool,
+    pub rotten_tastes_good: bool,
+    pub only_rotten: bool,
+    /// The sums of `add` and `mul` of FOOD_FUN.
+    pub fun_add: f64,
+    pub fun_mul: f64,
+}
+
+impl DietTraits {
+    /// Like `food_immunity`, only enchantments without a condition count.
+    pub(crate) fn read(enchantments: &Value) -> Self {
+        let flag = |name| super::food_immunity(enchantments, name);
+        let mut diet = Self {
+            eat_rotten: flag("EAT_ROTTEN"),
+            rotten_tastes_good: flag("EAT_ROTTEN_MORALE"),
+            only_rotten: flag("ONLY_EAT_ROTTEN"),
+            ..Self::default()
+        };
+        let entries = enchantments.as_array().into_iter().flatten();
+        let always =
+            entries.filter(|e| e.get("condition").is_none() && e.get("conditions").is_none());
+        let values = always.flat_map(|e| e["values"].as_array().into_iter().flatten());
+        for value in values.filter(|v| v["value"] == "FOOD_FUN") {
+            diet.fun_add += value["add"].as_f64().unwrap_or(0.0);
+            diet.fun_mul += value["mul"].as_f64().unwrap_or(0.0);
+        }
+        diet
+    }
+
+    pub(crate) fn join(self, other: Self) -> Self {
+        Self {
+            eat_rotten: self.eat_rotten || other.eat_rotten,
+            rotten_tastes_good: self.rotten_tastes_good || other.rotten_tastes_good,
+            only_rotten: self.only_rotten || other.only_rotten,
+            fun_add: self.fun_add + other.fun_add,
+            fun_mul: self.fun_mul + other.fun_mul,
+        }
+    }
 }
 
 impl Catalog {
@@ -292,6 +338,10 @@ impl Nutrition {
             materials,
             vitamins,
             allergens,
+            inedible: def.materials.iter().any(|id| {
+                let material = self.materials.get(id);
+                material.is_some_and(|m| m.edible != Some(true))
+            }),
         })
     }
 }
