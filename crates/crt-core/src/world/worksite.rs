@@ -22,4 +22,7 @@ use super::work::Job;
 #[rustfmt::skip]
 pub(super) const JOBS: &[&Job] = &[
     // One row per line.
+    &logging::CHOP_TREE,
+    &logging::CHOP_LOGS,
+    &logging::CHOP_PLANKS,
 ];

@@ -50,6 +50,9 @@ enum Blow {
     Force(u16),
     /// A blast, which only has to reach the lowest resistance.
     Pressure(u16),
+    /// A falling weight. It hits like `Force`, but debris that finds no
+    /// room, as under the survivor, is no error.
+    Fall(u16),
 }
 
 /// One square of one visited floor.
@@ -184,6 +187,64 @@ impl<'a> World<'a> {
         }
     }
 
+    /// BN `map::batter`: up to `tries` blows on one square, while each one
+    /// breaks something. A web or a vehicle takes the blow instead of the
+    /// tile. Returns whether a tile broke.
+    pub(in crate::world) fn batter(
+        &mut self,
+        p: Point,
+        force: u16,
+        tries: u8,
+        rolls: &mut Random,
+    ) -> bool {
+        let mut broke = false;
+        for _ in 0..tries {
+            if self.tear_web(p) > 0 {
+                break;
+            }
+            if self.gate_impact(p, force) {
+                continue;
+            }
+            // An error means that there is nothing to break, before any change.
+            let Ok(wreck) = self.smash(p, Blow::Fall(force), rolls) else {
+                break;
+            };
+            if !wreck.broken {
+                break;
+            }
+            broke = true;
+            self.deal(wreck.hurts);
+        }
+        broke
+    }
+
+    /// Change the terrain of a square and leave its furniture. Nothing falls.
+    pub(in crate::world) fn lay_terrain(&mut self, p: Point, id: &str) -> Result<()> {
+        let mut cell = self.map.at(p).context("outside the map")?;
+        cell.terrain = self.map.catalog().terrain(id).context("unknown terrain")?;
+        let i = index(&self.map, p);
+        self.site_mut().break_crop(i, true);
+        self.edit_site(p, cell);
+        Ok(())
+    }
+
+    /// BN `map::collapse_at` for a square that carried something until now:
+    /// what is over it may come down.
+    pub(in crate::world) fn lose_support(&mut self, p: Point, rolls: &mut Random) {
+        if self.map.at(p).map_or(true, |c| supports(c.terrain)) {
+            return;
+        }
+        let zone = self.active_zone().to_owned();
+        let mut hurts = Vec::new();
+        self.collapse(Spot { zone, at: p }, rolls, &mut hurts);
+        self.refresh_senses();
+        self.deal(hurts);
+    }
+
+    pub(in crate::world) fn has_stairs(&self, p: Point) -> bool {
+        self.map.at(p).is_some_and(stairs)
+    }
+
     /// Break one tile of the active floor. The dice come in the order
     /// resistance, debris, collapse.
     fn smash(&mut self, p: Point, blow: Blow, rolls: &mut Random) -> Result<Wreck> {
@@ -191,7 +252,9 @@ impl<'a> World<'a> {
         let (cell, bash) = self.bash_result(p, pressure)?;
         let [low, high] = self.resistance(p, bash);
         let broken = match blow {
-            Blow::Force(n) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
+            Blow::Force(n) | Blow::Fall(n) => {
+                n >= low + rolls.below(1 + u64::from(high - low)) as u16
+            }
             Blow::Pressure(n) => n >= low,
         };
         if !broken {
@@ -203,7 +266,19 @@ impl<'a> World<'a> {
         let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
         self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
-        if cell.terrain.cost > 0 {
+        if cell.terrain.cost > 0 && matches!(blow, Blow::Fall(_)) {
+            let zone = self.active_zone().to_owned();
+            for (name, count) in drops {
+                self.scatter(
+                    &Spot {
+                        zone: zone.clone(),
+                        at: p,
+                    },
+                    name,
+                    count,
+                );
+            }
+        } else if cell.terrain.cost > 0 {
             for (name, count) in drops {
                 if self.map.catalog().item_kind(name).is_some() {
                     let placed = self.place_item_by_id(p, name, u32::from(count));

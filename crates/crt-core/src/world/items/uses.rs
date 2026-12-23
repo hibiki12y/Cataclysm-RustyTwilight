@@ -263,7 +263,7 @@ impl<'a> World<'a> {
 
     /// Charges in the tool itself, in the cell that a running tool holds, or
     /// in the best carried cell that fits it.
-    fn power(&self, id: u64) -> Option<(u64, u32)> {
+    pub(in crate::world) fn power(&self, id: u64) -> Option<(u64, u32)> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }
@@ -281,7 +281,7 @@ impl<'a> World<'a> {
     }
 
     /// Take charges that [`World::power`] has found.
-    fn drain(&mut self, holder: u64, charges: u32) -> bool {
+    pub(in crate::world) fn drain(&mut self, holder: u64, charges: u32) -> bool {
         if self.running_cell(holder).is_some_and(|(_, n)| n >= charges) {
             self.drain_running(holder, charges);
             return true;

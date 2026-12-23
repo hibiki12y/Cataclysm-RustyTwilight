@@ -1,1 +1,722 @@
-//! Planned for the package `w-worksite-logging`.
+//! Wood work on a yard of dirt with the real data. The numbers are BN's.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use serde_json::{json, Value};
+
+use super::numbers::{self, Effort, Planks};
+use super::*;
+use crate::{
+    map::NativeFloor,
+    random::Random,
+    world::work::{Offer, WorkEnd, WorkReport},
+    Calendar, Cell, Map, Survivor, Wave, WorldSnapshot,
+};
+
+const HOME: Point = Point { x: 5, y: 5 };
+const EAST: Point = Point { x: 6, y: 5 };
+const WEST: Point = Point { x: 4, y: 5 };
+const LONG: u32 = 10_000_000;
+
+fn data() -> &'static crate::Catalog {
+    crate::catalog::checkout::data()
+}
+
+fn tile(id: &str) -> Cell<'static> {
+    Cell {
+        terrain: data().terrain(id).unwrap(),
+        furniture: None,
+    }
+}
+
+/// A 12 by 12 field of dirt, a survivor of STR 8 and DEX 8 in the middle.
+fn yard_with(wave: Option<Wave>, dexterity: u8) -> World<'static> {
+    yard_of(wave, dexterity, "t_dirt")
+}
+
+/// `east` is the terrain east of the survivor from the start.
+fn yard_of(wave: Option<Wave>, dexterity: u8, east: &str) -> World<'static> {
+    let mut cells = vec![tile("t_dirt"); 144];
+    cells[5 * 12 + 6] = tile(east);
+    let map = Map::from_cells(data(), 12, 12, cells);
+    let mut world = World::new(map, HOME).unwrap();
+    if let Some(wave) = wave {
+        world.enable_wave(wave).unwrap();
+    }
+    let mut survivor = Survivor::new(data());
+    (survivor.strength, survivor.dexterity) = (8, dexterity);
+    world.set_survivor(survivor).unwrap();
+    let noon = Calendar::new(0, 12, 14).unwrap();
+    world.enable_senses(noon).unwrap();
+    world.enable_settlement(noon).unwrap();
+    world.enable_needs().unwrap();
+    assert_eq!(world.speed(), 100);
+    world
+}
+
+fn yard() -> World<'static> {
+    yard_with(Some(Wave::CURRENT), 8)
+}
+
+fn set(world: &mut World<'static>, at: Point, id: &str) {
+    world.lay_terrain(at, id).unwrap();
+}
+
+fn give(world: &mut World<'static>, id: &str) -> u64 {
+    let kind = data().item_kind(id).unwrap();
+    world.give_starting_item(kind).unwrap()
+}
+
+fn drop_at(world: &mut World<'static>, at: Point, id: &str) {
+    put(world, at, &[(id, 1)], false).unwrap();
+}
+
+fn at(world: &World<'_>, p: Point) -> String {
+    world.map.at(p).unwrap().terrain.id.clone()
+}
+
+fn pile(world: &World<'_>, p: Point) -> BTreeMap<String, u32> {
+    let mut pile = BTreeMap::new();
+    for item in world.instances().filter(|i| i.position == Some(p)) {
+        *pile.entry(world.item_id(item.kind).to_owned()).or_default() += 1;
+    }
+    pile
+}
+
+fn offers(world: &World<'_>, job: &Job) -> Vec<Offer> {
+    let mut offers = world.nearby_offers();
+    offers.retain(|offer| offer.job.id == job.id);
+    offers
+}
+
+fn order(world: &World<'_>, job: &Job, pick: &str) -> Order {
+    offers(world, job)
+        .into_iter()
+        .find(|o| o.order.pick == pick)
+        .unwrap()
+        .order
+}
+
+fn start(world: &mut World<'static>, job: &Job, pick: &str, budget: u32) -> WorkReport {
+    let order = order(world, job, pick);
+    world.start_work(job.id, order, budget).unwrap()
+}
+
+fn save(world: &World<'_>) -> Value {
+    serde_json::to_value(world.snapshot().unwrap()).unwrap()
+}
+
+fn load(mut fresh: World<'static>, saved: &Value) -> Result<World<'static>> {
+    let saved: WorldSnapshot = serde_json::from_value(saved.clone())?;
+    fresh.restore_snapshot(&saved, |_| unreachable!())?;
+    Ok(fresh)
+}
+
+/// Every sound of this volume that a save still holds, as its time.
+fn sounds(value: &Value, volume: u64, found: &mut Vec<u64>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("volume").and_then(Value::as_u64) == Some(volume) {
+                if let Some(at) = map.get("at").and_then(Value::as_u64) {
+                    found.push(at);
+                }
+            }
+            map.values().for_each(|v| sounds(v, volume, found));
+        }
+        Value::Array(list) => list.iter().for_each(|v| sounds(v, volume, found)),
+        _ => {}
+    }
+}
+
+/// Checks `iuse::chop_moves`: whole seconds, never below ten minutes. Each
+/// number is `max(600, (60 - attribute) * 60 / AXE) * 100` by hand.
+#[test]
+fn chop_moves_are_bn_seconds() {
+    for (attribute, axe, moves) in [
+        (8, 1, 312_000),
+        (8, 2, 156_000),
+        (8, 3, 104_000),
+        (8, 5, 62_400),
+        (9, 2, 153_000),
+        (10, 3, 100_000),
+        (12, 5, 60_000),
+        (20, 4, 60_000),
+        (1, 1, 354_000),
+        (70, 1, 60_000),
+    ] {
+        assert_eq!(
+            numbers::chop_moves(attribute, axe),
+            moves,
+            "{attribute} {axe}"
+        );
+    }
+}
+
+/// Checks BN `line_to` with a slope, which may miss its end. The expected
+/// squares are traced by hand through `bresenham`.
+#[test]
+fn the_fall_line_is_bns() {
+    let line = |to, t| numbers::fall_line([0, 0], to, t);
+    assert_eq!(line([3, 0], 5), [[1, 0], [2, 0], [3, 0]]);
+    assert_eq!(line([3, 1], 1), [[1, 1], [2, 1], [3, 1]]);
+    assert_eq!(line([3, 1], 8), [[1, 1], [2, 2], [3, 2]]);
+    assert_eq!(line([4, 1], 8), [[1, 1], [2, 2], [3, 2], [4, 2]]);
+    assert_eq!(line([2, -1], 3), [[1, -1], [2, -2]]);
+    assert_eq!(line([2, 4], 8), [[1, 1], [2, 2], [2, 3], [3, 4]]);
+    assert_eq!(line([-3, -3], 8), [[-1, -1], [-2, -2], [-3, -3]]);
+    assert_eq!(line([0, 0], 3), [[0, 0]]);
+}
+
+/// Checks BN's integer divisions of the effort and the athletics discount of
+/// `mod_stamina` (f32, cut toward zero, at least 0.667).
+#[test]
+fn effort_follows_bn() {
+    for (moves, kcal, thirst, fatigue, stamina) in [
+        (104_000, 13, 1, 2, 104),
+        (156_000, 19, 2, 4, 156),
+        (312_000, 39, 4, 8, 312),
+        (60_000, 7, 1, 1, 60),
+    ] {
+        let want = Effort {
+            kcal,
+            thirst,
+            fatigue,
+            stamina,
+        };
+        assert_eq!(numbers::effort(moves), want);
+    }
+    for (level, lost) in [(0, 104), (3, 93), (5, 86), (10, 69)] {
+        assert_eq!(numbers::eased(104, level), lost, "{level}");
+    }
+    assert_eq!(numbers::eased(312, 10), 208);
+}
+
+/// Checks BN `chop_planks_finish`: the sample is cut toward zero, the scraps
+/// come from `10 - planks` before the limit, and BN `rng` swaps bounds. Each
+/// case draws 2000 times and sees both ends of its range.
+#[test]
+fn planks_and_scraps_follow_bn() {
+    for (cut, planks, low, high) in [
+        (4.99, 4, 6, 18),
+        (5.0, 5, 5, 15),
+        (-0.9, 0, 10, 30),
+        (-1.2, 0, 11, 33),
+        (10.4, 10, 0, 0),
+        (12.3, 10, 0, 0),
+    ] {
+        let (mut least, mut most) = (u32::MAX, 0);
+        for seed in 0..2000 {
+            let got = numbers::planks(cut, &mut Random(seed));
+            assert_eq!(got.planks, planks, "{cut}");
+            (least, most) = (least.min(got.scraps), most.max(got.scraps));
+        }
+        assert_eq!((least, most), (low, high), "{cut}");
+    }
+}
+
+/// Acceptance 1 and 3. Checks the time of felling with each axe: BN moves
+/// from STR (DEX for a POWERED tool) and AXE, and world moves at BN's pace of
+/// the best axe in reach. The offers carry both numbers.
+#[test]
+fn felling_takes_bn_time() {
+    for (tool, dexterity, moves, world_moves) in [
+        ("ax", 8, 104_000, 98_114),
+        ("hatchet", 8, 156_000, 148_572),
+        ("saw", 8, 156_000, 148_572),
+        ("primitive_axe", 8, 312_000, 300_000),
+        ("chainsaw_on", 12, 60_000, 0),
+    ] {
+        let mut world = yard_with(Some(Wave::CURRENT), dexterity);
+        set(&mut world, EAST, "t_tree");
+        drop_at(&mut world, WEST, tool);
+        let lines = offers(&world, &CHOP_TREE);
+        assert_eq!(lines.len(), 8, "{tool}");
+        let plan = lines[0].plan.clone().unwrap();
+        assert_eq!(plan.moves, moves, "{tool}");
+        let work = Work::new(&world, &CHOP_TREE, lines[0].order.clone(), &plan);
+        if world_moves > 0 {
+            assert_eq!(world.work_time(&work), Some(world_moves), "{tool}");
+        }
+    }
+    assert_eq!(FALLS.map(|f| f.0)[2], "e");
+}
+
+/// The squares of the fall that the dice of a started work give.
+fn line_of(work: &Work, tree: Point, way: [i32; 2]) -> Vec<Point> {
+    let mut rolls = work.rolls;
+    let jitter = [(); 2].map(|()| numbers::between(-1, 1, &mut rolls));
+    let slope = numbers::between(1, 8, &mut rolls);
+    let from = [i32::from(tree.x), i32::from(tree.y)];
+    let to = [0, 1].map(|i| from[i] + 3 * way[i] + jitter[i]);
+    numbers::fall_line(from, to, slope)
+        .into_iter()
+        .map(|[x, y]| Point {
+            x: x as u16,
+            y: y as u16,
+        })
+        .collect()
+}
+
+/// Acceptance 1. Checks a whole felling to the east: the time, the trunk on
+/// exactly the line that the dice give, the stump, the noises and BN's effort
+/// (13 kcal, 1 thirst, 2 fatigue, 104 stamina). A run that only waits as long
+/// shows what the clock alone takes.
+#[test]
+fn a_felled_tree_lies_on_its_line() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_tree");
+    give(&mut world, "ax");
+    let mut idle = world.clone();
+    let mut probe = world.clone();
+    start(&mut probe, &CHOP_TREE, "e", 1);
+    let line = line_of(probe.current_work().unwrap(), EAST, [1, 0]);
+    assert!((2..=4).contains(&line.len()));
+
+    let report = start(&mut world, &CHOP_TREE, "e", LONG);
+    assert_eq!((report.moves, report.end), (98_114, WorkEnd::Finished));
+    assert_eq!(report.said[0].en, "You finish chopping down a tree.");
+    assert_eq!(report.said[0].ko, "나무를 베어 넘어뜨렸습니다.");
+    assert_eq!(at(&world, EAST), "t_stump");
+    for y in 0..12 {
+        for x in 0..12 {
+            let p = Point { x, y };
+            let trunk = line.contains(&p);
+            assert_eq!(at(&world, p) == "t_trunk", trunk, "{p:?}");
+        }
+    }
+    idle.advance_time(98_114).unwrap();
+    let (worked, waited) = (world.needs().unwrap(), idle.needs().unwrap());
+    assert_eq!(waited.stored_kcal - worked.stored_kcal, 13);
+    assert_eq!(worked.thirst - waited.thirst, 1);
+    assert_eq!(worked.fatigue - waited.fatigue, 2);
+    let stamina = |w: &World<'_>| w.survivor().unwrap().stamina;
+    assert_eq!(stamina(&idle) - stamina(&world), 104);
+    let mut fall = Vec::new();
+    sounds(&save(&world), u64::from(FALL_VOLUME), &mut fall);
+    assert!(!fall.is_empty());
+}
+
+/// Checks BN `map::batter` under the fall: another tree breaks into its long
+/// sticks and splinters, a chair under the survivor breaks without hurting
+/// anybody, and stairs are told apart so that they stay.
+#[test]
+fn the_falling_trunk_breaks_what_it_hits() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_tree");
+    let mut rolls = Random(3);
+    assert!(world.batter(EAST, FALL_FORCE, FALL_TRIES, &mut rolls));
+    let pile_of_tree = pile(&world, EAST);
+    assert!((3..=10).contains(&pile_of_tree["stick_long"]));
+    assert!((10..=25).contains(&pile_of_tree["splinter"]));
+
+    let mut chair = world.map.at(HOME).unwrap();
+    chair.furniture = data().furniture("f_chair");
+    world.edit_site(HOME, chair);
+    let health = world.hp;
+    assert!(world.batter(HOME, FALL_FORCE, FALL_TRIES, &mut rolls));
+    assert!(world.map.at(HOME).unwrap().furniture.is_none());
+    assert!(!pile(&world, HOME).is_empty());
+    assert_eq!(world.hp, health);
+
+    set(&mut world, WEST, "t_stairs_down");
+    assert!(world.has_stairs(WEST));
+    // Stairs on every square that the eastern fall can reach stay.
+    let mut world = yard();
+    set(&mut world, EAST, "t_tree");
+    give(&mut world, "ax");
+    let reach: Vec<Point> = (7..=10)
+        .flat_map(|x| (3..=7).map(move |y| Point { x, y }))
+        .collect();
+    for &p in &reach {
+        set(&mut world, p, "t_stairs_down");
+    }
+    assert_eq!(
+        start(&mut world, &CHOP_TREE, "e", LONG).end,
+        WorkEnd::Finished
+    );
+    assert!(reach.iter().all(|&p| at(&world, p) == "t_stairs_down"));
+}
+
+fn native(z: i32) -> NativeFloor {
+    NativeFloor {
+        origin: [0, 0, z],
+        saved: 1,
+        connections: [0; 6],
+        offsets: Default::default(),
+        sky: [((0, 0), [0; 12])].into(),
+    }
+}
+
+/// Checks BN `collapse_at` at the stump: the treetop above the tree opens.
+/// A tree without a roof in the data falls without an error.
+#[test]
+fn the_crown_comes_down_with_the_tree() {
+    let mut world = yard();
+    world.map.native = Some(Arc::new(native(0)));
+    set(&mut world, EAST, "t_tree");
+    let mut above = Map::from_cells(data(), 12, 12, {
+        let mut cells = vec![tile("t_flat_roof"); 144];
+        cells[5 * 12 + 6] = tile("t_treetop");
+        cells
+    });
+    above.native = Some(Arc::new(native(1)));
+    above.set_elevation(1);
+    let above = World::new(above, HOME).unwrap();
+    world.enter_zone("above", Some(above)).unwrap();
+    world.enter_zone("valley", None).unwrap();
+    give(&mut world, "ax");
+    assert_eq!(
+        start(&mut world, &CHOP_TREE, "w", LONG).end,
+        WorkEnd::Finished
+    );
+    let crown = world.zone_map("above").unwrap().at(EAST).unwrap();
+    assert_eq!(crown.terrain.id, "t_open_air");
+
+    let mut cacao = yard();
+    set(&mut cacao, EAST, "t_tree_cacao");
+    give(&mut cacao, "ax");
+    assert_eq!(
+        start(&mut cacao, &CHOP_TREE, "e", LONG).end,
+        WorkEnd::Finished
+    );
+    assert_eq!(at(&cacao, EAST), "t_stump");
+}
+
+/// Acceptance 1. Checks BN `chop_logs_finish` on a trunk and a stump: the
+/// time is that of a tree, the yields span BN's ranges over 200 dice and the
+/// square becomes dirt. A lake trunk is not offered.
+#[test]
+fn splitting_gives_bn_yields() {
+    for (terrain, logs, other, least, most) in [
+        ("t_trunk", [2, 3], "stick_long", 0, 1),
+        ("t_stump", [0, 2], "splinter", 5, 15),
+    ] {
+        let mut base = yard();
+        set(&mut base, EAST, terrain);
+        give(&mut base, "ax");
+        let line = offers(&base, &CHOP_LOGS).remove(0);
+        let plan = line.plan.unwrap();
+        assert_eq!(plan.moves, 104_000);
+        let work = Work::new(&base, &CHOP_LOGS, line.order.clone(), &plan);
+        assert_eq!(base.work_time(&work), Some(98_114));
+        let (mut seen_logs, mut seen_other) = ([9, 0], [99, 0]);
+        for seed in 0..200 {
+            let mut world = base.clone();
+            let mut work = work.clone();
+            work.rolls = Random(seed);
+            split(&mut world, &mut work).unwrap();
+            assert_eq!(at(&world, EAST), "t_dirt");
+            let pile = pile(&world, EAST);
+            let count = |id: &str| pile.get(id).copied().unwrap_or(0);
+            seen_logs = [
+                seen_logs[0].min(count("log")),
+                seen_logs[1].max(count("log")),
+            ];
+            seen_other = [
+                seen_other[0].min(count(other)),
+                seen_other[1].max(count(other)),
+            ];
+        }
+        assert_eq!(seen_logs, logs, "{terrain}");
+        assert_eq!(seen_other, [least, most], "{terrain}");
+    }
+    let mut lake = yard();
+    set(&mut lake, EAST, "t_lake_trunk");
+    give(&mut lake, "ax");
+    assert!(offers(&lake, &CHOP_LOGS).is_empty());
+}
+
+/// Acceptance 1. Checks sawing: twenty minutes with a hatchet (BN pace 105,
+/// 114286 world moves) or a circular saw (pace 100), no axe of level one,
+/// a log beside the survivor is refused, the log goes at the end, and the
+/// products are BN's formula on the dice of the work.
+#[test]
+fn sawing_a_log_gives_bn_planks() {
+    let mut world = yard();
+    drop_at(&mut world, HOME, "log");
+    drop_at(&mut world, WEST, "hatchet");
+    let line = offers(&world, &CHOP_PLANKS).remove(0);
+    let plan = line.plan.clone().unwrap();
+    assert_eq!(plan.moves, 120_000);
+    assert_eq!(
+        plan.note.clone().unwrap().en,
+        "about 2 planks, uses the log"
+    );
+    let work = Work::new(&world, &CHOP_PLANKS, line.order.clone(), &plan);
+    assert_eq!(world.work_time(&work), Some(114_286));
+    let mut probe = world.clone();
+    start(&mut probe, &CHOP_PLANKS, "", 1);
+    let mut rolls = probe.current_work().unwrap().rolls;
+    let cut = 2. + rolls.normal_offset(1.);
+    let Planks { planks, scraps } = numbers::planks(cut, &mut rolls);
+    let report = start(&mut world, &CHOP_PLANKS, "", LONG);
+    assert_eq!((report.moves, report.end), (114_286, WorkEnd::Finished));
+    let pile = pile(&world, HOME);
+    assert!(!pile.contains_key("log"));
+    assert_eq!(pile.get("2x4").copied().unwrap_or(0), planks);
+    assert_eq!(pile.get("splinter").copied().unwrap_or(0), scraps);
+    assert!(report
+        .said
+        .iter()
+        .any(|w| w.en == "You waste a lot of the wood."));
+
+    let mut saw_only = yard();
+    drop_at(&mut saw_only, HOME, "log");
+    drop_at(&mut saw_only, WEST, "circsaw_on");
+    let line = offers(&saw_only, &CHOP_PLANKS).remove(0);
+    let plan = line.plan.unwrap();
+    let work = Work::new(&saw_only, &CHOP_PLANKS, line.order, &plan);
+    assert_eq!(saw_only.work_time(&work), Some(120_000));
+
+    let mut weak = yard();
+    drop_at(&mut weak, HOME, "log");
+    drop_at(&mut weak, WEST, "hand_axe");
+    assert_eq!(
+        offers(&weak, &CHOP_PLANKS)[0].plan.clone().unwrap_err().en,
+        "There is no tool for this in reach."
+    );
+
+    let mut aside = yard();
+    drop_at(&mut aside, EAST, "log");
+    drop_at(&mut aside, WEST, "hatchet");
+    let line = offers(&aside, &CHOP_PLANKS).remove(0);
+    let refused = line.plan.unwrap_err();
+    assert_eq!(refused.en, "Stand on the log or pick it up first.");
+    assert_eq!(refused.ko, "통나무 위에 서거나 통나무를 들어야 합니다.");
+    let before = save(&aside);
+    assert!(aside.start_work(CHOP_PLANKS.id, line.order, LONG).is_err());
+    assert_eq!(save(&aside), before);
+}
+
+/// Checks BN `chop_tree_do_turn`: one sound of 85 at the work for each minute
+/// that begins, none before the first. The job remembers the last minute.
+#[test]
+fn the_tool_sounds_once_a_minute() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_trunk");
+    give(&mut world, "ax");
+    start(&mut world, &CHOP_LOGS, "", 5_900);
+    assert!(world.current_work().unwrap().notes.is_null());
+    world.continue_work(200).unwrap();
+    assert_eq!(world.current_work().unwrap().notes, json!(1));
+    let mut heard = Vec::new();
+    sounds(&save(&world), u64::from(CHOP_VOLUME), &mut heard);
+    assert!(!heard.is_empty() && heard.iter().all(|&at| (6_000..=6_100).contains(&at)));
+}
+
+/// Checks BN's charges: the repair kit pays five once at the start, not again
+/// on resumption, and four are refused without any change.
+#[test]
+fn a_powered_kit_pays_once() {
+    let charged = |charges: u32| {
+        let mut world = yard();
+        set(&mut world, EAST, "t_trunk");
+        let kit = StartingItem {
+            id: "misc_repairkit".into(),
+            count: 1,
+            charges: Some(charges),
+            ammo: Some("duct_tape".into()),
+            ..StartingItem::default()
+        };
+        world.place_overflowing(WEST, &[kit], false).unwrap();
+        let kit = world
+            .instances()
+            .find(|i| i.position == Some(WEST))
+            .unwrap();
+        (world, kit.id)
+    };
+    let (mut world, kit) = charged(5);
+    start(&mut world, &CHOP_LOGS, "", 100);
+    assert_eq!(world.tool_charges(kit), Some(0));
+    assert_eq!(world.continue_work(LONG).unwrap().end, WorkEnd::Finished);
+    assert_eq!(world.tool_charges(kit), Some(0));
+
+    let (mut short, _) = charged(4);
+    let line = offers(&short, &CHOP_LOGS).remove(0);
+    assert_eq!(
+        line.plan.unwrap_err().en,
+        "The tool does not have enough charges."
+    );
+    let before = save(&short);
+    assert!(short.start_work(CHOP_LOGS.id, line.order, LONG).is_err());
+    assert_eq!(save(&short), before);
+}
+
+/// Checks that BN's effort can kill, after the tree is down.
+#[test]
+fn the_effort_can_be_the_last() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_tree");
+    give(&mut world, "ax");
+    start(&mut world, &CHOP_TREE, "e", 98_000);
+    world.needs.as_mut().unwrap().stored_kcal = 13;
+    world.continue_work(LONG).unwrap();
+    assert_eq!(at(&world, EAST), "t_stump");
+    assert_eq!(world.hp, 0);
+}
+
+/// Acceptance 2. Checks that a new enemy stops a split, and that a save and a
+/// fresh load at any cut end like one run: the same map, items, dice, needs
+/// and notes. The same for a tree, whose direction is kept.
+#[test]
+fn split_and_reloaded_work_ends_like_one_run() {
+    for (job, terrain, pick) in [(&CHOP_LOGS, "t_trunk", ""), (&CHOP_TREE, "t_tree", "n")] {
+        let fresh = || {
+            let mut world = yard_of(Some(Wave::CURRENT), 8, terrain);
+            give(&mut world, "ax");
+            world
+        };
+        let mut whole = fresh();
+        assert_eq!(start(&mut whole, job, pick, LONG).moves, 98_114);
+        for cut in [1, 5_999, 6_000, 6_001, 98_113] {
+            let mut first = fresh();
+            let report = start(&mut first, job, pick, cut);
+            assert_eq!((report.moves, report.end), (cut, WorkEnd::Spent));
+            let saved = save(&first);
+            let mut copy = load(fresh(), &saved).unwrap();
+            assert_eq!(save(&copy), saved, "{cut}");
+            let report = copy.continue_work(LONG).unwrap();
+            assert_eq!(
+                (report.moves, report.end),
+                (98_114 - cut, WorkEnd::Finished)
+            );
+            assert_eq!(save(&copy), save(&whole), "{cut}");
+        }
+    }
+    let mut world = yard();
+    set(&mut world, EAST, "t_trunk");
+    give(&mut world, "ax");
+    start(&mut world, &CHOP_LOGS, "", 6_000);
+    world
+        .spawn_monster(Point { x: 9, y: 5 }, "mon_zombie")
+        .unwrap();
+    let report = world.continue_work(LONG).unwrap();
+    assert_eq!(report.end, WorkEnd::Disturbed);
+    assert!(world.current_work().unwrap().remaining() > 0);
+}
+
+/// Acceptance 2. Checks that sawing is lost when it stops, as BN does not
+/// resume it, but the log stays and can be sawn again from the start.
+#[test]
+fn an_interrupted_sawing_keeps_the_log() {
+    let mut world = yard();
+    drop_at(&mut world, HOME, "log");
+    drop_at(&mut world, WEST, "hatchet");
+    start(&mut world, &CHOP_PLANKS, "", 60_000);
+    world
+        .spawn_monster(Point { x: 10, y: 5 }, "mon_zombie")
+        .unwrap();
+    assert_eq!(world.continue_work(LONG).unwrap().end, WorkEnd::Disturbed);
+    world.advance_time(100).unwrap();
+    assert!(world.current_work().is_none());
+    assert_eq!(pile(&world, HOME)["log"], 1);
+    assert_eq!(
+        offers(&world, &CHOP_PLANKS)[0].plan.clone().unwrap().moves,
+        120_000
+    );
+}
+
+/// Checks that a changed target stops paused work with its reason.
+#[test]
+fn a_vanished_tree_stops_the_work() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_tree");
+    give(&mut world, "ax");
+    start(&mut world, &CHOP_TREE, "e", 100);
+    set(&mut world, EAST, "t_dirt");
+    let report = world.continue_work(LONG).unwrap();
+    let WorkEnd::Stopped(words) = report.end else {
+        panic!("{:?}", report.end);
+    };
+    assert_eq!(words.en, "There is no tree left here.");
+    assert_eq!(at(&world, EAST), "t_dirt");
+}
+
+/// Checks the saved fields that only these jobs write: a restored minute must
+/// lie between the start and now, and a pick must be a direction of a tree.
+#[test]
+fn a_save_that_play_cannot_write_is_refused() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_trunk");
+    give(&mut world, "ax");
+    start(&mut world, &CHOP_LOGS, "", 6_100);
+    let work = world.current_work().unwrap().clone();
+    let refused = |change: &dyn Fn(&mut Work)| {
+        let mut work = work.clone();
+        change(&mut work);
+        check(&world, &work, Kind::Logs).is_err()
+    };
+    assert!(!refused(&|_| {}));
+    assert!(!refused(&|w| w.notes = Value::Null));
+    assert!(refused(&|w| w.notes = json!(2)));
+    assert!(refused(&|w| w.notes = json!("1")));
+    assert!(refused(&|w| w.order.pick = "n".into()));
+    assert!(refused(&|w| w.order.target = Target::Item(1)));
+    let mut tree = work.clone();
+    tree.order.pick = "up".into();
+    assert!(check(&world, &tree, Kind::Tree).is_err());
+}
+
+/// Checks a BN activity of each job: `placement` and the axe are read, a
+/// save of BN has no direction, sawing needs no log, and the time left is
+/// BN's (4000 moves at pace 106 take 3774).
+#[test]
+fn bn_activities_go_on() {
+    for (job, id, terrain) in [
+        (&CHOP_TREE, "ACT_CHOP_TREE", "t_tree"),
+        (&CHOP_LOGS, "ACT_CHOP_LOGS", "t_stump"),
+        (&CHOP_PLANKS, "ACT_CHOP_PLANKS", "t_dirt"),
+    ] {
+        let mut world = yard();
+        set(&mut world, EAST, terrain);
+        let ax = give(&mut world, "ax");
+        let planks = job.id == CHOP_PLANKS.id;
+        let row = json!({"type": id, "placement": [6, 5, 0], "tools": if planks { json!([]) } else { json!([{}]) }});
+        let saved = SavedActivity {
+            row: &row,
+            absolute: &|_| Some(EAST),
+            bubble: &|_| None,
+            item: &|_| Some(ax),
+        };
+        let activity = job.activities[0];
+        assert_eq!(activity.id, id);
+        let read = (activity.read)(&world, Worker::Survivor, &saved).unwrap();
+        assert!(read.order.pick.is_empty() && read.notes.is_null());
+        let work = Work::imported(&world, job, read.order, 104_000, 4_000).unwrap();
+        let report = world.resume_work(work, LONG).unwrap();
+        assert_eq!(report.end, WorkEnd::Finished, "{id}");
+        assert_eq!(report.moves, 3_774, "{id}");
+
+        let lost = SavedActivity {
+            absolute: &|_| None,
+            ..saved
+        };
+        assert!((activity.read)(&world, Worker::Survivor, &lost).is_err());
+    }
+}
+
+/// Acceptance 3. Checks a campaign of the last release before this one: no
+/// offers, a refused start, and a save without any new key.
+#[test]
+fn an_earlier_campaign_has_no_wood_work() {
+    let old = Wave::of_release("0.208.0").unwrap();
+    let mut world = yard_with(Some(old), 8);
+    set(&mut world, EAST, "t_tree");
+    set(&mut world, WEST, "t_trunk");
+    give(&mut world, "ax");
+    drop_at(&mut world, HOME, "log");
+    for job in [&CHOP_TREE, &CHOP_LOGS, &CHOP_PLANKS] {
+        assert!(offers(&world, job).is_empty(), "{}", job.id);
+    }
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Square(EAST),
+        pick: "e".into(),
+        tool: None,
+        answer: Default::default(),
+    };
+    let before = save(&world);
+    assert!(world.start_work(CHOP_TREE.id, order, 100).is_err());
+    assert_eq!(save(&world), before);
+    assert!(before.get("features").is_none());
+}

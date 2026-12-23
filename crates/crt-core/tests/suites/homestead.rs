@@ -15,5 +15,7 @@ mod vehicle_systems;
 mod vehicle_towing;
 #[path = "../vehicles.rs"]
 mod vehicles;
+#[path = "../worksite.rs"]
+mod worksite;
 #[path = "../zones.rs"]
 mod zones;
