@@ -23,7 +23,7 @@ mod rest;
 pub(crate) mod riding;
 pub(crate) mod uses;
 mod vehicles;
-pub(crate) use vehicles::install_suffix;
+pub(crate) use vehicles::{devices, install_suffix};
 pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 
 pub(crate) use combat::CombatPage;
@@ -39,6 +39,7 @@ use crate::{client::Question, mission::Mission};
 /// file, its `mod` line above and one entry here.
 pub(crate) const PANELS: &[&PanelDef] = &[
     &uses::PANEL,
+    &vehicles::DEVICE_LIST,
     #[cfg(test)]
     &panels::tests::SAMPLE,
     #[cfg(test)]

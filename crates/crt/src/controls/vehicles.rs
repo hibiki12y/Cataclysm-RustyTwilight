@@ -8,8 +8,141 @@ use crt_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Mode, Session};
-use crate::mission::{Mission, Phase};
+use super::{
+    panels::{Deed, Step},
+    Mode, PanelDef, PanelMenu, Session,
+};
+use crate::{
+    messages::Message,
+    mission::{Mission, Phase},
+    view::{
+        marks::Tone,
+        panels::{ListPanel, PanelRow},
+        Language,
+    },
+};
+
+/// Everything on a vehicle that the player can switch or set, besides the
+/// older keys of the console. A system of the core that has a control brings
+/// one [`Device`] in its own module and adds it here.
+const DEVICES: &[&Device] = &[
+    #[cfg(test)]
+    &tests::LAMP,
+    #[cfg(test)]
+    &tests::WHEEL,
+];
+
+/// One kind of row in the list of devices.
+#[cfg_attr(not(test), allow(dead_code))] // Until the first device.
+pub(crate) struct Device {
+    /// The history names it, so it can never change or go to another device.
+    /// Counts from 1.
+    pub number: u8,
+    /// Whether it also works while the vehicle moves.
+    pub moving: bool,
+    /// The parts of this vehicle that have it, or `None` once for a device of
+    /// the whole vehicle. The rules of a wave belong here.
+    pub mounts: fn(&Mission, &Vehicle) -> Vec<Option<usize>>,
+    pub row: fn(&Mission, &Vehicle, Option<usize>, Language) -> DeviceRow,
+    /// By the rules of [`PanelDef`]'s `choose`: check everything, and return
+    /// `Changed` only after a change. `Deed::Act('.')` switches it. Another
+    /// step can ask for a text or a square, which comes back as the next deed.
+    /// The list itself reports the new state of the row.
+    pub act: fn(&mut Mission, vehicle: u32, part: Option<usize>, &Deed) -> Result<Step>,
+}
+
+pub(crate) struct DeviceRow {
+    pub name: String,
+    pub state: String,
+    pub detail: String,
+    /// False for example while its part is broken.
+    pub enabled: bool,
+}
+
+/// What can be switched on this vehicle, in a fixed order.
+pub(crate) fn devices<'a>(
+    game: &'a Mission,
+    v: &'a Vehicle,
+) -> impl Iterator<Item = (&'static Device, Option<usize>)> + 'a {
+    DEVICES.iter().flat_map(move |&device| {
+        let mounts = (device.mounts)(game, v);
+        mounts.into_iter().map(move |part| (device, part))
+    })
+}
+
+/// A row id from the vehicle, the device and the part. None of them changes
+/// while the row is there, however many other rows come and go.
+fn device_id(v: &Vehicle, device: &Device, part: Option<usize>) -> u64 {
+    let part = part.map_or(0, |part| part as u64 + 1);
+    u64::from(v.id) << 32 | u64::from(device.number) << 24 | part
+}
+
+pub(crate) const DEVICE_LIST: PanelDef = PanelDef {
+    id: "vehicle-devices",
+    key: None,
+    label: ("장치", "Devices"),
+    available: |session| {
+        let game = &session.mission;
+        !game.phase.finished()
+            && game.campaign.is_some()
+            && VehicleMenu::nearby(&game.world)
+                .into_iter()
+                .any(|v| devices(game, v).next().is_some())
+    },
+    open: |_| Step::Free,
+    content: device_list,
+    choose: use_device,
+};
+
+fn device_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
+    let game = &session.mission;
+    let mut list = ListPanel::new(DEVICE_LIST.id, lang.text("차량 장치", "Vehicle devices"));
+    for v in VehicleMenu::nearby(&game.world) {
+        for (device, part) in devices(game, v) {
+            let row = (device.row)(game, v, part, lang);
+            let place = part.map_or(format!("#{}", v.id), |part| {
+                format!("#{}-{}", v.id, part + 1)
+            });
+            let id = device_id(v, device, part);
+            list.rows.push(PanelRow {
+                detail: row.detail,
+                enabled: row.enabled && (device.moving || v.speed == 0),
+                ..PanelRow::new(id, [place, row.name, row.state])
+            });
+        }
+    }
+    list.action('.', lang.text("전환", "Switch"));
+    list
+}
+
+fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    let game = &mut session.mission;
+    let found = VehicleMenu::nearby(&game.world).into_iter().find_map(|v| {
+        devices(game, v)
+            .find(|&(device, part)| device_id(v, device, part) == row)
+            .map(|(device, part)| (v, device, part))
+    });
+    let (v, device, part) = found.context("no such device in reach")?;
+    ensure!(device.moving || v.speed == 0, "brake first");
+    let describe = |game: &Mission, v: &Vehicle| {
+        [Language::Ko, Language::En].map(|lang| (device.row)(game, v, part, lang))
+    };
+    let before = describe(game, v);
+    ensure!(before[0].enabled, "this device does not work now");
+    let id = v.id;
+    let step = (device.act)(game, id, part, deed)?;
+    if step == Step::Changed {
+        // The change can also destroy the part or the vehicle.
+        let after = game
+            .world
+            .vehicle(id)
+            .filter(|v| (device.mounts)(game, v).contains(&part))
+            .map_or(before, |v| describe(game, v));
+        let [ko, en] = after.map(|row| format!("{}: {}", row.name, row.state));
+        session.tell(Message::new(Tone::Good, &ko, &en));
+    }
+    Ok(step)
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -937,3 +1070,6 @@ fn diagnostic_tail_cannot_split_a_part_id() {
         assert_eq!(&commands[history_offset(&commands)..], suffix);
     }
 }
+
+#[cfg(test)]
+mod tests;

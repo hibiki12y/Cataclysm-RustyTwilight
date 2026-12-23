@@ -423,23 +423,21 @@ fn native_wheel_data_and_legacy_explosion_values() {
     assert_eq!(gun.set_trap.as_deref(), Some("tr_shotgun_2_1"));
     assert_eq!(gun.chance, 70);
     let parts = data.vehicle_catalog().unwrap().parts();
-    let armor = parts
-        .values()
-        .find(|d| d.flags.contains("ARMOR") && d.bullet_resist > 33 && d.bash_resist > 0)
+    let (id_of_armor, armor) = parts
+        .iter()
+        .find(|(_, d)| d.flags.contains("ARMOR") && d.bullet_resist > 33 && d.bash_resist > 0)
         .unwrap();
-    let mut part = VehiclePart {
-        part: "armor".into(),
-        hp: armor.durability,
-        offset: [0, 0],
-        fuel: None,
-        charges: 0,
-        liquid: None,
-    };
-    damage(&mut part, armor, 33, armor.bullet_resist);
-    assert_eq!(part.hp, armor.durability);
-    damage(&mut part, armor, 133, armor.bash_resist);
+    let mut w = plain(24, p(1, 1), &[]);
+    enable(&mut w, 1, true);
+    let id = w.spawn_vehicle("bicycle", p(12, 12), East, 0).unwrap();
+    let mut v = w.vehicle(id).unwrap().clone();
+    v.parts = vec![VehiclePart::new(id_of_armor, [0, 0], armor.durability)];
+    let cars = data.vehicle_catalog().unwrap();
+    w.strike_part(&mut v, cars, 0, Blow::new(DamageType::Bullet, 33, 0));
+    assert_eq!(v.parts[0].hp, armor.durability);
+    w.strike_part(&mut v, cars, 0, Blow::new(DamageType::Bash, 133, 0));
     assert_eq!(
-        part.hp,
+        v.parts[0].hp,
         armor
             .durability
             .saturating_sub(133u16.saturating_sub(armor.bash_resist))
@@ -457,14 +455,11 @@ fn trap_proof_is_local_and_requires_a_working_part() {
         .unwrap();
     for active in [true, false] {
         let mut w = bike(p(12, 10), "tr_landmine", 42, true);
-        w.vehicle_mut(1).parts.push(VehiclePart {
-            part: id.clone(),
-            offset: [1, 0],
-            hp: if active { def.durability } else { 0 },
-            fuel: None,
-            charges: 0,
-            liquid: None,
-        });
+        w.vehicle_mut(1).parts.push(VehiclePart::new(
+            id,
+            [1, 0],
+            if active { def.durability } else { 0 },
+        ));
         start(&mut w);
         drive(&mut w, 1);
         assert_eq!(w.wheel_hit().is_none(), active);

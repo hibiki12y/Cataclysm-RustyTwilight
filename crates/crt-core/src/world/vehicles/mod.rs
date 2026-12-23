@@ -4,6 +4,8 @@ mod assembly;
 mod boarding;
 mod cables;
 pub use cables::{CableOption, VehicleCable};
+mod damage;
+pub use damage::BrokenPart;
 mod data;
 mod drive;
 mod hazards;
@@ -14,6 +16,8 @@ mod refrigeration;
 pub use refrigeration::{CargoHold, Cooling, CoolingUnit};
 mod riders;
 mod save;
+mod systems;
+pub use systems::{PartSystems, VehicleSystems};
 mod tanks;
 pub use tanks::TankLiquid;
 mod transfer;
@@ -23,7 +27,7 @@ mod vision;
 pub(super) use vision::VehicleSight;
 mod work;
 pub(crate) use data::RECORDS;
-pub use data::{Mount, PartDefinition, VehicleCatalog, VehiclePrototype};
+pub use data::{Extra, Mount, PartDefinition, VehicleCatalog, VehiclePrototype};
 pub use drive::{VehicleAction, VehicleReport};
 pub use work::VehicleWork;
 
@@ -60,6 +64,8 @@ pub struct VehiclePart {
         skip_serializing_if = "Option::is_none"
     )]
     pub liquid: Option<TankLiquid>,
+    #[serde(default, skip_serializing_if = "PartSystems::is_empty")]
+    pub systems: PartSystems,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,6 +104,8 @@ pub struct Vehicle {
     /// A packed chassis keeps its fleet id, but occupies no map squares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folded_item: Option<u64>,
+    #[serde(default, skip_serializing_if = "VehicleSystems::is_empty")]
+    pub systems: VehicleSystems,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -131,6 +139,7 @@ pub(super) struct Fleet {
     pub(super) state: State,
     /// Only the starting passenger may occupy a non-driving position until exit.
     native_passenger: Option<NativePassenger>,
+    breakage: damage::Breakage,
 }
 
 #[derive(Clone, Debug)]
@@ -140,7 +149,49 @@ struct NativePassenger {
     locked: bool,
 }
 
+impl VehiclePart {
+    /// An empty part with nothing switched on.
+    pub(super) fn new(part: impl Into<String>, offset: [i16; 2], hp: u16) -> Self {
+        Self {
+            part: part.into(),
+            offset,
+            hp,
+            fuel: None,
+            charges: 0,
+            liquid: None,
+            systems: PartSystems::default(),
+        }
+    }
+}
+
 impl Vehicle {
+    /// A parked chassis without parts, charge or cargo.
+    pub(super) fn new(
+        id: u32,
+        prototype: impl Into<String>,
+        zone: impl Into<String>,
+        origin: Point,
+        facing: Direction,
+    ) -> Self {
+        Self {
+            identity: None,
+            id,
+            prototype: prototype.into(),
+            zone: zone.into(),
+            origin,
+            facing,
+            speed: 0,
+            engine_on: false,
+            lights_on: false,
+            parts: vec![],
+            cargo: vec![],
+            cargo_parts: vec![],
+            cooling_parts: BTreeSet::new(),
+            battery_j: 0,
+            folded_item: None,
+            systems: VehicleSystems::default(),
+        }
+    }
     pub fn position(&self, [x, y]: [i16; 2]) -> Option<Point> {
         // Advance each square ring by one eighth. Unlike independent
         // rounding of sin/cos, this is a bijection on integer mount points.
@@ -209,6 +260,8 @@ impl Vehicle {
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
     }
 }
+/// Dry ground with a floor, for whoever cannot float. A driving vehicle asks
+/// `World::rolling_cost`, where a system can answer first.
 pub(in crate::world) fn road(map: &Map<'_>, p: Point) -> bool {
     map.standing_cost(p).is_some()
         && map.at(p).is_some_and(|c| {
@@ -235,11 +288,16 @@ impl World<'_> {
                 hash.record(&(&part.item, item.battery, item.container))?;
             }
         }
+        let reads = self.systems().reads();
+        if !reads.is_empty() {
+            data.record_extra(&mut hash, &reads)?;
+        }
         self.fleet = Some(Fleet {
             data: data.clone(),
             calendar,
             sight: Default::default(),
             native_passenger: None,
+            breakage: Default::default(),
             state: State {
                 rules: hash.finish(),
                 ..State::default()
@@ -336,8 +394,15 @@ impl World<'_> {
                 .any(|p| p.x.abs_diff(self.player.x) <= 1 && p.y.abs_diff(self.player.y) <= 1)
     }
     fn vacant(&self, at: Point) -> bool {
+        road(&self.map, at) && self.unoccupied(at)
+    }
+    /// Whether a mount of `v` can be set down on a square: on dry ground, also
+    /// a boat, and elsewhere only what can drive there.
+    fn has_room(&self, v: &Vehicle, at: Point) -> bool {
+        self.vacant(at) || self.unoccupied(at) && self.rolling_cost(v, &self.map, at).is_some()
+    }
+    fn unoccupied(&self, at: Point) -> bool {
         self.player != at
-            && road(&self.map, at)
             && self.npc_at(at).is_none()
             && !self.zombies.iter().any(|z| z.position == at)
             && self.vehicle_at(at).is_none()
@@ -365,29 +430,9 @@ impl World<'_> {
             .context("unknown vehicle")?;
         ensure!(!template.parts.is_empty(), "empty vehicle");
         let id = fleet.state.vehicles.len() as u32 + 1;
-        let mut vehicle = Vehicle {
-            identity: None,
-            id,
-            prototype: prototype.into(),
-            zone: self.active_zone().into(),
-            origin,
-            facing,
-            speed: 0,
-            engine_on: false,
-            lights_on: false,
-            battery_j: 0,
-            folded_item: None,
-            cargo: vec![],
-            cargo_parts: vec![],
-            cooling_parts: Default::default(),
-            parts: vec![],
-        };
+        let mut vehicle = Vehicle::new(id, prototype, self.active_zone(), origin, facing);
         for mount in &template.parts {
             let def = &fleet.data.parts()[&mount.part];
-            let at = vehicle
-                .position(mount.offset)
-                .context("vehicle outside map")?;
-            ensure!(self.vacant(at), "blocked vehicle mount {at:?}");
             let fuel = mount
                 .fuel
                 .as_deref()
@@ -396,18 +441,23 @@ impl World<'_> {
                 u64::from(tank_capacity(self.map.catalog(), def, fuel)) * u64::from(fuel_pct) / 100
             });
             vehicle.parts.push(VehiclePart {
-                part: mount.part.clone(),
-                offset: mount.offset,
-                hp: def.durability,
                 fuel: fuel.map(str::to_owned),
                 charges: charges as u32,
                 liquid: fuel
                     .filter(|_| charges != 0 && fleet.state.tank_liquids)
                     .and_then(|id| TankLiquid::fresh(self.map.catalog(), id, self.tank_turn())),
+                ..VehiclePart::new(&mount.part, mount.offset, def.durability)
             });
         }
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
+        // Whether it floats depends on all of its parts.
+        for part in &vehicle.parts {
+            let at = vehicle
+                .position(part.offset)
+                .context("vehicle outside map")?;
+            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+        }
         self.fleet
             .as_mut()
             .expect("enabled")

@@ -126,6 +126,10 @@ fn unusual_records_keep_their_result_and_error() {
         json!({"name": "cart", "parts": [[0, 0, null, null, ["frame"]]]}),
         json!({"name": "cart", "parts": [{"x": 0, "y": 0, "parts": [["frame", null]]}]}),
         json!({"name": "cart"}),
+        json!({"name": "cart", "//": 1, "items": [{"x": 0}], "parts": [
+            {"x": 0, "y": 0, "part": "frame", "fuel": "rock", "ammo": 7, "//": "full"},
+            {"x": 0, "y": 1, "ammo": 1, "parts": ["frame", {"part": "frame", "ammo": 2, "x": 3}]},
+        ]}),
     ];
     for mut vehicle in vehicles {
         vehicle["type"] = "vehicle".into();

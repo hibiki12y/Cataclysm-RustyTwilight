@@ -7,6 +7,8 @@ mod community;
 mod settlement;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
+#[path = "../vehicle_systems.rs"]
+mod vehicle_systems;
 #[path = "../vehicles.rs"]
 mod vehicles;
 #[path = "../zones.rs"]

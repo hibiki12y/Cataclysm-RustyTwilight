@@ -1,6 +1,6 @@
 //! A vehicle battery charge is one kJ. Keep fractional charges in joules.
 //! The drive consumes one simulated second of power per driving action.
-use super::{tank_capacity, Vehicle, VehicleCatalog, World};
+use super::{systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World};
 use crate::{overmap::LevelCoord, Catalog, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
@@ -33,13 +33,13 @@ impl Vehicle {
             .map(|(_, d)| u64::from(d.epower.unsigned_abs()))
             .sum()
     }
-    pub(super) fn accessory_watts(&self, data: &VehicleCatalog) -> u64 {
-        self.cooling_watts(data)
-            + if self.lights_on {
-                self.lamp_watts(data)
-            } else {
-                0
-            }
+    pub(super) fn accessory_watts(&self, data: &VehicleCatalog, systems: Systems) -> u64 {
+        let lamps = if self.lights_on {
+            self.lamp_watts(data)
+        } else {
+            0
+        };
+        (self.cooling_watts(data) + lamps).saturating_add(systems.load(self, data))
     }
     pub(super) fn panel_watts(&self, world: &World<'_>, data: &VehicleCatalog) -> u64 {
         let Some(map) = world.zone_map(&self.zone) else {
@@ -197,6 +197,7 @@ impl World<'_> {
         };
         let second = u64::from(MOVES_PER_TURN);
         let end = self.elapsed_moves / second;
+        let systems = self.systems();
         let mut darkened = fleet.advance_networks(self, start / second, end, &mut blackouts);
         let cables = fleet.state.cables.as_ref();
         let data = &fleet.data;
@@ -208,26 +209,25 @@ impl World<'_> {
             if time >= end {
                 break;
             }
-            let mut load = v.accessory_watts(data);
+            let mut load = v.accessory_watts(data, systems);
             let panels = v.panel_watts(self, data);
-            if panels == 0 && load == 0 {
+            let steady = panels == 0 && systems.supply(self, v, data, time / 60 * 60).is_none();
+            if steady && load == 0 {
                 continue;
             }
             let capacity = v.capacity(data, self.map.catalog());
             while time < end {
                 let minute = time / 60 * 60;
-                let next = if panels == 0 {
-                    end
-                } else {
-                    end.min(minute + 60)
-                };
-                let power = if panels == 0 {
+                let next = if steady { end } else { end.min(minute + 60) };
+                let solar = if panels == 0 {
                     0
                 } else {
                     (panels as f64 * f64::from(fleet.calendar.at(minute * second).solar_light)
                         / 100.)
                         .round() as u64
                 };
+                let supply = systems.supply(self, v, data, minute).unwrap_or(0);
+                let power = solar.saturating_add(supply);
                 let span = next - time;
                 if power >= load {
                     v.battery_j = v
@@ -247,6 +247,7 @@ impl World<'_> {
                             );
                         }
                         v.lights_on = false;
+                        systems.dark(v);
                         load = 0;
                         v.battery_j = power.saturating_mul(span - lit).min(capacity);
                     }
@@ -285,5 +286,6 @@ impl World<'_> {
                 .retain(|&id, _| self.npc(id).is_some_and(|n| n.alive()));
             self.fleet = Some(fleet);
         }
+        self.pass_vehicle_systems(start);
     }
 }

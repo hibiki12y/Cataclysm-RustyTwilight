@@ -2,7 +2,7 @@
 //! mount paths only after collision checks have accepted that part of a move.
 #[cfg(test)]
 mod tests;
-use super::{PartDefinition, Vehicle, VehicleCatalog, VehiclePart, World};
+use super::{damage::Blow, Vehicle, VehicleCatalog, VehiclePart, World};
 use crate::{
     fingerprint::Fingerprint, Catalog, DamageType, ExplosionStats, Point, VehicleTrap, WheelHit,
 };
@@ -103,23 +103,6 @@ impl Vehicle {
             (i128::from(lo[i])..=i128::from(hi[i])).contains(&axis)
         });
         i8::from(supported)
-    }
-
-    fn stop_after_hit(&mut self, data: &VehicleCatalog, catalog: &Catalog) {
-        self.engine_on = false;
-        self.speed = 0;
-        self.battery_j = self.battery_j.min(self.capacity(data, catalog));
-    }
-}
-
-fn damage(part: &mut VehiclePart, def: &PartDefinition, amount: u16, resist: u16) {
-    if amount < (def.durability / 10).min(20) {
-        return;
-    }
-    part.hp = part.hp.saturating_sub(amount.saturating_sub(resist));
-    if part.hp == 0 {
-        part.charges = 0;
-        part.liquid = None;
     }
 }
 
@@ -229,17 +212,13 @@ impl World<'_> {
             } else {
                 // damage_direct defaults to DT_TRUE. Only a TRAP_PROOF
                 // mount prevents the direct hit on the tire.
-                let part = &mut v.parts[index];
-                part.hp = part.hp.saturating_sub(action.damage);
-                if part.hp == 0 {
-                    part.charges = 0;
-                    part.liquid = None;
-                }
+                let blow = Blow::new(DamageType::True, action.damage, 0);
+                self.strike_part(v, data, index, blow);
             }
             let after = v.parts[index].hp;
             if action.do_explosion || after == 0 {
                 stop = Some(step);
-                v.stop_after_hit(data, self.map.catalog());
+                v.halt(data, self.map.catalog());
             }
             self.note_wheel_hit(WheelHit {
                 vehicle: v.id,
@@ -333,32 +312,29 @@ impl World<'_> {
         self.release_dead_riders();
         let catalog = self.map.catalog();
         for ((id, offset), dist) in impacts {
-            let vehicle = self.vehicle_mut(id);
+            let mut vehicle = self.vehicle(id).expect("exposed vehicle").clone();
             let armor = vehicle
                 .working(data)
                 .find(|(p, d)| p.offset == offset && d.flags.contains("ARMOR"))
                 .map(|(_, d)| (d.bash_resist, d.bullet_resist))
                 .unwrap_or_default();
-            for p in vehicle
-                .parts
-                .iter_mut()
-                .filter(|p| p.hp > 0 && p.offset == offset)
-            {
-                let def = &data.parts()[&p.part];
-                let (bash, bullet) = if def.flags.contains("ARMOR") {
-                    (0, 0)
-                } else {
-                    armor
-                };
-                damage(
-                    p,
-                    def,
-                    shards(dist) / 4,
-                    def.bullet_resist.saturating_add(bullet),
-                );
-                damage(p, def, pressure(dist), def.bash_resist.saturating_add(bash));
+            for part in 0..vehicle.parts.len() {
+                let mount = &vehicle.parts[part];
+                if mount.hp == 0 || mount.offset != offset {
+                    continue;
+                }
+                let armored = data.parts()[&mount.part].flags.contains("ARMOR");
+                let (bash, bullet) = if armored { (0, 0) } else { armor };
+                for (kind, amount, shield) in [
+                    (DamageType::Bullet, shards(dist) / 4, bullet),
+                    (DamageType::Bash, pressure(dist), bash),
+                ] {
+                    let blow = Blow::new(kind, amount, shield);
+                    self.strike_part(&mut vehicle, data, part, blow);
+                }
             }
-            vehicle.stop_after_hit(data, catalog);
+            vehicle.halt(data, catalog);
+            *self.vehicle_mut(id) = vehicle;
         }
         // A parked vehicle may have a remote supply, and the blast can
         // also destroy a battery powering vehicles outside its radius.

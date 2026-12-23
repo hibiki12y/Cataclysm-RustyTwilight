@@ -4,7 +4,7 @@
 use super::{
     fit_name, seconds, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
 };
-use crate::controls::{Session, VehicleInput, VehicleMenu};
+use crate::controls::{devices, Session, VehicleInput, VehicleMenu};
 use crate::mission::Mission;
 use crt_core::{
     vehicles::{Cooling, Vehicle},
@@ -428,7 +428,18 @@ impl View {
                     )
                 }),
             ]);
-            if !world.passenger_only() {
+            // The devices have a list of their own, for the whole crew.
+            let count = devices(game, v).count();
+            let list = format!("{} {count}", tr("장치", "Devices"));
+            let list = format!("{list}: {}", tr("지도에서 F1", "map, F1"));
+            if world.passenger_only() {
+                if count > 0 {
+                    lines.push(line(&list));
+                }
+            } else if count > 0 {
+                let work = tr("M 수리  X 분리  I 설치", "M repair  X remove  I install");
+                lines.push(line(&format!("{work}   {list}")));
+            } else {
                 lines.push(line(tr(
                     "M 수리   X 분리   I 설치",
                     "M repair   X remove   I install",

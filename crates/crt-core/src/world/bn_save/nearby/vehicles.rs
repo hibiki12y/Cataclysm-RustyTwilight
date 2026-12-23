@@ -156,21 +156,15 @@ impl RawVehicle {
             let hp = def.durability
                 - (u64::from(def.durability) * u64::from(damage.max(0) as u32) / u64::from(max))
                     as u16;
-            let mut part = VehiclePart {
-                part: p.id,
-                offset: [
-                    p.mount_dx
-                        .checked_sub(px)
-                        .context("BN vehicle pivot outside chassis")?,
-                    p.mount_dy
-                        .checked_sub(py)
-                        .context("BN vehicle pivot outside chassis")?,
-                ],
-                hp,
-                fuel: None,
-                charges: 0,
-                liquid: None,
-            };
+            let offset = [
+                p.mount_dx
+                    .checked_sub(px)
+                    .context("BN vehicle pivot outside chassis")?,
+                p.mount_dy
+                    .checked_sub(py)
+                    .context("BN vehicle pivot outside chassis")?,
+            ];
+            let mut part = VehiclePart::new(p.id, offset, hp);
             let contents = children(&p.base)?;
             if def.flags.contains("POWER_TRANSFER") {
                 if p.flags & 32 != 0 {
@@ -333,20 +327,9 @@ impl Parked {
     pub(super) fn chassis(&self, id: u32) -> Vehicle {
         Vehicle {
             identity: self.identity.clone(),
-            id,
-            prototype: self.prototype.clone(),
-            zone: String::new(),
-            origin: self.origin,
-            facing: self.facing,
-            speed: 0,
-            engine_on: false,
-            lights_on: false,
             parts: self.parts.clone(),
-            cargo: vec![],
-            cargo_parts: vec![],
-            cooling_parts: Default::default(),
             battery_j: self.battery_j,
-            folded_item: None,
+            ..Vehicle::new(id, &self.prototype, "", self.origin, self.facing)
         }
     }
 }

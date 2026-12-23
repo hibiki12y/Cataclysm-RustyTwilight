@@ -1,6 +1,6 @@
 //! A crossing is committed only after the last mount has cleared the seam.
 //! No intermediate state can put half a vehicle on a parked map.
-use super::{hazards::Sweep, road, Vehicle, VehicleAction, VehicleCatalog, VehicleReport, World};
+use super::{hazards::Sweep, Vehicle, VehicleAction, VehicleCatalog, VehicleReport, World};
 use crate::{
     overmap::{Building, Frontier, RegionCoord},
     Direction, MapLibrary, Point, WorldSnapshot,
@@ -240,19 +240,22 @@ impl World<'_> {
                 },
             };
             for p in std::iter::once(start).chain(start.line_to(end)) {
-                let reason = if !road(map, p) {
-                    "terrain"
+                let square = self.rolling_cost(&next, map, p);
+                let taken = if square.is_none() {
+                    Some("terrain")
                 } else if self.vehicle_in_zone(&id, p).is_some() {
-                    "vehicle"
+                    Some("vehicle")
                 } else if self.npc_in_zone(&id, p).is_some() {
-                    "NPC"
+                    Some("NPC")
                 } else if monsters.iter().any(|m| m.position == p) {
-                    "monster"
+                    Some("monster")
                 } else {
-                    *cost = (*cost).max(map.standing_cost(p).expect("checked road"));
-                    continue;
+                    None
                 };
-                anyhow::bail!("blocked vehicle entrance by {reason} at {p:?}");
+                if let Some(reason) = taken {
+                    anyhow::bail!("blocked vehicle entrance by {reason} at {p:?}");
+                }
+                *cost = square.map_or(*cost, |square| square.max(*cost));
             }
         }
         // Sweep the source half too. A narrow trailer must not drag an
@@ -264,11 +267,10 @@ impl World<'_> {
                 _ => Point { y: gate.y, ..at },
             };
             for p in at.line_to(end) {
-                ensure!(
-                    !self.driving_obstacle(p, v.id),
-                    "blocked departure lane {p:?}"
-                );
-                *cost = (*cost).max(self.map.standing_cost(p).expect("checked road"));
+                let square = self
+                    .open_square(v, p)
+                    .with_context(|| format!("blocked departure lane {p:?}"))?;
+                *cost = (*cost).max(square);
             }
         }
         // Commit the two halves only after both lanes pass obstruction
