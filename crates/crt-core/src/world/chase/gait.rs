@@ -408,7 +408,11 @@ impl<'a> World<'a> {
         let avoid_traps = path.avoid_traps || flag("PATH_AVOID_DANGER_2") && flag("SEES");
         let strength = path.bash_strength.unwrap_or(def.bashing_strength());
         // The price of entering `p` from `from`, beside the price of `from`.
-        let enter = |p: Point, from: Point| -> Option<u64> {
+        let enter = |p: Point| -> Option<u64> {
+            // BN never reads the tile of the goal (pathfinding.cpp 607-609).
+            if p == goal {
+                return Some(0);
+            }
             let cell = self.map.resident(p)?;
             if p != origin
                 && (!gait.flies && !self.map.supported(cell)
@@ -423,7 +427,7 @@ impl<'a> World<'a> {
                 } else {
                     0
                 }),
-                None if path.allow_open_doors && self.map.opens(p, from) => Some(200 * speed),
+                None if path.allow_open_doors && self.map.opens(p) => Some(200 * speed),
                 None if flag("CLIMBS") && has_flag(cell, "CLIMBABLE") => Some(300 * speed),
                 None => {
                     let bash = cell.furniture.unwrap_or(cell.terrain).site.bash.as_ref()?;
@@ -462,7 +466,7 @@ impl<'a> World<'a> {
                 let Some(from) = at.neighbor(dir).filter(|&p| self.map.at(p).is_some()) else {
                     continue;
                 };
-                let Some(extra) = enter(at, from) else {
+                let Some(extra) = enter(at) else {
                     continue;
                 };
                 let total = sum + step(from, at) + extra;
@@ -484,13 +488,40 @@ impl<'a> World<'a> {
                 .find(|&next| {
                     self.map.at(next).is_some()
                         && best[slot(next)] != u64::MAX
-                        && enter(next, at).is_some_and(|extra| {
+                        && enter(next).is_some_and(|extra| {
                             best[slot(next)] + step(at, next) + extra == best[slot(at)]
                         })
                 })?;
             way.push(at);
         }
         Some(way)
+    }
+
+    /// What a fleeing monster gets away from. BN takes the nearest creature
+    /// in sight, a resident too (monmove.cpp 661-681); the survivor keeps a
+    /// tie. Without a resident in sight the clue stays.
+    pub(super) fn flight_source(
+        &self,
+        index: usize,
+        clue: Option<Point>,
+        now: u64,
+    ) -> Option<Point> {
+        let actor = &self.zombies[index];
+        let near = |p: Point| {
+            actor
+                .position
+                .x
+                .abs_diff(p.x)
+                .max(actor.position.y.abs_diff(p.y))
+        };
+        let survivor = self.sees_survivor(actor, now).then(|| near(self.player));
+        self.npcs()
+            .filter(|n| n.alive() && n.zone == self.active_zone())
+            .filter(|n| self.sees_actor_at(actor, n.position, 100, now))
+            .map(|n| n.position)
+            .min_by_key(|&p| near(p))
+            .filter(|&p| survivor.map_or(true, |d| near(p) < d))
+            .or(clue)
     }
 
     /// Hunt or flee for one action. `seen` says that the target is the
@@ -753,29 +784,19 @@ impl<'a> World<'a> {
 
     /// The most a monster may owe for the movement rules, in hundredths of a
     /// move. BN sets no bound, and pushes can add up: every pusher may charge
-    /// the same victim again, an immobile one included. So once a game has
-    /// somebody who pushes, or a dead one who may have, only the limit by
-    /// elapsed time holds. Otherwise only a crossing owes.
+    /// the same victim again, and it may be gone without a record before the
+    /// debt is paid. So with the advanced tactics only the limit by elapsed
+    /// time holds. Otherwise only a crossing owes.
     pub(in crate::world) fn gait_debt_limit(&self, m: &Monster<'_>) -> u64 {
         if !self.in_wave(gates::COMBAT_MONSTER_GAIT) {
             0
-        } else if self.advanced_tactics_enabled() && self.may_have_pushed() {
+        } else if self.advanced_tactics_enabled() {
             u64::MAX
         } else if self.gait_flag(m, "CLIMBS") || self.gait_flag(m, "FLIES") {
             150 * u64::from(MOVES_PER_TURN)
         } else {
             0
         }
-    }
-
-    fn may_have_pushed(&self) -> bool {
-        let parked = self.zones.parked.values().flat_map(|z| &z.monsters);
-        self.ended_lives() > 0
-            || self
-                .zombies
-                .iter()
-                .chain(parked)
-                .any(|m| self.gait_flag(m, "PUSH_MON"))
     }
 
     fn knock_down(&mut self, index: usize, now: u64, turns: u32) {
@@ -1032,11 +1053,12 @@ impl<'a> World<'a> {
 }
 
 impl Map<'_> {
-    /// Whether opening the door on `p`, stage by stage, ever lets one through
-    /// who stands on `from`.
-    fn opens(&self, p: Point, from: Point) -> bool {
+    /// Whether a route may count on opening the door on `p`, stage by stage.
+    /// BN's planner asks whether the door's own square is under a roof, not
+    /// where the monster stands (pathfinding.cpp 803-814).
+    fn opens(&self, p: Point) -> bool {
         let mut cell = self.at(p);
-        if cell.is_some_and(|c| has_flag(c, "OPENCLOSE_INSIDE")) && self.outside(from) {
+        if cell.is_some_and(|c| has_flag(c, "OPENCLOSE_INSIDE")) && self.outside(p) {
             return false;
         }
         for _ in 0..3 {
@@ -1129,6 +1151,15 @@ mod tests {
                     "symbol":" ","flags":["TRANSPARENT","NO_FLOOR"]},
                 {"type":"terrain","id":"t_roofed","name":"roofed","move_cost":2,"symbol":"_",
                     "roof":"t_dirt"},
+                {"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#",
+                    "roof":"t_dirt"},
+                {"type":"terrain","id":"t_door_o","name":"open door","move_cost":2,
+                    "symbol":"'","flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"t_door_locked","name":"locked door","move_cost":0,
+                    "symbol":"+","flags":["OPENCLOSE_INSIDE"],"open":"t_door_o","roof":"t_dirt"},
+                {"type":"MONSTER","id":"porter","hp":100,"speed":100,"melee_dice":1,
+                    "melee_dice_sides":1,"flags":["CAN_OPEN_DOORS"],
+                    "path_settings":{"max_dist":20,"allow_open_doors":true}},
                 monster("flier", &["FLIES", "SEES", "HEARS"]),
                 monster("pusher", &["PUSH_MON", "SEES"]),
                 monster("steed", &[]),
@@ -1139,7 +1170,7 @@ mod tests {
 
     fn map(rows: &[&str]) -> Map<'static> {
         let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":"t_dirt",
-            "terrain":{"o":"t_open_air","_":"t_roofed"}}))
+            "terrain":{"o":"t_open_air","_":"t_roofed","#":"t_wall","L":"t_door_locked"}}))
         .unwrap();
         spec.build(data()).unwrap()
     }
@@ -1209,6 +1240,35 @@ mod tests {
             assert!(!w.shove(0, Point { x: 2, y: 0 }, 0, 0, 100), "{seed}");
             assert_eq!(w.zombies[1].position, Point { x: 2, y: 0 }, "{seed}");
         }
+    }
+
+    /// The planner counts on an inside-only door when the door's own square is
+    /// under a roof on all sides, not when the monster is (pathfinding.cpp
+    /// 803-814). The door of an outer wall lies under the roof edge, so BN
+    /// plans no way through it, even from inside the house.
+    #[test]
+    fn a_planner_judges_a_locked_door_by_its_own_square() {
+        let outer = ["____#....", "____L....", "____#...."];
+        let inner = ["__#__", "__L__", "__#__"];
+        for (rows, goal, opens) in [(outer, 7, false), (inner, 4, true)] {
+            let mut w = game(map(&rows));
+            w.spawn_monster(Point { x: 1, y: 1 }, "porter").unwrap();
+            let way = w.plan_route(0, Point { x: goal, y: 1 });
+            assert_eq!(way.is_some(), opens, "{goal}: {way:?}");
+        }
+    }
+
+    /// BN never reads the tile of the goal (pathfinding.cpp 607-609), so a way
+    /// leads up to a goal inside a wall.
+    #[test]
+    fn a_planner_reaches_a_goal_in_a_wall() {
+        let mut w = game(map(&["....#"]));
+        w.spawn_monster(Point { x: 1, y: 0 }, "porter").unwrap();
+        let way = w.plan_route(0, Point { x: 4, y: 0 });
+        assert_eq!(
+            way.and_then(|w| w.last().copied()),
+            Some(Point { x: 4, y: 0 })
+        );
     }
 
     /// An imported map saved for each square only whether one of the nine

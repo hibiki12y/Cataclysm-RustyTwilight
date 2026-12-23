@@ -550,10 +550,9 @@ fn a_push_down_a_chain_is_paid_although_nobody_moves() {
     assert!(paid > 0);
 }
 
-/// A blow at a resident starts the flight as one at the survivor does
-/// (monster.cpp 2629-2631). The biter stands beside the resident only.
-#[test]
-fn a_biter_keeps_away_from_a_resident_too() {
+/// The survivor of the flight tests stands at `player`, a hostile resident
+/// west of a biter.
+fn with_thug(rows: &[&str], player: Point, thug: Point, biter: Point) -> World<'static> {
     let people = json!([
         {"type":"faction","id":"gang","name":"gang","likes_u":0,"respects_u":0,
             "relations":{"your_followers":{"kill on sight":true}}},
@@ -563,12 +562,50 @@ fn a_biter_keeps_away_from_a_resident_too() {
     let people: &'static CommunityCatalog = Box::leak(Box::new(
         CommunityCatalog::from_json(&people.to_string()).unwrap(),
     ));
-    let mut w = bare(&["......"], p(0, 0), Some(Wave::CURRENT));
+    let mut w = bare(rows, player, Some(Wave::CURRENT));
     w.enable_community(people).unwrap();
-    w.spawn_npc("thug", p(1, 0)).unwrap();
-    w.spawn_monster(p(2, 0), "biter").unwrap();
+    w.spawn_npc("thug", thug).unwrap();
+    w.spawn_monster(biter, "biter").unwrap();
+    w
+}
+
+/// A blow at a resident starts the flight as one at the survivor does
+/// (monster.cpp 2629-2631), and the biter gets away from its victim although
+/// it does not sense the survivor behind the wall (monmove.cpp 661-681).
+#[test]
+fn a_biter_keeps_away_from_a_resident_too() {
+    let mut w = with_thug(&[".#........"], p(0, 0), p(2, 0), p(3, 0));
     w.advance_time(100).unwrap();
     assert_eq!(w.monsters()[0].retreat_until(), Some(600));
+    for x in [4, 5, 6] {
+        w.advance_time(100).unwrap();
+        assert_eq!(at(&w, 0), p(x, 0));
+    }
+}
+
+/// A resident nearer than the survivor in sight is what the biter gets away
+/// from, although that step leads towards the survivor.
+#[test]
+fn a_biter_flees_the_nearer_resident_towards_the_survivor() {
+    let mut w = with_thug(&[".........."], p(8, 0), p(2, 0), p(3, 0));
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters()[0].retreat_until(), Some(600));
+    w.advance_time(100).unwrap();
+    assert_eq!(at(&w, 0), p(4, 0));
+}
+
+/// A pusher can leave without a record, as a summon that expires does, while
+/// its victim still owes for the push. The save must load.
+#[test]
+fn a_push_debt_outlives_its_pusher() {
+    let rows = ["............"];
+    let start = [(p(3, 0), "walker")];
+    let mut w = game(&rows, p(0, 0), &start);
+    w.advance_time(100).unwrap();
+    let mut saved = save(&w);
+    saved["zones"][0]["monsters"][0]["timers"] =
+        json!({"ready": {}, "holding_until": 0, "pet_push_debt": 8_000});
+    assert_eq!(save(&load(&rows, p(0, 0), &start, &saved)), saved);
 }
 
 /// Windows and furniture doors open like doors. A stationary monster opens

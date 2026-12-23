@@ -356,6 +356,14 @@ impl World<'_> {
                 .perceived_target(&self.zombies[index], now)
                 .or_else(|| self.pack_target(index, now));
             let aim_mount = self.targets_mount(index, now);
+            let clue = if gait
+                && !aim_mount
+                && self.zombies[index].attitude(self.player) == MonsterAttitude::Flee
+            {
+                self.flight_source(index, clue, now)
+            } else {
+                clue
+            };
             let special = self
                 .ready_special(index, now, range(self.zombies[index].position, self.player))
                 .filter(|_| !struck)
