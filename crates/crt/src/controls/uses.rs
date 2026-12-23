@@ -5,7 +5,7 @@ use crt_core::ItemUse;
 
 use super::{
     panels::{Deed, PanelDef, Step},
-    Session,
+    treatment_choices, Session,
 };
 use crate::view::uses::{done, list};
 
@@ -31,20 +31,38 @@ const SLOTS: u64 = 64;
 /// The row of one use: the item id and the place of the action in its type.
 pub(crate) fn row(it: &ItemUse) -> Option<u64> {
     let slot = u64::try_from(it.slot).ok().filter(|&slot| slot < SLOTS)?;
+    // Item 0 stands for the implanted tools. No list has a row 0.
+    let slot = slot + u64::from(it.item == 0);
     it.item.checked_mul(SLOTS)?.checked_add(slot)
 }
 
+fn unpacked(row: u64) -> Result<(u64, usize)> {
+    let (item, slot) = (row / SLOTS, row % SLOTS);
+    let slot = if item == 0 {
+        slot.checked_sub(1).context("no such item")?
+    } else {
+        slot
+    };
+    Ok((item, usize::try_from(slot)?))
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    if *deed != Deed::Act('.') {
-        bail!("no such action");
-    }
-    let (item, slot) = (row / SLOTS, usize::try_from(row % SLOTS)?);
+    // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
+    let part = match deed {
+        Deed::Act('.') => None,
+        Deed::Act(key) => Some(
+            treatment_choices()
+                .find(|(choice, _)| choice == key)
+                .context("no such action")?
+                .1,
+        ),
+        _ => bail!("no such action"),
+    };
+    let (item, slot) = unpacked(row)?;
     let world = &mut game.mission.world;
-    let kind = world.instance(item).context("no such item")?.kind;
-    let report = world.use_item(item, slot)?;
-    let def = world.map().catalog().definition_for_item(kind);
-    let action = def.and_then(|def| def.uses.values().nth(slot));
-    let message = done(world, report, action.context("no such action")?);
+    let (_, action) = world.use_action(item, slot).context("no such item")?;
+    let report = world.use_item_on(item, slot, part)?;
+    let message = done(world, report, action);
     game.tell(message);
     Ok(Step::Changed)
 }
@@ -63,7 +81,7 @@ mod tests {
         mission::{CampaignRules, Start},
         view::{panels::current, snapshot::Snapshot, Language, View},
     };
-    use crt_core::{Survivor, UseRule, Wave};
+    use crt_core::{BodyPart, Survivor, UseRule, Wave};
     use serde_json::json;
     use unicode_width::UnicodeWidthStr;
 
@@ -342,5 +360,61 @@ mod tests {
         assert!(game.replay(&format!("{{use-item:{row}:.}}")).is_err());
         assert_eq!(name(&game, ids[0]), "baton");
         assert_same(&game, &reload(&game), "older");
+    }
+
+    /// What: a part key on a remedy row treats that part, and the list, the
+    /// news and the wound screen fit both sizes in both languages. Why: BN
+    /// lets the player choose the body part. How: disinfect a hurt left arm
+    /// with key 3, then open the wound screen; reload and replay agree.
+    #[test]
+    fn a_part_key_treats_that_part() {
+        let start = || {
+            let (mut game, ids) = game(CampaignRules::default(), &["disinfectant", "bandages"]);
+            let world = &mut game.mission.world;
+            world.injure(BodyPart::ArmL, 30).unwrap();
+            world.injure(BodyPart::Head, 20).unwrap();
+            (game, ids)
+        };
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let flask = row_of(&game, ids[0], "heal");
+        game.pick(PANEL.id, flask, SELECT).unwrap();
+        check_frames(&game, |language| {
+            vec![language.text("치료", "Heal").to_owned()]
+        });
+        let keys: String = current(&game, Language::En)
+            .unwrap()
+            .actions
+            .iter()
+            .filter_map(|a| a.key)
+            .collect();
+        assert_eq!(keys, ".23", "only the hurt head and left arm");
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": flask, "action": "3"}),
+            &mut game,
+        );
+        let arm = game.mission.world.injuries().unwrap().part(BodyPart::ArmL);
+        assert!(arm.disinfected_seconds > 0);
+        check_frames(&game, |language| {
+            vec![language
+                .text("상처를 소독했습니다.", "You disinfect your")
+                .to_owned()]
+        });
+        assert_same(&game, &reload(&game), "disinfected");
+        let (mut copy, _) = start();
+        copy.replay(game.commands()).unwrap();
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &copy, "replayed");
+        game.key('F').unwrap();
+        check_frames(&game, |language| {
+            vec![
+                language.text("소독", "Disinf.").to_owned(),
+                language
+                    .text("다른 치료품: 물품 사용 목록", "Other remedies: use item list")
+                    .to_owned(),
+            ]
+        });
     }
 }

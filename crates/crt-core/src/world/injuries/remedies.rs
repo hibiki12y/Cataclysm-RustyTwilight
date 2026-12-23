@@ -289,6 +289,11 @@ impl<'a> World<'a> {
             .then(|| *self.map.catalog().dressing_rules())
     }
 
+    /// Whether this game dresses, disinfects and splints as BN does.
+    pub fn treats_wounds(&self) -> bool {
+        self.injuries.is_some() && self.dressing_care().is_some()
+    }
+
     /// Comfort of the bed comes with sleep quality; until then asleep is 1.
     fn rest_quality(&self) -> f64 {
         f64::from(u8::from(self.needs.as_ref().is_some_and(|n| n.sleeping)))
