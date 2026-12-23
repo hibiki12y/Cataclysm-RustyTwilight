@@ -7,6 +7,7 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod contacts;
 mod delayed;
 mod heating;
 mod instruments;
@@ -51,6 +52,11 @@ const RULES: &[Rule] = &[
         action: "set_transformed",
         wave: gates::ITEMS_ACTIVE_TOOLS,
         label: "Activate",
+    },
+    Rule {
+        action: "CONTACTS",
+        wave: gates::SM_SENSES,
+        label: "Put in the lenses",
     },
 ];
 
@@ -98,6 +104,8 @@ pub enum UseDenial {
     MainPiece,
     /// The running tool would do something that CRT cannot do yet.
     Unsupported(ToolEffect),
+    /// The eyes need no lenses.
+    VisionFine,
 }
 
 /// What a use did to the item.
@@ -143,6 +151,10 @@ impl<'a> World<'a> {
     /// rule for it, so the menu does not offer it.
     fn attempt(&self, id: u64, action: &'a UseAction) -> Option<Result<Used<'a>, UseDenial>> {
         self.use_rule(action)?;
+        // Lenses are medical supplies that are not swallowed.
+        if action.action == "CONTACTS" {
+            return self.wear_contacts(id);
+        }
         if self
             .instance(id)
             .is_some_and(|i| self.taken_by_mouth(i.kind))
