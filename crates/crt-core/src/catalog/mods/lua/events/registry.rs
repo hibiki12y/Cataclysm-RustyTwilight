@@ -938,14 +938,8 @@ mod tests {
         };
         let brief = |r: Reply| (r.rows.len(), r.allowed, r.values);
         let no = vec![("message".to_owned(), Answer::Text("no".into()))];
-        assert_eq!(
-            brief(ask("return false", Stop::Early)),
-            (1, false, vec![])
-        );
-        assert_eq!(
-            brief(ask("return false", Stop::Never)),
-            (2, false, vec![])
-        );
+        assert_eq!(brief(ask("return false", Stop::Early)), (1, false, vec![]));
+        assert_eq!(brief(ask("return false", Stop::Never)), (2, false, vec![]));
         let refusal = "return {allowed = false, message = 'no'}";
         assert_eq!(brief(ask(refusal, Stop::Early)), (1, false, no.clone()));
         assert_eq!(brief(ask(refusal, Stop::Never)), (2, true, vec![]));
@@ -1000,7 +994,10 @@ mod tests {
     #[test]
     fn a_question_without_a_hook_has_the_default_answer() {
         let mut s = session(&["game.add_hook('on_game_load', function() return false end)"]);
-        assert_eq!(s.ask(Event::Save(0), Stop::Early).unwrap(), Reply::default());
+        assert_eq!(
+            s.ask(Event::Save(0), Stop::Early).unwrap(),
+            Reply::default()
+        );
         assert!(s.waiting().is_empty());
     }
 }

@@ -215,7 +215,12 @@ fn two_mods_share_one_order() {
     let said = spawn_messages(&data, &["test", "other"], Some(Wave::CURRENT));
     assert_eq!(
         said,
-        ["test: ac nil", "other: bc nil", "test: am nil", "other: bm nil"]
+        [
+            "test: ac nil",
+            "other: bc nil",
+            "test: am nil",
+            "other: bm nil"
+        ]
     );
     // Restoring emits the loaded hooks.
     let runtime = data.start_lua(&["test", "other"]).unwrap();
@@ -254,7 +259,12 @@ fn an_earlier_campaign_keeps_its_order() {
     for wave in [None, Wave::of_release("0.209.0")] {
         assert_eq!(
             spawn_messages(&data, &["test", "other"], wave),
-            ["test: ac nil", "test: am nil", "other: bc nil", "other: bm nil"]
+            [
+                "test: ac nil",
+                "test: am nil",
+                "other: bc nil",
+                "other: bm nil"
+            ]
         );
         let mut w = world(&data, wave);
         w.spawn_monster(Point { x: 3, y: 0 }, "mon_fixture")
@@ -268,7 +278,12 @@ fn an_earlier_campaign_keeps_its_order() {
             .unwrap();
         assert_eq!(
             messages(&copy),
-            ["test: a0 nil", "test: a-1 nil", "other: b10 nil", "other: b0 nil"]
+            [
+                "test: a0 nil",
+                "test: a-1 nil",
+                "other: b10 nil",
+                "other: b0 nil"
+            ]
         );
     }
 }
@@ -399,8 +414,7 @@ fn a_death_hands_the_character_values_from_mod_to_mod() {
     .unwrap();
     let data = f.data();
     let mut w = world(&data, Some(Wave::CURRENT));
-    let profile =
-        crt_core::character::CharacterProfile::valley(w.survivor().unwrap(), 15);
+    let profile = crt_core::character::CharacterProfile::valley(w.survivor().unwrap(), 15);
     w.enable_training(&profile).unwrap();
     w.spawn_monster(Point { x: 2, y: 0 }, "mon_fixture")
         .unwrap();
@@ -444,9 +458,8 @@ fn the_last_map_replacement_of_the_shared_order_wins() {
     replace("test", 1, "first");
     replace("other", 5, "second");
     let data = f.data();
-    let vehicle = |id: &str| {
-        json!({"type":"vehicle","id":id,"parts":[{"x":0,"y":0,"part":"frame"}]})
-    };
+    let vehicle =
+        |id: &str| json!({"type":"vehicle","id":id,"parts":[{"x":0,"y":0,"part":"frame"}]});
     let catalog = crt_core::vehicles::VehicleCatalog::from_json(
         &json!([
             {"type":"vehicle_part","id":"frame","item":"rock","durability":40,"symbol":"#"},
@@ -458,7 +471,11 @@ fn the_last_map_replacement_of_the_shared_order_wins() {
     )
     .unwrap();
     for (wave, winner, said) in [
-        (Some(Wave::CURRENT), "first", ["other: second nil", "test: first nil"]),
+        (
+            Some(Wave::CURRENT),
+            "first",
+            ["other: second nil", "test: first nil"],
+        ),
         (None, "second", ["test: first nil", "other: second nil"]),
     ] {
         let mut w = world(&data, wave);
@@ -516,7 +533,10 @@ fn priorities_survive_a_reload() {
         game.advance_time(1_000).unwrap();
     }
     let bytes = serde_json::to_vec(&copy.snapshot().unwrap()).unwrap();
-    assert_eq!(bytes, serde_json::to_vec(&twin.snapshot().unwrap()).unwrap());
+    assert_eq!(
+        bytes,
+        serde_json::to_vec(&twin.snapshot().unwrap()).unwrap()
+    );
     let again = load(&copy.snapshot().unwrap());
     let stored = serde_json::to_value(again.snapshot().unwrap()).unwrap();
     assert_eq!(stored["lua_storage"]["test"]["seen"]["text"], "aa");

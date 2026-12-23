@@ -5,11 +5,11 @@ pub(crate) mod events;
 use super::{ModInfo, ScriptsChanged};
 use crate::{fingerprint::Fingerprint, world::STATS, Catalog};
 use anyhow::{ensure, Context, Result};
+use events::registry;
 use mlua::{
     ChunkMode, Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, UserData,
     UserDataMethods, Value,
 };
-use events::registry;
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},

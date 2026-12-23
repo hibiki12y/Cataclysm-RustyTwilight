@@ -19,10 +19,7 @@ const IGNORED: (&str, &str) = (
 );
 
 #[cfg(any(feature = "lua", test))]
-const HOOKS: (&str, &str) = (
-    "아직 부르지 않는 Lua 훅:",
-    "Lua hooks not called yet:",
-);
+const HOOKS: (&str, &str) = ("아직 부르지 않는 Lua 훅:", "Lua hooks not called yet:");
 
 /// Name the hooks that mods registered and CRT does not call yet, by mod.
 #[cfg(feature = "lua")]

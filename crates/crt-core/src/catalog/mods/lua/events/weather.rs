@@ -101,8 +101,7 @@ impl Host for Weather<'_> {
     }
     fn before(&mut self, lua: &Lua, _switched: bool) -> Result<()> {
         // A new VM gets the reserve with its parameters.
-        if let Some(user) =
-            checked(lua.named_registry_value::<Option<AnyUserData>>("crt.avatar"))?
+        if let Some(user) = checked(lua.named_registry_value::<Option<AnyUserData>>("crt.avatar"))?
         {
             checked(user.borrow_mut::<Avatar>())?.power = self.power;
         }

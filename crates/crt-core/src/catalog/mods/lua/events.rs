@@ -33,9 +33,9 @@ mod tables;
 pub(super) mod traps;
 mod weather;
 mod world;
-pub(crate) use traps::{TrapCall, TrapResponse};
 use registry::Hook;
 pub(crate) use registry::{Answer, Calls, Reply, Row, Stop};
+pub(crate) use traps::{TrapCall, TrapResponse};
 
 use super::{checked, dispatch, LuaRuntime, Program};
 use anyhow::{ensure, Context, Result};
@@ -72,7 +72,6 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::now("on_character_display_skill_action"),
     Hook::now("on_character_display_skill_info"),
     Hook::now("on_mapgen_postprocess"),
-
     // lua-character-hooks
     Hook::waiting("on_character_consume"),
     Hook::waiting("on_character_try_consume"),
@@ -94,7 +93,6 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::waiting("on_construction_fail"),
     Hook::waiting("on_control_npc"),
     Hook::waiting("on_craft_result"),
-
     // lua-creature-hooks
     Hook::waiting("on_creature_attacked_by_character"),
     Hook::waiting("on_creature_blocked"),
@@ -114,18 +112,15 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::waiting("on_throw"),
     Hook::waiting("on_spell_try_cast"),
     Hook::waiting("on_spell_cast"),
-
     // lua-world-hooks
     Hook::waiting("on_elevator_try_use"),
     Hook::waiting("on_explosion_start"),
     Hook::waiting("on_mission_start"),
     Hook::waiting("on_mission_end"),
     Hook::waiting("on_weather_changed"),
-
     // robot-menu-hooks
     Hook::waiting("on_monster_get_examine_menu_entries"),
     Hook::waiting("on_monster_examine_menu_entry"),
-
     // no package yet
     Hook::waiting("on_try_monster_interaction"),
     Hook::waiting("on_make_mapgen_factory_list"),
