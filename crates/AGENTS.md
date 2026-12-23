@@ -1030,8 +1030,11 @@
   the death function: the inventory drops first and can change the result.
 - Use an armored target and one behind a wall in every damage capture.
   Unarmored zombies cannot tell flat penetration from a multiplier.
-- `generate` in `native-save-smoke.py` links `gfx` only for listed cases,
-  so decide this for every new case. Rebuild the release binary after the
+- Each capture `[crt_native_NAME]` needs the scenario `scripts/native_cases/NAME.py`.
+  `native-save-smoke.py` finds the file and explains its parts. Set `GFX = True`
+  when the BN test calls `use_real_mapgen()`. Put a helper in `native_shared` only
+  when a second scenario uses it. `native-save-smoke.py --list` counts the
+  scenarios and stages and finds a capture without a scenario. Rebuild the release binary after the
   last code change and before the smoke scripts: they test the file given.
 - `flame_deaths` covers the last action, like the combat log. One long wait
   and the same wait in parts can differ there after a fire death; compare
