@@ -1163,9 +1163,11 @@ impl<'w, 'd> Scene<'w, 'd> {
     fn view(&self, open: &Open) -> TalkView {
         let warns = self.world.in_wave(gates::NPC_DIALOGUE_UI);
         let replies = self.choices(&open.topic).into_iter().map(|c| {
-            let risk = (warns && c.locked.is_none())
-                .then(|| self.risk(&c.reply, c.trial.map(|(_, chance)| chance)))
-                .unwrap_or_default();
+            let risk = if warns && c.locked.is_none() {
+                self.risk(&c.reply, c.trial.map(|(_, chance)| chance))
+            } else {
+                Default::default()
+            };
             TalkReply {
                 text: c.text,
                 trial: c.trial.and_then(|(kind, chance)| Some((kind?, chance))),
