@@ -994,7 +994,8 @@ mod tests {
         assert_eq!(english, ["Bang!", "Bomber: Test fuse x2"]);
         for cols in [56, 80] {
             for parts in [&korean, &english] {
-                let long = vec![parts.join("  "); 6].join("  ");
+                let row = parts.join("  ");
+                let long = [row.as_str(); 6].join("  ");
                 let cut = fit_name(&long, cols - 2);
                 assert!(cut.width() <= cols - 2);
                 assert!(cut.starts_with(&parts[0]));
