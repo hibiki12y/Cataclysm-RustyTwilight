@@ -711,7 +711,7 @@
    "shed_all": 15,
    "cpus": 64,
    "width_min": 8,
-   "width_max": 8,
+   "width_max": 24,
    "train_min": 4,
    "train_max": 20,
    "train_wait_min": 20,
