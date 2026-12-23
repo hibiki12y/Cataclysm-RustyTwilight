@@ -100,6 +100,7 @@ fn data() -> &'static Catalog {
         let rows = json!([
             {"type":"terrain","id":"ground","name":"ground","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
             {"type":"terrain","id":"wall","name":"wall","move_cost":0,"symbol":"#"},
+            {"type":"furniture","id":"crate","name":"crate","symbol":"X","move_cost_mod":-1,"flags":["TRANSPARENT","CONTAINER","SEALED"]},
             {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
             {"type":"mutation","id":"INATTENTIVE","name":{"str":"Inattentive"},"points":-1,"description":"x"},
             {"type":"MONSTER","id":"hunter","name":"hunter","hp":80,"speed":100,"aggression":100,"morale":100,"vision_day":18,"melee_dice":1,"melee_dice_sides":2,"flags":["SEES"]},
@@ -193,4 +194,25 @@ fn hostile_creatures_come_first_unless_inattentive() {
     };
     assert_eq!(order(&[]), [3, 1]);
     assert_eq!(order(&["INATTENTIVE"]), [1, 3]);
+}
+
+/// Acceptance 2. A sealed container in plain sight keeps its contents to
+/// itself, and the same item beside it on the floor is listed.
+#[test]
+fn a_sealed_container_hides_its_items() {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["#####", "#.X.#", "#...#", "#####"],
+        "fill_ter":"ground",
+        "terrain":{"#":"wall","X":"ground"},
+        "furniture":{"X":"crate"}
+    }))
+    .unwrap();
+    let d = data();
+    let mut world = World::new(spec.build(d).unwrap(), at(1, 2)).unwrap();
+    world.set_survivor(Survivor::new(d)).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.place_item_by_id(at(2, 1), "coin", 1).unwrap();
+    assert!(world.items_in_view(&world.gaze()).is_empty());
+    world.place_item_by_id(at(3, 1), "coin", 1).unwrap();
+    assert_eq!(world.items_in_view(&world.gaze()).len(), 1);
 }

@@ -377,3 +377,24 @@ fn the_list_orders_creatures_vehicles_and_items() {
     }
     frames(&game);
 }
+
+/// Acceptance 1, furniture. A seen square with furniture names it on its own
+/// row and shows the text of the data.
+#[test]
+fn furniture_on_a_distant_square_is_named() {
+    let mut game = campaign(Default::default(), None);
+    let world = &game.mission.world;
+    let from = world.player();
+    let at = (0..world.map().height())
+        .flat_map(|y| (0..world.map().width()).map(move |x| Point { x, y }))
+        .filter(|&at| at != from && world.can_see(at))
+        .find(|&at| world.map().at(at).unwrap().furniture.is_some())
+        .expect("furniture in the shelter");
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    look_at(&mut table, at, &mut game);
+    let list = shown(&game, Language::En);
+    let row = list.rows.iter().find(|row| row.cells[0] == "Furniture");
+    let row = row.unwrap_or_else(|| panic!("{}", words(&list)));
+    assert!(!row.detail.is_empty(), "{}", words(&list));
+}
