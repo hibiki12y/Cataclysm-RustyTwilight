@@ -46,6 +46,9 @@ pub(super) struct Body {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) remains: Option<Corpse>,
+    /// Where construction moved the body to. Older games move none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) shifted: Option<Point>,
     /// The number of the creature that got up from here.
     #[serde(
         default,
@@ -183,8 +186,13 @@ impl Population {
                 "a body changed its origin"
             );
             let before = first.remains.as_ref().context("a body without remains")?;
+            let moved = world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
+            ensure!(
+                body.shifted.is_none_or(|p| moved && map.at(p).is_some()),
+                "a body changed its place"
+            );
             match (&body.remains, body.risen) {
-                (Some(now), None) => check_remains(now, before, world, saved, map)?,
+                (Some(now), None) => check_remains(now, before, world, saved, body.shifted)?,
                 (None, Some(slot)) => {
                     let birth = slot
                         .checked_sub(SlotRange::Births.start())
@@ -193,10 +201,7 @@ impl Population {
                     ensure!(
                         birth.cause == RISEN[usize::from(body.found.damage_level()).min(3)].name
                             && birth.kind == body.found.monster
-                            && (birth.position == body.position
-                                || world
-                                    .in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS,)
-                                    && map.at(birth.position).is_some())
+                            && birth.position == body.shifted.unwrap_or(body.position)
                             && before.revive_at.is_some_and(|due| due <= birth.at)
                             && creatures.insert(slot),
                         "another creature rose from a body"
@@ -220,13 +225,10 @@ fn check_remains(
     before: &Corpse,
     world: &World<'_>,
     saved: &Lifecycle,
-    map: &crate::Map<'_>,
+    shifted: Option<Point>,
 ) -> Result<()> {
-    // Construction moves a body with the other things on its site.
-    let moved = world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS)
-        && map.at(now.position).is_some();
     let expected = Corpse {
-        position: if moved { now.position } else { before.position },
+        position: shifted.unwrap_or(before.position),
         pulped: now.pulped,
         revive_at: before.revive_at.filter(|_| !now.pulped),
         age_seconds: now.age_seconds,
@@ -300,6 +302,7 @@ impl World<'_> {
                     rot_remainder: 0,
                 };
                 Body {
+                    shifted: None,
                     found: state,
                     position,
                     remains: Some(remains),

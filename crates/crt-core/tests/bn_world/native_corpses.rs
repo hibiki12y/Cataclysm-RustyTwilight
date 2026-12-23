@@ -694,3 +694,42 @@ fn native_corpses_of_an_earlier_release_stay_items() {
         w = resume(&old, &w);
     }
 }
+
+/// Construction moves an imported body with the other things on its site. The
+/// save records where it went, so it loads, and a load refuses a place that
+/// no construction explains.
+#[test]
+fn construction_moves_an_imported_body_and_the_save_loads() {
+    let pulped = json!({"damaged":4000});
+    let save = yard(&[(1, 0, body("mon_zombie", HOUR, pulped))])
+        .load()
+        .unwrap();
+    let fresh = || {
+        let mut w = play(&save);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_settlement(save.calendar()).unwrap();
+        w
+    };
+    let open = |saved: Value| -> anyhow::Result<World<'static>> {
+        let mut next = fresh();
+        next.restore_snapshot(&serde_json::from_value(saved)?, |_| unreachable!())?;
+        Ok(next)
+    };
+    let mut w = fresh();
+    for name in ["hammer", "chisel", "crowbar", "shovel"] {
+        w.place_item_by_id(at(0, 1), name, 1).unwrap();
+    }
+    let skills = [("fabrication".to_owned(), 3)].into();
+    let recipes = data().recipe_catalog().unwrap();
+    w.construct(at(1, 0), "constr_remove_floor", &skills, recipes)
+        .unwrap();
+    let moved = w.corpses().next().unwrap().position;
+    assert_ne!(moved, at(1, 0));
+    let next = open(state(&w)).unwrap();
+    assert_eq!(state(&next), state(&w));
+    assert_eq!(next.corpses().next().unwrap().position, moved);
+    let mut forged = state(&w);
+    let place = "/lifecycle/zones/valley/bodies/0/remains/position";
+    *forged.pointer_mut(place).unwrap() = json!({"x":60,"y":60});
+    assert!(open(forged).is_err());
+}

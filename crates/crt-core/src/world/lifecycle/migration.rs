@@ -116,11 +116,17 @@ impl World<'_> {
         };
         let own = population.changed.values_mut();
         let own = own.filter_map(|fate| fate.remains.as_mut());
-        let found = population.bodies.iter_mut();
-        let found = found.filter_map(|body| body.remains.as_mut());
         let mut moved = false;
-        for body in own.chain(found).filter(|body| body.position == from) {
+        for body in own.filter(|body| body.position == from) {
             body.position = to;
+            moved = true;
+        }
+        for body in &mut population.bodies {
+            let Some(remains) = body.remains.as_mut().filter(|r| r.position == from) else {
+                continue;
+            };
+            remains.position = to;
+            body.shifted = Some(to);
             moved = true;
         }
         moved
