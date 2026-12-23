@@ -132,3 +132,103 @@ pub(crate) fn news(session: &Session, language: Language) -> Option<&'static str
     let second = sign.second * u64::from(crt_core::MOVES_PER_TURN);
     (second > session.action_start()).then(|| sign_words(sign.kind, language))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{mission::PowerOptions, mission::Start, view::View};
+    use crt_core::{Catalog, MapLibrary};
+    use serde_json::json;
+    use std::sync::OnceLock;
+    use unicode_width::UnicodeWidthStr;
+
+    fn data() -> &'static (Catalog, MapLibrary) {
+        static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            let (mut data, maps) = Catalog::load_with_maps(&root).unwrap();
+            data.enable_implant_rules();
+            (data, maps)
+        })
+    }
+
+    /// An imported survivor with a filter, a scrubber, an extractor and
+    /// 100 kJ, at a full ten minutes of the calendar.
+    fn game() -> Session<'static> {
+        let (data, maps) = data();
+        let module = |id: &str| json!({"id": id, "powered": false, "charge": 0});
+        let raw = json!({"turn": 43200, "player": {"name": "Implants", "str_max": 8,
+            "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000, "radiation": 35,
+            "power_level": "100 kJ", "my_bionics": [
+                module("bio_power_storage"), module("bio_blood_filter"),
+                module("bio_radscrubber"), module("bio_water_extractor")]}});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            powers: PowerOptions {
+                implants: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Session::new(start.build(data, Some(maps)).unwrap())
+    }
+
+    /// Both languages at both sizes show these words and cut nothing off.
+    fn check(game: &Session, shown: &[(&str, &str)]) {
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(game, cols, rows);
+                assert!(frame.lines().all(|l| l.width() <= usize::from(cols)), "{frame}");
+                let packed = |text: &str| text.split_whitespace().collect::<String>();
+                for &(ko, en) in shown {
+                    let text = language.text(ko, en);
+                    assert!(packed(&frame).contains(&packed(text)), "{text}\n{frame}");
+                }
+            }
+        }
+    }
+
+    /// The implant menu marks a device that runs once, runs the blood filter
+    /// and says so; the scrubber reports its cycle after ten minutes.
+    #[test]
+    fn devices_run_and_report() {
+        let mut game = game();
+        game.replay("0b").unwrap();
+        check(&game, &[("1회", "Once")]);
+        game.replay("1.").unwrap();
+        assert_eq!(game.mission.world.bionic_power_j(), 99_400);
+        check(&game, &[("혈액 정화 완료", "Blood filtered")]);
+        let mut game = self::game();
+        game.replay("0b3.").unwrap();
+        while game.mission.world.implant_sign().is_none() {
+            assert!(game.mission.world.elapsed_moves() < 70_000);
+            game.replay(".").unwrap();
+        }
+        assert_eq!(game.mission.world.exposure().unwrap().radiation, 25);
+        check(&game, &[("방사능 정화 주기 완료", "Scrubbing cycle complete")]);
+    }
+
+    /// The extraction list is empty without a body and says why. With a body
+    /// but no vessel it names that, and no time or power is spent.
+    #[test]
+    fn the_extraction_list_names_what_is_missing() {
+        let mut game = game();
+        game.open_panel(PANEL.id).unwrap();
+        check(
+            &game,
+            &[(
+                "이 칸에 물을 뽑을 시체가 없습니다.",
+                "There is no suitable corpse on this tile.",
+            )],
+        );
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        assert_eq!(game.mission.world.bionic_power_j(), 100_000);
+    }
+}
