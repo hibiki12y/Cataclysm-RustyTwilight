@@ -31,8 +31,12 @@ fn dairy(charges: u16, tether: bool) -> Value {
 /// Drinking and eating a real fresh portion must affect needs identically.
 #[test]
 fn fresh_milk_drinks_one_serving_and_only_releases_a_work_tie() {
-    for tether in [false, true] {
+    // MANDIBLES halves the time of the drink, as for a bottle.
+    for (tether, mouth) in [(false, false), (true, false), (false, true)] {
         let mut raw = dairy(1, tether);
+        if mouth {
+            raw["player"]["mutations"] = json!({"MANDIBLES":{}});
+        }
         raw["active_monsters"][0]["effects"]["tied"] = effect("tied", 1);
         raw["player"]["activity"] = json!({"type":"ACT_MILK","moves_left":0,"moves_total":0,
             "coords":[[-6,-7,0]],"targets":[],"str_values":if tether {json!([])} else {json!(["temp_tie"])}});
@@ -52,6 +56,7 @@ fn fresh_milk_drinks_one_serving_and_only_releases_a_work_tie() {
         let report = w.finish_milking(MilkUse::Drink).unwrap();
         assert_eq!(report.produced, 1);
         assert_eq!(report.elapsed_moves, other.elapsed_moves());
+        assert_eq!(w.has_mutation("MANDIBLES"), mouth);
         assert_eq!(state(&w)["needs"], state(&other)["needs"]);
         assert_eq!(
             state(&w)["inventory"]["last_id"],

@@ -237,7 +237,7 @@ impl World<'_> {
                                 self.fresh_drink(milk).context("cannot drink this liquid")?;
                             self.ingest_serving(milk, stats, 0);
                             result.produced = 1;
-                            (crate::Outcome::Consumed(milk), 250)
+                            (crate::Outcome::Consumed(milk), self.consume_moves(milk))
                         }
                         Some(MilkUse::Ground { at, charges }) => {
                             ensure!(
