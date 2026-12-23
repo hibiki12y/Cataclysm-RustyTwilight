@@ -716,7 +716,7 @@
    "train_max": 20,
    "train_wait_min": 20,
    "disk_new": 60,
-   "disk_evict": 50,
+   "disk_evict": 90,
    "disk_stop": 40,
    "lease_min": 60,
    "rounds": 5,
