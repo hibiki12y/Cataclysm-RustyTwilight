@@ -421,3 +421,62 @@ fn an_older_campaign_gets_no_door_warning() {
     }
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
+
+/// An item behind the wall of a slanted vehicle is not on the list of what is
+/// nearby, is not counted and takes no click. Why: BN leaves such a square out
+/// of what can be picked up. How: two boards of a vehicle at 45 degrees touch
+/// at the corner between the survivor and a stone on the frame to his
+/// southwest; with one board the corner is open.
+#[test]
+fn an_item_behind_a_slanted_wall_is_not_offered() {
+    let mount = |id: &str, item: &str, x: i32, y: i32| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
+    for (boards, offered) in [(1, true), (2, false)] {
+        let mut parts: Vec<Value> = [(0, 0), (1, 0), (1, 1)]
+            .map(|(x, y)| mount("xlframe_vertical_2", "xlframe", x, y))
+            .into();
+        parts.extend(
+            [(0, 0), (1, 0)][..boards]
+                .iter()
+                .map(|&(x, y)| mount("board_vertical", "sheet_metal", x, y)),
+        );
+        let mut game = parked_vehicles(
+            CampaignRules::default(),
+            43200,
+            json!([{"typeid":"rock"}]),
+            json!([{"type":"none","posx":4,"posy":5,"faceDir":45,"parts":parts}]),
+        );
+        let world = &mut game.mission.world;
+        let me = world.player();
+        let at = crt_core::Point {
+            x: me.x - 1,
+            y: me.y + 1,
+        };
+        let stone = world
+            .instances()
+            .find(|it| it.position.is_none() && world.item_id(it.kind) == "rock")
+            .unwrap()
+            .id;
+        let dropped = world.apply(crt_core::Action::Drop {
+            id: stone,
+            count: 1,
+            position: at,
+        });
+        assert_eq!(
+            world.instance(stone).unwrap().position,
+            Some(at),
+            "{dropped:?}"
+        );
+        let listed = game
+            .menu
+            .rows(&game.mission.world, crate::controls::Mode::Nearby)
+            .iter()
+            .any(|it| it.id == stone);
+        assert_eq!(listed, offered, "{boards}");
+        let frame = View {
+            language: Language::En,
+            color: false,
+        }
+        .frame(&game, 80, 24);
+        assert_eq!(frame.contains("[,] Nearby 1"), offered, "{frame}");
+    }
+}

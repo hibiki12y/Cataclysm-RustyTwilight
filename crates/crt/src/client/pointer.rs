@@ -116,7 +116,11 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Act>
                 .find(|d| world.player().neighbor(*d) == Some(pos))?;
             return Some(Act::Inspect('|', u64::from(step_key(dir))));
         }
-        if let Some(it) = world.instances().find(|it| it.position == Some(pos)) {
+        let reached = world.can_pick_up_at(pos);
+        if let Some(it) = world
+            .instances()
+            .find(|it| reached && it.position == Some(pos))
+        {
             return Some(Act::Inspect(',', it.id));
         }
     }

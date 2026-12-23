@@ -854,7 +854,7 @@ impl View {
             .instances()
             .filter(|it| {
                 it.position
-                    .is_some_and(|pos| game.world.can_access_items(pos))
+                    .is_some_and(|pos| game.world.can_pick_up_at(pos))
             })
             .count();
         if game.world.ranged_enabled() {
