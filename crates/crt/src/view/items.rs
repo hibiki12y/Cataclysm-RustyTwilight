@@ -287,6 +287,7 @@ impl View {
                 world
                     .item_definition(it.kind)
                     .is_some_and(|def| def.container.is_some())
+                    || world.nested(it.id).next().is_some()
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
                     || world.caged_cat(it.id).is_some()
