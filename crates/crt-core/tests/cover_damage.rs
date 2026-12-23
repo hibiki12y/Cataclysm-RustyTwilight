@@ -175,7 +175,9 @@ fn a_cover_report_survives_a_save_and_is_checked() {
         (r#""at":{"x":2,"y":0}"#, r#""at":{"x":5,"y":1}"#),
     ] {
         let broken = serde_json::from_str(&report.replacen(from, to, 1)).unwrap();
-        let error = load(blank(), &broken).err().expect("refused");
+        let Err(error) = load(blank(), &broken) else {
+            panic!("a broken report was accepted");
+        };
         assert!(
             format!("{error:#}").contains("invalid cover report"),
             "{error:#}"
