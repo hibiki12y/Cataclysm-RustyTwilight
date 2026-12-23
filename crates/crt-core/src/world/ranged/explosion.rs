@@ -224,13 +224,14 @@ impl World<'_> {
         {
             let bomb = self.ranged_state().explosives.remove(0);
             // A thrown charge lies where it fell. The survivor may hold an item.
-            let on_ground = bomb
+            let carried = bomb
                 .item
-                .is_none_or(|id| self.instance(id).is_some_and(|i| i.position.is_some()));
+                .and_then(|id| self.instance(id))
+                .is_some_and(|i| i.position.is_none());
             let Some(bomb) = self.spend_lit_item(bomb) else {
                 continue;
             };
-            self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now, on_ground);
+            self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now, !carried);
             self.ranged_state().report = Some(RangedReport {
                 projectile: bomb.item_id,
                 target: bomb.position,
