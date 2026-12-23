@@ -870,3 +870,356 @@ impl World<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        community::CommunityCatalog, Catalog, FieldKind, Item, MapLibrary, MapSpec, Survivor, Wave,
+    };
+    use serde_json::json;
+    use std::{path::Path, sync::OnceLock};
+
+    fn checkout() -> (&'static Catalog, &'static CommunityCatalog) {
+        static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+        let (data, _) = DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load_with_maps(&root).unwrap()
+        });
+        (data, data.community_catalog().unwrap())
+    }
+
+    fn p(x: u16) -> Point {
+        Point { x, y: 0 }
+    }
+
+    /// One row of floor. `#` is a wall, `_` ground with SHARP, `~` deep water.
+    fn lane(row: &str, at: u16, rolls: u64) -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":[row],"fill_ter":"t_floor",
+            "terrain":{"#":"t_wall","_":"t_window_frame","~":"t_water_dp"},
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(checkout().0).unwrap(), p(at)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor {
+            dexterity: 8,
+            ..Survivor::new(checkout().0)
+        })
+        .unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.combat_state().rolls = Random(rolls);
+        w
+    }
+
+    fn east(twice_velocity: u32) -> Throw {
+        Throw {
+            course: Course::toward(1, 0),
+            twice_velocity,
+            now: 0,
+            by: Combatant::Monster("mon_zombie_hulk".into()),
+            credit: KillCredit::Other,
+        }
+    }
+
+    fn hurl(w: &mut World<'_>, body: Target, throw: Throw) -> Flung {
+        w.hurl(body, throw, &mut BlastQueue::default())
+    }
+
+    fn parts(w: &World<'_>) -> Vec<u16> {
+        let injuries = w.injuries().unwrap();
+        BodyPart::MAIN
+            .iter()
+            .map(|&part| injuries.part(part).hp)
+            .collect()
+    }
+
+    fn lost(before: &[u16], w: &World<'_>) -> Vec<u16> {
+        before.iter().zip(parts(w)).map(|(a, b)| a - b).collect()
+    }
+
+    fn downed_seconds(w: &World<'_>) -> u64 {
+        (1..=10)
+            .filter(|s| w.downed_at(s * u64::from(MOVES_PER_TURN) - 1))
+            .count() as u64
+    }
+
+    /// The line of a throw is BN's tileray. Walk five steps along the offsets
+    /// of its table and all their mirrors; a wrong rounding of the shares (89
+    /// and 45 for (2, 1)) would move one of these squares.
+    #[test]
+    fn a_course_follows_bn_tileray() {
+        let table = [
+            ((1, 0), [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)]),
+            ((1, 1), [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]),
+            ((2, 1), [(1, 0), (2, 1), (3, 1), (4, 2), (5, 2)]),
+            ((3, 1), [(1, 0), (2, 0), (3, 1), (4, 1), (5, 1)]),
+            ((3, 2), [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)]),
+            ((4, 1), [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1)]),
+        ];
+        for ((dx, dy), squares) in table {
+            for (mx, my, swap) in [
+                (1, 1, false),
+                (-1, 1, false),
+                (1, -1, false),
+                (-1, -1, false),
+                (1, 1, true),
+                (-1, -1, true),
+            ] {
+                // The exact diagonal is its own swap.
+                if swap && dx == dy {
+                    continue;
+                }
+                let turn = |x: i32, y: i32| {
+                    let (x, y) = if swap { (y, x) } else { (x, y) };
+                    (x * mx, y * my)
+                };
+                let (ax, ay) = turn(dx, dy);
+                let mut course = Course::toward(ax, ay);
+                let mut at = (0, 0);
+                for square in squares {
+                    let step = course.advance();
+                    at = (at.0 + i32::from(step.0), at.1 + i32::from(step.1));
+                    assert_eq!(at, turn(square.0, square.1), "({ax}, {ay})");
+                }
+            }
+        }
+        assert_eq!(Course::toward(0, 0).advance(), (1, 0));
+    }
+
+    /// The offset of the point of aim bends a throw. Count the first step of
+    /// every offset of spread 1 and 2 for a target to the east: these are the
+    /// odds that BN has.
+    #[test]
+    fn a_spread_bends_the_first_step_with_bn_odds() {
+        for (spread, expected) in [
+            (1, vec![((0, -1), 1), ((0, 1), 1), ((1, -1), 1), ((1, 0), 5), ((1, 1), 1)]),
+            (
+                2,
+                vec![
+                    ((-1, -1), 1),
+                    ((-1, 0), 1),
+                    ((-1, 1), 1),
+                    ((0, -1), 4),
+                    ((0, 1), 4),
+                    ((1, -1), 2),
+                    ((1, 0), 10),
+                    ((1, 1), 2),
+                ],
+            ),
+        ] {
+            let mut seen = std::collections::BTreeMap::new();
+            for x in -spread..=spread {
+                for y in -spread..=spread {
+                    *seen
+                        .entry(Course::toward(1 - x, -y).advance())
+                        .or_insert(0) += 1;
+                }
+            }
+            assert_eq!(seen.into_iter().collect::<Vec<_>>(), expected, "{spread}");
+        }
+    }
+
+    /// Character::impact by the numbers of BN: armor shares, the hard ground,
+    /// the rescale above 30, the landing that costs nothing and the shock
+    /// absorber. Each expected value is worked out by hand.
+    #[test]
+    fn a_slam_follows_character_impact() {
+        let floor = Surface::Ground {
+            sharp: false,
+            diggable: false,
+            swimmable: false,
+        };
+        let creature = slam(5, Surface::Creature, None, false).unwrap();
+        assert_eq!(
+            (creature.force, creature.armor_percent, creature.modifier),
+            (5, 50, 1.0)
+        );
+        let wall = slam(5, floor, None, false).unwrap();
+        assert_eq!((wall.force, wall.armor_percent, wall.cut), (8, 25, 0));
+        // 0.84 * 5 < 5: nothing, although the ground would add 3.
+        assert!(slam(5, floor, Some(0.84), false).is_none());
+        assert_eq!(slam(6, floor, Some(0.84), false).unwrap().force, 9);
+        // Force 60 on open ground: 63, armor 25 * 30 / 63, modifier
+        // (30 * 0.5 + 0.5^(30/63) * 33) / 63 = 0.6146.
+        let hard = slam(60, floor, Some(0.5), false).unwrap();
+        assert_eq!(hard.armor_percent, 12);
+        assert!((hard.modifier - 0.6146).abs() < 0.001, "{}", hard.modifier);
+        let soft = slam(20, floor, None, true).unwrap();
+        assert_eq!((soft.force, soft.modifier), (8, 0.25));
+        let sharp = Surface::Vehicle {
+            sharp: true,
+            roof: true,
+        };
+        let roof = slam(20, sharp, Some(1.0), false).unwrap();
+        assert_eq!((roof.force, roof.cut), (10, 20));
+    }
+
+    /// The common function throws the survivor against a wall at speed 10.
+    /// BN rolls force 1 (effective 4: no damage) or 2 (effective 5: 3 to 5 on
+    /// each of six parts) and knocks a character down for 1 to 4 seconds.
+    #[test]
+    fn the_survivor_hits_a_wall_by_character_impact() {
+        let mut seen = [false; 2];
+        for rolls in 0..200 {
+            let mut w = lane("..#", 1, rolls);
+            let before = parts(&w);
+            let flung = hurl(&mut w, Target::Player, east(20));
+            assert_eq!((flung.outcome, w.player()), (Outcome::Hit, p(1)));
+            let lost = lost(&before, &w);
+            if lost.iter().all(|&n| n == 0) {
+                seen[0] = true;
+            } else {
+                assert!(lost.iter().all(|n| (3..=5).contains(n)), "{lost:?}");
+                seen[1] = true;
+            }
+            assert!((1..=4).contains(&downed_seconds(&w)));
+        }
+        assert_eq!(seen, [true; 2]);
+    }
+
+    /// Landing on open floor after three squares. The fall modifier of a
+    /// dexterity 8 survivor without clothes or dodge is 0.84: force 3 to 5
+    /// costs nothing, force 6 costs 4 to 8 per part, and 84 % fall.
+    #[test]
+    fn the_survivor_lands_by_the_fall_modifier() {
+        let (mut free, mut hurt, mut falls) = (0, 0, 0);
+        for rolls in 0..1000 {
+            let mut w = lane("..........", 1, rolls);
+            assert_eq!(w.fall_modifier(), 0.84);
+            let before = parts(&w);
+            hurl(&mut w, Target::Player, east(60));
+            assert_eq!(w.player(), p(4));
+            let lost = lost(&before, &w);
+            if lost.iter().all(|&n| n == 0) {
+                free += 1;
+                assert_eq!(downed_seconds(&w), 0);
+            } else {
+                assert!(lost.iter().all(|n| (4..=8).contains(n)), "{lost:?}");
+                hurt += 1;
+                falls += u32::from(downed_seconds(&w) > 0);
+                assert!(downed_seconds(&w) <= 3);
+            }
+        }
+        assert!(free > 0 && hurt > 0);
+        assert!((falls * 100 / hurt).abs_diff(84) <= 8, "{falls}/{hurt}");
+    }
+
+    /// A monster in the way takes the same blow as the survivor: at speed 30
+    /// force 5 to 10. A zombie loses at most 60, the survivor at most 10 on a
+    /// part, and the flight ends on the square before it.
+    #[test]
+    fn the_survivor_runs_into_a_monster() {
+        for rolls in 0..40 {
+            let mut w = lane("......", 1, rolls);
+            w.spawn_monster(p(2), "mon_zombie").unwrap();
+            let hp = w.zombies[0].hp;
+            let before = parts(&w);
+            hurl(&mut w, Target::Player, east(60));
+            assert_eq!(w.player(), p(1));
+            let taken = hp - w.zombies[0].hp;
+            assert!(taken <= 60, "{taken}");
+            assert!(lost(&before, &w).iter().all(|&n| n <= 10 + 6));
+        }
+    }
+
+    /// A resident is thrown by the same function: the wall takes its health
+    /// once, the record names the resident, and nobody falls.
+    #[test]
+    fn a_resident_is_thrown_by_the_same_function() {
+        let (_, community) = checkout();
+        let mut hurt = false;
+        for rolls in 0..40 {
+            let mut w = lane("....#", 0, rolls);
+            w.enable_community(community).unwrap();
+            let id = w.spawn_npc("NPC_evac_shelter_survivor", p(3)).unwrap();
+            let hp = w.npc(id).unwrap().hp;
+            hurl(&mut w, Target::Resident(id), east(40));
+            assert_eq!(w.npc(id).unwrap().position, p(3));
+            hurt |= w.npc(id).unwrap().hp < hp;
+        }
+        assert!(hurt);
+    }
+
+    /// A kill by somebody else's throw is not the survivor's, and a throw
+    /// toward the survivor stops before the survivor's square.
+    #[test]
+    fn a_throw_by_another_gives_no_kill_and_stops_at_the_survivor() {
+        let mut w = lane("...#..", 0, 7);
+        w.spawn_monster(p(2), "mon_squirrel").unwrap();
+        w.zombies[0].hp = 1;
+        let slot = w.zombies[0].spawn_index;
+        hurl(&mut w, Target::Monster(slot), east(80));
+        assert!(w.zombies.is_empty());
+        assert_eq!(w.kills(), 0);
+
+        let mut w = lane("......", 1, 7);
+        w.spawn_monster(p(3), "mon_zombie").unwrap();
+        let slot = w.zombies[0].spawn_index;
+        let mut back = east(80);
+        back.course = Course::toward(-1, 0);
+        let flung = hurl(&mut w, Target::Monster(slot), back);
+        assert_eq!((flung.landing, w.player()), (p(2), p(1)));
+    }
+
+    /// Loot that finds no room blocks the whole attack: the technique throw
+    /// restores the world as it was, so no kill happens twice.
+    #[test]
+    fn a_throw_whose_loot_has_no_room_changes_nothing() {
+        let data = checkout().0;
+        let t = data.technique("tec_karate_roundhouse").unwrap();
+        for seed in 0..64 {
+            let mut w = lane("......", 1, seed);
+            w.spawn_monster(p(2), "mon_zombie").unwrap();
+            w.zombies[0].hp = 1;
+            // No square accepts an empty stack, so the death cannot drop it.
+            w.zombies[0].held = vec![(Item::Battery, 0)];
+            let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+            let mut report =
+                AttackReport::landed(Combatant::Player, Combatant::Monster("mon_zombie".into()));
+            let mut rolls = Random(seed);
+            let outcome = w.throwing_blow(
+                0,
+                &mut report,
+                ThrowingBlow {
+                    technique: t,
+                    now: 0,
+                    primary: true,
+                },
+                &mut rolls,
+                &mut BlastQueue::default(),
+            );
+            if outcome == Outcome::Blocked {
+                assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
+                return;
+            }
+        }
+        panic!("the loot never ran out of room");
+    }
+
+    /// game::get_dangerous_tile: the survivor follows onto free floor, and not
+    /// into fire, deep water, another creature or SHARP ground.
+    #[test]
+    fn the_follow_step_refuses_dangerous_squares() {
+        let w = lane("...._~", 1, 1);
+        assert!(w.may_follow(p(2)));
+        assert!(!w.may_follow(p(4)), "SHARP");
+        assert!(!w.may_follow(p(5)), "deep water");
+        assert!(!w.may_follow(p(1)), "occupied by the survivor");
+        let mut burning = lane("......", 1, 1);
+        burning
+            .enable_environment(crate::Calendar::default(), 1)
+            .unwrap();
+        burning.add_field(p(2), FieldKind::Fire, 3).unwrap();
+        assert!(!burning.may_follow(p(2)), "fire");
+        burning.add_field(p(1), FieldKind::Fire, 3).unwrap();
+        assert!(burning.may_follow(p(2)), "already in the same kind of field");
+        let mut crowded = lane("......", 1, 1);
+        crowded.spawn_monster(p(2), "mon_zombie").unwrap();
+        assert!(!crowded.may_follow(p(2)), "occupied");
+    }
+}
