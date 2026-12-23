@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{items::has_flag, World};
+use super::{gates, items::has_flag, World};
 use crate::{
     crafting::{Consumption, RecipeCatalog},
     random::Random,
@@ -40,6 +40,7 @@ pub use activities::BuildActivity;
 pub use construction::BuildReport;
 pub use crops::{Crop, CropStage};
 pub use grid::GridPower;
+pub use sites::{BuildSite, Reclaimed, SiteReport};
 pub use smash::Collapse;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -78,6 +79,9 @@ struct Site {
     /// Whether those squares of an imported map lay under the open sky before.
     #[serde(skip)]
     ceilings: BTreeMap<u32, bool>,
+    /// What happened to the unfinished constructions of the BN save.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    works: BTreeMap<u32, sites::Work>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -284,6 +288,9 @@ impl<'a> World<'a> {
         let mut rules = data.site_hash(calendar)?;
         if self.in_wave(smash::WAVE) {
             rules = data.smash_hash(rules)?;
+        }
+        if self.in_wave(gates::B_PARTIAL_CONSTRUCTION) {
+            rules = data.unfinished_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,

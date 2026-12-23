@@ -107,6 +107,7 @@ fn native(origin: [i32; 3]) -> NativeFloor {
         connections: [0; 6],
         offsets: Default::default(),
         sky: [((0, 0), [0; 12])].into(),
+        sites: Default::default(),
     }
 }
 

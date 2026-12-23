@@ -142,6 +142,13 @@ impl Nearby {
                     .filter_map(|r| r.state.as_ref())
                     .flat_map(|s| [s.weapon.as_slice(), s.worn.as_slice(), s.carried.as_slice()]),
             )
+            // Materials of unfinished constructions count like carried items.
+            .chain(
+                self.extras
+                    .iter()
+                    .flat_map(|e| &e.sites)
+                    .map(|(_, site)| site.parts.as_slice()),
+            )
     }
     pub(super) fn saved_actor_position(&self, abs: Abs) -> Option<Point> {
         let p = self.local(abs)?;

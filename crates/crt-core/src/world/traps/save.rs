@@ -177,6 +177,10 @@ impl World<'_> {
             "trap effects changed"
         );
         self.check_wheel_state(&saved)?;
+        self.check_site_markers(|zone, key| {
+            let area = saved.areas.get(zone);
+            area.is_some_and(|area| area.removed.binary_search(&key).is_ok())
+        })?;
         if let Some(e) = &saved.last {
             let data = self.map.catalog();
             let trap = data.trap(&e.id).context("unknown trap in feedback")?;
@@ -233,6 +237,9 @@ impl World<'_> {
                                 TrapOutcome::Avoided | TrapOutcome::Triggered => {
                                     self.trap_active(trap)
                                 }
+                                // Taking down a construction also tries
+                                // the trap under it.
+                                TrapOutcome::Misfire if self.was_build_site(e.position) => true,
                                 TrapOutcome::Failed | TrapOutcome::Misfire => {
                                     self.trap_removable(trap) && trap.difficulty > 0
                                 }

@@ -386,6 +386,23 @@ impl Catalog {
     }
 }
 
+impl Catalog {
+    /// Extend the site rules by what an unfinished construction of BN reads
+    /// when it is taken down: where its materials can lie, and which of them
+    /// spill.
+    pub(crate) fn unfinished_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("unfinished", site))?;
+        self.bind_drop_sites(&mut hash)?;
+        for def in self.item_definitions() {
+            if let Some(field) = def.spill_field {
+                hash.record(&(&def.id, field.id()))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
 /// A straight gate starts one tile beyond a wall adjacent to its control.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Gate {

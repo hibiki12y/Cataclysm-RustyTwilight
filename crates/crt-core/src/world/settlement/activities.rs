@@ -40,6 +40,10 @@ impl BuildActivity {
             .construction(&self.blueprint)
             .context("unknown building project")?;
         ensure!(
+            !w.has_live_site(&self.zone, self.target),
+            "building on an unfinished construction"
+        );
+        ensure!(
             w.settlement_enabled()
                 && range(self.origin, self.target) == 1
                 && map.at(self.origin).is_some()
@@ -60,7 +64,7 @@ impl BuildActivity {
 }
 
 impl World<'_> {
-    fn maximum_construction_rate(&self) -> u32 {
+    pub(super) fn maximum_construction_rate(&self) -> u32 {
         #[cfg(feature = "lua")]
         if self.lua_rpg().is_some_and(|r| r.traits.is_some()) {
             if let Some(mult) = self
@@ -74,7 +78,7 @@ impl World<'_> {
         }
         100
     }
-    fn construction_rate(&self) -> u32 {
+    pub(super) fn construction_rate(&self) -> u32 {
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()

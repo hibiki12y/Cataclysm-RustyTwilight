@@ -27,7 +27,7 @@ mod modifications;
 mod native;
 mod nesting;
 mod overflow;
-pub(super) use overflow::ItemDrop;
+pub(super) use overflow::{ItemDrop, LiquidDrop};
 mod profile;
 mod radio;
 mod reliability;
