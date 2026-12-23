@@ -43,6 +43,7 @@ impl World<'_> {
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),
             "inaccessible cargo"
         );
+        self.spill_bucket(id, item.position.unwrap_or(self.player));
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {

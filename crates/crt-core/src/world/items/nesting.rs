@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use super::Batch;
-use crate::ItemDefinition;
+use super::{Batch, World};
+use crate::{gates, ItemDefinition, Point};
 
 mod actions;
 mod reach;
@@ -81,6 +81,19 @@ pub(super) fn refuses_solids(def: &ItemDefinition) -> Option<NestDenial> {
 /// A bucket spills its contents when somebody picks it up.
 pub(super) fn is_bucket(def: &ItemDefinition) -> bool {
     def.container.is_some_and(|s| s.watertight && !s.seals) && def.unseals_into.is_none()
+}
+
+impl World<'_> {
+    /// BN spills the solids of a bucket when it is picked up or loaded
+    /// (item::on_pickup, vehicle::add_item).
+    pub(in crate::world) fn spill_bucket(&mut self, id: u64, at: Point) {
+        let bucket = (self.instance(id))
+            .and_then(|it| self.item_definition(it.kind))
+            .is_some_and(is_bucket);
+        if bucket && self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES) {
+            self.spill(id, at);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
