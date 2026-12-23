@@ -379,6 +379,7 @@ mod tests {
         let mut sources: Vec<_> = [
             "bn_save.rs",
             "loot_zones/import.rs",
+            "statistics/import.rs",
             "../character/training/ledger.rs",
         ]
         .map(|file| fs::read_to_string(core.join(file)).unwrap())

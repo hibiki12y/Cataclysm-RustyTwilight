@@ -334,6 +334,8 @@ fn older_games_and_plain_rain_do_not_change() {
             w.advance_time(30 * MIN + 250).unwrap();
             let mut saved = save(&w);
             saved.as_object_mut().unwrap().remove("wave").unwrap();
+            // Only new campaigns count statistics.
+            saved.as_object_mut().unwrap().remove("statistics");
             // The new rules have their own fingerprint.
             saved["environment"]
                 .as_object_mut()

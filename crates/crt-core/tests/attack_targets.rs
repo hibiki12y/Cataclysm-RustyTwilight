@@ -80,6 +80,8 @@ fn without_reports(w: &World<'_>) -> Value {
     let mut save = save(w);
     save["combat"]["report"] = Value::Null;
     save.as_object_mut().unwrap().remove("wave");
+    // Only new campaigns count statistics.
+    save.as_object_mut().unwrap().remove("statistics");
     if let Some(needs) = save["needs"].as_object_mut() {
         needs.remove("effect_symptoms");
     }
