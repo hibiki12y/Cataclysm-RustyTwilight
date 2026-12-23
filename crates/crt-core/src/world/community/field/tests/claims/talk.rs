@@ -189,6 +189,36 @@ fn an_insult_changes_the_chance_of_a_later_lie() {
     }
 }
 
+/// With every square around the car blocked nobody can get out. The report
+/// then fails as a whole and leaves a world that can still be saved.
+#[test]
+fn a_blocked_car_keeps_its_passenger_and_the_peace() {
+    let mut start = native(3, 0, 15, 99);
+    let Point { x, y } = start.player();
+    let beside = Point { x: x + 1, y: y + 2 };
+    let car = start.spawn_vehicle("car", beside, Direction::East, 50);
+    let mut w = start.clone();
+    w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.vehicle_action(car.unwrap(), VehicleAction::Board)
+        .unwrap();
+    let wall = data().data.terrain("t_wall").unwrap();
+    let (width, height) = (w.map().width(), w.map().height());
+    let all = (0..height).flat_map(|y| (0..width).map(move |x| Point { x, y }));
+    for at in all
+        .filter(|&at| w.vehicle_at(at).is_none())
+        .collect::<Vec<_>>()
+    {
+        let mut cell = w.map().at(at).unwrap();
+        cell.terrain = wall;
+        w.map.rebuild_tile(at, cell);
+    }
+    let before = bytes(&w);
+    let refused = w.interact_npc(1, NpcAction::ClaimVictory).unwrap_err();
+    assert_eq!(refused.to_string(), "all vehicle exits blocked");
+    assert_eq!(bytes(&w), before);
+    assert!(w.is_vehicle_passenger(1) && !w.npc(1).unwrap().hostile);
+}
+
 /// An ally greets the player by what they do, also when the order did not
 /// come from a talk. BN sets the first topic for allies only, so a stranger
 /// who is told to wait still says the same as before.
