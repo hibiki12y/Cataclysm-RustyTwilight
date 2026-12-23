@@ -89,9 +89,13 @@ impl History {
         let recipe = recipes
             .get(&self.recipe)
             .context("missing original recipe")?;
+        let data = w.map().catalog();
+        let kinds = data.item_kind(&recipe.result).zip(data.item_kind(name));
+        let same =
+            recipe.result == name || kinds.is_some_and(|(made, now)| w.can_become(made, now));
         ensure!(
             depth < 12
-                && recipe.result == name
+                && same
                 && w.keeps_components(recipes, recipe)
                 && self.parts.len() == recipe.requirements.components.len(),
             "invalid recipe history"

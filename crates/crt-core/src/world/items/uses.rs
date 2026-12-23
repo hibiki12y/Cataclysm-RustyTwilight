@@ -1,0 +1,284 @@
+//! What a survivor can do with a carried item by using it.
+//!
+//! `catalog::items::actions` keeps every `use_action` of BN. This module has
+//! the one list of those that CRT can perform. To add one, write its rule in
+//! a file below `uses/`, add a line to [`RULES`] and a branch to
+//! `World::attempt`. The use menu, the save and the history then know it.
+//!
+//! State that a use leaves on the item goes into `NativeItemState`. It has
+//! the physical id as its key and follows the item everywhere.
+mod transform;
+
+use anyhow::{bail, ensure, Context, Result};
+
+use super::{Item, World};
+use crate::{fingerprint::Fingerprint, UseAction, UseActions, UseRule};
+
+/// One action type of BN that has a rule here.
+struct Rule {
+    action: &'static str,
+    /// The wave whose games have the rule.
+    wave: u16,
+    /// Name in data/json/item_actions.json, for an entry without `menu_text`.
+    label: &'static str,
+}
+
+const RULES: &[Rule] = &[Rule {
+    action: "transform",
+    wave: 2,
+    label: "Transform",
+}];
+
+/// One line of the use menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemUse<'a> {
+    /// Identical items share a line. This is the first of them.
+    pub item: u64,
+    pub kind: Item,
+    pub count: u16,
+    pub equipped: bool,
+    /// Place of the action among all actions of the item type.
+    pub slot: usize,
+    pub action: &'a UseAction,
+    pub label: &'a str,
+    /// Why it cannot be used now.
+    pub denial: Option<UseDenial>,
+}
+
+/// BN's reasons to refuse, and those that only CRT has.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UseDenial {
+    NotWorn,
+    NotWielded,
+    /// The item holds fewer charges than one use of it takes.
+    NeedsCharges(u32),
+    /// Too few charges for this action.
+    Empty,
+    NoFire,
+    Underwater,
+    /// Tool qualities and their levels that are not in reach.
+    Tools(Vec<(String, i16)>),
+    /// The new item cannot be worn or held in the place of the old one.
+    Equipped,
+    /// The new item needs more room than the pockets have.
+    NoRoom,
+    /// The new type cannot keep what this copy carries, for example its
+    /// contents, its attachments or its damage.
+    KeepsState,
+    /// A conjured item stays what the spell made.
+    Conjured,
+}
+
+/// What a use did to the item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UseReport {
+    pub before: Item,
+    pub after: Item,
+    /// BN moves, before the speed of the survivor.
+    pub moves: u32,
+}
+
+/// The world after the use, before its time passes.
+struct Used<'a> {
+    world: World<'a>,
+    report: UseReport,
+}
+
+impl<'a> World<'a> {
+    fn uses_of(&self, kind: Item) -> Option<&'a UseActions> {
+        Some(&self.map.catalog().definition_for_item(kind)?.uses)
+    }
+
+    fn use_rule(&self, action: &UseAction) -> Option<&'static Rule> {
+        RULES
+            .iter()
+            .find(|rule| rule.action == action.action && self.in_wave(rule.wave))
+    }
+
+    /// Whether an item that was `origin` can be `kind` now, because uses change
+    /// the type of an item and keep its id. A record that names an item by its
+    /// id and its first type must ask this instead of comparing the types.
+    pub(in crate::world) fn can_become(&self, origin: Item, kind: Item) -> bool {
+        origin == kind
+            || self.in_wave(2)
+                && self
+                    .map
+                    .catalog()
+                    .transforms_into(self.item_id(origin), self.item_id(kind))
+    }
+
+    /// Perform one action on a copy of the world. None means that CRT has no
+    /// rule for it, so the menu does not offer it.
+    fn attempt(&self, id: u64, action: &'a UseAction) -> Option<Result<Used<'a>, UseDenial>> {
+        self.use_rule(action)?;
+        match &action.rule {
+            UseRule::Transform(rule) => self.transform(id, rule),
+            UseRule::Untyped | UseRule::Invalid(_) => None,
+        }
+    }
+
+    /// Every use that CRT knows of the carried items, in the order of their
+    /// ids. One that is impossible now says why.
+    pub fn item_uses(&self) -> Vec<ItemUse<'a>> {
+        let carried = self.items.batches().filter(|(_, b)| b.position.is_none());
+        carried
+            .flat_map(|(item, batch)| {
+                let uses = self.uses_of(batch.kind).into_iter().flatten().enumerate();
+                uses.filter_map(move |(slot, (_, action))| {
+                    let rule = self.use_rule(action)?;
+                    Some(ItemUse {
+                        item,
+                        kind: batch.kind,
+                        count: batch.count,
+                        equipped: self.items.equipped(item),
+                        slot,
+                        action,
+                        label: action.label.as_deref().unwrap_or(rule.label),
+                        denial: self.attempt(item, action)?.err(),
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// Use one carried item. A refusal changes nothing. `item_uses` gives the
+    /// reason for it.
+    pub fn use_item(&mut self, id: u64, slot: usize) -> Result<UseReport> {
+        ensure!(self.hp > 0, "only the living use items");
+        ensure!(
+            !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
+            "stop the vehicle first"
+        );
+        let item = self.instance(id).context("no such item")?;
+        ensure!(item.position.is_none(), "pick the item up first");
+        let action = self
+            .uses_of(item.kind)
+            .and_then(|uses| uses.values().nth(slot))
+            .context("the item has no such action")?;
+        let elapsed = |moves| self.elapsed_cost(moves);
+        let (mut next, report, moves) = match self.attempt(id, action) {
+            Some(Ok(used)) => (used.world, used.report, elapsed(used.report.moves)),
+            Some(Err(denial)) => bail!("the item cannot be used now: {denial:?}"),
+            None => bail!("no rule for {}", action.action),
+        };
+        if moves > 0 {
+            next.work(moves)?;
+        } else {
+            next.reset_aim();
+            // The last fight names worn and held items by their old types.
+            next.clear_action_feedback();
+            next.invalidate_visibility();
+            next.observe();
+        }
+        *self = next;
+        Ok(report)
+    }
+
+    /// Bind the parameters of the usable actions of one item type to the save.
+    /// Actions without a rule stay out, so a rule of a later wave does not
+    /// change this number.
+    pub(super) fn record_uses(&self, kind: Item, hash: &mut Fingerprint) -> Result<()> {
+        for (key, action) in self.uses_of(kind).into_iter().flatten() {
+            let usable = !matches!(action.rule, UseRule::Invalid(_));
+            if usable && self.use_rule(action).is_some() {
+                hash.record(&("BN use action", key, &action.action, &action.rule))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Charges in the tool itself, or in the best carried cell that fits it.
+    /// CRT has no cell inside a tool.
+    fn power(&self, id: u64) -> Option<(u64, u32)> {
+        if let Some(own) = self.tool_charges(id) {
+            return Some((id, own));
+        }
+        let cells = &self
+            .item_definition(self.items.batch(id)?.1.kind)?
+            .tool_cells;
+        self.items
+            .batches()
+            .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
+            .filter_map(|(cell, _)| Some((cell, self.battery(cell)?.charges)))
+            .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
+    }
+
+    /// Take charges that [`World::power`] has found.
+    fn drain(&mut self, holder: u64, charges: u32) -> bool {
+        if self.tool_charges(holder).is_some_and(|n| n >= charges) {
+            self.spend_tool_charges(holder, charges);
+            return true;
+        }
+        self.change_battery(holder, charges, false).is_ok()
+    }
+
+    /// Character::has_fire and use_fire in one step. Only the first kind of
+    /// source that is there counts, even if it is empty. False means that
+    /// there was no fire, and nothing was spent.
+    fn take_fire(&mut self, charges: u32) -> bool {
+        let carried = |flag: &str| -> Vec<u64> {
+            let items = self.instances().filter(|it| it.position.is_none());
+            items
+                .filter(|it| {
+                    self.item_definition(it.kind)
+                        .is_some_and(|def| def.flags.contains(flag))
+                })
+                .map(|it| it.id)
+                .collect()
+        };
+        if self.nearby_fire() || !carried("FIRE").is_empty() {
+            return true;
+        }
+        let lighters = carried("FIRESTARTER");
+        if !lighters.is_empty() {
+            return lighters
+                .into_iter()
+                .any(|id| self.strike_light(id, charges));
+        }
+        let data = self.map.catalog();
+        let implants = ["bio_tools", "bio_lighter", "bio_laser"];
+        let cost = implants.into_iter().find_map(|id| {
+            let joules = if id == "bio_tools" {
+                self.bionic_active(id).then_some(5_000)?
+            } else {
+                let b = data.bionic(id).filter(|_| self.has_bionic(id))?;
+                u64::from(b.activation_j)
+            };
+            let cost = joules * u64::from(charges);
+            (self.bionic_power_j() >= cost).then_some(cost)
+        });
+        if let Some(cost) = cost {
+            self.change_implant_power(-i64::try_from(cost).unwrap_or(i64::MAX));
+        }
+        cost.is_some()
+    }
+
+    /// A tool without charges must work without the sun. The catalog knows no
+    /// moves for the others.
+    fn strike_light(&mut self, id: u64, charges: u32) -> bool {
+        let kind = self.items.batch(id).expect("carried tool").1.kind;
+        let def = self.item_definition(kind).expect("checked tool");
+        if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+            return def.firestarter_moves.is_some();
+        }
+        self.power(id)
+            .is_some_and(|(holder, level)| level >= charges && self.drain(holder, charges))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Wave;
+
+    /// Two rules for one action would hide each other, and a rule of a wave
+    /// that is not open could never be used.
+    #[test]
+    fn every_rule_is_unique_and_open() {
+        for (i, rule) in RULES.iter().enumerate() {
+            assert!(RULES[i + 1..].iter().all(|r| r.action != rule.action));
+            assert!(Wave::CURRENT.reaches(rule.wave), "{}", rule.action);
+            assert!(!rule.label.is_empty());
+        }
+    }
+}

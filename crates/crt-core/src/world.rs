@@ -74,8 +74,8 @@ pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
     BatteryState, CellRecharge, FoodState, FoodStorage, FoodTemperature, Freshness, FungicideTaste,
     GasMask, GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit,
-    GunModOdds, Item, ItemInstance, LiquidStack, RangedWeaponState, WaterPurification,
-    WeaponCondition,
+    GunModOdds, Item, ItemInstance, ItemUse, LiquidStack, RangedWeaponState, UseDenial, UseReport,
+    WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
 pub use magic::{

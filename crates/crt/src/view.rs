@@ -38,6 +38,7 @@ mod tactics;
 mod tests;
 mod traps;
 mod treatment;
+pub(crate) mod uses;
 mod valley;
 mod vehicles;
 mod weather;

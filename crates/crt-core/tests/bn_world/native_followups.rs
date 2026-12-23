@@ -296,6 +296,74 @@ fn native_followups_analysis_moves_with_the_original_medium() {
     assert!(w.instance(id).is_some());
 }
 
+/// Use the only action of the phone, which puts out its light. That makes it
+/// another item type with the same id.
+fn darken(w: &mut World<'_>) -> u64 {
+    let of = |w: &World<'_>, id| w.item_id(w.instance(id).unwrap().kind).to_owned();
+    let uses = w.item_uses();
+    let it = uses
+        .iter()
+        .find(|it| w.item_id(it.kind) == "smart_phone_flashlight")
+        .unwrap();
+    assert_eq!(it.denial, None);
+    let (id, slot) = (it.item, it.slot);
+    w.use_item(id, slot).unwrap();
+    assert_eq!(of(w, id), "smart_phone");
+    id
+}
+
+/// BN keeps the files of a device when its type changes. A lit phone holds a
+/// mission file and the analysis data. Put out the light before the first
+/// report, between the two reports or after both. The files must stay in the
+/// phone, both reports must be paid, and the game must load after each step.
+/// Another type with the same id is still no proof.
+#[test]
+fn native_followups_files_stay_in_a_phone_that_was_used() {
+    let f = doctor();
+    edit_native(&f, "test.sav", |s| {
+        s["player"]["inv"][0]["typeid"] = json!("smart_phone_flashlight");
+        s["player"]["inv"][0]["charges"] = json!(50);
+    });
+    let s = f.load().unwrap();
+    for moment in 0..3 {
+        let mut w = event_start(&s);
+        let phone = w.native_mission_files()[0].1;
+        let use_at = |step, w: World<'static>| {
+            let mut w = w;
+            if step == moment {
+                assert_eq!(darken(&mut w), phone);
+            }
+            resume(&s, &w)
+        };
+        w = use_at(0, w);
+        assert_eq!(w.native_mission_files(), [(7, phone, "software_medical")]);
+        assert_eq!(w.interact_npc(1, report()).unwrap().credit, 80000);
+        w = use_at(1, w);
+        w.interact_npc_quest(1, 1, NpcAction::Accept).unwrap();
+        assert_eq!(
+            w.native_mission_files(),
+            [(51, phone, "software_blood_data")]
+        );
+        w = resume(&s, &w);
+        assert_eq!(w.interact_npc_quest(1, 1, report()).unwrap().credit, 330000);
+        w = use_at(2, w);
+        assert!(w.native_mission_files().is_empty());
+
+        let mut bad = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let carried = bad["inventory"]["carried"].as_array_mut().unwrap();
+        let mut rows = carried.iter_mut().map(|it| &mut it["object"]);
+        let row = rows.find(|it| it["id"] == phone).unwrap();
+        row["kind"] = json!("usb_drive");
+        row.as_object_mut().unwrap().remove("charges");
+        let bad = serde_json::from_value(bad).unwrap();
+        let load = event_start(&s).restore_snapshot(&bad, |_| unreachable!());
+        assert!(load
+            .unwrap_err()
+            .to_string()
+            .contains("BN mission evidence"));
+    }
+}
+
 fn blood_offer(worn: Value, inv: Value) -> Files {
     let f = doctor();
     edit_native(&f, "test.sav", |s| {
