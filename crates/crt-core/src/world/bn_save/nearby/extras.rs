@@ -112,9 +112,9 @@ fn read_sites(
             None => inventory.warnings.insert(
                 "Unfinished constructions of an old BN version can only be taken down.".into(),
             ),
-            Some(id) if inventory.data.construction(id).is_none() => inventory
-                .warnings
-                .insert(format!("Unfinished construction {id} can only be taken down.")),
+            Some(id) if inventory.data.construction(id).is_none() => inventory.warnings.insert(
+                format!("Unfinished construction {id} can only be taken down."),
+            ),
             Some(_) => false,
         };
         let mut site = SavedSite {
@@ -146,7 +146,9 @@ fn distinct(sites: &[(Point, SavedSite)]) -> bool {
 fn sound(site: &SavedSite) -> bool {
     site.counter <= DONE
         && site.plan.as_deref().map_or(true, valid_id)
-        && site.rest.map_or(true, |r| r.total >= 1 && r.left <= r.total)
+        && site
+            .rest
+            .map_or(true, |r| r.total >= 1 && r.left <= r.total)
         && site.poison.iter().all(|(&i, &n)| {
             site.parts
                 .get(usize::from(i))

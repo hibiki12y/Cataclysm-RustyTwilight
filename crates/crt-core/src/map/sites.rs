@@ -109,10 +109,7 @@ mod tests {
             left: 200_000,
             total: 270_000,
         };
-        assert_eq!(
-            site(2_592_593, Some(exact)).moves_left(270_000),
-            200_000
-        );
+        assert_eq!(site(2_592_593, Some(exact)).moves_left(270_000), 200_000);
         let helped = Rest {
             left: 100_000,
             total: 135_000,

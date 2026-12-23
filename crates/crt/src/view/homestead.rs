@@ -113,7 +113,9 @@ impl Language {
             let mut text = match (back.lost, self.text("ko", "en")) {
                 (0, "ko") => format!("철거했습니다. 재료 {}개를 발밑에 놓았습니다.", back.placed),
                 (0, _) => format!("Taken down. {} items are at your feet.", back.placed),
-                (lost, "ko") => format!("철거. 재료 {}개는 발밑, {lost}개는 자리 없음.", back.placed),
+                (lost, "ko") => {
+                    format!("철거. 재료 {}개는 발밑, {lost}개는 자리 없음.", back.placed)
+                }
                 (lost, _) => format!(
                     "Taken down. {} at your feet, {lost} found no room.",
                     back.placed
@@ -135,8 +137,11 @@ impl Language {
         let skills = &game.training()?.skills;
         if report.moves > 0 && !game.world.site_skills(report.target, skills) {
             return Some(
-                self.text("기술이 부족해 더 지을 수 없습니다.", "You lack the skill to go on.")
-                    .into(),
+                self.text(
+                    "기술이 부족해 더 지을 수 없습니다.",
+                    "You lack the skill to go on.",
+                )
+                .into(),
             );
         }
         let player = game.world.player();
@@ -163,10 +168,7 @@ impl View {
         let site = world.build_site(at)?;
         if session.homestead.confirm {
             // A trap of the terrain, the pit, is tried on the way.
-            let falls = world
-                .map()
-                .at(at)
-                .is_some_and(|c| c.terrain.trap.is_some());
+            let falls = world.map().at(at).is_some_and(|c| c.terrain.trap.is_some());
             return Some(if falls {
                 lang.text(
                     "- 한 번 더: 철거 (구덩이에 떨어집니다)",
@@ -199,7 +201,11 @@ impl View {
         let world = &game.world;
         let lang = self.language;
         let site = world.build_site(at)?;
-        let parts: Vec<_> = site.parts.iter().map(|(id, n)| format!("{id} ×{n}")).collect();
+        let parts: Vec<_> = site
+            .parts
+            .iter()
+            .map(|(id, n)| format!("{id} ×{n}"))
+            .collect();
         let skills = &game.training()?.skills;
         let third = match world.check_build_site(at) {
             Err(error) => (Some(DANGER), lang.build_problem(&error.to_string()).into()),

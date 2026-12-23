@@ -373,7 +373,8 @@ impl World<'_> {
                 return None;
             }
             let field = spill.filter(|_| !has_flag(cell, "LIQUIDCONT"));
-            ((ring && field.is_some()) || w.square_has_room(cell, p, &[], volume)).then_some((p, field))
+            ((ring && field.is_some()) || w.square_has_room(cell, p, &[], volume))
+                .then_some((p, field))
         };
         let target = open(self, origin, false).or_else(|| {
             overflow_squares(origin)

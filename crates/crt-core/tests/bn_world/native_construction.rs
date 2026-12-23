@@ -37,8 +37,18 @@ fn sites(extra: Option<Value>) -> Files {
     let files = native_column();
     let home = extra.unwrap_or_else(|| {
         json!([
-            4, 5, 0, 5_000_000, "constr_wall_half", wall_parts(),
-            4, 6, 0, 2_500_000, "constr_pit_spiked", parts("pointy_stick", 4)
+            4,
+            5,
+            0,
+            5_000_000,
+            "constr_wall_half",
+            wall_parts(),
+            4,
+            6,
+            0,
+            2_500_000,
+            "constr_pit_spiked",
+            parts("pointy_stick", 4)
         ])
     });
     edit(&files, HOME, |map| {
@@ -83,9 +93,7 @@ fn skills(level: u8) -> BTreeMap<String, u8> {
 fn lying(w: &World<'_>, at: Point) -> BTreeMap<String, u32> {
     let mut found = BTreeMap::new();
     for it in w.instances().filter(|it| it.position == Some(at)) {
-        let n = w
-            .loose_rounds(it.id)
-            .map_or(u32::from(it.count), u32::from);
+        let n = w.loose_rounds(it.id).map_or(u32::from(it.count), u32::from);
         *found.entry(w.item_id(it.kind).to_owned()).or_insert(0) += n;
     }
     found
@@ -113,7 +121,11 @@ fn reload(save: &BnSave, w: &World<'_>) -> World<'static> {
 
 fn summary(w: &World<'_>, at: Point) -> (Option<String>, u32, Option<u32>, BTreeMap<String, u32>) {
     let site = w.build_site(at).expect("a site");
-    let parts = site.parts.iter().map(|(&k, &n)| (k.to_owned(), n)).collect();
+    let parts = site
+        .parts
+        .iter()
+        .map(|(&k, &n)| (k.to_owned(), n))
+        .collect();
     (site.plan.map(str::to_owned), site.percent, site.left, parts)
 }
 
@@ -153,7 +165,12 @@ fn unfinished_constructions_arrive_with_their_progress_and_materials() {
         w.travel_native(Vertical::Down).unwrap();
         assert_eq!(
             summary(&w, GRAVE),
-            (Some("constr_grave".into()), 10, None, stock(&[("rock", 20)]))
+            (
+                Some("constr_grave".into()),
+                10,
+                None,
+                stock(&[("rock", 20)])
+            )
         );
     }
 }
@@ -358,19 +375,40 @@ fn loose_water_in_a_site_spills_when_taken_down() {
 /// writes. A finished counter is one that BN can write.
 #[test]
 fn malformed_sites_are_rejected() {
-    let row = |x: i32, z: i32, counter: i64, id: &str, parts: Value| {
-        json!([x, 5, z, counter, id, parts])
-    };
+    let row =
+        |x: i32, z: i32, counter: i64, id: &str, parts: Value| json!([x, 5, z, counter, id, parts]);
     let good = || json!([]);
     for (list, error) in [
         (row(12, 0, 0, "constr_chair", good()), "outside submap"),
-        (row(-1, 0, 0, "constr_chair", good()), "invalid BN construction position"),
+        (
+            row(-1, 0, 0, "constr_chair", good()),
+            "invalid BN construction position",
+        ),
         (row(4, 1, 0, "constr_chair", good()), "another floor"),
-        (row(4, 0, -1, "constr_chair", good()), "construction progress"),
-        (row(4, 0, 10_000_001, "constr_chair", good()), "construction progress"),
+        (
+            row(4, 0, -1, "constr_chair", good()),
+            "construction progress",
+        ),
+        (
+            row(4, 0, 10_000_001, "constr_chair", good()),
+            "construction progress",
+        ),
         (json!([4, 5, 0, 0, "constr_chair"]), "truncated"),
         (
-            json!([4, 5, 0, 0, "constr_chair", [], 4, 5, 0, 0, "constr_chair", []]),
+            json!([
+                4,
+                5,
+                0,
+                0,
+                "constr_chair",
+                [],
+                4,
+                5,
+                0,
+                0,
+                "constr_chair",
+                []
+            ]),
             "duplicate",
         ),
         (
@@ -379,7 +417,13 @@ fn malformed_sites_are_rejected() {
         ),
         (row(4, 0, 0, &"x".repeat(257), good()), "construction id"),
         (
-            row(4, 0, 0, "constr_chair", json!([{"typeid":"water","charges":1,"poison":5}])),
+            row(
+                4,
+                0,
+                0,
+                "constr_chair",
+                json!([{"typeid":"water","charges":1,"poison":5}]),
+            ),
             "water contamination",
         ),
     ] {
@@ -403,8 +447,14 @@ fn forged_work_rows_are_rejected() {
     let good = saved(&w);
     for (rows, error) in [
         (json!({"7864": {"left": 0}}), "construction progress"),
-        (json!({"7864": {"left": 13_500_000}}), "construction progress"),
-        (json!({"7864": {"left": 7_499_999}}), "construction progress"),
+        (
+            json!({"7864": {"left": 13_500_000}}),
+            "construction progress",
+        ),
+        (
+            json!({"7864": {"left": 7_499_999}}),
+            "construction progress",
+        ),
         (json!({"7863": "gone"}), "unknown construction site"),
         (json!({"7864": "gone"}), "marker returned"),
     ] {
@@ -416,14 +466,29 @@ fn forged_work_rows_are_rejected() {
             .unwrap_err();
         assert!(format!("{found:#}").contains(error), "{found:#}");
     }
-    let list = json!([4, 5, 0, 5_000_000, "constr_wall_half", parts("2x4", 1),
-        4, 6, 0, 2_500_000, "constr_pit_spiked", parts("pointy_stick", 4)]);
+    let list = json!([
+        4,
+        5,
+        0,
+        5_000_000,
+        "constr_wall_half",
+        parts("2x4", 1),
+        4,
+        6,
+        0,
+        2_500_000,
+        "constr_pit_spiked",
+        parts("pointy_stick", 4)
+    ]);
     let other = sites(Some(list)).load().unwrap();
     let snapshot = serde_json::from_value(good).unwrap();
     let found = begin(&other)
         .restore_snapshot(&snapshot, |_| unreachable!())
         .unwrap_err();
-    assert!(format!("{found:#}").contains("map has changed"), "{found:#}");
+    assert!(
+        format!("{found:#}").contains("map has changed"),
+        "{found:#}"
+    );
 }
 
 /// An import of an older release wrote no sites. It loads as before: the

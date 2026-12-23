@@ -157,8 +157,8 @@ impl World<'_> {
     fn carried_rows(&self) -> impl Iterator<Item = &StartingItem> {
         let parked = self.zones.parked.values().flat_map(|zone| &zone.monsters);
         let natives = self.zombies.iter().chain(parked);
-        let floors = std::iter::once(&self.map)
-            .chain(self.zones.parked.values().map(|zone| &zone.map));
+        let floors =
+            std::iter::once(&self.map).chain(self.zones.parked.values().map(|zone| &zone.map));
         natives
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)

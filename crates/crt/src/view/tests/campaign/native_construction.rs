@@ -31,12 +31,12 @@ fn yard() -> Session<'static> {
     boards.push(json!({"typeid":"nail","charges":20}));
     let sticks = vec![json!({"typeid":"pointy_stick"}); 4];
     let map = json!([{"version":30,"coordinates":[-1,-1,0],
-        "terrain":[["t_floor",76],"t_pit",["t_floor",67]],
-        "traps":[[4,5,"tr_unfinished_construction"]],
-        "partial_constructions":[
-            4,5,0,5_000_000,"constr_wall_half",boards,
-            4,6,0,2_500_000,"constr_pit_spiked",sticks
-        ]}]);
+    "terrain":[["t_floor",76],"t_pit",["t_floor",67]],
+    "traps":[[4,5,"tr_unfinished_construction"]],
+    "partial_constructions":[
+        4,5,0,5_000_000,"constr_wall_half",boards,
+        4,6,0,2_500_000,"constr_pit_spiked",sticks
+    ]}]);
     let path = dir.join("kai.sav");
     fs::write(&path, format!("# version 30\n{survivor}")).unwrap();
     fs::write(dir.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -80,8 +80,14 @@ fn the_panel_finishes_an_unfinished_construction() {
     shows(
         &game,
         &[
-            ("> 계속   - 철거   50%   1350.00s", "> resume   - take down   50%   1350.00s"),
-            ("짓다 만 시설: constr_wall_half", "Unfinished: constr_wall_half"),
+            (
+                "> 계속   - 철거   50%   1350.00s",
+                "> resume   - take down   50%   1350.00s",
+            ),
+            (
+                "짓다 만 시설: constr_wall_half",
+                "Unfinished: constr_wall_half",
+            ),
             ("2x4 ×10, nail ×20", "2x4 ×10, nail ×20"),
             ("재료를 더 쓰지 않습니다.", "Needs no more materials."),
         ],
