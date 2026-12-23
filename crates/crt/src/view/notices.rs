@@ -2,7 +2,7 @@
 
 use crt_core::MechAction;
 
-use super::{fit_name, marks::Tone, Language, View};
+use super::{fit_name, marks::Tone, Language, Place, View};
 use crate::{
     controls::{Notice, Session},
     messages::Message,
@@ -52,7 +52,7 @@ impl View {
                     )
                 },
             ),
-            Notice::AnimalWork(report) => self.animal_work_feedback(report),
+            Notice::AnimalWork(report) => self.animal_work_feedback(report, Place::Screen(0)),
             Notice::AnimalWorkCancelled => told(
                 Tone::Warn,
                 tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),

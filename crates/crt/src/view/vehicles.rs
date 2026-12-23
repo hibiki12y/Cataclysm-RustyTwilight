@@ -2,7 +2,7 @@
 //! portable chargers and lights. Cargo and work rows show physical ids.
 
 use super::{
-    fit_name, seconds, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+    fit_name, seconds, valley::arrow, Language, Place, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
 };
 use crate::controls::{devices, Session, VehicleInput, VehicleMenu};
 use crate::mission::Mission;
@@ -108,7 +108,14 @@ impl Language {
 }
 
 impl View {
-    pub(super) fn vehicle_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn vehicle_feedback(
+        &self,
+        game: &Mission,
+        place: impl Into<Place>,
+    ) -> Option<String> {
+        let place = place.into();
+        let width = place.width();
+        let key = place.keys("$ ");
         let world = &game.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
@@ -147,7 +154,7 @@ impl View {
             if report.input == VehicleInput::Drive && report.produced > 0 {
                 return Some(fit_name(
                     &format!(
-                        "$ {} {}   {} {:+}   {time}s",
+                        "{key}{} {}   {} {:+}   {time}s",
                         tr("떨어진 케이블", "Cables dropped"),
                         report.produced,
                         arrow(v.facing),
@@ -164,7 +171,7 @@ impl View {
                 };
                 return Some(fit_name(
                     &format!(
-                        "$ {action} #{}   ×{}   {time}s",
+                        "{key}{action} #{}   ×{}   {time}s",
                         tank.part + 1,
                         report.transferred
                     ),
@@ -178,7 +185,7 @@ impl View {
                     tr("케이블 회수", "Cable recovered")
                 };
                 return Some(fit_name(
-                    &format!("$ {action}  #{} ↔ #{}   {time}s", v.id, cable.other),
+                    &format!("{key}{action}  #{} ↔ #{}   {time}s", v.id, cable.other),
                     width,
                 ));
             }
@@ -197,7 +204,7 @@ impl View {
                 };
                 return Some(fit_name(
                     &format!(
-                        "$ {}{detail}   {time}s   {} kJ",
+                        "{key}{}{detail}   {time}s   {} kJ",
                         lang.vehicle_tab(report.input),
                         v.charge()
                     ),
@@ -205,7 +212,7 @@ impl View {
                 ));
             }
         }
-        if let Some(v) = world.boarded_vehicle() {
+        if let Some(v) = world.boarded_vehicle().filter(|_| place != Place::Log) {
             return Some(fit_name(
                 &format!("$  {}", lang.vehicle_state(world, v)),
                 width,

@@ -6,7 +6,7 @@ use crt_core::crafting::Recipe;
 use serde::{Deserialize, Serialize};
 
 use super::{Mode, Session};
-use crate::mission::Mission;
+use crate::{messages::Told, mission::Mission};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -176,12 +176,12 @@ impl Session<'_> {
         Ok(())
     }
 
-    fn record_craft(&mut self, command: &str) {
+    fn record_craft(&mut self, command: &str, told: Told) {
         self.cancel();
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.push_str(command);
-        self.commit_commands();
+        self.commit(told);
     }
 
     pub(super) fn craft_key(&mut self, key: char) -> Result<()> {
@@ -216,12 +216,12 @@ impl Session<'_> {
                 '>' => {
                     let (id, batch) = (job.recipe.clone(), job.batch);
                     self.mission.craft(&id, batch)?;
-                    self.record_craft("+>");
+                    self.record_craft("+>", Told::Result);
                 }
                 'x' => {
                     self.mission.world.cancel_craft()?;
                     self.mission.clear_work_reports();
-                    self.record_craft("+x");
+                    self.record_craft("+x", Told::Setting);
                 }
                 _ => bail!("resume with > or abandon with x"),
             }
@@ -281,7 +281,7 @@ impl Session<'_> {
                         .context("unknown recipe")?
                 } + 1;
                 self.mission.craft(&id, batch)?;
-                self.record_craft(&format!("+{ordinal}*{batch}."));
+                self.record_craft(&format!("+{ordinal}*{batch}."), Told::Result);
             }
             _ => bail!("choose a recipe or close with +"),
         }

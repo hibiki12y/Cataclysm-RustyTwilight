@@ -1,6 +1,8 @@
 //! Show the exact physical trade row and faction balance before an action.
 
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
+use super::{
+    fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
+};
 use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHint, Session};
 use crate::mission::Mission;
 use crt_core::{
@@ -467,7 +469,13 @@ impl View {
         rows
     }
 
-    pub(super) fn community_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn community_feedback(
+        &self,
+        game: &Mission,
+        place: impl Into<Place>,
+    ) -> Option<String> {
+        let place = place.into();
+        let width = place.width();
         let lang = self.language;
         if let Some(report) = game.cat_report() {
             use crt_core::community::CatOutcome;
@@ -510,11 +518,11 @@ impl View {
                 let first = CommunityMenu::neighbors(&game.world)
                     .next()
                     .is_some_and(|n| n.id == npc.id);
-                line.push_str(if first {
+                line.push_str(place.keys(if first {
                     lang.text("  \" L 응답", "  \" L reply")
                 } else {
                     lang.text("  \" [ ] L 응답", "  \" [ ] L reply")
-                });
+                }));
             }
             return Some(fit_name(&line, width));
         }
@@ -567,14 +575,12 @@ impl View {
                     format!("{} +{} XP", lesson.subject_id(), lesson.xp)
                 }
             } else {
-                format!(
-                    "{}  {} Z",
-                    lesson.subject_id(),
-                    lang.text("다시 대화 후", "Talk again, press")
-                )
+                let hint = lang.text("  다시 대화 후 Z", "  Talk again, press Z");
+                format!("{}{}", lesson.subject_id(), place.keys(hint))
             }
         } else if let Some(index) = followup {
-            format!("{} {}  [N]", lang.text("후속 의뢰", "Follow-up"), index + 1)
+            let label = lang.text("후속 의뢰", "Follow-up");
+            format!("{label} {}{}", index + 1, place.keys("  [N]"))
         } else if let Some(name) = pet {
             if game.world.last_mission_pet_awarded(report.id) {
                 format!("{} {name}", lang.text("동물 동료", "Animal companion"))

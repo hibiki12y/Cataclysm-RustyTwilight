@@ -1,7 +1,7 @@
 //! Inspect mutations, physical implants and lessons. All cast numbers come
 //! from the same target-specific preview used by the simulation.
 
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, WATER};
+use super::{fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, WATER};
 use crate::{
     controls::{BookLesson, PowersMenu, PowersPage, Session},
     mission::Mission,
@@ -120,10 +120,17 @@ impl Language {
 }
 
 impl View {
-    pub(super) fn powers_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn powers_feedback(
+        &self,
+        game: &Mission,
+        place: impl Into<Place>,
+    ) -> Option<String> {
         use PowersPage::*;
+        let place = place.into();
+        let width = place.width();
         let tr = |ko, en| self.language.text(ko, en);
-        if let Some(study) = game.world.pending_spell_study() {
+        let study = game.world.pending_spell_study();
+        if let Some(study) = study.as_ref().filter(|_| place != Place::Log) {
             let hint = if study.practice.is_some() {
                 tr(
                     "0 M E  시간이 흐르기 전 연습 계속",
@@ -210,6 +217,10 @@ impl View {
             Mutations => return None,
         };
         let mut message = text;
+        // On the screen the hint above names the spell.
+        if let Some(study) = study.filter(|_| r.action == Books) {
+            message.push_str(&format!("  {}", study.spell));
+        }
         if let Some(n) = r.self_damage {
             message.push_str(&format!("  -{n} HP"))
         }

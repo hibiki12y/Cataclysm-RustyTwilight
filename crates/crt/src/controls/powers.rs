@@ -786,7 +786,7 @@ impl Session<'_> {
                 self.mission.world.set_lua_civilian_pulping(!enabled)?;
                 self.commands.truncate(self.committed);
                 self.commands.push_str("0c");
-                self.commit_commands();
+                self.commit_setting();
                 self.cancel();
                 return Ok(());
             }

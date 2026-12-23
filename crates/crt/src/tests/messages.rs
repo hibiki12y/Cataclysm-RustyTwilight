@@ -1,0 +1,708 @@
+//! Messages are written down by play and read through the commands and the
+//! data that every client uses.
+use crt_core::{Direction, FieldKind, SpecialAttack, Survivor};
+use serde_json::{json, Value};
+use unicode_width::UnicodeWidthStr;
+
+use super::*;
+use crate::{
+    checkpoint,
+    client::{
+        status::Status,
+        tests::{assert_same, campaign, checkout, encode, Table},
+        Command, Input, Refused, Reply,
+    },
+    controls::{panels::tests::game, Notice},
+    mission::{CampaignRules, Start},
+    view::{snapshot::Snapshot, View},
+};
+
+const ID: &str = "messages";
+const TURN: u64 = MOVES_PER_TURN as u64;
+
+fn note(text: &str) -> Message {
+    Message::new(Tone::Plain, text, text)
+}
+
+/// Texts and counts, newest first.
+fn texts(game: &Session, language: Language) -> Vec<(String, u32)> {
+    let rows = game.history.rows();
+    rows.map(|(_, entry)| (entry.message.text(language).to_owned(), entry.count))
+        .collect()
+}
+
+fn reload(game: &Session) -> Session<'static> {
+    let (data, maps) = checkout();
+    checkpoint::decode_with_maps(&encode(game), data, maps).unwrap()
+}
+
+/// The save after an edit of its game, or nothing when it is refused.
+fn edited(game: &Session, change: impl Fn(&mut Value)) -> Option<Session<'static>> {
+    let (data, maps) = checkout();
+    let mut file: Value = serde_json::from_slice(&encode(game)).unwrap();
+    change(&mut file["game"]);
+    let bytes = checkpoint::signed(file).ok()?;
+    checkpoint::decode_with_maps(&bytes, data, maps).ok()
+}
+
+/// All frames in both languages at both supported sizes, which must fit.
+fn frames(game: &Session) -> [String; 4] {
+    let sizes = [(56, 21), (80, 24)];
+    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+        sizes.map(|(cols, rows)| {
+            let view = View {
+                language,
+                color: false,
+            };
+            let frame = view.frame(game, cols, rows);
+            assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+            for line in frame.lines() {
+                assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+            }
+            frame
+        })
+    });
+    let ([a, b], [c, d]) = (ko, en);
+    [a, b, c, d]
+}
+
+fn open() -> Command {
+    Command::Panel { id: ID.into() }
+}
+
+fn erase() -> Command {
+    Command::Choose {
+        panel: ID.into(),
+        row: 0,
+        action: 'e',
+    }
+}
+
+/// The list that exists only in the tests. Its action `e` waits and `t` takes
+/// no time, and both write a message with `tell`.
+fn sample_list() -> Command {
+    Command::Panel {
+        id: "test-list".into(),
+    }
+}
+
+fn sample(action: char) -> Command {
+    Command::Choose {
+        panel: "test-list".into(),
+        row: 0,
+        action,
+    }
+}
+
+/// Write the same message again and again. Like in BN it stays one line with
+/// a count while it comes within three turns of the last time. A later one,
+/// another text and another kind begin a new line.
+#[test]
+fn a_repeated_message_raises_the_count() {
+    let mut log = History::default();
+    for at in [0, 3 * TURN, 6 * TURN, 9 * TURN + 1] {
+        log.add(at, note("a"));
+    }
+    log.add(9 * TURN + 1, note("b"));
+    log.add(9 * TURN + 1, Message::new(Tone::Warn, "b", "b"));
+    log.add(9 * TURN + 1, note("b"));
+    let rows: Vec<_> = log
+        .rows()
+        .map(|(id, e)| (id, e.at / TURN, e.count))
+        .collect();
+    assert_eq!(
+        rows,
+        [(5, 9, 1), (4, 9, 1), (3, 9, 1), (2, 9, 1), (1, 6, 3)]
+    );
+    // Nothing is left to print of this name.
+    log.add(9 * TURN + 1, note("\u{1b}\n"));
+    assert_eq!(log.rows().count(), 5);
+}
+
+/// Fill the history past its limit. The oldest messages go, the others keep
+/// their row ids, and erasing does not give an id to a second message. The
+/// largest history of the longest messages must still be small enough to save.
+#[test]
+fn a_full_history_drops_the_oldest_messages() {
+    let mut log = History::default();
+    let total = HISTORY as u64 + 20;
+    for i in 1..=total {
+        log.add(i, note(&format!("{i} {}", "x".repeat(LIMIT))));
+    }
+    let ids: Vec<_> = log.rows().map(|(id, _)| id).collect();
+    assert_eq!(ids, (21..=total).rev().collect::<Vec<_>>());
+    assert!(log.rows().all(|(id, entry)| id == entry.at));
+    let bytes = serde_json::to_vec(&log).unwrap();
+    assert!(bytes.len() < 320 * 1024, "{}", bytes.len());
+    assert_eq!(log.restore(total).unwrap().rows().count(), HISTORY);
+    log.clear();
+    assert!(!log.is_empty() && log.rows().next().is_none());
+    log.add(total, note("next"));
+    assert_eq!(log.rows().next().unwrap().0, total + 1);
+}
+
+/// Look for past messages on the screen: they come with the clock, the
+/// arrow key reaches the oldest one, and the search finds a word of either
+/// language, the kind and the time. Reading never changes the saved game.
+#[test]
+fn past_messages_are_read_and_searched() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    for i in 0..40 {
+        table.type_keys(".", &mut game);
+        let at = game.mission.world.elapsed_moves();
+        let (ko, en) = (format!("소식 {i}번"), format!("News {i}!"));
+        game.history.add(at, Message::new(Tone::Plain, &ko, &en));
+    }
+    let at = game.mission.world.elapsed_moves();
+    game.history.add(
+        at,
+        Message::new(Tone::Danger, "천장이 무너집니다.", "The roof falls."),
+    );
+    let before = encode(&game);
+    table.type_keys("\\", &mut game);
+    assert_eq!(game.panel().unwrap().id, ID);
+    let clock = game.mission.clock().unwrap();
+    let time = format!("{:02}:{:02}", clock.hour, clock.minute);
+    let titles = ["메시지 기록", "메시지 기록", "Message log", "Message log"];
+    let newest = ["천장이", "천장이", "The roof", "The roof"];
+    for (frame, (title, text)) in frames(&game).iter().zip(titles.into_iter().zip(newest)) {
+        assert!(frame.contains(title), "{frame}");
+        let row = frame.lines().find(|line| line.contains(text)).unwrap();
+        assert!(row.contains(&time), "{row}");
+        assert!(
+            !frame.contains(" 0번") && !frame.contains("News 0!"),
+            "{frame}"
+        );
+    }
+    let has = |game: &Session, ko: &str, en: &str| {
+        let mut shown = frames(game).into_iter().zip([ko, ko, en, en]);
+        shown.all(|(frame, text)| frame.contains(text))
+    };
+    for _ in 0..40 {
+        table.press(Input::Down, &mut game);
+    }
+    assert!(has(&game, "소식 0번", "News 0!") && !has(&game, "천장이", "The roof"));
+
+    for (word, ko, en) in [
+        ("식 17", "소식 17번", "News 17!"),
+        ("NEWS 23", "소식 23번", "News 23!"),
+        ("08:00:17", "소식 16번", "News 16!"),
+        ("위험", "천장이", "The roof"),
+        ("bad", "천장이", "The roof"),
+    ] {
+        table.type_keys("/", &mut game);
+        table.done(Command::Text { text: word.into() }, &mut game);
+        table.press(Input::Enter, &mut game);
+        assert!(has(&game, ko, en), "{word}: {:?}", frames(&game));
+        let list =
+            serde_json::to_value(Snapshot::new(&game, Status::default(), Language::En)).unwrap();
+        assert_eq!(list["list"]["rows"].as_array().unwrap().len(), 1, "{word}");
+        // The search ends with the list.
+        table.press(Input::Esc, &mut game);
+        table.type_keys("\\", &mut game);
+        assert!(has(&game, "천장이", "The roof"));
+    }
+    table.press(Input::Esc, &mut game);
+    assert!(game.panel().is_none());
+    assert!(encode(&game) == before);
+}
+
+/// A client that knows only commands and data finds the list, its rows with
+/// the count and the button that erases them. The latest notice stays in the
+/// screen of the map, so this client keeps no copy of its own.
+#[test]
+fn a_client_reads_the_history_as_data() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    // Dropping an item leaves a line on the map.
+    let loose = {
+        let mut items = game.mission.world.instances();
+        items.find(|item| item.position.is_none() && !item.equipped)
+    };
+    let drop = Command::Choose {
+        panel: "test-list".into(),
+        row: loose.unwrap().id,
+        action: 'd',
+    };
+    table.done(sample_list(), &mut game);
+    table.done(drop, &mut game);
+    table.done(Command::Back {}, &mut game);
+    let data = |game: &Session| {
+        serde_json::to_value(Snapshot::new(game, Status::default(), Language::En)).unwrap()
+    };
+    let start = data(&game);
+    let text = game.history.rows().next().unwrap().1.message.en.clone();
+    assert!(start["screen"].to_string().contains(&text), "{text}");
+    let now = game.mission.world.elapsed_moves();
+    game.history.add(now, note("Twice."));
+    game.history.add(now, note("Twice."));
+    let buttons = start["actions"].as_array().unwrap();
+    let button = buttons.iter().find(|b| b["label"] == "Message log");
+    assert_eq!(button.unwrap()["key"], "\\");
+    let command = serde_json::from_value(button.unwrap()["pick"].clone()).unwrap();
+    table.done(command, &mut game);
+    let shown = data(&game);
+    let row = shown["list"]["rows"][0].to_string();
+    assert!(row.contains("Twice.") && row.contains("×2"), "{row}");
+    let buttons = shown["actions"].as_array().unwrap();
+    let button = buttons.iter().find(|b| b["label"] == "Erase all").unwrap();
+    let command: Command = serde_json::from_value(button["pick"].clone()).unwrap();
+    assert!(matches!(command, Command::Choose { action: 'e', .. }));
+    table.done(command, &mut game);
+    let rows = data(&game)["list"]["rows"].clone();
+    assert!(rows.as_array().map_or(true, Vec::is_empty), "{rows}");
+}
+
+/// A feature writes its text with one call of `tell` and adds no variant and
+/// no drawing code. The text must then be in the history in both languages,
+/// with its kind, once for the action and not again while nothing happens.
+#[test]
+fn one_call_tells_and_remembers() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(sample_list(), &mut game);
+    table.done(sample('e'), &mut game);
+    assert_eq!(texts(&game, Language::Ko), [("기다렸습니다.".into(), 1)]);
+    assert_eq!(texts(&game, Language::En), [("You wait.".into(), 1)]);
+    assert_eq!(game.history.entries[0].message.tone, Tone::Good);
+    assert_eq!(game.history.entries[0].at, TURN);
+    // A free choice, a refused one and a look elsewhere say nothing new.
+    table.done(sample('.'), &mut game);
+    table.refused(sample('f'), &mut game, Refused::NotNow);
+    table.done(Command::Back {}, &mut game);
+    table.type_keys("ii", &mut game);
+    assert_eq!(texts(&game, Language::En), [("You wait.".into(), 1)]);
+    // Plain steps and waits say nothing either.
+    table.type_keys("..", &mut game);
+    assert_eq!(texts(&game, Language::En), [("You wait.".into(), 1)]);
+    table.done(sample_list(), &mut game);
+    table.done(sample('e'), &mut game);
+    assert_eq!(texts(&game, Language::En), [("You wait.".into(), 2)]);
+}
+
+/// The results and notices from before `tell` reach the history without any
+/// change of their own. A notice of an earlier action, which a click on a
+/// list can still find on the screen, and a save are no news of this action.
+#[test]
+fn older_notices_are_written_down_too() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.type_keys("&", &mut game);
+    let shouted = ("크게 소리쳤습니다.", "You shouted.");
+    assert_eq!(texts(&game, Language::Ko), [(shouted.0.into(), 1)]);
+    assert_eq!(texts(&game, Language::En), [(shouted.1.into(), 1)]);
+
+    let whistle = Notice::DogWhistle { responded: 0 };
+    for notice in [Notice::Saved, whistle.clone()] {
+        table.done(sample_list(), &mut game);
+        game.notice = Some(notice);
+        table.done(sample('t'), &mut game);
+        table.done(Command::Back {}, &mut game);
+    }
+    let all = texts(&game, Language::En);
+    assert_eq!(all, [("Told.".into(), 2), (shouted.1.into(), 1)]);
+
+    game.mission.last = None;
+    for notice in [Notice::Saved, whistle] {
+        game.notice = Some(notice);
+        game.report = None;
+        game.history.expect(Told::Result);
+        game.remember();
+    }
+    let newest = |language| texts(&game, language)[0].clone();
+    assert_eq!(texts(&game, Language::En).len(), 3);
+    assert!(newest(Language::Ko).0.contains("호루라기"));
+    assert!(newest(Language::En).0.contains("whistle"));
+}
+
+/// Stand between zombies. Each blow is written down with its damage once,
+/// and the sum of the lines is the health that was lost. A choice without
+/// time leaves the old wounds on the screen, but they are no news.
+#[test]
+fn a_blow_is_written_down_once() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let at = game.mission.world.player();
+    let world = &mut game.mission.world;
+    for beside in Direction::ALL.iter().filter_map(|&dir| at.neighbor(dir)) {
+        if world.map().standing_cost(beside).is_some() {
+            // Somebody of the shelter already stands on one of them.
+            let _ = world.spawn_monster(beside, "mon_zombie");
+        }
+    }
+    let lost = |game: &Session| -> u32 {
+        let lines = texts(game, Language::En).into_iter();
+        lines
+            .filter_map(|(text, count)| {
+                let (_, rest) = text.split_once("  -")?;
+                let hp: u32 = rest.split_once(" HP")?.0.parse().ok()?;
+                Some(hp * count)
+            })
+            .sum()
+    };
+    let mut taken = 0;
+    while taken == 0 {
+        table.type_keys(".", &mut game);
+        taken += u32::from(game.mission.world.damage_taken());
+    }
+    assert_eq!(lost(&game), taken, "{:?}", texts(&game, Language::En));
+    let blows = |game: &Session| {
+        let entries = game.history.entries.iter();
+        entries.filter(|e| e.message.tone == Tone::Danger).count()
+    };
+    let before = blows(&game);
+    assert!(texts(&game, Language::Ko)
+        .iter()
+        .any(|(text, _)| text.contains("좀비")));
+    table.done(sample_list(), &mut game);
+    table.done(sample('t'), &mut game);
+    assert_eq!(texts(&game, Language::En)[0], ("Told.".into(), 1));
+    assert_eq!(blows(&game), before);
+}
+
+/// Stand in a fire of one's own. No enemy strikes, so only the lost health
+/// itself can tell about it. It must be there in both languages, after an
+/// ordinary wait and after an action that writes its own message.
+#[test]
+fn a_wound_without_an_enemy_is_written_down() {
+    for report in [false, true] {
+        let mut game = game();
+        let mut table = Table::new(&game);
+        let at = game.mission.world.player();
+        let world = &mut game.mission.world;
+        world.add_field(at, FieldKind::Fire, 3).unwrap();
+        if report {
+            table.done(sample_list(), &mut game);
+        }
+        let mut turns = 0;
+        while game.mission.world.damage_taken() == 0 {
+            if report {
+                table.done(sample('e'), &mut game);
+            } else {
+                table.type_keys(".", &mut game);
+            }
+            turns += 1;
+            assert!(turns < 20, "the fire does not burn");
+        }
+        let hp = game.mission.world.damage_taken();
+        for (language, word) in [(Language::Ko, "피격"), (Language::En, "You")] {
+            let all = texts(&game, language);
+            let wound = format!("{word} -{hp} HP");
+            let lines = all.iter().filter(|(text, _)| text.contains(&wound));
+            assert_eq!(lines.count(), 1, "{report}: {all:?}");
+        }
+    }
+}
+
+/// Erasing is a recorded action without time. A replay of the same keys ends
+/// with the same save. There is nothing to erase twice.
+#[test]
+fn erasing_is_recorded_and_replayed() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(sample_list(), &mut game);
+    table.done(sample('e'), &mut game);
+    let now = game.mission.world.elapsed_moves();
+    table.done(Command::Back {}, &mut game);
+    table.done(open(), &mut game);
+    table.done(erase(), &mut game);
+    assert!(texts(&game, Language::En).is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), now);
+    assert!(game.commands().ends_with("{messages:0:e}"));
+    let empty = ["비었습니다", "비었습니다", "is empty", "is empty"];
+    for (frame, text) in frames(&game).iter().zip(empty) {
+        assert!(frame.contains(text), "{frame}");
+    }
+    let refused = table.send(erase(), &mut game);
+    assert!(matches!(refused, Reply::Refused(_)), "{refused:?}");
+    assert_same(&game, &reload(&game), "erased");
+    table.done(Command::Back {}, &mut game);
+    table.done(sample_list(), &mut game);
+    table.done(sample('e'), &mut game);
+    table.done(Command::Back {}, &mut game);
+    let ids: Vec<_> = game.history.rows().map(|(id, _)| id).collect();
+    assert_eq!(ids, [2]);
+    let mut again = Session::new(game.initial.clone());
+    again.replay(game.commands()).unwrap();
+    assert_same(&game, &again, "replayed");
+    // A new game begins with an empty history.
+    game.key('r').unwrap();
+    assert_eq!(game.commands(), "");
+    assert!(game.history.is_empty());
+}
+
+/// Save after the first of two equal messages and with the list open. The
+/// loaded game shows the same page, counts the second message on the same
+/// line and stays equal to the game that was never saved.
+#[test]
+fn the_history_goes_on_after_a_load() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(sample_list(), &mut game);
+    table.done(sample('e'), &mut game);
+    table.done(Command::Back {}, &mut game);
+    table.done(open(), &mut game);
+    table.type_keys("/wait", &mut game);
+    let mut loaded = reload(&game);
+    assert_same(&game, &loaded, "with the list");
+    assert_eq!(frames(&game), frames(&loaded));
+    assert_eq!(game.history, loaded.history);
+    for game in [&mut game, &mut loaded] {
+        table.press(Input::Enter, game);
+        table.press(Input::Esc, game);
+        table.done(sample_list(), game);
+        table.done(sample('e'), game);
+        assert_eq!(texts(game, Language::En), [("You wait.".into(), 2)]);
+    }
+    assert_same(&game, &loaded, "later");
+    // An action without time must not tell old events of the save again.
+    let mut loaded = reload(&game);
+    for game in [&mut game, &mut loaded] {
+        table.done(sample('t'), game);
+    }
+    assert_same(&game, &loaded, "without time");
+}
+
+/// Edit a saved history: more messages than the limit, times in the future or
+/// out of order, a count of zero, texts that cannot be printed and unknown
+/// fields must be refused.
+#[test]
+fn an_edited_history_is_refused() {
+    let mut game = game();
+    game.key('.').unwrap();
+    let now = game.mission.world.elapsed_moves();
+    game.history.add(0, note("first"));
+    game.history.add(now, note("second"));
+    let entry = json!({"at": 0, "message": {"tone": "plain", "ko": "a", "en": "a"}});
+    assert!(edited(&game, |_| {}).is_some());
+    let set = |path: &'static str, value: Value| {
+        edited(&game, |file| {
+            *file.pointer_mut(path).unwrap() = value.clone();
+        })
+    };
+    assert!(set(
+        "/state/messages",
+        json!({"entries": vec![entry.clone(); HISTORY]})
+    )
+    .is_some());
+    for (path, value) in [
+        (
+            "/state/messages",
+            json!({"entries": vec![entry; HISTORY + 1]}),
+        ),
+        ("/state/messages", json!({"entries": [], "other": 1})),
+        ("/state/messages", json!({"gone": LAST_ROW})),
+        ("/state/messages/entries/0/at", json!(now + 1)),
+        ("/state/messages/entries/1/at", json!(now + 1)),
+        ("/state/messages/entries/0/message/ko", json!("")),
+        ("/state/messages/entries/0/message/en", json!("a\u{1b}[31m")),
+        (
+            "/state/messages/entries/0/message/en",
+            json!("x".repeat(LIMIT + 1)),
+        ),
+    ] {
+        assert!(set(path, value.clone()).is_none(), "{path}: {value}");
+    }
+    let zero = edited(&game, |file| {
+        file["state"]["messages"]["entries"][0]["count"] = json!(0);
+    });
+    assert!(zero.is_none());
+}
+
+/// A campaign of an earlier release has no history in its save. It loads
+/// with an empty one, and from there the world runs exactly as in the game
+/// that has a history: messages are never a rule of the world.
+#[test]
+fn an_earlier_campaign_starts_an_empty_history() {
+    let mut whole = campaign(CampaignRules::DeathBlasts, None);
+    whole.replay("..").unwrap();
+    whole.history.add(200, note("before"));
+    let mut old = edited(&whole, |file| {
+        file["version"] = json!("0.206.0");
+        file["state"].as_object_mut().unwrap().remove("messages");
+    })
+    .unwrap();
+    assert!(old.history.is_empty());
+    // A save without messages has no new field.
+    let saved: Value = serde_json::from_slice(&encode(&old)).unwrap();
+    assert!(saved["game"]["state"].get("messages").is_none());
+    for game in [&mut whole, &mut old] {
+        game.replay("ss..dd5").unwrap();
+    }
+    whole.history = Default::default();
+    old.history = Default::default();
+    assert_same(&whole, &old, "later");
+}
+
+/// A campaign with a rifle that has several fire modes.
+fn armed(seed: u64) -> Session<'static> {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        seed: Some(seed),
+        survivor: Some(Survivor::new(data)),
+        ranged_kit: Some("m4a1"),
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
+/// Play the record of a game again from its start.
+fn replayed(game: &Session<'static>) -> Session<'static> {
+    let mut again = Session::new(game.initial.clone());
+    again.replay(game.commands()).unwrap();
+    again
+}
+
+/// Switch the fire mode and give up a craft after an action with a result.
+/// Both are recorded, take no time and leave the old result on the screen,
+/// but the log must tell of that result only once.
+#[test]
+fn a_setting_does_not_repeat_the_last_result() {
+    let mut game = armed(42);
+    game.replay(":").unwrap();
+    let told = texts(&game, Language::En);
+    assert_eq!(told, [("Reloaded.".into(), 1)]);
+    game.replay("*mm*").unwrap();
+    assert!(game.commands().ends_with("*m**m*"));
+    assert_eq!(texts(&game, Language::En), told);
+
+    game.replay("+/pointy_stick.*13.&").unwrap();
+    let told = texts(&game, Language::En);
+    assert_eq!(told[0], ("You shouted.".into(), 1));
+    assert!(game.mission.world.current_craft().is_some());
+    game.replay("+x*m*").unwrap();
+    assert!(game.mission.world.current_craft().is_none());
+    assert_eq!(texts(&game, Language::En), told);
+    // A new shout is news again.
+    game.replay("&").unwrap();
+    assert_eq!(texts(&game, Language::En)[0], ("You shouted.".into(), 2));
+    assert_eq!(replayed(&game).history, game.history);
+}
+
+/// Walk to an exit with one key, which does and records many steps. The log
+/// must hold what every step told, exactly like a replay of the single steps.
+#[test]
+fn a_walk_to_an_exit_tells_of_every_step() {
+    let mut early = 0;
+    for seed in [1, 2, 42] {
+        let mut game = armed(seed);
+        game.key('g').unwrap();
+        for _ in 0..4 {
+            let before = game.mission.world.elapsed_moves();
+            game.key('>').unwrap();
+            let now = game.mission.world.elapsed_moves();
+            let entries = game.history.entries.iter();
+            early += entries.filter(|e| e.at > before && e.at < now).count();
+        }
+        assert_eq!(replayed(&game).history, game.history, "seed {seed}");
+    }
+    // Otherwise the walks were too quiet to show anything.
+    assert!(early > 0);
+}
+
+/// Change the pace several times in a row. The record keeps one key for three
+/// changes, so the log keeps only the last change of such a row. Eating also
+/// ends with the key `!` and must not be mistaken for a change of pace.
+#[test]
+fn the_pace_is_told_once_until_something_else_happens() {
+    let run = ("Started running.".to_owned(), 1);
+    let walk = ("Switched to walking.".to_owned(), 1);
+    for (keys, record, told) in [
+        ("!", "!", vec![&run]),
+        ("!!", "!!", vec![&walk]),
+        ("!!!", "!", vec![&run]),
+        ("!!!!", "!!", vec![&walk]),
+        ("!.!!!", "!.!", vec![&walk, &run]),
+        ("!.!!", "!.!!", vec![&run, &run]),
+        ("!.!!!!", "!.!!", vec![&run, &run]),
+    ] {
+        let mut game = armed(42);
+        game.replay(keys).unwrap();
+        assert_eq!(game.commands(), record);
+        let all = texts(&game, Language::En);
+        assert!(all.iter().eq(told), "{keys}: {all:?}");
+        assert_eq!(replayed(&game).history, game.history, "{keys}");
+    }
+
+    let mut start = armed(42).initial;
+    let at = start.world.player();
+    let mut squares = Direction::ALL.iter().filter_map(|&dir| at.neighbor(dir));
+    let food = squares.find_map(|p| start.world.place_single_by_id(p, "apple").ok());
+    let food = food.unwrap();
+    let mut game = Session::new(start);
+    game.replay(&format!(",{food}!")).unwrap();
+    let eaten = texts(&game, Language::En);
+    assert_eq!(eaten.len(), 1);
+    for (record, told) in [("!!", &run), ("!!!", &walk), ("!!", &run)] {
+        game.key('!').unwrap();
+        assert_eq!(game.commands(), format!(",{food}{record}"));
+        assert_eq!(
+            texts(&game, Language::En),
+            [told, &eaten[0]].map(Clone::clone)
+        );
+        assert_eq!(replayed(&game).history, game.history);
+    }
+}
+
+/// Wait near a monster that shrieks. The attack does not touch the survivor,
+/// so only the attack itself can be written down: once for each one, with the
+/// name of the monster while it is in sight.
+#[test]
+fn an_attack_without_a_blow_is_written_down() {
+    let mut game = game();
+    let world = &mut game.mission.world;
+    let at = world.player();
+    let near = Direction::ALL.into_iter().find_map(|dir| {
+        let beside = at.neighbor(dir)?;
+        let far = beside.neighbor(dir)?;
+        world.map().standing_cost(beside)?;
+        world.map().standing_cost(far)?;
+        world.spawn_monster(far, "mon_zombie_shrieker").ok()
+    });
+    near.expect("a free square");
+    let mut shrieks = 0;
+    for _ in 0..30 {
+        let before = game.history.entries.len();
+        game.key('.').unwrap();
+        let now = game.mission.world.elapsed_moves();
+        let new = game.history.entries.range(before..).filter(|e| e.at == now);
+        let told: Vec<_> = new.map(|e| (&e.message.ko, &e.message.en)).collect();
+        if game.mission.world.last_special_attack() == Some(SpecialAttack::Shriek) {
+            shrieks += 1;
+            let line = told.iter().find(|(_, en)| en.starts_with("Shriek  "));
+            let (ko, en) = line.unwrap_or_else(|| panic!("{told:?}"));
+            assert!(
+                ko.starts_with("비명  ") && en.contains("shrieker"),
+                "{ko} {en}"
+            );
+        } else {
+            assert!(
+                !told.iter().any(|(_, en)| en.contains("Shriek")),
+                "{told:?}"
+            );
+        }
+    }
+    assert!(shrieks > 0);
+}
+
+/// Stop a craft halfway. The screen shows the key that goes on with it. The
+/// log is read later, when the key would mislead, so it tells what is left.
+#[test]
+fn the_log_has_no_keys_to_press() {
+    let mut game = game();
+    game.replay("+/pointy_stick.*13.").unwrap();
+    let [_, ko, _, en] = frames(&game);
+    assert!(ko.contains("+> 계속") && en.contains("+> resume"));
+    let ko = &texts(&game, Language::Ko)[0].0;
+    assert!(
+        ko.starts_with("제작 중단  ") && ko.ends_with(" 남음"),
+        "{ko}"
+    );
+    let en = &texts(&game, Language::En)[0].0;
+    assert!(
+        en.starts_with("Craft paused  ") && en.ends_with(" left"),
+        "{en}"
+    );
+}

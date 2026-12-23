@@ -57,8 +57,11 @@ impl Session<'_> {
             // Never spend an entire trip fighting an unseen enemy or
             // walking while hit. Resolve the first collision and stop.
             self.act(step_key(step), Action::Step(step));
+            // Finish each step like the single key that the record keeps.
+            let slept = self.settle()?;
             let game = &self.mission;
-            if game.phase.finished()
+            if slept
+                || game.phase.finished()
                 || game.world.trap_alert()
                 || game.world.damage_taken() > 0
                 || game.world.last_hit_part().is_some()

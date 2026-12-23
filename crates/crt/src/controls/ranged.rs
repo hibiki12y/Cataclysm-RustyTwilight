@@ -121,7 +121,7 @@ impl Session<'_> {
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
                 self.commands.push_str("*m*");
-                self.commit_commands();
+                self.commit_setting();
             }
             ':' | '-' if cursor.thrown.is_none() => {
                 self.act(

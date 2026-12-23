@@ -9,6 +9,7 @@ mod homestead;
 pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
 mod levels;
+pub(crate) mod messages;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
 mod powers;
@@ -33,13 +34,14 @@ pub use ranged::AimCursor;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
-use crate::{client::Question, mission::Mission};
+use crate::{client::Question, messages::Told, mission::Mission};
 
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one entry here.
 pub(crate) const PANELS: &[&PanelDef] = &[
     &uses::PANEL,
     &vehicles::DEVICE_LIST,
+    &messages::PANEL,
     #[cfg(test)]
     &panels::tests::SAMPLE,
     #[cfg(test)]
@@ -217,6 +219,15 @@ fn history_offset(commands: &str) -> usize {
     }
 }
 
+/// How often the pace changed at the end of the record without another action
+/// in between. In `;12!` the key eats item 12.
+fn pace_changes(commands: &str) -> usize {
+    let rest = commands.trim_end_matches('!');
+    let list = rest.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    let eaten = list.len() < rest.len() && list.ends_with([',', ';']);
+    (commands.len() - rest.len()).saturating_sub(eaten.into())
+}
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
@@ -255,6 +266,8 @@ pub struct Session<'a> {
     ended: u64,
     /// The same for `announce`. It outlives the notice on the screen.
     pub(crate) announced: Option<crate::messages::Message>,
+    /// The latest messages for the message list.
+    pub(crate) history: crate::messages::History,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
@@ -296,6 +309,7 @@ impl<'a> Session<'a> {
             began: now,
             ended: now,
             announced: None,
+            history: Default::default(),
             action: 0,
             commands: String::new(),
             committed: 0,
@@ -353,7 +367,18 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// Record an action with a result of its own.
     fn commit_commands(&mut self) {
+        self.commit(Told::Result);
+    }
+
+    /// Record a setting. It takes no time, and `mission.last` or a report may
+    /// still be those of the action before it.
+    fn commit_setting(&mut self) {
+        self.commit(Told::Setting);
+    }
+
+    fn commit(&mut self, told: Told) {
         // Construction or destruction can remove the selected stair.
         if self.guide_stair.is_some_and(|p| !self.known_stair(p)) {
             self.guide_stair = None;
@@ -368,6 +393,7 @@ impl<'a> Session<'a> {
         self.report = None;
         self.began = std::mem::replace(&mut self.ended, self.mission.world.elapsed_moves());
         self.announced = None;
+        self.history.expect(told);
         self.action += 1;
     }
 
@@ -475,10 +501,14 @@ impl<'a> Session<'a> {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
                 // Keep a pair when the last message reports a return to the original pace.
-                if self.commands.ends_with("!!!") {
+                let changes = pace_changes(&self.commands);
+                if changes > 2 {
                     self.commands.truncate(self.commands.len() - 2);
                 }
-            } else if cost == 0
+                self.commit(Told::Pace { again: changes > 1 });
+                return;
+            }
+            if cost == 0
                 && !matches!(
                     outcome,
                     Outcome::Dropped(_)
@@ -605,7 +635,7 @@ impl<'a> Session<'a> {
                 self.commands.push_str("%]");
                 self.commands.push_str(&"j".repeat(self.character_offset));
                 self.commands.push_str("y%");
-                self.commit_commands();
+                self.commit_setting();
             }
             '%' => self.cancel(),
             '[' | ']' => {
@@ -660,7 +690,8 @@ impl<'a> Session<'a> {
 
     pub fn key(&mut self, key: char) -> Result<()> {
         self.dispatch_key(key)?;
-        self.settle()
+        self.settle()?;
+        Ok(())
     }
 
     /// Type a whole text into the open field. A full stop or slash can close
@@ -695,15 +726,18 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// A choice can make the survivor pass out.
-    fn settle(&mut self) -> Result<()> {
-        if self.mission.world.resolve_effect_sleep()? {
+    /// Finish an action. A choice can make the survivor pass out, and then
+    /// this is true.
+    fn settle(&mut self) -> Result<bool> {
+        let slept = self.mission.world.resolve_effect_sleep()?;
+        if slept {
             if self.mission.world.hp() == 0 {
                 self.mission.phase = crate::mission::Phase::Dead;
             }
             self.cancel();
         }
-        Ok(())
+        self.remember();
+        Ok(slept)
     }
 
     fn dispatch_key(&mut self, key: char) -> Result<()> {
@@ -728,7 +762,7 @@ impl<'a> Session<'a> {
                 .lua_choose_start(if n == 0 { -1 } else { n })?;
             self.commands.truncate(self.committed);
             self.commands.push(key);
-            self.commit_commands();
+            self.commit_setting();
             return Ok(());
         }
         if self.mode == Mode::Panel && key != 'r' {
@@ -1036,6 +1070,7 @@ impl<'a> Session<'a> {
                 self.committed = 0;
                 self.report = None;
                 self.announced = None;
+                self.history = Default::default();
                 return Ok(());
             }
             '.' | '5' => {

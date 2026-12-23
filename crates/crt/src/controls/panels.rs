@@ -402,7 +402,7 @@ impl Session<'_> {
         }
         // The reports of the campaign go with the world: a wheel contact
         // without its drive report could not be loaded.
-        let before = (self.mission.clone(), self.report.take());
+        let before = (self.mission.clone(), self.report.take(), self.notice.take());
         self.mission.last = None;
         // A choice that takes no time must not show the wounds or the wheel
         // contact of the action before it.
@@ -412,7 +412,7 @@ impl Session<'_> {
             Ok(step)
         });
         if !matches!(step, Ok(Step::Changed)) {
-            (self.mission, self.report) = before;
+            (self.mission, self.report, self.notice) = before;
             return step;
         }
         if self.report.is_none() && self.mission.last.is_none() {

@@ -16,6 +16,7 @@ mod inventory;
 mod items;
 mod maintenance;
 pub(crate) mod marks;
+pub(crate) mod messages;
 mod mobility;
 pub(crate) mod names;
 mod needs;
@@ -111,6 +112,38 @@ impl Language {
 pub struct View {
     pub language: Language,
     pub color: bool,
+}
+
+/// Where a status text is read. The log keeps it for later, when a hint which
+/// key to press now makes no sense any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// A line of the screen with this many columns.
+    Screen(usize),
+    Log,
+}
+
+impl From<usize> for Place {
+    fn from(width: usize) -> Self {
+        Self::Screen(width)
+    }
+}
+
+impl Place {
+    fn width(self) -> usize {
+        match self {
+            Self::Screen(width) => width,
+            Self::Log => messages::WIDE.into(),
+        }
+    }
+
+    /// A hint about keys, or nothing in the log.
+    fn keys(self, hint: &str) -> &str {
+        match self {
+            Self::Screen(_) => hint,
+            Self::Log => "",
+        }
+    }
 }
 
 pub(crate) fn seconds(moves: u64) -> String {
