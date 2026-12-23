@@ -523,3 +523,38 @@ fn a_blast_damages_vehicle_parts() {
     assert!(lost(Wave::CURRENT) > 0);
     assert_eq!(lost(Wave::of_release("0.209.0").unwrap()), 0);
 }
+
+/// Fire that a blast leaves under the survivor burns at once, one time, and
+/// again in the next second. The difference to the same blast without fire is
+/// that one contact.
+#[test]
+fn fire_of_a_blast_touches_the_survivor_once() {
+    let health = |w: &World<'_>| -> i32 {
+        w.injuries()
+            .unwrap()
+            .parts()
+            .map(|(_, p)| i32::from(p.hp))
+            .sum::<i32>()
+    };
+    let run = |fiery| {
+        let mut w = yard(Wave::CURRENT, &[]);
+        let stats = ExplosionStats {
+            damage: 31,
+            radius: 1,
+            ..charge(&w, "incendiary_hm_rocket")
+        };
+        let before = health(&w);
+        w.fired_blast(Point { x: 3, y: 11 }, stats, fiery);
+        let lost = before - health(&w);
+        (w, lost)
+    };
+    let (mut burning, with_fire) = run(true);
+    let (_, without) = run(false);
+    assert_eq!(burning.field_at(burning.player, FieldKind::Fire), 3);
+    // One contact of fire 3 is nine draws from 3 to 12. Two cannot stay this low.
+    let contact = with_fire - without;
+    assert!((1..=100).contains(&contact), "{contact}");
+    let before = health(&burning);
+    burning.apply(crate::Action::Wait);
+    assert!(health(&burning) < before);
+}
