@@ -395,6 +395,28 @@ fn a_wound_without_an_enemy_is_written_down() {
     }
 }
 
+/// A collapse can kill before the time of the blow passes. The lost health is
+/// still news of that last action.
+#[test]
+fn a_death_without_time_is_written_down() {
+    let mut game = game();
+    game.remember();
+    let now = game.mission.world.elapsed_moves();
+    let lost = game
+        .mission
+        .world
+        .injure(crt_core::BodyPart::Head, 1_000)
+        .unwrap();
+    assert_eq!(game.mission.world.hp(), 0);
+    assert_eq!(game.mission.world.elapsed_moves(), now);
+    game.mission.last = None;
+    game.history.expect(Told::Result);
+    game.remember();
+    let all = texts(&game, Language::En);
+    let wound = format!("You -{lost} HP");
+    assert!(all.iter().any(|(text, _)| *text == wound), "{all:?}");
+}
+
 /// Erasing is a recorded action without time. A replay of the same keys ends
 /// with the same save. There is nothing to erase twice.
 #[test]

@@ -102,9 +102,17 @@ fn breaking_a_window_frame_brings_down_the_room_behind_it() {
     for language in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let screen = sized_frame(&after, language, cols, rows);
-            let done = language.text("강타  완료", "Bash  Done");
-            assert!(screen.contains(done), "{screen}");
+            // The status line names the collapse, not only the blow.
+            let fallen = language.text("건물 일부가 무너져 내립니다!", "Something collapses!");
+            assert!(screen.contains(fallen), "{screen}");
         }
+        let told: Vec<_> = after
+            .history
+            .rows()
+            .map(|(_, entry)| entry.message.text(language))
+            .collect();
+        let fallen = language.text("건물 일부가 무너져 내립니다!", "Something collapses!");
+        assert!(told.contains(&fallen), "{told:?}");
     }
 }
 

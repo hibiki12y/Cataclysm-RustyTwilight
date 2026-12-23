@@ -221,6 +221,55 @@ fn a_falling_floor_hurts_a_resident() {
     assert!(hurt > 0);
 }
 
+/// A blow of the survivor spends its time after the roof has come down. The
+/// news of the collapse and the lost health must still be there afterwards,
+/// after a load, and also when the blow kills and no time passes. Stand
+/// under the floor beside a wall and strike it with many dice.
+#[test]
+fn a_falling_floor_is_news_of_the_blow() {
+    let strong = |rolls| {
+        let mut w = room(rolls);
+        w.survivor.as_mut().unwrap().strength = 100;
+        w
+    };
+    let struck = |rolls, hp: Option<u16>| {
+        let mut w = strong(rolls);
+        w.player = BESIDE;
+        if let Some(hp) = hp {
+            w.hp = hp;
+        }
+        // Harm of an earlier action is no news of this one.
+        w.damage_taken = 7;
+        let whole = w.hp;
+        let broke = w.bash_at(TARGET).unwrap();
+        (w, whole, broke)
+    };
+    let (mut hurt, mut killed) = (0, 0);
+    for rolls in 1..=300 {
+        let (w, whole, broke) = struck(rolls, None);
+        if !broke {
+            continue;
+        }
+        let buried = w.map.at(BESIDE).unwrap().furniture.is_some();
+        assert_eq!(w.last_collapse().is_some_and(|c| c.buried), buried);
+        assert_eq!(w.damage_taken(), whole - w.hp);
+        assert!(w.elapsed_moves() > 0);
+        if w.damage_taken() == 0 {
+            continue;
+        }
+        hurt += 1;
+        reload(&w, strong(rolls));
+        let (dead, ..) = struck(rolls, Some(1));
+        if dead.hp == 0 {
+            assert_eq!(dead.elapsed_moves(), 0);
+            assert_eq!(dead.damage_taken(), 1);
+            assert!(dead.last_collapse().is_some_and(|c| c.buried));
+            killed += 1;
+        }
+    }
+    assert!(hurt > 0 && killed > 0, "{hurt} {killed}");
+}
+
 /// The part of a vehicle that stands under a falling floor takes the damage,
 /// and the others stay as they were.
 #[test]
@@ -241,6 +290,8 @@ fn a_falling_floor_dents_the_vehicle_below() {
         }
         let dent = before.parts != after.parts;
         assert_eq!(dent, fell);
+        // The news of the blow names the hit on the vehicle.
+        assert_eq!(w.last_collapse().is_some_and(|c| c.vehicle), fell);
         dented += u32::from(dent);
         if dent {
             reload(&w, room(rolls));

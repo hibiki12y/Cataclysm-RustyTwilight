@@ -787,7 +787,12 @@ impl World<'_> {
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, None, false).map(drop)
+        self.advance_interval(moves, None, false, false).map(drop)
+    }
+
+    /// Let the time of an action pass and keep what it has already told.
+    pub(super) fn advance_after(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, None, false, true).map(drop)
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
@@ -801,13 +806,13 @@ impl World<'_> {
         moves: u32,
         available: impl Fn(&Self) -> bool,
     ) -> Result<bool> {
-        self.advance_interval(moves, Some(&available), false)
+        self.advance_interval(moves, Some(&available), false, false)
     }
 
     /// After entering a new zone, pay the crossing and resolve the actual
     /// landing. Keep the damage report, even if a mine kills the survivor.
     pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, None, true).map(drop)
+        self.advance_interval(moves, None, true, false).map(drop)
     }
 
     fn advance_interval(
@@ -815,13 +820,16 @@ impl World<'_> {
         mut moves: u32,
         working: Option<&dyn Fn(&Self) -> bool>,
         landing: bool,
+        keep_feedback: bool,
     ) -> Result<bool> {
         ensure!(self.hp > 0, "the survivor is dead");
         // A free mounted stair crossing still enters the landing square.
         if moves == 0 && !(landing && self.native_mount_stairs_enabled() && self.is_riding()) {
             return Ok(true);
         }
-        self.clear_action_feedback();
+        if !keep_feedback {
+            self.clear_action_feedback();
+        }
         let load = self.load();
         if landing && (self.traps_enabled() || self.web_fields_enabled()) {
             let speed = self.speed_with_load(load);

@@ -696,6 +696,9 @@ impl View {
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(format!("  {feedback}"));
         }
+        if let Some(line) = self.collapse_line(game, cols) {
+            return Some(line);
+        }
         if let Some(feedback) = self.vehicle_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(self.paint(WATER, format!("  {feedback}")));
         }
