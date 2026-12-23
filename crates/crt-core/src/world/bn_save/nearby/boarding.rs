@@ -129,20 +129,21 @@ impl Nearby {
             self.boarding = self.find_driver(id, here, controls, &duplicate, inventory)?;
         }
         let joined = self.boarding.as_ref().map_or(0, |b| 1 + b.passengers.len());
-        if joined < claims {
-            inventory
-                .warnings
-                .insert("Unmatched or duplicate BN vehicle seat claims were ignored.".into());
-        }
         if !aboard && controls {
             inventory.warnings.insert(
                 "Remote vehicle control is unavailable. The survivor starts on foot.".into(),
             );
         }
         let mut start = here;
+        // Claims of people who stand on a floor or in a doorway.
+        let mut standing = 0;
         if (aboard || avatar.is_some_and(|id| claimed.contains(&id))) && self.boarding.is_none() {
-            inventory.warnings.insert("No matching working BN seat. The survivor starts on foot, beside the vehicle if necessary.".into());
-            start = self.on_foot(here, None, inventory)?;
+            if self.stands(here, inventory)? {
+                standing += usize::from(avatar.is_some_and(|id| claimed.contains(&id)));
+            } else {
+                inventory.warnings.insert("No matching working BN seat. The survivor starts on foot, beside the vehicle if necessary.".into());
+                start = self.on_foot(here, None, inventory)?;
+            }
         }
         for area in std::iter::once(&mut *self).chain(floors) {
             // A flagged seat can name an actor who is no longer aboard.
@@ -169,11 +170,20 @@ impl Nearby {
                     .iter()
                     .position(|n| n.id == id)
                     .context("unknown BN occupant")?;
+                if area.stands(area.actors.residents[i].position, inventory)? {
+                    standing += usize::from(claimed.contains(&id));
+                    continue;
+                }
                 let player_at = area.local(position).is_some().then_some(start);
                 area.actors.residents[i].position =
                     area.on_foot(area.actors.residents[i].position, player_at, inventory)?;
                 inventory.warnings.insert("Only linked followers on a spare seat of the survivor's vehicle remain aboard. Other residents start on foot.".into());
             }
+        }
+        if joined + standing < claims {
+            inventory
+                .warnings
+                .insert("Unmatched or duplicate BN vehicle seat claims were ignored.".into());
         }
         let [x, y, z] = self.origin;
         Ok([x + i32::from(start.x), y + i32::from(start.y), z])
@@ -198,6 +208,10 @@ impl Nearby {
                 continue;
             };
             let car = source.chassis(i as u32 + 1);
+            // Who does not steer and has no seat stands there like anybody.
+            if !controls && source.parked() && car.native_floor(data, here) {
+                continue;
+            }
             if !car.native_seat(data, index, here, false) {
                 continue;
             }
@@ -256,6 +270,17 @@ impl Nearby {
             }));
         }
         Ok(None)
+    }
+
+    /// Whether somebody without a seat can stay at `at`: a floor or doorway of
+    /// a parked vehicle on dry ground.
+    fn stands(&self, at: Point, inventory: &Inventory<'_>) -> Result<bool> {
+        let data = inventory.data.vehicle_catalog()?;
+        let floor = self
+            .fleet
+            .iter()
+            .any(|car| car.parked() && car.chassis(0).native_floor(data, at));
+        Ok(floor && crate::world::vehicles::road(&self.map(inventory.data, true)?, at))
     }
 
     /// Unresolved riders cannot remain inside a parked footprint. Do not

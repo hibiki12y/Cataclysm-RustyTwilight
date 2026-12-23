@@ -262,6 +262,10 @@ impl World<'_> {
                 // through the common vehicle commit below.
                 v.battery_j = next.vehicle(id).expect("active vehicle").battery_j;
             }
+            ToggleLights if next.in_wave(crate::world::gates::B_VEHICLE_PARTS) => {
+                let powered = next.vehicle_network_charge_j(id).is_some_and(|j| j > 0);
+                v.switch_lamps(&data, powered)?;
+            }
             ToggleLights => {
                 ensure!(
                     v.lights_on

@@ -24,6 +24,9 @@ const SYSTEMS: &[System] = &[
     WRECK,
     DOORS,
     super::noise::NOISE,
+    super::lamps::LIT,
+    super::stains::BLOOD,
+    super::labels::LABEL,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -86,6 +89,24 @@ pub struct PartSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) noise: Option<super::noise::Playing>,
+    /// A lamp that shines by itself, whatever the light switch of the vehicle
+    /// says.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) lit: Option<super::lamps::Current>,
+    /// Stains, in BN units.
+    #[serde(default, skip_serializing_if = "unstained")]
+    pub(in crate::world) blood: u32,
+    /// What somebody wrote on this mount.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(in crate::world) label: Option<String>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
@@ -107,9 +128,23 @@ impl PartSystems {
         self.open
     }
 
-    pub(super) fn set_open(&mut self, open: bool) {
+    /// How bloody this part is.
+    pub fn blood(&self) -> u32 {
+        self.blood
+    }
+
+    /// The text written on the mount, if this part holds it.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    pub(in crate::world) fn set_open(&mut self, open: bool) {
         self.open = open;
     }
+}
+
+fn unstained(blood: &u32) -> bool {
+    *blood == 0
 }
 
 /// One row of the table. The defaults in [`System::NONE`] do nothing.

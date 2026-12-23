@@ -77,7 +77,7 @@ impl World<'_> {
                 && self.nearby(&v)
                 && !self.vehicle_has_cables(id)
                 && !v.engine_on
-                && !v.lights_on,
+                && !v.shines(),
             "park and leave vehicle before working"
         );
         let data = &self.fleet.as_ref().expect("enabled").data;
@@ -179,6 +179,7 @@ impl World<'_> {
                 self.systems().detach(&v, i)?;
                 v.release_mount(i)?;
                 let old = v.parts.remove(i);
+                super::labels::keep(&mut v, &old);
                 ensure!(
                     !v.parts.is_empty() && old.charges == 0,
                     "empty tank or retain a frame"

@@ -51,7 +51,7 @@ impl Writing {
     }
 }
 
-fn without_colors(text: &str) -> String {
+pub(crate) fn without_colors(text: &str) -> String {
     let mut parts = text.split("<color_");
     let mut plain = parts.next().unwrap_or_default().to_owned();
     for part in parts {

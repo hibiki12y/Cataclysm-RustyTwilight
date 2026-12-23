@@ -83,6 +83,18 @@ impl Language {
         status
     }
 
+    /// The endings for blood and for a label on a part or a mount.
+    pub(super) fn part_notes(self, blood: u32, label: Option<&str>) -> String {
+        let mut notes = String::new();
+        if blood > 0 {
+            notes.push_str(self.text("  피 묻음", "  bloodstained"));
+        }
+        if let Some(label) = label {
+            notes.push_str(&format!("  {}: {label}", self.text("라벨", "label")));
+        }
+        notes
+    }
+
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
         let engine = if v.engine_on {
@@ -90,7 +102,7 @@ impl Language {
         } else {
             tr("시동 끔", "Engine off")
         };
-        let lights = if v.lights_on {
+        let lights = if v.shines() {
             tr("조명 켬", "Lit")
         } else {
             tr("조명 끔", "Dark")
@@ -728,7 +740,10 @@ impl View {
             } else if menu.input.work() {
                 for (i, part) in v.parts.iter().enumerate().skip(start).take(page) {
                     let [x, y] = part.offset;
-                    row(i, format!("({x},{y})  HP {}   {}", part.hp, part.part));
+                    let notes = self
+                        .language
+                        .part_notes(part.systems.blood(), part.systems.label());
+                    row(i, format!("({x},{y})  HP {}   {}{notes}", part.hp, part.part));
                 }
             } else {
                 let items = menu.items(world, v);
