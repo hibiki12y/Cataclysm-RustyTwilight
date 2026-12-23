@@ -308,7 +308,12 @@ impl World<'_> {
                 && self.needs.is_none(),
             "survival needs require a new, live survivor"
         );
-        self.needs = Some(Needs::new(self.combat.0));
+        let mut needs = Needs::new(self.combat.0);
+        if self.in_wave(2) {
+            // An import replaces these values by its own.
+            needs.effect_symptoms = Some(super::EffectSymptoms::new(self.combat.0, 0, 0));
+        }
+        self.needs = Some(needs);
         Ok(())
     }
 
@@ -374,6 +379,7 @@ impl World<'_> {
             - start / u64::from(MOVES_PER_TURN)) as u32;
         if seconds > 0 && self.parasites_enabled() {
             delay = self.advance_symptoms(start, per_turn_stamina);
+            self.retire_ailments();
             if self.hp == 0 {
                 return 0;
             }

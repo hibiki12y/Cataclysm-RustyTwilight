@@ -1,7 +1,7 @@
-//! Per-turn effects on an imported survivor. The initial rules and calendar
-//! live in the import. Current patient values and rolls belong to the world.
+//! What timed effects do each turn beyond the attributes. From wave 2 every
+//! survivor has this state. Before, only an imported one did.
 use super::{Infestation, NativeModifier, Needs, World, MOVES_PER_TURN};
-use crate::{catalog::status::symptoms::Pulse, random::Random, BodyPart, Symptom};
+use crate::{catalog::status::symptoms::Pulse, random::Random, BodyPart, ModifierRule, Symptom};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,14 @@ impl EffectSymptoms {
             health_fraction: 0,
             rolls: Random(seed ^ STREAM),
         }
+    }
+
+    /// BN keeps health as a decimal number. These are the parts below one
+    /// point in ten thousandths, as `recover` carries them on.
+    pub(super) fn with_fractions(mut self, target: i32, health: i32) -> Self {
+        self.target_fraction = target;
+        self.health_fraction = health;
+        self
     }
 
     pub(super) fn reseed(&mut self, seed: u64) {
@@ -119,7 +127,7 @@ impl World<'_> {
         }
         self.map
             .catalog()
-            .modifier_rule(effect.id)
+            .effect_rule(effect.id)
             .into_iter()
             .flat_map(|rule| &rule.symptoms)
             .map(|r| r.at(effect.intensity, effect.resisted))
@@ -199,7 +207,7 @@ impl World<'_> {
     /// Skip symptom-free seconds. Recovery follows the saved calendar,
     /// which need not share a five-minute boundary with world elapsed time.
     pub(super) fn recover_between(&mut self, start: u64, end: u64) {
-        let epoch = u64::from(self.native_modifiers.as_ref().expect("native effects").turn);
+        let epoch = self.effect_epoch();
         let first = (epoch + start) / 300 + 1;
         for tick in first..=(epoch + end) / 300 {
             let mut s = self
@@ -231,7 +239,7 @@ impl World<'_> {
             return 0;
         };
         let mut coughing = 0;
-        let when = u64::from(self.native_modifiers.as_ref().expect("native effects").turn) + turn;
+        let when = self.effect_epoch() + turn;
         if when % 300 == 0 {
             self.recover_at(&mut state, when);
         }
@@ -246,8 +254,8 @@ impl World<'_> {
                         .main();
                     self.map
                         .catalog()
-                        .modifier_rule(effect.id)
-                        .expect("native effect")
+                        .effect_rule(effect.id)
+                        .expect("known effect")
                         .symptoms
                         .iter()
                         .map(move |r| (part, r.at(effect.intensity, effect.resisted)))
@@ -281,6 +289,40 @@ impl World<'_> {
         }
         self.needs.as_mut().expect("native patient").effect_symptoms = Some(state);
         coughing
+    }
+
+    /// A new effect can change the survivor at once, before its first turn.
+    pub(super) fn symptom_onset(
+        &mut self,
+        rule: &ModifierRule,
+        part: &str,
+        intensity: u16,
+        second: u64,
+    ) {
+        if rule.dosing.onset.is_empty() {
+            return;
+        }
+        let resisted = self.resists_modifier(rule, second);
+        let needs = self.needs().expect("patient");
+        let mut state = needs.effect_symptoms.expect("patient");
+        let mut infestation = needs.infestation.expect("patient");
+        for onset in &rule.dosing.onset {
+            let pulse = onset.at(intensity, resisted);
+            let Some(amount) = pulse.draw(second, 1., &mut state.rolls) else {
+                continue;
+            };
+            let event = Event {
+                pulse,
+                amount,
+                part: BodyPart::from_id(part).unwrap_or(BodyPart::Torso).main(),
+                turn: second,
+                strong: self.has_mutation("STRONGSTOMACH"),
+            };
+            self.apply_symptom(event, &mut state, &mut infestation);
+        }
+        let needs = self.needs.as_mut().expect("patient");
+        needs.effect_symptoms = Some(state);
+        needs.infestation = Some(infestation);
     }
 
     // Inhaled effects also occur in new campaigns with no imported symptom

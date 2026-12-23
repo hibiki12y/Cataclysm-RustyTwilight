@@ -1,0 +1,117 @@
+//! What the timed effects do to the attributes and the speed. Every reader
+//! asks here, so an imported effect and one from play count alike.
+use super::{Schedule, Span, World, SECOND, WHOLE_BODY};
+use crate::ModifierRule;
+use serde::Serialize;
+
+/// One active timed effect of the survivor, with its actual contribution
+/// before the character's attribute and speed limits are applied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeModifier<'a> {
+    pub id: &'a str,
+    pub part: &'a str,
+    pub remaining_moves: u64,
+    pub intensity: u16,
+    pub resisted: bool,
+    pub strength: i32,
+    pub dexterity: i32,
+    pub perception: i32,
+    pub intelligence: i32,
+    pub speed: i32,
+}
+
+impl World<'_> {
+    pub fn native_modifier_active(&self, id: &str) -> bool {
+        self.native_modifier_active_at(id, self.elapsed_moves / SECOND)
+    }
+
+    /// Check a symptom tick within a longer action. Its time is measured in
+    /// whole seconds since import, before the tick consumes the next second.
+    pub(in crate::world) fn native_modifier_active_at(&self, id: &str, second: u64) -> bool {
+        self.active_modifier(id, second, false)
+    }
+
+    pub(in crate::world) fn whole_body_modifier_active_at(&self, id: &str, second: u64) -> bool {
+        self.active_modifier(id, second, true)
+    }
+
+    fn active_modifier(&self, id: &str, second: u64, whole_body: bool) -> bool {
+        self.native_modifiers.as_ref().is_some_and(|s| {
+            s.spans.iter().any(|span| {
+                span.id == id
+                    && (!whole_body || span.part == WHOLE_BODY)
+                    && self.has_span(s, span, second)
+            })
+        })
+    }
+
+    /// Before wave 2 only poison had a last turn, and only with fungal rules.
+    fn has_span(&self, schedule: &Schedule, span: &Span, second: u64) -> bool {
+        let lingers = schedule.lingers || span.poison() && self.fungal_infections_enabled();
+        span.active(second, lingers) && !self.treated(span, second)
+    }
+
+    pub fn native_modifiers(&self) -> impl Iterator<Item = NativeModifier<'_>> + '_ {
+        self.modifiers_at(self.elapsed_moves)
+    }
+
+    pub(in crate::world) fn modifiers_at(
+        &self,
+        moves: u64,
+    ) -> impl Iterator<Item = NativeModifier<'_>> + '_ {
+        let second = moves / SECOND;
+        self.native_modifiers.iter().flat_map(move |schedule| {
+            schedule
+                .spans
+                .iter()
+                .filter(move |span| self.has_span(schedule, span, second))
+                .map(move |span| {
+                    let rule = self
+                        .map
+                        .catalog()
+                        .effect_rule(&span.id)
+                        .expect("known effect");
+                    let resisted = self.resists_modifier(rule, second);
+                    let intensity =
+                        span.level(rule, schedule.turn + span.start, second - span.start);
+                    let [strength, dexterity, perception, intelligence, speed] =
+                        rule.values(intensity, resisted);
+                    NativeModifier {
+                        id: &span.id,
+                        part: &span.part,
+                        remaining_moves: (span.end() * SECOND).saturating_sub(moves),
+                        intensity,
+                        resisted,
+                        strength,
+                        dexterity,
+                        perception,
+                        intelligence,
+                        speed,
+                    }
+                })
+        })
+    }
+
+    pub(in crate::world) fn resists_modifier(&self, rule: &ModifierRule, second: u64) -> bool {
+        rule.resist_traits.iter().any(|id| self.has_mutation(id))
+            || rule
+                .resist_effects
+                .iter()
+                .any(|id| self.native_modifier_active_at(id, second))
+    }
+
+    pub(in crate::world) fn native_bonus(
+        &self,
+        attribute: impl Fn(NativeModifier<'_>) -> i32,
+    ) -> i32 {
+        self.native_modifiers()
+            .chain(
+                self.inhaled_modifiers_at(self.elapsed_moves)
+                    .map(|(_, e)| e),
+            )
+            .map(attribute)
+            .map(i64::from)
+            .sum::<i64>()
+            .clamp(-1_000_000, 1_000_000) as i32
+    }
+}

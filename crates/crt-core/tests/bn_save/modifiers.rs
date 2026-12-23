@@ -20,6 +20,12 @@ fn start(raw: Value) -> World<'static> {
     world
 }
 
+fn earlier(raw: Value) -> World<'static> {
+    let mut world = fresh();
+    world.import_bn_save(&before_last_turns(raw)).unwrap();
+    world
+}
+
 fn check<'a>(world: &'a World<'_>, id: &str) -> crt_core::NativeModifier<'a> {
     world.native_modifiers().find(|e| e.id == id).unwrap()
 }
@@ -53,7 +59,7 @@ fn antitoxin_expires_before_both_poisons() {
         ("badpoison", 12, 3, 1),
         ("paralyzepoison", 12, 4, 6),
     ]);
-    let mut world = start(raw.clone());
+    let mut world = earlier(raw.clone());
     assert!(check(&world, "badpoison").resisted);
     assert_eq!(world.load().capacity_mg, 41_000_000);
     assert_eq!(world.perception(), 6);
@@ -61,7 +67,7 @@ fn antitoxin_expires_before_both_poisons() {
     world.advance_time(199).unwrap();
     assert_eq!(check(&world, "antitoxin").remaining_moves, 1);
     assert!(world.native_modifier_active("antitoxin"));
-    let mut resumed = start(raw.clone());
+    let mut resumed = earlier(raw.clone());
     resumed
         .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
@@ -77,17 +83,53 @@ fn antitoxin_expires_before_both_poisons() {
     assert_eq!(resumed.speed(), 100);
     assert_eq!(resumed.native_modifiers().count(), 0);
     raw["player"]["traits"] = json!(["POISRESIST"]);
-    let mut resistant = start(raw);
+    let mut resistant = earlier(raw);
     resistant.advance_time(200).unwrap();
     assert_eq!(resistant.speed(), 72);
     assert_eq!(resistant.load().capacity_mg, 41_000_000);
+}
+
+/// From wave 2 an effect still acts in the second in which its time runs out,
+/// as in BN. Import one save under both rules and compare them second by
+/// second. The adrenaline also restores stamina once more.
+#[test]
+fn imported_effects_gain_the_last_second_of_bn() {
+    let rows = [
+        ("antitoxin", 12, 2, 1),
+        ("badpoison", 12, 3, 1),
+        ("paralyzepoison", 12, 4, 6),
+    ];
+    let (mut new, mut old) = (start(source(&rows)), earlier(source(&rows)));
+    for second in 0..6 {
+        for (id, _, seconds, _) in rows {
+            assert_eq!(new.native_modifier_active(id), second <= seconds, "{id}");
+            assert_eq!(old.native_modifier_active(id), second < seconds, "{id}");
+        }
+        assert_eq!(
+            new.native_modifiers().any(|e| e.resisted),
+            (0..=2).contains(&second)
+        );
+        for world in [&mut new, &mut old] {
+            world.advance_time(100).unwrap();
+        }
+    }
+    assert_eq!(new.native_modifiers().count(), 0);
+
+    let raw = source(&[("adrenaline", 12, 1, 1)]);
+    let regen = data().stamina_rules().regen;
+    for (mut world, last) in [(start(raw.clone()), 2), (earlier(raw), 1)] {
+        world.advance_time(last * 100).unwrap();
+        assert_eq!(world.survivor().unwrap().stamina, 7654 + last * (regen + 2));
+        assert_eq!(check(&world, "adrenaline_comedown").remaining_moves, 6000);
+        assert_eq!(world.native_modifiers().count(), 1);
+    }
 }
 
 /// Countdown effects use their saved level at import. The first whole turn
 /// recalculates it and every part contributes independently until expiry.
 #[test]
 fn duration_scaled_effects_and_each_body_part() {
-    let mut world = start(source(&[
+    let mut world = earlier(source(&[
         ("stimpack", 12, 51, 1),
         ("blisters", 4, 1, 1),
         ("blisters", 5, 2, 1),
@@ -161,7 +203,7 @@ fn adrenaline_followup_is_not_applied_or_extended_early() {
                     ["adrenaline_comedown"]
                     .clone();
         }
-        let mut world = start(raw.clone());
+        let mut world = earlier(raw.clone());
         assert_eq!(world.speed(), if prior == 0 { 120 } else { 110 });
         world.advance_time(199).unwrap();
         if prior != 0 {
@@ -170,7 +212,7 @@ fn adrenaline_followup_is_not_applied_or_extended_early() {
                 u64::from(prior) * 100 - 199
             );
         }
-        let mut copy = start(raw);
+        let mut copy = earlier(raw);
         copy.restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
             .unwrap();
         copy.advance_time(1).unwrap();
@@ -197,7 +239,7 @@ fn protected_stat_bounds_and_unsupported_effects() {
         ("cig", 12, 3, 1),
     ]);
     raw["player"]["effects"]["cig"]["12"]["permanent"] = json!(true);
-    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let save = BnSave::parse(&encoded(raw.clone()), data()).unwrap();
     assert!(save
         .warnings()
         .iter()
@@ -206,8 +248,7 @@ fn protected_stat_bounds_and_unsupported_effects() {
         .warnings()
         .iter()
         .any(|s| s.contains("additional behavior")));
-    let mut world = fresh();
-    world.import_bn_save(&save).unwrap();
+    let mut world = earlier(raw);
     assert_eq!(world.speed(), 25);
     assert_eq!(world.perception(), 1);
     assert!(!world.native_modifier_active("cig"));
@@ -344,11 +385,11 @@ fn symptom_profiles_distinguish_rolls_from_numeric_changes() {
 fn symptom_stamina_uses_the_effect_before_expiry() {
     let raw = source(&[("adrenaline", 12, 1, 1)]);
     let regen = data().stamina_rules().regen;
-    let mut w = start(raw.clone());
+    let mut w = earlier(raw.clone());
     let mut direct = w.clone();
     direct.advance_time(200).unwrap();
     w.advance_time(99).unwrap();
-    let mut copy = start(raw);
+    let mut copy = earlier(raw);
     copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     copy.advance_time(1).unwrap();
@@ -522,7 +563,8 @@ fn symptom_nausea_uses_the_effect_interval_and_wakes_a_sleeper() {
 fn symptom_cough_costs_stack_and_work_stops_before_spending_components() {
     use crt_core::{crafting::RecipeCatalog, Action, Outcome};
     let raw = source(&[("smoke", 12, 1, 1), ("teargas", 12, 1, 1)]);
-    let mut w = seeded(raw, 189);
+    let mut w = earlier(raw);
+    w.seed_combat(189);
     // Tear gas slows the initial wait. Both effects expire before the
     // two coughing penalties are paid at full speed.
     assert_eq!(w.elapsed_cost(100), 112);

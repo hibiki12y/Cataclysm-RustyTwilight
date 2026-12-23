@@ -2,6 +2,7 @@
 
 mod action_points;
 mod actor_state;
+mod ailments;
 mod allies;
 mod bionics;
 mod bn_save;
@@ -48,11 +49,10 @@ pub mod vehicles;
 mod wear;
 mod zones;
 
+pub use ailments::{Dose, DoseOutcome, NativeModifier};
 use anyhow::{ensure, Context, Result};
 pub use bionics::{SurgeryPreview, SurgeryReport};
-pub use bn_save::{
-    BnSave, NativeLesson, NativeModifier, NativeSpellPractice, NativeSpellStudy, NativeStairPush,
-};
+pub use bn_save::{BnSave, NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackPath, AttackReport, AttackSource, CombatReport, Combatant, DamageReport,
@@ -364,7 +364,7 @@ pub struct World<'a> {
     survivor: Option<Survivor>,
     base_speed: Option<u16>,
     imported_effects: Option<bn_save::effects::SurvivorEffects>,
-    native_modifiers: Option<std::sync::Arc<bn_save::modifiers::Schedule>>,
+    native_modifiers: Option<std::sync::Arc<ailments::Schedule>>,
     /// Only an identified survivor can become an animal's bonded character.
     native_avatar_id: Option<i32>,
     training: Option<crate::character::Training>,

@@ -213,7 +213,7 @@ impl World<'_> {
         }
     }
 
-    fn refresh_fungal_penalty(&mut self) {
+    pub(in crate::world) fn refresh_fungal_penalty(&mut self) {
         let penalty = if self.fungal_infection().is_some() {
             self.fungal_penalty()
         } else {
