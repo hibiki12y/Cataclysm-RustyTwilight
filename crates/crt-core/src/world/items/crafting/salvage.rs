@@ -311,8 +311,8 @@ impl World<'_> {
     }
 
     /// What BN counts as content: things, liquid and a magazine. Rounds in a
-    /// gun are charges to BN and come back. CRT does not know the kind of
-    /// other charges in a tool, so those must be used up first.
+    /// gun are charges to BN and come back. CRT cannot hold the loose charge
+    /// of a tool, so that must be used up first.
     fn salvage_filled(&self, id: u64, kind: Item) -> bool {
         let data = self.map.catalog();
         let Some(def) = self.item_definition(kind) else {
@@ -322,8 +322,7 @@ impl World<'_> {
             || self.items.ammo.installed.contains_key(&id)
             || self.items.ammo.loads.contains_key(&id) && data.magazine_stats(kind).is_some()
             || self.battery(id).is_some_and(|b| b.charges > 0)
-            || !def.battery_powered
-                && !def.flags.contains("NO_UNLOAD")
+            || !def.flags.contains("NO_UNLOAD")
                 && self.tool_charges(id).is_some_and(|n| n > 0)
     }
 
@@ -528,7 +527,6 @@ impl World<'_> {
         if def.flags.contains("NO_UNLOAD") {
             return Ok(());
         }
-        let cells = def.battery_powered;
         if let Some(load) = self.items.ammo.loads.remove(&id) {
             let round = self.item_definition(load.ammo).context("round")?;
             let position = self
@@ -536,11 +534,6 @@ impl World<'_> {
                 .unwrap_or(Some(square));
             let pack = self.insert_items(load.ammo, 1, position)?;
             self.items.portions.insert(pack, load.rounds);
-        }
-        let charges = self.tool_charges(id).unwrap_or(0);
-        if cells && charges > 0 && self.map.catalog().item_kind("battery").is_some() {
-            let charges = charges.min(u16::MAX.into());
-            self.make_aged_product("battery", charges, square, None, 0, &mut Vec::new())?;
         }
         Ok(())
     }
@@ -598,5 +591,107 @@ impl World<'_> {
             }
         }
         Ok(said)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Survivor, Wave};
+
+    use super::super::super::ammunition::Load;
+
+    const HOME: Point = Point { x: 0, y: 0 };
+
+    /// Dexterity 12 and no skill: each yield loses exactly 5 percent.
+    fn game() -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!(
+            {"rows":["..."],"fill_ter":"t_floor"}
+        ))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HOME).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.prepare_gun_mods().unwrap();
+        let survivor = Survivor {
+            dexterity: 12,
+            ..Survivor::new(data)
+        };
+        w.set_survivor(survivor).unwrap();
+        w
+    }
+
+    fn give(w: &mut World<'_>, id: &str) -> u64 {
+        let kind = w.map.catalog().item_kind(id).unwrap();
+        w.give_starting_item(kind).unwrap()
+    }
+
+    fn charges(w: &World<'_>, id: &str) -> u32 {
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == id)
+            .map(|it| u32::from(w.pack_charges(it.id).unwrap_or(1)))
+            .sum()
+    }
+
+    fn cut(w: &mut World<'_>, id: u64) -> Work {
+        let order = crate::work::Order {
+            worker: Worker::Survivor,
+            target: Target::Item(id),
+            pick: String::new(),
+            tool: None,
+            answer: crate::work::Answer::None,
+        };
+        let plan = (CUT_UP.plan)(w, &order).unwrap();
+        let mut work = Work::new(w, &CUT_UP, order, &plan);
+        (CUT_UP.finish)(w, &mut work).unwrap();
+        work
+    }
+
+    /// Why: acceptance line 5, a gun with parts and rounds can be cut. The
+    /// parts that come off and the rounds come back, the built-in part is lost
+    /// and counts in the weight, as in BN's `remove_ammo`. How: a shotgun with
+    /// a bipod, a tuned mechanism and three shells.
+    #[test]
+    fn a_cut_gun_gives_back_what_comes_off() {
+        let mut w = game();
+        give(&mut w, "hacksaw");
+        let gun = give(&mut w, "remington_870");
+        let bipod = give(&mut w, "bipod");
+        let tuned = give(&mut w, "tuned_mechanism");
+        w.install_mod(gun, bipod);
+        w.install_mod(gun, tuned);
+        let shell = w.map.catalog().item_kind("shot_00").unwrap();
+        w.items.ammo.loads.insert(
+            gun,
+            Load {
+                ammo: shell,
+                rounds: 3,
+            },
+        );
+        // The same gun as BN leaves it: the built-in part alone.
+        let mut bare = game();
+        let twin = give(&mut bare, "remington_870");
+        let part = give(&mut bare, "tuned_mechanism");
+        bare.install_mod(twin, part);
+        let left = bare.dimensions(bare.instance(twin).unwrap()).0;
+        cut(&mut w, gun);
+        assert!(w.instance(gun).is_none() && w.instance(tuned).is_none());
+        assert!(w.instance(bipod).is_some());
+        assert_eq!(charges(&w, "shot_00"), 3);
+        let scrap = (0.95 * (left as f32 * 0.5 / 50_000.0)).floor() as u32;
+        assert_eq!(charges(&w, "scrap"), scrap);
+    }
+
+    /// Why: CRT has no loose tool charges to give back, so a tool that still
+    /// has some is refused like a full vessel, unless it cannot be unloaded.
+    /// How: electric shears with 100 charges, and UPS with `NO_UNLOAD`.
+    #[test]
+    fn a_charged_tool_must_be_emptied() {
+        let mut w = game();
+        let shears = give(&mut w, "elec_shears");
+        let ups = give(&mut w, "adv_UPS_off");
+        assert_eq!(w.tool_charges(shears), Some(100));
+        assert!(w.salvage_fault(shears).unwrap().en.contains("empty"));
+        assert_eq!(w.salvage_fault(ups), None);
     }
 }
