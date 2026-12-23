@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 
 use crt_core::{
-    AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World,
+    AttackReport, AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview,
+    RangedWeaponState, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -342,37 +343,13 @@ impl View {
                 None => {}
             }
         }
-        let mut missed = false;
-        let mut dodged = false;
         let attacks = game
             .world
             .combat_report()
             .into_iter()
             .flat_map(|log| &log.attacks);
-        // Guns and turrets that hit another monster are not the survivor's shot.
-        let fights = game.world.faction_fights();
-        for attack in attacks.filter(|a| {
-            a.source == AttackSource::Projectile && (!fights || a.attacker == Combatant::Player)
-        }) {
-            if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
-                return if thrown {
-                    tr("투척 명중", "Throw hit.")
-                } else {
-                    tr("사격 명중", "Shot hit.")
-                };
-            }
-            missed = true;
-            dodged |= matches!(attack.result, HitResult::Dodge);
-        }
-        if dodged {
-            return tr("적이 피했습니다.", "Target dodged.");
-        }
-        match (thrown, missed) {
-            (true, true) => tr("투척 빗나감", "Throw missed."),
-            (false, true) => tr("사격 빗나감", "Shot missed."),
-            (true, false) => tr("던졌습니다.", "Threw the item."),
-            (false, false) => tr("발사했습니다.", "Fired."),
-        }
+        let (ko, en) = shot_result(attacks, game.world.faction_fights(), thrown);
+        tr(ko, en)
     }
 
     pub(super) fn ranged_supplies(&self, game: &Mission, nearby: usize, cols: u16) -> String {
@@ -756,5 +733,63 @@ impl View {
             )
         };
         [controls.into(), shortcuts.into()]
+    }
+}
+
+/// The line for the survivor's shot, in Korean and English.
+fn shot_result<'a>(
+    attacks: impl Iterator<Item = &'a AttackReport>,
+    fights: bool,
+    thrown: bool,
+) -> (&'static str, &'static str) {
+    let mut missed = false;
+    let mut dodged = false;
+    // Guns and turrets that hit another monster are not the survivor's shot.
+    for attack in attacks.filter(|a| {
+        a.source == AttackSource::Projectile && (!fights || a.attacker == Combatant::Player)
+    }) {
+        if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
+            return if thrown {
+                ("투척 명중", "Throw hit.")
+            } else {
+                ("사격 명중", "Shot hit.")
+            };
+        }
+        missed = true;
+        dodged |= matches!(attack.result, HitResult::Dodge);
+    }
+    if dodged {
+        return ("적이 피했습니다.", "Target dodged.");
+    }
+    match (thrown, missed) {
+        (true, true) => ("투척 빗나감", "Throw missed."),
+        (false, true) => ("사격 빗나감", "Shot missed."),
+        (true, false) => ("던졌습니다.", "Threw the item."),
+        (false, false) => ("발사했습니다.", "Fired."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A turret that hits another monster in the same action must not make
+    /// the survivor's miss read as a hit. Two reports, one of each.
+    #[test]
+    fn a_turrets_hit_is_not_the_survivors_shot() {
+        let report = |attacker: serde_json::Value, result: &str| -> AttackReport {
+            serde_json::from_value(serde_json::json!({
+                "source": "projectile", "attacker": attacker,
+                "defender": {"monster": "mon_zombie"}, "result": result, "part": null,
+                "attack_roll": 0, "dodge_roll": 0, "retaliation": false, "damage": []
+            }))
+            .unwrap()
+        };
+        let log = [
+            report(serde_json::json!("player"), "miss"),
+            report(serde_json::json!({"monster": "mon_turret"}), "hit"),
+        ];
+        assert_eq!(shot_result(log.iter(), true, false).1, "Shot missed.");
+        assert_eq!(shot_result(log.iter(), false, false).1, "Shot hit.");
     }
 }
