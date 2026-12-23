@@ -619,3 +619,40 @@ mod roof_permission;
 
 mod identities;
 mod start_sites;
+
+/// A blast can destroy the drive with the downloaded file. The mission then
+/// forgets the download, so that the console writes a new drive and the
+/// mission can still be handed in, also after a save.
+#[test]
+fn a_destroyed_drive_can_be_downloaded_again() {
+    let (mut w, b, initial) = trip("MISSION_GET_SOFTWARE");
+    solve(&mut w);
+    let Some(FieldProgress::Terminal {
+        download: Some(file),
+    }) = w.field_progress(1).cloned()
+    else {
+        panic!()
+    };
+    let drop = Action::Drop {
+        id: file.drive,
+        count: 1,
+        position: w.player,
+    };
+    assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
+    let mut queue = Default::default();
+    let mut rng = crate::random::Random(1);
+    for _ in 0..50 {
+        w.blast_items(w.player, 3000, w.elapsed_moves, &mut rng, &mut queue);
+    }
+    assert!(w.instance(file.drive).is_none());
+    assert_eq!(w.field_progress(1), None);
+    let mut w = restore(&w, &b, &initial);
+    let other = w.near_free(w.player, 1).unwrap();
+    let blank = w.place_single_by_id(other, "usb_drive").unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(blank)),
+        Outcome::PickedUp(_)
+    ));
+    solve(&mut w);
+    assert!(w.quest_ready(1));
+}
