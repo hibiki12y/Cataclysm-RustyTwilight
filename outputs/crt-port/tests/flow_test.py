@@ -423,11 +423,11 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.take("trunk.1", 2)["role"], "train")
 
     def test_progress(self):
-        """58.1 % with nothing merged after wave 2, 100 % with the 477 points of the plan, and the points per hour lead to the forecast."""
+        """58.1 % with nothing merged after wave 2, 100 % with the 500 points of the plan, and the points per hour lead to the forecast."""
         self.assertEqual(sum(flow.size(k) for k in plan.cfg["order"]), flow.START_LOAD)
         plan.cfg["flow"]["last_train"] = "2026-12-24T22:15+09:00"
         self.begin()
-        self.assertIn("progress 58.1 % (0 of 477 points", self.call("progress")[0])
+        self.assertIn("progress 58.1 % (0 of 500 points", self.call("progress")[0])
         self.now += 3600
         with flow.change() as s:
             s["packages"] = {k: {"state": "merged", "merged": self.now} for k in plan.cfg["order"][:10]}
@@ -437,7 +437,7 @@ class Flow(unittest.TestCase):
         self.assertIn(f"expected at the deadline: {min(100, flow.percent(load + load * 27.25)):.0f} %", out)
         with flow.change() as s:
             s["packages"] = {k: {"state": "released", "merged": self.now} for k in plan.cfg["order"]}
-        self.assertIn("progress 100.0 % (477 of 477 points, 265 packages); release-checked 100.0 %", self.call("progress")[0])
+        self.assertIn("progress 100.0 % (500 of 500 points, 272 packages); release-checked 100.0 %", self.call("progress")[0])
         self.call("status")
         self.call("startable")
 

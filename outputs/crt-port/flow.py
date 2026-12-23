@@ -29,7 +29,8 @@ POLL, CALL, CALLS = 10, 260, 10  # seconds between two looks, seconds of one cal
 SILENT = 20 * 60                 # a run without a sign of life for so long is dead
 WORKING = ("building", "review", "fixing", "accepted")
 SERIOUS = ("blocker", "major")
-START_PERCENT, START_LOAD = 58.1, 477  # progress after wave 2; load of policy.order
+START_PERCENT, START_LOAD = 58.1, 500  # progress after wave 2; load of policy.order
+NINETY = round((90 - START_PERCENT) / (100 - START_PERCENT) * START_LOAD)  # points for 90 %
 clock = time.time
 
 
@@ -958,7 +959,7 @@ def progress():
             rate = points(ids) / span
     if at("last_train") < float("inf"):
         left = max(0, at("last_train") - m["now"]) / 3600
-        lines.append(f"expected at the deadline: {percent(min(START_LOAD, points(done) + rate * left)):.0f} % (rate of the last 3 h for {left:.1f} h until the last train; 90 % needs {max(0, 363 - points(done))} points more)")
+        lines.append(f"expected at the deadline: {percent(min(START_LOAD, points(done) + rate * left)):.0f} % (rate of the last 3 h for {left:.1f} h until the last train; 90 % needs {max(0, NINETY - points(done))} points more)")
     lines += status_lines(s, m)
     waits = sorted(in_state(s, "parked", "blocked"))
     lines += [f"{name} ({len(ids)}): {' '.join(ids)}" for name, ids in {
