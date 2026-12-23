@@ -122,11 +122,8 @@ impl World<'_> {
                 continue;
             }
             // BN draws for every fill, but only an empty vessel takes it.
-            if empty && self.water_sources_enabled() {
-                let rolls = &mut self.settlement.as_mut().expect("settlement").rolls;
-                if rolls.below(10) == 0 {
-                    self.mix_water_poison(vessel, 1);
-                }
+            if empty {
+                self.check_funnel_water(vessel);
             }
         }
     }
@@ -135,6 +132,39 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Cell, Map, Wave, World};
+
+    /// What: a jar on a tapped maple in a campaign of 0.209.0 and of today.
+    /// Why: sap belongs to the rule wave of this package, and no public call
+    /// puts a jar on the tree of an old game. How: place it directly and wait a
+    /// day of early spring.
+    #[test]
+    fn an_earlier_campaign_gets_no_sap() {
+        let data = crate::catalog::checkout::data();
+        let filled = |wave| {
+            let dirt = Cell {
+                terrain: data.terrain("t_dirt").unwrap(),
+                furniture: None,
+            };
+            let maple = Cell {
+                terrain: data.terrain("t_tree_maple_tapped").unwrap(),
+                furniture: None,
+            };
+            let map = Map::from_cells(data, 2, 1, vec![dirt, maple]);
+            let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+            let calendar = Calendar::new(0, 12, 30).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.enable_senses(calendar).unwrap();
+            w.enable_settlement(calendar).unwrap();
+            let jar = data.item_kind("jar_3l_glass").unwrap();
+            w.place_ground_stack(Point { x: 1, y: 0 }, jar, 1).unwrap();
+            w.advance_time(DAY as u32 * 100).unwrap();
+            let filled = w.instances().any(|i| w.contents(i.id).is_some());
+            filled
+        };
+        assert!(filled(Wave::CURRENT));
+        assert!(!filled(Wave::of_release("0.209.0").unwrap()));
+    }
 
     /// What: the number of charges of sap. Why: BN gives 224 a year, one in
     /// each `int(0.75 * season) / 224` seconds of the running time. How: days

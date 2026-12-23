@@ -193,6 +193,40 @@ fn foraging_brush_resumes_after_a_reload() {
     assert_eq!(saved(&half), saved(&whole));
 }
 
+/// What: foraging really gives things. Why: BN draws the group of the season
+/// with a chance of `survival * 3 + per - 3` percent, 35 here, and forest
+/// trash only one time in ten. How: forage 40 bushes at different times with
+/// level 10. Far more than one in ten must give something, it must lie at the
+/// feet, and it must stay there after a reload.
+#[test]
+fn foraging_brush_finds_things() {
+    let bush = || {
+        let mut w = bare('U');
+        let catalog = data().character_catalog().unwrap();
+        let mut profile = catalog.create(data(), &Default::default(), 42).unwrap();
+        profile.skills.insert("survival".into(), 10);
+        w.set_survivor(profile.survivor(data())).unwrap();
+        settle(&mut w, 28, 14, Wave::CURRENT);
+        w.enable_training(&profile).unwrap();
+        w
+    };
+    let mut found = 0;
+    for n in 0..40 {
+        let mut w = bush();
+        w.advance_time(n * 600 + 100).unwrap();
+        let report = finish(&mut w, "forage_search", "");
+        let lying = w.instances().filter(|i| i.position == Some(HERE)).count();
+        let said = report.said.iter().any(|s| s.en.starts_with("At your feet"));
+        let listed = report.said.iter().any(|s| s.en.starts_with("Found"));
+        assert_eq!(lying > 0, said || listed, "{:?}", report.said);
+        if lying > 0 {
+            found += 1;
+            restore(&w, bush());
+        }
+    }
+    assert!(found >= 10, "{found}");
+}
+
 /// What: a picked plant opens again after a season boundary, once. Why: BN
 /// `restock_fruits` follows `transforms_into` when the season changed. How:
 /// pick on the first day of autumn and look one second before and after winter,
@@ -225,6 +259,27 @@ fn earlier_campaigns_stay_as_they_were() {
         assert!(run(&mut w, "forage_pick").is_err());
         assert_eq!(saved(&w), before);
     }
+
+    // A harvested tree stays as it is past a season boundary. The jar on a
+    // tapped maple is in the tests of worksite/forage/clock.rs.
+    let map: MapSpec = serde_json::from_value(json!({
+        "rows": [".a.", "..."],
+        "fill_ter": "t_dirt",
+        "terrain": { "a": "t_tree_apple_harvested" }
+    }))
+    .unwrap();
+    let mut w = World::new(map.build(data()).unwrap(), HERE).unwrap();
+    settle(&mut w, 0, 14, old);
+    w.advance_time(14 * DAY).unwrap();
+    assert_eq!(terrain(&w), "t_tree_apple_harvested");
+
+    let mut w = bare('.');
+    settle(&mut w, 0, 30, old);
+    let seed = give(&mut w, "seed_corn");
+    give(&mut w, "fertilizer_commercial");
+    w.till(THERE).unwrap();
+    w.sow(THERE, seed).unwrap();
+    assert!(offers(&w).is_empty());
 }
 
 fn tapper() -> (World<'static>, u64) {
@@ -298,6 +353,74 @@ fn sown() -> World<'static> {
     w.till(THERE).unwrap();
     w.sow(THERE, seed).unwrap();
     w
+}
+
+/// What: a floor that was left catches up when the survivor returns. Why: BN
+/// `restock_fruits` and `produce_sap` run for a map when it loads again. How:
+/// leave a tapped maple for a day and a harvested apple tree past a season.
+#[test]
+fn a_left_floor_catches_up() {
+    let away = |w: &mut World<'static>, moves: u32| {
+        w.enter_zone("cellar", Some(bare('.'))).unwrap();
+        w.advance_time(moves).unwrap();
+        w.enter_zone("valley", None).unwrap();
+    };
+    let (mut w, jar) = tapper();
+    finish(&mut w, "maple_tap", "");
+    finish(&mut w, "maple_vessel", &jar.to_string());
+    assert_eq!(sap(&w, jar), 0);
+    away(&mut w, DAY);
+    // Nine or ten of the 224 charges of a year run in a day.
+    assert!((9..=11).contains(&sap(&w, jar)), "{}", sap(&w, jar));
+
+    let mut w = game('A', 28);
+    finish(&mut w, "forage_pick", "");
+    away(&mut w, 14 * DAY);
+    assert_eq!(terrain(&w), "t_tree_apple");
+}
+
+/// What: a creature on the bush does not stop foraging. Why: BN `game::examine`
+/// goes on to the terrain, and `shrub_wildveggies` only asks. How: put a
+/// zombie on the underbrush and read the offers.
+#[test]
+fn a_creature_on_the_bush_does_not_stop_foraging() {
+    let mut w = bare('U');
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    settle(&mut w, 28, 14, Wave::CURRENT);
+    w.spawn_monster(THERE, "mon_zombie").unwrap();
+    assert_eq!(offers(&w)[0].0, "forage_search");
+}
+
+/// What: an implant that is off still has its tools. Why: BN
+/// `has_quality` of a character asks each bionic, powered or not. How: carry a
+/// spile only, with the integrated toolset switched off.
+#[test]
+fn a_toolset_that_is_off_taps_a_maple() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let mut data = Catalog::load_for_mission(&path).unwrap();
+        data.enable_implant_rules();
+        data
+    });
+    let map: MapSpec = serde_json::from_value(json!({
+        "rows": [".M.", "..."],
+        "fill_ter": "t_dirt",
+        "terrain": { "M": "t_tree_maple" }
+    }))
+    .unwrap();
+    let mut w = World::new(map.build(data).unwrap(), HERE).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    settle(&mut w, 0, 14, Wave::CURRENT);
+    w.enable_surgery(&["bio_tools"], 0, 20).unwrap();
+    assert!(!w.bionic_active("bio_tools"));
+    let spile = data.item_kind("tree_spile").unwrap();
+    w.give_starting_item(spile).unwrap();
+    assert_eq!(offers(&w), [("maple_tap", String::new(), Ok(2000))]);
 }
 
 /// What: fertilizer makes a plant older, once. Why: BN moves the birthday back
@@ -444,6 +567,48 @@ fn a_poppy_catches_who_breathes_it() {
             assert_eq!(caught.2, 50);
         }
     }
+}
+
+/// What: the filter of a mask protects only after it was prepared. Why: BN
+/// `gasmask` sets `overwrite_env_resist` on activation, so an idle mask gives
+/// 1. How: a campaign with fungal infections, an idle and a prepared mask.
+#[test]
+fn an_idle_mask_does_not_keep_a_poppy_away() {
+    let caught = |prepare: bool| {
+        (0..20u32)
+            .filter(|n| {
+                let mut w = bare('p');
+                w.set_survivor(Survivor::new(data())).unwrap();
+                w.enable_injuries().unwrap();
+                w.enable_combat().unwrap();
+                w.enable_needs().unwrap();
+                w.enable_disease_progression().unwrap();
+                w.enable_parasites().unwrap();
+                settle(&mut w, 0, 14, Wave::CURRENT);
+                let calendar = Calendar::new(0, 12, 14).unwrap();
+                w.enable_environment(calendar, 35).unwrap();
+                w.enable_monster_tactics().unwrap();
+                w.enable_advanced_tactics().unwrap();
+                w.enable_combat_effects().unwrap();
+                w.enable_lifecycle(81).unwrap();
+                w.enable_thermoregulation().unwrap();
+                w.enable_hazard_fields().unwrap();
+                w.enable_fungal_monsters().unwrap();
+                w.enable_fungal_infections().unwrap();
+                let id = give(&mut w, "mask_gas");
+                let worn = w.apply(Action::ToggleInstance(id));
+                assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
+                if prepare {
+                    w.prepare_gas_mask(id).unwrap();
+                }
+                w.advance_time(n * 600 + 100).unwrap();
+                let report = finish(&mut w, "forage_poppy", "");
+                report.said.iter().any(|s| s.en == "You fall asleep…")
+            })
+            .count()
+    };
+    assert!(caught(false) > 0);
+    assert_eq!(caught(true), 0);
 }
 
 /// What: a mouth protection of 5 or more keeps the poppy away. Why: BN tests

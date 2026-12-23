@@ -100,11 +100,16 @@ impl Found {
 
 impl<'a> World<'a> {
     /// A square whose plant the survivor can work on, their own one included.
+    /// As BN `game::examine`, a resident, a friendly animal or a vehicle takes
+    /// the square, and any other creature does not.
     fn plant_site(&self, p: Point) -> Option<Cell<'a>> {
         let near = self.player.x.abs_diff(p.x) <= 1 && self.player.y.abs_diff(p.y) <= 1;
         let free = self.npc_at(p).is_none()
             && self.vehicle_at(p).is_none()
-            && !self.zombies.iter().any(|m| m.position == p);
+            && !self
+                .zombies
+                .iter()
+                .any(|m| m.position == p && m.friendly_animal());
         (self.settlement_enabled() && self.hp > 0 && near && free)
             .then(|| self.map.at(p))
             .flatten()
@@ -182,7 +187,8 @@ impl<'a> World<'a> {
         self.practice("survival", amount as u32, cap);
     }
 
-    /// BN `has_quality`: a carried item or an implant has it.
+    /// BN `has_quality`: a carried item or an implant has it, also an implant
+    /// that is switched off.
     fn carried_quality(&self, quality: &str) -> bool {
         let Ok(recipes) = self.map.catalog().recipe_catalog() else {
             return false;
@@ -192,7 +198,6 @@ impl<'a> World<'a> {
             .any(|i| i.position.is_none() && serves(self.item_id(i.kind)))
             || self
                 .installed_bionics()
-                .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
                 .filter_map(|(b, _)| b.fake_item.as_deref())
                 .any(serves)
     }

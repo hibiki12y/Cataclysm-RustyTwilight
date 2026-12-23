@@ -328,15 +328,21 @@ impl<'a> World<'a> {
         })
     }
 
-    /// BN `get_env_resist` of the mouth: masks, sealed suits and implants.
+    /// BN `get_env_resist` of the mouth: masks, sealed suits and implants. The
+    /// filter of a mask counts only after it was prepared, as BN `gasmask`
+    /// sets it. A campaign without that step counts every charged filter.
     fn mouth_resistance(&self) -> u32 {
+        let prepared = self.fungal_infections_enabled();
         let clothes: u32 = self
             .worn_armor_ids()
             .filter_map(|id| {
                 let kind = self.instance(id)?.kind;
                 let damage = self.armor_damage(id).unwrap_or(0);
                 Some(u32::from(match self.respirator(kind) {
-                    Some((_, mask, filter)) if self.tool_charges(id).is_some_and(|n| n > 0) => {
+                    Some((_, mask, filter))
+                        if self.tool_charges(id).is_some_and(|n| n > 0)
+                            && (!prepared || self.gas_mask(id).is_some_and(|m| m.active)) =>
+                    {
                         mask.environmental_protection_with(damage, filter)
                     }
                     Some((_, mask, _)) => mask.environmental_protection(damage),
