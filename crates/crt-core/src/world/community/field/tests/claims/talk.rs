@@ -3,7 +3,8 @@
 use super::*;
 use crate::{
     community::{Quest, TalkTrial},
-    Wave,
+    vehicles::VehicleAction,
+    Direction, Point, Wave,
 };
 
 /// One neighbour from a save of BN. `change` edits their record.
@@ -79,6 +80,28 @@ fn a_grudge_ends_the_talk_before_the_next_topic() {
             let view = w.conversation(1);
             assert_eq!(view.as_ref().map(|v| v.topic.as_str()), topic);
         }
+    }
+}
+
+/// A companion in the car who sees through a false report turns on the player
+/// and gets out, so that the save loads. This way does not need an open talk.
+#[test]
+fn a_caught_lie_empties_the_passenger_seat() {
+    let mut start = native(3, 0, 15, 99);
+    start.enable_wave(Wave::CURRENT).unwrap();
+    let Point { x, y } = start.player();
+    let beside = Point { x: x + 1, y: y + 2 };
+    let car = start.spawn_vehicle("car", beside, Direction::East, 50);
+    let mut w = start.clone();
+    w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.vehicle_action(car.unwrap(), VehicleAction::Board)
+        .unwrap();
+    assert!(w.is_vehicle_passenger(1));
+    let report = w.interact_npc(1, NpcAction::ClaimVictory).unwrap();
+    assert!(!report.claim.unwrap().success);
+    for w in [&resume(&start, &w), &w] {
+        assert!(w.npc(1).unwrap().hostile && !w.is_vehicle_passenger(1));
+        assert!(w.boarded_vehicle().is_some());
     }
 }
 

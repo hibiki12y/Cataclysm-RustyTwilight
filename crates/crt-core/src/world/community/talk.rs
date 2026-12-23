@@ -30,7 +30,7 @@ pub(super) use topics::Topics;
 use topics::{Factor, Line, Outcome, Reply, Switch, TrialKind, Wording, BACK, DONE};
 
 /// The first wave with these conversations.
-const WAVE: u16 = 2;
+pub(super) const WAVE: u16 = 2;
 /// Going round in circles forgets the oldest topics.
 const DEEPEST: usize = 64;
 /// Variables that CRT's own dialogues with Dave, the scavenger, the scientist
@@ -247,6 +247,9 @@ pub struct TalkStep {
     /// Another screen that the resident agreed to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub menu: Option<TalkMenu>,
+    /// What a resident still says who was told to attack. The talk has ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parting: Option<String>,
     pub ended: bool,
 }
 
@@ -600,6 +603,12 @@ impl<'w, 'd> Scene<'w, 'd> {
             Some(Instructor::Saved(record)) => i64::from(record.aggression),
             _ => 0,
         }
+    }
+
+    /// Enough anger ends any friendship, as in npc::turned_hostile.
+    fn angered(&self) -> bool {
+        let regard = self.regard();
+        regard.anger >= 20 + regard.fear - self.aggression()
     }
 
     fn instructor(&self) -> Option<&'w Instructor> {
@@ -1022,7 +1031,9 @@ impl<'w, 'd> Scene<'w, 'd> {
         let first = self.talk().and_then(|t| t.first.as_deref()).unwrap_or(base);
         let mut stack = vec![first.to_owned()];
         let mut quest = None;
-        if self.npc.duty == Duty::Follow && known(self.topics, "TALK_FRIEND") {
+        // An escort walks along too, but keeps the topics of their own.
+        let companion = self.npc.duty == Duty::Follow && self.world.is_ally(self.npc);
+        if companion && known(self.topics, "TALK_FRIEND") {
             stack.push("TALK_FRIEND".to_owned());
         }
         let urgent = |index: &usize| {
@@ -1297,9 +1308,11 @@ impl<'d> World<'d> {
         };
         self.apply_outcome(id, out, item.as_deref(), report)?;
         let mut busy = chance.is_some() || out.acts();
+        let parting = self.parting_words(id, &out.next, item.as_deref());
         if self.turn_hostile(id) {
             // Nobody trades with an enemy, and the next topic never comes up.
-            report.talk.get_or_insert_with(TalkStep::default).menu = None;
+            let step = report.talk.get_or_insert_with(TalkStep::default);
+            (step.menu, step.parting) = (None, parting);
             return Ok(busy);
         }
         if out.next == "TALK_TRAIN" {
@@ -1333,9 +1346,27 @@ impl<'d> World<'d> {
         success
     }
 
-    /// Enough anger ends any friendship, as in npc::turned_hostile. BN asks
-    /// after every reply and every effect of a line, but not when a talk opens.
-    /// Returns whether that, or the death of the resident, ended the talk.
+    /// BN shows the next topic when a reply makes an enemy by its effect alone,
+    /// and nothing more when it is the anger. CRT ends the talk in both cases
+    /// and keeps the line of that topic.
+    fn parting_words(&mut self, id: u32, next: &str, item: Option<&str>) -> Option<String> {
+        let roll = {
+            let scene = self.scene(id)?;
+            let speaks = scene.npc.alive() && scene.npc.hostile && !scene.angered();
+            if !speaks || matches!(next, DONE | BACK | "TALK_TRAIN") {
+                return None;
+            }
+            self.talk_memory_mut().rng.next()
+        };
+        let mut scene = self.scene(id)?;
+        (scene.roll, scene.item) = (Some(roll), item);
+        let line = scene.say(next);
+        (!line.is_empty()).then_some(line)
+    }
+
+    /// BN asks for the anger after every reply and every effect of a line, but
+    /// not when a talk opens. Returns whether that, an effect or the death of
+    /// the resident ended the talk.
     fn turn_hostile(&mut self, id: u32) -> bool {
         let Some(scene) = self.scene(id) else {
             return false;
@@ -1344,9 +1375,7 @@ impl<'d> World<'d> {
             self.talk_mut(id).open.clear();
             return true;
         }
-        let regard = scene.regard();
-        let angered = regard.anger >= 20 + regard.fear - scene.aggression();
-        let ends = angered || scene.npc.hostile;
+        let ends = scene.npc.hostile || scene.angered();
         if ends {
             self.npc_mut(id).hostile = true;
             let talk = self.talk_mut(id);

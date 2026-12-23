@@ -6,6 +6,7 @@ use crt_core::{
         CommunityCatalog, Duty, NpcAction, NpcReport, QuestStatus, TalkLock, TalkMenu, TalkTrial,
         TalkView,
     },
+    vehicles::VehicleAction,
     Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
@@ -38,6 +39,8 @@ struct Setup<'a> {
     npc: &'a str,
     wave: Option<Wave>,
     speech: u8,
+    /// A parked car beside both people.
+    car: bool,
 }
 
 impl Setup<'_> {
@@ -47,14 +50,18 @@ impl Setup<'_> {
             npc,
             wave: Some(Wave::CURRENT),
             speech: 0,
+            car: false,
         }
     }
 
     fn yard(&self) -> World<'static> {
-        let spec: MapSpec = serde_json::from_value(
-            json!({"rows":["..........",".........."],"fill_ter":"t_floor"}),
-        )
-        .unwrap();
+        let (rows, ground) = if self.car {
+            (8, "t_pavement")
+        } else {
+            (2, "t_floor")
+        };
+        let rows = vec![".........."; rows];
+        let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":ground})).unwrap();
         World::new(spec.build(data()).unwrap(), p(0)).unwrap()
     }
 
@@ -71,7 +78,12 @@ impl Setup<'_> {
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
         w.enable_martial_arts(0, &[]).unwrap();
-        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        let noon = Calendar::new(0, 12, 30).unwrap();
+        w.enable_senses(noon).unwrap();
+        if self.car {
+            w.enable_vehicles(data().vehicle_catalog().unwrap(), noon)
+                .unwrap();
+        }
         w.enable_community(self.rules).unwrap();
         assert_eq!(w.spawn_npc(self.npc, p(1)).unwrap(), ID);
         w.enable_mission_events(None).unwrap();
@@ -82,6 +94,10 @@ impl Setup<'_> {
         w.enable_mission_training().unwrap();
         w.enable_style_training().unwrap();
         w.enable_private_training().unwrap();
+        if self.car {
+            w.spawn_vehicle("car", Point { x: 3, y: 2 }, Direction::East, 50)
+                .unwrap();
+        }
         w
     }
 
@@ -346,6 +362,7 @@ fn conditions_follow_the_state_of_the_game() {
         {"text":"clever","topic":"TALK_NONE","condition":{"u_has_intelligence":9}},
         {"text":"noon","topic":"TALK_NONE","condition":{"and":["is_day",{"is_season":"spring"}]}},
         {"text":"late","topic":"TALK_NONE","condition":{"days_since_cataclysm":90}},
+        {"text":"helmet","topic":"TALK_NONE","condition":{"u_is_wearing":"helmet_army"}},
         {"text":"stay","topic":"TALK_GUIDE"}
     ])), {"type":"talk_topic","id":"TALK_MISSION_INQUIRE",
           "responses":[{"text":"back","topic":"TALK_NONE"}]}]));
@@ -364,6 +381,16 @@ fn conditions_follow_the_state_of_the_game() {
     give(&mut w, "rock");
     say(&mut w, "stay");
     assert!(texts(&w).contains(&"three".to_owned()));
+    // A helmet in the bag does not count, only one on the head.
+    let helmet = give(&mut w, "helmet_army");
+    let shown = |w: &World<'_>| texts(w).contains(&"helmet".to_owned());
+    say(&mut w, "stay");
+    assert!(!shown(&w));
+    for worn in [true, false] {
+        w.apply(Action::ToggleInstance(helmet));
+        assert_eq!(w.worn_armor_ids().any(|id| id == helmet), worn);
+        assert_eq!((shown(&w), shown(&setup.resume(&w))), (worn, worn));
+    }
     w.interact_npc(ID, NpcAction::Accept).unwrap();
     // The mission asks first now, and going back leads to the old topic.
     assert_eq!(open(&mut w).topic, "TALK_MISSION_INQUIRE");
@@ -1203,7 +1230,7 @@ fn an_insult_ends_the_talk_before_the_next_deed() {
         let mut w = setup.start();
         open(&mut w);
         let step = say(&mut w, "insult").talk.unwrap();
-        assert_eq!(step.ended, hostile);
+        assert_eq!((step.ended, step.parting), (hostile, None));
         assert_eq!(step.menu, (!hostile).then_some(TalkMenu::Trade));
         assert_eq!(w.npc(ID).unwrap().hostile, hostile);
         assert_eq!(w.conversation(ID).is_none(), hostile);
@@ -1251,4 +1278,93 @@ fn a_guarding_companion_stays_a_friend() {
     check(&w, Duty::Follow, &["friend", "ally"]);
     say(&mut w, "guard");
     check(&w, Duty::Guard, &["friend", "ally"]);
+}
+
+/// A companion in the car who turns on the player gets out, because a save
+/// with an enemy in a passenger seat does not load. It does not matter whether
+/// the effect of the reply or its anger makes the enemy. Anybody else stays.
+#[test]
+fn an_enemy_does_not_keep_the_passenger_seat() {
+    let rules = camp(json!([topic(json!([
+        {"text":"calm","topic":"TALK_GUIDE"},
+        {"text":"annoy","topic":"TALK_GUIDE","opinion":{"anger":19}},
+        {"text":"attack","topic":"TALK_DONE","effect":"hostile"},
+        {"text":"insult","topic":"TALK_GUIDE","opinion":{"anger":20}}
+    ]))]));
+    let setup = Setup {
+        car: true,
+        ..Setup::new(&rules, "guide")
+    };
+    let mut start = setup.start();
+    start.interact_npc(ID, NpcAction::Follow).unwrap();
+    start.vehicle_action(1, VehicleAction::Board).unwrap();
+    assert!(start.is_vehicle_passenger(ID));
+    open(&mut start);
+    let seat = start.npc(ID).unwrap().position;
+    for (text, hostile) in [
+        ("calm", false),
+        ("annoy", false),
+        ("attack", true),
+        ("insult", true),
+    ] {
+        let mut w = start.clone();
+        say(&mut w, text);
+        for w in [&setup.resume(&w), &w] {
+            let n = w.npc(ID).unwrap();
+            assert_eq!(n.hostile, hostile, "{text}");
+            assert_eq!(w.is_vehicle_passenger(ID), !hostile, "{text}");
+            assert_eq!(w.vehicle_at(n.position).is_some(), !hostile, "{text}");
+            assert_eq!(n.position == seat, !hostile, "{text}");
+            assert!(w.boarded_vehicle().is_some());
+        }
+    }
+}
+
+/// The mercenary of the hub walks along for one mission. They keep their own
+/// topic with its words for the road, and only somebody who joined the player
+/// is greeted as a friend. The words and the replies come from BN.
+#[test]
+fn an_escort_keeps_their_own_topic() {
+    let setup = Setup::new(residents(), "robofac_merc_1");
+    let mut w = setup.start();
+    let plan = "Lets set a combat strategy".to_owned();
+    assert_eq!(open(&mut w).topic, "TALK_ROBOFAC_MERC_1");
+    assert!(!texts(&w).contains(&plan));
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    assert_eq!(w.npc(ID).unwrap().duty, Duty::Follow);
+    assert_eq!(open(&mut w).topic, "TALK_MISSION_INQUIRE");
+    say(&mut w, "Not yet.");
+    for w in [&setup.resume(&w), &w] {
+        assert_eq!(talk(w).topic, "TALK_ROBOFAC_MERC_1");
+        assert!(texts(w).contains(&plan));
+    }
+
+    let setup = Setup::new(residents(), "refugee_VanessaToby");
+    let mut w = setup.start();
+    w.interact_npc(ID, NpcAction::Follow).unwrap();
+    assert_eq!(open(&mut w).topic, "TALK_FRIEND");
+}
+
+/// The Isherwoods attack a marshal, but they say why. BN shows that line
+/// because the effect of the reply makes the enemy and not their anger. With
+/// enough anger on top it says nothing more. The talk is over in both cases,
+/// and the save loads. CRT cannot wear the badge yet that their own reply asks
+/// for, so this is a copy without that condition.
+#[test]
+fn an_attacker_has_the_last_word() {
+    for (anger, words) in [(19, Some("Get off my farm.")), (20, None)] {
+        let rules = camp(json!([
+            topic(json!([{"text":"marshal","topic":"TALK_LEAVE_NOW","effect":"hostile",
+                "opinion":{"trust":-20,"value":-20,"anger":anger}}])),
+            {"type":"talk_topic","id":"TALK_LEAVE_NOW","dynamic_line":"Get off my farm.",
+             "responses":[{"text":"...","topic":"TALK_DONE"}]}
+        ]));
+        let setup = Setup::new(&rules, "guide");
+        let mut w = setup.start();
+        open(&mut w);
+        let step = say(&mut w, "marshal").talk.unwrap();
+        assert_eq!(step.parting.as_deref(), words);
+        assert!(step.ended && w.conversation(ID).is_none());
+        assert!(setup.resume(&w).npc(ID).unwrap().hostile);
+    }
 }

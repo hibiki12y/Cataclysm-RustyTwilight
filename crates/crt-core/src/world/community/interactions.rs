@@ -330,6 +330,9 @@ impl World<'_> {
         } else if !resumes {
             next.perform_npc(id, action, &mut report)?;
         }
+        if next.in_wave(super::talk::WAVE) {
+            next.release_hostile_riders()?;
+        }
         if settles {
             next.drop_mission_talk(id);
         }
