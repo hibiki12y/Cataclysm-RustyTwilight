@@ -47,6 +47,41 @@ pub enum DoseOutcome {
     Immune,
 }
 
+/// What BN says about the level of an effect while its time passes.
+pub(super) struct Fading {
+    pub(super) intensity_period: u32,
+    pub(super) decay_tick: u32,
+    pub(super) decay_step: i16,
+    pub(super) max_intensity: u16,
+    pub(super) max_duration: u32,
+}
+
+impl Fading {
+    /// The level `age` seconds after the effect had `seconds` left at
+    /// `intensity`. `start` is the calendar second of that moment.
+    pub(super) fn level(&self, (seconds, intensity): (u32, u16), start: u64, age: u64) -> u16 {
+        // BN deserializes the saved intensity verbatim. The first duration
+        // change replaces it for effects with an intensity-duration factor.
+        if age == 0 {
+            return intensity;
+        }
+        if self.intensity_period > 0 {
+            let remaining = u64::from(seconds).saturating_sub(age);
+            return (remaining / u64::from(self.intensity_period) + 1)
+                .min(u64::from(self.max_intensity.max(1))) as u16;
+        }
+        if self.decay_tick == 0 || intensity == 1 || self.max_duration == 0 {
+            return intensity;
+        }
+        // effect::decay checks for a full timer before its first decrement.
+        let first = start + u64::from(seconds == self.max_duration);
+        let tick = u64::from(self.decay_tick);
+        let steps = (start + age) / tick - first / tick;
+        (i64::from(intensity) + steps as i64 * i64::from(self.decay_step))
+            .clamp(1, i64::from(self.max_intensity.max(1))) as u16
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Span {
@@ -109,25 +144,14 @@ impl Span {
 
     /// The level after `age` seconds. `start` is a calendar second.
     fn level(&self, rule: &ModifierRule, start: u64, age: u64) -> u16 {
-        // BN deserializes the saved intensity verbatim. The first duration
-        // change replaces it for effects with an intensity-duration factor.
-        if age == 0 {
-            return self.intensity;
-        }
-        if rule.intensity_period > 0 {
-            let remaining = u64::from(self.seconds) - age;
-            return (remaining / u64::from(rule.intensity_period) + 1)
-                .min(u64::from(rule.max_intensity)) as u16;
-        }
-        if rule.decay_tick == 0 || self.intensity == 1 || rule.max_duration == 0 {
-            return self.intensity;
-        }
-        // effect::decay checks for a full timer before its first decrement.
-        let first = start + u64::from(self.seconds == rule.max_duration);
-        let tick = u64::from(rule.decay_tick);
-        let steps = (start + age) / tick - first / tick;
-        (i64::from(self.intensity) + steps as i64 * i64::from(rule.decay_step))
-            .clamp(1, i64::from(rule.max_intensity)) as u16
+        let fading = Fading {
+            intensity_period: rule.intensity_period,
+            decay_tick: rule.decay_tick,
+            decay_step: rule.decay_step,
+            max_intensity: rule.max_intensity,
+            max_duration: rule.max_duration,
+        };
+        fading.level((self.seconds, self.intensity), start, age)
     }
 }
 
@@ -145,6 +169,9 @@ pub(super) struct Schedule {
     rows: Vec<Span>,
     /// The rows and every aftereffect they lead to.
     spans: Vec<Span>,
+    /// Effects of the import without any behaviour here. Nothing but their
+    /// time passes, so a save need not hold them.
+    pub(super) dormant: Vec<super::survivor_effects::Dormant>,
 }
 
 /// The part of a snapshot that play adds to the imported effects.
@@ -174,6 +201,7 @@ impl Schedule {
             played: false,
             rows: Vec::new(),
             spans: Vec::new(),
+            dormant: Vec::new(),
         }
     }
 
@@ -202,6 +230,12 @@ impl Schedule {
         }
         schedule.compile(data);
         schedule
+    }
+
+    /// Play effects of an import from its first second, like a dose.
+    pub(super) fn keep(&mut self, data: &Catalog, rows: Vec<Span>) {
+        self.rows.extend(rows);
+        self.compile(data);
     }
 
     /// End what a new effect drives out. BN does this one turn later.

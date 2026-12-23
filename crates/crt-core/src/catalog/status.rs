@@ -153,7 +153,7 @@ fn names(raw: &Value, key: &str) -> Result<Vec<String>> {
         .unwrap_or_default())
 }
 
-fn seconds(raw: &Value) -> Result<u32> {
+pub(super) fn seconds(raw: &Value) -> Result<u32> {
     let n = raw
         .as_i64()
         .or_else(|| super::duration(raw))

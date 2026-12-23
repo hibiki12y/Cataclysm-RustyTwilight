@@ -172,6 +172,7 @@ pub use crate::world::CropStage;
 pub use crate::world::DamageReport;
 pub use crate::world::DeployedRobot;
 pub use crate::world::Disease;
+pub use crate::world::DormantEffect;
 pub use crate::world::Dose;
 pub use crate::world::DoseOutcome;
 pub use crate::world::EffectSymptoms;

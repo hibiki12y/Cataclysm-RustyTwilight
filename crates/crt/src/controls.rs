@@ -9,6 +9,7 @@ mod containers;
 mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
+mod dormant;
 mod extraction;
 mod homestead;
 pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
