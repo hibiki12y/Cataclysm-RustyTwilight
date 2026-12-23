@@ -655,7 +655,9 @@ fn a_mission_runs_through_its_topics() {
                  "effect":"clear_mission","mission_opinion":{"trust":4,"value":3},
                  "opinion":{"fear":-1,"anger":-1}},
                 {"text":"Payment?","topic":"TALK_MISSION_REWARD","effect":"mission_reward",
-                 "condition":"mission_has_generic_rewards"}]}),
+                 "condition":"mission_has_generic_rewards"},
+                {"text":"Sell it first.","topic":"TALK_MISSION_SUCCESS",
+                 "effect":{"u_sell_item":"rock","cost":0}}]}),
             json!({"type":"talk_topic","id":"TALK_MISSION_REWARD","dynamic_line":"Here you go!",
                 "responses":[{"text":"Thank you.","topic":"TALK_NONE","effect":"clear_mission"}]}),
             topic(
@@ -691,6 +693,19 @@ fn a_mission_runs_through_its_topics() {
     let reported = setup.resume(&w);
     assert_eq!(talk(&reported).line, "A fine rock.");
     assert_eq!(status(&reported), QuestStatus::Active);
+
+    // The goods are taken when the job closes. Without them both closing
+    // replies name what is missing instead of failing.
+    let mut empty = setup.resume(&reported);
+    say(&mut empty, "Sell it first.");
+    let missing = Some(TalkLock::Items {
+        item: "rock".into(),
+        count: 1,
+    });
+    for text in ["Payment?", "No payment."] {
+        assert_eq!(lock(&empty, text), missing, "{text}");
+        assert_eq!(lock(&reported, text), None, "{text}");
+    }
 
     let mut paid = setup.resume(&reported);
     let report = say(&mut paid, "Payment?");

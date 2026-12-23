@@ -7,7 +7,7 @@
 use super::{
     events::tuition::Instructor,
     features::{Case, Feature},
-    CommunityCatalog, Duty, MissionTopic, Npc, NpcAction, NpcReport, Quest, QuestStatus,
+    CommunityCatalog, Duty, Goal, MissionTopic, Npc, NpcAction, NpcReport, Quest, QuestStatus,
     ResidentRewards, World,
 };
 use crate::random::Random;
@@ -930,6 +930,9 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn mission_lock(&self, out: &Outcome) -> Option<TalkLock> {
+        if let Some(lock) = self.closing_lock(out) {
+            return Some(lock);
+        }
         let accepts = out.effects.iter().any(|e| matches!(e, Effect::Accept));
         let fails = out.effects.iter().any(|e| matches!(e, Effect::Fail));
         if !accepts && !fails {
@@ -946,6 +949,32 @@ impl<'w, 'd> Scene<'w, 'd> {
                     .is_ok()
         });
         (!able).then_some(TalkLock::MissionUnavailable)
+    }
+
+    /// BN takes the goods of a job at the report. CRT takes them when the
+    /// job closes, so they can be gone by then.
+    fn closing_lock(&self, out: &Outcome) -> Option<TalkLock> {
+        let closes = |e: &Effect| matches!(e, Effect::Clear | Effect::Reward);
+        let (_, quest) = self.quest()?;
+        // A closed job is booked already, and the reply only leaves the topic.
+        if !out.effects.iter().any(closes) || quest.status != QuestStatus::Active || self.ready() {
+            return None;
+        }
+        let goal = self
+            .world
+            .mission_definition(&quest.id)
+            .map(|def| &def.goal);
+        Some(match goal {
+            Some(Goal::Item { item, count })
+                if self.world.carried_count(item) < u64::from(*count) =>
+            {
+                TalkLock::Items {
+                    item: item.clone(),
+                    count: *count,
+                }
+            }
+            _ => TalkLock::MissionUnavailable,
+        })
     }
 
     /// A topic must exist, and what it does at once must be possible.
