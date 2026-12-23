@@ -5,6 +5,10 @@ const JOB: &str = "MISSION_ROBOFAC_INTERCOM_4";
 const FILE: &str = "physics_anomaly_epsilon";
 
 fn start() -> (World<'static>, Building<'static>) {
+    start_in(None)
+}
+
+fn start_in(wave: Option<crate::Wave>) -> (World<'static>, Building<'static>) {
     let d = data();
     let book = d.data.community_catalog().unwrap();
     assert!(book.with_lab_routes(JOB, None, d.data, d.maps, 42).is_err());
@@ -18,6 +22,9 @@ fn start() -> (World<'static>, Building<'static>) {
     let mut w = base(&rules, owner.as_deref().unwrap());
     let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(d.data), 1);
     profile.skills.insert("computer".into(), 10);
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
     w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
     w.seed_combat(42);
@@ -51,6 +58,39 @@ fn unlock(w: &mut World<'_>, at: Point) {
     let before = w.elapsed_moves();
     assert!(w.unlock_firebreak(at).unwrap());
     assert!(w.elapsed_moves() > before);
+}
+
+/// With the rules for terminals a firebreak console has its own screen: the
+/// key `z` no longer hacks it. Break the login of security 5, run the unlock
+/// command and load the game again.
+#[test]
+fn anomaly_firebreak_is_hacked_from_its_screen() {
+    let (initial, b) = start_in(Some(crate::Wave::CURRENT));
+    let mut w = initial.clone();
+    enter(&mut w, &b);
+    for _ in 0..2 {
+        clear_stairs(&mut w);
+        change(&mut w, &b, Vertical::Down);
+    }
+    assert_eq!(w.elevation(), -2);
+    let at = Point { x: 9, y: 131 };
+    let door = Point { x: 11, y: 136 };
+    approach(&mut w, at);
+    assert!(!w.firebreak_console(at));
+    assert!(w.unlock_firebreak(at).is_err());
+    let view = w.terminal(at).unwrap();
+    assert_eq!(view.security, 5);
+    assert_eq!(view.login.unwrap().block, None);
+    let option = view.commands[0].option;
+    assert_eq!(
+        w.hack_terminal(at).unwrap(),
+        crate::HackReport::Passed(None)
+    );
+    w.run_terminal(at, option).unwrap();
+    assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_c");
+    let w = reload(&w, &initial, &b);
+    assert_eq!(w.terminal(at).unwrap().security, 0);
+    assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_c");
 }
 
 /// Trigger the four hidden pressure pads once, then use each lift in
