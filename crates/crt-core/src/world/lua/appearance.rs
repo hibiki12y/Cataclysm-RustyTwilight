@@ -3,7 +3,7 @@
 use super::World;
 use crate::{
     mods::{LuaMenu, Session, HAIRCUT},
-    ItemInstance, Outcome,
+    ItemInstance,
 };
 use anyhow::{ensure, Context, Result};
 impl World<'_> {

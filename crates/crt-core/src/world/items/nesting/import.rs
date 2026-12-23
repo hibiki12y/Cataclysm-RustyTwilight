@@ -104,3 +104,34 @@ impl World<'_> {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a liquid beside other things, the contents of a stack or of a
+    /// body, and a lit fuse leave their holder. Ask each case on its own.
+    #[test]
+    fn a_row_stays_inside_unless_crt_cannot_hold_it() {
+        let item = || ItemDefinition::default();
+        let row = StartingItem::default();
+        assert!(stays_inside(&item(), &item(), &row));
+        let mut body = item();
+        body.flags.insert("CORPSE".into());
+        assert!(!stays_inside(&body, &item(), &row));
+        let mut stack = item();
+        stack.count_by_charges = true;
+        assert!(!stays_inside(&stack, &item(), &row));
+        let mut water = stack;
+        water.liquid = true;
+        assert!(!stays_inside(&item(), &water, &row));
+        let lit = StartingItem {
+            native: Some(crate::character::NativeItemState {
+                fuse: Some(Default::default()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(!stays_inside(&item(), &item(), &lit));
+    }
+}
