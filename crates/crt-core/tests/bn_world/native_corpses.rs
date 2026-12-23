@@ -2,7 +2,12 @@
 //! to a restored checkpoint. BN's own numbers come from the capture of
 //! `tests/rusty_twilight/corpse_test.cpp`, which has the same nine bodies.
 use super::*;
-use crt_core::{character::CorpseState, crafting::RecipeCatalog, Corpse, Outcome, Wave};
+use crt_core::{
+    character::CorpseState,
+    crafting::RecipeCatalog,
+    work::{Target, WorkEnd, Worker},
+    Corpse, Outcome, Wave,
+};
 
 const NOW: i64 = 302_400;
 const HOUR: i64 = 3600;
@@ -709,20 +714,33 @@ fn cut_deer(more: Value) -> std::collections::BTreeMap<String, u32> {
     let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, row))]);
     edit_native(&files, "test.sav", |s| {
         s["player"]["worn"] = json!([{"typeid":"backpack"}]);
-        s["player"]["inv"] = json!([{"typeid":"knife_butcher"}]);
+        s["player"]["inv"] = json!([
+            {"typeid":"knife_butcher"},
+            {"typeid":"metal_butcher_rack"},
+            {"typeid":"leather_tarp"}
+        ]);
     });
     let save = files.load().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let recipes = RecipeCatalog::load(&root).unwrap();
     let mut w = resume(&save, &play(&save));
     assert!(w.yields_enabled());
     let slot = corpse(&w, 1, 0).unwrap().slot;
-    let report = w.butcher(slot, 5, &recipes).unwrap();
-    assert!(report.completed && !report.ruined, "{report:?}");
+    // Full butchery takes all of a body, as the one command of older games.
+    let before: Vec<u64> = w.instances().map(|it| it.id).collect();
+    let offers = w.work_offers(Worker::Survivor, &Target::Corpse(slot));
+    let offer = offers.into_iter().find(|o| o.job.id == "butcher_full");
+    let report = w
+        .start_work("butcher_full", offer.unwrap().order, u32::MAX)
+        .unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+    let produced: Vec<u64> = w
+        .instances()
+        .map(|it| it.id)
+        .filter(|id| !before.contains(id))
+        .collect();
     let w = resume(&save, &w);
     assert!(corpse(&w, 1, 0).is_none());
     let mut got = std::collections::BTreeMap::new();
-    for id in report.produced {
+    for id in produced {
         let name = w.item_id(w.instance(id).unwrap().kind).to_owned();
         if name == "meat" {
             assert!(w.food(id).unwrap().age_seconds >= 4000);
