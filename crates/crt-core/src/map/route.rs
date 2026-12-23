@@ -95,6 +95,7 @@ impl<'a> Map<'a> {
 
     /// Apply the same character modifiers to each edge and to the A* lower bound.
     /// Opening a door has a separate cost, independent of the ground beneath it.
+    #[allow(clippy::too_many_arguments)] // Each caller has its own costs.
     pub(crate) fn route_with(
         &self,
         from: Point,

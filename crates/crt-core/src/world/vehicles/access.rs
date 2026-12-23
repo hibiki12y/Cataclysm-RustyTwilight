@@ -193,17 +193,22 @@ impl Vehicle {
             }
             line.sort_by_key(|&i| std::cmp::Reverse(self.parts[i].offset[other]));
             // A broken part is in no run. BN then takes the last run.
-            let mut runs = line.chunk_by(|&a, &b| {
-                i32::from(self.parts[a].offset[other]) - i32::from(self.parts[b].offset[other]) <= 1
-            });
-            let mut chosen = Vec::new();
-            for run in &mut runs {
-                chosen = run.to_vec();
-                if run.contains(&index) {
-                    break;
+            let mut run: Vec<usize> = Vec::new();
+            for i in line {
+                let gap = run.last().is_some_and(|&last| {
+                    i32::from(self.parts[last].offset[other])
+                        - i32::from(self.parts[i].offset[other])
+                        > 1
+                });
+                if gap {
+                    if run.contains(&index) {
+                        break;
+                    }
+                    run.clear();
                 }
+                run.push(i);
             }
-            leaves.extend(chosen);
+            leaves.extend(run);
         }
         leaves
     }
