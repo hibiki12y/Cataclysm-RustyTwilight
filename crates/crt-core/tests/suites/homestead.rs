@@ -25,6 +25,8 @@ mod vehicle_access;
 mod vehicle_noise;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
+#[path = "../vehicle_seats.rs"]
+mod vehicle_seats;
 #[path = "../vehicle_systems.rs"]
 mod vehicle_systems;
 #[path = "../vehicle_towing.rs"]

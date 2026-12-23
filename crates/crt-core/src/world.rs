@@ -89,6 +89,7 @@ pub use exports::*;
 use anyhow::{ensure, Context, Result};
 pub(crate) use console::TERMINAL_TEXTS;
 use injuries::splints::SPLINT_OFF_MOVES;
+use vehicles::RiderStep;
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
 
@@ -751,6 +752,7 @@ impl<'a> World<'a> {
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
         self.clear_mount_fear_feedback();
+        self.clear_rolled();
         if let Some(state) = &mut self.traps {
             state.clear();
         }
@@ -969,14 +971,38 @@ impl<'a> World<'a> {
                 // From a seat the doors can be worked, nothing else.
                 let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
                 let car = self.vehicle_at(target).is_some();
-                if self.boarded_vehicle().is_some() && (!doors || matches!(action, Action::Step(_)))
+                let walking = matches!(action, Action::Step(_));
+                // A rider walks from mount to mount, see `vehicles::seats`.
+                let aboard = (walking && self.rider()).then(|| self.rider_step(target));
+                if self.boarded_vehicle().is_some()
+                    && (!doors || walking && aboard.is_none())
                     || car && !doors
-                    || matches!(action, Action::Step(_)) && self.vehicle_wall(self.player, target)
+                    || aboard.is_none() && walking && self.vehicle_wall(self.player, target)
                 {
                     return Outcome::Blocked;
                 }
+                let walk = match aboard {
+                    None | Some(RiderStep::Attack) => None,
+                    Some(RiderStep::Refused(_)) => return Outcome::Blocked,
+                    Some(RiderStep::Afoot) => {
+                        return self.leave_seat(|w| w.apply_action(action, explicit_wait))
+                    }
+                    Some(RiderStep::Door) => Some(None),
+                    Some(RiderStep::Walk(moves)) => Some(Some(moves)),
+                };
                 let npc = self.npc_at(target);
-                if car && !matches!(action, Action::Step(_)) {
+                if let Some(Some(moves)) = walk {
+                    cost = moves;
+                    self.move_aboard(target);
+                    Outcome::Moved
+                } else if walk == Some(None) {
+                    if !self.use_vehicle_door(self.player, target, true) {
+                        return Outcome::Blocked;
+                    }
+                    silent = true;
+                    cost = vehicles::OPEN_MOVES;
+                    Outcome::Opened
+                } else if car && !matches!(action, Action::Step(_)) {
                     // Opening does not ask who stands there. Nothing reaches
                     // the ground below a vehicle.
                     let open = matches!(action, Action::Open(_));

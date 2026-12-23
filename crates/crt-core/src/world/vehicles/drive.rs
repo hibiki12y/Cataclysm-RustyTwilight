@@ -14,6 +14,8 @@ use serde::Serialize;
 pub enum VehicleAction {
     Board,
     Exit,
+    /// Let go of the controls and stay on board.
+    Release,
     Start,
     Stop,
     /// Both inputs range from -1 to 1. Positive steer turns clockwise.
@@ -66,6 +68,21 @@ pub struct VehicleReport {
     pub broken: Vec<BrokenPart>,
 }
 
+/// What moves the vehicle in a drive.
+#[derive(Clone, Copy)]
+pub(super) enum Push {
+    /// Both inputs range from -1 to 1.
+    Pedals {
+        steer: i8,
+        throttle: i8,
+    },
+    Brake,
+    /// Nobody drives: it rolls so many squares straight on.
+    Coast {
+        squares: u8,
+    },
+}
+
 impl World<'_> {
     /// A closing metal door damages the contacted mount through the same
     /// path as a collision, including battery limits and stopping the engine.
@@ -109,8 +126,11 @@ impl World<'_> {
             self.hp > 0 && self.nearby(&v) && aboard.map_or(true, |active| active == id),
             "vehicle out of reach"
         );
+        let rider = self.rider() && aboard == Some(id);
         ensure!(
-            v.speed == 0 || matches!(action, Drive { .. } | Brake),
+            v.speed == 0
+                || matches!(action, Drive { .. } | Brake | Release)
+                || rider && matches!(action, Board),
             "brake first"
         );
         let data = self.fleet.as_ref().expect("enabled").data.clone();
@@ -133,7 +153,8 @@ impl World<'_> {
                 ensure!(!self.is_riding(), "dismount first");
                 ensure!(self.webbed() == 0, "escape the web first");
                 ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
-                ensure!(aboard.is_none(), "already aboard");
+                ensure!(aboard.is_none() || rider, "already aboard");
+                ensure!(!rider || self.at_controls(), "go to the controls");
                 ensure!(
                     !v.parts
                         .iter()
@@ -142,7 +163,14 @@ impl World<'_> {
                             && self.rolling_cost(&v, &self.map, at).is_none()),
                     "cannot operate a boat on deep water"
                 );
-                next.player = v.seat(&data).context("no working driver's seat")?;
+                // Who stands on controls takes those, not the first ones.
+                let stays = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS)
+                    && v.occupies(self.player)
+                    && v.mount_at(self.player)
+                        .is_some_and(|mount| v.steers(&data, mount));
+                if !stays {
+                    next.player = v.seat(&data).context("no working driver's seat")?;
+                }
                 ensure!(
                     !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
                         || self.npc_at(next.player).is_none()
@@ -154,7 +182,15 @@ impl World<'_> {
                     mobility.posture = crate::Posture::Standing;
                 }
                 next.enter_water();
-                next.fleet.as_mut().expect("enabled").state.boarded = Some(id);
+                let state = &mut next.fleet.as_mut().expect("enabled").state;
+                state.boarded = Some(id);
+                state.passenger_only = false;
+                if rider {
+                    if let Some(coast) = v.systems.coast.take() {
+                        v.speed = coast.pedals();
+                    }
+                    turns = u32::from(!v.engine_on);
+                }
                 next.board_followers(&v, &data);
             }
             Exit => {
@@ -166,11 +202,30 @@ impl World<'_> {
                 next.on_player_trap();
                 next.search_traps();
             }
+            Release => {
+                ensure!(
+                    self.in_wave(crate::world::gates::VEH_ACCESS_SEATS),
+                    "unknown action"
+                );
+                ensure!(aboard == Some(id) && !self.passenger_only(), "not driving");
+                if v.engine_on {
+                    next.fleet.as_mut().expect("enabled").state.passenger_only = true;
+                    v.systems.coast = (v.speed != 0).then(|| super::seats::Coast::new(v.speed));
+                } else {
+                    ensure!(
+                        v.mount_at(self.player)
+                            .is_some_and(|mount| v.tread(&data, mount).is_some()),
+                        "nowhere to stand here"
+                    );
+                    next.stand_up(&v)?;
+                }
+                turns = 0;
+            }
             Start => {
                 ensure!(
                     aboard == Some(id)
                         && !v.engine_on
-                        && v.seat(&data) == Some(self.player)
+                        && self.berth(&v, &data) == Some(self.player)
                         && v.source(&data, 2).is_some(),
                     "engine unavailable"
                 );
@@ -183,12 +238,13 @@ impl World<'_> {
             }
             Brake => {
                 ensure!(aboard == Some(id) && v.speed != 0, "vehicle stationary");
-                turns = next.drive(&mut v, &data, None, &mut report, route)?;
+                turns = next.drive(&mut v, &data, Push::Brake, &mut report, route)?;
             }
             Drive { steer, throttle } => {
                 ensure!(aboard == Some(id) && v.engine_on, "start the engine first");
                 self.ensure_nobody_stands_in(&v)?;
-                turns = next.drive(&mut v, &data, Some((steer, throttle)), &mut report, route)?;
+                let push = Push::Pedals { steer, throttle };
+                turns = next.drive(&mut v, &data, push, &mut report, route)?;
             }
             ToggleCooling(kind) => {
                 ensure!(
@@ -272,16 +328,7 @@ impl World<'_> {
                 v.lights_on = !v.lights_on;
             }
         }
-        if next.boarded_vehicle().is_some() {
-            next.move_passengers(&v);
-            if next.vehicle_hazards_enabled() {
-                next.release_dead_riders();
-            }
-        }
-        *next.vehicle_mut(id) = v;
-        next.reconcile_vehicle_power();
-        next.refresh_vehicle_sight();
-        report.broken = next.release_blows();
+        report.broken = next.commit_ride(v);
         if next.active_zone() != self.active_zone() {
             next.arrive_hordes();
         }
@@ -290,20 +337,42 @@ impl World<'_> {
         }
         let load = next.load();
         let elapsed = (turns * MOVES_PER_TURN).saturating_add(next.trap_delay());
-        next.advance_clock(Outcome::Waited, elapsed, elapsed, load);
+        // Letting go and taking the wheel of a running vehicle take no time.
+        if elapsed > 0 {
+            next.advance_clock(Outcome::Waited, elapsed, elapsed, load);
+        }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         *self = next;
         Ok(report)
     }
-    fn drive(
+    /// Put the copy of a driven or boarded vehicle back into the world, and
+    /// return what broke.
+    pub(super) fn commit_ride(&mut self, v: Vehicle) -> Vec<BrokenPart> {
+        if self.boarded_vehicle().is_some() {
+            self.move_passengers(&v);
+            if self.vehicle_hazards_enabled() {
+                self.release_dead_riders();
+            }
+        }
+        let id = v.id;
+        *self.vehicle_mut(id) = v;
+        self.reconcile_vehicle_power();
+        self.refresh_vehicle_sight();
+        self.release_blows()
+    }
+
+    pub(super) fn drive(
         &mut self,
         v: &mut Vehicle,
         data: &VehicleCatalog,
-        input: Option<(i8, i8)>,
+        push: Push,
         report: &mut VehicleReport,
         route: Option<super::travel::Route<'_>>,
     ) -> Result<u32> {
-        let (steer, throttle) = input.unwrap_or_default();
+        let (steer, throttle) = match push {
+            Push::Pedals { steer, throttle } => (steer, throttle),
+            Push::Brake | Push::Coast { .. } => (0, 0),
+        };
         ensure!(
             (-1..=1).contains(&steer) && (-1..=1).contains(&throttle),
             "invalid driver input"
@@ -315,14 +384,18 @@ impl World<'_> {
             4
         };
         ensure!(limit > 0, "vehicle has insufficient wheel support");
-        let speed = if input.is_none() {
+        let speed = match push {
             // Service brakes remove two squares per turn, without driving
             // the motor. A fast vehicle still has a stopping distance.
-            v.speed.signum() * (v.speed.abs() - 2).max(0)
-        } else {
-            (v.speed + throttle).clamp(-limit.min(2), limit)
+            Push::Brake => v.speed.signum() * (v.speed.abs() - 2).max(0),
+            Push::Pedals { .. } => (v.speed + throttle).clamp(-limit.min(2), limit),
+            Push::Coast { .. } => v.speed,
         };
-        let speed = self.tow_limited_speed(v.id, v.speed, speed)?;
+        let speed = if matches!(push, Push::Coast { .. }) {
+            speed
+        } else {
+            self.tow_limited_speed(v.id, v.speed, speed)?
+        };
         ensure!(speed != 0 || v.speed != 0, "no movement requested");
         v.speed = speed;
         if speed == 0 {
@@ -334,13 +407,14 @@ impl World<'_> {
                     .filter(|(_, d)| d.flags.contains("WHEEL"))
                     .count()
                     >= 2)
-                && v.seat(data) == Some(self.player),
+                && self.berth(v, data) == Some(self.player),
             "vehicle cannot roll"
         );
         ensure!(
             steer == 0 || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
             "steering unavailable"
         );
+        self.hold_crew(true);
         // BN releases UNMOUNT_ON_MOVE parts before the first rotation
         // or step. A failed action discards both the drop and the drive.
         report.produced.extend(self.shed_vehicle_cables(v.id));
@@ -376,7 +450,11 @@ impl World<'_> {
             }
         }
         let direction = FACINGS[(heading + if speed < 0 { 4 } else { 0 }) % 8];
-        for _ in 0..speed.unsigned_abs() {
+        let squares = match push {
+            Push::Coast { squares } => squares,
+            _ => speed.unsigned_abs(),
+        };
+        for _ in 0..squares {
             if impact.is_some() || v.speed == 0 {
                 break;
             }
@@ -406,7 +484,7 @@ impl World<'_> {
                 v.origin = candidate.origin;
             }
             report.moved += 1;
-            if let Some(at) = v.seat(data) {
+            if let Some(at) = self.crew_square(v, data) {
                 self.tear_web(at);
             }
             self.tear_passenger_webs(v);
@@ -419,7 +497,9 @@ impl World<'_> {
         let turns = u32::from(report.moved)
             .div_ceil(u32::from(speed.unsigned_abs()))
             .max(1);
-        if input.is_some() && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some()) {
+        if matches!(push, Push::Pedals { .. })
+            && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some())
+        {
             for _ in 0..turns {
                 // A mine can destroy the engine or the fuel tank on the
                 // paid move. Never roll back the detonation in that case.
@@ -435,11 +515,11 @@ impl World<'_> {
                 v.run_engine(self, data, source)?;
             }
         }
-        if input.is_none() {
+        if matches!(push, Push::Brake) {
             super::noise::coast(self, v, data);
         }
         if !self.wheel_hit().is_some_and(|hit| hit.exploded) {
-            self.player = v.seat(data).context("driver seat lost")?;
+            self.player = self.crew_square(v, data).context("driver seat lost")?;
         }
         if let Some((i, point)) = impact {
             let severity = u16::from(speed.unsigned_abs()).pow(2);
@@ -496,13 +576,14 @@ impl World<'_> {
             v.speed = 0;
         }
         systems.arrive(self, v, &mut Ride { data, report })?;
+        self.hold_crew(false);
         Ok(turns)
     }
 
     /// A drive moves a copy of the vehicle. Put that copy and its riders into
     /// the world before an event that asks what stands on a square.
     pub(super) fn settle_drive(&mut self, v: &Vehicle, data: &VehicleCatalog) -> Result<()> {
-        self.player = v.seat(data).context("lost driver's seat")?;
+        self.player = self.crew_square(v, data).context("lost driver's seat")?;
         self.move_passengers(v);
         *self.vehicle_mut(v.id) = v.clone();
         self.refresh_vehicle_sight();

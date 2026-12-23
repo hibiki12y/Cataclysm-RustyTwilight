@@ -332,9 +332,11 @@ impl World<'_> {
         if self.wheel_hit().is_some() {
             next.parts.clone_from(&v.parts);
         }
-        self.player = v.seat(data).context("lost driver's seat")?;
+        let arrival = self
+            .crew_square(&next, data)
+            .context("missing arrival seat")?;
+        self.player = self.crew_square(v, data).context("lost driver's seat")?;
         next.zone.clone_from(&id);
-        let arrival = next.seat(data).context("missing arrival seat")?;
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
         if let Some(towed) = towed_next {

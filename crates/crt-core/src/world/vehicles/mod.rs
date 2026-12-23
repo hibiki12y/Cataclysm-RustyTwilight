@@ -44,6 +44,8 @@ pub use refrigeration::{CargoHold, Cooling, CoolingUnit};
 mod riders;
 mod save;
 mod seats;
+pub(super) use seats::RiderStep;
+pub use seats::{Rolled, SeatRefusal};
 mod security;
 mod shove;
 mod stains;
@@ -178,6 +180,9 @@ pub(super) struct Fleet {
     breakage: damage::Breakage,
     /// Grid cables that the import placed.
     imported_grid: usize,
+    /// See `World::crew_square`. Only set while a drive is under way.
+    crew: Option<[i16; 2]>,
+    rolled: Option<seats::Rolled>,
 }
 
 #[derive(Clone, Debug)]
@@ -351,6 +356,12 @@ fn afloat(map: &Map<'_>, p: Point) -> bool {
 }
 
 impl World<'_> {
+    pub(super) fn clear_rolled(&mut self) {
+        if let Some(fleet) = &mut self.fleet {
+            fleet.rolled = None;
+        }
+    }
+
     pub fn enable_vehicles(&mut self, data: &VehicleCatalog, calendar: Calendar) -> Result<()> {
         ensure!(
             self.fleet.is_none() && self.elapsed_moves == 0 && self.hp > 0,
@@ -390,6 +401,8 @@ impl World<'_> {
         }
         self.fleet = Some(Fleet {
             imported_grid: 0,
+            crew: None,
+            rolled: None,
             data: data.clone(),
             calendar,
             sight: Default::default(),
