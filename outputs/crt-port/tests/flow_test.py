@@ -399,6 +399,21 @@ class Flow(unittest.TestCase):
         self.assertEqual((s["releases"][0]["open"], sorted(flow.in_state(s, "released") - {"r-01"})), ([], sorted(plan.cfg["order"][:2])))
         self.assertIn("crt-port/release-3", flow.ahead(), "the next train takes the repair into the trunk")
 
+    def test_a_parked_repair_does_not_hold_the_release(self):
+        """When the last repair of a release is parked, the checks go on without it. A parked repair of an old release comes back to the trunk, not to the release of that hour."""
+        self.begin()
+        self.git.refs["crt-port/release-3"] = self.git.commit("crt-port/trunk")
+        with flow.change() as s:
+            s["release"] = {"n": 3, "version": "", "branch": "crt-port/release-3", "ids": [], "base": self.base, "round": 0, "state": "checks", "open": []}
+            s["tasks"]["release-3-tests"] = {"role": "check", "part": "tests", "release": 3, "round": 0, "result": {"passed": False, "failures": [bad("x")], "not_run": []}}
+            k = flow.add_repair(s, "x", [bad("x")], 3)
+        self.call("park", k, "too hard")
+        s = flow.load()
+        self.assertEqual((s["release"]["round"], [n for n, t in s["tasks"].items() if "result" not in t]), (1, ["release-3-tests-again-1"]))
+        p = s["packages"][k]
+        self.assertTrue(flow.of_release(s, p))
+        self.assertFalse(flow.of_release(s | {"release": s["release"] | {"n": 4}}, p))
+
     def test_more(self):
         """The answer of finish tells how many parked places can be woken. Counting changes nothing."""
         self.begin()

@@ -480,6 +480,13 @@ def park(s, k, why, state="parked"):
         p["was"] = p["state"]
     p |= {"state": state, "reason": why}
     event(state, id=k, why=why)
+    if of_release(s, p):
+        advance_release(s)  # it may be the last one that the release waited for
+
+
+def of_release(s, p):
+    """Whether this is a repair of the release that is being checked now. A repair that was parked can come back during a later one."""
+    return bool(now_open(s)) and p.get("onto") == s["release"]["n"]
 
 
 def add_repair(s, title, problems, release=None):
@@ -519,7 +526,7 @@ def after_build(s, l, r):
         elif p["tries"] >= limits()["tries"]:
             park(s, k, f"not finished after {p['tries']} agents: {r['summary']}")
         return
-    lane, onto = l["lane"], s["release"]["branch"] if p.get("onto") and now_open(s) else TRUNK
+    lane, onto = l["lane"], s["release"]["branch"] if of_release(s, p) else TRUNK
     need(not git("status", "--porcelain", at=lane), f"{lane} has uncommitted changes: commit or remove them")
     head = git("rev-parse", "HEAD", at=lane)
     need(git("rev-parse", "-q", "--verify", f"refs/heads/{p['branch']}", ok=True) == head, f"the commits must be on the branch {p['branch']}")
@@ -566,7 +573,7 @@ def after_review(s, l, r):
     s["minor"] += [{"package": k, "source": "review"} | q for q in rest]
     p |= {"state": "accepted", "accepted": clock()}
     event("accepted", id=k, round=p["round"])
-    if p.get("onto") and now_open(s):
+    if of_release(s, p):
         merge_repair(s, k, p)
 
 
