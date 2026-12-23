@@ -1407,10 +1407,10 @@ cargo run --quiet --locked -- --load bipod-v100.json --replay '_l'
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/modifiers/test.sav --seed 42 --replay ']@e3' --save poison-v101.json
-cargo run --quiet --locked -- --load poison-v101.json --replay '@..[@e'
+cargo run --quiet --locked -- --load poison-v101.json --replay '@..[.@e'
 ```
 
-처음에는 항독제가 마비독의 속도 감소량을 30에서 18로 줄여 줍니다. 다시 불러온 뒤 목록을 닫고 두 번 기다렸다가 아래층으로 돌아갑니다. 항독제가 끝나고 아드레날린 후유증이 시작되면 속도가 102에서 60으로, 운반 한도가 53kg에서 37kg으로 떨어집니다.
+처음에는 항독제가 마비독의 속도 감소량을 30에서 18로 줄여 줍니다. 다시 불러온 뒤 목록을 닫고 두 번 기다렸다가 아래층으로 돌아가 한 번 더 기다립니다. 효과는 남은 시간이 0이 된 1초에도 작용합니다. 항독제가 끝나고 아드레날린 후유증이 시작되면 속도가 102에서 60으로, 운반 한도가 53kg에서 37kg으로 떨어집니다.
 
 [효과 규칙](crt-core/src/catalog/status.rs)은 시간제 효과 39종의 힘, 민첩, 지각, 지능과 속도 변화를 읽습니다. [경과 계산](crt-core/src/world/bn_save/modifiers.rs)에서 원본 턴과 신체 부위, 남은 시간, 강도, 특성과 다른 효과가 주는 내성을 반영합니다. 목록을 열거나 다른 항목을 가리키는 동안에는 시간이 흐르지 않습니다.
 
@@ -1490,10 +1490,10 @@ cargo run --quiet --locked -- --campaign --quest-id MISSION_REACH_FEMA_CAMP --re
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/symptoms/test.sav --seed 36 --replay '.@e' --save smoke-v106.json
-cargo run --quiet --locked -- --load smoke-v106.json --replay '@.'
+cargo run --quiet --locked -- --load smoke-v106.json --replay '@..'
 ```
 
-다시 불러와 **@** 로 목록을 닫고 **.** 으로 기다립니다. 이 시드에서는 연기가 사라지는 마지막 1초에 기침하고 지구력이 줄어듭니다. 기침 때문에 0.8초가 더 걸려 경과 시간이 2.8초가 됩니다.
+다시 불러와 **@** 로 목록을 닫고 **.** 으로 두 번 기다립니다. 이 시드에서는 첫 번째 대기에서 기침하고 지구력이 줄어듭니다. 기침 때문에 0.8초가 더 걸려 경과 시간이 2.8초가 됩니다. 연기는 남은 시간이 0인 1초에도 작용하고 두 번째 대기에서 사라집니다.
 
 [증상 규칙](crt-core/src/catalog/status/symptoms.rs)은 건강 목표치, 건강, 갈증, 피로, 통증, 부위 피해, 실신, 진통, 기침, 구토와 지구력에 적용됩니다. [시간 처리](crt-core/src/world/symptoms.rs)는 마지막 1초를 보낸 뒤 효과를 만료합니다. 내성, 강도와 발동 주기는 BN에서 저장한 시각을 기준으로 계산합니다. `tactics.possible_symptoms`는 현재 강도와 내성에서 발생할 수 있는 증상입니다. `needs.effect_symptoms`에는 진통제 수치와 실제로 느끼는 통증, 최근 실신·통증·피해·심한 기침이 발생한 경과 초가 표시됩니다.
 
