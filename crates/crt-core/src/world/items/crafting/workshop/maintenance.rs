@@ -12,7 +12,7 @@ use crate::{
         mend, GunMaintenance, GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep,
         GunService, Usage, WorkReport,
     },
-    world::gates,
+    world::{gates, items::DUSTY},
     GunCondition, Item,
 };
 use anyhow::{ensure, Context, Result};
@@ -134,6 +134,32 @@ impl World<'_> {
                 .any(|f| recipes.fault(f).is_some_and(|f| f.silent))
     }
 
+    /// Whether the gun, or a part fitted to it, is "Dusty". BN's fault is
+    /// SILENT, so the name of the item stays and the client adds the word.
+    pub fn dusty(&self, id: u64) -> bool {
+        self.in_wave(gates::ITEMS_GUN_UPKEEP_CLOG) && self.faults_with_parts(id).contains(DUSTY)
+    }
+
+    /// A type that fits on a gun, also one of another kind with `gunmod_data`.
+    fn mod_type(&self, kind: Item) -> bool {
+        self.map.catalog().gun_mod_stats(kind).is_some()
+            || self
+                .item_definition(kind)
+                .is_some_and(|d| d.kind == "GUNMOD")
+    }
+
+    /// BN `avatar_action::mend` takes any carried item with a fault, so a
+    /// dusty gun mod is also wiped while it is on no gun.
+    pub fn wipes_loose_mod(&self, id: u64, fault: &str) -> bool {
+        self.instance(id)
+            .is_some_and(|it| self.wipes_mod_type(it.kind, fault))
+    }
+
+    /// The same for a saved job, which names the type of its item.
+    pub(super) fn wipes_mod_type(&self, kind: Item, fault: &str) -> bool {
+        self.in_wave(gates::ITEMS_GUN_UPKEEP_CLOG) && fault == DUSTY && self.mod_type(kind)
+    }
+
     /// The most damage that a gun of this type survives, in whole steps.
     pub fn gun_damage_limit(&self, kind: Item) -> Option<u32> {
         let def = self.item_definition(kind)?;
@@ -216,12 +242,11 @@ impl World<'_> {
                 .map(|(method, service)| (method.clone(), service))
                 .collect();
         }
-        if !self.firearm(id) {
-            return Vec::new();
-        }
+        let gun = self.firearm(id);
         let mut options: Vec<_> = self
             .faults_with_parts(id)
             .iter()
+            .filter(|fault| gun || self.wipes_loose_mod(id, fault))
             .filter_map(|fault| Some((fault, recipes.fault(fault)?)))
             .flat_map(|(fault, record)| {
                 record
@@ -270,7 +295,10 @@ impl World<'_> {
         let upkeep = self.gun_upkeep();
         let mut after = None;
         let service = if upkeep {
-            ensure!(self.firearm(id), "select a gun");
+            ensure!(
+                self.firearm(id) || self.wipes_loose_mod(id, method.fault()),
+                "select a gun"
+            );
             ensure!(
                 self.faults_with_parts(id).contains(method.fault()),
                 "gun does not have this fault"
@@ -392,11 +420,15 @@ impl World<'_> {
             return false;
         };
         let type_of = self.item_definition(kind).map(|d| d.kind.as_str());
+        // A bayonet is no GUNMOD by its kind. BN keeps its dust all the same.
+        let dusty_mod = self.in_wave(gates::ITEMS_GUN_UPKEEP_CLOG)
+            && self.mod_type(kind)
+            && state.faults.iter().all(|fault| fault == DUSTY);
         // These are fields of the condition of a gun that can fire.
         let counted =
             self.map.catalog().gun_stats(kind).is_some() && self.gun_reliability_enabled();
         self.gun_upkeep()
-            && matches!(type_of, Some("GUN" | "GUNMOD"))
+            && (matches!(type_of, Some("GUN" | "GUNMOD")) || dusty_mod)
             && state.faults.len() <= MOST_FAULTS
             && state.faults.iter().all(|fault| {
                 recipes.fault(fault).is_some()
@@ -410,7 +442,8 @@ impl World<'_> {
         if !self.gun_cleaner(tool) {
             return None;
         }
-        let dirty = |id: &u64| !self.gun_maintenance_options(*id).is_empty();
+        // BN `GUN_CLEAN` takes a firearm, never a loose gun mod.
+        let dirty = |id: &u64| self.firearm(*id) && !self.gun_maintenance_options(*id).is_empty();
         let mut carried: Vec<u64> = self
             .instances()
             .filter(|it| it.position.is_none())

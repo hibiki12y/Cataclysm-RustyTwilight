@@ -6,6 +6,8 @@ use crt_core::{
 };
 use std::borrow::Cow;
 
+const DUSTY: &str = "fault_gun_clogged";
+
 impl Language {
     /// `item` is the name of the mended item, for a message from the data.
     pub(super) fn maintenance_label<'a>(
@@ -33,6 +35,9 @@ impl Language {
             }
             (Lubricate, false) => self.text("윤활", "Lubricate"),
             (Lubricate, true) => self.text("윤활 완료", "Lubricated"),
+            // BN's obsolete "Dusty" has its own Korean words.
+            (m @ Other { .. }, false) if m.fault() == DUSTY && self.korean() => "먼지 닦기",
+            (m @ Other { .. }, true) if m.fault() == DUSTY && self.korean() => "먼지 닦기 완료",
             // The words of the data are English until they are translated.
             (Other { method: id, .. }, _) => {
                 let Some(data) = recipes.and_then(|r| r.fault_method(method)) else {
@@ -55,7 +60,11 @@ impl Language {
         needs_no_lube: bool,
     ) -> Option<String> {
         let data = recipes.fault_method(method)?;
-        let mut text = data.description.clone();
+        let mut text = if method.fault() == DUSTY && self.korean() {
+            "먼지는 사격에 영향을 주지 않습니다. 폐지된 결함입니다.".into()
+        } else {
+            data.description.clone()
+        };
         let left = fault_left(data.turns_into.as_deref(), needs_no_lube);
         if let Some(next) = left.map(|id| fault_name(recipes, id)) {
             text = format!("{} {next}. {text}", self.text("이후:", "Leaves:"));

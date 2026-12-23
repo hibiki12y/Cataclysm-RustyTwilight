@@ -12,6 +12,8 @@ mod clothing_mods;
 mod combat_tools;
 mod commerce;
 mod crafting;
+/// BN's obsolete fault "Dusty". Only a save holds it and it changes no shot.
+pub(in crate::world) const DUSTY: &str = "fault_gun_clogged";
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;

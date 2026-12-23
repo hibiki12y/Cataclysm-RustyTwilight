@@ -24,7 +24,10 @@ pub(super) use vars::MAX_STATE_BYTES;
 pub(super) use wear::read_shield_side;
 
 use super::StartingItem;
-use crate::{world::Item, Catalog, ItemDefinition};
+use crate::{
+    world::{gates, items::DUSTY, Item, Wave},
+    Catalog, ItemDefinition,
+};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -417,10 +420,14 @@ impl Inventory<'_> {
     /// The faults of a gun or gunmod that `GunCondition` does not hold, on
     /// that item itself.
     fn read_faults(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
-        if !wear::upkeep() || !matches!(row.def.kind.as_str(), "GUN" | "GUNMOD") {
+        let firearm = matches!(row.def.kind.as_str(), "GUN" | "GUNMOD");
+        if !wear::upkeep() || !(firearm || self.dusty_row(row)) {
             return Ok(());
         }
         let mut faults = self.row_faults(row)?;
+        if !firearm {
+            faults.retain(|id| id == DUSTY);
+        }
         let recipes = self.data.recipe_catalog()?;
         let found = faults.len();
         faults.retain(|id| recipes.fault(id).is_some());
@@ -445,6 +452,18 @@ impl Inventory<'_> {
             gear.native.get_or_insert_with(Default::default).faults = faults;
         }
         Ok(())
+    }
+
+    /// Whether this gun or gun mod has BN's fault "Dusty". A mod can be of
+    /// another kind than GUNMOD. The row is read leniently, so no save that
+    /// loaded before is refused.
+    fn dusty_row(&self, row: &Row<'_>) -> bool {
+        Wave::CURRENT.reaches(gates::ITEMS_GUN_UPKEEP_CLOG)
+            && (matches!(row.def.kind.as_str(), "GUN" | "GUNMOD")
+                || self.data.gun_mod_stats(row.kind).is_some())
+            && row.raw["faults"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|id| id == DUSTY))
     }
 
     /// The faults of the item, and of its factory parts, which have no
