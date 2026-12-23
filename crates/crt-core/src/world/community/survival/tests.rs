@@ -1,1 +1,327 @@
-//! Planned for the package `npc-survival`.
+//! A made-up camp with a medic and a cook, so that no edit of the BN data
+//! changes a result.
+use super::super::body::{Profile, Rules};
+use super::super::features::tests::{bytes, load, refusal};
+use super::super::*;
+use crate::{vehicles::VehicleCatalog, Action, Calendar, Catalog, MapSpec, Wave};
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+fn data() -> &'static (Catalog, CommunityCatalog) {
+    static DATA: OnceLock<(Catalog, CommunityCatalog)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let things = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"COMESTIBLE","comestible_type":"FOOD","id":"ration","name":"ration","volume":"250 ml","weight":"100 g","calories":300,"quench":20,"price":100},
+            {"type":"COMESTIBLE","comestible_type":"MED","id":"bandages","name":"bandage","volume":"250 ml","weight":"70 g","charges":3,"stack_size":9,
+                "price":200,"use_action":{"type":"heal","bandages_power":4,"bleed":0.9,"move_cost":300}},
+            {"type":"COMESTIBLE","comestible_type":"MED","id":"aspirin","name":"aspirin","volume":"250 ml","weight":"1 g","charges":20,"stack_size":200,
+                "price":500,"healthy":-1,"use_action":{"type":"consume_drug","activation_message":"ok","effects":[{"id":"pkill1","duration":720}]}},
+            {"type":"ARMOR","id":"pack","name":"pack","volume":"2 L","weight":"600 g","covers":["torso"],"coverage":15,"storage":"2 L","price":500},
+            {"type":"GENERIC","id":"coin","name":"coin","volume":"10 ml","weight":"10 g","price":100},
+            {"type":"GENERIC","id":"pebble","name":"pebble","volume":"10 ml","weight":"10 g","price":10},
+            {"type":"GENERIC","id":"anvil","name":"anvil","volume":"20 L","weight":"9 kg","price":10000},
+            {"type":"effect_type","id":"bleed","name":["Bleeding"],"rating":"bad","max_intensity":3},
+            {"type":"effect_type","id":"bandaged","name":["Bandaged"],"rating":"good","int_dur_factor":"6 h","max_intensity":16,"max_duration":"4 d"},
+            {"type":"effect_type","id":"disinfected","name":["Disinfected"],"rating":"good","int_dur_factor":"6 h","max_intensity":16,"max_duration":"4 d"},
+            {"type":"effect_type","id":"pkill1","max_duration":"4 m"}
+        ]);
+        let people = json!([
+            {"type":"skill","id":"firstaid","name":{"str":"first aid"}},
+            {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc_class","id":"medic","name":"medic","job_description":"medic",
+                "skills":[{"skill":"firstaid","level":{"constant":2}}]},
+            {"type":"npc","id":"cook","name_suffix":"cook","class":"helper","faction":"camp"},
+            {"type":"npc","id":"doc","name_suffix":"doc","class":"medic","faction":"camp"}
+        ]);
+        (
+            Catalog::from_json(&things.to_string()).unwrap(),
+            CommunityCatalog::from_json(&people.to_string()).unwrap(),
+        )
+    })
+}
+
+fn at(x: u16, y: u16) -> Point {
+    Point { x, y }
+}
+
+fn camp(wave: Option<Wave>) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["..............","..............",".............."],"fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(&data().0).unwrap(), at(0, 1)).unwrap();
+    w.enable_community(&data().1).unwrap();
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
+    let cars = VehicleCatalog::from_json("[]").unwrap();
+    w.enable_vehicles(&cars, Calendar::default()).unwrap();
+    w
+}
+
+/// A resident who carries one thing of each of `carried`.
+fn add(w: &mut World<'static>, template: &str, place: Point, duty: Duty, carried: &[&str]) -> u32 {
+    let id = w.spawn_npc(template, place).unwrap();
+    let carried: Vec<_> = carried
+        .iter()
+        .map(|kind| {
+            let item = w.place_single_by_id(at(0, 0), kind).unwrap();
+            w.store_cargo(item).unwrap();
+            item
+        })
+        .collect();
+    // A new resident has goods of its own.
+    let npc = w.npc_mut(id);
+    npc.stock.clear();
+    npc.duty = duty;
+    npc.gear = (!carried.is_empty()).then(|| NpcGear {
+        carried,
+        ..NpcGear::default()
+    });
+    id
+}
+
+/// `advance_time` takes moves, a hundred to the second.
+fn pass(w: &mut World<'_>, seconds: u32) {
+    w.advance_time(seconds * 100).unwrap();
+}
+
+fn stock(w: &mut World<'_>, id: u32, name: &str, count: u16) {
+    w.npc_mut(id).stock.insert(name.to_owned(), count);
+}
+
+fn wait(w: &mut World<'_>, turns: u32) {
+    for _ in 0..turns {
+        w.apply(Action::Wait);
+    }
+}
+
+fn npc<'w>(w: &'w World<'_>, id: u32) -> &'w Npc {
+    w.npc(id).unwrap()
+}
+
+fn state(w: &World<'_>, id: u32) -> Value {
+    serde_json::to_value(&npc(w, id).features.survival).unwrap()
+}
+
+/// What: a resident heals in sleep and not awake, and a part that did not
+/// heal gets one point at midnight. Why: BN `regen` and
+/// `enforce_minimum_healing`. How: run five-minute ticks with a fresh body.
+#[test]
+fn residents_heal_asleep_and_get_one_point_a_day() {
+    let mut w = camp(Some(Wave::CURRENT));
+    let id = add(&mut w, "cook", at(5, 1), Duty::Follow, &[]);
+    stock(&mut w, id, "ration", 200);
+    w.npc_mut(id).hp = 50;
+    for _ in 0..23 {
+        w.npc_mut(id).needs.fatigue = 0;
+        pass(&mut w, 3600);
+    }
+    assert_eq!(npc(&w, id).hp, 50, "awake");
+    w.npc_mut(id).needs.fatigue = 0;
+    pass(&mut w, 3600);
+    assert_eq!(npc(&w, id).hp, 51, "midnight");
+    // 0.051 HP in each of 400 ticks of sleep are 20 points.
+    for _ in 0..200 {
+        w.npc_mut(id).needs.fatigue = 1000;
+        pass(&mut w, 600);
+    }
+    let gained = npc(&w, id).hp - 51;
+    assert!((10..=34).contains(&gained), "asleep gained {gained}");
+}
+
+/// What: a resident bandages itself without first aid skill and uses one
+/// charge. Why: BN `heal_actor` on itself, the level comes from the item and
+/// lasts six hours each. How: hurt one below 80 % and wait.
+#[test]
+fn a_hurt_resident_bandages_itself_with_one_charge() {
+    let start = || {
+        let mut w = camp(Some(Wave::CURRENT));
+        let id = add(&mut w, "cook", at(5, 1), Duty::Follow, &[]);
+        stock(&mut w, id, "bandages", 2);
+        w
+    };
+    let mut w = start();
+    w.npc_mut(1).hp = 60;
+    wait(&mut w, 40);
+    assert_eq!(npc(&w, 1).stock["bandages"], 1);
+    let saved = state(&w, 1);
+    assert_eq!(saved["opened"], json!({"bandages": 2}));
+    let dressing = &saved["dressings"]["0"];
+    assert_eq!(dressing["bandage_wounds"], 24);
+    let left = dressing["bandaged_until"].as_u64().unwrap() - w.elapsed_moves;
+    assert!(left > 86_300 * 100 && left <= 86_400 * 100, "{left}");
+    // The bandage goes on after a load, in the same way.
+    let mut loaded = load(start(), &bytes(&w)).unwrap();
+    assert_eq!(bytes(&loaded), bytes(&w));
+    for w in [&mut w, &mut loaded] {
+        pass(w, 3600);
+    }
+    assert_eq!(bytes(&loaded), bytes(&w));
+    let reason = refusal(start(), &w, "/features/survival/opened/bandages", json!(3));
+    assert_eq!(reason, "invalid resident survival state");
+    let reason = refusal(start(), &w, "/features/survival/dressings/0/bandage_wounds", json!(900));
+    assert_eq!(reason, "invalid resident survival state");
+    let reason = refusal(start(), &w, "/features/survival/mended", json!(2));
+    assert_eq!(reason, "invalid resident survival state");
+}
+
+/// What: care for others needs first aid 1. Why: BN `address_needs` treats an
+/// ally only with the skill. How: a hurt ally beside a cook and then a medic.
+#[test]
+fn only_a_resident_with_first_aid_treats_an_ally() {
+    for (template, treats) in [("cook", false), ("doc", true)] {
+        let mut w = camp(Some(Wave::CURRENT));
+        let helper = add(&mut w, template, at(5, 1), Duty::Follow, &["bandages"]);
+        let hurt = add(&mut w, "cook", at(8, 1), Duty::Follow, &[]);
+        w.npc_mut(hurt).hp = 40;
+        wait(&mut w, 60);
+        assert_eq!(
+            npc(&w, hurt).features.survival.is_some(),
+            treats,
+            "{template} {}",
+            state(&w, hurt)
+        );
+        // The only bandage of the medic is gone.
+        let used = if treats {
+            json!({"spent": [1]})
+        } else {
+            Value::Null
+        };
+        assert_eq!(state(&w, helper), used, "{template}");
+        if treats {
+            assert_eq!(state(&w, hurt)["dressings"]["0"]["bandage_wounds"], 44);
+        }
+    }
+}
+
+/// What: a thirsty or hungry resident eats what it has, and thirst grows at a
+/// quarter of the survivor's rate. A stranger without food does not starve.
+/// Why: BN `consume_food` and `update_body` of NPCs. How: compare needs.
+#[test]
+fn residents_eat_and_strangers_do_not_starve() {
+    let mut w = camp(Some(Wave::CURRENT));
+    let mate = add(&mut w, "cook", at(5, 1), Duty::Follow, &["ration"]);
+    let stranger = add(&mut w, "cook", at(9, 1), Duty::Guard, &[]);
+    pass(&mut w, 3 * 3600);
+    // A quarter of one point in each of 36 ticks, rounded at random.
+    let thirst = npc(&w, mate).needs.thirst;
+    assert!((3..=16).contains(&thirst), "{thirst}");
+    // BN eats no ration of 34 units while less than that is missing.
+    w.npc_mut(mate).needs.thirst = 200;
+    w.npc_mut(mate).needs.stored_kcal = 14_000;
+    w.npc_mut(stranger).needs.thirst = 1100;
+    pass(&mut w, 300);
+    assert!(npc(&w, mate).needs.thirst < 200);
+    assert_eq!(npc(&w, mate).gear, None);
+    assert_eq!(state(&w, mate)["spent"].as_array().unwrap().len(), 1);
+    assert!(npc(&w, stranger).alive());
+    assert_eq!(npc(&w, stranger).needs.thirst, 0);
+    let again = || {
+        let mut w = camp(Some(Wave::CURRENT));
+        add(&mut w, "cook", at(5, 1), Duty::Follow, &["ration"]);
+        add(&mut w, "cook", at(9, 1), Duty::Guard, &[]);
+        w
+    };
+    assert_eq!(bytes(&load(again(), &bytes(&w)).unwrap()), bytes(&w));
+}
+
+fn pickers(allow: bool, duty: Duty) -> World<'static> {
+    let mut w = camp(Some(Wave::CURRENT));
+    let id = add(&mut w, "cook", at(5, 1), duty, &[]);
+    let pack = w.place_single_by_id(at(0, 0), "pack").unwrap();
+    w.store_cargo(pack).unwrap();
+    let npc = w.npc_mut(id);
+    npc.gear.get_or_insert_with(Default::default).worn = vec![pack];
+    if allow {
+        let mut rules = Rules::default();
+        rules.on.insert(AllyRule::AllowPickUp);
+        npc.features.profile = Some(Box::new(Profile {
+            rules: Some(rules),
+            ..Profile::default()
+        }));
+    }
+    w
+}
+
+/// What: who picks up, and what. Why: BN `find_item` asks allies for the rule,
+/// takes only what is worth more than 20 and fits weight and volume. How:
+/// lay down a coin, a pebble and an anvil near a follower and a stranger.
+#[test]
+fn pickup_needs_the_rule_for_allies_and_keeps_the_limits() {
+    for (allow, duty, takes) in [
+        (false, Duty::Follow, false),
+        (true, Duty::Follow, true),
+        (false, Duty::Guard, true),
+    ] {
+        let mut w = pickers(allow, duty);
+        let [coin, pebble, anvil] = ["coin", "pebble", "anvil"]
+            .map(|kind| w.place_single_by_id(at(8, 1), kind).unwrap());
+        wait(&mut w, 20);
+        let carried = &npc(&w, 1).gear.as_ref().unwrap().carried;
+        assert_eq!(carried.contains(&coin), takes, "{allow} {duty:?}");
+        assert!(!carried.contains(&pebble) && !carried.contains(&anvil));
+        if takes {
+            assert_eq!(state(&w, 1)["found"], json!([coin]));
+            let loaded = load(pickers(allow, duty), &bytes(&w)).unwrap();
+            assert_eq!(bytes(&loaded), bytes(&w));
+            let reason = refusal(
+                pickers(allow, duty),
+                &w,
+                "/features/survival/found",
+                json!([coin, coin]),
+            );
+            // The gear no longer matches what the feature repeats.
+            assert_eq!(reason, "invalid NPC statistics");
+        }
+    }
+}
+
+/// What: damage gives pain, pain fades and a painkiller is taken at 15. Why:
+/// BN `apply_damage`, `regen` and `address_needs`. How: hurt a resident.
+#[test]
+fn pain_is_felt_saved_and_treated() {
+    let start = || {
+        let mut w = camp(Some(Wave::CURRENT));
+        let id = add(&mut w, "cook", at(5, 1), Duty::Follow, &[]);
+        stock(&mut w, id, "aspirin", 1);
+        w
+    };
+    let mut w = start();
+    w.hurt_npc(1, 40);
+    // A fifth of a bash and half of the damage.
+    assert_eq!(w.resident_pain(1), (28, 0));
+    assert_eq!(bytes(&load(start(), &bytes(&w)).unwrap()), bytes(&w));
+    wait(&mut w, 30);
+    assert_eq!(state(&w, 1)["opened"], json!({"aspirin": 19}));
+    assert!(state(&w, 1)["doses"]["pkill1"].is_object());
+    let mut loaded = load(start(), &bytes(&w)).unwrap();
+    for w in [&mut w, &mut loaded] {
+        pass(w, 900);
+    }
+    assert_eq!(bytes(&loaded), bytes(&w));
+    let (pain, _) = w.resident_pain(1);
+    assert!(pain < 28, "{pain}");
+    let reason = refusal(start(), &w, "/features/survival/painkiller", json!("x"));
+    assert!(!reason.is_empty());
+}
+
+/// What: a campaign from before this release has none of it. Why: released
+/// saves replay unchanged. How: the same hurt resident without the wave.
+#[test]
+fn an_earlier_campaign_does_not_change() {
+    for wave in [None, Wave::of_release("0.209.0")] {
+        let mut w = camp(wave);
+        let id = add(&mut w, "cook", at(5, 1), Duty::Follow, &["bandages"]);
+        stock(&mut w, id, "aspirin", 1);
+        w.hurt_npc(id, 40);
+        w.place_single_by_id(at(8, 1), "coin").unwrap();
+        wait(&mut w, 40);
+        pass(&mut w, 86_400);
+        assert!(!bytes(&w).contains("survival"));
+        assert_eq!(npc(&w, id).stock["aspirin"], 1);
+        assert_eq!(npc(&w, id).hp, 44);
+    }
+}

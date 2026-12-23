@@ -509,7 +509,7 @@ impl<'a> World<'a> {
         let levels = self
             .community
             .as_ref()
-            .and_then(|c| c.teacher_levels(npc))
+            .and_then(|c| c.skill_levels(npc, c.teacher_seed.unwrap_or(0)))
             .and_then(|mut rows| rows.find(|row| row.0 == "firstaid"));
         levels.map_or(0, |row| row.2)
     }
@@ -1214,8 +1214,12 @@ impl<'a> World<'a> {
                 if !npc.gear.as_ref()?.carried.contains(&id) {
                     return None;
                 }
-                let temperature =
-                    self.food_temperature_at(&npc.zone, Some(npc.position), false);
+                // A world without weather has no temperature of the air.
+                let temperature = if self.weather().is_some() {
+                    self.food_temperature_at(&npc.zone, Some(npc.position), false)
+                } else {
+                    crate::FoodStorage::Ambient.at(20., false)
+                };
                 let food = self.cargo_food(id, temperature)?;
                 let serving = crate::world::consumption::Serving {
                     item: Some(id),
