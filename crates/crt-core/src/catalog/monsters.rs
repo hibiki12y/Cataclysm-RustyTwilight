@@ -381,6 +381,8 @@ impl MonsterDefinition {
         }
         guns::gun_attacks(record, &mut self.guns)?;
         self.tactics.apply(record)?;
+        self.tactics.declare(record);
+        self.traits.apply(record)?;
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);
         self.life.apply(record)?;
@@ -586,8 +588,18 @@ impl Sources {
         struct Species {
             flags: BTreeSet<String>,
             fear: BTreeSet<String>,
+            temper: traits::Temper,
         }
         let species = self.species.resolve(|s: &mut Species, src| {
+            let inherited = src.parent.is_some();
+            traits::triggers(
+                &src.record,
+                "anger_triggers",
+                inherited,
+                &mut s.temper.anger,
+            )?;
+            let placate = &mut s.temper.placate;
+            traits::triggers(&src.record, "placate_triggers", inherited, placate)?;
             tags(&src.record, "flags", &mut s.flags)?;
             tags(&src.record, "fear_triggers", &mut s.fear)
         })?;
@@ -604,6 +616,9 @@ impl Sources {
                 if let Some(s) = species.get(group) {
                     definition.flags.extend(s.flags.iter().cloned());
                     definition.fear_triggers.extend(s.fear.iter().cloned());
+                    let temper = &mut definition.traits.temper;
+                    temper.anger.extend(s.temper.anger.iter().cloned());
+                    temper.placate.extend(s.temper.placate.iter().cloned());
                 }
             }
             definition.player_relation = factions
@@ -736,6 +751,7 @@ impl super::Catalog {
             fields.remove("default_faction");
             fields.remove("harvest");
             def.apply(row)?;
+            def.tactics.resolve_declared(&BTreeMap::new());
             id.clone_into(&mut def.id);
             self.monsters.later.insert(id.to_owned(), def);
         }
@@ -797,6 +813,8 @@ impl super::Catalog {
                 if row.get("copy-from").is_some() {
                     def.apply(&row)?;
                 }
+                // A summoned creature has only attacks of C++ functions.
+                def.tactics.resolve_declared(&BTreeMap::new());
                 id.clone_into(&mut def.id);
                 if !self.has_monster(id) {
                     self.late.monsters.insert(id.to_owned());

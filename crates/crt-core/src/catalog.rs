@@ -492,6 +492,11 @@ impl Catalog {
         known.or_else(|| monsters.later.get(id))
     }
 
+    /// The creatures that only spells of a later wave call.
+    pub(crate) fn later_monsters(&self) -> impl Iterator<Item = &MonsterDefinition> {
+        self.monsters.later.values()
+    }
+
     /// Concrete monster definitions, sorted by their BN ids.
     pub fn monster_definitions(&self) -> impl ExactSizeIterator<Item = &MonsterDefinition> {
         self.monsters.definitions.values()
@@ -1092,6 +1097,7 @@ impl Sources {
                 .tactics
                 .resolve_profiles(&self.attack_definitions)
                 .with_context(|| format!("special attacks of {}", monster.id))?;
+            monster.tactics.resolve_declared(&self.attack_definitions);
         }
         ensure!(
             !self.terrain.is_empty()
