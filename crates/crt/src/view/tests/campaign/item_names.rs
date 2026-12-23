@@ -236,6 +236,49 @@ fn an_action_with_its_own_report_still_names_a_vanished_item() {
     }
 }
 
+/// BN writes "sawn-off" for a short barrel and "pistol" for a short stock
+/// before the name of the gun. Import a save with such guns and read the
+/// carried list and the inventory: a label replaces the name of the type, and
+/// the two words stay before it.
+#[test]
+fn a_sawn_gun_is_named_as_bn_does() {
+    let mut s = hammers_and("sawn", |save| {
+        let gun = |parts: &[&str], vars| {
+            let parts: Vec<_> = parts.iter().map(|id| json!({"typeid": id})).collect();
+            json!({"typeid":"shotgun_d","contents":{"items":parts},"item_vars":vars})
+        };
+        save["player"]["inv"] = json!([
+            gun(&["stock_small", "barrel_small"], json!({})),
+            gun(&["barrel_small"], json!({"item_label":"Bess"})),
+        ]);
+    });
+    let id = id_of(&s, "shotgun_d", 0);
+    for (language, name) in [
+        (Language::Ko, "총열 자른 개머리 자른 총"),
+        (Language::En, "sawn-off pistol gun"),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let item = view.own_name(&s.mission.world, id, language.text("총", "gun"));
+        assert_eq!(item.fit(80), name);
+    }
+    let labelled = id_of(&s, "shotgun_d", 1);
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let item = view.own_name(&s.mission.world, labelled, "gun");
+    assert_eq!(item.fit(80), "sawn-off Bess");
+    // The smallest screen cuts the long name after the first words.
+    s.key(';').unwrap();
+    shows(&s, &[("총열 자른 ", "sawn-off "), ("Bess", "Bess")]);
+    s.key(';').unwrap();
+    s.key('i').unwrap();
+    shows(&s, &[("총열 자른 ", "sawn-off ")]);
+}
+
 /// BN puts what fire has done before the name of an item: "badly burnt" from
 /// one point for each 125 ml of a large thing, "burnt" for less and for small
 /// things. Import damaged items and read the pack in both languages, also

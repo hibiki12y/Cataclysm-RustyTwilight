@@ -473,7 +473,7 @@ impl World<'_> {
 
     /// BN moves of work in 100 moves of world time, at most once for each 100
     /// moves of work. A pause keeps it until the clock has gone on.
-    fn work_rate(&self, job: &Job, work: &Work) -> u32 {
+    pub(in crate::world) fn work_rate(&self, job: &Job, work: &Work) -> u32 {
         if let Some(beat) = work.beat.filter(|beat| beat.at == self.elapsed_moves) {
             return beat.rate;
         }

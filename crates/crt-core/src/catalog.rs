@@ -17,7 +17,7 @@ mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
-mod cutting;
+pub(crate) mod cutting;
 mod descriptions;
 pub use descriptions::Described;
 mod dreams;
@@ -822,7 +822,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key) || matches!(key, "harvest_by_season" | "oxytorch" | "pry")
+    described(key) || matches!(key, "harvest_by_season" | "pry")
 }
 
 #[derive(Default, Deserialize)]

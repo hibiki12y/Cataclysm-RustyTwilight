@@ -11,7 +11,7 @@ use super::{
     ammunition::{Installed, Load},
     Batch, Ground, Item, Items, LiquidStack, World,
 };
-use crate::{fingerprint::Fingerprint, world::gates, BodyPart, Catalog, Map, Point, Side};
+use crate::{fingerprint::Fingerprint, gates, BodyPart, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
@@ -347,6 +347,15 @@ impl World<'_> {
                     data.gun_stats(kind).map(|g| &g.mounts),
                     definition.map(|d| &d.weapon_categories),
                 ))?;
+                // What the sizes of a sawn gun read besides the above.
+                if self.in_wave(gates::ITEMS_METAL_CUTTING) {
+                    let part = data.gun_mod_stats(kind).is_some();
+                    let bare = definition.is_some_and(|d| part && d.no_volume);
+                    let old = data.gun_stats(kind).map_or(0, |g| g.mounts.old_barrel_ml);
+                    if bare || old > 0 {
+                        hash.record(&(bare, old))?;
+                    }
+                }
             }
             if self.gun_reliability_enabled() {
                 hash.record(&(
@@ -384,6 +393,10 @@ impl World<'_> {
                         (d.tool_capacity, d.tool_initial, &d.tool_cells),
                         (&d.revert_to, &d.flags, active::refusal(d)),
                     ))?;
+                    let cells = self.cells_of(d);
+                    if d.tool_cells.is_empty() && !cells.is_empty() {
+                        hash.record(&("BN gas cells", cells))?;
+                    }
                 }
             }
             if self.grades_shots() {
@@ -697,7 +710,7 @@ impl World<'_> {
             self.active_tools_enabled()
                 && !installed
                 && active::is_tool(def)
-                && active::cannot_run(def).is_none()
+                && active::cannot_run(def, self.cells_of(def)).is_none()
                 && active::left_running(self.map.catalog(), self.item_id(kind)),
             "this item cannot run"
         );
@@ -795,7 +808,7 @@ impl World<'_> {
         let salvaged = self.death_effects_enabled();
         // A running tool holds the cell that powers it.
         let tool = data.definition_for_item(batch.kind).filter(|d| {
-            active::takes_cell(d)
+            active::takes_cell(d, self.cells_of(d))
                 && rec
                     .object
                     .native
@@ -808,16 +821,22 @@ impl World<'_> {
             !draws || rec.magazine.is_some(),
             "a running tool without its cell"
         );
+        // The gas of a tank in a running tool is saved as the load.
+        let mut load = rec.load.as_ref();
         if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
+            let gas = def.tool_cells.is_empty();
             ensure!(
-                batch.units() == 1 && rec.load.is_none() && rec.loose.is_none(),
+                batch.units() == 1 && (gas || rec.load.is_none()) && rec.loose.is_none(),
                 "unexpected ammunition state"
             );
             let cell = self.restore_object(mag, ids, true)?;
             ensure!(
-                def.tool_cells.contains(&mag.kind) && cell.stored_charges.is_some(),
+                self.cells_of(def).contains(&mag.kind) && cell.stored_charges.is_some() != gas,
                 "invalid cell of a running tool"
             );
+            if let Some((name, rounds)) = load.take() {
+                self.restore_gas(mag.id, cell.kind, name, *rounds)?;
+            }
             self.items.ammo.installed.insert(
                 id,
                 Installed {
@@ -830,7 +849,7 @@ impl World<'_> {
         // By-products of construction merge into stacks above the pack size.
         let built = self.settlement_enabled()
             && self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
-        if rec_magazine.is_some() || rec.load.is_some() {
+        if rec_magazine.is_some() || load.is_some() {
             let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
                 (self.ranged_enabled() || salvaged && detached) && batch.units() == 1,
@@ -882,7 +901,7 @@ impl World<'_> {
             }
             self.items.ammo.mods.insert(id, mods);
         }
-        let configured = data.assembled_gun(batch.kind, &self.mod_kinds(id), self.gun_mod_rules());
+        let configured = self.assembled(batch.kind, &self.mod_kinds(id));
         ensure!(
             rec.gun_mods.is_empty() || configured.is_ok(),
             "incompatible gun modifications"
@@ -930,7 +949,7 @@ impl World<'_> {
                 },
             );
         }
-        if let Some((name, rounds)) = &rec.load {
+        if let Some((name, rounds)) = load {
             let ammo = resolve(data, name)?;
             let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
             let capacity = if let Some(gun) = gun {

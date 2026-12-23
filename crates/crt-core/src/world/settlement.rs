@@ -9,7 +9,7 @@ mod bathing;
 mod climb;
 mod construction;
 mod crops;
-mod cutting;
+pub(in crate::world) mod cutting;
 mod deployables;
 pub(super) mod examine;
 mod fluid;
@@ -320,6 +320,9 @@ impl<'a> World<'a> {
         let mut rules = data.site_hash(calendar)?;
         if self.in_wave(smash::WAVE) {
             rules = data.smash_hash(rules)?;
+        }
+        if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
+            rules = data.cutting_hash(rules)?;
         }
         if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
             rules = data.clearing_hash(rules)?;

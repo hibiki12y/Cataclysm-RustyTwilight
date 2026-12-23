@@ -350,7 +350,7 @@ impl<'a> World<'a> {
             return Some((id, cell.1));
         }
         let kind = self.items.batch(id)?.1.kind;
-        self.power_from(id, &self.item_definition(kind)?.tool_cells)
+        self.power_from(id, self.cells_of(self.item_definition(kind)?))
     }
 
     /// The same with the given cell types, for tools whose cells BN extends
@@ -366,7 +366,10 @@ impl<'a> World<'a> {
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
-            .filter_map(|(cell, _)| Some((cell, self.battery(cell)?.charges)))
+            .filter_map(|(cell, _)| {
+                let level = self.battery(cell).map(|battery| battery.charges);
+                Some((cell, level.or_else(|| self.gas_level(cell))?))
+            })
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
     }
 
@@ -379,6 +382,13 @@ impl<'a> World<'a> {
         if self.tool_charges(holder).is_some_and(|n| n >= charges) {
             self.spend_tool_charges(holder, charges);
             return true;
+        }
+        if let Some(level) = self.gas_level(holder) {
+            let enough = level >= charges;
+            if enough {
+                self.set_gas_level(holder, level - charges);
+            }
+            return enough;
         }
         self.change_battery(holder, charges, false).is_ok()
     }

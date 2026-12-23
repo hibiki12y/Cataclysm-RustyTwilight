@@ -189,10 +189,24 @@ impl View {
             let craft = state?.craft.as_deref()?;
             Some(self.language.unfinished_name(world, craft))
         };
+        let sawn = |part: &str| {
+            let data = world.map().catalog();
+            let kind = data.item_kind(part);
+            world.gun_mods(id).any(|(_, k)| Some(k) == kind)
+        };
+        // A label replaces the name alone, so these stay before it.
+        let mut name = label(world, id)
+            .or_else(unfinished)
+            .unwrap_or_else(|| plain.to_owned());
+        // BN puts both before the name, the barrel first.
+        if sawn("stock_small") {
+            name.insert_str(0, self.language.text("개머리 자른 ", "pistol "));
+        }
+        if sawn("barrel_small") {
+            name.insert_str(0, self.language.text("총열 자른 ", "sawn-off "));
+        }
         let mut item = ItemName {
-            name: label(world, id)
-                .or_else(unfinished)
-                .unwrap_or_else(|| plain.to_owned()),
+            name,
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),

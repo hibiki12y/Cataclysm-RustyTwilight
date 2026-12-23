@@ -11,6 +11,8 @@ mod deconstruct;
 mod dialogue_topics;
 #[path = "../loot_sorting.rs"]
 mod loot_sorting;
+#[path = "../metal_cutting.rs"]
+mod metal_cutting;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]

@@ -471,7 +471,7 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = data.assembled_gun(kind, &parts, world.gun_mod_rules());
+        let configured = world.assembled(kind, &parts);
         if !parts.is_empty() {
             ensure!(
                 world.gun_mods_enabled()
