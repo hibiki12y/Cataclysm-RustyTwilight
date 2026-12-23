@@ -229,6 +229,7 @@ pub struct Catalog {
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
+    loot: std::sync::OnceLock<crate::LootCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
@@ -391,6 +392,16 @@ impl Catalog {
         let root = self.source().context("vehicle data directory is missing")?;
         let catalog = crate::vehicles::VehicleCatalog::load_layers(root, &self.mod_files)?;
         Ok(self.vehicles.get_or_init(|| catalog))
+    }
+
+    /// The kinds of loot zones and what decides where an item belongs.
+    pub fn loot_catalog(&self) -> Result<&crate::LootCatalog> {
+        if let Some(catalog) = self.loot.get() {
+            return Ok(catalog);
+        }
+        let root = self.source().context("zone data directory is missing")?;
+        let catalog = crate::LootCatalog::load_layers(root, &self.mod_files)?;
+        Ok(self.loot.get_or_init(|| catalog))
     }
 
     pub fn terrain(&self, id: &str) -> Option<&Definition> {
@@ -934,6 +945,7 @@ impl Sources {
             recipes: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
+            loot: Default::default(),
             monster_guns: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,

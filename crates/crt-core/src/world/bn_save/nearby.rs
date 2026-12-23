@@ -31,6 +31,7 @@ mod vehicles;
 mod wiring;
 use super::{items::MAX_STATE_BYTES, BnSave, Inventory, StartingItem, World, LIMIT};
 use crate::map::conditions::{Conditions, LoadedField};
+use crate::world::loot_zones::LootZones;
 use crate::{Catalog, Cell, Map, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -556,6 +557,7 @@ impl BnSave {
         save.read_native_play(&body, data);
         save.read_animal_work(&body["player"], data);
         save.read_rider_change(&body, data);
+        save.loot_zones = LootZones::beside(path, data, &mut save.warnings)?;
         if let Some(lesson) = save.native_lesson() {
             if !data
                 .community_catalog()?

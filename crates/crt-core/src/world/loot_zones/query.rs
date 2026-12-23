@@ -1,0 +1,397 @@
+//! What a square is for and where an item belongs, as in zone_manager. BN
+//! keeps a cache of squares for the zones that are switched on. Some
+//! questions use it and others look at every zone, and both are kept here.
+use super::{LootZone, World, ZoneOptions, ZoneSquare, YOUR_FOLLOWERS};
+use crate::{Catalog, Corpse, FoodStorage, FoodTemperature, Freshness, Item};
+use std::collections::BTreeSet;
+
+/// zone_manager::MAX_DISTANCE.
+const RANGE: u32 = 10;
+
+/// What the zones and their filters look at in one item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LootItem {
+    item: Item,
+    /// The first thing in a container, which gives the category.
+    front: Item,
+    name: String,
+    note: Option<String>,
+    corpse: bool,
+    drink: bool,
+    /// It rots where it lies. A sealed can stops that.
+    perishable: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneSearch<'s> {
+    pub from: &'s ZoneSquare,
+    pub range: u32,
+    /// Look at other floors of the same area too.
+    pub any_floor: bool,
+    pub faction: &'s str,
+}
+
+impl<'s> ZoneSearch<'s> {
+    /// The zones of the player on this floor within ten squares.
+    pub fn new(from: &'s ZoneSquare) -> Self {
+        Self {
+            from,
+            range: RANGE,
+            any_floor: false,
+            faction: YOUR_FOLLOWERS,
+        }
+    }
+}
+
+/// The distance over squares and floors. None in different areas.
+fn distance(a: &ZoneSquare, b: &ZoneSquare) -> Option<u32> {
+    let apart = (0..3).map(|i| a.at[i].abs_diff(b.at[i])).max()?;
+    (a.map == b.map).then_some(apart)
+}
+
+fn contains(text: &str, wanted: &str) -> bool {
+    text.to_lowercase().contains(&wanted.to_lowercase())
+}
+
+impl LootZone {
+    /// zone_data::has_inside.
+    pub fn contains(&self, square: &ZoneSquare) -> bool {
+        self.map == square.map && self.covers(square.at, false)
+    }
+
+    /// Whether BN's cache lists the square for this kind and faction.
+    fn marks(&self, kind: &str, square: &ZoneSquare, faction: &str) -> bool {
+        self.enabled
+            && self.faction == faction
+            && self.kinds().any(|own| own == kind)
+            && self.map == square.map
+            && self.covers(square.at, true)
+    }
+}
+
+impl World<'_> {
+    /// The last zone on a square, whoever owns it. It counts even when it
+    /// is switched off.
+    pub fn loot_zone_at(&self, square: &ZoneSquare) -> Option<&LootZone> {
+        self.loot_zones()
+            .filter(|zone| zone.contains(square))
+            .last()
+    }
+
+    /// The first zone of this kind on a square, whoever owns it. It counts
+    /// even when it is switched off.
+    pub fn loot_zone_of(&self, kind: &str, square: &ZoneSquare) -> Option<&LootZone> {
+        self.loot_zones()
+            .find(|zone| zone.contains(square) && zone.kinds().any(|own| own == kind))
+    }
+
+    /// Whether a zone of this kind that is switched on covers the square.
+    pub fn has_loot_zone(&self, kind: &str, square: &ZoneSquare, faction: &str) -> bool {
+        self.loot_zones()
+            .any(|zone| zone.marks(kind, square, faction))
+    }
+
+    /// Whether the search reaches a square of this kind. With an item, the
+    /// square must also take it if it belongs to a zone with a filter.
+    pub fn loot_zone_near(&self, kind: &str, search: ZoneSearch, item: Option<&LootItem>) -> bool {
+        self.near(kind, search, item).next().is_some()
+    }
+
+    /// All squares that the search reaches, in the order of area, column,
+    /// row and floor.
+    pub fn loot_squares_near(
+        &self,
+        kind: &str,
+        search: ZoneSearch,
+        item: Option<&LootItem>,
+    ) -> BTreeSet<ZoneSquare> {
+        self.near(kind, search, item).collect()
+    }
+
+    /// The nearest square of this kind on any floor. Among equal distances
+    /// BN takes any; here it is the first in the order of the squares.
+    pub fn nearest_loot_zone(
+        &self,
+        kind: &str,
+        from: &ZoneSquare,
+        range: u32,
+    ) -> Option<ZoneSquare> {
+        let search = ZoneSearch {
+            range,
+            any_floor: true,
+            ..ZoneSearch::new(from)
+        };
+        self.near(kind, search, None)
+            .min_by_key(|square| (distance(square, from), square.clone()))
+    }
+
+    fn near<'w>(
+        &'w self,
+        kind: &'w str,
+        search: ZoneSearch<'w>,
+        item: Option<&'w LootItem>,
+    ) -> impl Iterator<Item = ZoneSquare> + 'w {
+        let from = search.from;
+        let reach = i32::try_from(search.range).unwrap_or(i32::MAX);
+        let zones = self.loot_zones().filter(move |zone| {
+            zone.enabled && zone.map == from.map && zone.kinds().any(|own| own == kind)
+        });
+        zones
+            .flat_map(move |zone| {
+                let [low, high] = zone.corners();
+                let side = |i: usize, reach: i32| {
+                    let first = low[i].max(from.at[i].saturating_sub(reach));
+                    first..=high[i].min(from.at[i].saturating_add(reach))
+                };
+                let floors = side(2, if search.any_floor { reach } else { 0 });
+                let (rows, columns) = (side(1, reach), side(0, reach));
+                floors
+                    .flat_map(move |z| {
+                        let columns = columns.clone();
+                        rows.clone()
+                            .flat_map(move |y| columns.clone().map(move |x| [x, y, z]))
+                    })
+                    .filter(move |&at| zone.faction == search.faction && zone.covers(at, true))
+            })
+            .map(move |at| ZoneSquare {
+                map: from.map.clone(),
+                at,
+            })
+            .filter(move |square| {
+                item.map_or(true, |item| {
+                    !self.has_loot_zone("LOOT_CUSTOM", square, YOUR_FOLLOWERS)
+                        || self.filter_takes(square, item)
+                })
+            })
+    }
+
+    /// The filter of the first LOOT_CUSTOM zone on the square.
+    fn filter_takes(&self, square: &ZoneSquare, item: &LootItem) -> bool {
+        match self
+            .loot_zone_of("LOOT_CUSTOM", square)
+            .map(LootZone::options)
+        {
+            Some(ZoneOptions::Filter(filter)) => self.filter_matches(filter, item),
+            // A zone for categories has no filter that could refuse.
+            zone => zone.is_some(),
+        }
+    }
+
+    /// The kind of zone in reach that an item belongs to: a filter that
+    /// takes it, firewood, a corpse, its category, food and at last the
+    /// dump. None if there is no such zone. BN searches ten squares around
+    /// on every floor.
+    pub fn loot_zone_for(&self, item: &LootItem, from: &ZoneSquare) -> Option<String> {
+        self.loot_zone_within(
+            item,
+            ZoneSearch {
+                any_floor: true,
+                ..ZoneSearch::new(from)
+            },
+        )
+    }
+
+    pub fn loot_zone_within(&self, item: &LootItem, search: ZoneSearch) -> Option<String> {
+        if self.loot_zones.is_empty() {
+            return None;
+        }
+        let near = |kind: &str| self.loot_zone_near(kind, search, None);
+        if self.loot_zone_near("LOOT_CUSTOM", search, Some(item)) {
+            return Some("LOOT_CUSTOM".into());
+        }
+        let flagged = |flag: &str| {
+            let def = self.item_definition(item.item);
+            def.is_some_and(|def| def.flags.contains(flag))
+        };
+        let data = self.map().catalog().loot_catalog().ok()?;
+        let (id, category) = self.loot_category(data, item);
+        let preferred = category.and_then(|category| {
+            let mut zones = category.priority.iter();
+            let zone = zones.find(|(_, flags)| flags.iter().any(|flag| flagged(flag)));
+            zone.map(|(zone, _)| zone.as_str())
+        });
+        let food = id == "food";
+        [
+            (flagged("FIREWOOD"), Some("LOOT_WOOD")),
+            (item.corpse, Some("LOOT_CORPSE")),
+            (true, preferred),
+            (true, category.and_then(|category| category.zone.as_deref())),
+            (food && item.drink && item.perishable, Some("LOOT_PDRINK")),
+            (food && item.drink, Some("LOOT_DRINK")),
+            (food && item.perishable, Some("LOOT_PFOOD")),
+            (food, Some("LOOT_FOOD")),
+            (true, Some("LOOT_DUMP")),
+        ]
+        .into_iter()
+        .filter_map(|(fits, kind)| kind.filter(|_| fits))
+        .find(|kind| near(kind))
+        .map(str::to_owned)
+    }
+
+    fn loot_category<'c>(
+        &self,
+        data: &'c super::LootCatalog,
+        item: &LootItem,
+    ) -> (&'c str, Option<&'c super::data::Category>) {
+        let def = self.item_definition(item.front);
+        // MELEE_STAT is 5.
+        let weapon = def.is_some_and(|def| def.bashing > 5 || def.cutting > 5);
+        data.category(self.item_id(item.front), weapon)
+    }
+
+    /// Describe one physical item on the map, in the bag or in a vehicle.
+    pub fn loot_item(&self, id: u64) -> Option<LootItem> {
+        let found = self.instance(id).or_else(|| self.cargo_item(id))?;
+        let cargo = || self.items.cargo.get(&id)?.contents;
+        let inside = self.contents(id).or_else(cargo);
+        let front = inside.map_or(found.kind, |stack| stack.kind);
+        let state = self.item_state(id);
+        let var = |name: &str| state.and_then(|state| state.vars.get(name)).cloned();
+        let plain = |item: Item| {
+            let name = self.item_definition(item).map(|def| def.name.clone());
+            name.unwrap_or_else(|| self.item_id(item).to_owned())
+        };
+        let food = self.map().catalog().food_stats(front);
+        // The warmth changes how fast food rots, not how old it is now.
+        let kept = FoodTemperature {
+            storage: FoodStorage::Ambient,
+            temperature_c: 18,
+            rot_per_hour: 3600,
+        };
+        let meal = self.food_for_npc(id).or_else(|| self.cargo_food(id, kept));
+        let age = match meal.map(|meal| meal.freshness) {
+            Some(Freshness::Fresh) => " (fresh)",
+            Some(Freshness::GoingBad) => " (old)",
+            Some(Freshness::Rotten) => " (rotten)",
+            Some(Freshness::Stable | Freshness::Ordinary) | None => "",
+        };
+        let own = var("item_label").or_else(|| var("name"));
+        let own = own.unwrap_or_else(|| plain(found.kind));
+        let name = match inside {
+            Some(stack) => format!("{own} ({}{age})", plain(stack.kind)),
+            None => own + age,
+        };
+        let sealed = inside.is_some()
+            && self
+                .item_definition(found.kind)
+                .is_some_and(|def| def.preserves);
+        Some(LootItem {
+            item: found.kind,
+            front,
+            name,
+            note: var("item_note"),
+            corpse: false,
+            drink: food.is_some_and(|food| food.drink),
+            perishable: !sealed && food.is_some_and(|food| food.spoils_seconds > 0),
+        })
+    }
+
+    /// A corpse is one item in BN and has its own record here.
+    pub fn loot_corpse(&self, corpse: &Corpse) -> Option<LootItem> {
+        let data = self.map().catalog();
+        let item = data.item_kind("corpse")?;
+        let monster = data.monster_definition(&corpse.monster);
+        let monster = monster.map_or(&*corpse.monster, |def| &def.name);
+        Some(LootItem {
+            item,
+            front: item,
+            name: format!("{monster} corpse"),
+            note: None,
+            corpse: true,
+            drink: false,
+            perishable: false,
+        })
+    }
+
+    /// item_filter_from_string: terms between commas of which one must
+    /// match, and terms after '-' that must not. A letter before ':' asks
+    /// for something else than the name: c category, m and M a material or
+    /// all of them, q quality, b two terms, d parts, n note, k skill. The
+    /// lists of CRT show BN ids, so a name also matches by its id.
+    pub fn filter_matches(&self, filter: &str, item: &LootItem) -> bool {
+        let filter: String = filter.chars().filter(|ch| !"{}".contains(*ch)).collect();
+        if filter.is_empty() {
+            return true;
+        }
+        if !filter.contains(',') {
+            return match filter.strip_prefix('-') {
+                Some(rest) => !self.filter_matches(rest, item),
+                None => self.term_matches(&filter, item),
+            };
+        }
+        let terms = filter
+            .split(',')
+            .map(str::trim)
+            .filter(|term| !term.is_empty());
+        let (without, with): (Vec<_>, Vec<_>) = terms.partition(|term| term.starts_with('-'));
+        let takes = |term: &&str| self.filter_matches(term, item);
+        // Without any term BN finds nothing, as neither list is used then.
+        if with.is_empty() {
+            return !without.is_empty() && without.iter().all(takes);
+        }
+        with.iter().any(takes) && without.iter().all(takes)
+    }
+
+    fn term_matches(&self, term: &str, item: &LootItem) -> bool {
+        let catalog: &Catalog = self.map().catalog();
+        let id = self.item_id(item.item);
+        let def = self.item_definition(item.item);
+        let named = |wanted: &str| contains(&item.name, wanted) || contains(id, wanted);
+        let Some((before, wanted)) = term.split_once(':') else {
+            return named(term);
+        };
+        let Some(letter) = before.chars().next_back() else {
+            return named(term);
+        };
+        // The names need the data files, which a small test world lacks.
+        let data = catalog.loot_catalog().ok();
+        let materials = || {
+            let ids = def.into_iter().flat_map(|def| &def.materials);
+            ids.map(|id| {
+                let name = data.and_then(|data| data.materials.get(id));
+                contains(name.unwrap_or(id), wanted)
+            })
+        };
+        match letter {
+            'c' => data.is_some_and(|data| {
+                let (id, category) = self.loot_category(data, item);
+                contains(category.map_or(id, |category| &category.name), wanted)
+            }),
+            'm' => materials().any(|fits| fits),
+            'M' => materials().next().is_some() && materials().all(|fits| fits),
+            'q' => data
+                .zip(catalog.recipe_catalog().ok())
+                .is_some_and(|(data, recipes)| {
+                    let mut known = data.qualities.iter();
+                    known.any(|(quality, name)| {
+                        contains(name, wanted) && recipes.quality(id, quality).is_some()
+                    })
+                }),
+            'b' => {
+                let (first, second) = wanted.split_once(';').unwrap_or((wanted, wanted));
+                self.filter_matches(first, item) && self.filter_matches(second, item)
+            }
+            'd' => {
+                let recipes = catalog.recipe_catalog().ok();
+                let recipe = recipes.and_then(|recipes| recipes.disassembly(id));
+                let mut parts = recipe
+                    .into_iter()
+                    .flat_map(|recipe| &recipe.requirements.components)
+                    .filter_map(|group| group.first());
+                parts.any(|part| {
+                    let kind = catalog.item_kind(&part.id);
+                    let name = kind.and_then(|kind| self.item_definition(kind));
+                    contains(name.map_or(&part.id, |def| &def.name), wanted)
+                })
+            }
+            'n' => item
+                .note
+                .as_ref()
+                .is_some_and(|note| contains(note, wanted)),
+            'k' => data
+                .and_then(|data| data.taught(id))
+                .is_some_and(|skill| contains(skill, wanted)),
+            _ => named(wanted),
+        }
+    }
+}
