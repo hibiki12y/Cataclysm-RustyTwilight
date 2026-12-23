@@ -695,7 +695,7 @@ fn reading_a_book_feeds_the_fire() {
         .place_single_by_id(Point { x: 3, y: 3 }, "cookbook")
         .unwrap();
     lie(&mut w, SOURCE, "2x4");
-    w.item_work(&recipes, book, ItemWork::Study).unwrap();
+    w.item_work(recipes, book, ItemWork::Study).unwrap();
     assert_eq!(held(&w, SOURCE, "2x4"), 0);
 }
 
