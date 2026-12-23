@@ -9,8 +9,7 @@ use std::{path::Path, sync::OnceLock};
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
     })
 }
 
@@ -112,8 +111,11 @@ fn every_row_of_the_checkout_is_read() {
             }
             assert!(entry.items.iter().all(|i| data().has_item(i)), "{id}");
             assert!(
-                prototype.parts.iter().any(|m| m.offset == entry.offset
-                    && cars.parts()[&m.part].flags.contains("CARGO")),
+                prototype
+                    .parts
+                    .iter()
+                    .any(|m| m.offset == entry.offset
+                        && cars.parts()[&m.part].flags.contains("CARGO")),
                 "{id} {:?}",
                 entry.offset
             );
@@ -133,7 +135,9 @@ fn an_unknown_loot_field_is_refused() {
     assert!(cars_bad.prototypes()["car"].loot().is_err());
     let mut note = row(0, 0, 100, &["rag"]);
     note["//repeat"] = json!("x");
-    assert!(cars(json!([note]), "10 L").prototypes()["car"].loot().is_ok());
+    assert!(cars(json!([note]), "10 L").prototypes()["car"]
+        .loot()
+        .is_ok());
 }
 
 /// A row passes when rng(1, 100) is not above its chance: of 2,000 rows of
@@ -141,7 +145,11 @@ fn an_unknown_loot_field_is_refused() {
 #[test]
 fn the_chance_of_a_row() {
     let rows: Vec<_> = (0..2000).map(|_| row(0, 0, 14, &["rag"])).collect();
-    let n = lot(&cars(json!(rows), "1000 L"), 3).vehicle(1).unwrap().cargo.len();
+    let n = lot(&cars(json!(rows), "1000 L"), 3)
+        .vehicle(1)
+        .unwrap()
+        .cargo
+        .len();
     assert!((218..=342).contains(&n), "{n}");
     for (chance, count) in [(0, 0), (100, 20)] {
         let rows: Vec<_> = (0..20).map(|_| row(0, 0, chance, &["rag"])).collect();

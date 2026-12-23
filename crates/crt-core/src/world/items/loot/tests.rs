@@ -1,16 +1,13 @@
 //! The loading and the room of vehicle cargo, with the checkout data.
 use super::{LootRule, Room};
-use crate::{
-    mapgen::FoundPiece, random::Random, Catalog, MapSpec, Point, Survivor, Wave, World,
-};
+use crate::{mapgen::FoundPiece, random::Random, Catalog, MapSpec, Point, Survivor, Wave, World};
 use serde_json::json;
 use std::{path::Path, sync::OnceLock};
 
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
     })
 }
 
@@ -89,7 +86,13 @@ fn room(free_ml: u64) -> Room {
 
 const BIG: u64 = 1_000_000;
 
-fn stow(w: &mut World<'_>, piece: FoundPiece, chances: (u8, u8), room: &mut Room, rng: &mut Random) -> Vec<u64> {
+fn stow(
+    w: &mut World<'_>,
+    piece: FoundPiece,
+    chances: (u8, u8),
+    room: &mut Room,
+    rng: &mut Random,
+) -> Vec<u64> {
     let rule = LootRule {
         ammo: chances.0,
         magazine: chances.1,
@@ -117,7 +120,10 @@ fn load(ammo: &str, rounds: u16) -> Option<(String, u16)> {
 #[test]
 fn every_row_can_be_made() {
     let data = data();
-    let (mut ids, mut groups) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    let (mut ids, mut groups) = (
+        std::collections::BTreeSet::new(),
+        std::collections::BTreeSet::new(),
+    );
     for prototype in data.vehicle_catalog().unwrap().prototypes().values() {
         for entry in prototype.loot().unwrap() {
             ids.extend(entry.items);
@@ -161,7 +167,10 @@ fn liquids_fill_their_default_container() {
         ("dayquil", "bottle_plastic_small", 5),
     ] {
         let stored = one(id, 0, 0, 1);
-        assert_eq!((stored.item.as_str(), stored.contents), (vessel, load(id, charges)));
+        assert_eq!(
+            (stored.item.as_str(), stored.contents),
+            (vessel, load(id, charges))
+        );
     }
 }
 
@@ -253,7 +262,10 @@ fn ammo_and_magazine_of_a_row() {
     assert_eq!(filled.magazine.as_deref(), Some("m9mag"));
     assert_eq!(filled.load, load("9mm", 15));
     let empty = one("m9", 0, 100, 1);
-    assert_eq!((empty.magazine.as_deref(), empty.load), (Some("m9mag"), None));
+    assert_eq!(
+        (empty.magazine.as_deref(), empty.load),
+        (Some("m9mag"), None)
+    );
     assert_eq!(one("stanag30", 100, 0, 1).load, load("556", 30));
     assert_eq!(one("stanag30", 0, 100, 1).load, None);
     let clip = one("m1014", 100, 100, 1);
@@ -294,7 +306,10 @@ fn the_row_keeps_the_load_of_a_group() {
     }
     assert_eq!(seen[0], 0);
     assert!((143..=257).contains(&seen[15]), "{seen:?}");
-    assert!(seen[1..15].iter().all(|n| (61..=139).contains(n)), "{seen:?}");
+    assert!(
+        seen[1..15].iter().all(|n| (61..=139).contains(n)),
+        "{seen:?}"
+    );
 }
 
 /// The two-stage draw of the lighter's `rand_charges` reaches the stored

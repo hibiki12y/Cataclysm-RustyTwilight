@@ -419,9 +419,7 @@ impl<'a> Mission<'a> {
                 if distance < 5 {
                     continue;
                 }
-                let car = self
-                    .world
-                    .spawn_stocked_vehicle("car", p, dir, 60, seed)?;
+                let car = self.world.spawn_stocked_vehicle("car", p, dir, 60, seed)?;
                 if car.is_some() {
                     return Ok(());
                 }

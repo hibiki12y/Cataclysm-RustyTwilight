@@ -42,10 +42,9 @@ impl World<'_> {
             .and_then(|kind| data.magazine_stats(kind));
         if let (Some(magazine), Some(content)) = (magazine, piece.inside.first()) {
             let ammo = data.item_kind(&content.id);
-            if let Some(ammo) = ammo.filter(|&a| {
-                data.ammo_stats(a)
-                    .is_some_and(|r| magazine.accepts_ammo(r))
-            }) {
+            if let Some(ammo) =
+                ammo.filter(|&a| data.ammo_stats(a).is_some_and(|r| magazine.accepts_ammo(r)))
+            {
                 let full = data
                     .definition_for_item(ammo)
                     .map_or(1, |d| u32::from(d.default_charges.max(1)));
@@ -62,7 +61,9 @@ impl World<'_> {
             data.item_definition(&content.id)
                 .is_some_and(|def| !(def.liquid && def.count_by_charges))
         });
-        let own = data.item_definition(&piece.id).map_or(0, |d| d.volume_ml.max(0) as u64);
+        let own = data
+            .item_definition(&piece.id)
+            .map_or(0, |d| d.volume_ml.max(0) as u64);
         if solid && own > room.free_ml {
             return Ok(vec![]);
         }
@@ -304,9 +305,9 @@ impl World<'_> {
                         .is_some_and(|d| d.flags.contains("SPEEDLOADER"))
             });
         let Some(default) = default else {
-            if let Some(round) = round.filter(|&r| {
-                want_ammo && gun.integral() && self.accepts_round(gun, None, r)
-            }) {
+            if let Some(round) =
+                round.filter(|&r| want_ammo && gun.integral() && self.accepts_round(gun, None, r))
+            {
                 self.items.isolate(id);
                 let load = Load {
                     ammo: round,

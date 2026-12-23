@@ -69,7 +69,8 @@ impl LootEntry {
         };
         let needed = |key: &str| number(key)?.with_context(|| format!("loot without {key}"));
         // BN clamps both chances.
-        let percent = |key: &str| -> Result<u8> { Ok(number(key)?.unwrap_or(0).clamp(0, 100) as u8) };
+        let percent =
+            |key: &str| -> Result<u8> { Ok(number(key)?.unwrap_or(0).clamp(0, 100) as u8) };
         let list = |key: &str| row.get(key).map_or(Ok(vec![]), names);
         Ok(Self {
             offset: [needed("x")?.try_into()?, needed("y")?.try_into()?],
@@ -173,8 +174,7 @@ impl World<'_> {
             let size = data.parts()[&part.part].size_ml;
             let mut pieces = Vec::new();
             for item in &entry.items {
-                if catalog.item_kind(item).is_some()
-                    && catalog.spawn_enabled(SpawnKind::Item, item)
+                if catalog.item_kind(item).is_some() && catalog.spawn_enabled(SpawnKind::Item, item)
                 {
                     pieces.push((catalog.cargo_item(item, &mut rng)?, false));
                 }
@@ -259,10 +259,9 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let spec: MapSpec = serde_json::from_value(
-            json!({"rows":vec![".".repeat(12);12],"fill_ter":"t_pavement"}),
-        )
-        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec![".".repeat(12);12],"fill_ter":"t_pavement"}))
+                .unwrap();
         for (hp, count) in [(40, 1), (0, 0)] {
             let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
             w.enable_wave(Wave::CURRENT).unwrap();

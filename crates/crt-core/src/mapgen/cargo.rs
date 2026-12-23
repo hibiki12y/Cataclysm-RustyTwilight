@@ -19,10 +19,7 @@ impl Catalog {
     /// made anew.
     pub(crate) fn cargo_group(&self, id: &str, rng: &mut Random) -> Result<Vec<FoundPiece>> {
         let mut pieces = Vec::new();
-        for row in self
-            .item_groups
-            .loot(id, rng, &mut usize::from(u16::MAX))?
-        {
+        for row in self.item_groups.loot(id, rng, &mut usize::from(u16::MAX))? {
             for _ in 0..row.count {
                 pieces.push(self.cargo_draw(&row.id, &row.layers, rng)?);
             }

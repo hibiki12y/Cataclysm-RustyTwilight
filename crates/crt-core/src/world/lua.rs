@@ -127,8 +127,7 @@ impl World<'_> {
     /// and the new one is filled. Lua starts before the first turn, so all
     /// cargo of a map that CRT made is generated loot.
     fn replace_generated_vehicles_at_start(&mut self, ids: &[u32]) -> Result<()> {
-        let restock =
-            self.in_wave(crate::world::gates::VEH_LOOT) && self.map.native.is_none();
+        let restock = self.in_wave(crate::world::gates::VEH_LOOT) && self.map.native.is_none();
         let replaced = self.lua_map_hook(ids, restock)?;
         if restock {
             self.stock_vehicles(&replaced, self.civilian_seed())?;

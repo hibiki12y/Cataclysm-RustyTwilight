@@ -225,9 +225,10 @@ impl World<'_> {
             .installed
             .get(&id)
             .map_or(kind, |mag| mag.batch.kind);
-        let Some(def) = self.item_definition(belt).filter(|def| {
-            def.flags.contains("MAG_BELT") && def.flags.contains("MAG_DESTROY")
-        }) else {
+        let Some(def) = self
+            .item_definition(belt)
+            .filter(|def| def.flags.contains("MAG_BELT") && def.flags.contains("MAG_DESTROY"))
+        else {
             return 0;
         };
         let rounds = self

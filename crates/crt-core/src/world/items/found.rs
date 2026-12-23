@@ -105,7 +105,12 @@ fn is_liquid(data: &Catalog, item: &FoundPiece) -> bool {
 
 /// List the item, its packages and its contents as separate objects. Only a
 /// liquid stays inside a vessel.
-pub(super) fn separate(data: &Catalog, item: &FoundPiece, vessel: Option<&str>, out: &mut Vec<Put>) {
+pub(super) fn separate(
+    data: &Catalog,
+    item: &FoundPiece,
+    vessel: Option<&str>,
+    out: &mut Vec<Put>,
+) {
     if !data.spawn_enabled(crate::SpawnKind::Item, &item.id) {
         return;
     }
