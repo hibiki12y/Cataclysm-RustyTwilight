@@ -56,10 +56,6 @@ pub fn rewind(import: &mut Value, release: &str) {
         .and_then(|minor| minor.parse().ok())
         .unwrap_or_else(|| panic!("no such release: {release}"));
     let native = import.get("nearby").is_some();
-    // No release before the shared line of fire wrote a resident's dexterity.
-    if minor < 210 {
-        forget_dexterity(import);
-    }
     let fields = import.as_object_mut().expect("a normalized import");
     // The first call sees every mark of the current import. A missing one is
     // a spelling mistake here or a fixture that was already edited by hand.
@@ -82,22 +78,6 @@ pub fn rewind(import: &mut Value, release: &str) {
         if name == "evolution" {
             forget_evolution(import, native && complete);
         }
-    }
-}
-
-/// A resident row is the object with both "follows" and "strength".
-fn forget_dexterity(value: &mut Value) {
-    match value {
-        Value::Object(fields) => {
-            if fields.contains_key("follows") && fields.contains_key("strength") {
-                if let Some(state) = fields.get_mut("state").and_then(Value::as_object_mut) {
-                    state.remove("dexterity");
-                }
-            }
-            fields.values_mut().for_each(forget_dexterity);
-        }
-        Value::Array(rows) => rows.iter_mut().for_each(forget_dexterity),
-        _ => {}
     }
 }
 

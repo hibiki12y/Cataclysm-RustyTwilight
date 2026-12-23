@@ -445,6 +445,22 @@ fn an_imported_boat_stays_moored_on_deep_water() {
         .contains("obstructed mount"));
 }
 
+/// Take the field out of every resident row, as a release without it wrote it.
+fn forget_dexterity(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if fields.contains_key("follows") {
+                if let Some(state) = fields.get_mut("state").and_then(Value::as_object_mut) {
+                    state.remove("dexterity");
+                }
+            }
+            fields.values_mut().for_each(forget_dexterity);
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(forget_dexterity),
+        _ => {}
+    }
+}
+
 /// A resident's dodge starts from the dexterity that BN saved (dex_max), not
 /// from the class. It is kept within a byte, and BN's 8 stands in for a save
 /// that has none. The imported game saves and opens again.
@@ -477,20 +493,15 @@ fn a_native_resident_keeps_their_saved_dexterity() {
         w.restore_snapshot(&state, |_| unreachable!()).unwrap();
         assert_eq!(snapshot(&w), serde_json::to_value(state).unwrap());
 
-        // An import that 0.209.0 stored has no dexterity and still opens.
-        // One with the field and those rules is forged.
+        // An import that 0.209.0 stored has no dexterity. It opens, and so
+        // does the game that was started from it.
         let mut old = serde_json::to_value(&save).unwrap();
         rewind(&mut old, "0.209.0");
-        let old: BnSave = serde_json::from_value(old.clone()).unwrap();
-        start(&old);
-        let mut forged = serde_json::to_value(&save).unwrap();
-        forged["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
-        let forged: BnSave = serde_json::from_value(forged).unwrap();
-        let mut w = forged.build_nearby(data()).unwrap();
-        w.import_bn_save(&forged).unwrap();
-        w.enable_vehicles(data().vehicle_catalog().unwrap(), forged.calendar())
-            .unwrap();
-        let error = forged.populate_nearby(&mut w).unwrap_err();
-        assert!(format!("{error:#}").contains("dexterity"), "{error:#}");
+        forget_dexterity(&mut old);
+        let old: BnSave = serde_json::from_value(old).unwrap();
+        let mut w = start(&old);
+        let state = w.snapshot().unwrap();
+        w = start(&old);
+        w.restore_snapshot(&state, |_| unreachable!()).unwrap();
     }
 }

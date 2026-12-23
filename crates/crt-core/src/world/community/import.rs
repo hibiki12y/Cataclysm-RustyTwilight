@@ -168,12 +168,10 @@ impl World<'_> {
                 styles.to_vec(),
             );
             class.strength = [i16::try_from(row.strength)? - 8; 2];
-            if let Some(value) = state.and_then(|s| s.dexterity) {
-                // No release before the gate wrote it.
-                ensure!(
-                    save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE),
-                    "resident dexterity needs newer rules"
-                );
+            // No release before the gate wrote it. An import that is read
+            // now and then played by older rules keeps it unused.
+            let saved = state.and_then(|s| s.dexterity);
+            if let Some(value) = saved.filter(|_| save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE)) {
                 class.dexterity = super::defense::Dexterity::Saved(value);
             }
             ensure!(
