@@ -625,7 +625,7 @@ fn retracted_bionic_claws_butcher_a_body() {
 #[test]
 fn a_paused_cut_on_another_floor_keeps_its_time() {
     let (mut w, slot) = with_body(&PLAIN, &["honey_scraper"], "mon_ant_fungus");
-    start(&mut w, slot, "butcher_quick", 10_000).unwrap();
+    start(&mut w, slot, "butcher_quick", 5_000).unwrap();
     w.enter_zone("far", Some(empty(YARD))).unwrap();
     let saved = save(&w);
     let make = |saved| load(&PLAIN, &["honey_scraper"], "mon_ant_fungus", saved);
@@ -633,7 +633,8 @@ fn a_paused_cut_on_another_floor_keeps_its_time() {
     let text = saved.to_string();
     let forged = text.replace("\"total\":45000", "\"total\":11250");
     assert_ne!(forged, text);
-    assert!(make(serde_json::from_str(&forged).unwrap()).is_err());
+    let why = make(serde_json::from_str(&forged).unwrap()).err().unwrap();
+    assert!(format!("{why:#}").contains("does not fit the body"), "{why:#}");
 }
 
 /// What: dressing and skinning stop a revival. Why: acceptance line 4, BN's
