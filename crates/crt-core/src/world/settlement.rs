@@ -38,7 +38,8 @@ use crate::{
 };
 pub use activities::BuildActivity;
 pub use construction::BuildReport;
-pub use crops::{Crop, CropStage};
+pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
+pub use crops::{Before, Crop, CropStage, Taint};
 pub use grid::GridPower;
 pub use smash::Collapse;
 
@@ -78,6 +79,9 @@ struct Site {
     /// Whether those squares of an imported map lay under the open sky before.
     #[serde(skip)]
     ceilings: BTreeMap<u32, bool>,
+    /// Squares whose crop came with the BN import.
+    #[serde(skip)]
+    imported: BTreeSet<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -287,6 +291,9 @@ impl<'a> World<'a> {
         }
         if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
             rules = data.clearing_hash(rules)?;
+        }
+        if self.in_wave(super::gates::B_PLANTED_CROPS) {
+            rules = data.plant_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,

@@ -473,3 +473,75 @@ fn a_buried_flight_still_reports_its_collisions() {
     }
     assert!(buried > 0);
 }
+
+/// A plant of a BN import that sinks with its floor keeps its crop, as BN
+/// keeps the seed. A lost record made every later checkpoint fail. Put a
+/// planter under the floor beside the wall and break the wall.
+#[test]
+fn a_falling_floor_keeps_an_imported_plant() {
+    use crate::world::settlement::{Before, Crop, CropStage};
+    let planted = |rolls| {
+        let data = checkout();
+        let mut w = room(rolls);
+        w.map.rebuild_tile(
+            BESIDE,
+            Cell {
+                terrain: data.terrain("t_rock_floor").unwrap(),
+                furniture: None,
+            },
+        );
+        w.map.native = Some(Arc::new(native([0, 0, 1])));
+        w.map.set_elevation(1);
+        let mut lower = yard("t_dirt", Wave::CURRENT).map;
+        lower.rebuild_tile(
+            BESIDE,
+            Cell {
+                terrain: data.terrain("t_thconc_floor").unwrap(),
+                furniture: data.furniture("f_planter_seed"),
+            },
+        );
+        lower.native = Some(Arc::new(native([0, 0, 0])));
+        let mut home = World::new(lower, Point { x: 5, y: 5 }).unwrap();
+        home.enable_wave(Wave::CURRENT).unwrap();
+        w.enter_zone("cellar", Some(home)).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        let crop = Crop {
+            seed: "seed_zucchini".into(),
+            planted_at: 0,
+            stage: CropStage::Seed,
+            before: Some(Before {
+                age: 0,
+                stage: CropStage::Seed,
+                taint: Default::default(),
+            }),
+        };
+        let i = index(&w.map, BESIDE);
+        let site = w.settlement.as_mut().unwrap().zones.get_mut("cellar");
+        let site = site.unwrap();
+        site.crops.insert(i, crop);
+        site.imported.insert(i);
+        w
+    };
+    let roofed = |w: &World<'_>| {
+        let below = w.zone_map("cellar").unwrap().at(BESIDE).unwrap();
+        below.terrain.id != "t_thconc_floor"
+    };
+    let mut fell = 0;
+    for rolls in 1..=300 {
+        let mut w = planted(rolls);
+        assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
+        if !roofed(&w) {
+            continue;
+        }
+        let below = w.zone_map("cellar").unwrap().at(BESIDE).unwrap();
+        assert_eq!(below.furniture.unwrap().id, "f_planter_seed");
+        let site = &w.settlement.as_ref().unwrap().zones["cellar"];
+        assert_eq!(site.crops.len(), 1);
+        // The check that a load runs on the lower floor.
+        let mut fresh = planted(rolls).zone_map("cellar").unwrap().clone();
+        let now = w.elapsed_moves;
+        w.restore_site("cellar", &mut fresh, now).unwrap();
+        fell += 1;
+    }
+    assert!(fell > 0);
+}

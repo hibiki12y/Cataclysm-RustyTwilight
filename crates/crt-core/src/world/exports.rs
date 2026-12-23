@@ -165,6 +165,7 @@ pub use super::settlement::Crop;
 pub use super::settlement::CropStage;
 pub use super::settlement::GridPower;
 pub use super::settlement::WirePlan;
+pub use super::settlement::{Before, Taint};
 pub use super::snapshot::WorldSnapshot;
 pub use super::start_site::StartSite;
 pub use super::survivor::Ability;

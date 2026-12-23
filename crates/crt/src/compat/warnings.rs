@@ -48,6 +48,10 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Suspended BN activity {} was omitted: {}.", "멈춰 둔 BN 작업 {}번은 제외했습니다: {}."),
     ("Further suspended BN activities were omitted: {}.", "그 밖에 멈춰 둔 BN 작업도 제외했습니다: {}개."),
     // Items
+    ("Some plants cannot grow in CRT.", "CRT에서 자랄 수 없는 식물이 있습니다."),
+    ("Poison of planted mushrooms does not pass to their harvest.", "심어 둔 버섯의 독은 수확물에 옮지 않습니다."),
+    ("Items buried with a planted crop were omitted.", "심어 둔 작물과 함께 묻힌 물품은 제외했습니다."),
+    ("Plants without a seed were removed.", "씨앗이 없는 식물은 없앴습니다."),
     ("{}: nested solid items separated", "{}: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
     ("Installed magazine wear was omitted.", "장착한 탄창의 마모는 제외했습니다."),
     ("Unavailable BN firing mode was reset.", "쓸 수 없는 BN 발사 방식을 초기화했습니다."),

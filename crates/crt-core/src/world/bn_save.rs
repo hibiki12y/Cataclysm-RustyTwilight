@@ -811,6 +811,7 @@ impl BnSave {
         }
         let mut remaining = Budget::new(ImportLimit::WorldItems);
         for area in self.native_areas() {
+            remaining.take(area.crop_count())?;
             if self.includes_actors() {
                 for count in area.stock_counts() {
                     remaining.take(usize::from(count))?;

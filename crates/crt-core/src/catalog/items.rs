@@ -240,6 +240,10 @@ pub struct ItemDefinition {
     pub materials: BTreeSet<String>,
     #[serde(skip)]
     pub seed: Option<super::Seed>,
+    /// BN reads `seed_data` for items of every type. Outside food the slot
+    /// only makes a plant of an imported world, and nobody can sow it.
+    #[serde(skip)]
+    pub(crate) ammo_seed: Option<super::Seed>,
     #[serde(skip)]
     pub warmth: i16,
     #[serde(skip)]
@@ -556,6 +560,12 @@ impl Catalog {
 
     pub fn definition_for_item(&self, item: Item) -> Option<&ItemDefinition> {
         self.items.definitions.get(item)
+    }
+
+    /// The seed slot of an item under a plant, whatever type the item has.
+    pub(crate) fn planted_seed(&self, id: &str) -> Option<(&ItemDefinition, &super::Seed)> {
+        let def = self.item_definition(id)?;
+        Some((def, def.seed.as_ref().or(def.ammo_seed.as_ref())?))
     }
 }
 
@@ -1506,6 +1516,13 @@ impl Loaded {
             }
             if let Some(seed) = record.get("seed_data") {
                 def.seed = Some(super::Seed::read(seed)?);
+            }
+        } else if let Some(seed) = record.get("seed_data") {
+            // A mod may give only the members that differ from its parent.
+            // A slot that CRT cannot read keeps the inherited seed instead of
+            // failing the load.
+            if let Ok(seed) = super::Seed::read_over(seed, def.ammo_seed.as_ref()) {
+                def.ammo_seed = Some(seed);
             }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
