@@ -103,8 +103,15 @@ fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
         assert_eq!(damage, crt.replay(&["--load", SAVE, "--replay", ""]));
         let escaped = crt.replay(&["--load", SAVE, "--replay", "ra~1#", "--save", SAVE]);
         assert_eq!(escaped["hp"], 100);
-        assert_eq!(escaped["elapsed_moves"], 6100);
-        assert_eq!(escaped["fields"], json!({}));
+        // A fire of level three lights the floor beside it, as in BN. The
+        // wait stops when the flames reach the new square.
+        let (moves, there) = if id == "fd_fire" {
+            (300, json!({"fd_fire":1}))
+        } else {
+            (6100, json!({}))
+        };
+        assert_eq!(escaped["elapsed_moves"], moves);
+        assert_eq!(escaped["fields"], there);
         assert_eq!(escaped, crt.replay(&[&start[..], &["a~1#"]].concat()));
     }
 }
@@ -334,7 +341,8 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
     assert_eq!(instance(&boiled, 58)["contents"]["id"], "water_clean");
     assert_eq!(instance(&boiled, 58)["contents"]["charges"], 2);
     let out = crt.replay(&["--load", SAVE, "--replay", "e.|3", "--save", SAVE]);
-    assert_eq!(out["homestead"]["fields"], json!({"fd_smoke":3}));
+    // As in BN, the fire has made no smoke, so dousing it leaves nothing.
+    assert_eq!(out["homestead"]["fields"], json!({}));
     assert_eq!(instance(&out, 14)["contents"]["charges"], 5);
     assert_eq!(out, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(

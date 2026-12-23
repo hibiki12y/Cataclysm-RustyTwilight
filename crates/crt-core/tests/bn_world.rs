@@ -339,6 +339,13 @@ fn in_atmosphere(save: &BnSave) -> World<'static> {
     world
 }
 
+/// The same import as release 0.209.0 wrote it, before fire burned fuel.
+fn before_fire_fuel(save: &BnSave) -> BnSave {
+    let mut raw = serde_json::to_value(save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    serde_json::from_value(raw).unwrap()
+}
+
 fn powered_map() -> Value {
     let mut input = map();
     input[0]["furniture"] = json!([[7, 5, "f_chair"], [7, 6, "f_battery"], [8, 6, "f_battery"]]);
@@ -374,6 +381,10 @@ fn native_fields_and_storage_are_live_after_reload() {
     assert_eq!(info["stored_kj"], 2000);
     drop(f);
     let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+    let mut older = in_atmosphere(&before_fire_fuel(&save));
+    older.advance_time(6000).unwrap();
+    let burning = Point { x: 66, y: 66 };
+    assert_eq!(older.signed_field_age_at(burning, Fire), Some(-73));
     let mut w = in_atmosphere(&save);
     assert_eq!(w.grid().unwrap().capacity_kj, 20000);
     assert_eq!(w.grid().unwrap().stored_kj, 2000);
@@ -402,7 +413,9 @@ fn native_fields_and_storage_are_live_after_reload() {
         let age = world
             .signed_field_age_at(Point { x: 66, y: 66 }, Fire)
             .unwrap();
-        assert_eq!(age, -73);
+        // As in BN, the wooden floor under the fire gives 2 s of fuel one
+        // second in three, and in the others the fire ages by 10 per level.
+        assert_eq!(age, 771);
     }
     assert_eq!(
         serde_json::to_value(w.snapshot().unwrap()).unwrap(),
@@ -413,6 +426,33 @@ fn native_fields_and_storage_are_live_after_reload() {
         .restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(continued.grid(), resumed.grid());
+}
+
+/// BN writes the damage of a fire into an item as `burnt`. Import it from the
+/// ground, save and reload. An import of release 0.209.0 cannot hold it.
+#[test]
+fn a_burnt_item_keeps_its_damage_through_a_save() {
+    let f = Files::new();
+    let mut input = map();
+    input[0]["items"] = json!([6, 5, [{"typeid":"2x4","burnt":3}]]);
+    f.map(&input);
+    let save = f.load().unwrap();
+    let mut w = in_atmosphere(&save);
+    let id = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "2x4")
+        .unwrap()
+        .id;
+    assert_eq!(w.burnt(id), 3);
+    let snapshot = w.snapshot().unwrap();
+    w.restore_snapshot(&snapshot, |_| unreachable!()).unwrap();
+    assert_eq!(w.burnt(id), 3);
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let refused = serde_json::from_value::<BnSave>(raw)
+        .map_err(anyhow::Error::from)
+        .and_then(|old| old.validate().map(|()| old));
+    assert!(refused.is_err());
 }
 
 /// Native sparks can predate the start of decay. Import the old numeric id
@@ -549,12 +589,18 @@ fn live_native_state_cannot_acquire_energy_or_extra_fire_delay() {
     let f = Files::new();
     f.map(&powered_map());
     let save = f.load().unwrap();
-    let mut w = in_atmosphere(&save);
+    // A fire that burns fuel may store any age of BN, an older one may not.
+    refuses_forged_state(&save, -2_147_483_649);
+    refuses_forged_state(&before_fire_fuel(&save), -134);
+}
+
+fn refuses_forged_state(save: &BnSave, fire_age: i64) {
+    let mut w = in_atmosphere(save);
     let baseline = w.snapshot().unwrap();
     let original = serde_json::to_value(&baseline).unwrap();
     for (path, value) in [
         ("/settlement/zones/valley/stored_kj", json!(2001)),
-        ("/environment/here/7986/fd_fire/age", json!(-134)),
+        ("/environment/here/7986/fd_fire/age", json!(fire_age)),
         ("/environment/here/7986/fd_smoke/age", json!(-1)),
         ("/environment/here/7986/fd_fire/intensity", json!(4)),
     ] {

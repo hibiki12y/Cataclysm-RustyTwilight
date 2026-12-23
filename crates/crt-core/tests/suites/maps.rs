@@ -19,6 +19,8 @@ mod expedition;
 mod field_assignments;
 #[path = "../field_kinds.rs"]
 mod field_kinds;
+#[path = "../fire_fuel.rs"]
+mod fire_fuel;
 #[path = "../frontier.rs"]
 mod frontier;
 #[path = "../hazard_fields.rs"]

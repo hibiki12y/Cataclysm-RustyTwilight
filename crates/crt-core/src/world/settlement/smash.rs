@@ -258,6 +258,23 @@ impl<'a> World<'a> {
         Ok(Wreck { broken, hurts })
     }
 
+    /// Fire consumes a tile: BN sets the new terrain or furniture directly,
+    /// without debris, collapse or damage. Stairs hold, and without a
+    /// settlement record nothing can be edited.
+    pub(in crate::world) fn burn_tile(&mut self, p: Point, cell: Cell<'a>) {
+        if self.settlement.is_none()
+            || self
+                .map
+                .at(p)
+                .map_or(true, |old| stairs(old) && old.terrain.id != cell.terrain.id)
+        {
+            return;
+        }
+        let i = index(&self.map, p);
+        self.site_mut().crops.remove(&i);
+        self.edit_site(p, cell);
+    }
+
     /// Resolve a data-defined transition before changing the map or rolling
     /// any dice. Before wave 2 only pressure turns a wall into bare floor.
     pub(in crate::world) fn bash_result(
@@ -391,7 +408,7 @@ impl<'a> World<'a> {
 
     /// The visited floor whose squares lie exactly above or below this one.
     /// Joined buildings and the valley place their floors differently.
-    pub(super) fn floor_beside(&self, zone: &str, dir: Vertical) -> Option<String> {
+    pub(in crate::world) fn floor_beside(&self, zone: &str, dir: Vertical) -> Option<String> {
         let map = self.zone_map(zone)?;
         let up = dir == Vertical::Up;
         let other = if let Some(native) = &map.native {

@@ -220,6 +220,7 @@ pub(super) struct Source {
     bash: Option<Value>,
     transforms_into: Option<String>,
     plant_data: Option<Value>,
+    flammable: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -240,6 +241,10 @@ pub struct SiteRules {
     /// site rules.
     #[serde(skip)]
     pub(crate) plant: Option<Plant>,
+    /// The JSON member `flammable`, which overrides the flags. Bound by
+    /// `Catalog::burn_hash`, outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) flammable: Option<bool>,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -306,6 +311,7 @@ impl SiteRules {
         if let Some(plant) = &s.plant_data {
             self.plant = Some(Plant::read(plant));
         }
+        self.flammable = s.flammable.or(self.flammable);
     }
 }
 

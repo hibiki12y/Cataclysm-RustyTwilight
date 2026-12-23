@@ -1,6 +1,6 @@
 //! A new chassis starts with BN's vehicle construction, then ordinary
 //! installation takes over. Packed vehicles retain every mount and their id.
-use super::{Vehicle, VehiclePart, VehicleReport, World, MAX_VEHICLES};
+use super::{Vehicle, VehiclePart, VehicleReport, World, MAX_VEHICLES, NO_PACKAGE};
 use crate::{
     catalog::duration,
     crafting::{Component, RecipeCatalog},
@@ -239,6 +239,16 @@ impl World<'_> {
         next.consume_package(item)?;
         *next.vehicle_mut(id) = v;
         self.finish_assembly(next, 5 * MOVES_PER_TURN)
+    }
+
+    /// A package that is destroyed takes its vehicle with it, as in BN, where
+    /// the vehicle is data of the item. Vehicle ids are positions, so the
+    /// record stays and belongs to no item.
+    pub(in crate::world) fn forget_package(&mut self, item: u64) {
+        let fleet = self.fleet.iter_mut().flat_map(|f| &mut f.state.vehicles);
+        for v in fleet.filter(|v| v.folded_item == Some(item)) {
+            v.folded_item = Some(NO_PACKAGE);
+        }
     }
 
     fn finish_assembly(&mut self, mut next: Self, moves: u32) -> Result<VehicleReport> {

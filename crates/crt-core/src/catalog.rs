@@ -934,6 +934,7 @@ impl Sources {
             "material" => {
                 let record = serde_json::from_str(text)?;
                 self.items.nutrition.material(&record);
+                self.items.burns.add(&record);
                 return self.items.materials.add(&record);
             }
             "vitamin" | "json_flag" => {
