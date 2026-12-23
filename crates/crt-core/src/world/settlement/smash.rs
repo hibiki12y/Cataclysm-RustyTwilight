@@ -146,6 +146,7 @@ impl<'a> World<'a> {
                 .map_or(0, |w| w.bashing),
         );
         let success = self.bash_with_force(p, force)?;
+        self.practice_smash();
         if self.hp == 0 {
             return Ok(success);
         }

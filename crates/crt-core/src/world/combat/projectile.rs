@@ -419,6 +419,10 @@ impl World<'_> {
             if total >= 1.0 && p != shot.aim {
                 continue;
             }
+            if kind == Some(Boomer) && defender == Target::Player {
+                // BN calls on_dodge whether the bile lands or not.
+                self.practice_dodge(super::Contact::Always.dodged(0, 0.0));
+            }
             report.defender = self.combatant(defender);
             report.attack_roll = (1000. * size) as i32;
             report.dodge_roll = (1000. * total * size) as i32;
