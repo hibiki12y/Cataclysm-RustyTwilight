@@ -604,6 +604,7 @@ impl World<'_> {
         let actor = &self.zombies[index];
         match effect {
             "onfire" => fire,
+            // Acid of a spell, and the timed state of acid from elsewhere.
             "corroding" => actor
                 .spell_effects
                 .iter()
@@ -614,6 +615,10 @@ impl World<'_> {
                         .is_some_and(|r| r.status.as_deref() == Some("corroding"))
                 })
                 .map(|e| rules::acid_level(e.seconds))
+                .chain(
+                    self.corrosion_level(index, self.elapsed_moves)
+                        .map(|level| level.min(5) as u8),
+                )
                 .max(),
             _ => None,
         }

@@ -762,6 +762,19 @@ impl World<'_> {
         }
     }
 
+    /// The level of `corroding` on a monster that the second at `now` meets.
+    pub(super) fn corrosion_level(&self, index: usize, now: u64) -> Option<u16> {
+        let kind = MonsterCondition::Corroding;
+        self.zombies[index]
+            .condition_state()
+            .and_then(|c| c.rows.get(&kind))
+            .filter(|r| r.from < now && r.active(kind, now))
+            .and_then(|r| {
+                let rule = self.map.catalog().effect_rule(kind.effect())?;
+                Some(r.level(rule, self.effect_epoch(), kind, now))
+            })
+    }
+
     /// The acid of one second on every corroding monster, before it acts.
     pub(super) fn corrode_monsters(&mut self, now: u64) {
         if !self.combat_enabled() {
@@ -771,15 +784,7 @@ impl World<'_> {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
-            let kind = MonsterCondition::Corroding;
-            let level = self.zombies[index]
-                .condition_state()
-                .and_then(|c| c.rows.get(&kind))
-                .filter(|r| r.from < now && r.active(kind, now))
-                .and_then(|r| {
-                    let rule = self.map.catalog().effect_rule(kind.effect())?;
-                    Some(r.level(rule, self.effect_epoch(), kind, now))
-                });
+            let level = self.corrosion_level(index, now);
             self.prune_conditions(index, now);
             if let Some(level) = level {
                 if self.combat_state().rolls.below(10) < u64::from(level) {

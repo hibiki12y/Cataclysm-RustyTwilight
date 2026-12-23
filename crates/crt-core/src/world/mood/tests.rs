@@ -433,6 +433,22 @@ fn a_flame_weakens_the_healing() {
     }
 }
 
+/// A giant naked mole-rat heals 10, and BN takes 40 % of that away while it
+/// corrodes. The acid here is the timed state of a monster, not that of a spell.
+#[test]
+fn a_corroding_state_weakens_the_healing() {
+    let mut w = noon();
+    let molerat = put(&mut w, at(12, 0), "mon_nakedmolerat_giant");
+    w.zombies[molerat].hp = 100;
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    let slot = w.zombies[molerat].spawn_index;
+    w.afflict_monster(slot, crate::MonsterCondition::Corroding, 10, 0)
+        .unwrap();
+    w.heal_monsters(1, &BTreeMap::new());
+    assert_eq!(w.zombies[molerat].hp, 106);
+}
+
 /// `regen_morale` lifts a shoggoth at full health to one above its species.
 #[test]
 fn full_health_restores_the_morale() {
@@ -997,7 +1013,8 @@ fn a_revived_healer_does_not_heal_the_absence() {
     let mut w = noon();
     let zombie = put(&mut w, at(20, 8), "mon_zombie_radiation_2");
     let most = w.zombies[zombie].stats.hp;
-    strike(&mut w, zombie, 100_000);
+    // A blow far past its health would leave no body that can rise.
+    strike(&mut w, zombie, u32::from(most));
     assert!(w.zombies.is_empty());
     w.enter_zone("out", Some(noon())).unwrap();
     w.advance_time(24 * 3600 * 100).unwrap();
