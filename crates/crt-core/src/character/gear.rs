@@ -135,6 +135,13 @@ pub struct NativeItemState {
     /// and keeps packs apart. A body counts its own in [`CorpseState`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub burnt: u32,
+    /// Recipes of the digital files that came on this reader, with the skill
+    /// level of each. Without one the difficulty of the recipe counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recipes: BTreeMap<String, Option<i32>>,
+    /// The types of the digital books that came on this reader.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub books: BTreeSet<String>,
 }
 
 impl NativeItemState {
@@ -167,8 +174,11 @@ impl NativeItemState {
                 .vars
                 .iter()
                 .map(|(name, value)| name.len() + value.len())
+                .chain(self.recipes.keys().map(|id| id.len() + 12))
+                .chain(self.books.iter().map(String::len))
                 .sum::<usize>()
                 <= Self::MAX_BYTES
+            && self.recipes.keys().chain(&self.books).all(|id| !id.is_empty())
             && self
                 .magazine
                 .as_ref()

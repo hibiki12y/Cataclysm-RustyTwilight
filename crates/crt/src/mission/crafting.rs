@@ -484,11 +484,12 @@ impl<'a> Mission<'a> {
         }
         let recipes = self.recipes().context("unexpected crafting data")?;
         self.world.validate_craft(recipes)?;
-        let learning = self.world.recipe_learning();
         // The book of an unknown recipe may be gone by now.
         let startable = |id: &str| {
             self.knows_recipe(id)
-                || learning && recipes.get(id).is_some_and(|r| !r.book_learn.is_empty())
+                || recipes
+                    .get(id)
+                    .is_some_and(|r| self.world.startable_from_source(r))
         };
         if let Some(job) = self.world.current_craft() {
             ensure!(startable(&job.recipe), "unknown saved craft");
@@ -500,12 +501,12 @@ impl<'a> Mission<'a> {
             if let Some(recall) = &r.recall {
                 let recipe = recipes
                     .get(&r.recipe)
-                    .filter(|x| learning && r.completed && !x.book_learn.is_empty())
+                    .filter(|x| r.completed && self.world.startable_from_source(x))
                     .context("invalid crafting report")?;
-                let fits = recall.guide.as_ref().map_or(true, |guide| {
-                    let required = recipes.chapter(&guide.book).map_or(0, |c| c.required);
-                    recipe.book_level(&guide.book, required) == Some(guide.level)
-                });
+                let fits = recall
+                    .guide
+                    .as_ref()
+                    .map_or(true, |guide| self.world.guide_fits(recipes, recipe, guide));
                 ensure!(
                     fits && (!recall.learned
                         || !recipe.never_learn

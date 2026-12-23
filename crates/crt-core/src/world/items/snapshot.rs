@@ -625,6 +625,8 @@ impl World<'_> {
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (!state.singed() || self.burns_fuel())
+                    && (state.recipes.is_empty() && state.books.is_empty()
+                        || self.in_wave(crate::world::gates::B_ITEM_LABELS))
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()

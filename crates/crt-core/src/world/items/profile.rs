@@ -782,6 +782,7 @@ impl Outfit {
                         .or_default()
                         .push((uid, file, kind));
                 } else {
+                    world.record_digital_file(id, child)?;
                     self.place(world, child, depth + 1)?;
                 }
             }

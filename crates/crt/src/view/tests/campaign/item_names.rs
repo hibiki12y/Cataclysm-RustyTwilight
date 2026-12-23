@@ -263,3 +263,41 @@ fn a_burnt_item_says_so_before_its_name() {
         s = reload(&s);
     }
 }
+
+/// BN lists the recipes of a file only for a reader that has power and is in
+/// reach. Carry a charged and a flat e-ink tablet with one file each: only the
+/// recipe of the charged one is in the craft list, before and after a reload.
+/// Put that tablet down and walk away, and the recipe leaves the list.
+#[test]
+fn the_craft_list_follows_the_reader_of_a_recipe() {
+    let tablet = |charges: u32, recipe: &str| {
+        let list = format!(r#"[{{"id":"{recipe}","skill_level":0}}]"#);
+        json!({"typeid":"eink_tablet_pc","charges":charges,"contents":{"items":[
+            {"typeid":"digital_3d_printing_guide","item_vars":{"DIGITAL_RECIPES":list}}]}})
+    };
+    let mut s = hammers_and("reader", |save| {
+        let pack = save["player"]["inv"].as_array_mut().unwrap();
+        pack.push(tablet(100, "3d_printer_basic"));
+        pack.push(tablet(0, "alloy_plate"));
+    });
+    let listed = |s: &Session, id: &str| {
+        let rows = s.crafting.rows(&s.mission);
+        rows.iter().any(|r| r.id == id)
+    };
+    assert!(listed(&s, "3d_printer_basic") && !listed(&s, "alloy_plate"));
+    s.replay("+/3d_printer_basic.").unwrap();
+    shows(&s, &[("[책] 3d_printer_basic", "[B] 3d_printer_basic")]);
+    s.cancel();
+    s = reload(&s);
+    assert!(listed(&s, "3d_printer_basic"));
+    let reader = id_of(&s, "eink_tablet_pc", 0);
+    s.replay(&format!(";{reader}.")).unwrap();
+    assert!(
+        listed(&s, "3d_printer_basic"),
+        "BN counts a reader underfoot"
+    );
+    for _ in 0..3 {
+        s.mission.world.apply(Action::Move(Direction::South));
+    }
+    assert!(!listed(&s, "3d_printer_basic"));
+}

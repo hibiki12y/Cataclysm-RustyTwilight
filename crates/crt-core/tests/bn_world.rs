@@ -59,6 +59,8 @@ mod native_effects;
 mod native_explosives;
 #[path = "bn_world/native_items.rs"]
 mod native_items;
+#[path = "bn_world/native_labels.rs"]
+mod native_labels;
 #[path = "bn_world/native_packs.rs"]
 mod native_packs;
 #[path = "bn_world/native_records.rs"]

@@ -263,7 +263,7 @@ impl<'a> World<'a> {
 
     /// Charges in the tool itself, in the cell that a running tool holds, or
     /// in the best carried cell that fits it.
-    fn power(&self, id: u64) -> Option<(u64, u32)> {
+    pub(super) fn power(&self, id: u64) -> Option<(u64, u32)> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }

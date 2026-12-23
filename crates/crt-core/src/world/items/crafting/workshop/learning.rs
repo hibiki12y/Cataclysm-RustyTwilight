@@ -26,7 +26,12 @@ impl World<'_> {
         let mut own = Vec::new();
         for (first, placed) in self.items.batches() {
             let kind = self.item_id(placed.kind);
-            if !recipes.is_book(kind) || !self.within_reach(placed.position, false) {
+            // A digital book counts only on a reader.
+            let digital = self.device_recipes()
+                && self
+                    .item_definition(placed.kind)
+                    .is_some_and(|d| d.flags.contains("DIGITAL"));
+            if !recipes.is_book(kind) || digital || !self.within_reach(placed.position, false) {
                 continue;
             }
             match placed.position {
@@ -54,22 +59,19 @@ impl World<'_> {
         books
     }
 
-    /// The book in reach that offers the recipe now.
+    /// The book or digital reader in reach that offers the recipe now.
     pub fn recipe_guide(&self, recipes: &RecipeCatalog, id: &str) -> Option<Guide> {
         let recipe = recipes.get(id)?;
-        let skill = recipe.skill_used.as_ref().map_or(0, |s| self.skill(s));
-        recipes.guide(recipe, &self.books_in_reach(recipes), skill)
+        let books = self.books_in_reach(recipes);
+        self.guide_from(recipes, recipe, &books, &self.recipe_devices(recipes))
     }
 
     /// Roll once for a finished craft of a recipe that is not known. A recipe
     /// of no book cannot have been started that way.
     pub fn recall_recipe(&mut self, recipes: &RecipeCatalog, id: &str) -> Result<Option<Recall>> {
-        let Some(recipe) = recipes.get(id).filter(|r| !r.book_learn.is_empty()) else {
+        let Some(recipe) = recipes.get(id).filter(|r| self.startable_from_source(r)) else {
             return Ok(None);
         };
-        if !self.recipe_learning() {
-            return Ok(None);
-        }
         let guide = self.recipe_guide(recipes, id);
         let skill = recipe.skill_used.as_ref().map_or(0, |s| self.skill(s));
         let intelligence =
