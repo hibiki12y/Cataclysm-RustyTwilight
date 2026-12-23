@@ -45,6 +45,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unavailable BN firing mode was reset.", "쓸 수 없는 BN 발사 방식을 초기화했습니다."),
     ("Temperature, moisture and non-food contamination tags are not simulated.", "온도, 수분과 음식이 아닌 물품의 오염은 계산하지 않습니다."),
     ("Conjured items in vehicles and with residents were omitted.", "차량과 주민이 지닌 소환 물품은 제외했습니다."),
+    ("The conjured battery of a mech stays for good.", "소환한 기체 배터리는 사라지지 않고 계속 남습니다."),
     ("Loose active cables keep their charge but start disconnected.", "연결되지 않은 활성 케이블은 충전량을 유지하지만 끊긴 채 시작합니다."),
     ("Active tools and non-food item timers are not resumed.", "켜진 도구와 음식이 아닌 물품의 타이머는 이어지지 않습니다."),
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),
