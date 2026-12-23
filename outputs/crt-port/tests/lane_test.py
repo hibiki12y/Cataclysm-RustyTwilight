@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Lanes, seeds, gates and releases with real git, cargo and bwrap, but a tiny workspace, a private pool and a false memory file.
+
+Run: python3 -B outputs/crt-port/tests/lane_test.py   (about a minute)
+"""
+import hashlib, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time, unittest
+
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+TOOLS = pathlib.Path("/home/deepsky/workspace/crt-port/tools")
+REAL = "crt-port/wave-02"  # the newest state of the game with rule waves
+LANE = str(HERE.parent / "lane.py")
+SLEEP = f"7{os.getpid()}"  # finds the processes of this run
+HOME = pathlib.Path(tempfile.mkdtemp(prefix="lane-test-"))
+ROOT, REPO = HOME / "root", HOME / "repo"
+MEMORY = HOME / "meminfo"
+os.environ.update(CRT_FLOW_ROOT=str(ROOT), CRT_FLOW_REPO=str(REPO), CRT_LANE_WAIT="60",
+                  CRT_POOL=json.dumps({"room": str(HOME / "jobs"), "meminfo": str(MEMORY)}),
+                  GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+os.environ.pop("CRT_JOBS", None)
+import lane
+
+FILES = {
+    "Cargo.toml": '[workspace]\nmembers = ["crates/crt-core", "crates/crt"]\nresolver = "2"\n\n[workspace.package]\nversion = "0.210.0"\nedition = "2021"\n',
+    ".gitignore": "/target\n",
+    "crates/crt-core/Cargo.toml": '[package]\nname = "crt-core"\nversion.workspace = true\nedition.workspace = true\n\n[features]\nlua = []\nbn-sqlite = []\n',
+    "crates/crt-core/src/lib.rs": "pub mod number;\npub mod world;\n",
+    "crates/crt-core/src/number.rs": "pub fn number() -> u32 {\n    1\n}\n",
+    "crates/crt-core/src/world.rs": "pub mod gates;\npub mod rules;\npub fn in_wave(_: u16) -> bool {\n    true\n}\npub fn diet() -> bool {\n    in_wave(gates::SM_DIET)\n}\n",
+    "crates/crt-core/src/world/gates.rs": "pub const OPEN: u16 = 3;\n/// Diet\npub const SM_DIET: u16 = OPEN;\n/// Dreams\npub const SM_DREAMS: u16 = OPEN;\n/// Released\npub const SM_OLD: u16 = 2;\n",
+    "crates/crt-core/src/world/rules.rs": 'pub const RELEASES: &[(&str, u16)] = &[("0.207.0", 0), ("0.208.0", 1), ("0.209.0", 2), ("0.210.0", 3)];\n',
+    "crates/crt-core/tests/death.rs": "#[test]\nfn the_number() {\n    println!(\"it is {}\", crt_core::number::number());\n    assert!(crt_core::number::number() < 9);\n}\n",
+    "crates/crt-core/tests/fixtures/old.json": "{}\n",
+    "crates/crt/Cargo.toml": '[package]\nname = "cataclysm-rusty-twilight"\nversion.workspace = true\nedition.workspace = true\n\n[[bin]]\nname = "crt"\npath = "src/main.rs"\n\n[features]\ngraphics = []\nlua = ["crt-core/lua"]\nbn-sqlite = ["crt-core/bn-sqlite"]\n\n[dependencies]\ncrt-core = { path = "../crt-core" }\n',
+    "crates/crt/src/main.rs": 'fn main() {\n    println!("number {}", crt_core::number::number());\n}\n\n#[test]\nfn client() {}\n',
+}
+NUMBER = "crates/crt-core/src/number.rs"
+
+
+def sh(*words, cwd=REPO):
+    return subprocess.run(list(map(str, words)), cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
+
+def call(token, *words, **env):
+    p = subprocess.run([sys.executable, "-B", LANE, token, *map(str, words)], text=True, capture_output=True, env=os.environ | env)
+    return p.stdout + p.stderr
+
+
+def start(token, *words):
+    return subprocess.Popen([sys.executable, "-B", LANE, token, *words], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def edit(checkout, number, commit=True):
+    (checkout / NUMBER).write_text(f"pub fn number() -> u32 {{\n    {number}\n}}\n")
+    if commit:
+        sh("git", "commit", "-qam", f"number {number}", cwd=checkout)
+
+
+def show(gib):
+    new = MEMORY.with_suffix(".new")
+    new.write_text(f"MemAvailable: {gib * 2**20} kB\n")
+    new.replace(MEMORY)
+
+
+def digest(folder):
+    return {str(p.relative_to(folder)): hashlib.md5(p.read_bytes()).hexdigest() for p in folder.rglob("*") if p.is_file()}
+
+
+def survivors(word):
+    return subprocess.run(["pgrep", "-f", word], text=True, capture_output=True).stdout.split()
+
+
+class Lanes(unittest.TestCase):
+    maxDiff = 2000
+
+    @classmethod
+    def setUpClass(cls):
+        """A repository, a green trunk and its seed, as before the first package."""
+        show(100)
+        for name, text in FILES.items():
+            (REPO / name).parent.mkdir(parents=True, exist_ok=True)
+            (REPO / name).write_text(text)
+        ROOT.mkdir()
+        (ROOT / "tools").symlink_to(TOOLS)
+        cargo = os.environ | {"PATH": f"{TOOLS}/stable/bin:{os.environ['PATH']}"}
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=REPO, check=True, env=cargo, capture_output=True)
+        lock = REPO / "Cargo.lock"
+        lock.write_text(re.sub(r"^version = \d$", "version = 3", lock.read_text(), flags=re.M))  # 1.75 reads this one
+        subprocess.run(["cargo", "fmt", "--all"], cwd=REPO, check=True, env=cargo)
+        sh("git", "init", "-q", "-b", "main")
+        sh("git", "add", ".")
+        sh("git", "commit", "-qm", "start")
+        sh("git", "branch", lane.MAIN)
+        call("main:trunk", "open")
+        out = call("main:trunk", "verify")
+        assert "DONE code=0" in out, out
+        assert "seed/" in call("main:trunk", "seed")
+        cls.seed = next(lane.SEEDS.glob("[0-9a-f]*"))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(HOME, ignore_errors=True)
+
+    def lane(self, name):
+        self.assertIn("(none)", call(f"main:{name}", "open"))
+        return ROOT / "lanes" / name
+
+    def test_two_lanes_from_one_seed(self):
+        """Lanes share the files of the seed as hard links. Two builds at the same time must see their own code and leave the seed as it is."""
+        before = digest(self.seed)
+        for name, number in (("a", 5), ("b", 6)):
+            edit(self.lane(name), number)
+        running = [start(f"main:{n}", "test", "-p", "crt-core", "--test", "death", "--", "--include-ignored") for n in "ab"]
+        for p in running:
+            self.assertIn("DONE code=0", p.communicate()[0])
+        for name, number in (("a", 5), ("b", 6)):
+            self.assertIn("build output taken from the seed", (lane.RUN / "work" / f"{name}@main-{name}" / "worker.log").read_text())
+            self.assertIn("DONE code=0", call(f"main:{name}", "client"))
+            self.assertIn(f"number {number}\n", call(f"main:{name}", "sh", "$CARGO_TARGET_DIR/debug/crt"))
+        self.assertEqual(digest(self.seed), before)
+
+    def test_a_lane_without_changes_builds_nothing(self):
+        """The use of a seed is that only changed crates are built. An untouched lane must find everything fresh."""
+        self.lane("fresh")
+        out = call("main:fresh", "check")
+        self.assertIn("Finished", out)
+        self.assertNotIn("Checking", out)
+
+    def test_old_output_in_the_seed_is_not_taken_for_new(self):
+        """A train may check in the middle of its merges. That output is older than the commit of the seed: a lane must build it again."""
+        trunk = ROOT / "trunk"
+        self.assertIn("DONE code=0", call("main:trunk", "check", "-p", "cataclysm-rusty-twilight", "--features", "lua"))
+        time.sleep(1)
+        edit(trunk, '"wrong"')
+        self.assertNotIn("DONE code=0", call("main:trunk", "check", "-p", "crt-core"))
+        edit(trunk, 3)
+        head = sh("git", "rev-parse", "HEAD", cwd=trunk)
+        lane.write(lane.RUN / "verify" / f"{head}.json", {"passed": True})  # a verify that did not repeat this kind of check
+        call("main:trunk", "seed")
+        try:
+            sh("git", "branch", "-f", lane.MAIN, head)
+            self.lane("stale")
+            out = call("main:stale", "check", "-p", "cataclysm-rusty-twilight", "--features", "lua")
+            self.assertIn(head[:10], (lane.RUN / "work/stale@main-stale/worker.log").read_text())
+            self.assertIn("Checking crt-core", out)
+        finally:
+            shutil.rmtree(lane.SEEDS / head)
+            start_commit = sh("git", "rev-parse", "main")
+            sh("git", "branch", "-f", lane.MAIN, start_commit)
+            sh("git", "reset", "-q", "--hard", start_commit, cwd=trunk)
+
+    def test_eviction_and_a_new_seed_keep_the_work(self):
+        """Build output goes when the disk is full. Uncommitted code must stay and must be built, although it is older than the seed."""
+        checkout = self.lane("evicted")
+        edit(checkout, 7, commit=False)
+        (checkout / "note.txt").write_text("mine")
+        os.utime(checkout / NUMBER, (1, 1))
+        self.assertIn("DONE code=0", call("main:evicted", "check"))
+        self.assertTrue(lane.evict(checkout))
+        self.assertFalse(lane.beside(checkout, "target").exists())
+        self.assertIn("DONE code=0", call("main:evicted", "client"))
+        self.assertIn("number 7\n", call("main:evicted", "sh", "$CARGO_TARGET_DIR/debug/crt"))
+        self.assertEqual((checkout / "note.txt").read_text(), "mine")
+        self.assertEqual(lane.drop(checkout), "it has uncommitted work")
+
+    def test_drop_keeps_commits_that_the_trunk_lacks(self):
+        """After a train its lanes go. A lane whose commits are not merged must stay, whatever the caller believes."""
+        checkout = self.lane("dropped")
+        self.assertEqual(lane.drop(checkout), "")
+        self.assertFalse(checkout.exists())
+        checkout = self.lane("kept")
+        edit(checkout, 8)
+        self.assertIn("not in crt-port/trunk", lane.drop(checkout))
+        self.assertTrue(checkout.exists())
+
+    def test_open_continues_the_work_of_an_agent_that_was_cut_off(self):
+        """The next agent of a task calls open again: commits and uncommitted files of the first one must be there and be shown."""
+        checkout = self.lane("resumed")
+        edit(checkout, 4)
+        (checkout / "draft.rs").write_text("")
+        out = call("main:resumed", "open")
+        self.assertRegex(out, r"commits since the base:\n\w+ number 4\nuncommitted:\n\?\? draft.rs")
+
+    def test_a_long_command_goes_on_after_the_call(self):
+        """No call may last long, so the work runs detached: more follows it, another command is refused meanwhile, stop leaves no process."""
+        self.lane("long")
+        out = call("main:long", "sh", f"echo begun; setsid sleep {SLEEP} & sleep {SLEEP}", CRT_LANE_WAIT="2")
+        self.assertRegex(out.strip().splitlines()[-1], r"^RUNNING \d+ s")
+        self.assertIn("begun", out)
+        self.assertEqual(len(survivors(f"^sleep {SLEEP}")), 2)
+        self.assertIn("NOT STARTED", call("main:long", "sh", "echo other", CRT_LANE_WAIT="1"))
+        self.assertFalse(lane.evict(ROOT / "lanes/long"))
+        self.assertIn("nothing runs", call("main:long", "stop"))
+        time.sleep(.5)
+        self.assertEqual(survivors(f"^sleep {SLEEP}"), [])
+        self.assertIn("DONE code=137", call("main:long", "more"))
+
+    def test_nothing_survives_its_supervisor(self):
+        """A killed worker must take its build with it, or forgotten builds would fill the memory that the owner needs."""
+        self.lane("killed")
+        call("main:killed", "sh", f"setsid sleep {SLEEP} & sleep {SLEEP}", CRT_LANE_WAIT="2")
+        os.kill(lane.read(lane.RUN / "work/killed@main-killed/pid.json")["pid"], signal.SIGKILL)
+        time.sleep(1)
+        self.assertEqual(survivors(f"^sleep {SLEEP}"), [])
+
+    def test_waiting_for_memory_is_shown(self):
+        """Without memory nothing starts, and the agent must see that it waits and does not hang."""
+        self.lane("poor")
+        show(20)
+        try:
+            self.assertRegex(call("main:poor", "check", CRT_LANE_WAIT="2").strip().splitlines()[-1], r"^WAITING position \d+")
+        finally:
+            show(100)
+        self.assertIn("DONE code=0", call("main:poor", "more"))
+
+    def test_ready_needs_a_clean_green_commit(self):
+        """flow.py believes only the record of ready. It must exist for exactly the commit that passed, and say so when a test fails."""
+        checkout = self.lane("done")
+        edit(checkout, 2, commit=False)
+        selection = ["-p", "crt-core", "--test", "death", ",", "-p", "cataclysm-rusty-twilight", "--bin", "crt"]
+        self.assertIn("uncommitted changes", call("main:done", "ready", *selection))
+        sh("git", "commit", "-qam", "two", cwd=checkout)
+        out = call("main:done", "ready", *selection)
+        self.assertIn("DONE code=0", out)
+        record = lane.read(lane.RUN / "ready/done.json")
+        self.assertEqual((record["commit"], record["passed"]), (sh("git", "rev-parse", "HEAD", cwd=checkout), True))
+        self.assertEqual([s["step"] for s in record["steps"]], ["fmt-stable", "guard", "clippy", "test-1", "test-2"])
+        edit(checkout, 10)
+        out = call("main:done", "ready", "-p", "crt-core", "--test", "death")
+        self.assertIn("panicked at", out)
+        self.assertLess(len(out.encode()), 8500)
+        self.assertTrue(out.strip().endswith("DONE code=1"))
+        self.assertFalse(lane.read(lane.RUN / "ready/done.json")["passed"])
+
+    def test_the_guard_protects_released_rules(self):
+        """Released saves replay only while old gates, old rows and old fixtures stay. Each forbidden change must be named, moved lines must not."""
+        checkout = self.lane("guard")
+        base = sh("git", "rev-parse", "HEAD", cwd=checkout)
+        world, gates, rules = (checkout / f"crates/crt-core/src/world{f}" for f in (".rs", "/gates.rs", "/rules.rs"))
+
+        def after(path, old, new, package=True):
+            path.write_text(path.read_text().replace(old, new))
+            sh("git", "commit", "-qam", "try", cwd=checkout)
+            found = lane.guard(checkout, base, package)
+            sh("git", "reset", "-q", "--hard", base, cwd=checkout)
+            return " ".join(found[0]) + "".join(found[1])
+        ask = "pub fn diet() -> bool {\n    in_wave(gates::SM_DIET)\n}\n"
+        self.assertEqual(after(world, ask, ask + ask.replace("diet", "more")), "")
+        self.assertEqual(after(world, ask, ""), "")
+        self.assertIn("in_wave(3)", after(world, "gates::SM_DIET", "3"))
+        self.assertIn("gates::OPEN", after(world, "SM_DIET", "OPEN"))
+        self.assertIn("add a new gate", after(world, "SM_DIET", "SM_OLD"))
+        self.assertEqual(after(world, "SM_DIET", "SM_OLD", package=False), "")
+        self.assertIn("SM_OLD was 2 and is OPEN", after(gates, "SM_OLD: u16 = 2", "SM_OLD: u16 = OPEN"))
+        self.assertIn("must be OPEN", after(gates, "/// Dreams", "pub const NEW: u16 = 3;\n/// Dreams"))
+        self.assertEqual(after(gates, "/// Dreams", "pub const NEW: u16 = OPEN;\n/// Dreams"), "")
+        self.assertIn("RELEASES", after(rules, '"0.209.0", 2', '"0.209.0", 1'))
+        self.assertIn("old.json", after(checkout / "crates/crt-core/tests/fixtures/old.json", "{}", "[]"))
+
+    def test_cut_opens_the_next_wave(self):
+        """At a cut the merged packages keep the number of the release, and those in work move on. The release is the green trunk itself."""
+        trunk = ROOT / "trunk"
+        head = sh("git", "rev-parse", "HEAD", cwd=trunk)
+        lease = {"lane": str(trunk), "base": head, "cut": {"release": 3, "version": "0.210.0", "branch": "crt-port/release-3", "gates": []}}
+        lane.cut(lease)
+        try:
+            self.assertEqual(sh("git", "rev-parse", "crt-port/release-3"), head)
+            gates = lane.gates_of((trunk / lane.GATES).read_text())
+            self.assertEqual(gates, {"OPEN": "4", "SM_DIET": "3", "SM_DREAMS": "OPEN", "SM_OLD": "2"})
+            self.assertEqual(lane.releases_of((trunk / lane.RULES).read_text())[-2:], [("0.210.0", "3"), ("0.211.0", "4")])
+            self.assertEqual((trunk / "Cargo.lock").read_text().count("0.211.0"), 2)
+            self.assertEqual(lane.guard(trunk, head, False), ([], []))
+            self.assertEqual(lane.guard(trunk, head), ([], []))
+            lane.cut(lease)  # an agent that was cut off repeats it
+            self.assertIn("DONE code=0", call("main:trunk", "verify"))
+        finally:
+            sh("git", "reset", "-q", "--hard", head, cwd=trunk)
+            sh("git", "branch", "-D", "crt-port/release-3")
+
+    def test_cut_on_the_real_files(self):
+        """The real tables are longer than those of this test and rustfmt breaks them into lines. Cut two releases from a copy of the real files."""
+        copy = HOME / "real"
+        for name in (lane.RULES, "Cargo.toml", "Cargo.lock", "crates/crt/Cargo.toml", "crates/crt-core/Cargo.toml"):
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            (copy / name).write_text(sh("git", "show", f"{REAL}:{name}", cwd=HERE) + "\n")
+        rows = lane.releases_of((copy / lane.RULES).read_text())
+        self.assertEqual(rows[0], ("0.207.0", "0"))
+        (copy / lane.GATES).write_text(f"pub const OPEN: u16 = {rows[-1][1]};\npub const A_B: u16 = OPEN;\n")
+        sh("git", "init", "-q", cwd=copy)
+        sh("git", "add", ".", cwd=copy)
+        sh("git", "commit", "-qm", "real", cwd=copy)
+        for _ in range(3):
+            version, wave = lane.releases_of((copy / lane.RULES).read_text())[-1]
+            head = sh("git", "rev-parse", "HEAD", cwd=copy)
+            lane.write(lane.RUN / "verify" / f"{head}.json", {"passed": True})
+            lane.cut({"lane": str(copy), "cut": {"release": int(wave), "version": version, "branch": f"release-{wave}", "gates": ["A_B"]}})
+            self.assertEqual(sh("git", "status", "--short", cwd=copy), "")
+        after = lane.releases_of((copy / lane.RULES).read_text())
+        self.assertEqual((after[:len(rows)], len(after)), (rows, len(rows) + 3))
+        self.assertEqual(lane.gates_of((copy / lane.GATES).read_text())["A_B"], rows[-1][1])
+        self.assertEqual((copy / "Cargo.lock").read_text().count(f'version = "{after[-1][0]}"'), 2)
+        self.assertIn(f'\nversion = "{after[-1][0]}"\n', (copy / "Cargo.toml").read_text())
+
+    def test_errors_come_first(self):
+        """An agent reads at most 8 KB. The first errors of a long log and its end must both be there."""
+        log = HOME / "long.log"
+        log.write_text("start\nerror[E0308]: wrong type\n --> src/a.rs:3\n" + "noise line\n" * 5000 + "test result: FAILED\n")
+        text = lane.digest(log, 7600)
+        self.assertLessEqual(len(text.encode()), 7600)
+        self.assertIn("src/a.rs:3", text)
+        self.assertTrue(text.endswith("test result: FAILED"))
+
+
+if __name__ == "__main__":
+    unittest.main()

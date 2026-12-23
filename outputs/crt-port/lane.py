@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+"""The checkout of a task and every build in it. Usage: lane.py TOKEN COMMAND [ARG...]
+
+open                  create or refresh the checkout of the task and say what is in it
+check [ARGS]          cargo check; without ARGS the whole workspace. Fastest while you write: check -p crt-core
+test [SELECTION]      run-tests.py, for example: test -p crt-core --test death, or: test -p crt-core --lib world::rules
+clippy [ARGS]         clippy with warnings as errors
+client [ARGS]         build the client; it is then $CARGO_TARGET_DIR/debug/crt inside "sh". With --release: release/crt
+sh SCRIPT             any other command in the checkout, for example a script that plays the client
+ready SEL [, SEL]...  the last check of a package on its clean commit: fmt, gates, clippy and the given test selections.
+                      A change of an existing save fixture needs --fixture-reason TEXT in front
+verify                the check of a train: everything in ready for the whole workspace, clients, clippy 1.75
+full                  the tests of a release: 1.75 without incremental data, extended tests, doc tests, features, clippy
+cut                   only for the train that got a release to cut: branch it off and open the next rule wave
+bn [--in CHECKOUT] build [TARGET] | capture NAME CASE... | sh SCRIPT     the C++ side, in ROOT/integration or CHECKOUT
+more                  go on following the command that runs
+stop                  end the command that runs
+log [STEP [REGEX]]    the end of a log, or its lines that match
+
+A call lasts at most about four minutes. The work itself goes on, and "more" shows the rest. The last line of the output is
+DONE code=N, RUNNING N s or WAITING position N.
+"""
+import contextlib, ctypes, fcntl, json, os, pathlib, re, shutil, signal, subprocess, sys, time
+
+sys.dont_write_bytecode = True
+import flow, jobs
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = pathlib.Path(flow.ROOT)
+REPO = pathlib.Path(os.environ.get("CRT_FLOW_REPO", HERE.parent.parent))
+RUN, SEEDS, TRUNK = ROOT / "run", ROOT / "seed", ROOT / "trunk"
+VIEW, VIEW_TARGET = ROOT / "view", ROOT / "view-target"  # every lane is seen at this path while it builds
+MAIN = "crt-port/trunk"
+GATES, RULES = "crates/crt-core/src/world/gates.rs", "crates/crt-core/src/world/rules.rs"
+CLIENT = "cataclysm-rusty-twilight"
+WAIT = float(os.environ.get("CRT_LANE_WAIT", 250))
+SHOW = 7600  # bytes of a log in one answer
+GENERATIONS = 2
+BUILDS = {"check", "test", "clippy", "client", "sh", "ready", "verify", "full", "bn"}
+
+
+# --- small tools ---
+
+def git(where, *words, ok=False):
+    """Output of a git command; None when it failed and ok is set."""
+    p = subprocess.run(["git", "-C", str(where), *map(str, words)], text=True, capture_output=True)
+    if p.returncode and not ok:
+        sys.exit(f"git {' '.join(map(str, words))}: {p.stderr.strip()}")
+    return None if p.returncode else p.stdout.rstrip("\n")
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(f".{path.name}.{os.getpid()}")
+    new.write_text(json.dumps(data, indent=1) + "\n")
+    new.replace(path)
+
+
+def read(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+@contextlib.contextmanager
+def locked(name, shared=False):
+    RUN.mkdir(parents=True, exist_ok=True)
+    with open(RUN / f"{name}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        yield
+
+
+def beside(lane, suffix):
+    """Build output and temporary files lie beside the checkout: lanes/ID.target, lanes/ID.tmp."""
+    return lane.with_name(f"{lane.name}.{suffix}")
+
+
+def names(where, *words):
+    """File names that a git command prints with -z."""
+    return [f for f in git(where, *words).split("\0") if f]
+
+
+def clean(lane):
+    return not git(lane, "status", "--porcelain")
+
+
+# --- lanes and seeds ---
+
+def open_lane(lease):
+    """Create the checkout, or bring it to the branch of the task. Uncommitted work and own commits always stay."""
+    lane, branch, base = pathlib.Path(lease["lane"]), lease.get("branch"), lease["base"]
+    with locked("git"):
+        if not lane.exists():
+            lane.parent.mkdir(parents=True, exist_ok=True)
+            known = branch and git(REPO, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", ok=True)
+            git(REPO, "worktree", "add", *([str(lane), branch] if known else ["-b", branch, str(lane), base] if branch else ["--detach", str(lane), base]))
+        elif clean(lane):
+            if branch and git(lane, "branch", "--show-current") != branch:
+                known = git(lane, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", ok=True)
+                git(lane, "switch", *([branch] if known else ["-c", branch, base]))
+            if not branch:
+                git(lane, "switch", "--detach", base)
+            elif git(lane, "merge-base", "--is-ancestor", "HEAD", base, ok=True) is not None:
+                git(lane, "merge", "--ff-only", "-q", base)  # nothing of its own yet: start from the newest state
+    beside(lane, "tmp").mkdir(exist_ok=True)
+    ahead = git(lane, "log", "--oneline", "-30", f"{base}..HEAD")
+    print(f"checkout: {lane}\nbranch:   {git(lane, 'branch', '--show-current') or 'detached'}\nbase:     {base}\n"
+          f"temporary files: {beside(lane, 'tmp')}\ncommits since the base:\n{ahead or '(none)'}\n"
+          f"uncommitted:\n{git(lane, 'status', '--short') or '(nothing)'}")
+
+
+def members(checkout):
+    return {m[1] for f in checkout.glob("crates/*/Cargo.toml") if (m := re.search(r'^name = "(.+)"', f.read_text(), re.M))}
+
+
+def clone(source, dest, own):
+    """A target directory without a second copy of its large files.
+
+    Hard links only for files that rustc replaces by renaming. Small files that cargo writes in place are copied. Programs
+    of our own crates (own) are left out, because the linker writes into them: each lane links those that it needs."""
+    def walk(src, dst, part):
+        dst.mkdir()
+        with os.scandir(src) as entries:
+            for e in entries:
+                to = dst / e.name
+                if e.is_symlink():
+                    to.symlink_to(os.readlink(e.path))
+                elif e.is_dir():
+                    walk(e.path, to, part + (e.name,))
+                elif part[1:2] == ("incremental",) or e.name.endswith((".rlib", ".rmeta", ".so")):
+                    os.link(e.path, to)
+                elif os.access(e.path, os.X_OK):
+                    if part[1:2] == ("build",) and part[2:3] and part[2] not in own:
+                        os.link(e.path, to)  # a build script of a dependency
+                else:
+                    shutil.copy2(e.path, to)
+    walk(source, dest, ())
+
+
+def make_seed(commit):
+    """Keep the build of the verified trunk for new lanes. Takes some seconds; no train may start before it ends."""
+    if git(TRUNK, "rev-parse", "HEAD") != commit or not clean(TRUNK):
+        raise RuntimeError(f"{TRUNK} is not a clean checkout of {commit}")
+    if not (read(RUN / "verify" / f"{commit}.json") or {}).get("passed"):
+        raise RuntimeError(f"{commit} has no green verify")
+    dest, new = SEEDS / commit, SEEDS / f".{commit}"
+    with locked("seed"):
+        SEEDS.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            shutil.rmtree(new, ignore_errors=True)
+            clone(beside(TRUNK, "target"), new, members(TRUNK))
+            # Part of the build output can be older than this commit (a check in the middle of a merge). Cargo compares times,
+            # so a lane needs the times of the trunk: one old date for all files would make cargo take old output for new.
+            write(new / "times.json", {f: (TRUNK / f).lstat().st_mtime_ns for f in names(TRUNK, "ls-files", "-z")})
+            new.rename(dest)
+        for old in sorted(SEEDS.glob("[0-9a-f]*"), key=lambda p: (p / "times.json").stat().st_mtime)[:-GENERATIONS]:
+            shutil.rmtree(old)
+    return dest
+
+
+def warm(lane):
+    """Give a lane without build output that of the nearest seed. Its commits and uncommitted work stay as they are."""
+    target = beside(lane, "target")
+    with locked("seed", shared=True):
+        if target.exists():
+            return
+        differs = lambda seed: names(lane, "diff", "-z", "--name-only", "--no-renames", seed.name)
+        seeds = [(len(files), seed, files) for seed in SEEDS.glob("[0-9a-f]*") if (files := differs(seed)) is not None]
+        if not seeds:
+            print("no seed yet: this build starts from nothing", flush=True)
+            target.mkdir(parents=True)
+            return
+        _, seed, files = min(seeds, key=lambda s: s[:2])
+        # The times go back, so output of other builds of this lane could look newer than changed files.
+        for other in lane.parent.glob(f"{lane.name}.target-*"):
+            shutil.rmtree(other)
+        new = beside(lane, f"seeding-{os.getpid()}")
+        clone(seed, new, set())
+        times, now = json.loads((new / "times.json").read_text()), time.time_ns()
+        for f in {*files, *names(lane, "ls-files", "-z", "--others", "--exclude-standard")}:
+            times[f] = now  # not what the seed was built from: cargo must build it
+        for f in names(lane, "ls-files", "-z", "--cached", "--others", "--exclude-standard"):
+            with contextlib.suppress(FileNotFoundError):
+                os.utime(lane / f, ns=(now, times.get(f, now)), follow_symlinks=False)
+        (new / "times.json").unlink()
+        new.rename(target)
+        print(f"build output taken from the seed {seed.name[:10]}", flush=True)
+
+
+def works(lane):
+    """Working directories of the commands of a lane that still run."""
+    return [w for w in (RUN / "work").glob(f"{lane.name}@*") if alive(w)]
+
+
+def evict(lane):
+    """Delete the build output of a lane; the next command takes a seed again. False when a command runs there."""
+    lane = pathlib.Path(lane)
+    if works(lane):
+        return False
+    for path in lane.parent.glob(f"{lane.name}.target*"):
+        gone = path.with_name(f".gone-{path.name}")
+        shutil.rmtree(gone, ignore_errors=True)
+        path.rename(gone)
+        shutil.rmtree(gone)
+    return True
+
+
+def drop(lane):
+    """Remove a lane whose commits are all in the trunk, or a detached one. Returns "" or the reason why it stays."""
+    lane = pathlib.Path(lane)
+    if lane.exists():
+        if works(lane):
+            return "a command runs in it"
+        if not clean(lane):
+            return "it has uncommitted work"
+        if git(lane, "branch", "--show-current") and git(lane, "merge-base", "--is-ancestor", "HEAD", MAIN, ok=True) is None:
+            return f"it has commits that are not in {MAIN}"
+        with locked("git"):
+            git(REPO, "worktree", "remove", lane)
+    evict(lane)
+    shutil.rmtree(beside(lane, "tmp"), ignore_errors=True)
+    for work in (RUN / "work").glob(f"{lane.name}@*"):
+        shutil.rmtree(work)
+    return ""
+
+
+# --- the gates of new rules ---
+
+GATE = re.compile(r"^(pub(?:\(\w+\))? const )([A-Z0-9_]+)(: u16 = )(OPEN|\d+);", re.M)
+ROW = re.compile(r'\("([\d.]+)", (\d+)\)')
+TABLE = re.compile(r"(const RELEASES: &\[\(&str, u16\)\] = &\[)(.*?)(\];)", re.S)
+gates_of = lambda text: {m[2]: m[4] for m in GATE.finditer(text or "")}
+releases_of = lambda text: ROW.findall(m[2]) if (m := TABLE.search(text or "")) else []
+
+
+def guard(lane, base, package=True):
+    """What a change must not do to the rules of released games. Returns the errors and the changed save fixtures.
+
+    A train (package=False) may bring repairs of a release, which ask for gates that the trunk has fixed already."""
+    base = git(lane, "merge-base", base, "HEAD")
+    taken = git(lane, "merge-base", MAIN, "HEAD", ok=True)
+    if taken and git(lane, "merge-base", "--is-ancestor", base, taken, ok=True) is not None:
+        base = taken  # the branch took over a newer trunk: the changes of other packages are not its own
+    old, new = ([git(lane, "show", f"{ref}:{f}", ok=True) for f in (GATES, RULES)] for ref in (base, "HEAD"))
+    was, now, errors = gates_of(old[0]), gates_of(new[0]), []
+    wave = was.get("OPEN", "")
+    for name, value in was.items():
+        allowed = {value, str(int(wave) + 1)} if name == "OPEN" else {value, wave} if value == "OPEN" else {value}
+        if now.get(name) not in allowed:
+            errors.append(f"{GATES}: {name} was {value} and is {now.get(name, 'gone')}. Only a cut changes gates.")
+    errors += [f"{GATES}: the new gate {name} must be OPEN" for name, value in now.items() if name not in was and was and value != "OPEN"]
+    before, after = releases_of(old[1]), releases_of(new[1])
+    if after[:len(before)] != before:
+        errors.append(f"{RULES}: a released row of RELEASES changed")
+    uses, file = {}, ""
+    for line in git(lane, "diff", "-U0", "--no-renames", base, "HEAD", "--", "crates").splitlines():
+        if line.startswith(("--- ", "+++ ")):
+            file = line[6:] if line[4:] != "/dev/null" else file
+        elif line[:1] in "+-" and file.endswith(".rs") and file != GATES:
+            sign = 1 if line[0] == "+" else -1
+            # Rules must not name the open wave itself: it moves on with the next cut.
+            found = [f"in_wave({n})" for n in re.findall(r"\bin_wave\(\s*(\d+)", line)] if "/tests" not in file else []
+            found += ["gates::OPEN"] if re.search(r"\bgates::(\{[^}]*)?\bOPEN\b", line) else []
+            found += [f"gate {n}" for n in set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", line)) if package and n != "OPEN" and was.get(n, "OPEN") != "OPEN"]
+            for use in found:
+                n, where = uses.get(use, (0, file))
+                uses[use] = n + sign, file if sign > 0 else where
+    for use, (n, where) in uses.items():
+        if n > 0:  # a line that only moved is removed elsewhere
+            errors.append(f"{where}: new use of {use}. A new rule asks in_wave(gates::ITS_NAME) with a gate that is OPEN"
+                          + (f"; {use[5:]} belongs to a released wave, so add a new gate" if use.startswith("gate ") else ""))
+    fixtures = [f for f in names(lane, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=MD", base, "HEAD", "--", "crates") if "/fixtures/" in f]
+    return errors, fixtures
+
+
+def cut(lease):
+    """Branch the release off the green trunk, fix its gates to its wave and open the next one."""
+    order, lane = lease.get("cut"), pathlib.Path(lease["lane"])
+    if not order:
+        sys.exit("this task has no release to cut")
+    head = git(lane, "rev-parse", "HEAD")
+    if git(lane, "rev-parse", "-q", "--verify", f"refs/heads/{order['branch']}", ok=True) and order["version"] not in (lane / "Cargo.toml").read_text():
+        print(f"{order['branch']} is cut already")
+        return
+    if not clean(lane) or not (read(RUN / "verify" / f"{head}.json") or {}).get("passed"):
+        sys.exit("a release is cut from a clean trunk with a green verify, before the first merge of a train")
+    text, rules = (lane / GATES).read_text(), (lane / RULES).read_text()
+    gates, rows, cargo = gates_of(text), releases_of(rules), (lane / "Cargo.toml").read_text()
+    wave, version = int(gates["OPEN"]), order["version"]
+    if (version, str(wave)) != rows[-1] or f'version = "{version}"' not in cargo or order["release"] != wave:
+        sys.exit(f"the trunk is open for {rows[-1]}, not for release {order['release']} ({version})")
+    # A gate that the code asks for belongs to the release, also when nobody listed it.
+    used = {w for f in (lane / "crates").rglob("*.rs") if f != lane / GATES for w in re.findall(r"\b[A-Z][A-Z0-9_]+\b", f.read_text())} & {g for g, v in gates.items() if v == "OPEN"}
+    fixed = used | set(order["gates"]) & set(gates)
+    major, minor, _ = version.split(".")
+    following = f"{major}.{int(minor) + 1}.0"
+    text = GATE.sub(lambda m: f"{m[1]}{m[2]}{m[3]}{wave + 1 if m[2] == 'OPEN' else wave if m[2] in fixed and m[4] == 'OPEN' else m[4]};", text)
+    rules = TABLE.sub(lambda m: f'{m[1]}{m[2].rstrip().rstrip(",")}, ("{following}", {wave + 1}){m[3]}', rules)
+    lock = (lane / "Cargo.lock").read_text()
+    for name in members(lane):
+        lock = lock.replace(f'name = "{name}"\nversion = "{version}"', f'name = "{name}"\nversion = "{following}"')
+    for path, new in ((GATES, text), (RULES, rules), ("Cargo.toml", cargo.replace(f'version = "{version}"', f'version = "{following}"', 1)), ("Cargo.lock", lock)):
+        (lane / path).write_text(new)
+    subprocess.run(["rustfmt", "--edition", "2021", RULES], cwd=lane, env=environment(lane, "stable"), check=True)
+    git(lane, "branch", "-f", order["branch"], head)
+    git(lane, "commit", "-q", "-m", f"feat(crt): open rule wave {wave + 1} as v{following}\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>", "--", GATES, RULES, "Cargo.toml", "Cargo.lock")
+    print(f"{order['branch']} is {head}. Gates of wave {wave}: {', '.join(sorted(fixed)) or 'none'}. The trunk is open for {following}, wave {wave + 1}.")
+    if used - set(order["gates"]):
+        print(f"used in the code but not in the order: {', '.join(sorted(used - set(order['gates'])))}")
+
+
+# --- commands ---
+
+def environment(lane, tools, incremental=True):
+    """The settings of every build. They are fixed here, because another value would rebuild everything."""
+    system = os.environ["PATH"].split(":")
+    first = {"stable": ROOT / "tools/stable/bin", "old": ROOT / "tools/root/usr/bin"}[tools]
+    kept = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUST")) or k in ("CARGO_HOME", "RUSTUP_HOME")}
+    return kept | {"PATH": ":".join([str(first), *(p for p in system if not p.startswith(str(ROOT / "tools")))]), "TMPDIR": str(beside(lane, "tmp")),
+                   "CARGO_TARGET_DIR": str(VIEW_TARGET), "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_OPT_LEVEL": "1", "CARGO_INCREMENTAL": str(int(incremental)),
+                   "CARGO_TERM_COLOR": "never", "RUSTFLAGS": "-C link-arg=-fuse-ld=mold -D warnings", "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def step(name, *words, target="target", tools="stable", incremental=True):
+    return {"name": name, "words": list(words), "target": target, "tools": tools, "incremental": incremental}
+
+
+def chains(command, args):
+    """The steps of a command. Chains run at the same time, the steps of a chain one after the other."""
+    tests = lambda *more: ["python3", "-B", HERE / "run-tests.py", *more]
+    warnings = ["--", "-D", "warnings"]
+    clippy = ["cargo", "clippy", "--workspace", "--all-targets", "--locked"]
+    everything = ["--workspace", "--all-targets", "--all-features"]
+    fmt = lambda tools: step(f"fmt-{tools}", "cargo", "fmt", "--all", "--", "--check", tools=tools)
+    features = ["-p", CLIENT, "--features", "graphics,lua"]
+    if command == "check":
+        return [[step("check", "cargo", "check", "--locked", *(args or everything))]]
+    if command == "test":
+        return [[step("test", *tests(*args))]]
+    if command == "clippy":
+        return [[step("clippy", "cargo", "clippy", "--locked", *(args or everything), *([] if "--" in args else warnings))]]
+    if command == "client":
+        release = "--release" in args
+        given = [w for w in args if w != "--release"] or ["--features", "lua,bn-sqlite" if release else "graphics,lua"]
+        return [[step("client", "cargo", "build", "--locked", "-p", CLIENT, "--bin", "crt", *given, *["--release"] * release, incremental=not release)]]
+    if command == "sh":
+        return [[step("sh", "bash", "-c", " ".join(args))]]
+    if command == "ready":
+        parts, selections = [[]], []
+        for word in args:
+            parts.append([]) if word == "," else parts[-1].append(word)
+        selections = [p for p in parts if p]
+        if not selections:
+            sys.exit("ready needs the tests that this change can affect, for example: ready -p crt-core --test death , -p cataclysm-rusty-twilight --bin crt campaign::")
+        return [[fmt("stable"), step("guard"), step("clippy", *clippy, "--all-features", *warnings),
+                 *(step(f"test-{i}", *tests(*s)) for i, s in enumerate(selections, 1))]]
+    if command == "verify":
+        # clippy with all features and check run here so that the seed holds their output for every lane.
+        return [[fmt("stable"), fmt("old"), step("guard"), step("tests", *tests()), step("client-tests", *tests(*features)),
+                 step("clippy", *clippy, "--all-features", *warnings), step("check", "cargo", "check", "--locked", *everything)],
+                [step("clippy-old", *clippy, *warnings, target="target-clippy-old", tools="old")]]
+    if command == "full":
+        plain = dict(target="target-old", tools="old", incremental=False)
+        return [[fmt("stable"), fmt("old"), step("tests-old", *tests(), **plain), step("doc-tests", "cargo", "test", "--workspace", "--locked", "--doc", **plain)],
+                [step("extended", *tests("--release", "--", "--ignored"), target="target-extended", incremental=False)],
+                [step("client-tests", *tests(*features)), step("clippy", *clippy, "--all-features", *warnings)],
+                [step("clippy-old", *clippy, *warnings, target="target-clippy-old", tools="old")]]
+    where, args = (ROOT / args[1], args[2:]) if args[:1] == ["--in"] else (ROOT / "integration", args)
+    line = {"build": ["bash", "-c", 'JOBS=$CRT_JOBS exec "$@"', "cmake", ROOT / "build-native.sh", *args[1:]],
+            "capture": ["bash", ROOT / "capture-native.sh", *args[1:]], "sh": ["bash", "-c", " ".join(args[1:])]}.get((args or [""])[0])
+    if not line:
+        sys.exit("bn needs build, capture or sh")
+    return [[step("bn", *line) | {"bn": str(where)}]]
+
+
+def run_step(spec, s):
+    """One step in the view of its lane, under the pool. Returns the exit code."""
+    lane, work = pathlib.Path(spec["lane"]), pathlib.Path(spec["work"])
+    log = work / f"{s['name']}.log"
+    if s["name"] == "guard":
+        errors, fixtures = guard(lane, spec["base"], spec["command"] == "ready")
+        if fixtures and spec["command"] == "ready" and not spec["reason"]:
+            errors.append(f"changed save fixtures: {', '.join(fixtures)}. Released saves must stay as they are; if this change is right, use --fixture-reason TEXT")
+        write(work / "fixtures.json", fixtures)
+        log.write_text("".join(f"error: {e}\n" for e in errors) or "the gates are right\n")
+        return int(bool(errors))
+    words, env = [str(w) for w in s["words"]], environment(lane, s["tools"], s["incremental"])
+    options = dict(kind=jobs.kind_of(words), prio=spec["prio"], log=str(log), status=str(work / f"{s['name']}.json"), tag=spec["token"])
+    os.environ.clear()
+    os.environ.update(env)
+    beside(lane, "tmp").mkdir(parents=True, exist_ok=True)
+    if "bn" in s:
+        os.environ.update(INTEGRATION=pathlib.Path(s["bn"]).name)
+        return jobs.run(words, cwd=s["bn"], jobs=8 if options["kind"] == "cmake" else None, **options)
+    if s["name"].startswith("fmt-"):  # a second of work: it need not wait for a share
+        with open(log, "w") as out:
+            return subprocess.run(words, cwd=lane, stdout=out, stderr=subprocess.STDOUT).returncode
+    target = beside(lane, s["target"])
+    for path in (target, VIEW, VIEW_TARGET):
+        path.mkdir(parents=True, exist_ok=True)
+    # git writes the path of a checkout anew when this file is a day old, and it would write the path of the view
+    os.utime(git(lane, "rev-parse", "--path-format=absolute", "--git-path", "gitdir"))
+    box = ["bwrap", "--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc",
+           "--bind", lane, VIEW, "--bind", target, VIEW_TARGET, "--chdir", VIEW, "--"]
+    return jobs.run([str(w) for w in box] + words, cwd=str(lane), **options)
+
+
+def run_chain(spec, chain):
+    for s in chain:
+        start = time.time()
+        try:
+            code = run_step(spec, s)
+        except (Exception, SystemExit) as e:
+            with open(pathlib.Path(spec["work"]) / f"{s['name']}.log", "a") as log:
+                log.write(f"error: lane.py: {e}\n")
+            code = 1
+        write(pathlib.Path(spec["work"]) / f"{s['name']}.done", {"step": s["name"], "code": code, "seconds": round(time.time() - start)})
+
+
+def worker(work):
+    """Runs detached from the call that started it. The pool wants one process for each command that runs at the same time."""
+    spec, children = read(work / "spec.json"), []
+    lane = pathlib.Path(spec["lane"])
+    if spec["command"] != "bn":
+        warm(lane)  # before the chains, because it deletes the other build output of the lane
+    for chain in spec["chains"][1:]:
+        pid = os.fork()
+        if not pid:
+            ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # end with the worker
+            run_chain(spec, chain)
+            os._exit(0)
+        children.append(pid)
+    run_chain(spec, spec["chains"][0])
+    for pid in children:
+        os.waitpid(pid, 0)
+    steps = [read(work / f"{s['name']}.done") or {"step": s["name"], "code": 1, "seconds": 0} for c in spec["chains"] for s in c]
+    code, note = next((s["code"] for s in steps if s["code"]), 0), ""
+    if spec["command"] in ("ready", "verify", "full"):
+        if git(lane, "rev-parse", "HEAD") != spec["commit"] or not clean(lane):
+            code, note = 1, "the checkout changed while the command ran: commit and repeat it"
+        name = spec["id"] if spec["command"] == "ready" else spec["commit"]
+        write(RUN / spec["command"] / f"{name}.json", {"commit": spec["commit"], "passed": not code, "steps": steps, "selection": spec["args"],
+                                                       "fixtures": read(work / "fixtures.json") or [], "fixture_reason": spec["reason"], "note": note})
+    write(work / "done.json", {"code": code, "note": note})
+
+
+def alive(work):
+    """Whether the worker of this directory still runs."""
+    spec = read(work / "pid.json")
+    if not spec or (work / "done.json").exists():
+        return False
+    try:
+        return b"_work" in pathlib.Path("/proc", str(spec["pid"]), "cmdline").read_bytes()
+    except OSError:
+        return False
+
+
+def begin(lease, command, args):
+    """Start the command detached, unless the same one runs already."""
+    work = work_dir(lease)
+    lane = pathlib.Path(lease["lane"]) if lease.get("lane") else None
+    with locked("begin"):
+        if alive(work):
+            running = read(work / "spec.json")
+            if (running["command"], running["args"]) != (command, args):
+                print(f"NOT STARTED: \"{running['command']} {' '.join(running['args'])}\" still runs here. It is shown below; wait for it with more, or end it with stop.")
+            return work
+        if command != "bn" and (not lane or not lane.exists()):
+            sys.exit("no checkout yet: run the command open first" if lane else "this task has no checkout")
+        free = shutil.disk_usage(ROOT).free / 2**30
+        least = json.loads((HERE / "packages.json").read_text())["policy"].get("flow", {}).get("disk_stop", 40)
+        if free < least:
+            sys.exit(f"only {free:.0f} GiB are free on the disk, and no build starts below {least}. Do work without a build and try again later.")
+        reason = ""
+        if args[:1] == ["--fixture-reason"]:
+            reason, args = args[1], args[2:]
+        plan = chains(command, args)
+        commit = git(lane, "rev-parse", "HEAD") if lane and command != "bn" else ""
+        if command in ("ready", "verify", "full"):
+            if not clean(lane):
+                sys.exit(f"{command} checks a commit, but the checkout has uncommitted changes:\n{git(lane, 'status', '--short')}")
+            if command != "ready" and (read(RUN / command / f"{commit}.json") or {}).get("passed"):
+                print(f"{command} is green already for {commit}\nDONE code=0")
+                sys.exit(0)
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        write(work / "spec.json", {"token": lease["token"], "id": (lease.get("ids") or [lease["role"]])[0], "lane": str(lane or RUN / "none"), "base": lease.get("base"), "work": str(work),
+                                   "command": command, "args": args, "reason": reason, "commit": commit, "prio": 0 if lease["role"] in ("train", "check", "play", "main") else 1,
+                                   "chains": [[s | {"words": [str(w) for w in s["words"]]} for s in c] for c in plan]})
+        with open(work / "worker.log", "w") as log:
+            p = subprocess.Popen([sys.executable, "-B", __file__, "_work", str(work)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+        write(work / "pid.json", {"pid": p.pid})
+    return work
+
+
+def work_dir(lease):
+    """Each task has one command at a time. The next agent of the same task finds it here."""
+    lane = pathlib.Path(lease["lane"]).name if lease.get("lane") else "none"
+    return RUN / "work" / f"{lane}@{lease['role']}-{'-'.join(lease.get('ids') or [])}"[:200]
+
+
+ERROR = re.compile(r"^(error|FAILED |fatal|Traceback|Diff in |ninja: error|CMake Error)|panicked at|^test .* FAILED|: error:|^\w*Error:")
+
+
+def digest(log, room):
+    """The first errors of a log, then its end."""
+    lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+    lines = [l[:400] for l in lines if not re.match(r"error: (could not compile|aborting due)", l)]
+    shown, size, i = [], 0, 0
+    while i < len(lines) and size < room // 2:
+        if ERROR.search(lines[i]):
+            part = lines[i:i + 14]
+            shown += part
+            size += sum(len(l.encode()) + 1 for l in part)
+            i += 14
+        else:
+            i += 1
+    tail, left = [], room - size
+    for line in reversed(lines):
+        left -= len(line.encode()) + 1
+        if left < 0:
+            break
+        tail.append(line)
+    text = "\n".join((["--- errors", *shown, "--- end of the log"] if shown else []) + tail[::-1])
+    return text.encode()[-room:].decode(errors="ignore")
+
+
+def report(work, code=None, note=""):
+    spec = read(work / "spec.json")
+    steps = [s["name"] for c in spec["chains"] for s in c]
+    ended = {n: read(work / f"{n}.done") for n in steps}
+    states = {n: read(work / f"{n}.json") or {} for n in steps}
+    failed = [n for n in steps if ended[n] and ended[n]["code"]]
+    active = [n for n in steps if not ended[n] and (states[n] or (work / f"{n}.log").exists())]
+    show = failed or active or steps[-1:]
+    for n in show:
+        print(f"== {n}\n{digest(work / f'{n}.log', SHOW // len(show))}")
+    if code is not None and (work / "worker.log").stat().st_size:
+        print((work / "worker.log").read_text()[-1000:])
+    print("steps: " + ", ".join(f"{n} {('ok' if not ended[n]['code'] else 'FAILED') + ' %d s' % ended[n]['seconds'] if ended[n] else states[n].get('state', 'not started')}" for n in steps))
+    print(f"full logs: {work}/STEP.log")
+    if code is not None:
+        print(f"{note + chr(10) if note else ''}DONE code={code}")
+    elif active and all(states[n].get("state") == "waiting" for n in active):
+        print(f"WAITING position {min(states[n]['position'] for n in active)} (call more)")
+    else:
+        print(f"RUNNING {time.time() - (work / 'spec.json').stat().st_mtime:.0f} s (call more)")
+
+
+def follow(work):
+    end = time.monotonic() + WAIT
+    while alive(work) and time.monotonic() < end:
+        time.sleep(.3)
+    done = read(work / "done.json")
+    if done:
+        report(work, done["code"], done["note"])
+        return done["code"]
+    if alive(work):
+        report(work)
+        return 0
+    report(work, 137, "the command was ended from outside")
+    return 137
+
+
+def stop(work):
+    if alive(work):
+        pid = read(work / "pid.json")["pid"]
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pid, sig)
+            end = time.monotonic() + 5
+            while alive(work) and time.monotonic() < end:
+                time.sleep(.1)
+    print("nothing runs any more")
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "_work":
+        return worker(pathlib.Path(sys.argv[2]))
+    if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__)
+    token, command, *args = sys.argv[1:]
+    if token.startswith("main:"):  # the main session works in the trunk or looks after a lane without a task
+        name = token[5:]
+        lane = TRUNK if name == "trunk" else ROOT / "lanes" / name
+        lease = {"token": token, "role": "main", "ids": [name], "lane": str(lane), "branch": f"{MAIN}-next" if lane == TRUNK else f"crt-port/p/{name}", "base": git(REPO, "rev-parse", MAIN)}
+        if command in ("seed", "evict", "drop"):
+            print({"seed": lambda: make_seed(git(lane, "rev-parse", "HEAD")), "evict": lambda: evict(lane), "drop": lambda: drop(lane) or "removed"}[command]())
+            return 0
+    else:
+        lease = flow.lease(token)
+    if command in BUILDS:
+        return follow(begin(lease, command, args))
+    if command == "open" and lease.get("lane"):
+        return open_lane(lease)
+    if command == "cut":
+        return cut(lease)
+    work = work_dir(lease)
+    if command not in ("more", "stop", "log"):
+        sys.exit(f"unknown command {command}\n{__doc__}")
+    if not (work / "spec.json").exists():
+        sys.exit("no command was started for this task")
+    if command == "more":
+        return follow(work)
+    if command == "stop":
+        return stop(work)
+    logs = sorted(work.glob("*.log"), key=lambda p: p.stat().st_mtime)
+    log = work / f"{args[0]}.log" if args else logs[-1]
+    if len(args) > 1:
+        print("\n".join(f"{i}: {l[:300]}" for i, l in enumerate(log.read_text(errors="replace").splitlines(), 1) if re.search(args[1], l))[:SHOW])
+    else:
+        print(" ".join(p.stem for p in logs), digest(log, SHOW), sep="\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
