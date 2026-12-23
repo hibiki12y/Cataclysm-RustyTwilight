@@ -36,6 +36,7 @@ mod powers;
 mod preview;
 pub(crate) mod question;
 mod ranged;
+mod relics;
 mod rest;
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) mod scene;
