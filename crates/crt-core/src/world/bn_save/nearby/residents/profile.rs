@@ -241,10 +241,7 @@ impl Reader<'_> {
                 match id.as_str() {
                     // The rules of webs take no other value.
                     "webbed" => {
-                        ensure!(
-                            part == "num_bp" && level <= 3,
-                            "invalid BN webbed effect"
-                        );
+                        ensure!(part == "num_bp" && level <= 3, "invalid BN webbed effect");
                         out.webbed = level as u8;
                     }
                     "asked_to_train" => {
@@ -527,11 +524,7 @@ impl Reader<'_> {
 }
 
 /// Everything of the record that the other fields of the import do not hold.
-pub(super) fn read(
-    n: &Value,
-    health: &Health,
-    inventory: &mut Inventory<'_>,
-) -> Result<Imported> {
+pub(super) fn read(n: &Value, health: &Health, inventory: &mut Inventory<'_>) -> Result<Imported> {
     let mut reader = Reader {
         data: inventory.data,
         turn: inventory.turn,
