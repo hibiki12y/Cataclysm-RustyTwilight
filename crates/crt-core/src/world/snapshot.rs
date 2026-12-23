@@ -361,7 +361,7 @@ impl<'a> World<'a> {
                 injuries: self.injury_rolls,
             },
             combat: self.combat_rules.as_ref().map(Combat::save),
-            ranged: self.ranged.clone(),
+            ranged: self.saved_ranged(),
             feedback: Feedback {
                 damage_taken: self.damage_taken,
                 blocked_damage: self.blocked_damage,
@@ -807,8 +807,9 @@ impl<'a> World<'a> {
         );
         self.ranged = s.ranged.clone();
         if let Some(state) = &self.ranged {
-            combat::validate_ranged(self, state, last)?;
+            combat::validate_ranged(self, initial, state, last)?;
         }
+        self.validate_fuses(initial)?;
         let f = &s.feedback;
         self.last_treated = f.treated;
         self.last_hit = f.last_hit;

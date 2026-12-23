@@ -535,7 +535,7 @@ impl View {
             if let Some(it) = world.instance(id) {
                 let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
-                if let Some(blast) = world.explosion_stats(it.kind) {
+                if let Some(blast) = world.charge_stats(it.id) {
                     rows.push(self.paint(
                         DANGER,
                         label(&format!(

@@ -744,6 +744,7 @@ impl BnSave {
         self.validate_dropped_ammo(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        next.tend_fuses();
         if let Some(clock) = self.native_evolution() {
             next.start_native_evolution(clock);
         }

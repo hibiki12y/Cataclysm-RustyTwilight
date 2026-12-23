@@ -37,6 +37,7 @@ impl World<'_> {
             self.conjured_seconds(id).is_none(),
             "temporary item cannot enter vehicle cargo"
         );
+        ensure!(!self.fuse_burning(id), "a burning fuse cannot be stowed");
         let item = self.instance(id).context("unknown cargo")?;
         ensure!(
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),

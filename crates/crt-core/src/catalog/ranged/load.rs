@@ -102,6 +102,9 @@ pub(in crate::catalog) struct Items {
     pub(super) ammo: BTreeMap<Item, AmmoStats>,
     pub(super) magazines: BTreeMap<Item, MagazineStats>,
     pub(super) explosions: BTreeMap<Item, ExplosionStats>,
+    /// Tools that go off when their charges are used up, with their blast.
+    /// None stands for gas, a flash and other effects that CRT lacks.
+    pub(super) timed: BTreeMap<Item, Option<ExplosionStats>>,
     pub(super) pulses: super::pulses::Pulses,
     pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
     transforms: Vec<(Item, String, Option<u16>)>,
@@ -454,6 +457,8 @@ impl Items {
                 let action = &data["use_action"];
                 if action["type"] == "explosion" {
                     let pressure = ExplosionStats::read(&action["explosion"])?;
+                    let blast = pressure.or_else(|| ExplosionStats::from_power(action));
+                    self.timed.insert(item, blast);
                     self.pulses.add(item, def, action, pressure);
                     if let Some(blast) = pressure {
                         self.explosions.insert(item, blast);
@@ -508,8 +513,30 @@ impl Items {
 }
 
 impl ExplosionStats {
+    /// load_explosion_data converts a record with the older `power` into a
+    /// damage, a radius and fragments. Only charges that BN had lit use it: a
+    /// survivor who could throw these bombs would change earlier campaigns.
+    fn from_power(action: &Value) -> Option<Self> {
+        let data = &action["explosion"];
+        let damage = data["power"].as_f64()? as f32 * (2. / 15.);
+        let factor = data["distance_factor"].as_f64().unwrap_or(0.8) as f32;
+        let radius = f64::from(damage).powf(0.25) as f32 * (0.75_f32.ln() / factor.ln());
+        let blast = Self::pressure(damage as u16, radius as u16);
+        let shrapnel = &data["shrapnel"];
+        Some(if shrapnel.is_i64() || shrapnel.is_object() {
+            Self {
+                fragment_damage: blast.damage,
+                fragment_range: (2. * radius) as u16,
+                fragment_armor_percent: 300,
+                ..blast
+            }
+        } else {
+            blast
+        })
+    }
+
     fn read(data: &Value) -> Result<Option<Self>> {
-        // Legacy power/shrapnel records and actions such as EMP need other
+        // Older power/shrapnel records and actions such as EMP need other
         // effects. Only the explicit damage/radius and fragment schema is used.
         if data.get("damage").is_none() && data.get("fragment").is_none() {
             return Ok(None);

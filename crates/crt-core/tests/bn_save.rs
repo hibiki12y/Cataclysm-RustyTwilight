@@ -898,8 +898,9 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
 }
 
 /// BN omits the charge field when an integral tool is dry. A fresh
-/// catalog tool would have 500 units. Check both saved balances, reject
-/// an armed timed item and keep the separated contents of a medicine jar.
+/// catalog tool would have 500 units. Check both saved balances, reject a
+/// timer on an unlit grenade and keep the separated contents of a medicine
+/// jar. A lit grenade is accepted, with a note about its fuse.
 #[test]
 fn native_inventory_empty_tools_never_refill_during_import() {
     let mut source = fixture();
@@ -931,8 +932,10 @@ fn native_inventory_empty_tools_never_refill_during_import() {
     copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(balances(&copy), vec![0, 31]);
+    source["player"]["inv"] = json!([{"typeid":"grenade_act","active":true,"charges":3}]);
+    let lit = BnSave::parse(&encoded(source.clone()), data()).unwrap();
+    assert!(lit.warnings().iter().any(|s| s.contains("remaining fuse")));
     for unsafe_item in [
-        json!({"typeid":"grenade_act","active":true,"charges":3}),
         json!({"typeid":"grenade_act","item_counter":3}),
         json!({"typeid":"bottle_plastic","item_tags":["DIRTY"],"contents":{"items":[{"typeid":"water_clean","charges":1}]}}),
     ] {

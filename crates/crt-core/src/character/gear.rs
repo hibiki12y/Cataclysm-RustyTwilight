@@ -99,6 +99,15 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub conjured: Option<u32>,
+    /// Turns that a lit explosive had left in the BN save. While its fuse
+    /// burns the deadline is with the active explosives. In a vehicle, with
+    /// someone else or on another floor this is still the whole time left.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fuse: Option<u16>,
     /// The magazine in an imported gun has no row of its own, so the gun
     /// brings its state along. In play, each has a record for its own id.
     #[serde(
@@ -140,6 +149,7 @@ impl NativeItemState {
     /// Named variables of a bounded size, and no gun inside a magazine.
     pub fn valid(&self) -> bool {
         *self != Self::default()
+            && self.fuse != Some(0)
             && self.vars.keys().all(|name| !name.is_empty())
             && self
                 .vars

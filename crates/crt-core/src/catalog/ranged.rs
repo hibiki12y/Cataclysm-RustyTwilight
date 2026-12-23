@@ -362,6 +362,12 @@ impl Catalog {
         self.items.ranged.explosions.get(&item).copied()
     }
 
+    /// Whether BN explodes this tool when its charges are used up. The blast
+    /// inside is None for gas, a flash and other effects that CRT lacks.
+    pub(crate) fn timed_blast(&self, item: Item) -> Option<Option<ExplosionStats>> {
+        self.items.ranged.timed.get(&item).copied()
+    }
+
     /// item::gun_damage, gun_range, gun_dispersion, gun_speed and gun_recoil
     /// for a pristine weapon, at BN's default 60-square view distance.
     pub fn shot_stats(&self, gun: Item, ammo: Item, strength: u8) -> Option<ShotStats> {

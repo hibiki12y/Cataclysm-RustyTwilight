@@ -45,6 +45,8 @@ mod native_city;
 mod native_corpses;
 #[path = "bn_world/native_dogs.rs"]
 mod native_dogs;
+#[path = "bn_world/native_explosives.rs"]
+mod native_explosives;
 #[path = "bn_world/native_items.rs"]
 mod native_items;
 #[path = "bn_world/native_packs.rs"]

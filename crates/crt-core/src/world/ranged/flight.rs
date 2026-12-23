@@ -436,8 +436,14 @@ impl World<'_> {
             speed,
             &mut rolls,
         );
-        let explosive = self.explosion_stats(item.kind);
-        if !self.release_thrown(id, explosive.is_none().then_some(flight.landing)) {
+        let explosive = self.charge_stats(id);
+        let burning = self.fuse_burning(id);
+        let released = if burning {
+            self.release_lit(id, flight.landing)
+        } else {
+            self.release_thrown(id, explosive.is_none().then_some(flight.landing))
+        };
+        if !released {
             return Err(Outcome::CannotThrow);
         }
         self.ranged_state().rolls = rolls;
@@ -461,8 +467,8 @@ impl World<'_> {
             thrown: Some(id),
             burst: None,
         });
-        if let Some(stats) = explosive {
-            self.arm_explosive(projectile, flight.landing, stats);
+        if let Some(stats) = explosive.filter(|_| !burning) {
+            self.arm_explosive(projectile, flight.landing, stats, None);
         }
         Ok(preview.move_cost)
     }

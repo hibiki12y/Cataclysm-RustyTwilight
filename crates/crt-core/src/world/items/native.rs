@@ -69,6 +69,12 @@ fn row_ended(row: &StartingItem, item: &str, turn: u64) -> bool {
         || row.contents.iter().any(|it| row_ended(it, item, turn))
 }
 
+/// Whether this row or something inside it was lit with this fuse.
+fn row_burns(row: &StartingItem, fuse: u16) -> bool {
+    row.native.as_ref().is_some_and(|s| s.fuse == Some(fuse))
+        || row.contents.iter().any(|it| row_burns(it, fuse))
+}
+
 impl World<'_> {
     /// State that belongs to this copy alone, wherever the item is.
     pub fn item_state(&self, id: u64) -> Option<&NativeItemState> {
@@ -93,6 +99,12 @@ impl World<'_> {
         states.filter_map(|(&id, state)| Some((id, last_turn(state)?)))
     }
 
+    /// Every item that BN had lit, with the turns left in the save.
+    pub(in crate::world) fn lit_items(&self) -> impl Iterator<Item = (u64, u16)> + '_ {
+        let states = self.items.native.0.iter();
+        states.filter_map(|(&id, state)| Some((id, state.fuse?)))
+    }
+
     /// Whether the BN save conjured the item `id` of the type `item`, and it
     /// is gone at `turn`. Ask the world as it was imported. What a creature
     /// carries there gets its id only when it leaves the creature.
@@ -105,13 +117,27 @@ impl World<'_> {
                     .imported_conjurations()
                     .any(|(it, last)| it == id && last <= turn);
         }
+        self.creature_rows().any(|row| row_ended(row, item, turn))
+    }
+
+    /// Whether `id` belongs to an item that this world has already placed.
+    pub(in crate::world) fn imported_id(&self, id: u64) -> bool {
+        id <= self.items.last_id
+    }
+
+    /// Whether a creature of the BN save carries an explosive with this fuse.
+    pub(in crate::world) fn creature_fuse(&self, fuse: u16) -> bool {
+        self.creature_rows().any(|row| row_burns(row, fuse))
+    }
+
+    /// The items that creatures of the BN save carry on every floor.
+    fn creature_rows(&self) -> impl Iterator<Item = &StartingItem> {
         let parked = self.zones.parked.values().flat_map(|zone| &zone.monsters);
         let natives = self.zombies.iter().chain(parked);
         natives
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)
             .chain(self.original_cat_items())
-            .any(|row| row_ended(row, item, turn))
     }
 
     /// Remove the imported conjured items whose last turn has passed. They end

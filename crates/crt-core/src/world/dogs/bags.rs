@@ -350,6 +350,9 @@ impl World<'_> {
                 crate::world::movement::elapsed_at_speed(cost, speed),
                 load,
             );
+        } else {
+            // The fuse of a lit charge starts as soon as it is in hand.
+            next.tend_fuses();
         }
         *self = next;
         Ok(cost)
