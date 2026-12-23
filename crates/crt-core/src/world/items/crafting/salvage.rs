@@ -349,8 +349,7 @@ impl World<'_> {
                 .and_then(|kind| self.items.quantities.get(&kind))
                 .map_or(0, |q| q.total);
             let made = f64::from(amount.floor());
-            made > f64::from(u16::MAX)
-                || f64::from(held) + made > f64::from(self.quantity_limit())
+            made > f64::from(u16::MAX) || f64::from(held) + made > f64::from(self.quantity_limit())
         });
         too_many.then(|| {
             Words::new(

@@ -505,7 +505,10 @@ fn a_closed_shell_refuses_the_whole_square_only() {
     assert_eq!(line(&w, "cut_up_all", Target::Square(pos(1))), Some(None));
     w.use_mutation("SHELL2").unwrap();
     let why = line(&w, "cut_up_all", Target::Square(pos(1))).unwrap();
-    assert!(why.as_deref().is_some_and(|w| w.contains("shell")), "{why:?}");
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("shell")),
+        "{why:?}"
+    );
     assert!(w
         .start_work("cut_up_all", order(Target::Square(pos(1))), 100)
         .is_err());
