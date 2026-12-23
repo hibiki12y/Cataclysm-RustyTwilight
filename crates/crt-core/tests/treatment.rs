@@ -1,0 +1,304 @@
+//! Splints, medicine on the body and cauterizing, on the real data of BN.
+
+use std::{path::Path, sync::OnceLock};
+
+use crt_core::{
+    Action, BodyPart, BodyPart::*, Catalog, Item, MapSpec, Outcome, Point, Survivor, UseDenial, Wave,
+    World,
+};
+use serde_json::{json, Value};
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    })
+}
+
+fn blank() -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+    World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap()
+}
+
+fn patient(wave: Wave) -> World<'static> {
+    let mut w = blank();
+    w.enable_wave(wave).unwrap();
+    w.seed_combat(7);
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w
+}
+
+fn new_patient() -> World<'static> {
+    patient(Wave::CURRENT)
+}
+
+fn save(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn load(state: &Value, wave: Wave) -> anyhow::Result<World<'static>> {
+    let mut fresh = patient(wave);
+    let state = serde_json::from_value(state.clone())?;
+    fresh.restore_snapshot(&state, |_| unreachable!())?;
+    Ok(fresh)
+}
+
+/// The place of a part in the saved list.
+fn place(part: BodyPart) -> usize {
+    BodyPart::MAIN.iter().position(|&p| p == part).unwrap()
+}
+
+/// Set fields of one saved body part and load the game again.
+fn wounded(w: &World<'_>, part: BodyPart, fields: Value) -> World<'static> {
+    let mut state = save(w);
+    let target = &mut state["injuries"]["parts"][place(part)];
+    for (key, value) in fields.as_object().unwrap() {
+        target[key] = value.clone();
+    }
+    let hp = |i: usize| state["injuries"]["parts"][i]["hp"].as_u64().unwrap();
+    let vital = hp(place(Head)).min(hp(place(Torso)));
+    state["hp"] = json!((vital * 100).div_ceil(84));
+    load(&state, w.wave().unwrap()).unwrap()
+}
+
+fn carry(w: &mut World<'_>, id: &str) -> u64 {
+    let item = w.place_single_by_id(Point { x: 1, y: 0 }, id).unwrap();
+    assert!(matches!(w.apply(Action::Pickup(item)), Outcome::PickedUp(_)));
+    item
+}
+
+fn give(w: &mut World<'_>, id: &str) -> u64 {
+    let kind = data().item_kind(id).unwrap();
+    w.give_starting_item(kind).unwrap()
+}
+
+fn row(w: &World<'_>, id: u64) -> (usize, Option<UseDenial>) {
+    let row = w.item_uses().into_iter().find(|u| u.item == id).unwrap();
+    (row.slot, row.denial)
+}
+
+fn part(w: &World<'_>, part: BodyPart) -> Value {
+    save(w)["injuries"]["parts"][place(part)].clone()
+}
+
+/// What: bandages from the use menu stop bleeding and leave a dressing whose
+/// time and counter come from the item. Why: BN's heal_actor gives no instant
+/// HP and no infection chance for the real items. How: use one on a bleeding
+/// arm and read the arm, the pack and the clock.
+#[test]
+fn bandages_dress_the_wound_with_their_own_numbers() {
+    let w = new_patient();
+    let mut w = wounded(&w, ArmL, json!({"hp": 30, "bleeding": 3, "bleed_seconds": 100}));
+    let pack = carry(&mut w, "bandages");
+    let charges = w.count(Item::Bandage);
+    let (slot, denial) = row(&w, pack);
+    assert_eq!(denial, None);
+    let before = w.elapsed_moves();
+    let report = w.use_item(pack, slot).unwrap();
+    let care = report.care.unwrap();
+    assert_eq!(
+        (care.part, care.gained, care.bandage, care.disinfect),
+        (ArmL, 0, 4, 0)
+    );
+    assert_eq!(care.infection, None);
+    assert_eq!(care.bleed, Some(true));
+    let moves = w.elapsed_moves() - before;
+    assert_eq!(moves, u64::from(report.moves));
+    let arm = part(&w, ArmL);
+    let seconds = arm["bandage_seconds"].as_u64().unwrap();
+    assert_eq!(seconds, 86_400 - moves / 100);
+    assert_eq!(arm["damage_bandaged"], 54);
+    assert_eq!(arm["hp"], 30);
+    assert_eq!(w.count(Item::Bandage), charges - 1);
+    // The same state comes back from a save.
+    assert_eq!(save(&load(&save(&w), Wave::CURRENT).unwrap()), save(&w));
+}
+
+/// What: a remedy is refused when no part would gain from it. Why: BN asks for
+/// a wound that the item can treat. How: quikclot on a damaged arm without
+/// bleeding changes nothing; disinfectant accepts the same arm.
+#[test]
+fn a_remedy_needs_a_part_that_it_can_help() {
+    let w = new_patient();
+    let mut w = wounded(&w, ArmL, json!({"hp": 30}));
+    let quikclot = carry(&mut w, "quikclot");
+    let flask = carry(&mut w, "disinfectant");
+    let (slot, denial) = row(&w, quikclot);
+    assert_eq!(denial, Some(UseDenial::NoPartHelped));
+    let before = save(&w);
+    assert!(w.use_item(quikclot, slot).is_err());
+    assert_eq!(save(&w), before);
+    let (slot, denial) = row(&w, flask);
+    assert_eq!(denial, None);
+    w.use_item(flask, slot).unwrap();
+    assert_eq!(part(&w, ArmL)["damage_disinfected"], 54);
+    assert!(part(&w, ArmL)["disinfected_seconds"].as_u64().unwrap() > 86_000);
+}
+
+/// What: the preselected part follows BN's scores and a chosen part is used.
+/// Why: bleeding outranks damage for bandages, a bite for disinfectant. How:
+/// a bleeding arm, a hurt head and a bitten leg.
+#[test]
+fn the_part_is_chosen_as_bn_chooses_it() {
+    let w = new_patient();
+    let w = wounded(&w, ArmL, json!({"bleeding": 3, "bleed_seconds": 100}));
+    let w = wounded(&w, Head, json!({"hp": 44}));
+    let mut w = wounded(&w, LegR, json!({"bitten": true, "wound_seconds": 10}));
+    let pack = carry(&mut w, "bandages");
+    let flask = carry(&mut w, "disinfectant");
+    let bandages = w.use_action(pack, row(&w, pack).0).unwrap().1;
+    let disinfectant = w.use_action(flask, row(&w, flask).0).unwrap().1;
+    assert_eq!(w.remedy_choice(&bandages.rule), Some(ArmL));
+    assert_eq!(w.remedy_choice(&disinfectant.rule), Some(LegR));
+    let slot = row(&w, pack).0;
+    let report = w.use_item_on(pack, slot, Some(Head)).unwrap();
+    assert_eq!(report.care.unwrap().part, Head);
+    assert_eq!(part(&w, Head)["damage_bandaged"], 40);
+}
+
+/// What: BN's healing_rate_medicine, pinned by the native capture: 16 HP per
+/// day on an arm and 12 on the torso with both dressings of level 4. Why: two
+/// dressings heal twice as fast as their sum. How: ask the rules of the data.
+#[test]
+fn both_dressings_heal_twice_their_sum() {
+    let rules = data().dressing_rules();
+    let left = Some(86_399);
+    assert_eq!(rules.rate_x100(ArmL, left, None), 400);
+    assert_eq!(rules.rate_x100(Head, left, None), 300);
+    assert_eq!(rules.rate_x100(ArmL, left, left), 1600);
+    assert_eq!(rules.rate_x100(Torso, left, left), 1200);
+}
+
+/// What: cauterizing with a soldering iron stops bleeding, burns for 2 HP,
+/// gives 16 pain and takes one charge. Why: BN's cauterize_actor, measured in
+/// the native capture. How: burn a bleeding leg; without a wound it is refused.
+#[test]
+fn cauterizing_burns_the_wound_shut() {
+    let w = new_patient();
+    let mut w = wounded(&w, LegL, json!({"bleeding": 3, "bleed_seconds": 100}));
+    let iron = give(&mut w, "soldering_iron");
+    let cell = give(&mut w, "light_battery_cell");
+    w.set_initial_charge(cell, 0).unwrap();
+    let (slot, denial) = row(&w, iron);
+    assert_eq!(denial, Some(UseDenial::NeedsCharges(1)), "an empty cell");
+    w.set_initial_charge(cell, 5).unwrap();
+    assert_eq!(row(&w, iron).1, None);
+    let report = w.use_item(iron, slot).unwrap();
+    assert_eq!(report.care.unwrap().part, LegL);
+    let leg = part(&w, LegL);
+    assert_eq!((leg["hp"].as_u64(), leg["bleeding"].as_u64()), (Some(82), Some(0)));
+    assert_eq!(w.injuries().unwrap().pain(), 16);
+    assert_eq!(w.battery(cell).unwrap().charges, 4);
+    assert_eq!(row(&w, iron).1, Some(UseDenial::NoWound));
+}
+
+/// What: a splint is worn only on a broken limb, the right one first, and adds
+/// encumbrance there. Why: BN's splint rules. How: try it on a healthy body,
+/// then with two broken arms, take it off and save while it is on.
+#[test]
+fn a_splint_goes_on_a_broken_limb() {
+    let mut w = new_patient();
+    let splint = carry(&mut w, "arm_splint");
+    assert_eq!(w.apply(Action::ToggleInstance(splint)), Outcome::Blocked);
+    let broken = json!({"hp": 0, "fractured": true});
+    let w = wounded(&w, ArmL, broken.clone());
+    let mut w = wounded(&w, ArmR, broken);
+    let before = w.elapsed_moves();
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(splint)),
+        Outcome::Worn(_)
+    ));
+    assert_eq!(w.elapsed_moves() - before, 700);
+    assert_eq!(w.splints(), &[(splint, ArmR)]);
+    assert!(w.splinted(ArmR) && !w.splinted(ArmL));
+    let mut loaded = load(&save(&w), Wave::CURRENT).unwrap();
+    assert_eq!(loaded.splints(), &[(splint, ArmR)]);
+    assert_eq!(save(&loaded), save(&w));
+    let before = loaded.elapsed_moves();
+    assert!(matches!(
+        loaded.apply(Action::ToggleInstance(splint)),
+        Outcome::Removed(_)
+    ));
+    assert_eq!(loaded.elapsed_moves() - before, 250);
+    assert!(loaded.splints().is_empty());
+}
+
+/// What: a splinted broken limb heals by medicine at the full rate, one
+/// without a splint at a quarter. Why: this is BN's mending factor. How: both
+/// arms at 0 HP with two dressings, a splint on the right, many hours later.
+#[test]
+fn only_a_splint_gives_a_broken_arm_the_full_rate() {
+    let mut w = new_patient();
+    let splint = carry(&mut w, "arm_splint");
+    let arm = json!({"hp": 0, "fractured": true, "bandaged": true,
+        "bandage_seconds": 345_600, "damage_bandaged": 84,
+        "disinfected_seconds": 345_600, "damage_disinfected": 84});
+    let w = wounded(&w, ArmL, arm.clone());
+    let mut w = wounded(&w, ArmR, arm);
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(splint)),
+        Outcome::Worn(_)
+    ));
+    w.advance_time(86_400 * 100).unwrap();
+    let hp = |p| part(&w, p)["hp"].as_u64().unwrap();
+    let (right, left) = (hp(ArmR), hp(ArmL));
+    assert!(right >= 20 && left >= 1, "{right} {left}");
+    assert!(right > left * 3, "{right} {left}");
+    // The point of midnight heals, but no medicine is charged for it.
+    assert_eq!(part(&w, ArmR)["damage_bandaged"].as_u64(), Some(85 - right));
+}
+
+/// What: without any healing a damaged part still gains 1 HP at midnight, a
+/// broken one too. Why: BN's enforce_minimum_healing. How: wait one day.
+#[test]
+fn a_day_without_healing_gives_one_point() {
+    let w = new_patient();
+    let w = wounded(&w, ArmL, json!({"hp": 50}));
+    let mut w = wounded(&w, LegR, json!({"hp": 0, "fractured": true}));
+    w.advance_time(86_400 * 100).unwrap();
+    assert_eq!(part(&w, ArmL)["hp"], 51);
+    assert_eq!(part(&w, LegR)["hp"], 1);
+    assert_eq!(part(&w, LegR)["fractured"], true);
+}
+
+/// What: a campaign of release 0.209.0 keeps its rules. Why: released games
+/// must replay. How: it has no remedy rows, no midnight point and no new keys.
+#[test]
+fn an_older_campaign_is_unchanged() {
+    let older = Wave::of_release("0.209.0").unwrap();
+    let w = patient(older);
+    let mut w = wounded(&w, ArmL, json!({"hp": 50}));
+    let pack = carry(&mut w, "bandages");
+    let iron = carry(&mut w, "soldering_iron");
+    let splint = carry(&mut w, "arm_splint");
+    assert!(w.item_uses().iter().all(|u| u.item != pack && u.item != iron));
+    assert_eq!(w.apply(Action::ToggleInstance(splint)), Outcome::Blocked);
+    w.advance_time(86_400 * 100).unwrap();
+    assert_eq!(part(&w, ArmL)["hp"], 50);
+    let text = save(&w).to_string();
+    for key in ["disinfected", "damage_bandaged", "mended", "splints"] {
+        assert!(!text.contains(key), "{key}");
+    }
+}
+
+/// What: a damaged save is refused. Why: restore must not accept states that
+/// no game reaches. How: change one value of a good state at a time.
+#[test]
+fn impossible_treatment_state_is_refused() {
+    let w = new_patient();
+    let good = save(&w);
+    for (key, value) in [
+        ("disinfected_seconds", json!(345_601)),
+        ("damage_disinfected", json!(5)),
+        ("damage_bandaged", json!(5)),
+    ] {
+        let mut bad = good.clone();
+        bad["injuries"]["parts"][0][key] = value;
+        assert!(load(&bad, Wave::CURRENT).is_err(), "{key}");
+    }
+    let mut bad = good.clone();
+    bad["injuries"]["mended"] = json!(64);
+    assert!(load(&bad, Wave::CURRENT).is_err());
+}

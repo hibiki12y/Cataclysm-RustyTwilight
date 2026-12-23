@@ -37,3 +37,5 @@ mod spell_progression;
 mod spell_rules;
 #[path = "../thermal.rs"]
 mod thermal;
+#[path = "../treatment.rs"]
+mod treatment;
