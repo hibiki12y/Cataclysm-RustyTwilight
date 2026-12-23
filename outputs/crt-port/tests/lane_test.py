@@ -117,6 +117,22 @@ class Lanes(unittest.TestCase):
             self.assertIn(f"number {number}\n", call(f"main:{name}", "sh", "$CARGO_TARGET_DIR/debug/crt"))
         self.assertEqual(digest(self.seed), before)
 
+    def test_two_lanes_test_at_the_same_time(self):
+        """Lanes write the times of their tests into one file, and each lane counts its processes from 1. Two lanes that test again and again must not take the file from each other."""
+        for name in ("pace-a", "pace-b"):
+            self.lane(name)
+        fresh = "bwrap --unshare-pid --dev-bind / / --proc /proc --"  # like a new command of the lane, so the numbers are the same each time
+        script = f"set -e; for i in $(seq 25); do {fresh} python3 -B {HERE.parent / 'run-tests.py'} -p crt-core --test death; done"
+        lane.write(HOME / "jobs/pace.json", {f"other-{n}": 1 for n in range(200000)})  # a long file, so that two writers meet
+        running = [start(f"main:{name}", "sh", script) for name in ("pace-a", "pace-b")]
+        for p in running:
+            out = p.communicate()[0]
+            self.assertIn("DONE code=0", out)
+            self.assertNotIn("Traceback", out)
+        self.assertEqual([p.name for p in (HOME / "jobs").glob("pace.*")], ["pace.json"])
+        self.assertIn("death", json.loads((HOME / "jobs/pace.json").read_text()))
+        (HOME / "jobs/pace.json").unlink()
+
     def test_a_lane_without_changes_builds_nothing(self):
         """The use of a seed is that only changed crates are built. An untouched lane must find everything fresh."""
         self.lane("fresh")
