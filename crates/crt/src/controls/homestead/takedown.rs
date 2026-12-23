@@ -158,3 +158,20 @@ impl Mission<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The totals of a report stop at the largest number. Why: a mod can name
+    /// absurd counts, and a sum that wraps would report almost nothing. How:
+    /// lose the largest amount twice.
+    #[test]
+    fn absurd_amounts_do_not_wrap() {
+        let done = Takedowned {
+            lost: vec![("a".into(), u32::MAX), ("b".into(), u32::MAX)],
+            ..Default::default()
+        };
+        assert_eq!(TakedownNote::new(&done).lost, u32::MAX);
+    }
+}
