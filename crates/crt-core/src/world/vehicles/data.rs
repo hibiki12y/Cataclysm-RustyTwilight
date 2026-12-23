@@ -469,13 +469,22 @@ impl VehicleCatalog {
     }
     /// Bind a game to the fields that its systems read.
     pub(super) fn record_extra(&self, hash: &mut Fingerprint, names: &[&str]) -> Result<()> {
+        // A row without any of the names adds nothing, so data that lacks them
+        // keeps the number that it has without the system.
+        let mut record = |id: &str, extra: &Extra| {
+            let values = extra.pick(names);
+            if values.iter().all(Option::is_none) {
+                return Ok(());
+            }
+            hash.record(&(id, values))
+        };
         for (id, part) in self.parts() {
-            hash.record(&(id, part.extra.pick(names)))?;
+            record(id, &part.extra)?;
         }
         for (id, model) in self.prototypes() {
-            hash.record(&(id, model.extra.pick(names)))?;
+            record(id, &model.extra)?;
             for mount in &model.parts {
-                hash.record(&mount.extra.pick(names))?;
+                record(id, &mount.extra)?;
             }
         }
         Ok(())

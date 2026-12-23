@@ -312,6 +312,17 @@ impl VehicleFeedback {
         {
             return false;
         }
+        // A tow line is judged by its own cable: a power cable may still join
+        // the same two vehicles.
+        if world.is_tow_cable(cable.item) {
+            return match world.vehicle_tows().iter().find(|t| t.item == cable.item) {
+                Some(t) => self.produced == 0 && t.involves(self.id) && t.involves(cable.other),
+                // Damage can take a tow line away at any later time.
+                None => {
+                    self.produced == 0 || self.produced == 1 && world.instance(cable.item).is_some()
+                }
+            };
+        }
         let link = world.vehicle_cables().iter().find(|link| {
             (link.a == self.id && link.b == cable.other)
                 || (link.b == self.id && link.a == cable.other)

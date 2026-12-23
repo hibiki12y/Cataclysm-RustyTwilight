@@ -1,7 +1,12 @@
 //! Each POWER_TRANSFER part in BN has a matching remote endpoint. CRT
 //! keeps a single physical spool in the cargo registry for the pair.
-use super::{State, Vehicle, VehicleReport, World, MAX_VEHICLES};
-use crate::{catalog::duration, fingerprint::Fingerprint, Outcome, MOVES_PER_TURN};
+use super::{
+    towing, towing::Pull, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS,
+    MAX_VEHICLES,
+};
+use crate::{
+    catalog::duration, fingerprint::Fingerprint, world::gates, Outcome, Point, MOVES_PER_TURN,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,6 +22,28 @@ pub struct CableOption {
     pub disconnect: bool,
     pub distance: u32,
     pub reach: u32,
+    /// A tow line instead of a power cable.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tow: bool,
+}
+
+/// One vehicle pulls another. Each end is a part of the cable's kind, and the
+/// cable itself is in the cargo registry.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TowLine {
+    pub tower: u32,
+    pub towed: u32,
+    pub item: u64,
+    pub cable: String,
+    /// The end of the towed vehicle that its hook was on when it was tied.
+    pub(super) pull: Pull,
+}
+
+impl TowLine {
+    pub fn involves(&self, id: u32) -> bool {
+        self.tower == id || self.towed == id
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -36,6 +63,9 @@ pub struct VehicleCable {
 pub(super) struct Cables {
     rules: u64,
     links: Vec<VehicleCable>,
+    /// At most one line for each vehicle, in either role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tows: Vec<TowLine>,
     /// A snapshot contains only physical links. Clones share the derived
     /// topology until a cable is attached, removed or dropped on departure.
     #[serde(skip)]
@@ -147,6 +177,10 @@ impl VehicleCable {
 }
 
 impl State {
+    pub(super) fn tows(&self) -> &[TowLine] {
+        self.cables.as_ref().map_or(&[], |c| &c.tows)
+    }
+
     /// The first visit wins, including in a cycle. Preserve attachment order
     /// within each depth, independent of hash iteration or the driver's id.
     pub(in crate::world) fn power_order(&self, id: u32) -> Vec<u32> {
@@ -213,6 +247,7 @@ impl World<'_> {
         self.fleet.as_mut().expect("enabled").state.cables = Some(Cables {
             rules: hash.finish(),
             links: vec![],
+            tows: vec![],
             index: OnceLock::new(),
         });
         Ok(())
@@ -230,7 +265,194 @@ impl World<'_> {
             && self
                 .instance(id)
                 .or_else(|| self.cargo_item(id))
-                .is_some_and(|it| it.count == 1 && self.spool(self.item_id(it.kind)).is_some())
+                .is_some_and(|it| {
+                    let cable = self.item_id(it.kind);
+                    it.count == 1
+                        && (self.spool(cable).is_some() || self.tow_spool(cable).is_some())
+                })
+    }
+
+    /// Moves to take a tow line off, or `None` if this is no tow cable or the
+    /// game has no towing.
+    fn tow_spool(&self, cable: &str) -> Option<u32> {
+        let part = self.fleet.as_ref()?.data.parts().get(cable)?;
+        let item = self.map.catalog().item_definition(cable)?;
+        if !self.in_wave(gates::VEH_TOW)
+            || part.item != cable
+            || !part.flags.contains("TOW_CABLE")
+            || !item.flags.contains("CABLE_SPOOL")
+            || !item.flags.contains("TOW_CABLE")
+            || !item.use_actions.contains("TOW_ATTACH")
+            || item.count_by_charges
+        {
+            return None;
+        }
+        match part.requirements["removal"].get("time") {
+            Some(n) if n.is_u64() => u32::try_from(n.as_u64()?).ok(),
+            Some(time) => u32::try_from(duration(time)?)
+                .ok()?
+                .checked_mul(MOVES_PER_TURN),
+            None => Some(MOVES_PER_TURN),
+        }
+    }
+
+    pub fn is_tow_cable(&self, id: u64) -> bool {
+        self.vehicle_cables_enabled()
+            && self
+                .instance(id)
+                .or_else(|| self.cargo_item(id))
+                .is_some_and(|it| self.tow_spool(self.item_id(it.kind)).is_some())
+    }
+
+    pub fn vehicle_tows(&self) -> &[TowLine] {
+        self.fleet.as_ref().map_or(&[], |f| f.state.tows())
+    }
+
+    pub(super) fn tows_mut(&mut self) -> &mut Vec<TowLine> {
+        &mut self
+            .fleet
+            .as_mut()
+            .and_then(|f| f.state.cables.as_mut())
+            .expect("cables enabled")
+            .tows
+    }
+
+    /// The lines that can be taken off or put on from this vehicle, which is
+    /// the one that will pull.
+    fn tow_options(&self, v: &Vehicle) -> Vec<CableOption> {
+        let mut result = Vec::new();
+        let beside =
+            |at: Point| self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1;
+        if let Some(line) = self.vehicle_tows().iter().find(|t| t.involves(v.id)) {
+            let other = if line.tower == v.id {
+                line.towed
+            } else {
+                line.tower
+            };
+            let here = v.tow_hook().filter(|&(_, at)| beside(at));
+            let there = self.vehicle(other).and_then(Vehicle::tow_hook);
+            if let (Some((_, from)), Some((_, to))) = (here, there) {
+                result.push(CableOption {
+                    other,
+                    item: line.item,
+                    cable: line.cable.clone(),
+                    disconnect: true,
+                    distance: u32::from(self.distance_to(from, to)),
+                    reach: u32::from(towing::SNAP - 1),
+                    tow: true,
+                });
+            }
+            return result;
+        }
+        let spools = self
+            .instances()
+            .filter(|it| {
+                it.position.is_none()
+                    && !it.equipped
+                    && it.count == 1
+                    && self.conjured_seconds(it.id).is_none()
+                    && self.tow_spool(self.item_id(it.kind)).is_some()
+            })
+            .collect::<Vec<_>>();
+        // A healthy hook part without a line, as a BN import brings it, is a
+        // line already. Vehicle work takes it off.
+        let free = |v: &Vehicle| {
+            v.parts.len() < MAX_PARTS
+                && !v
+                    .parts
+                    .iter()
+                    .any(|p| p.hp > 0 && !p.systems.tow_hook && self.tow_spool(&p.part).is_some())
+        };
+        if spools.is_empty() || !free(v) {
+            return result;
+        }
+        let taken = |id| self.vehicle_tows().iter().any(|t| t.involves(id));
+        for remote in self.vehicles().filter(|b| {
+            b.id != v.id
+                && b.zone == v.zone
+                && b.speed == 0
+                && b.folded_item.is_none()
+                && free(b)
+                && !taken(b.id)
+        }) {
+            let reach = u32::from(towing::SNAP - 1);
+            let Some(pair) = self
+                .cable_mounts(v, remote)
+                .filter(|pair| pair.distance <= reach)
+            else {
+                continue;
+            };
+            for it in &spools {
+                result.push(CableOption {
+                    other: remote.id,
+                    item: it.id,
+                    cable: self.item_id(it.kind).into(),
+                    disconnect: false,
+                    distance: pair.distance,
+                    reach,
+                    tow: true,
+                });
+            }
+        }
+        result
+    }
+
+    /// Change the lines of the copy `self` and return the moves it takes.
+    fn tow_action(&mut self, id: u32, option: &CableOption) -> Result<u32> {
+        if option.disconnect {
+            // BN removes a part without room for it: what cannot be carried
+            // stays on the ground.
+            let zone = self.active_zone().to_owned();
+            self.drop_stored_items(&zone, self.player, std::iter::once(option.item));
+            let _ = self.pickup(option.item);
+            self.tows_mut().retain(|t| t.item != option.item);
+            for end in [id, option.other] {
+                self.vehicle_mut(end).unhook();
+            }
+            return self.tow_spool(&option.cable).context("invalid tow cable");
+        }
+        let pair = self
+            .cable_mounts(
+                self.vehicle(id).context("missing vehicle")?,
+                self.vehicle(option.other)
+                    .context("missing tow destination")?,
+            )
+            .context("mount out of reach")?;
+        let hp = self
+            .fleet
+            .as_ref()
+            .and_then(|f| f.data.parts().get(&option.cable))
+            .context("invalid tow cable")?
+            .durability;
+        self.store_cargo(option.item)?;
+        for (end, mount) in [(id, pair.local), (option.other, pair.remote)] {
+            let v = self.vehicle_mut(end);
+            // A broken hook of the same kind would share the new one's slot.
+            while let Some(stub) = v
+                .parts
+                .iter()
+                .position(|p| p.hp == 0 && p.offset == mount && p.part == option.cable)
+            {
+                v.release_mount(stub)?;
+                v.parts.remove(stub);
+            }
+            let mut hook = VehiclePart::new(option.cable.clone(), mount, hp);
+            hook.systems.tow_hook = true;
+            v.parts.push(hook);
+        }
+        let pull = self
+            .vehicle(option.other)
+            .and_then(Vehicle::pulled_by)
+            .context("missing tow hook")?;
+        self.tows_mut().push(TowLine {
+            tower: id,
+            towed: option.other,
+            item: option.item,
+            cable: option.cable.clone(),
+            pull,
+        });
+        // BN's set_cable_active charges 15 moves for each end.
+        Ok(30)
     }
 
     pub fn vehicle_cables(&self) -> &[VehicleCable] {
@@ -283,8 +505,8 @@ impl World<'_> {
         best
     }
 
+    /// Power cables first, then tow lines.
     pub fn vehicle_cable_options(&self, id: u32) -> Vec<CableOption> {
-        let mut result = Vec::new();
         let Some(v) = self.vehicle(id).filter(|v| {
             self.vehicle_cables_enabled()
                 && self.hp > 0
@@ -293,8 +515,16 @@ impl World<'_> {
                 && self.nearby(v)
                 && self.boarded_vehicle().map_or(true, |other| other.id == id)
         }) else {
-            return result;
+            return Vec::new();
         };
+        let mut result = self.power_cable_options(v);
+        result.extend(self.tow_options(v));
+        result
+    }
+
+    fn power_cable_options(&self, v: &Vehicle) -> Vec<CableOption> {
+        let id = v.id;
+        let mut result = Vec::new();
         let mut connected = HashSet::new();
         for link in self.vehicle_cables() {
             let Some(other) = link.other(id) else {
@@ -318,6 +548,7 @@ impl World<'_> {
                     disconnect: true,
                     distance: u32::from(self.distance_to(from, to)),
                     reach: link.reach,
+                    tow: false,
                 });
             }
         }
@@ -357,6 +588,7 @@ impl World<'_> {
                         disconnect: false,
                         distance: pair.distance,
                         reach,
+                        tow: false,
                     });
                 }
             }
@@ -373,7 +605,12 @@ impl World<'_> {
         next.clear_action_feedback();
         next.reset_aim();
         let mut report = VehicleReport::default();
-        let moves = if option.disconnect {
+        let moves = if option.tow {
+            if option.disconnect {
+                report.produced.push(option.item);
+            }
+            next.tow_action(id, &option)?
+        } else if option.disconnect {
             next.retrieve_cargo(option.item)?;
             next.cables_mut().retain(|c| c.item != option.item);
             report.produced.push(option.item);
@@ -487,7 +724,9 @@ impl World<'_> {
                         .is_some_and(|v| v.battery_j == original.battery_j)),
                 "changed original vehicle cable or battery"
             );
+            ensure!(cables.tows.is_empty(), "tow line before the first action");
         }
+        self.validate_tow_lines(saved, &cables.tows, cargo)?;
         let endpoint = |id: u32| {
             id.checked_sub(1)
                 .and_then(|i| saved.vehicles.get(i as usize))
@@ -515,6 +754,46 @@ impl World<'_> {
                         .cargo_item(link.item)
                         .is_some_and(|it| it.count == 1 && self.item_id(it.kind) == link.cable),
                 "invalid vehicle cable or physical spool"
+            );
+        }
+        Ok(())
+    }
+
+    fn validate_tow_lines(
+        &self,
+        saved: &State,
+        lines: &[TowLine],
+        cargo: &mut HashSet<u64>,
+    ) -> Result<()> {
+        ensure!(
+            lines.is_empty() || self.in_wave(gates::VEH_TOW),
+            "tow line needs the rules of its wave"
+        );
+        let mut taken = HashSet::new();
+        for line in lines {
+            let end = |id: u32| {
+                id.checked_sub(1)
+                    .and_then(|i| saved.vehicles.get(i as usize))
+                    .filter(|v| v.folded_item.is_none())
+                    .context("missing tow endpoint")
+            };
+            let (tower, towed) = (end(line.tower)?, end(line.towed)?);
+            let hooked = |v: &Vehicle| {
+                let mut hooks = v.parts.iter().filter(|p| p.systems.tow_hook && p.hp > 0);
+                hooks.next().is_some_and(|p| p.part == line.cable) && hooks.next().is_none()
+            };
+            ensure!(
+                taken.insert(line.tower)
+                    && taken.insert(line.towed)
+                    && tower.zone == towed.zone
+                    && hooked(tower)
+                    && hooked(towed)
+                    && self.tow_spool(&line.cable).is_some()
+                    && cargo.insert(line.item)
+                    && self
+                        .cargo_item(line.item)
+                        .is_some_and(|it| it.count == 1 && self.item_id(it.kind) == line.cable),
+                "invalid tow line or physical cable"
             );
         }
         Ok(())

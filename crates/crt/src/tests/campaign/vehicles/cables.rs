@@ -216,3 +216,96 @@ fn vehicle_cables_ui_saves_the_dropped_cable_after_departure() {
     let bytes = checkpoint::encode(data, &run).unwrap();
     assert!(checkpoint::decode_with_maps(&bytes, data, maps).is_err());
 }
+
+/// The same tab offers the BN tow cable in a new campaign. Attach it, read
+/// the row and the report in both languages, save, replay and take it off.
+#[test]
+fn vehicle_cables_ui_attaches_and_recovers_a_tow_line() {
+    let mut run = parked(CampaignRules::default(), 6, &["hd_tow_cable"]);
+    let mut replay = Session::new(run.mission.clone());
+    run.replay("$=").unwrap();
+    assert_eq!(run.vehicle_info()["rows"], 1);
+    assert_eq!(run.vehicle_info()["cable_options"][0]["tow"], true);
+    panel(&run, &[("견인 #2", "Tow #2")]);
+    run.key('.').unwrap();
+    let mut run = resume(&run);
+    assert_eq!(run.commands(), "$=1.");
+    assert_eq!(run.mission.world.vehicle_tows().len(), 1);
+    assert_eq!(run.mission.vehicle_report().unwrap().moves, 30);
+    panel(&run, &[("견인줄 연결", "Tow line attached")]);
+    run.replay("$=").unwrap();
+    panel(&run, &[("견인 해제 #2", "Untow #2")]);
+    run.key('.').unwrap();
+    let run = resume(&run);
+    assert!(run.mission.world.vehicle_tows().is_empty());
+    assert_eq!(run.mission.vehicle_report().unwrap().moves, 500);
+    panel(&run, &[("견인줄 회수", "Tow line recovered")]);
+    replay.replay(run.commands()).unwrap();
+    assert_eq!(crate::report(&run.mission), crate::report(&replay.mission));
+}
+
+/// A tow line that damage breaks after the report of its attachment must not
+/// make the game unloadable.
+#[test]
+fn vehicle_cables_ui_loads_after_the_reported_tow_line_breaks() {
+    let mut run = parked(CampaignRules::default(), 6, &["hd_tow_cable"]);
+    run.replay("$=1.").unwrap();
+    let world = &mut run.mission.world;
+    let part = world
+        .vehicle(2)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "hd_tow_cable")
+        .unwrap();
+    world
+        .damage_vehicle_part(2, part, crt_core::DamageType::Bash, 200)
+        .unwrap();
+    assert!(world.vehicle_tows().is_empty());
+    resume(&run);
+}
+
+/// A power cable and a tow line can join the same two vehicles. Taking the
+/// line off, here without room for it, must leave a game that loads.
+#[test]
+fn vehicle_cables_ui_loads_after_untowing_beside_a_power_cable() {
+    let mut run = parked(
+        CampaignRules::default(),
+        6,
+        &["jumper_cable", "hd_tow_cable"],
+    );
+    run.replay("$=1.").unwrap();
+    run.replay("$=2.").unwrap();
+    assert_eq!(run.mission.world.vehicle_tows().len(), 1);
+    assert_eq!(run.mission.world.vehicle_cables().len(), 1);
+    run.replay("$=2.").unwrap();
+    assert!(run.mission.world.vehicle_tows().is_empty());
+    let run = resume(&run);
+    panel(&run, &[("견인줄 회수", "Tow line recovered")]);
+}
+
+/// A tied tower sheds its own power cables and those of the vehicle behind it
+/// in one drive, so its report may hold as many cables as there are vehicles.
+/// The core test with three vehicles makes such a drive; here the console only
+/// has to load it, and still refuse a count that no drive can give.
+#[test]
+fn vehicle_cables_ui_loads_a_tied_tower_that_dropped_more_cables() {
+    let mut run = parked(
+        CampaignRules::default(),
+        6,
+        &["jumper_cable", "hd_tow_cable"],
+    );
+    run.replay("$=1.").unwrap();
+    run.replay("$=2.").unwrap();
+    run.replay("$b$ew").unwrap();
+    assert_eq!(run.mission.vehicle_report().unwrap().produced, 1);
+    assert_eq!(run.mission.world.vehicle_tows().len(), 1);
+    let (data, maps) = checkout();
+    for (produced, loads) in [(2, true), (3, false)] {
+        let campaign = run.mission.campaign.as_mut().unwrap();
+        campaign.vehicle_report.as_mut().unwrap().produced = produced;
+        let bytes = checkpoint::encode(data, &run).unwrap();
+        let loaded = checkpoint::decode_with_maps(&bytes, data, maps);
+        assert_eq!(loaded.is_ok(), loads, "{produced}");
+    }
+}

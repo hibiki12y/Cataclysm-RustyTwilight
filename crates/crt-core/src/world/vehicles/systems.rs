@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
+    super::towing::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -40,6 +41,9 @@ pub struct VehicleSystems {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartSystems {
+    /// This part holds one end of a tow line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) tow_hook: bool,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

@@ -11,6 +11,8 @@ mod settlement;
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]
 mod vehicle_systems;
+#[path = "../vehicle_towing.rs"]
+mod vehicle_towing;
 #[path = "../vehicles.rs"]
 mod vehicles;
 #[path = "../zones.rs"]

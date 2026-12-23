@@ -57,6 +57,14 @@ fn game(save: &BnSave, cables: bool) -> anyhow::Result<World<'static>> {
     Ok(w)
 }
 
+/// The power cable rows of the tab. The tow rows use the other cable item.
+fn power(w: &World, id: u32) -> Vec<crt_core::vehicles::CableOption> {
+    w.vehicle_cable_options(id)
+        .into_iter()
+        .filter(|o| !o.tow)
+        .collect()
+}
+
 fn snapshot(w: &World) -> Value {
     serde_json::to_value(w.snapshot().unwrap()).unwrap()
 }
@@ -97,8 +105,10 @@ fn native_cable_pairs_clips_and_preserves_the_physical_spool() {
     assert_eq!(w.item_id(w.cargo_item(id).unwrap().kind), "jumper_cable");
     assert!(w.instance(id).is_none());
     assert!(w.vehicle_cable_options(2).is_empty());
-    let actions = w.vehicle_cable_options(1);
+    let actions = power(&w, 1);
     assert_eq!(actions.len(), 1);
+    // The tow cable of the pack is offered beside them.
+    assert!(w.vehicle_cable_options(1).iter().any(|o| o.tow));
     let choice = actions[0].clone();
     assert_eq!(
         (choice.item, choice.disconnect, choice.distance),
@@ -112,7 +122,7 @@ fn native_cable_pairs_clips_and_preserves_the_physical_spool() {
     let mut w = resume(&save, &w);
     let before = snapshot(&w);
     assert!(w.vehicle_cable_action(1, choice).is_err());
-    let options = w.vehicle_cable_options(1);
+    let options = power(&w, 1);
     assert_eq!(options.len(), 2);
     assert!(options
         .iter()
@@ -217,8 +227,7 @@ fn native_cable_loose_and_one_sided_connections_are_not_power_sources() {
     assert_eq!(spools.len(), 1);
     assert_eq!(spools[0].position, Some(Point { x: 65, y: 66 }));
     assert_eq!(world.tool_charges(spools[0].id), Some(2));
-    assert!(world
-        .vehicle_cable_options(1)
+    assert!(power(&world, 1)
         .iter()
         .all(|opt| opt.cable == "jumper_cable_heavy"));
     resume(&save, &world);
@@ -254,7 +263,7 @@ fn native_cable_range_and_rules_gate_use_the_selected_spool() {
     assert!(old
         .restore_snapshot(&new.snapshot().unwrap(), |_| unreachable!())
         .is_err());
-    let mut options = new.vehicle_cable_options(1);
+    let mut options = power(&new, 1);
     assert_eq!(options.len(), 1);
     let choice = options.pop().unwrap();
     assert_eq!(
@@ -285,5 +294,36 @@ fn native_cable_initial_power_and_clip_match_the_source() {
         );
         assert!(result.is_err(), "accepted {pointer}");
         assert_eq!(snapshot(&copy), before);
+    }
+}
+
+/// BN saves the hook part of each tied vehicle, and CRT imports it without
+/// its line. A healthy hook keeps the vehicle out of the tow rows, and a
+/// broken one gives its mount to the new hook. Both games must still load.
+#[test]
+fn an_imported_tow_hook_does_not_spoil_the_save() {
+    for damaged in [0, 4000] {
+        let mut row = input();
+        for car in [0, 1] {
+            let parts = row[0]["vehicles"][car]["parts"].as_array_mut().unwrap();
+            let mounts: std::collections::BTreeSet<_> = parts
+                .iter()
+                .map(|p| (p["mount_dx"].as_i64(), p["mount_dy"].as_i64()))
+                .collect();
+            for (x, y) in mounts {
+                parts.push(json!({"id":"hd_tow_cable","mount_dx":x,"mount_dy":y,
+                    "base":{"typeid":"hd_tow_cable","damaged":damaged}}));
+            }
+        }
+        let save = source(row).load().unwrap();
+        let mut w = game(&save, true).unwrap();
+        let tow = w.vehicle_cable_options(1).into_iter().find(|o| o.tow);
+        if damaged == 0 {
+            assert!(tow.is_none(), "{tow:?}");
+        } else {
+            w.vehicle_cable_action(1, tow.unwrap()).unwrap();
+            assert_eq!(w.vehicle_tows().len(), 1);
+            resume(&save, &w);
+        }
     }
 }

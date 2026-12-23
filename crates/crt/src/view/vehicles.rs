@@ -163,6 +163,17 @@ impl View {
                     width,
                 ));
             }
+            if report.input == VehicleInput::Drive && world.vehicle_tow_struggles(v.id) {
+                return Some(fit_name(
+                    &format!(
+                        "{key}{}   {} {:+}   {time}s",
+                        tr("견인 힘 부족", "Straining to tow"),
+                        arrow(v.facing),
+                        v.speed
+                    ),
+                    width,
+                ));
+            }
             if let Some(tank) = report.tank {
                 let action = if tank.drain {
                     tr("탱크에서 꺼냄", "Drained tank")
@@ -179,10 +190,11 @@ impl View {
                 ));
             }
             if let Some(cable) = report.cable {
-                let action = if report.produced == 0 {
-                    tr("케이블 연결", "Cable connected")
-                } else {
-                    tr("케이블 회수", "Cable recovered")
+                let action = match (world.is_tow_cable(cable.item), report.produced) {
+                    (false, 0) => tr("케이블 연결", "Cable connected"),
+                    (false, _) => tr("케이블 회수", "Cable recovered"),
+                    (true, 0) => tr("견인줄 연결", "Tow line attached"),
+                    (true, _) => tr("견인줄 회수", "Tow line recovered"),
                 };
                 return Some(fit_name(
                     &format!("{key}{action}  #{} ↔ #{}   {time}s", v.id, cable.other),
@@ -605,10 +617,11 @@ impl View {
                 let options = world.vehicle_cable_options(v.id);
                 empty_transfer = options.is_empty();
                 for (i, choice) in options.iter().enumerate().skip(start).take(page) {
-                    let action = if choice.disconnect {
-                        tr("회수", "Recover")
-                    } else {
-                        tr("연결", "Connect")
+                    let action = match (choice.tow, choice.disconnect) {
+                        (false, true) => tr("회수", "Recover"),
+                        (false, false) => tr("연결", "Connect"),
+                        (true, true) => tr("견인 해제", "Untow"),
+                        (true, false) => tr("견인", "Tow"),
                     };
                     row(
                         i,

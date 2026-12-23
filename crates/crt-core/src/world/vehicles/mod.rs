@@ -7,7 +7,7 @@ mod autodrive;
 mod autopilot;
 mod boarding;
 mod cables;
-pub use cables::{CableOption, VehicleCable};
+pub use cables::{CableOption, TowLine, VehicleCable};
 mod comfort;
 mod damage;
 pub use damage::BrokenPart;
