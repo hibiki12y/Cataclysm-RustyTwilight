@@ -1,8 +1,8 @@
 //! BN's butchery amounts, the damage of a body, blood and gibs, the mood of
 //! cutting up a person and the dose of an irradiated blow.
 use crt_core::{
-    character::CharacterProfile, crafting::RecipeCatalog, Action, Calendar, Catalog, Corpse, Direction,
-    FieldKind, MapSpec, Point, Survivor, Wave, World,
+    character::CharacterProfile, crafting::RecipeCatalog, Action, Calendar, Catalog, Corpse,
+    Direction, FieldKind, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -46,6 +46,8 @@ fn fixture() -> &'static Catalog {
             monster("armed", 200, json!({"death_drops":"tools"})),
             {"type":"item_group","id":"tools","subtype":"collection","entries":[{"item":"knife"}]},
             monster("frail", 1, json!({})),
+            monster("venomous", 8, json!({"flags":["WARM","POISON","IMMOBILE"]})),
+            {"type":"COMESTIBLE","id":"meat_tainted","weight":"100 g","volume":"100 ml","calories":100,"spoils_in":"2 days","comestible_type":"FOOD"},
             monster("frail_nogib", 1, json!({"flags":["WARM","NOGIB","IMMOBILE"]})),
             monster("empty", 8, json!({"harvest":"exempt"})),
         ]);
@@ -63,10 +65,9 @@ fn recipes() -> RecipeCatalog {
 }
 
 fn empty(data: &'static Catalog) -> World<'static> {
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":["......","......","......"],"fill_ter":"t_dirt"}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["......","......","......"],"fill_ter":"t_dirt"}))
+            .unwrap();
     World::new(spec.build(data).unwrap(), p(0)).unwrap()
 }
 
@@ -180,7 +181,10 @@ fn a_crushing_blow_tears_the_body_and_nogib_leaves_none() {
     w.advance_time(7 * HOUR).unwrap();
     assert!(w.monsters().is_empty());
     let saved = save(&w);
-    assert_eq!(save(&load(new_game(3, "frail", None), saved.clone()).unwrap()), saved);
+    assert_eq!(
+        save(&load(new_game(3, "frail", None), saved.clone()).unwrap()),
+        saved
+    );
 
     let mut w = new_game(3, "frail_nogib", None);
     kill(&mut w);
@@ -200,7 +204,10 @@ fn pulping_damages_the_body() {
     w.pulp_corpse(0).unwrap();
     assert_eq!(body(&w).damage, 4000);
     let saved = save(&w);
-    assert_eq!(save(&load(new_game(4, "dead", None), saved.clone()).unwrap()), saved);
+    assert_eq!(
+        save(&load(new_game(4, "dead", None), saved.clone()).unwrap()),
+        saved
+    );
 }
 
 /// No save can carry damage that the rules cannot make.
@@ -211,7 +218,11 @@ fn forged_damage_is_refused() {
     let saved = save(&w);
     let pointer = saved.to_string();
     assert!(pointer.contains("died_at"), "{pointer}");
-    for (key, value) in [("damage", json!(4001)), ("damage", json!(4000)), ("gibbed", json!(true))] {
+    for (key, value) in [
+        ("damage", json!(4001)),
+        ("damage", json!(4000)),
+        ("gibbed", json!(true)),
+    ] {
         let mut forged = saved.clone();
         fn set(v: &mut Value, key: &str, value: &Value) {
             match v {
@@ -227,7 +238,10 @@ fn forged_damage_is_refused() {
         }
         set(&mut forged, key, &value);
         assert_ne!(forged.to_string(), pointer);
-        assert!(load(new_game(5, "dead", None), forged).is_err(), "{key} {value}");
+        assert!(
+            load(new_game(5, "dead", None), forged).is_err(),
+            "{key} {value}"
+        );
     }
 }
 
@@ -272,7 +286,10 @@ fn an_earlier_game_is_unchanged() {
     let mut w = setup(fixture(), old, 7, "frail", Some("knife"));
     kill(&mut w);
     assert!(!w.yields_enabled());
-    assert_eq!((body(&w).damage, body(&w).gibbed, body(&w).pulped), (0, false, false));
+    assert_eq!(
+        (body(&w).damage, body(&w).gibbed, body(&w).pulped),
+        (0, false, false)
+    );
     let text = save(&w).to_string();
     for key in ["yield_rules", "gibbed"] {
         assert!(!text.contains(key), "{key}");
@@ -305,14 +322,28 @@ fn a_late_wave_keeps_the_old_rules() {
 /// survival 5 with tool 25 and dexterity 8, and all of it is tainted.
 #[test]
 fn a_zombie_gives_tainted_meat_by_weight() {
-    let mut w = setup(real(), Wave::CURRENT, 9, "mon_zombie", Some("knife_butcher"));
+    let mut w = setup(
+        real(),
+        Wave::CURRENT,
+        9,
+        "mon_zombie",
+        Some("knife_butcher"),
+    );
     kill(&mut w);
     let report = w.butcher(0, 5, &recipes()).unwrap();
     let got = names(&w, &report.produced);
     let count = |id: &str| got.iter().filter(|n| *n == id).count();
     let of = |id: &str| charges(&w, &report.produced, id);
-    assert!((43..=53).contains(&of("meat_tainted")), "{}", of("meat_tainted"));
-    assert!((17..=21).contains(&of("fat_tainted")), "{}", of("fat_tainted"));
+    assert!(
+        (43..=53).contains(&of("meat_tainted")),
+        "{}",
+        of("meat_tainted")
+    );
+    assert!(
+        (17..=21).contains(&of("fat_tainted")),
+        "{}",
+        of("fat_tainted")
+    );
     assert!(count("bone_tainted") > 0 && count("meat") == 0, "{got:?}");
 }
 
@@ -351,9 +382,10 @@ fn human_remains_weigh_on_the_mind() {
     let saved = save(&w);
     let mut loaded = make();
     loaded
-        .restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
-            unreachable!()
-        })
+        .restore_snapshot(
+            &serde_json::from_value(saved.clone()).unwrap(),
+            |_| unreachable!(),
+        )
         .unwrap();
     assert_eq!(save(&loaded), saved);
     w.spawn_monster(p(1), "mon_feral_human_pipe").unwrap();
@@ -412,4 +444,57 @@ fn an_irradiated_blow_leaves_a_dose() {
     assert_eq!(dose(Wave::CURRENT, "mon_zombie"), 0);
     let old = Wave::of_release("0.209.0").unwrap();
     assert_eq!(dose(old, "mon_zombie_radiation_1"), 0);
+}
+
+/// The harvest list names the meat, not the flags of the species: a
+/// poisonous animal whose list says meat gives plain meat.
+#[test]
+fn the_list_of_the_species_names_the_meat() {
+    let mut w = new_game(12, "venomous", Some("knife"));
+    kill(&mut w);
+    let report = w.butcher(0, 5, &recipes()).unwrap();
+    assert!(!report.produced.is_empty());
+    assert!(names(&w, &report.produced).iter().all(|n| n == "meat"));
+}
+
+/// A cannibal, a psychopath and a sapiovore do not mind the work.
+#[test]
+fn some_minds_do_not_care() {
+    for mind in ["CANNIBAL", "PSYCHOPATH", "SAPIOVORE"] {
+        let mut w = empty(real());
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(real())).unwrap();
+        let profile = CharacterProfile::valley(w.survivor().unwrap(), 15);
+        w.enable_training(&profile).unwrap();
+        w.enable_mutations(&[mind]).unwrap();
+        w.enable_lifecycle(13).unwrap();
+        w.give_starting_item(real().item_kind("knife_butcher").unwrap())
+            .unwrap();
+        w.spawn_monster(p(1), "mon_feral_human_pipe").unwrap();
+        kill(&mut w);
+        assert!(!w.dreads_butchering(0), "{mind}");
+        let report = w.butcher(0, 5, &recipes()).unwrap();
+        assert!(report.completed && !report.mourned, "{mind}");
+    }
+}
+
+/// BN leaves a body only from the ordinary death function. The dancer of
+/// mon_zombie_jackson has another one.
+#[test]
+fn only_an_ordinary_death_leaves_a_body() {
+    let mut w = setup(real(), Wave::CURRENT, 14, "mon_zombie_jackson", None);
+    kill(&mut w);
+    assert_eq!((w.kills(), w.corpses().count()), (1, 0));
+    let saved = save(&w);
+    let mut loaded = empty(real());
+    loaded.enable_wave(Wave::CURRENT).unwrap();
+    loaded.enable_lifecycle(14).unwrap();
+    loaded.spawn_monster(p(1), "mon_zombie_jackson").unwrap();
+    loaded
+        .restore_snapshot(
+            &serde_json::from_value(saved.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(save(&loaded), saved);
 }

@@ -296,8 +296,16 @@ mod tests {
     #[test]
     fn each_species_has_its_blood() {
         for (id, blood, gibs) in [
-            ("mon_zombie", Some(FieldKind::Blood), Some(FieldKind::GibsFlesh)),
-            ("mon_boomer", Some(FieldKind::Bile), Some(FieldKind::GibsFlesh)),
+            (
+                "mon_zombie",
+                Some(FieldKind::Blood),
+                Some(FieldKind::GibsFlesh),
+            ),
+            (
+                "mon_boomer",
+                Some(FieldKind::Bile),
+                Some(FieldKind::GibsFlesh),
+            ),
             (
                 "mon_giant_cockroach",
                 Some(FieldKind::BloodInsect),
@@ -311,7 +319,11 @@ mod tests {
             ("mon_shoggoth", Some(FieldKind::Acid), None),
             ("mon_breather", None, None),
         ] {
-            assert_eq!((species(id).blood(), species(id).gibs()), (blood, gibs), "{id}");
+            assert_eq!(
+                (species(id).blood(), species(id).gibs()),
+                (blood, gibs),
+                "{id}"
+            );
         }
     }
 
@@ -339,7 +351,10 @@ mod tests {
             "mon_zombie_pupa",
             "mon_zombie_pupa_shady",
         ] {
-            assert!(species(id).bursts_apart() && species(id).dies_normally(), "{id}");
+            assert!(
+                species(id).bursts_apart() && species(id).dies_normally(),
+                "{id}"
+            );
         }
         assert!(!species("mon_zombie_soldier_shieldman").dies_normally());
         assert!(!species("mon_zombie_jackson").dies_normally());

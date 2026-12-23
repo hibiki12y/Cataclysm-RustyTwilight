@@ -9,7 +9,7 @@ mod amounts;
 pub(in crate::world) use amounts::Hands;
 pub(super) use amounts::{damage_level, death_damage};
 
-use super::{Corpse, ButcheryReport, Monster, World, MOVES_PER_TURN};
+use super::{ButcheryReport, Corpse, Monster, World, MOVES_PER_TURN};
 use crate::{
     character::{MoraleGain, MoraleSubject},
     crafting::RecipeCatalog,
@@ -126,9 +126,7 @@ impl World<'_> {
             .filter(|item| item.position.map_or(true, |p| self.can_access_items(p)))
             .map(|item| self.item_id(item.kind))
             .chain(self.crafting_implants());
-        let best = tools
-            .filter_map(|id| recipes.quality(id, "BUTCHER"))
-            .max();
+        let best = tools.filter_map(|id| recipes.quality(id, "BUTCHER")).max();
         ensure!(
             best.is_some() || self.mutation_modifiers().butchering_quality > 0,
             "a butcher tool is needed"
@@ -363,8 +361,7 @@ impl World<'_> {
                 trial.mess(trial.player, def, &mut rolls);
             } else {
                 let state = trial.condition_of(&now);
-                let mut share =
-                    |part, n, rolls: &mut Random| full_share(state, part, n, rolls);
+                let mut share = |part, n, rolls: &mut Random| full_share(state, part, n, rolls);
                 let taken = trial.take_products(&now, &mut hands, &mut share, &mut rolls)?;
                 trial.practise_butchery(def, &taken);
                 *trial.body_mut(slot)? = None;
@@ -433,8 +430,7 @@ impl World<'_> {
         }
         let at = slain.position;
         let max_hp = slain.max_hp().max(1);
-        let mut rolls =
-            self.lifecycle_rolls(slain.spawn_index, self.elapsed_moves, b"splatter");
+        let mut rolls = self.lifecycle_rolls(slain.spawn_index, self.elapsed_moves, b"splatter");
         let (blood, gib) = (def.blood(), def.gibs());
         let mut splash = Splash::default();
         splash.put(blood, Some(at), 1);

@@ -76,8 +76,8 @@ pub(crate) use items::RobotUse;
 pub use items::{
     BatteryStats, ContainerStats, ItemDefinition, Transform, UseAction, UseActions, UseRule,
 };
-pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub(crate) use lifecycle::HARDENED;
+pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
 pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};

@@ -2,9 +2,9 @@
 
 mod corpses;
 mod death;
-pub use corpses::{Part, Yield};
 pub(super) use corpses::yields;
 pub(crate) use corpses::HARDENED;
+pub use corpses::{Part, Yield};
 pub(crate) use death::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 
 use super::{Catalog, MonsterDefinition};

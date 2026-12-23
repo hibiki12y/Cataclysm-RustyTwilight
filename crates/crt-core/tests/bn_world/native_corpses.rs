@@ -1,9 +1,8 @@
 //! Bodies that a BN save left on the ground. The tests go from the BN files
 //! to a restored checkpoint. BN's own numbers come from the capture of
 //! `tests/rusty_twilight/corpse_test.cpp`, which has the same nine bodies.
-use crt_core::Wave;
 use super::*;
-use crt_core::{character::CorpseState, crafting::RecipeCatalog, Corpse, Outcome};
+use crt_core::{character::CorpseState, crafting::RecipeCatalog, Corpse, Outcome, Wave};
 
 const NOW: i64 = 302_400;
 const HOUR: i64 = 3600;
