@@ -41,6 +41,11 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unknown BN lesson subject was omitted.", "알 수 없는 BN 수업 과목은 제외했습니다."),
     ("An unsupported BN lesson or a lesson without an imported teacher was omitted.", "지원하지 않는 BN 수업이나 가르칠 사람을 가져오지 않은 수업은 제외했습니다."),
     ("An unsupported BN spell study activity was omitted.", "지원하지 않는 BN 주문 학습 작업은 제외했습니다."),
+    ("The BN activity in progress was omitted: {}.", "진행 중이던 BN 작업은 제외했습니다: {}."),
+    ("The BN activity planned at a destination was omitted: {}.", "도착한 뒤 시작할 BN 작업은 제외했습니다: {}."),
+    ("A suspended BN activity was omitted: {}.", "멈춰 둔 BN 작업은 제외했습니다: {}."),
+    ("Suspended BN activity {} was omitted: {}.", "멈춰 둔 BN 작업 {}번은 제외했습니다: {}."),
+    ("Further suspended BN activities were omitted: {}.", "그 밖에 멈춰 둔 BN 작업도 제외했습니다: {}개."),
     // Items
     ("{}: nested solid items separated", "{}: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
     ("Installed magazine wear was omitted.", "장착한 탄창의 마모는 제외했습니다."),
@@ -144,16 +149,121 @@ const REASONS: &[(&str, &str)] = &[
     ("changed objective or reward", "목표나 보상이 바뀜"),
 ];
 
+/// What a survivor was doing in BN: the `verb` of each `activity_type`.
+const ACTIVITIES: &[(&str, &str)] = &[
+    ("unnamed activity", "이름 없는 작업"),
+    ("scanning reading material", "읽을거리 스캔"),
+    ("reloading", "재장전"),
+    ("finding a mount", "탈것 동물 찾기"),
+    ("reading", "독서"),
+    ("constructing", "건설"),
+    ("mining", "채굴"),
+    ("tidying up", "정돈"),
+    ("deconstructing a vehicle", "차량 해체"),
+    ("repairing a vehicle", "차량 수리"),
+    ("chopping logs", "통나무 켜기"),
+    ("butchering", "도축"),
+    ("dissecting", "해부"),
+    ("chopping trees", "벌목"),
+    ("fishing", "낚시"),
+    ("playing", "놀이"),
+    ("waiting", "기다리기"),
+    ("washing", "씻기"),
+    ("crafting", "제작"),
+    ("disassembly", "분해"),
+    ("field dressing", "내장 제거"),
+    ("bleeding", "피 빼기"),
+    ("skinning", "가죽 벗기기"),
+    ("quartering", "사등분"),
+    ("dismembering", "토막 내기"),
+    ("salvaging", "재료 회수"),
+    ("foraging", "채집"),
+    ("interacting with the vehicle", "차량 작업"),
+    ("training", "훈련"),
+    ("socializing", "대화"),
+    ("using first aid", "응급 처치"),
+    ("burrowing", "굴 파기"),
+    ("smashing", "시체 짓이기기"),
+    ("charging", "충전"),
+    ("heating", "데우기"),
+    ("de-stressing", "긴장 풀기"),
+    ("cutting tissues", "조직 절개"),
+    ("dropping", "내려놓기"),
+    ("stashing", "보관"),
+    ("picking up", "줍기"),
+    ("moving items", "물품 옮기기"),
+    ("driving", "운전"),
+    ("traveling", "이동"),
+    ("sorting out the loot", "전리품 정리"),
+    ("fetching components", "재료 가져오기"),
+    ("farming", "농사"),
+    ("fertilizing plots", "밭에 비료 주기"),
+    ("interacting with inventory", "소지품 정리"),
+    ("fiddling with your clothes", "옷차림 정리"),
+    ("lighting the fire", "불 피우기"),
+    ("working the winch", "권양기 돌리기"),
+    ("filling the container", "용기 채우기"),
+    ("milking an animal", "젖 짜기"),
+    ("shearing an animal", "털 깎기"),
+    ("hotwiring the vehicle", "차량 점화선 직결"),
+    ("aiming", "조준"),
+    ("using the ATM", "ATM 사용"),
+    ("trying to start the vehicle", "차량 시동"),
+    ("welding", "용접"),
+    ("cracking", "금고 열기"),
+    ("picking lock", "자물쇠 따기"),
+    ("repairing", "물품 수리"),
+    ("mending", "고장 수리"),
+    ("modifying gun", "총기 개조"),
+    ("modifying tool", "공구 개조"),
+    ("interacting with the NPC", "NPC와 볼일 보기"),
+    ("catching breath", "숨 고르기"),
+    ("clearing that rubble", "잔해 치우기"),
+    ("meditating", "명상"),
+    ("cutting the metal", "금속 자르기"),
+    ("cutting the wire", "철망 자르기"),
+    ("prying nails", "못 뽑기"),
+    ("chopping down a tree", "나무 베기"),
+    ("chopping a log", "통나무 자르기"),
+    ("cutting planks", "널빤지 만들기"),
+    ("drilling", "착암기 작업"),
+    ("churning earth", "땅 갈기"),
+    ("planting seeds", "씨 뿌리기"),
+    ("digging", "땅파기"),
+    ("filling", "구덩이 메우기"),
+    ("shaving", "면도"),
+    ("cutting your hair", "머리 자르기"),
+    ("playing with your pet", "반려동물과 놀기"),
+    ("training your pet", "반려동물 훈련"),
+    ("trying to fall asleep", "잠 청하기"),
+    ("being operated on", "수술 받기"),
+    ("programming override", "로봇 제어 변경"),
+    ("putting on items", "착용"),
+    ("communing with the trees", "나무와 교감"),
+    ("eating", "식사"),
+    ("consuming", "음식 먹기"),
+    ("casting", "주문 시전"),
+    ("studying", "주문 학습"),
+    ("drinking", "마시기"),
+    ("using drugs", "약 복용"),
+    ("using the mind splicer", "마인드 스플라이서 사용"),
+    ("hacking", "해킹"),
+    ("throwing", "투척"),
+    ("enchanting", "마법 부여"),
+    ("assisting", "작업 돕기"),
+];
+
 /// The parts of `text` that stand in the places of `{}`.
 fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
-    let mut pieces = pattern.split("{}");
+    let mut pieces = pattern.split("{}").peekable();
     let mut rest = text.strip_prefix(pieces.next()?)?;
     let mut parts = vec![];
-    for piece in pieces {
-        let end = if piece.is_empty() {
-            rest.len()
-        } else {
+    while let Some(piece) = pieces.next() {
+        let end = if pieces.peek().is_some() {
             rest.find(piece)?
+        } else {
+            // The value itself may contain the end of the sentence.
+            rest.strip_suffix(piece)?.len()
         };
         parts.push(&rest[..end]);
         rest = &rest[end + piece.len()..];
@@ -170,13 +280,19 @@ pub(crate) fn import_warning(warning: &str, language: Language) -> Cow<'_, str> 
     let found = WARNINGS
         .iter()
         .chain(RETIRED)
-        .find_map(|(en, ko)| Some((ko, parts(en, warning)?)));
-    let Some((ko, parts)) = found else {
+        .find_map(|(en, ko)| Some((en, ko, parts(en, warning)?)));
+    let Some((en, ko, parts)) = found else {
         return warning.into();
     };
+    // A value is a name only in its own sentence; an item id is not one.
+    let names = match *en {
+        en if en.contains("BN activity ") => ACTIVITIES,
+        en if en.starts_with("BN missions ") => REASONS,
+        _ => &[],
+    };
     let korean = |part: &str| {
-        let reason = REASONS.iter().find(|(en, _)| *en == part);
-        reason.map_or(part.to_owned(), |(_, ko)| (*ko).to_owned())
+        let name = names.iter().find(|(en, _)| *en == part);
+        name.map_or(part.to_owned(), |(_, ko)| (*ko).to_owned())
     };
     let text = parts.into_iter().fold((*ko).to_owned(), |text, part| {
         text.replacen("{}", &korean(part), 1)
@@ -307,10 +423,59 @@ mod tests {
                 "Health was limited to the CRT integer range.",
                 "건강 수치를 CRT 정수 범위로 맞췄습니다.",
             ),
+            (
+                "The BN activity in progress was omitted: crafting.",
+                "진행 중이던 BN 작업은 제외했습니다: 제작.",
+            ),
+            (
+                "The BN activity planned at a destination was omitted: farming.",
+                "도착한 뒤 시작할 BN 작업은 제외했습니다: 농사.",
+            ),
+            (
+                "Suspended BN activity 2 was omitted: butchering.",
+                "멈춰 둔 BN 작업 2번은 제외했습니다: 도축.",
+            ),
+            (
+                "Further suspended BN activities were omitted: 76.",
+                "그 밖에 멈춰 둔 BN 작업도 제외했습니다: 76개.",
+            ),
+            (
+                "A suspended BN activity was omitted: ACT_MOD.V2.",
+                "멈춰 둔 BN 작업은 제외했습니다: ACT_MOD.V2.",
+            ),
+            (
+                "A suspended BN activity was omitted: expired deadline.",
+                "멈춰 둔 BN 작업은 제외했습니다: expired deadline.",
+            ),
+            (
+                "mining: nested solid items separated",
+                "mining: 안에 든 고체 물품을 꺼내 따로 두었습니다",
+            ),
             ("Something new.", "Something new."),
         ] {
             assert_eq!(import_warning(warning, Language::Ko), expected);
             assert_eq!(import_warning(warning, Language::En), warning);
         }
+    }
+
+    /// A new or renamed activity of BN would reach a Korean player in
+    /// English. Compare the table with the verbs of the shipped data.
+    #[test]
+    fn every_bn_activity_has_a_korean_name() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/player_activities.json");
+        let records: Vec<serde_json::Value> =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let verbs: BTreeSet<_> = records
+            .iter()
+            .filter(|r| r["type"] == "activity_type")
+            .filter(|r| r["id"] != "ACT_NULL" && r["id"] != "ACT_MIGRATION_CANCEL")
+            .map(|r| r["verb"].as_str().unwrap())
+            .chain(["unnamed activity"])
+            .collect();
+        assert_eq!(verbs.len(), 100);
+        assert_eq!(ACTIVITIES.len(), 100);
+        assert_eq!(verbs, ACTIVITIES.iter().map(|(en, _)| *en).collect());
+        assert!(ACTIVITIES.iter().all(|(_, ko)| hangul(ko)));
     }
 }
