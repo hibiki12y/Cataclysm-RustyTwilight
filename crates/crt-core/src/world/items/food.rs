@@ -275,6 +275,7 @@ impl World<'_> {
 
     fn fungicide_taste(&self, kind: Item) -> Option<TasteCost> {
         let (_, fun) = self.item_definition(kind)?.fungicide?;
+        let fun = fun.saturating_add(self.implant_food_fun());
         if fun >= 0 || !self.fungal_infections_enabled() {
             return None;
         }

@@ -6,6 +6,10 @@
 //! that rises is an ordinary birth from then on, and its record only names
 //! the creature. Thus one of them is there at a time, never both.
 
+use crate::world::{
+    bionics::{marked_volume, whole_water},
+    gates,
+};
 use super::{
     births::{BirthCause, Newborn},
     distance,
@@ -99,6 +103,15 @@ fn health(def: &MonsterDefinition, level: u8) -> u16 {
 
 /// How much later a body rises that fire has fed on, and how many quarter
 /// liters it has, as BN counts them.
+/// The water record of an imported body: what BN wrote down, or the smaller
+/// amount of a butchered one.
+fn water_of(state: &CorpseState, def: &MonsterDefinition) -> Option<u16> {
+    let ml = marked_volume(def.volume_ml, |mark| state.marked(mark));
+    state
+        .water_left
+        .or_else(|| (ml != def.volume_ml).then(|| whole_water(ml)))
+}
+
 fn singed(state: &CorpseState, def: &MonsterDefinition) -> (u64, u64) {
     let ml = state.share(def.volume_ml);
     let hours = f64::from(state.burnt) / (ml as f64 / 250.).max(1.);
@@ -221,8 +234,23 @@ fn check_remains(
         revive_at: before.revive_at.filter(|_| !now.pulped),
         age_seconds: now.age_seconds,
         rot_remainder: now.rot_remainder,
+        water_left: now.water_left,
         ..before.clone()
     };
+    // Only an implant takes water, and it takes some each time it is recorded.
+    let whole = world
+        .map
+        .catalog()
+        .monster_definition(&before.monster)
+        .map_or(0, |d| whole_water(d.volume_ml));
+    ensure!(
+        now.water_left == before.water_left
+            || world.in_wave(gates::SM_BIONIC_SURVIVAL)
+                && now
+                    .water_left
+                    .is_some_and(|n| n > 0 && n < before.water_left.unwrap_or(whole)),
+        "invalid water in a body"
+    );
     ensure!(
         *now == expected && (now.pulped || !before.pulped),
         "a body changed"
@@ -269,6 +297,7 @@ impl World<'_> {
             })
             .collect();
         found.sort_unstable_by_key(|&(id, ..)| id);
+        let water = self.in_wave(gates::SM_BIONIC_SURVIVAL);
         let zone = self.active_zone().to_owned();
         (SlotRange::Bodies.start()..)
             .zip(found)
@@ -288,6 +317,7 @@ impl World<'_> {
                     age_seconds: (data.corpse_shelf_seconds(def) > 0)
                         .then_some(u64::from(state.rot)),
                     rot_remainder: 0,
+                    water_left: water.then(|| water_of(&state, def)).flatten(),
                 };
                 Body {
                     found: state,

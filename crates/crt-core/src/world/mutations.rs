@@ -339,9 +339,13 @@ impl<'a> World<'a> {
         active
             .chain(added)
             .filter(|id| self.has_mutation(id))
+            .filter(|id| !self.trait_cancelled(id))
             .filter_map(|id| data.mutation(id))
     }
     pub fn has_mutation(&self, id: &str) -> bool {
+        if self.trait_cancelled(id) {
+            return false;
+        }
         if self.has_taught_class(id) {
             return true;
         }

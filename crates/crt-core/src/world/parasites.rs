@@ -50,6 +50,18 @@ impl Infestation {
     }
 }
 
+impl World<'_> {
+    /// BN's blood filter ends an infestation of bloodworms alone.
+    pub(in crate::world) fn clear_bloodworms(&mut self) {
+        if let Some(needs) = &mut self.needs {
+            if let Some(p) = &mut needs.infestation {
+                p.bloodworms = false;
+                needs.parasites = p.any();
+            }
+        }
+    }
+}
+
 impl Needs {
     pub(super) fn vomit_symptom(&mut self, p: &mut Infestation, turn: u64, strong: bool) {
         if self.stomach_kcal == 0 && self.thirst >= 0 {

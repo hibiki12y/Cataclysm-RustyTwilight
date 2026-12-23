@@ -72,6 +72,10 @@ pub struct Corpse {
         skip_serializing_if = "crate::world::lifecycle::decay::no_remainder"
     )]
     rot_remainder: u32,
+    /// Charges of water that an implant left in the body. `None` means that
+    /// none was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_left: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -591,6 +595,7 @@ impl World<'_> {
                 && def.is_some_and(|d| self.map.catalog().corpse_shelf_seconds(d) > 0))
             .then_some(0),
             rot_remainder: 0,
+            water_left: None,
         });
     }
 

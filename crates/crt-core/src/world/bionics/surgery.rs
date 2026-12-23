@@ -19,6 +19,9 @@ pub(super) struct Operations {
     history: Vec<SurgeryReport>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sterilized: BTreeMap<u64, Cycle>,
+    /// The survivor is under anesthesia. Only set while an operation runs.
+    #[serde(skip)]
+    narcosis: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -60,6 +63,9 @@ pub struct SurgeryPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assistant: Option<u32>,
     pub compatible: bool,
+    /// Traits that the installation removes for good.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cancels: Vec<String>,
 }
 
 fn difficulty(data: &Catalog, id: &str) -> Result<u8> {
@@ -89,6 +95,10 @@ fn anesthesia(difficulty: u8, removal: bool) -> u32 {
 }
 
 impl Operations {
+    pub(super) fn installed_ever(&self, mut module: impl FnMut(&str) -> bool) -> bool {
+        self.history.iter().any(|r| !r.removal && module(&r.id))
+    }
+
     pub(super) fn new(world: &World, intelligence: u8) -> Result<Self> {
         Ok(Self {
             rules: world.map.catalog().surgery_hash()?,
@@ -97,6 +107,7 @@ impl Operations {
             discharge: Random(world.combat.0 ^ 0x6469_7363_6861_7267),
             history: Vec::new(),
             sterilized: BTreeMap::new(),
+            narcosis: false,
         })
     }
 
@@ -172,8 +183,22 @@ impl Bionics {
     /// of other installed devices. Clamp storage only after a real removal.
     fn change_module(&mut self, data: &Catalog, id: &str, remove: bool) -> Result<()> {
         let b = data.bionic(id).context("unknown CBM")?;
+        let included: Vec<_> = if data.added_bionic(b, self.wave).is_some() {
+            b.extras.included_bionics.clone()
+        } else {
+            Vec::new()
+        };
         if remove {
             ensure!(b.can_uninstall != Some(false), "permanent CBM");
+            ensure!(
+                !self.installed.keys().any(|other| {
+                    data.bionic(other).is_some_and(|o| {
+                        data.added_bionic(o, self.wave).is_some()
+                            && o.extras.included_bionics.iter().any(|i| i == id)
+                    })
+                }),
+                "part of another implant"
+            );
             let n = self.installed.get_mut(id).context("missing implant")?;
             *n -= 1;
             if *n == 0 {
@@ -182,6 +207,13 @@ impl Bionics {
                 if let Some(devices) = self.devices.as_mut() {
                     devices.remove(b);
                 }
+                for other in &included {
+                    self.installed.remove(other);
+                    self.active.remove(other);
+                    if let (Some(devices), Some(o)) = (self.devices.as_mut(), data.bionic(other)) {
+                        devices.remove(o);
+                    }
+                }
             }
             self.power = self
                 .power
@@ -189,6 +221,9 @@ impl Bionics {
         } else {
             let n = self.installed.entry(id.into()).or_default();
             *n = n.checked_add(1).context("implant overflow")?;
+            for other in included {
+                self.installed.entry(other).or_insert(1);
+            }
         }
         self.validate(data)
     }
@@ -261,7 +296,7 @@ impl Bionics {
                 .bionics()
                 .filter(|b| {
                     b.flags.contains("BIONIC_FAULTY")
-                        && data.surgical_bionic(b)
+                        && data.bionic_support(b, self.wave)
                         && !self.installed.contains_key(&b.id)
                         && self.clone().change_module(data, &b.id, false).is_ok()
                 })
@@ -297,7 +332,15 @@ impl Bionics {
 }
 
 impl<'a> World<'a> {
-    fn operations(&self) -> Option<&Operations> {
+    pub(in crate::world) fn narcotized(&self) -> bool {
+        self.operations().is_some_and(|o| o.narcosis)
+    }
+    fn set_narcosis(&mut self, on: bool) {
+        if let Some(o) = self.bionics.as_mut().and_then(|s| s.surgery.as_mut()) {
+            o.narcosis = on;
+        }
+    }
+    pub(super) fn operations(&self) -> Option<&Operations> {
         self.bionics.as_ref()?.surgery.as_ref()
     }
     pub fn surgery_enabled(&self) -> bool {
@@ -338,7 +381,7 @@ impl<'a> World<'a> {
             return None;
         }
         data.bionic(name).filter(|b| {
-            (data.surgical_bionic(b)
+            (data.bionic_support(b, self.wave())
                 || self.parasites_enabled() && b.food_parasite_immune
                 || self.fungal_infections_enabled() && b.taste_blocker())
                 && difficulty(data, &def.id).is_ok()
@@ -474,6 +517,14 @@ impl<'a> World<'a> {
             assistant,
             compatible: state.clone().change_operation(data, id, removal).is_ok()
                 && (!removal || self.can_drop_at(self.player)),
+            cancels: data
+                .bionic(id)
+                .filter(|b| !removal && data.added_bionic(b, self.wave()).is_some())
+                .into_iter()
+                .flat_map(|b| &b.extras.canceled_mutations)
+                .filter(|t| self.has_mutation(t))
+                .cloned()
+                .collect(),
         })
     }
 
@@ -507,7 +558,9 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.running = false;
         next.reset_aim();
+        next.set_narcosis(p.anesthesia > 0);
         next.advance_activity(p.moves)?;
+        next.set_narcosis(false);
         if next.hp == 0
             || next.elapsed_moves - start != u64::from(p.moves)
             || next.damage_taken > 0

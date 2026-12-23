@@ -126,6 +126,10 @@ impl World<'_> {
                     legs + a.encumbrance_on(BodyPart::LegL) + a.encumbrance_on(BodyPart::LegR),
                 )
             });
+        let implants =
+            |ids: [&str; 2]| -> u32 { ids.map(|id| self.implant_encumbrance(id)).iter().sum() };
+        let feet = feet + implants(["foot_l", "foot_r"]);
+        let legs = legs + implants(["leg_l", "leg_r"]);
         (feet as f32 * 2.5 + legs as f32 * 1.5) / 10.0
     }
 
@@ -185,7 +189,8 @@ impl World<'_> {
             .clothing()
             .filter_map(|id| self.armor_instance_stats(id))
             .map(|armor| armor.encumbrance_on(part))
-            .sum()
+            .sum::<u32>()
+            + self.implant_encumbrance(part.id())
     }
 
     pub fn gloves_instance(&self) -> Option<u64> {
@@ -228,6 +233,10 @@ impl World<'_> {
                 .split_clothing()
                 .map(|a| a.encumbrance_hand(side))
                 .sum::<u32>()
+            + self.implant_encumbrance(match side {
+                Side::Left => "hand_l",
+                Side::Right => "hand_r",
+            })
     }
 
     /// BN chooses the side with the lower existing burden on the parts

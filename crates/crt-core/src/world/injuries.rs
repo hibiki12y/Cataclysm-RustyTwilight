@@ -906,6 +906,7 @@ impl World<'_> {
             let slice = self.until_horde_tick(slice);
             let slice = self.until_timed_event(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
+            let slice = self.until_implant_event(slice);
             let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;

@@ -177,8 +177,7 @@ impl World<'_> {
         self.radiation_gear = true;
         Ok(())
     }
-    #[cfg(feature = "lua")]
-    pub(in crate::world) fn rpg_reduce_radiation(&mut self, amount: u16) {
+    pub(in crate::world) fn reduce_radiation(&mut self, amount: u16) {
         if let Some(e) = self.environment.as_mut().filter(|e| e.radiation.is_some()) {
             e.exposure.radiation = e.exposure.radiation.saturating_sub(amount);
         }

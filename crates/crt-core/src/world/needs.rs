@@ -4,7 +4,7 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{World, MOVES_PER_TURN};
+use super::{bionics::recycled, World, MOVES_PER_TURN};
 use crate::{random::Random, FoodStats, NeedsRates};
 
 const DAY_KCAL: i32 = 2500;
@@ -252,7 +252,7 @@ impl Needs {
             *water -= drink;
             self.thirst -= drink as i32;
         }
-        self.tick(rates, 0, false, 0, 2.);
+        self.tick(rates, 0, false, false, 0, 2.);
         self.sleeping = false;
     }
 
@@ -261,6 +261,7 @@ impl Needs {
         rates: NeedsRates,
         pain: u16,
         slow_thirst: bool,
+        recycler: bool,
         bedding: i32,
         recovery: f32,
     ) {
@@ -270,10 +271,11 @@ impl Needs {
             .max(100)
             .min(self.stomach_kcal);
         self.stomach_kcal -= digest;
-        let burn = rounded(&mut self.rolls, rates.hunger * DAY_KCAL as f32 / 288.0);
+        let cut = |rate| if recycler { recycled(rate) } else { rate };
+        let burn = rounded(&mut self.rolls, cut(rates.hunger) * DAY_KCAL as f32 / 288.0);
         self.stored_kcal = ((self.stored_kcal + digest).min(CAPACITY) - burn).max(0);
         self.hunger = self.deficit();
-        let thirst = rates.thirst * if slow_thirst { 0.7 } else { 1.0 };
+        let thirst = cut(rates.thirst * if slow_thirst { 0.7 } else { 1.0 });
         self.thirst = self.thirst.saturating_add(rounded(&mut self.rolls, thirst));
         self.death = self.fatal();
         if self.death.is_some() {
@@ -355,11 +357,12 @@ impl World<'_> {
     pub(super) fn woke_up(&self) -> bool {
         self.needs.as_ref().is_some_and(|n| {
             n.sleeping
-                && (self.too_cold_to_sleep()
-                    || self.damage_taken > 0
-                    || self.blocked_damage > 0
-                    || self.combat_report().is_some()
-                    || self.ranged_report().is_some()
+                && (self.too_cold_to_sleep() && !self.sleeps_through_cold()
+                    || !self.sleeps_through_damage()
+                        && (self.damage_taken > 0
+                            || self.blocked_damage > 0
+                            || self.combat_report().is_some()
+                            || self.ranged_report().is_some())
                     || n.thirst >= 600
                     || n.stored_kcal <= DAY_KCAL
                     || (n.fatigue == 0 && self.elapsed_moves % u64::from(TICK) == 0))
@@ -380,6 +383,7 @@ impl World<'_> {
         if seconds > 0 && self.parasites_enabled() {
             delay = self.advance_symptoms(start, per_turn_stamina);
             self.suffer(start);
+            delay = delay.saturating_add(std::mem::take(&mut self.suffer_delay));
             self.retire_ailments();
             if self.hp == 0 {
                 return 0;
@@ -399,6 +403,7 @@ impl World<'_> {
                     .is_some_and(|d| d.flags.contains("SLOWS_THIRST"))
             });
         let pain = self.perceived_pain();
+        let recycler = self.recycles();
         let mut rates = self.map.catalog().needs_rates();
         let e = self.mutation_effects();
         rates.hunger *= (1. + e.metabolism_modifier).max(0.);
@@ -415,7 +420,7 @@ impl World<'_> {
         let state = self.needs.as_mut().expect("needs enabled");
         state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
         for _ in 0..ticks {
-            state.tick(rates, pain, slow_thirst, bedding, recovery);
+            state.tick(rates, pain, slow_thirst, recycler, bedding, recovery);
             if state.death.is_some() {
                 self.die_from_needs();
                 break;
