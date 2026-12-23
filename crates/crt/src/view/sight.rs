@@ -163,8 +163,11 @@ impl<'s, 'a> Seen<'s, 'a> {
         let objective = matches!(world.items_at(at), [(Item::Battery, _), ..])
             && (!super::mapgen_area(&self.game.mission)
                 || self.game.mission.sector_battery == Some(at));
-        let items = if objective || self.gaze.sees_items(at) {
+        // The battery alone: what else lies there stays unseen.
+        let items = if self.gaze.sees_items(at) {
             world.items_at(at)
+        } else if objective {
+            &world.items_at(at)[..1]
         } else {
             &[]
         };
@@ -178,7 +181,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .map(|trap| Trap {
                     id: self.id(&trap.id),
                     glyph: trap.symbol,
-                    dangerous: world.dangerous_trap(at),
+                    dangerous: self.gaze.dangerous_trap(at),
                 }),
             field: self.field(at),
             vehicle,

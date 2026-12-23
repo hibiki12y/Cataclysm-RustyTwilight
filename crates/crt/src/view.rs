@@ -400,7 +400,7 @@ impl View {
                 '^'
             };
             return self.paint(
-                if game.world.dangerous_trap(pos) {
+                if gaze.dangerous_trap(pos) {
                     DANGER
                 } else {
                     AMBER
@@ -1677,7 +1677,7 @@ impl View {
                         .any(|it| it.position == pos);
                 let field = self.field_marker(&game.world, pos, in_sight);
                 let vehicle = pos != player && in_sight && game.world.vehicle_at(pos).is_some();
-                let body = pos != player && in_sight && bodies.contains(&pos);
+                let body = pos != player && gaze.sees_items(pos) && bodies.contains(&pos);
                 let exit = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player);
@@ -1691,7 +1691,7 @@ impl View {
                         let occupied = someone || pos == player;
                         let danger = charge
                             || field.is_some() && game.world.harmful_field(pos)
-                            || (in_sight && !covered && game.world.dangerous_trap(pos));
+                            || (in_sight && !covered && gaze.dangerous_trap(pos));
                         let letter = sign.letter(occupied || danger)?;
                         Some((sign.tone.ink(), letter))
                     });

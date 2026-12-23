@@ -1,5 +1,5 @@
 //! The look screen through the commands of a client.
-use crt_core::{FieldKind, Point, Wave};
+use crt_core::{Calendar, Direction, FieldKind, Item, MapSpec, Point, Survivor, Wave, World};
 use serde_json::json;
 use unicode_width::UnicodeWidthStr;
 
@@ -346,7 +346,7 @@ fn the_list_orders_creatures_vehicles_and_items() {
     let parked = free_square(&game, true);
     game.mission
         .world
-        .spawn_vehicle("bicycle", parked, crt_core::Direction::East, 0)
+        .spawn_vehicle("bicycle", parked, Direction::East, 0)
         .unwrap();
     let list = shown_list(&game);
     let kinds: Vec<&str> = list.rows.iter().map(|r| r.cells[0].as_str()).collect();
@@ -397,4 +397,325 @@ fn furniture_on_a_distant_square_is_named() {
     let row = list.rows.iter().find(|row| row.cells[0] == "Furniture");
     let row = row.unwrap_or_else(|| panic!("{}", words(&list)));
     assert!(!row.detail.is_empty(), "{}", words(&list));
+}
+
+/// A campaign in a built room, so that a test chooses every square.
+fn room(rows: &[&str], start: Point, setup: impl FnOnce(&mut World<'static>)) -> Session<'static> {
+    let mut mission = campaign(Default::default(), None).mission.clone();
+    let (data, _) = checkout();
+    let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":"t_pavement",
+        "terrain":{"#":"t_wall","o":"t_open_air"},"furniture":{"C":"f_crate_c"}}))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), start).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world
+        .enable_senses(Calendar::new(0, 12, 30).unwrap())
+        .unwrap();
+    setup(&mut world);
+    mission.world = world;
+    Session::new(mission)
+}
+
+const HALL: [&str; 9] = ["........."; 9];
+
+fn at(x: u16, y: u16) -> Point {
+    Point { x, y }
+}
+
+/// A square page without the map cursor, with the cursor of the list on `row`.
+fn square_page(game: &Session, square: Point, row: u64) -> ListPanel {
+    let menu = crate::controls::PanelMenu {
+        row: Some(row).filter(|&row| row != 0),
+        id: "look".into(),
+        pages: vec![crate::controls::panels::Page {
+            key: Key::Square(square).id(),
+            row: 0,
+        }],
+        ..Default::default()
+    };
+    crate::view::look::list(game, &menu, Language::En)
+}
+
+/// The number of an item group counts the charges of medicine as BN does, and
+/// the items of one square stand by their name and not by their id.
+#[test]
+fn a_group_counts_charges_and_a_square_sorts_by_name() {
+    let square = at(6, 4);
+    let game = room(&HALL, at(4, 4), |world| {
+        for id in ["aspirin", "hammer", "boots_hiking"] {
+            world.place_item_by_id(square, id, 1).unwrap();
+        }
+    });
+    let list = shown_list(&game);
+    let row = list
+        .rows
+        .iter()
+        .find(|r| r.cells[1].contains("aspirin"))
+        .unwrap();
+    assert_eq!(row.cells[2], "×20", "{}", words(&list));
+    let page = square_page(&game, square, 0);
+    let names: Vec<String> = page
+        .rows
+        .iter()
+        .filter(|r| r.cells[0] == "Item")
+        .map(|r| r.cells[1].clone())
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted);
+}
+
+/// Vehicles stand by distance, whichever was parked first.
+#[test]
+fn vehicles_stand_by_distance() {
+    let game = room(&["................"; 16], at(1, 1), |world| {
+        world
+            .enable_vehicles(
+                checkout().0.vehicle_catalog().unwrap(),
+                Calendar::new(0, 12, 30).unwrap(),
+            )
+            .unwrap();
+        for square in [at(11, 1), at(4, 1)] {
+            world
+                .spawn_vehicle("bicycle", square, Direction::South, 0)
+                .unwrap();
+        }
+    });
+    let list = shown_list(&game);
+    let far: Vec<u16> = list
+        .rows
+        .iter()
+        .filter(|r| r.cells[0] == "Vehicle")
+        .map(|r| {
+            r.cells[3]
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(far, [3, 10], "{}", words(&list));
+}
+
+/// BN shows a vehicle by its nearest part in view, and 'Show on map' goes
+/// there and not to a nearer part behind a wall.
+#[test]
+fn a_vehicle_row_leads_to_the_part_in_view() {
+    let rows = [
+        "............",
+        "............",
+        "....########",
+        "............",
+        "............",
+        "............",
+        "............",
+        "............",
+    ];
+    let start = at(1, 1);
+    let found = (3..6)
+        .flat_map(|y| (4..11).map(move |x| at(x, y)))
+        .flat_map(|origin| {
+            [Direction::North, Direction::South, Direction::East].map(|facing| (origin, facing))
+        })
+        .find_map(|(origin, facing)| {
+            let mut ok = false;
+            let game = room(&rows, start, |world| {
+                world
+                    .enable_vehicles(
+                        checkout().0.vehicle_catalog().unwrap(),
+                        Calendar::new(0, 12, 30).unwrap(),
+                    )
+                    .unwrap();
+                ok = world.spawn_vehicle("car", origin, facing, 0).is_ok();
+            });
+            let world = &game.mission.world;
+            let car = world.vehicles().next().filter(|_| ok)?;
+            let nearest = car
+                .parts
+                .iter()
+                .filter_map(|p| car.position(p.offset))
+                .min_by_key(|&p| (crt_core::look_distance(start, p), p.y, p.x))?;
+            let seen = world.vehicles_in_view(&world.gaze()).first()?.at;
+            (!world.can_see(nearest)).then_some((game, seen, nearest))
+        });
+    let (mut game, seen, hidden) = found.expect("a car half behind the wall");
+    let row = shown_list(&game).rows[0].id;
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    press(&mut table, json!("enter"), &mut game);
+    send(&mut table, json!({"cmd": "back"}), &mut game);
+    choose(&mut table, row, 'm', &mut game);
+    let cursor = game.map_cursor().map(|c| c.at);
+    assert_eq!(cursor, Some(seen));
+    assert_ne!(cursor, Some(hidden));
+}
+
+/// A resident who is no ally is neutral and stands before a friend. A row of
+/// a square page that cannot be chosen offers no action.
+#[test]
+fn a_stranger_is_neutral_and_a_disabled_row_offers_nothing() {
+    let square = at(6, 4);
+    let mut id = 0;
+    let game = room(&HALL, at(4, 4), |world| {
+        world
+            .enable_community(checkout().0.community_catalog().unwrap())
+            .unwrap();
+        id = world.spawn_npc("survivor_camper", square).unwrap();
+    });
+    let world = &game.mission.world;
+    let gaze = world.gaze();
+    let seen = world.creatures_in_view(&gaze);
+    assert_eq!(seen[0].rank, Some(crt_core::Rank::Neutral));
+    let row = Key::Npc(id).id();
+    let page = square_page(&game, square, row);
+    assert!(page.rows.iter().any(|r| r.id == row && !r.enabled));
+    let keys: Vec<_> = page.actions.iter().filter_map(|a| a.key).collect();
+    assert!(
+        !keys.iter().any(|k| ['.', 'l', 'm', 'e'].contains(k)),
+        "{keys:?}"
+    );
+}
+
+/// BN shows an inattentive survivor no health of a creature.
+#[test]
+fn an_inattentive_hint_shows_no_health() {
+    let square = at(6, 4);
+    for (traits, shown) in [(&[][..], true), (&["INATTENTIVE"][..], false)] {
+        let game = room(&HALL, at(4, 4), |world| {
+            world.enable_mutations(traits).unwrap();
+            world.spawn_monster(square, "mon_zombie").unwrap();
+        });
+        let view = View {
+            language: Language::En,
+            color: false,
+        };
+        let hint = view.inspect(&game.mission, square);
+        assert_eq!(hint.contains("HP"), shown, "{hint}");
+    }
+}
+
+/// The battery that a mission asks for shows in a closed crate, and does not
+/// tell that more lies there.
+#[test]
+fn a_crate_shows_only_the_battery() {
+    let square = at(6, 4);
+    let mut rows = HALL;
+    rows[4] = "......C..";
+    let mut mission = room(&rows, at(2, 4), |world| {
+        world.place_item(square, Item::Battery, 1).unwrap();
+        world.place_item_by_id(square, "hammer", 1).unwrap();
+    })
+    .mission
+    .clone();
+    mission.sector_battery = Some(square);
+    let game = Session::new(mission);
+    let scene = scene_value(&game);
+    let cell = named(&scene, square);
+    assert!(cell["contents"]["item"].is_number(), "{cell}");
+    // The scene leaves a false mark out.
+    assert!(cell["contents"].get("more_items").is_none(), "{cell}");
+}
+
+fn scene_value(game: &Session) -> serde_json::Value {
+    let snapshot = crate::view::snapshot::Snapshot::new(game, Default::default(), Language::En);
+    serde_json::to_value(&snapshot.scene).unwrap()
+}
+
+/// The first part of the scene that names this square.
+fn named(scene: &serde_json::Value, at: Point) -> serde_json::Value {
+    fn find(value: &serde_json::Value, at: &serde_json::Value) -> Option<serde_json::Value> {
+        match value {
+            serde_json::Value::Array(list) => list.iter().find_map(|v| find(v, at)),
+            serde_json::Value::Object(map) => {
+                if map.get("at") == Some(at) && map.contains_key("contents") {
+                    return Some(value.clone());
+                }
+                map.values().find_map(|v| find(v, at))
+            }
+            _ => None,
+        }
+    }
+    let at = serde_json::to_value(at).unwrap();
+    find(scene, &at).expect("the square in the scene")
+}
+
+/// Acceptance 3. After a peek the frame, the scene and the list show what only
+/// the corner sees, and hide what only the real square sees. A ledge that
+/// needs sight keeps its danger mark.
+#[test]
+fn a_peek_draws_the_view_from_the_corner() {
+    let rows = [
+        "#######", "##.#..#", "##.#..#", "##.#..#", "#..#..#", "#.....#", "#######",
+    ];
+    let (start, corner) = (at(2, 4), at(3, 5));
+    let squares = || (0..7).flat_map(|y| (0..7).map(move |x| at(x, y)));
+    let probe = room(&rows, start, |world| world.peek(corner).unwrap());
+    let world = &probe.mission.world;
+    let gaze = world.gaze();
+    let floor = |p: Point| world.map().at(p).unwrap().move_cost().is_some();
+    let gained = squares()
+        .find(|&p| floor(p) && gaze.sees(p) && !world.can_see(p))
+        .expect("a square that only the corner sees");
+    let lost = squares()
+        .find(|&p| floor(p) && !gaze.sees(p) && world.can_see(p) && p != start)
+        .expect("a square that only the survivor sees");
+    let build = |items: bool| {
+        let mut game = room(&rows, start, |world| {
+            if items {
+                world.place_item_by_id(gained, "hammer", 1).unwrap();
+                world.place_item_by_id(lost, "tuba", 1).unwrap();
+            }
+        });
+        game.mission.world.peek(corner).unwrap();
+        game
+    };
+    let (empty, full) = (build(false), build(true));
+    let text = words(&shown_list(&full));
+    assert!(text.contains("hammer") && !text.contains("tuba"), "{text}");
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    assert_ne!(view.frame(&empty, 80, 24), view.frame(&full, 80, 24));
+    let scene = scene_value(&full);
+    assert!(
+        named(&scene, gained)["contents"]["item"].is_number(),
+        "{scene}"
+    );
+}
+
+/// A ledge needs sight to be known. Seen only from the corner, the client
+/// still draws it as a danger.
+#[test]
+fn a_ledge_seen_from_the_corner_is_dangerous() {
+    let rows = [
+        "#######", "##.#..#", "##.#..#", "##.#..#", "#..#..#", "#.....#", "#######",
+    ];
+    let (start, corner) = (at(2, 4), at(3, 5));
+    let squares = || (1..6).flat_map(|y| (1..6).map(move |x| at(x, y)));
+    let probe = room(&rows, start, |world| world.peek(corner).unwrap());
+    let world = &probe.mission.world;
+    let gaze = world.gaze();
+    let ledge = squares()
+        .find(|&p| {
+            world.map().at(p).unwrap().move_cost().is_some() && gaze.sees(p) && !world.can_see(p)
+        })
+        .expect("a square that only the corner sees");
+    let mut drawn = rows.map(str::to_owned);
+    drawn[usize::from(ledge.y)].replace_range(usize::from(ledge.x)..=usize::from(ledge.x), "o");
+    let drawn: Vec<&str> = drawn.iter().map(String::as_str).collect();
+    let mut game = room(&drawn, start, |world| {
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world.enable_traps(7).unwrap();
+    });
+    game.mission.world.peek(corner).unwrap();
+    let world = &game.mission.world;
+    assert!(world.gaze().known_trap(ledge).is_some(), "a known ledge");
+    assert!(!world.dangerous_trap(ledge));
+    let scene = scene_value(&game);
+    assert_eq!(named(&scene, ledge)["contents"]["trap"]["dangerous"], true);
 }

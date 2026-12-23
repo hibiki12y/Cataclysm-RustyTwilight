@@ -61,10 +61,15 @@ impl View {
                 .iter()
                 .find(|m| m.position == pos && gaze.sees_creature(m));
             if let Some(monster) = creature {
+                // BN shows no health to an inattentive survivor.
+                let health = if world.inattentive() {
+                    String::new()
+                } else {
+                    format!("  {} HP", monster.hp)
+                };
                 return format!(
-                    "{}  {} HP{}",
+                    "{}{health}{}",
                     self.live_monster(mission, monster).2,
-                    monster.hp,
                     if on_fire(world, monster) {
                         tr("  불붙음", "  On fire")
                     } else {
@@ -86,7 +91,10 @@ impl View {
             }
             let field = hazard(world, pos)
                 .map(|(kind, level)| format!("{} {level}", self.language.field_name(kind)));
-            let thing = if let Some(body) = world.corpses().find(|c| c.position == pos) {
+            let thing = if let Some(body) = world
+                .corpses()
+                .find(|c| c.position == pos && gaze.sees_items(pos))
+            {
                 Some(format!("{}  {}", tr("시체", "Corpse"), body.monster))
             } else if let Some(v) = world.vehicle_at(pos) {
                 Some(format!(

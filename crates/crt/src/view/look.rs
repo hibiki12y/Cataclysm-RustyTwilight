@@ -207,6 +207,8 @@ pub(crate) fn fire_text(language: Language, intensity: u8, age: i64, survival: u
 struct Group {
     key: (crt_core::Item, String, u8),
     members: Vec<(ItemInstance, u16, Option<crt_core::Direction>)>,
+    /// Where the first member stands in the search around the eyes.
+    order: usize,
 }
 
 struct Look<'w, 'a> {
@@ -248,10 +250,10 @@ impl<'w, 'a> Look<'w, 'a> {
         }
     }
 
-    /// The rounds of ammunition, else one.
+    /// BN `item::count`: the charges of what counts by charges, else one.
     fn count(&self, it: ItemInstance) -> u32 {
         self.world()
-            .loose_rounds(it.id)
+            .pack_charges(it.id)
             .map_or(1, |n| u32::from(n).max(1))
     }
 
@@ -265,7 +267,7 @@ impl<'w, 'a> Look<'w, 'a> {
     fn groups(&self) -> Vec<Group> {
         let world = self.world();
         let mut groups: Vec<Group> = Vec::new();
-        for s in world.items_in_view(&self.gaze) {
+        for (order, s) in world.items_in_view(&self.gaze).into_iter().enumerate() {
             let Subject::Item(it) = s.what else { continue };
             let key = self.key(it);
             let member = (it, s.distance, s.bearing);
@@ -274,6 +276,7 @@ impl<'w, 'a> Look<'w, 'a> {
                 None => groups.push(Group {
                     key,
                     members: vec![member],
+                    order,
                 }),
             }
         }
@@ -346,7 +349,20 @@ impl<'w, 'a> Look<'w, 'a> {
                 String::new(),
                 self.whereabouts(s.distance, s.bearing),
             ];
-            rows.push(PanelRow::new(Key::Vehicle(v.id).id(), cells));
+            rows.push(PanelRow::new(Key::Vehicle(v.id, s.at).id(), cells));
+        }
+        // Corpses are items in BN, so they stand among them.
+        let mut things = Vec::new();
+        for (order, s) in world.items_in_view(&self.gaze).into_iter().enumerate() {
+            if let Subject::Body(body) = s.what {
+                let cells = vec![
+                    self.tr("시체", "Corpse").to_owned(),
+                    body.monster.clone(),
+                    String::new(),
+                    self.whereabouts(s.distance, s.bearing),
+                ];
+                things.push((order, self.body_row(body.slot, &body.monster, cells)));
+            }
         }
         for group in self.groups() {
             let (first, distance, bearing) = group.members[0];
@@ -371,9 +387,19 @@ impl<'w, 'a> Look<'w, 'a> {
                 count,
                 self.whereabouts(distance, bearing),
             ];
-            rows.push(self.item_row(first, cells));
+            things.push((group.order, self.item_row(first, cells)));
         }
+        things.sort_by_key(|&(order, _)| order);
+        rows.extend(things.into_iter().map(|(_, row)| row));
         rows
+    }
+
+    fn body_row(&self, slot: usize, monster: &str, cells: Vec<String>) -> PanelRow {
+        let catalog = self.world().map().catalog();
+        let mut row = PanelRow::new(Key::Body(slot).id(), cells);
+        row.detail = data_text(catalog.description(Described::Monster, monster));
+        row.terms = vec![monster.to_owned()];
+        row
     }
 
     fn places(&self, id: u64) -> Vec<PanelRow> {
@@ -551,23 +577,19 @@ impl<'w, 'a> Look<'w, 'a> {
                 entry.enabled = false;
                 rows.push(entry);
             }
-            for body in world.corpses().filter(|c| c.position == at) {
-                let cells = [self.tr("시체", "Corpse").to_owned(), body.monster.clone()];
-                let mut entry = PanelRow::new(Key::Body(body.slot).id(), cells);
-                let catalog = world.map().catalog();
-                entry.detail = data_text(catalog.description(Described::Monster, &body.monster));
-                entry.enabled = false;
-                rows.push(entry);
-            }
             if let Some(v) = world.vehicle_at(at) {
                 let cells = [
                     self.tr("차량", "Vehicle").to_owned(),
                     self.view.language.vehicle_name(v).to_owned(),
                 ];
-                rows.push(PanelRow::new(Key::Vehicle(v.id).id(), cells));
+                rows.push(PanelRow::new(Key::Vehicle(v.id, at).id(), cells));
             }
         }
         if self.gaze.sees_items(at) {
+            for body in world.corpses().filter(|c| c.position == at) {
+                let cells = vec![self.tr("시체", "Corpse").to_owned(), body.monster.clone()];
+                rows.push(self.body_row(body.slot, &body.monster, cells));
+            }
             // By name in English, so that both languages agree. The number
             // counts objects, not rounds.
             let mut groups: Vec<Group> = self.groups();
@@ -575,7 +597,15 @@ impl<'w, 'a> Look<'w, 'a> {
                 group.members.retain(|m| m.0.position == Some(at));
             }
             groups.retain(|g| !g.members.is_empty());
-            groups.sort_by(|a, b| (&a.key.1, a.key.2).cmp(&(&b.key.1, b.key.2)));
+            let english = View {
+                language: Language::En,
+                color: false,
+            };
+            groups.sort_by_cached_key(|g| {
+                let first = g.members[0].0;
+                let name = english.instance_name(self.mission, first).to_string();
+                (name, g.key.2)
+            });
             for group in groups {
                 let first = group.members[0].0;
                 let n = group.members.len();
@@ -680,7 +710,16 @@ impl<'w, 'a> Look<'w, 'a> {
                 );
                 Some((self.name_of_monster(m), self.text_rows(&text)))
             }
-            Key::Vehicle(id) => {
+            Key::Body(slot) => {
+                let body = world.corpses().find(|c| c.slot == slot)?;
+                if !self.gaze.sees_items(body.position) {
+                    return None;
+                }
+                let text = data_text(catalog.description(Described::Monster, &body.monster));
+                let title = format!("{} {}", self.tr("시체", "Corpse"), body.monster);
+                Some((title, self.text_rows(&[text])))
+            }
+            Key::Vehicle(id, _) => {
                 let found = world.vehicles_in_view(&self.gaze);
                 let v = found.iter().find_map(|s| match s.what {
                     Subject::Vehicle(v) if v.id == id => Some(v),
@@ -774,7 +813,9 @@ impl<'w, 'a> Look<'w, 'a> {
             .into_iter()
             .filter(|it| Some(it.id) != without)
             .map(|it| {
-                let place = if it.position.is_some() {
+                let place = if self.world().instance(it.id).is_none() {
+                    self.tr("짐칸", "Cargo")
+                } else if it.position.is_some() {
                     self.tr("바닥", "Ground")
                 } else {
                     self.tr("소지", "Carried")
@@ -814,6 +855,9 @@ impl<'w, 'a> Look<'w, 'a> {
             ShotGun => ("총의 피해", "Ranged damage"),
             ShotAmmo => ("탄의 피해", "Ammunition damage"),
             ShotTotal => ("총 피해", "Total damage"),
+            ArmorMultGun => ("방어 배수", "Armor multiplier"),
+            ArmorMultAmmo => ("탄 방어 배수", "Ammo armor multiplier"),
+            ArmorMultTotal => ("총 방어 배수", "Total armor multiplier"),
             Pellets => ("산탄 수", "Pellets"),
             Range => ("최대 사거리", "Maximum range"),
             PierceGun => ("총의 방어 관통", "Armor-pierce"),
@@ -829,6 +873,18 @@ impl<'w, 'a> Look<'w, 'a> {
             Recoil => ("반동", "Effective recoil"),
             Reload => ("장전 시간", "Reload time"),
             ReloadRound => ("한 발 장전 시간", "Reload per round"),
+            RoundDamage => ("탄약 피해", "Damage"),
+            RoundFactor => ("탄약 피해 배수", "Damage multiplier"),
+            RoundPierce => ("탄약 방어 관통", "Armor-pierce"),
+            RoundArmorMult => ("탄약 방어 배수", "Armor multiplier"),
+            RoundRange => ("탄약 사거리", "Range"),
+            RoundDispersion => ("탄약 분산", "Dispersion"),
+            RoundRecoil => ("탄약 반동", "Recoil"),
+            Calories => ("열량(kcal)", "Calories (kcal)"),
+            Quench => ("갈증 해소", "Quench"),
+            Enjoyability => ("즐거움", "Enjoyability"),
+            Healthy => ("건강", "Healthy"),
+            Portions => ("분량", "Portions"),
         };
         self.tr(ko, en).to_owned()
     }
@@ -840,7 +896,8 @@ impl<'w, 'a> Look<'w, 'a> {
             Volume => format!("{v:.3} L"),
             Weight => format!("{v:.2} kg"),
             Storage => format!("{v:.2} L"),
-            FactorGun | FactorAmmo | FactorTotal => format!("{v:.2}"),
+            FactorGun | FactorAmmo | FactorTotal | ArmorMultGun | ArmorMultAmmo
+            | ArmorMultTotal | RoundFactor | RoundArmorMult => format!("{v:.2}"),
             _ => format!("{v:.0}"),
         }
     }
@@ -878,7 +935,7 @@ impl<'w, 'a> Look<'w, 'a> {
         }
         table
             .into_iter()
-            .zip(0u8..)
+            .zip(0u16..)
             .map(|((figure, left, right, sign), n)| {
                 let none = || "-".to_owned();
                 let cells = [
@@ -1045,7 +1102,8 @@ fn offer(
         }
         Some(_) => return,
     };
-    let row = selected.filter(|key| list.rows.iter().any(|r| r.id == key.id()));
+    // A disabled row is refused, so it offers nothing.
+    let row = selected.filter(|key| list.rows.iter().any(|r| r.id == key.id() && r.enabled));
     let shown = row.filter(|key| !matches!(key, Key::Text(_) | Key::Figure(_)));
     if let Some(key) = shown {
         list.action('.', tr("자세히", "Details"));

@@ -34,14 +34,16 @@ pub(crate) enum Key {
     Item(u64),
     Monster(u64),
     Npc(u32),
-    Vehicle(u32),
+    /// A vehicle with the square of the part that the row shows. A choice has
+    /// ended a peek, so the square cannot be found again.
+    Vehicle(u32, Point),
     Body(usize),
     /// The squares of the group of an item.
     Places(u64),
     /// The choice of the first item of a comparison of the carried ones.
     First,
     Compare(u64),
-    Figure(u8),
+    Figure(u16),
     Text(u16),
 }
 
@@ -64,7 +66,11 @@ impl Key {
             Key::Item(id) => (3, id),
             Key::Monster(id) => (4, id),
             Key::Npc(id) => (5, u64::from(id)),
-            Key::Vehicle(id) => (6, u64::from(id)),
+            // 14 bits for each coordinate, far beyond the largest map.
+            Key::Vehicle(id, at) => (
+                6,
+                u64::from(id) | u64::from(at.x) << 32 | u64::from(at.y) << 46,
+            ),
             Key::Body(slot) => (7, slot as u64),
             Key::Places(id) => (8, id),
             Key::First => (9, 0),
@@ -84,12 +90,18 @@ impl Key {
             3 => Key::Item(value),
             4 => Key::Monster(value),
             5 => Key::Npc(u32::try_from(value).ok()?),
-            6 => Key::Vehicle(u32::try_from(value).ok()?),
+            6 => Key::Vehicle(
+                value as u32,
+                Point {
+                    x: (value >> 32) as u16 & 0x3fff,
+                    y: (value >> 46) as u16,
+                },
+            ),
             7 => Key::Body(usize::try_from(value).ok()?),
             8 => Key::Places(value),
             9 => Key::First,
             10 => Key::Compare(value),
-            11 => Key::Figure(u8::try_from(value).ok()?),
+            11 => Key::Figure(u16::try_from(value).ok()?),
             12 => Key::Text(u16::try_from(value).ok()?),
             _ => return None,
         };
@@ -105,13 +117,7 @@ pub(crate) fn place(world: &World, key: Key) -> Option<Point> {
         Key::Item(id) | Key::Compare(id) | Key::Places(id) => world.instance(id)?.position,
         Key::Monster(id) => world.monster_position(id),
         Key::Npc(id) => world.npcs().find(|n| n.id == id).map(|n| n.position),
-        Key::Vehicle(id) => {
-            let v = world.vehicle(id)?;
-            v.parts
-                .iter()
-                .filter_map(|p| v.position(p.offset))
-                .min_by_key(|&p| (crt_core::look_distance(world.player(), p), p.y, p.x))
-        }
+        Key::Vehicle(id, at) => world.vehicle(id).map(|_| at),
         Key::Body(slot) => world.corpses().find(|c| c.slot == slot).map(|c| c.position),
         Key::First | Key::Figure(_) | Key::Text(_) => None,
     }
@@ -131,9 +137,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let key = Key::read(row).context("no such row")?;
     let world = &mut game.mission.world;
     match (action, key) {
-        ('.', Key::Npc(_) | Key::Body(_)) => {
-            page(Key::Square(place(world, key).context("it is gone")?))
-        }
+        ('.', Key::Npc(_)) => page(Key::Square(place(world, key).context("it is gone")?)),
         ('.', Key::Square(_) | Key::Places(_) | Key::Figure(_) | Key::Text(_) | Key::First) => {
             bail!("nothing to show")
         }
