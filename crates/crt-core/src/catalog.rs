@@ -11,6 +11,8 @@ pub(crate) mod checkout;
 mod clothing_mods;
 mod combat;
 mod construction;
+mod deconstruct;
+pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
 mod cutting;
@@ -295,6 +297,7 @@ pub struct Catalog {
     healing_rate: f32,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
@@ -737,7 +740,7 @@ fn unused_site_member(key: &str) -> bool {
     described(key)
         || matches!(
             key,
-            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
+            "harvest_by_season" | "oxytorch" | "pry"
         )
 }
 
@@ -1133,7 +1136,9 @@ impl Sources {
             "no terrain, furniture, concrete item or monster definitions"
         );
         let mut builds = BTreeMap::new();
+        let mut takedown = deconstruct::Takedowns::default();
         for (id, row) in optional::inherit(self.builds, optional::fill_missing)? {
+            takedown.read_plan(&row)?;
             if let Some(build) = Construction::read(row)? {
                 builds.insert(id, build);
             }
@@ -1178,6 +1183,7 @@ impl Sources {
             options,
             climate: self.climate,
             builds,
+            takedown,
             gates: self.gates,
             harvests: self.harvests,
             arts: self.arts,
@@ -1194,6 +1200,7 @@ impl Sources {
         catalog.groups.validate(&catalog)?;
         catalog.item_groups.migrate(&self.migrations);
         catalog.item_groups.validate(&catalog)?;
+        catalog.read_takedown_blocks(self.mission_only, &self.migrations)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
     }

@@ -51,6 +51,7 @@ impl Site {
     /// The square is generated anew, with the ceiling of its map.
     pub(super) fn reset_overhead(&mut self, map: &mut Map<'_>, i: u32) {
         self.overhead.remove(&i);
+        map.open_sky(point(map, i), false);
         if let Some(was) = self.ceilings.remove(&i) {
             expose(map, i, was);
         }
@@ -79,7 +80,10 @@ impl Site {
 
 impl<'a> World<'a> {
     pub(super) fn record_overhead(&mut self, zone: &str, p: Point, overhead: Overhead) {
+        // A generated map has no sky mask, so newer games note the opening.
+        let open = overhead == Overhead::Open && self.takedowns_open();
         let (map, site) = self.floor_parts(zone).expect("visited floor");
+        map.open_sky(p, open);
         let i = index(map, p);
         site.set_overhead(map, i, overhead);
     }

@@ -196,6 +196,7 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    deconstruct: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -212,6 +213,13 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// The raw BN block of a tile that can be taken apart, bound by
+    /// `Catalog::takedown_hash`.
+    #[serde(skip)]
+    pub(crate) deconstruct: Option<Value>,
+    /// Any `active` data. BN gives electronics practice for taking it apart.
+    #[serde(skip)]
+    pub(crate) powered: bool,
 }
 
 impl SiteRules {
@@ -245,9 +253,13 @@ impl SiteRules {
         }
         if let Some(active) = &s.active {
             self.device = Device::read(active);
+            self.powered = active[0].is_string();
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
+        }
+        if let Some(block) = &s.deconstruct {
+            self.deconstruct = Some(block.clone());
         }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());

@@ -2,6 +2,7 @@
 //! the same physical components and tool charges as crafting.
 
 mod deconstruct;
+pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 mod levels;
 mod ramps;
 mod special;
@@ -23,6 +24,8 @@ pub struct BuildReport {
     pub moves: u32,
     pub consumed: Consumption,
     pub completed: bool,
+    /// What a completed take-apart job did. `None` for a building.
+    pub takedown: Option<Takedowned>,
 }
 
 impl<'a> World<'a> {
@@ -87,12 +90,16 @@ impl<'a> World<'a> {
         skills: &BTreeMap<String, u8>,
         recipes: &RecipeCatalog,
     ) -> Result<BuildReport> {
+        if let Some(plan) = self.takedown_plan(id) {
+            return self.takedown_preview(p, plan, skills, recipes);
+        }
         let (plan, _) = self.blueprint(p, id, skills)?;
         let needs = recipes.resolve(&plan.requirements)?;
         Ok(BuildReport {
             moves: self.building_time(p, id, plan.duration_moves)?,
             consumed: self.check_requirements(recipes, &needs, 1)?,
             completed: false,
+            takedown: None,
         })
     }
 
@@ -105,6 +112,9 @@ impl<'a> World<'a> {
     ) -> Result<BuildReport> {
         if self.mobility_enabled() {
             return self.construct_for(p, id, skills, recipes, u32::MAX);
+        }
+        if let Some(plan) = self.takedown_plan(id) {
+            return self.take_apart_at_once(p, plan, skills, recipes);
         }
         let (plan, cell) = self.blueprint(p, id, skills)?;
         let needs = recipes.resolve(&plan.requirements)?;
@@ -120,6 +130,7 @@ impl<'a> World<'a> {
             moves: (self.elapsed_moves - start) as u32,
             consumed,
             completed,
+            takedown: None,
         })
     }
 }

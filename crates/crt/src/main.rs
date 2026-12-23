@@ -1349,17 +1349,37 @@ fn run() -> Result<()> {
         }
         Command::ListConstructions => {
             ensure!(seed.is_none(), "--list-constructions does not take a seed");
-            print_ids(load()?.constructions().map(|c| c.id.as_str()))?;
+            let data = load()?;
+            print_ids(
+                data.constructions()
+                    .map(|c| c.id.as_str())
+                    .chain(data.takedowns().map(|t| t.id.as_str())),
+            )?;
+            let excluded = data.excluded_builds().count();
+            eprintln!(
+                "{}",
+                match language {
+                    view::Language::Ko => format!("건설 {excluded}개는 아직 지원하지 않습니다."),
+                    view::Language::En => format!("{excluded} constructions are not supported yet."),
+                }
+            );
         }
         Command::ConstructionInfo(id) => {
             ensure!(seed.is_none(), "--construction-info does not take a seed");
             let data = load()?;
-            let plan = data
-                .construction(&id)
-                .with_context(|| format!("unknown construction {id}"))?;
-            let mut value = serde_json::to_value(plan)?;
+            let (mut value, requirements) = if let Some(plan) = data.takedown(&id) {
+                (serde_json::to_value(plan)?, &plan.requirements)
+            } else if let Some(row) = data.excluded_builds().find(|row| row.id == id) {
+                let text = compat::excluded_text(&id, language);
+                anyhow::bail!("{text} ({})", row.handler);
+            } else {
+                let plan = data
+                    .construction(&id)
+                    .with_context(|| format!("unknown construction {id}"))?;
+                (serde_json::to_value(plan)?, &plan.requirements)
+            };
             value["requirements"] =
-                serde_json::to_value(data.recipe_catalog()?.resolve(&plan.requirements)?)?;
+                serde_json::to_value(data.recipe_catalog()?.resolve(requirements)?)?;
             println!("{value}");
         }
         Command::ListMods | Command::ModInfo(_) => unreachable!("handled above"),

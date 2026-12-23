@@ -615,11 +615,13 @@ impl World<'_> {
                 "unexpected ammunition state"
             );
         }
+        // Taking a tile apart stacks more than a pack on one square.
+        let taken = self.settlement_enabled() && self.takedowns_open();
         if let Some(rounds) = rec.loose {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged)
+                    && (((self.ranged_enabled() || salvaged || taken)
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data
@@ -628,7 +630,7 @@ impl World<'_> {
                         || (batch.kind != Item::Bandage
                             && data.definition_for_item(batch.kind).is_some_and(|d| d
                                 .count_by_charges
-                                && rounds <= d.default_charges)))
+                                && (taken || rounds <= d.default_charges))))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
                 "invalid remaining charges"

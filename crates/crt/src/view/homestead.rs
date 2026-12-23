@@ -1,7 +1,9 @@
 //! Adjacent site work. Only the selected blueprint needs a physical
 //! requirements preview, even on a map with hundreds of available plans.
 
+mod takedown;
 mod work;
+pub(crate) use takedown::takedown_block_text;
 
 use crt_core::{CropStage, Point};
 use unicode_width::UnicodeWidthStr;
@@ -10,7 +12,7 @@ use super::{
     fit_name, seconds, valley::arrow, weather::field_rows, Language, Place, View, AMBER, DANGER,
     DIM, MINT, RUST, WATER,
 };
-use crate::controls::{HomesteadInput, Session};
+use crate::controls::{BuildRow, HomesteadInput, Session};
 use crate::mission::Mission;
 
 impl Language {
@@ -103,12 +105,20 @@ impl View {
         let width = place.width();
         let report = game.homestead_report()?;
         let lang = self.language;
+        if let Some(note) = report.takedown {
+            return Some(fit_name(&lang.takedown_result(note), width));
+        }
         if place != Place::Log && report.input == HomesteadInput::Build && !report.completed {
             if let Some(job) = game.world.current_build() {
+                let prompt = if game.world.takedowns().any(|t| t.id == job.blueprint) {
+                    lang.text("|> 해체 계속", "|> resume taking apart")
+                } else {
+                    lang.text("|> 건설 계속", "|> resume build")
+                };
                 return Some(fit_name(
                     &format!(
                         "{}   {}s   {}",
-                        lang.text("|> 건설 계속", "|> resume build"),
+                        prompt,
                         seconds(u64::from(game.world.construction_remaining(job))),
                         job.blueprint
                     ),
@@ -291,8 +301,10 @@ impl View {
             let room = width.saturating_sub(prefix.width() + suffix.len());
             let offset = menu.filter.len().saturating_sub(room);
             lines.push(line(&format!("{prefix}{}{suffix}", &menu.filter[offset..])));
-            let plans = menu.plans(game);
-            if let Some(plan) = plans.get(menu.index) {
+            let plans = menu.rows(game);
+            if let Some(BuildRow::Takedown(plan)) = plans.get(menu.index) {
+                lines.extend(self.takedown_lines(session, plan, plans.len(), target, cols, rows));
+            } else if let Some(BuildRow::Build(plan)) = plans.get(menu.index) {
                 lines.push(self.paint(
                     AMBER,
                     line(&format!(
@@ -343,10 +355,14 @@ impl View {
                     }
                 }
             } else {
-                lines.push(line(tr(
-                    "일치하는 설계도가 없습니다.",
-                    "No matching blueprints.",
-                )));
+                let excluded = world.map().catalog().excluded_builds();
+                let found = excluded
+                    .filter(|_| !menu.filter.is_empty())
+                    .find(|row| row.id.to_ascii_lowercase().contains(&menu.filter));
+                lines.push(line(&match found {
+                    Some(row) => crate::compat::excluded_text(&row.id, lang),
+                    None => tr("일치하는 설계도가 없습니다.", "No matching blueprints.").into(),
+                }));
             }
         } else if menu.input == Deploy {
             use crt_core::TrapBlock::*;

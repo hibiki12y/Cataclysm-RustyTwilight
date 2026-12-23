@@ -143,6 +143,7 @@ pub use super::rules::Wave;
 pub use super::senses::Visibility;
 pub use super::settlement::BuildActivity;
 pub use super::settlement::BuildReport;
+pub use super::settlement::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 pub use super::settlement::Collapse;
 pub use super::settlement::Crop;
 pub use super::settlement::CropStage;

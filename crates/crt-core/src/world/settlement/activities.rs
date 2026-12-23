@@ -18,13 +18,32 @@ pub struct BuildActivity {
     pub total: u32,
     /// Work completed in addition to paid time, in hundredths of a move.
     #[serde(default, skip_serializing_if = "no_bonus")]
-    bonus: u64,
-    started: u64,
+    pub(super) bonus: u64,
+    pub(super) started: u64,
 }
 fn no_bonus(n: &u64) -> bool {
     *n == 0
 }
 impl BuildActivity {
+    pub(super) fn new(
+        blueprint: String,
+        origin: Point,
+        target: Point,
+        zone: String,
+        total: u32,
+        started: u64,
+    ) -> Self {
+        Self {
+            blueprint,
+            origin,
+            target,
+            zone,
+            worked: 0,
+            total,
+            bonus: 0,
+            started,
+        }
+    }
     pub fn remaining(&self) -> u32 {
         self.remaining_at(100)
     }
@@ -35,16 +54,18 @@ impl BuildActivity {
 
     pub(in crate::world) fn validate(&self, w: &World<'_>) -> Result<()> {
         let map = w.zone_map(&self.zone).context("unknown work zone")?;
-        let plan = map
-            .catalog()
+        let data = map.catalog();
+        let total = data
             .construction(&self.blueprint)
+            .map(|plan| plan.duration_moves)
+            .or_else(|| w.takedown_plan(&self.blueprint).map(|p| p.duration_moves))
             .context("unknown building project")?;
         ensure!(
             w.settlement_enabled()
                 && range(self.origin, self.target) == 1
                 && map.at(self.origin).is_some()
                 && map.at(self.target).is_some()
-                && self.total == plan.duration_moves
+                && self.total == total
                 && self.worked > 0
                 && self.remaining() > 0
                 && self.bonus
@@ -74,7 +95,7 @@ impl World<'_> {
         }
         100
     }
-    fn construction_rate(&self) -> u32 {
+    pub(super) fn construction_rate(&self) -> u32 {
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()
@@ -126,7 +147,10 @@ impl World<'_> {
             "expected an enabled, nonempty work interval"
         );
         let mut next = self.clone();
-        let report = next.continue_build(p, id, skills, recipes, budget)?;
+        let report = match next.takedown_plan(id) {
+            Some(plan) => next.continue_takedown(p, plan, skills, recipes, budget)?,
+            None => next.continue_build(p, id, skills, recipes, budget)?,
+        };
         *self = next;
         Ok(report)
     }
@@ -174,6 +198,7 @@ impl World<'_> {
                 moves,
                 consumed: Consumption::default(),
                 completed: false,
+                takedown: None,
             });
         }
         let (_, cell) = self.blueprint(p, id, skills)?;
@@ -183,6 +208,7 @@ impl World<'_> {
             moves,
             consumed,
             completed: true,
+            takedown: None,
         })
     }
 

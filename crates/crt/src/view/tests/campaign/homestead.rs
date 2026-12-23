@@ -184,3 +184,74 @@ fn homestead_validates_search_and_move_independently() {
     assert!(game.homestead.valid(&game.mission, Mode::Move));
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
+
+fn takedown_plot() -> Session<'static> {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".....", ".....", "...c.", ".....", "....."],
+        "fill_ter": "t_dirt", "furniture": {"c": "f_chair"}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let profile = game.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    for name in ["crowbar", "screwdriver"] {
+        world
+            .give_starting_item(data.item_kind(name).unwrap())
+            .unwrap();
+    }
+    game.world = world;
+    Session::new(game)
+}
+
+/// The panel names the result and the pieces of a takedown in both languages
+/// and both sizes, the finished job reports what came out, and the recorded
+/// command replays to the same report. Why: the client is how a player uses
+/// this. How: take a chair apart through the keys.
+#[test]
+fn a_chair_is_taken_apart_from_the_build_menu() {
+    let mut game = takedown_plot();
+    let initial = game.mission.clone();
+    game.replay("|6b").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            "constr_deconstruct",
+            "1200.00s",
+            lang.text("빈 바닥", "bare floor"),
+            lang.text("해체 가능", "Ready to take apart"),
+            "2x4 4",
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.key('.').unwrap();
+    let report = *game.mission.homestead_report().unwrap();
+    assert!(report.completed);
+    let note = report.takedown.unwrap();
+    assert_eq!((note.placed, note.lost), (12, 0));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("해체 완료", "Taken apart")),
+            "{screen}"
+        );
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.homestead_report(), Some(&report));
+}
+
+/// A construction that BN has and CRT cannot run is named instead of being
+/// missing without a word. Why: players look for the grave. How: filter for it.
+#[test]
+fn an_unsupported_construction_is_named() {
+    let mut game = takedown_plot();
+    game.replay("|6b/constr_grave.").unwrap();
+    screens(&game, |lang, screen| {
+        let text = lang.text("아직 지원하지 않는 건설", "Not supported yet");
+        assert!(screen.contains(text), "{screen}");
+    });
+}

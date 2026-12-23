@@ -482,7 +482,13 @@ impl MissionState {
                     && report
                         .destination
                         .map_or(true, |d| nearby(d) && d != report.target)
-                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0),
+                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0)
+                    && report.takedown.map_or(true, |t| {
+                        game.world.takedowns().next().is_some()
+                            && report.input == HomesteadInput::Build
+                            && report.completed
+                            && t.valid()
+                    }),
                 "invalid homestead report"
             );
             game.campaign

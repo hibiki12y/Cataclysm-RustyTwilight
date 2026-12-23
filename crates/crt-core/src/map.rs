@@ -156,6 +156,8 @@ pub struct Map<'a> {
     pub(crate) lab: Option<LabFloor>,
     // Only changed cells need their initial value for the map fingerprint.
     originals: std::collections::BTreeMap<usize, Cell<'a>>,
+    /// Squares of a generated map whose ceiling was broken or taken away.
+    daylit: std::collections::BTreeSet<(u16, u16)>,
     /// Tiles as they were before the first terrain spell still in force.
     altered: std::collections::BTreeMap<usize, Cell<'a>>,
 }
@@ -192,6 +194,7 @@ impl<'a> Map<'a> {
             native: None,
             lab: None,
             originals: Default::default(),
+            daylit: Default::default(),
             altered: Default::default(),
         }
     }
@@ -244,7 +247,15 @@ impl<'a> Map<'a> {
         {
             return rows[(p.y % 12) as usize] & (1 << (p.x % 12)) != 0;
         }
-        self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+        self.daylit.contains(&(p.x, p.y)) || self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+    }
+
+    pub(crate) fn open_sky(&mut self, p: Point, open: bool) {
+        if open {
+            self.daylit.insert((p.x, p.y));
+        } else {
+            self.daylit.remove(&(p.x, p.y));
+        }
     }
 
     pub(crate) fn outdoors(&self, p: Point) -> bool {

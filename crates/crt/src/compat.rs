@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::{checkpoint::Checkpoint, mission::Mission, print_ids, view::Language};
 use notice::{silent_scripts, Origin, Searched};
-pub(crate) use notice::{translate, Notice};
+pub(crate) use notice::{excluded_text, translate, Notice};
 pub(crate) use warnings::import_warning;
 use world_mods::WorldMods;
 
