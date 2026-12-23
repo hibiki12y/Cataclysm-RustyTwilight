@@ -37,16 +37,24 @@ mod boarding;
 mod evolution;
 #[path = "bn_world/fungus.rs"]
 mod fungus;
+#[path = "bn_world/large_world.rs"]
+mod large_world;
 #[path = "bn_world/native_activities.rs"]
 mod native_activities;
 #[path = "bn_world/native_animals.rs"]
 mod native_animals;
 #[path = "bn_world/native_city.rs"]
 mod native_city;
+#[path = "bn_world/native_construction.rs"]
+mod native_construction;
 #[path = "bn_world/native_corpses.rs"]
 mod native_corpses;
+#[path = "bn_world/native_crops.rs"]
+mod native_crops;
 #[path = "bn_world/native_dogs.rs"]
 mod native_dogs;
+#[path = "bn_world/native_effects.rs"]
+mod native_effects;
 #[path = "bn_world/native_explosives.rs"]
 mod native_explosives;
 #[path = "bn_world/native_items.rs"]
@@ -333,6 +341,13 @@ fn in_atmosphere(save: &BnSave) -> World<'static> {
     world
 }
 
+/// The same import as release 0.209.0 wrote it, before fire burned fuel.
+fn before_fire_fuel(save: &BnSave) -> BnSave {
+    let mut raw = serde_json::to_value(save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    serde_json::from_value(raw).unwrap()
+}
+
 fn powered_map() -> Value {
     let mut input = map();
     input[0]["furniture"] = json!([[7, 5, "f_chair"], [7, 6, "f_battery"], [8, 6, "f_battery"]]);
@@ -368,6 +383,10 @@ fn native_fields_and_storage_are_live_after_reload() {
     assert_eq!(info["stored_kj"], 2000);
     drop(f);
     let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+    let mut older = in_atmosphere(&before_fire_fuel(&save));
+    older.advance_time(6000).unwrap();
+    let burning = Point { x: 66, y: 66 };
+    assert_eq!(older.signed_field_age_at(burning, Fire), Some(-73));
     let mut w = in_atmosphere(&save);
     assert_eq!(w.grid().unwrap().capacity_kj, 20000);
     assert_eq!(w.grid().unwrap().stored_kj, 2000);
@@ -396,7 +415,9 @@ fn native_fields_and_storage_are_live_after_reload() {
         let age = world
             .signed_field_age_at(Point { x: 66, y: 66 }, Fire)
             .unwrap();
-        assert_eq!(age, -73);
+        // As in BN, the wooden floor under the fire gives 2 s of fuel one
+        // second in three, and in the others the fire ages by 10 per level.
+        assert_eq!(age, 771);
     }
     assert_eq!(
         serde_json::to_value(w.snapshot().unwrap()).unwrap(),
@@ -407,6 +428,33 @@ fn native_fields_and_storage_are_live_after_reload() {
         .restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(continued.grid(), resumed.grid());
+}
+
+/// BN writes the damage of a fire into an item as `burnt`. Import it from the
+/// ground, save and reload. An import of release 0.209.0 cannot hold it.
+#[test]
+fn a_burnt_item_keeps_its_damage_through_a_save() {
+    let f = Files::new();
+    let mut input = map();
+    input[0]["items"] = json!([6, 5, [{"typeid":"2x4","burnt":3}]]);
+    f.map(&input);
+    let save = f.load().unwrap();
+    let mut w = in_atmosphere(&save);
+    let id = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "2x4")
+        .unwrap()
+        .id;
+    assert_eq!(w.burnt(id), 3);
+    let snapshot = w.snapshot().unwrap();
+    w.restore_snapshot(&snapshot, |_| unreachable!()).unwrap();
+    assert_eq!(w.burnt(id), 3);
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let refused = serde_json::from_value::<BnSave>(raw)
+        .map_err(anyhow::Error::from)
+        .and_then(|old| old.validate().map(|()| old));
+    assert!(refused.is_err());
 }
 
 /// Native sparks can predate the start of decay. Import the old numeric id
@@ -543,12 +591,18 @@ fn live_native_state_cannot_acquire_energy_or_extra_fire_delay() {
     let f = Files::new();
     f.map(&powered_map());
     let save = f.load().unwrap();
-    let mut w = in_atmosphere(&save);
+    // A fire that burns fuel may store any age of BN, an older one may not.
+    refuses_forged_state(&save, -2_147_483_649);
+    refuses_forged_state(&before_fire_fuel(&save), -134);
+}
+
+fn refuses_forged_state(save: &BnSave, fire_age: i64) {
+    let mut w = in_atmosphere(save);
     let baseline = w.snapshot().unwrap();
     let original = serde_json::to_value(&baseline).unwrap();
     for (path, value) in [
         ("/settlement/zones/valley/stored_kj", json!(2001)),
-        ("/environment/here/7986/fd_fire/age", json!(-134)),
+        ("/environment/here/7986/fd_fire/age", json!(fire_age)),
         ("/environment/here/7986/fd_smoke/age", json!(-1)),
         ("/environment/here/7986/fd_fire/intensity", json!(4)),
     ] {
@@ -2586,4 +2640,65 @@ fn native_attack_clocks_without_a_rule_are_kept() {
             .contains("invalid BN named attack revision"),
         "{error:#}"
     );
+}
+
+/// A BN save brings the timed states of its wild monsters. Build one zombie
+/// with each state and a net, then check what arrives: the times start at the
+/// turn of the save, a slime with no time left acts once more, and values
+/// that BN cannot write are refused. An earlier import cannot hold the states.
+#[test]
+fn imported_monster_states_start_at_the_turn_of_the_save() {
+    use crt_core::{Binding, MonsterCondition};
+    let row = |id: &str, duration: u32, intensity: u16| json!({"12":{"bp":"num_bp","eff_type":id,"duration":duration,"intensity":intensity}});
+    let files = Files::new();
+    let mut raw = json!([{
+        "typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,
+        "tied_item":{"typeid":"net","charges":1},"effects":{
+            "deaf": row("deaf", 60, 1),
+            "paralyzepoison": row("paralyzepoison", 90, 7),
+            "slimed": row("slimed", 0, 1),
+            "corroding": row("corroding", 12, 3),
+            "tied": row("tied", 1, 1),
+        }
+    }]);
+    actors(&files, raw.clone());
+    let save = files.load().unwrap();
+    assert!(!save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("monster effects")));
+    let w = tactical(&save);
+    let zombie = &w.monsters()[0];
+    assert_eq!(zombie.bound(), Some(Binding::Net));
+    let states: Vec<_> = w
+        .monster_conditions(zombie)
+        .into_iter()
+        .map(|c| (c.kind, c.level, c.remaining_moves))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (MonsterCondition::Deaf, 1, 6_000),
+            (MonsterCondition::Paralyzed, 7, 9_000),
+            (MonsterCondition::Slimed, 1, 0),
+            (MonsterCondition::Corroding, 3, 1_200),
+        ]
+    );
+    let mut copy = tactical(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.monsters(), w.monsters());
+    let normalized = serde_json::to_value(&save).unwrap();
+    let mut old = normalized.clone();
+    older::rewind(&mut old, "0.209.0");
+    assert!(serde_json::from_value::<BnSave>(old)
+        .unwrap()
+        .validate()
+        .is_err());
+    for (id, seconds, level) in [("paralyzepoison", 1_801, 1), ("corroding", 31, 1)] {
+        raw[0]["effects"][id] = row(id, seconds, level);
+        actors(&files, raw.clone());
+        assert!(files.load().is_err(), "{id}");
+        raw[0]["effects"].as_object_mut().unwrap().remove(id);
+    }
 }

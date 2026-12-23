@@ -169,6 +169,7 @@ impl World<'_> {
     }
 
     pub(super) fn advance_training(&mut self, start: u64, result: Outcome) {
+        self.ledger_clock = None;
         if self.training.is_none() || self.hp == 0 {
             return;
         }
@@ -243,5 +244,60 @@ impl World<'_> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{
+        character::CharacterProfile, Calendar, Catalog, Dose, MapSpec, Point, Survivor, Wave,
+    };
+
+    /// A dose can begin after the clock of an action has moved and before
+    /// the mood ledger counts that time. The ledger must not lose the time
+    /// twice. Light a cigarette at that moment, count the action and compare
+    /// the seconds left with those of a dose outside of any action.
+    #[test]
+    fn a_dose_during_an_action_keeps_its_whole_mood() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(&data), 0);
+        w.enable_training(&profile).unwrap();
+        let start = w.elapsed_moves;
+        w.elapsed_moves += 100 * u64::from(MOVES_PER_TURN);
+        let smoke = |w: &mut World<'_>| {
+            w.take_dose(Dose {
+                id: "cig",
+                seconds: 1000,
+                part: None,
+                intensity: 1,
+            })
+            .unwrap();
+        };
+        let left = |w: &World<'_>| {
+            let saved = serde_json::to_value(&w.training).unwrap();
+            saved["ledger"]["drugs"][0]["seconds"].as_u64().unwrap()
+        };
+        let mut between = w.clone();
+        smoke(&mut between);
+        w.ledger_clock = Some(start);
+        smoke(&mut w);
+        w.advance_training(start, Outcome::Waited);
+        assert_eq!(left(&w), left(&between));
     }
 }

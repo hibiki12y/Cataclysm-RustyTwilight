@@ -2,7 +2,8 @@
 //! mission ownership in master.gsav. Join those ids before allocating CRT ids.
 mod contained;
 use super::super::monsters::{NativeMonster, RawMonster};
-use super::{valid_id, Abs, Inventory, Nearby, Point, Source, StartingItem};
+use super::limits::MAX_MONSTERS;
+use super::{valid_id, Abs, Budget, ImportLimit, Inventory, Nearby, Point, Source, StartingItem};
 use crate::world::community::{Resident, ResidentState};
 use anyhow::{ensure, Context, Result};
 pub(in crate::world::bn_save) use contained::ContainedCat;
@@ -115,7 +116,9 @@ fn read_archive(
                 && ay.div_euclid(12) == y.div_euclid(12),
             "BN archived monster outside its submap"
         );
-        ensure!(archived.len() < 4096, "too many BN archived monsters");
+        if archived.len() >= MAX_MONSTERS {
+            return Err(Budget::new(ImportLimit::Monsters).exceeded().into());
+        }
         archived.push(actor);
     }
     Ok(())
@@ -141,6 +144,13 @@ impl Nearby {
                     .iter()
                     .filter_map(|r| r.state.as_ref())
                     .flat_map(|s| [s.weapon.as_slice(), s.worn.as_slice(), s.carried.as_slice()]),
+            )
+            // Materials of unfinished constructions count like carried items.
+            .chain(
+                self.extras
+                    .iter()
+                    .flat_map(|e| &e.sites)
+                    .map(|(_, site)| site.parts.as_slice()),
             )
     }
     pub(super) fn saved_actor_position(&self, abs: Abs) -> Option<Point> {
@@ -176,8 +186,9 @@ impl Nearby {
             }
         }
         let mut archived = Vec::new();
+        let mut residents = Budget::new(ImportLimit::Residents);
         for (my, mx) in regions {
-            let Some(bytes) = source.read(&format!("o.{mx}.{my}"))? else {
+            let Some(bytes) = source.read_region(&format!("o.{mx}.{my}"))? else {
                 continue;
             };
             let region: Region = decode(&bytes)?;
@@ -242,6 +253,7 @@ impl Nearby {
                     continue;
                 }
                 ensure!(cur <= max, "invalid BN resident health");
+                residents.take(1)?;
                 let id: i32 = field(&n, "id")?;
                 journal.contact(id, &n)?;
                 let attitude: i32 = field(&n, "attitude")?;
@@ -277,11 +289,13 @@ impl Nearby {
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
             inventory.warnings.insert("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.".into());
         }
-        let monsters: Vec<Monster> = body
+        // Read one monster at a time from the borrowed list. Its place in the
+        // complete list still counts.
+        let rows = body
             .get("active_monsters")
-            .map(|v| serde_json::from_value(v.clone()))
+            .map(|v| v.as_array().context("invalid BN active monsters"))
             .transpose()?
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
         // Creature_tracker::temporary_id indexes the complete active list,
         // before out-of-bounds, dead and temporary creatures are filtered.
         let player = &body["player"];
@@ -299,7 +313,8 @@ impl Nearby {
         })?;
         ensure!(riding == rider.is_some(), "missing BN rider link");
         if let Some(id) = rider {
-            let m = monsters.get(id).context("unknown BN mounted creature")?;
+            let m = rows.get(id).context("unknown BN mounted creature")?;
+            let m = Monster::deserialize(m)?;
             ensure!(
                 !m.dead
                     && !m.hallucination
@@ -314,8 +329,11 @@ impl Nearby {
                 );
             }
         }
-        let active = monsters.len();
-        for (index, m) in monsters.into_iter().chain(archived).enumerate() {
+        let active = rows.len();
+        let mut kept = Budget::new(ImportLimit::Monsters);
+        let monsters = rows.iter().map(Monster::deserialize);
+        for (index, m) in monsters.chain(archived.into_iter().map(Ok)).enumerate() {
+            let m = m?;
             let Some((area, pos)) = areas
                 .iter_mut()
                 .find_map(|area| area.saved_actor_position(m.pos_abs).map(|pos| (area, pos)))
@@ -325,6 +343,7 @@ impl Nearby {
             if m.dead || m.hallucination {
                 continue;
             }
+            kept.take(1)?;
             let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
@@ -362,9 +381,7 @@ impl Nearby {
 impl Actors {
     pub(super) fn validate(&self, saved: impl Fn(Point) -> bool) -> Result<()> {
         ensure!(
-            self.labels.iter().all(|(i, id)| *i < 25 && valid_id(id))
-                && self.residents.len() <= 256
-                && self.monsters.len() <= 4096,
+            self.labels.iter().all(|(i, id)| *i < 25 && valid_id(id)),
             "invalid BN actors or overmap"
         );
         let mut ids = HashSet::new();

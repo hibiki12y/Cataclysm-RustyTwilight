@@ -57,6 +57,8 @@ pub(crate) enum CorpseRules {
     Effects,
     Offspring,
     Blasts,
+    /// Only a death function that runs `mdeath::normal` leaves a body.
+    Callbacks,
 }
 
 /// Pressure and ignition are separate phenomena. Only the latter checks
@@ -128,6 +130,9 @@ impl MonsterDefinition {
         let deaths = &self.life.death_functions;
         if self.flags.contains("NO_CORPSE") {
             return false;
+        }
+        if rules == CorpseRules::Callbacks {
+            return self.dies_normally();
         }
         if rules == CorpseRules::Original || deaths.contains("NORMAL") {
             return true;

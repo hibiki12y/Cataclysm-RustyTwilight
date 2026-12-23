@@ -16,6 +16,7 @@ use crt_core::{
     Direction, Freshness, World,
 };
 use dialogue::Reading;
+pub(crate) use dialogue::TALK;
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -347,6 +348,16 @@ impl CommunityMenu {
 
     pub(crate) fn read_only_mission(&self, world: &World, npc: &Npc) -> bool {
         world.mission_claim_exposed(npc.id, self.quest_index) || self.missing_target(world, npc)
+    }
+
+    /// The first screen only shows what the resident says. There is no answer
+    /// to confirm, unless the resident asked for this talk.
+    pub(crate) fn only_greets(&self, world: &World, npc: &Npc) -> bool {
+        #[cfg(feature = "lua")]
+        if self.lua.is_some() {
+            return false;
+        }
+        self.input == CommunityInput::Talk && !world.quest_contact(npc.id)
     }
 
     pub(crate) fn can_browse_skills(&self, world: &World, npc: &Npc) -> bool {
@@ -892,6 +903,9 @@ impl Session<'_> {
             }
             '.' => {
                 let id = npc.id;
+                if menu.can_converse(&self.mission, npc) {
+                    return self.start_talk(id);
+                }
                 let continuing_dave =
                     matches!(menu.input, Dave(DaveReply::Ask | DaveReply::Invite));
                 let asking = menu.input == AskTraining;

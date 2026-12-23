@@ -5,6 +5,8 @@ mod ammunition;
 mod armor;
 mod auto_pickup;
 mod batteries;
+#[cfg(test)]
+mod blast_tests;
 mod cash;
 mod clothing_mods;
 mod combat_tools;
@@ -27,8 +29,9 @@ mod modifications;
 mod native;
 mod nesting;
 mod overflow;
-pub(super) use overflow::ItemDrop;
+pub(super) use overflow::{ItemDrop, LiquidDrop};
 mod profile;
+pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
@@ -55,6 +58,7 @@ pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
+pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use uses::{ItemUse, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
@@ -65,7 +69,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
 
-use super::{Outcome, World};
+use super::{gates, Outcome, World};
 use crate::{ArmorStats, BandageStats, Cell, ItemDefinition, Point, Spawn, SpawnKind, WeaponStats};
 
 /// The objective has priority, followed by medicine and then gear.
@@ -180,8 +184,8 @@ impl Batch {
 #[derive(Clone, Debug, Default)]
 struct Quantities {
     /// The placement limit applies across all squares and the inventory together.
-    total: u16,
-    carried: u16,
+    total: u32,
+    carried: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -203,10 +207,12 @@ pub(super) struct Items {
     pub(super) expiring_filters: Vec<u64>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
+    /// Solid items inside other items.
+    nested: nesting::Nests,
     pub(super) cargo: BTreeMap<u64, Batch>,
     pub(super) last_id: u64,
     /// Cached totals for rendering each visible square.
-    ground: HashMap<Point, Vec<(Item, u16)>>,
+    ground: HashMap<Point, Vec<(Item, u32)>>,
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
@@ -290,18 +296,29 @@ impl Items {
             .collect()
     }
 
-    fn add_ground(&mut self, pos: Point, item: Item, count: u16) {
+    /// Reserve `count` more of a kind. `None` when the limit of this game is
+    /// reached.
+    fn add_total(&mut self, item: Item, count: u32, limit: u32) -> Option<()> {
+        let quantities = self.quantities.entry(item).or_default();
+        quantities.total = quantities
+            .total
+            .checked_add(count)
+            .filter(|&total| total <= limit)?;
+        Some(())
+    }
+
+    fn add_ground(&mut self, pos: Point, item: Item, count: u32) {
         Self::add_to_stacks(self.ground.entry(pos).or_default(), item, count);
     }
 
-    fn add_to_stacks(stacks: &mut Vec<(Item, u16)>, item: Item, count: u16) {
+    fn add_to_stacks(stacks: &mut Vec<(Item, u32)>, item: Item, count: u32) {
         match stacks.binary_search_by_key(&item, |&(kind, _)| kind) {
             Ok(index) => stacks[index].1 += count,
             Err(index) => stacks.insert(index, (item, count)),
         }
     }
 
-    fn remove_ground(&mut self, pos: Point, item: Item, count: u16) {
+    fn remove_ground(&mut self, pos: Point, item: Item, count: u32) {
         let stacks = self.ground.get_mut(&pos).expect("occupied square");
         let index = stacks
             .binary_search_by_key(&item, |&(kind, _)| kind)
@@ -320,7 +337,7 @@ impl Items {
         &mut self,
         pos: Point,
         leave: impl Fn(Item) -> bool,
-    ) -> (Vec<(Item, u16)>, Vec<u64>) {
+    ) -> (Vec<(Item, u32)>, Vec<u64>) {
         let Some(mut stacks) = self.ground.remove(&pos) else {
             return Default::default();
         };
@@ -365,33 +382,68 @@ impl Items {
         }
         if empty {
             self.batches.remove(&first);
-            self.portions.remove(&first);
-            for id in std::iter::once(first)
-                .chain(self.ammo.installed.get(&first).map(|m| m.id))
-                .chain(
-                    self.ammo
-                        .mods
-                        .get(&first)
-                        .into_iter()
-                        .flatten()
-                        .map(|m| m.id),
-                )
-            {
-                self.provenance.remove(&id);
-                self.alterations.remove(&id);
-                self.robot_items.remove(&id);
-                self.native.remove(id);
-                if let Some(w) = self.workshop.as_mut() {
-                    w.forget(id);
-                }
+            self.end_nested(first);
+            self.forget(first);
+        }
+    }
+
+    /// Remove every per-id record of an item that has ended.
+    fn forget(&mut self, first: u64) {
+        self.portions.remove(&first);
+        for id in std::iter::once(first)
+            .chain(self.ammo.installed.get(&first).map(|m| m.id))
+            .chain(
+                self.ammo
+                    .mods
+                    .get(&first)
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m.id),
+            )
+        {
+            self.provenance.remove(&id);
+            self.alterations.remove(&id);
+            self.robot_items.remove(&id);
+            self.native.remove(id);
+            if let Some(w) = self.workshop.as_mut() {
+                w.forget(id);
             }
-            self.ammo.discard(first, &mut self.quantities);
+        }
+        self.ammo.discard(first, &mut self.quantities);
+    }
+
+    /// Remove a nested item, but not its children.
+    fn end_one_nested(&mut self, id: u64) {
+        let batch = self.nested.remove(id);
+        self.forget(id);
+        self.quantities
+            .get_mut(&batch.kind)
+            .expect("nested item")
+            .total -= u32::from(batch.count);
+    }
+
+    /// The contents of an item that ends go with it.
+    fn end_nested(&mut self, id: u64) {
+        for child in self.nested.descendants(id).into_iter().rev() {
+            self.end_one_nested(child);
         }
     }
 }
 
 pub(super) fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
     cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+}
+
+impl World<'_> {
+    /// One kind of item over all maps. Before this package it had to fit in
+    /// 16 bits.
+    pub(in crate::world) fn quantity_limit(&self) -> u32 {
+        if self.in_wave(gates::B_IMPORT_LIMITS) {
+            u32::MAX
+        } else {
+            u16::MAX.into()
+        }
+    }
 }
 
 impl<'a> World<'a> {
@@ -568,8 +620,8 @@ impl World<'_> {
                         .quantities
                         .get(&part)
                         .map_or(0, |q| q.total)
-                        .checked_add(count)
-                        .is_some(),
+                        .checked_add(u32::from(count))
+                        .is_some_and(|total| total <= self.quantity_limit()),
                     "too many factory gun mods"
                 );
                 units = units
@@ -612,18 +664,22 @@ impl World<'_> {
             .last_id
             .checked_add(u64::from(batch.units()))
             .context("item instance ids exhausted")?;
-        let quantities = self.items.quantities.entry(item).or_default();
-        quantities.total = quantities
-            .total
-            .checked_add(count)
+        self.check_new_objects(last)?;
+        let limit = self.quantity_limit();
+        self.items
+            .add_total(item, u32::from(count), limit)
             .with_context(|| format!("too many {item:?} items"))?;
         let first = self.items.last_id + 1;
         self.items.batches.insert(first, batch);
         self.items.last_id = last;
         if let Some(pos) = position {
-            self.items.add_ground(pos, item, count);
+            self.items.add_ground(pos, item, u32::from(count));
         } else {
-            quantities.carried += count;
+            self.items
+                .quantities
+                .get_mut(&item)
+                .expect("reserved kind")
+                .carried += u32::from(count);
         }
         Ok(first)
     }
@@ -669,7 +725,7 @@ impl World<'_> {
     }
 
     /// At most one stack per kind, in objective-first order regardless of placement order.
-    pub fn items_at(&self, pos: Point) -> &[(Item, u16)] {
+    pub fn items_at(&self, pos: Point) -> &[(Item, u32)] {
         self.items.ground.get(&pos).map_or(&[], Vec::as_slice)
     }
 
@@ -720,7 +776,7 @@ impl World<'_> {
     }
 
     /// Carried totals including equipment, in the same order as the ground stacks.
-    pub fn inventory(&self) -> impl Iterator<Item = (Item, u16)> + '_ {
+    pub fn inventory(&self) -> impl Iterator<Item = (Item, u32)> + '_ {
         self.items
             .quantities
             .iter()
@@ -729,7 +785,7 @@ impl World<'_> {
     }
 
     /// Includes the equipped unit, if any.
-    pub fn count(&self, item: Item) -> u16 {
+    pub fn count(&self, item: Item) -> u32 {
         self.items.quantities.get(&item).map_or(0, |q| q.carried)
     }
 
@@ -746,7 +802,9 @@ impl World<'_> {
     }
 
     pub(super) fn conjured_kind(&self, id: u64) -> Option<Item> {
-        self.instance(id).map(|it| it.kind).or_else(|| {
+        let here = self.instance(id).map(|it| it.kind);
+        let inside = self.items.nested.get(id).map(|b| b.kind);
+        here.or(inside).or_else(|| {
             self.zones
                 .parked
                 .values()
@@ -789,6 +847,12 @@ impl World<'_> {
             self.invalidate_visibility();
             return;
         }
+        if self.is_nested(id) {
+            self.items.end_nested(id);
+            self.items.end_one_nested(id);
+            self.invalidate_visibility();
+            return;
+        }
         if let Some(zone) = self
             .zones
             .parked
@@ -814,6 +878,7 @@ impl World<'_> {
                 .get_mut(&batch.kind)
                 .expect("item quantity")
                 .total -= 1;
+            self.items.end_nested(id);
             self.items.portions.remove(&id);
             self.items.native.remove(id);
         }
@@ -847,7 +912,7 @@ impl World<'_> {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
                     .rev()
-                    .find(|&id| self.caged_cat(id).is_none())
+                    .find(|&id| self.caged_cat(id).is_none() && !self.holds_solids(id))
                     .map(|id| (first, last, id))
             })
         else {
@@ -933,7 +998,7 @@ impl World<'_> {
         if worn {
             self.put_on(id);
         }
-        self.last_pickups.push((item.kind, item.count));
+        self.last_pickups.push((item.kind, u32::from(item.count)));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
     }
@@ -943,12 +1008,12 @@ impl World<'_> {
         let pos = item.position.expect("item on the ground");
         let ItemInstance { kind, count, .. } = item;
         self.items.isolate(id).position = None;
-        self.items.remove_ground(pos, kind, count);
+        self.items.remove_ground(pos, kind, u32::from(count));
         self.items
             .quantities
             .get_mut(&kind)
             .expect("placed item")
-            .carried += count;
+            .carried += u32::from(count);
     }
 
     /// Preview the selected quantity before choosing a destination.
@@ -1033,12 +1098,12 @@ impl World<'_> {
             }
             self.items.worn.remove(id);
         }
-        self.items.add_ground(position, kind, count);
+        self.items.add_ground(position, kind, u32::from(count));
         self.items
             .quantities
             .get_mut(&kind)
             .expect("carried item")
-            .carried -= count;
+            .carried -= u32::from(count);
         Outcome::Dropped(kind)
     }
 
@@ -1187,7 +1252,7 @@ impl World<'_> {
     }
 
     /// Quantities transferred by the last action, independent of any items already carried.
-    pub fn last_pickups(&self) -> &[(Item, u16)] {
+    pub fn last_pickups(&self) -> &[(Item, u32)] {
         &self.last_pickups
     }
 
@@ -1293,7 +1358,10 @@ impl World<'_> {
             }
         }
         if self.combat_enabled() {
-            self.map.catalog().combat_armor_stats(item)
+            self.map
+                .catalog()
+                .combat_armor_stats(item)
+                .or_else(|| self.split_armor(item).map(|split| split.stats))
         } else {
             self.map.catalog().armor_stats(item)
         }
@@ -1372,5 +1440,194 @@ impl World<'_> {
         if self.can_drop_at(self.player) {
             self.place_carried(id, 1, self.player);
         }
+    }
+}
+
+/// Loose rounds or a liquid inside an item, without an item id of their own.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) struct Load {
+    pub(in crate::world) kind: Item,
+    pub(in crate::world) count: u16,
+    /// Birth and temperature change of food in a vessel. A liquid that
+    /// spills stays as old as it was.
+    pub(in crate::world) age: Option<(i128, i128)>,
+}
+
+/// What a blast finds inside an item. Rounds that a gun or tool holds itself
+/// are not contents.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::world) struct Held {
+    /// The installed magazine and the rounds in it.
+    pub(in crate::world) magazine: Option<(Item, Option<Load>)>,
+    /// The rounds of a loose magazine.
+    pub(in crate::world) rounds: Option<Load>,
+    pub(in crate::world) liquid: Option<Load>,
+}
+
+impl World<'_> {
+    /// The ids on one square of the active floor, in placement order.
+    pub(in crate::world) fn blast_item_ids(&self, p: Point) -> Vec<u64> {
+        if self.items_at(p).is_empty() {
+            return Vec::new();
+        }
+        self.instances()
+            .filter(|it| it.position == Some(p))
+            .map(|it| it.id)
+            .collect()
+    }
+
+    /// Damage and its limit in BN thousandths. A reinforced garment is below
+    /// zero.
+    pub(in crate::world) fn blast_wear(&self, id: u64) -> (i64, i64) {
+        let Some((_, batch)) = self.items.batch(id) else {
+            return (0, 0);
+        };
+        if self.garment_reinforced(id) {
+            return (-1000, 4000);
+        }
+        // Consumable gun mods already count in thousandths.
+        let mod_wear = self.map.catalog().gun_mod_stats(batch.kind);
+        if let Some(part) = mod_wear.and_then(|p| p.wear) {
+            return (i64::from(batch.damage), i64::from(part.max_damage));
+        }
+        let step = i64::from(self.wear_step(batch.kind));
+        let limit = match self.wreck_limit(batch.kind) {
+            Some(limit) => i64::from(limit),
+            None => self
+                .item_definition(batch.kind)
+                .map_or(0, |d| i64::from(d.max_damage) * 1000),
+        };
+        (i64::from(batch.damage) * (1000 / step.max(1)), limit)
+    }
+
+    pub(in crate::world) fn blast_held(&self, id: u64) -> Held {
+        let loose = self.items.batch(id).map(|(_, batch)| batch);
+        let Some(batch) = loose.or_else(|| self.items.nested.get(id).copied()) else {
+            return Held::default();
+        };
+        let storage = &self.items.ammo;
+        let load = |holder: u64| {
+            storage.loads.get(&holder).map(|l| Load {
+                kind: l.ammo,
+                count: l.rounds,
+                age: None,
+            })
+        };
+        let magazine = storage
+            .installed
+            .get(&id)
+            .map(|mag| (mag.batch.kind, load(mag.id)));
+        let rounds = self
+            .map
+            .catalog()
+            .magazine_stats(batch.kind)
+            .and_then(|_| load(id));
+        let liquid = batch.contents.map(|c| {
+            // A factory seal pauses the clock of what it holds.
+            let sealed = self.tracks_seals()
+                && self.item_definition(batch.kind).is_some_and(|d| {
+                    d.preserves
+                        && d.unseals_into
+                            .as_deref()
+                            .is_some_and(|n| self.map.catalog().item_kind(n).is_some())
+                });
+            let paused = if sealed {
+                i128::from(self.elapsed_moves)
+            } else {
+                0
+            };
+            let ages = self.needs.is_some() && self.map.catalog().food_stats(c.kind).is_some();
+            Load {
+                kind: c.kind,
+                count: c.charges,
+                age: ages.then_some((batch.born_at + paused, batch.rot_delta)),
+            }
+        });
+        Held {
+            magazine,
+            rounds,
+            liquid,
+        }
+    }
+
+    /// Lay rounds or a liquid on a square in packs of the catalog size.
+    pub(in crate::world) fn lay_load(&mut self, at: Point, load: Load) {
+        let Some(def) = self.item_definition(load.kind) else {
+            return;
+        };
+        let size = def.default_charges.max(1);
+        if load.count == 0 {
+            return;
+        }
+        if def.liquid {
+            // A full stack of one kind loses the rest, as in a blast.
+            let born = load.age.map(|(born, _)| born);
+            let Ok(ids) = self.place_loose_liquid(at, load.kind, load.count, born) else {
+                return;
+            };
+            if let Some((born, delta)) = load.age {
+                for (_, batch) in self.items.batches.range_mut(ids) {
+                    (batch.born_at, batch.rot_delta) = (born, delta);
+                }
+            }
+            return;
+        }
+        let packs = load.count.div_ceil(size);
+        let Ok(first) = self.insert_items(load.kind, packs, Some(at)) else {
+            return;
+        };
+        let last = first + u64::from(packs - 1);
+        if load.count % size > 0 {
+            self.items.isolate(last);
+            self.items.portions.insert(last, load.count % size);
+        }
+    }
+
+    /// BN `map::smash_items` and `bash_items`: what a destroyed item held
+    /// stays on the square. With `all` false, irremovable parts go with it.
+    pub(in crate::world) fn drop_blast_contents(&mut self, id: u64, at: Point, all: bool) {
+        let held = self.blast_held(id);
+        let stays = |w: &Self, kind: Item| {
+            all || !w
+                .item_definition(kind)
+                .is_some_and(|d| d.flags.contains("IRREMOVABLE") || d.flags.contains("NO_UNLOAD"))
+        };
+        if let Some((kind, _)) = held.magazine {
+            if stays(self, kind) {
+                if let Some(mut mag) = self.items.ammo.installed.remove(&id) {
+                    mag.batch.position = Some(at);
+                    self.items.batches.insert(mag.id, mag.batch);
+                    self.items.add_ground(at, kind, 1);
+                }
+            }
+        }
+        let mods: Vec<_> = self.gun_mods(id).collect();
+        for (part, kind) in mods {
+            if !stays(self, kind) {
+                continue;
+            }
+            let Some(list) = self.items.ammo.mods.get_mut(&id) else {
+                continue;
+            };
+            let Some(i) = list.iter().position(|m| m.id == part) else {
+                continue;
+            };
+            let mut removed = list.remove(i);
+            if list.is_empty() {
+                self.items.ammo.mods.remove(&id);
+            }
+            removed.batch.position = Some(at);
+            self.items.batches.insert(removed.id, removed.batch);
+            self.items.add_ground(at, kind, 1);
+        }
+        if let Some(rounds) = held.rounds.filter(|l| stays(self, l.kind)) {
+            self.items.ammo.loads.remove(&id);
+            self.lay_load(at, rounds);
+        }
+        if let Some(liquid) = held.liquid.filter(|l| stays(self, l.kind)) {
+            self.lay_load(at, liquid);
+        }
+        self.spill(id, at);
+        self.invalidate_visibility();
     }
 }

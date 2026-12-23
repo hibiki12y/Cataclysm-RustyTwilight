@@ -24,6 +24,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Strong dressings were limited to the CRT treatment duration.", "붕대와 소독 효과의 시간을 CRT 치료 시간으로 줄였습니다."),
     ("Some combat effects were shortened to their CRT limits.", "일부 전투 효과의 시간을 CRT 한도로 줄였습니다."),
     ("Unsupported temporary effects were omitted.", "지원하지 않는 일시 효과는 제외했습니다."),
+    ("Some effects are kept without their behaviour.", "일부 효과는 동작 없이 남겨 두었습니다."),
     ("Corrosion intensity follows the remaining CRT timer.", "부식의 세기는 CRT의 남은 시간을 따릅니다."),
     // Learning and the body
     ("Spell experience limited to the maximum level.", "주문 경험치를 최고 레벨로 제한했습니다."),
@@ -47,6 +48,10 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Suspended BN activity {} was omitted: {}.", "멈춰 둔 BN 작업 {}번은 제외했습니다: {}."),
     ("Further suspended BN activities were omitted: {}.", "그 밖에 멈춰 둔 BN 작업도 제외했습니다: {}개."),
     // Items
+    ("Some plants cannot grow in CRT.", "CRT에서 자랄 수 없는 식물이 있습니다."),
+    ("Poison of planted mushrooms does not pass to their harvest.", "심어 둔 버섯의 독은 수확물에 옮지 않습니다."),
+    ("Items buried with a planted crop were omitted.", "심어 둔 작물과 함께 묻힌 물품은 제외했습니다."),
+    ("Plants without a seed were removed.", "씨앗이 없는 식물은 없앴습니다."),
     ("{}: nested solid items separated", "{}: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
     ("Installed magazine wear was omitted.", "장착한 탄창의 마모는 제외했습니다."),
     ("Unavailable BN firing mode was reset.", "쓸 수 없는 BN 발사 방식을 초기화했습니다."),
@@ -69,9 +74,13 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unsupported item wear or reinforcement was omitted.", "지원하지 않는 물품의 마모나 보강은 제외했습니다."),
     ("Partial item wear was rounded to whole CRT increments.", "물품의 마모를 CRT 단위로 반올림했습니다."),
     // The map
+    ("Unfinished construction {} can only be taken down.", "짓다 만 시설 {}은(는) 철거만 할 수 있습니다."),
+    ("Unfinished constructions of an old BN version can only be taken down.", "옛 BN 버전의 짓다 만 시설은 철거만 할 수 있습니다."),
     ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
     ("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.", "걸어서 넘을 수 있는 경계나 서로 맞는 계단과 사다리로 이어진 저장 구역만 가져옵니다. 월드의 역사와 이미 알아낸 함정은 제외합니다. 전력은 저장된 양방향 연결로만 오버맵 칸을 넘습니다."),
     ("Only the first {} connected BN areas were imported.", "연결된 BN 구역 중 처음 {}곳만 가져왔습니다."),
+    ("Liquid beyond 65535 charges in one vessel was omitted.", "한 용기에 담긴 액체는 65535회분까지만 가져왔습니다."),
+    ("An endless BN stack was imported as a finite one.", "BN의 무한 묶음은 유한한 수량으로 가져왔습니다."),
     ("Stairs without a saved destination are blocked.", "저장된 도착지가 없는 계단은 막혀 있습니다."),
     ("Stairs without a matching return in the same overmap tile are blocked.", "같은 오버맵 칸에 돌아오는 계단이 없는 계단은 막혀 있습니다."),
     ("Unsupported field types were omitted.", "지원하지 않는 필드는 제외했습니다."),
@@ -275,7 +284,7 @@ fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
 /// A warning of an import in the language of the player. An unknown text
 /// stays as it is: the player must not miss it.
 pub(crate) fn import_warning(warning: &str, language: Language) -> Cow<'_, str> {
-    if language == Language::En {
+    if !language.korean() {
         return warning.into();
     }
     let found = WARNINGS

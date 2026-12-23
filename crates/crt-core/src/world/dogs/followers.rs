@@ -60,7 +60,7 @@ impl World<'_> {
                     .any(|flag| def.flags.contains(*flag))
                 && animal.stats.speed > 0
                 && animal.webbed() == 0
-                && animal.disabled_until() <= now,
+                && !animal.cannot_act(now),
         )
     }
 

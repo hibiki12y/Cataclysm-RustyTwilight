@@ -71,6 +71,42 @@ impl View {
         }
     }
 
+    /// One coverage and encumbrance for each group of parts. Drop the
+    /// heading and then the words for size and fit before any group is cut.
+    pub(super) fn split_status(
+        &self,
+        id: u64,
+        armor: ArmorStats,
+        size: &str,
+        fitted: &str,
+        cols: usize,
+    ) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let groups = armor
+            .portion_groups()
+            .into_iter()
+            .map(|(parts, coverage, encumbrance)| {
+                format!("{} {coverage}%/{encumbrance}", self.portion_parts(&parts))
+            })
+            .collect::<Vec<_>>()
+            .join("  ");
+        let heading = tr("피복률/부담", "Cover/Enc");
+        let full = format!("  #{id}  {heading}  {size}{fitted}{groups}");
+        if full.width() <= cols {
+            return full;
+        }
+        let short = if fitted == tr("맞춤·보강 ", "Fit + reinforced ") {
+            tr("맞춤+ ", "Fit+ ")
+        } else {
+            fitted
+        };
+        let short = format!("  #{id}  {size}{short}{groups}");
+        if short.width() <= cols {
+            return short;
+        }
+        format!("  #{id}  {groups}")
+    }
+
     pub(super) fn armor_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
         let world = &game.world;
         let it = world.instance(id)?;
@@ -101,13 +137,17 @@ impl View {
                 Some(3) => tr("너무 작음 ", "Too small "),
                 _ => "",
             };
-            format!(
-                "  #{id}  {size}{fitted}{} {}%  {} {}  {parts}",
-                tr("피복률", "Cover"),
-                armor.coverage,
-                tr("부담", "Enc"),
-                armor.encumbrance,
-            )
+            if armor.is_split() {
+                self.split_status(id, armor, size, fitted, usize::from(cols))
+            } else {
+                format!(
+                    "  #{id}  {size}{fitted}{} {}%  {} {}  {parts}",
+                    tr("피복률", "Cover"),
+                    armor.coverage,
+                    tr("부담", "Enc"),
+                    armor.encumbrance,
+                )
+            }
         } else {
             hand_armor(game, it.kind)?;
             format!(

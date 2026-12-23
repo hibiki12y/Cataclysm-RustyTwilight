@@ -12,6 +12,16 @@ fn dojo(items: &[&str], enemy: bool) -> Mission<'static> {
 }
 
 fn dojo_on(map: serde_json::Value, items: &[&str], enemy: bool) -> Mission<'static> {
+    dojo_in(None, map, items, enemy)
+}
+
+/// The dojo of a game that has `wave` from before its lifecycle.
+fn dojo_in(
+    wave: Option<crt_core::Wave>,
+    map: serde_json::Value,
+    items: &[&str],
+    enemy: bool,
+) -> Mission<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
     let spec: MapSpec = serde_json::from_value(map).unwrap();
@@ -28,6 +38,9 @@ fn dojo_on(map: serde_json::Value, items: &[&str], enemy: bool) -> Mission<'stat
     world.seed_combat(42);
     world.enable_combat().unwrap();
     world.enable_monster_tactics().unwrap();
+    if let Some(wave) = wave {
+        world.enable_wave(wave).unwrap();
+    }
     world.enable_lifecycle(42).unwrap();
     world.enable_martial_arts(7, &["style_karate"]).unwrap();
     for &name in items {
@@ -1348,5 +1361,218 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
         shot["part"] = serde_json::Value::Null;
     }) {
         assert!(page.contains("→ car"), "{page}");
+    }
+}
+
+/// Put every timed state on a monster beside the survivor and read the threat
+/// page. Each name with its time must be there in full in both languages and
+/// on both screen sizes, and the list must keep the monster itself.
+#[test]
+fn monster_states_are_named_in_full_on_the_threat_page() {
+    use crt_core::MonsterCondition::{Blind, Corroding, Deaf, Paralyzed, Slimed};
+    let mut session = campaign(None);
+    let world = &mut session.mission.world;
+    let here = world.player();
+    let spot = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find(|&p| world.spawn_monster(p, "mon_zombie").is_ok())
+        .unwrap();
+    let slot = world
+        .monsters()
+        .iter()
+        // Nothing has died, so the list position is the spawn slot.
+        .position(|m| m.position == spot)
+        .unwrap();
+    for (kind, seconds, level) in [
+        (Blind, 1_800, 0),
+        (Deaf, 86_400, 0),
+        (Paralyzed, 1_800, 20),
+        (Slimed, 40, 0),
+        (Corroding, 30, 0),
+    ] {
+        world.afflict_monster(slot, kind, seconds, level).unwrap();
+    }
+    world.bind_monster(slot, crt_core::Binding::Net).unwrap();
+    session.key('@').unwrap();
+    shows(
+        &session,
+        &[
+            ("실명 1800.00s", "Blind 1800.00s"),
+            ("청력 상실 86400.00s", "Deaf 86400.00s"),
+            ("완전 마비 ×20 1800.00s", "Totally Paralyzed ×20 1800.00s"),
+            ("점액 범벅 40.00s", "Slimed 40.00s"),
+            ("부식 ×5 30.00s", "Corroding ×5 30.00s"),
+            ("묶임 (그물)", "Tied up (net)"),
+            ("HP", "HP"),
+        ],
+    );
+}
+
+/// The survivor's own states carry names too, on the summary and the Effects
+/// page.
+#[test]
+fn survivor_states_are_named_on_the_effects_page() {
+    let mut session = campaign(None);
+    for (id, seconds, intensity) in [
+        ("paralyzepoison", 1_800, 20),
+        ("deaf", 300, 0),
+        ("corroding", 30, 0),
+        ("teargas", 60, 1),
+        ("blind", 90, 0),
+    ] {
+        session
+            .mission
+            .world
+            .take_dose(crt_core::Dose {
+                id,
+                seconds,
+                intensity,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    session.key('@').unwrap();
+    shows(
+        &session,
+        &[
+            ("실명 91.00s", "Blind 91.00s"),
+            ("완전 마비 ×20 1800.00s", "Totally Paralyzed ×20 1800.00s"),
+        ],
+    );
+    session.key('e').unwrap();
+    for (row, ko, en) in [
+        (
+            "1",
+            "완전 마비 ×20  1800.00s",
+            "Totally Paralyzed ×20  1800.00s",
+        ),
+        ("2", "청력 상실 ×3  300.00s", "Deaf ×3  300.00s"),
+        ("3", "부식 ×5  30.00s", "Corroding ×5  30.00s"),
+        ("4", "최루 가스 ×1  60.00s", "Tear gas ×1  60.00s"),
+        ("5", "실명 ×1  90.00s", "Blind ×1  90.00s"),
+    ] {
+        // E starts the row number again.
+        session.replay(&format!("e{row}")).unwrap();
+        shows(&session, &[(ko, en)]);
+    }
+}
+
+/// Blindness has its own summary entry, so the Effects line of a survivor who
+/// is only blind gives the count without saying it again.
+#[test]
+fn blindness_alone_is_not_named_twice() {
+    let mut session = campaign(None);
+    session
+        .mission
+        .world
+        .take_dose(crt_core::Dose {
+            id: "blind",
+            seconds: 90,
+            ..Default::default()
+        })
+        .unwrap();
+    session.key('@').unwrap();
+    shows(&session, &[("실명 91.00s", "Blind 91.00s")]);
+    shows(&session, &[("E 상태 효과 1", "E Effects 1")]);
+}
+
+/// One effect on several body parts gives several rows. Each row must name its
+/// part, so that the player does not have to choose every row to find it.
+/// Import a poison on both arms and read the rows in both languages.
+#[test]
+fn an_effect_row_names_its_body_part() {
+    let (data, maps) = populated_catalog();
+    let mut player = serde_json::json!({"name":"Explorer", "str_max":8, "dex_max":8,
+        "int_max":8, "per_max":8, "stamina":8000});
+    for part in ["4", "5"] {
+        player["effects"]["poison"][part] = serde_json::json!(
+            {"bp":part.parse::<u8>().unwrap(),"eff_type":"poison","duration":5,"intensity":1});
+    }
+    let raw = serde_json::json!({"turn":43200,"player":player});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut session = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    session.replay("@e").unwrap();
+    screens(&session, |lang, screen| {
+        for part in [("왼팔", "L arm"), ("오른팔", "R arm")] {
+            let row = format!(
+                "{} ×1  {}  5.00s",
+                lang.text("중독", "Poisoned"),
+                lang.text(part.0, part.1)
+            );
+            assert!(screen.contains(&row), "{row}\n{screen}");
+        }
+    });
+}
+
+/// Butchering a person in a new game first asks: B records nothing and names
+/// the key, Y cuts. The screens of both languages show the question and the
+/// state of the body, the keys replay the same game, and a report that the
+/// rules cannot make is refused. An earlier game asks nothing.
+#[test]
+fn a_human_body_asks_before_the_knife() {
+    let hall = serde_json::json!({"rows":vec![".".repeat(24);24],"fill_ter":"t_floor"});
+    let old = crt_core::Wave::of_release("0.209.0").unwrap();
+    for wave in [crt_core::Wave::CURRENT, old] {
+        let mut initial = dojo_in(Some(wave), hall.clone(), &["knife_butcher"], false);
+        initial
+            .world
+            .spawn_monster(Point { x: 11, y: 10 }, "mon_feral_human_pipe")
+            .unwrap();
+        let mut s = Session::new(initial.clone());
+        for _ in 0..40 {
+            if s.mission.world.monsters().is_empty() {
+                break;
+            }
+            s.key('d').unwrap();
+        }
+        assert_eq!(s.mission.world.corpses().count(), 1);
+        s.replay("@c").unwrap();
+        if wave == old {
+            assert!(s.key('y').is_err());
+            s.key('b').unwrap();
+        } else {
+            screens(&s, |lang, screen| {
+                assert!(
+                    screen.contains(lang.text("사람의 시체", "human remains")),
+                    "{screen}"
+                )
+            });
+            let before = state(&s.mission.world);
+            assert!(s.key('b').is_err());
+            assert_eq!(before, state(&s.mission.world));
+            screens(&s, |lang, screen| {
+                let question = lang.text(
+                    "사람의 시체입니다. 그래도 훼손하려면 Y",
+                    "Human remains. Press Y to desecrate them.",
+                );
+                assert!(screen.contains(question), "{screen}");
+            });
+            s.key('y').unwrap();
+        }
+        assert_eq!(s.mission.world.corpses().count(), 0);
+        let report = s.mission.campaign.as_ref().unwrap().tactics_report.unwrap();
+        assert!(report.complete && report.products > 0);
+        assert_eq!(s.commands().contains('y'), wave != old);
+        let w = &s.mission.world;
+        assert!(report.valid(w));
+        let mut forged = report;
+        forged.ruined = true;
+        assert!(!forged.valid(w));
+        let mut empty = report;
+        empty.products = 0;
+        assert_eq!(empty.valid(w), wave != old);
+        let mut replay = Session::new(initial);
+        replay.replay(s.commands()).unwrap();
+        assert_eq!(state(&s.mission.world), state(&replay.mission.world));
     }
 }

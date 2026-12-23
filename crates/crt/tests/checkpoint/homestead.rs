@@ -1,7 +1,15 @@
 //! Drive permanent map edits and local power through the same save slot.
 use super::*;
 
-const CARPENTER: &[&str] = &["--campaign", "--skill", "fabrication:2"];
+/// The shelter is an unlit basement and a chair needs light: take the
+/// flashlight from the square to the north, step back and switch it on.
+const CARPENTER: &[&str] = &[
+    "--campaign",
+    "--skill",
+    "fabrication:2",
+    "--shelter-item",
+    "flashlight",
+];
 const GARDEN: &str = "aeddvawssssssssssssss|6t.|6s*2.";
 
 /// A search includes reserved keys. Resume while entering its last letters,
@@ -10,10 +18,10 @@ const GARDEN: &str = "aeddvawssssssssssssss|6t.|6s*2.";
 fn restore_a_search_then_build_move_and_break_a_chair() {
     let crt = Sandbox::new("");
     let mut args = CARPENTER.to_vec();
-    args.extend(["--replay", "aeddva|1b/constr_ch", "--save", SAVE]);
+    args.extend(["--replay", "ws^aeddva|1b/constr_ch", "--save", SAVE]);
     let search = crt.replay(&args);
     assert_eq!(search["homestead"]["editing"], true);
-    assert_eq!(search["elapsed_moves"], 600);
+    assert_eq!(search["elapsed_moves"], 900);
     assert_eq!(search, crt.replay(&["--load", SAVE, "--replay", ""]));
     let first = crt.replay(&["--load", SAVE, "--replay", "air..", "--save", SAVE]);
     assert_eq!(first["current_build"]["blueprint"], "constr_chair");
@@ -40,7 +48,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     let built = crt.replay(&["--load", SAVE, "--replay", "|>|1", "--save", SAVE]);
     assert!(built["current_build"].is_null());
     assert_eq!(built["homestead_report"]["completed"], true);
-    assert_eq!(built["elapsed_moves"], 180_600);
+    assert_eq!(built["elapsed_moves"], 180_900);
     assert_eq!(built["homestead"]["furniture"], "f_chair");
     assert_eq!(built["homestead_report"]["moves"], 60_000);
     assert_eq!(built["grid"]["stored_kj"], 127);
@@ -62,7 +70,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     assert_eq!(debris["homestead_report"]["completed"], true);
     assert_eq!(debris, crt.replay(&["--load", SAVE, "--replay", ""]));
     let mut args = CARPENTER.to_vec();
-    args.extend(["--replay", "aeddva|1b/constr_chair..|>|>|1m4.|4x.|4"]);
+    args.extend(["--replay", "ws^aeddva|1b/constr_chair..|>|>|1m4.|4x.|4"]);
     assert_eq!(debris, crt.replay(&args));
 }
 
@@ -70,7 +78,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
 /// waits for power and turning it off must stop the scheduled drain.
 #[test]
 fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let on = crt.replay(&["--campaign", "--replay", "|7v.~2~2|7", "--save", SAVE]);
     assert_eq!(on["homestead"]["furniture"], "f_olight_on");
     assert_eq!(on["grid"]["capacity_kj"], 10_000);
@@ -94,7 +102,7 @@ fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
 /// harvest or a fill attempt with no free capacity must not rewrite the slot.
 #[test]
 fn the_east_plot_and_west_pump_survive_a_round_trip() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let planted = crt.replay(&[
         "--campaign",
         "--start-day",
@@ -126,7 +134,7 @@ fn the_east_plot_and_west_pump_survive_a_round_trip() {
 #[test]
 #[ignore = "seven days of field work and four restarts"]
 fn seven_days_from_planting_to_a_saved_harvest() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mut keys = format!("{GARDEN}~7");
     crt.replay(&[
         "--campaign",
@@ -183,8 +191,8 @@ fn seven_days_from_planting_to_a_saved_harvest() {
 /// can finish its batch but cannot retroactively acquire a power grid.
 #[test]
 fn previous_workbench_and_construction_queries_use_distinct_rules() {
-    let crt = Sandbox::new("");
-    assert_eq!(crt.success(&["--list-constructions"]).lines().count(), 549);
+    let crt = Sandbox::pinned("");
+    assert_eq!(crt.success(&["--list-constructions"]).lines().count(), 591);
     let plan = crt.replay(&["--construction-info", "constr_chair"]);
     assert_eq!(plan["duration_moves"], 180_000);
     assert_eq!(plan["skills"]["fabrication"], 2);
@@ -216,7 +224,7 @@ fn previous_workbench_and_construction_queries_use_distinct_rules() {
 /// process must apply exactly the displayed time and use just one tablet.
 #[test]
 fn water_source_roll_and_purification_resume_on_the_same_liquid() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let pump = crt.replay(&[
         "--campaign",
         "--seed",
@@ -264,7 +272,7 @@ fn water_source_roll_and_purification_resume_on_the_same_liquid() {
 /// both the illness and the remaining serving intact on reload.
 #[test]
 fn water_source_poison_survives_drinking_and_reloading() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let poisoned = crt.replay(&[
         "--campaign",
         "--seed",

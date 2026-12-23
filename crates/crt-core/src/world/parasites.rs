@@ -300,6 +300,7 @@ impl World<'_> {
                     if !sleeping
                         && p.blind_seconds == 0
                         && self.native_blind_moves() == 0
+                        && !self.dazzled()
                         && !self.bile_blinded()
                         && !self.conjured_blindness()
                     {

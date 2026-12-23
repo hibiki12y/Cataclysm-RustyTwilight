@@ -298,6 +298,9 @@ fn minutes_of_friendship_are_typed_in_the_list() {
     let initial = s.mission.clone();
     let mut table = Table::new(&s);
     let text = |text: &str| Command::Text { text: text.into() };
+    open(&mut s);
+    let detail = row(&s, "", "Extend friendship").detail;
+    assert!(detail.starts_with("No friendship now. "), "{detail}");
     let enter = || Command::Press { key: Input::Enter };
     act(&mut s, "", "Extend friendship");
     shows(&s, &[("친선 시간(분)", "Minutes"), ("123", "123")]);
@@ -306,6 +309,7 @@ fn minutes_of_friendship_are_typed_in_the_list() {
         table.press(Input::Backspace, &mut copy);
         table.done(text(bad), &mut copy);
         table.refused(enter(), &mut copy, Refused::NotNow);
+        shows(&copy, &[("이 값은 받을 수 없습니다", "not accepted")]);
     }
     let pay = |minutes: &str, table: &mut Table| {
         let mut s = reload(&s);
@@ -589,6 +593,9 @@ fn enter_does_nothing_after_an_action_removed_its_row() {
     let mut s = dog("gone-row", Start::default());
     act(&mut s, "Juniper", "Attach bag: #2");
     assert!(list(&s).iter().all(|row| !row.selected), "{:?}", list(&s));
+    // No key is offered for a row that is not chosen.
+    let actions = current(&s, Language::En).expect("an open list").actions;
+    assert!(actions.is_empty(), "{actions:?}");
     let before = bytes(&s);
     let mut s = reload(&s);
     assert!(s.key('.').is_err());

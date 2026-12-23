@@ -19,6 +19,8 @@ mod expedition;
 mod field_assignments;
 #[path = "../field_kinds.rs"]
 mod field_kinds;
+#[path = "../fire_fuel.rs"]
+mod fire_fuel;
 #[path = "../frontier.rs"]
 mod frontier;
 #[path = "../hazard_fields.rs"]
@@ -53,5 +55,7 @@ mod storm;
 mod timed_events;
 #[path = "../trap_maps.rs"]
 mod trap_maps;
+#[path = "../vehicle_symbols.rs"]
+mod vehicle_symbols;
 #[path = "../water_sources.rs"]
 mod water_sources;

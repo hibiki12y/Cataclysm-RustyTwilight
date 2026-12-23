@@ -49,7 +49,7 @@ impl World<'_> {
         let stats = &mount.definition.expect("ridden creature").combat;
         let id = mount.kind.id().to_owned();
         let projectile = report.source == AttackSource::Projectile;
-        let dodge = mount.melee_dodge_roll(Some(stats), now);
+        let dodge = self.dodge_roll_of(mount, Some(stats), now);
         let attack = if projectile {
             report.attack_roll
         } else {
@@ -135,13 +135,14 @@ impl World<'_> {
 
     pub(in crate::world) fn mech_strike(&mut self, index: usize) -> Outcome {
         let mech = self.ridden_animal().expect("piloted mech");
-        if !self.mount_powered() || mech.disabled_until() > self.elapsed_moves {
+        if !self.mount_powered() || mech.cannot_act(self.elapsed_moves) {
             return Outcome::Blocked;
         }
         let def = mech.definition.expect("mech stats");
         let stats = mech.melee_stats();
         let disarmed = mech.disarmed();
-        let accuracy = mech.trained_melee(def.combat.melee_skill);
+        let accuracy = mech.trained_melee(def.combat.melee_skill)
+            + self.condition_hit(mech, self.elapsed_moves);
         let mut rolls = self.combat_rules.as_ref().expect("combat").rolls;
         let smash = def
             .tactics
@@ -154,7 +155,7 @@ impl World<'_> {
         let combat = self.monster_defenses(target);
         let penalty = combat.as_ref().map_or(0, |s| i32::from(s.size_penalty));
         let attack = (hit_roll(&mut rolls, accuracy) as i32).saturating_sub(penalty);
-        let dodge = target.melee_dodge_roll(combat.as_deref(), self.elapsed_moves);
+        let dodge = self.dodge_roll_of(target, combat.as_deref(), self.elapsed_moves);
         let mut report = AttackReport::new(
             Combatant::Monster(def.id.clone()),
             Combatant::Monster(target.kind.id().to_owned()),

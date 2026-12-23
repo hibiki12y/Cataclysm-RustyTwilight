@@ -8,16 +8,6 @@ use crate::{
     MOVES_PER_TURN,
 };
 
-impl crate::Monster<'_> {
-    pub(super) fn melee_dodge_roll(&self, stats: Option<&MonsterCombat>, now: u64) -> i32 {
-        if self.disabled_until() > now {
-            0
-        } else {
-            stats.map_or(0, |s| (5.0 * self.trained_dodge(s.dodge)) as i32)
-        }
-    }
-}
-
 pub(super) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
@@ -527,7 +517,7 @@ impl<'a> World<'a> {
         let dodge = if target.disabled_until() > now {
             0.
         } else {
-            stats.map_or(0., |s| f64::from(target.trained_dodge(s.dodge)))
+            stats.map_or(0., |s| f64::from(self.monster_dodge(target, s.dodge, now)))
         };
         let mut best = None;
         let mut highest = -1.;
@@ -689,7 +679,7 @@ impl<'a> World<'a> {
         let attack = (hit_roll(&mut rolls, accuracy) as i32)
             .saturating_sub(penalty)
             .saturating_add(if stationary { 40 } else { 0 });
-        let dodge = target.melee_dodge_roll(stats, now);
+        let dodge = self.dodge_roll_of(target, stats, now);
         let mut report = AttackReport::new(
             Combatant::Player,
             Combatant::Monster(kind.id().to_owned()),
@@ -941,7 +931,8 @@ impl<'a> World<'a> {
         let actor = &self.zombies[index];
         let kind = actor.kind;
         let def = self.monster_definition(kind);
-        let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill));
+        let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill))
+            + self.condition_hit(actor, now);
         let stats = actor.melee_stats();
         let disarmed = actor.disarmed();
         let roll = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
@@ -952,7 +943,7 @@ impl<'a> World<'a> {
             Combatant::Monster(kind.id().to_owned()),
             Combatant::Monster(target.kind.id().to_owned()),
             roll.saturating_sub(penalty),
-            target.melee_dodge_roll(defenses.as_deref(), now),
+            self.dodge_roll_of(target, defenses.as_deref(), now),
         );
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let bash = self.roll_melee_dice(stats);
@@ -985,6 +976,20 @@ impl<'a> World<'a> {
             || def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill)),
             f32::from,
         );
+        // The hit bonus of the states counts where BN asks `get_hit`: for an
+        // ordinary blow and its coded specials, not for a data attack.
+        let coded = match special {
+            None | Some(Grab | GrabDrag | RangedPull | Lunge | Tazer) => true,
+            // The data attack `smash` has a profile, the coded `SMASH` none.
+            Some(Smash) => profile.is_none(),
+            Some(_) => false,
+        };
+        let accuracy = accuracy
+            + if coded {
+                self.condition_hit(actor, now)
+            } else {
+                0.
+            };
         let aimed_mount = (special.is_none() || projectile) && self.targets_mount(index, now);
         let buffs = self.martial_bonuses(self.weapon(), now);
         let dodge = (self.survivor_avoidance(now, &buffs) * 5.0) as i32;
@@ -1033,9 +1038,13 @@ impl<'a> World<'a> {
                 self.roll_hit_part()
             }
         });
+        // The damage before armour and before rounding, times 100.
+        let mut scaled = None;
         let units = if let Some(p) = profile.filter(|p| !p.damage.is_empty()) {
             let [lo, hi] = p.scale;
             let percent = lo + self.combat_state().rolls.below(1 + u64::from(hi - lo)) as u16;
+            let sum: u64 = p.damage.iter().map(|u| u64::from(u.amount)).sum();
+            scaled = Some(sum * u64::from(percent));
             p.damage
                 .iter()
                 .copied()
@@ -1119,7 +1128,11 @@ impl<'a> World<'a> {
             self.on_melee_block(index, now, remote);
         }
         let before = self.damage_taken;
-        self.resolve_incoming(
+        let hundredths = scaled.unwrap_or_else(|| {
+            let whole: u64 = units.iter().map(|u| u64::from(u.amount)).sum();
+            whole * 100
+        });
+        let dealt = self.resolve_incoming(
             report,
             part,
             units,
@@ -1127,6 +1140,11 @@ impl<'a> World<'a> {
             profile.map(|p| p.armor_percent),
             guard,
         );
+        if self.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS)
+            && def.is_some_and(|d| d.flags.contains("IRRADIATED") && irradiates(d, special))
+        {
+            self.expose_to_strike(hundredths, dealt > 0);
+        }
         if special == Some(crate::SpecialAttack::Bite) && self.damage_taken > before {
             self.infect_bite(part);
         }
@@ -1144,6 +1162,22 @@ impl<'a> World<'a> {
             }
         }
         true
+    }
+}
+
+/// BN irradiates after an ordinary melee attack and after a melee actor of
+/// JSON. The other attacks in C++ deal their damage by themselves.
+fn irradiates(def: &crate::MonsterDefinition, special: Option<crate::SpecialAttack>) -> bool {
+    use crate::SpecialAttack::*;
+    let Some(special) = special else {
+        return true;
+    };
+    match special {
+        Grab | Bite | Scratch | HulkSwing | HulkLift | Impale | LesserImpale | Slam | Inject
+        | Sting | Tentacle | LongSwipe | Stretch | CutThroat | Stagger | Dropkick | Execute => true,
+        Smash => def.tactics.declared.contains_key("smash"),
+        Shriek | ShriekAlert | Howl | Rattle | ShriekStun | Leap | Lunge | Acid | AcidAccurate
+        | AcidBarf | SpitSap | Boomer | Tazer | RangedPull | GrabDrag => false,
     }
 }
 

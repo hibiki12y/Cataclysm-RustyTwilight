@@ -5,13 +5,14 @@ mod community;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;
-mod containers;
+pub(crate) mod containers;
 mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
+mod dormant;
 mod extraction;
 mod homestead;
-pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
+pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
 mod layers;
 mod levels;
@@ -54,8 +55,9 @@ use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
 use crate::{client::Question, messages::Told, mission::Mission};
 
-/// The causes of the mood that two columns hold on the smallest screen.
-const MOOD_PLACES: usize = 10;
+/// The causes of the mood that the smallest screen shows at the least: five
+/// rows, one of them for what else there is.
+const MOOD_LEAST_SHOWN: usize = 4;
 
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one line in `panel_list.rs`.
@@ -188,6 +190,8 @@ pub(crate) enum Notice {
         docile: bool,
     },
     SectorGate,
+    /// A burning fuse keeps the survivor on this map and this floor.
+    FuseHolds,
 }
 
 /// Keep live input, generated routes and serialized actions on the same bindings.
@@ -440,6 +444,17 @@ impl<'a> Session<'a> {
         self.action += 1;
     }
 
+    /// The reason under a menu for its last refusal is not part of a save.
+    /// Take it off, so that a resumed game shows the same screen.
+    pub(crate) fn forget_refusals(&mut self) {
+        self.tactics.blocked = false;
+        self.community.blocked = false;
+        self.homestead.blocked = false;
+        self.vehicle.blocked = false;
+        self.powers.blocked = false;
+        self.mobility.blocked = false;
+    }
+
     /// A crossing is a mission operation shared by two maps. On a rejected
     /// attempt keep the previous command and show the gate on the live HUD.
     fn travel(&mut self, key: char) -> Result<()> {
@@ -448,7 +463,12 @@ impl<'a> Session<'a> {
         }
         let before = self.mission.world.elapsed_moves();
         if let Err(error) = self.mission.travel(key == '>') {
-            self.notice = Some(Notice::SectorGate);
+            let fuse = !self.mission.world.active_explosives().is_empty();
+            self.notice = Some(if fuse {
+                Notice::FuseHolds
+            } else {
+                Notice::SectorGate
+            });
             return Err(error);
         }
         if self.mission.world.elapsed_moves() > before {
@@ -652,16 +672,9 @@ impl<'a> Session<'a> {
             }
             1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
-            _ => {
-                // The overview scrolls only if the smallest screen cannot show
-                // every cause of the mood, and then until it shows the last one.
-                let count = self.mood_causes().len();
-                return if count > MOOD_PLACES {
-                    count - (MOOD_PLACES - 1)
-                } else {
-                    0
-                };
-            }
+            // The overview scrolls until every screen has shown the last
+            // cause, so the limit does not depend on the screen or language.
+            _ => return self.mood_causes().len().saturating_sub(MOOD_LEAST_SHOWN),
         }
         .saturating_sub(1)
     }

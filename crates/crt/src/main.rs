@@ -30,18 +30,20 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
+use crt_core::mods::ModPlan;
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
 use compat::Notice;
 use controls::{Mode, Session};
 use mission::{InjuryStart, Mission, Phase, PickupMode, ShelterKit, Start, Wound};
+use translate::{Languages, Locale, LOCALES};
 use view::{Language, SpawnFormat, View};
 
 const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str =
-    "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
+    "crt [--data-dir PATH] [--lang ko|en|ID] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
@@ -49,7 +51,7 @@ const HELP: &str =
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
-    [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
+    [--rules RELEASE] [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
      --list-recipes | --recipe-info ID | --list-constructions | --construction-info ID |
      --list-maps [--expanded] | --list-sites | --audit-missions | --audit-mission ID |
@@ -80,7 +82,8 @@ const HELP: &str =
                    the tool, category and appearance with J/K or a number and .
   --lua-training   Place the two stationary demonstration robots next to you in
                    a new valley --campaign with --lua-mods lua_special_attack_demo.
-  --lang ko|en     Display language (Korean by default)
+  --lang ko|en|ID  Display language (Korean by default). ID is one of 13, such as fr_FR.
+                   Screen text is in Korean or English, and files translate item names
                    In the terminal press F1 for actions. Browse with arrows,
                    choose with Enter and close with Esc.
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
@@ -287,6 +290,9 @@ const HELP: &str =
   --wound PART:TYPE:DAMAGE   Start injured (enables --injuries). Parts are torso, head,
                    eyes, arm_l, arm_r, leg_l or leg_r. Types are bash, cut, stab, bullet
                    and bite. Try --survival --wound leg_l:cut:18 --replay sf5
+  --rules RELEASE  Start a new --campaign with the rules of an earlier release,
+                   for example 0.209.0. A save keeps its rules: omit it on --load.
+                   It cannot be combined with --import-bn or --import-bn-world.
   --strength N     Survival strength, 1-20 (default 8)
   --dexterity N    Survival dexterity, 1-20 (default 8)
   --melee N        Survival melee skill, 0-10 (default 0)
@@ -370,7 +376,8 @@ Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
 In new campaigns, @ opens tactics. @G attempts to break free from grabs or webs.
 Stepping into a web consumes it. A step or wait also spends a turn trying to escape.
 @V shows visible threats and their attack cooldowns. Use [ and ] to change tabs.
-Use @C then X to pulp or B to butcher a nearby corpse with a carried butcher tool.
+Use @C then X to pulp or B to butcher a nearby corpse with a butcher tool.
+Y confirms the butchering of a human body.
 @M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
 Use @TK. for weighted automatic techniques or @T1. for basic attacks.
 Counters and defensive techniques respond automatically when eligible.
@@ -473,17 +480,30 @@ fn replay_file(path: &Path) -> Result<String> {
         .with_context(|| format!("cannot open replay {}", path.display()))?;
     ensure!(file.metadata()?.is_file(), "expected a regular replay file");
     let mut text = String::new();
-    file.take(checkpoint::MAX_BYTES + 1)
+    // A replay holds only actions, so it stays much smaller than a checkpoint.
+    const MAX_REPLAY: u64 = 32 * 1024 * 1024;
+    file.take(MAX_REPLAY + 1)
         .read_to_string(&mut text)
         .with_context(|| format!("cannot read UTF-8 replay {}", path.display()))?;
-    ensure!(
-        text.len() as u64 <= checkpoint::MAX_BYTES,
-        "replay file too large"
-    );
+    ensure!(text.len() as u64 <= MAX_REPLAY, "replay file too large");
     if text.starts_with('\u{feff}') {
         text.remove(0);
     }
     Ok(text)
+}
+
+/// The language with its files, for the terminal. Broken files are reported.
+fn open_language(
+    data_dir: &Path,
+    plan: Option<&ModPlan>,
+    locale: Option<&'static Locale>,
+) -> Language {
+    let locale = locale.unwrap_or_else(|| Language::default().locale());
+    let (language, notices) = Languages::new(data_dir, plan).open(locale);
+    for notice in notices {
+        eprintln!("{}", notice.text(language));
+    }
+    language
 }
 
 /// The arguments are read in order, but a refusal of an earlier one also has
@@ -492,9 +512,9 @@ fn spoken(args: impl Iterator<Item = OsString>) -> Language {
     let args = args.collect::<Vec<_>>();
     let named = args.windows(2).rev().find_map(|pair| {
         let flag = pair[0].to_str().filter(|flag| *flag == "--lang");
-        flag.and_then(|_| Language::named(pair[1].to_str()?))
+        flag.and_then(|_| Locale::named(pair[1].to_str()?))
     });
-    named.unwrap_or_default()
+    named.map_or_else(Language::default, Locale::screen)
 }
 
 fn main() -> Result<()> {
@@ -507,7 +527,7 @@ fn run() -> Result<()> {
     let mut graphics = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
-    let mut language = Language::default();
+    let mut locale: Option<&'static Locale> = None;
     let mut seed = None;
     let mut spawns = None;
     let mut survival = false;
@@ -534,6 +554,7 @@ fn run() -> Result<()> {
     let mut shelter_item = None;
     let mut kit = ShelterKit::Standard;
     let mut weapon_wear = None;
+    let mut rules = None;
     let mut data_dir = None;
     let mut compatibility = compat::Options::default();
     let mut load_path = None;
@@ -630,10 +651,15 @@ fn run() -> Result<()> {
             }
             Some("--lang") => {
                 let name = args.next();
-                language = name
-                    .as_deref()
-                    .and_then(|v| Language::named(v.to_str()?))
-                    .context("--lang requires ko or en")?;
+                locale = Some(
+                    name.as_deref()
+                        .and_then(|v| Locale::named(v.to_str()?))
+                        .with_context(|| {
+                            let ids = LOCALES.iter().map(|l| format!("{} {}", l.id, l.name));
+                            let ids: Vec<_> = ids.collect();
+                            format!("--lang requires ko or en, or one of: {}", ids.join(", "))
+                        })?,
+                );
                 continue;
             }
             Some(flag @ ("--manual-pickup" | "--dangerous-pickups")) => {
@@ -683,6 +709,35 @@ fn run() -> Result<()> {
                     })
                     .context("--quest-id requires a mission id")?;
                 quest_id = Some(id);
+                continue;
+            }
+            Some("--rules") => {
+                if rules.is_some() {
+                    return Err(Notice::new(
+                        "--rules는 한 번만 쓸 수 있습니다",
+                        "--rules can only be used once",
+                    )
+                    .into());
+                }
+                let release = args
+                    .next()
+                    .and_then(|arg| arg.into_string().ok())
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .ok_or_else(|| {
+                        Notice::new(
+                            "--rules에는 릴리스 번호가 필요합니다 (예: --rules 0.209.0)",
+                            "--rules requires a release, for example --rules 0.209.0",
+                        )
+                    })?;
+                const VERSION: &str = env!("CARGO_PKG_VERSION");
+                let chosen = mission::CampaignRules::of_release(&release).ok_or_else(|| {
+                    let release = release.escape_default();
+                    Notice::new(
+                        format!("규칙을 알 수 없는 릴리스입니다: {release}. 0.207.0부터 {VERSION}까지의 릴리스를 쓰세요"),
+                        format!("no rules are known for release {release}. Name a release from 0.207.0 to {VERSION}"),
+                    )
+                })?;
+                rules = Some(chosen);
                 continue;
             }
             Some("--quest-giver") => {
@@ -1045,6 +1100,29 @@ fn run() -> Result<()> {
             campaign = true;
         }
     }
+    if rules.is_some() {
+        if load_path.is_some() {
+            return Err(Notice::new(
+                "저장 파일은 시작할 때의 규칙을 유지합니다. --rules를 --load와 함께 쓰지 마세요",
+                "a saved game keeps its rules. Omit --rules with --load",
+            )
+            .into());
+        }
+        if compatibility.import.is_some() {
+            return Err(Notice::new(
+                "BN에서 가져온 캠페인은 최신 규칙을 씁니다. --rules를 --import-bn, --import-bn-world와 함께 쓰지 마세요",
+                "a BN import plays by the newest rules. Omit --rules with --import-bn and --import-bn-world",
+            )
+            .into());
+        }
+        if !campaign {
+            return Err(Notice::new(
+                "--rules는 새 --campaign에만 쓸 수 있습니다",
+                "--rules requires a new --campaign",
+            )
+            .into());
+        }
+    }
     ensure!(
         compatibility.lua.is_none()
             || (matches!(command, Command::Play | Command::Replay(_))
@@ -1230,6 +1308,8 @@ fn run() -> Result<()> {
             || matches!(command, Command::Play | Command::Replay(_)),
         "--save and --load are only available for play or --replay, as is --autosave"
     );
+    // It serves every message before the data is read.
+    let language = locale.map_or_else(Language::default, Locale::screen);
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
     if matches!(command, Command::ListMods | Command::ModInfo(_)) {
         ensure!(
@@ -1274,7 +1354,7 @@ fn run() -> Result<()> {
     if graphics && title {
         return graphics::title::run(
             &data_dir,
-            language,
+            locale,
             save_path.as_deref(),
             autosave_path.as_deref(),
         );
@@ -1310,7 +1390,7 @@ fn run() -> Result<()> {
     };
     let start = |data: &Catalog| Start {
         campaign,
-        campaign_rules: mission::CampaignRules::default(),
+        campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
         powers,
         hazard,
@@ -1349,17 +1429,45 @@ fn run() -> Result<()> {
         }
         Command::ListConstructions => {
             ensure!(seed.is_none(), "--list-constructions does not take a seed");
-            print_ids(load()?.constructions().map(|c| c.id.as_str()))?;
+            let data = load()?;
+            print_ids(
+                data.constructions()
+                    .map(|c| c.id.as_str())
+                    .chain(data.takedowns().map(|t| t.id.as_str())),
+            )?;
+            let excluded = data.excluded_builds().count();
+            eprintln!(
+                "{}",
+                if language.korean() {
+                    format!("건설 {excluded}개는 아직 지원하지 않습니다.")
+                } else {
+                    format!("{excluded} constructions are not supported yet.")
+                }
+            );
         }
         Command::ConstructionInfo(id) => {
             ensure!(seed.is_none(), "--construction-info does not take a seed");
             let data = load()?;
-            let plan = data
-                .construction(&id)
-                .with_context(|| format!("unknown construction {id}"))?;
-            let mut value = serde_json::to_value(plan)?;
+            let (mut value, requirements) = if let Some(plan) = data.takedown(&id) {
+                (serde_json::to_value(plan)?, &plan.requirements)
+            } else if let Some(row) = data.excluded_builds().find(|row| row.id == id) {
+                let text = compat::excluded_text(&id, language);
+                anyhow::bail!("{text} ({})", row.handler);
+            } else {
+                let plan = data
+                    .construction(&id)
+                    .with_context(|| format!("unknown construction {id}"))?;
+                (serde_json::to_value(plan)?, &plan.requirements)
+            };
             value["requirements"] =
-                serde_json::to_value(data.recipe_catalog()?.resolve(&plan.requirements)?)?;
+                serde_json::to_value(data.recipe_catalog()?.resolve(requirements)?)?;
+            if let Some(plan) = data.construction(&id) {
+                value["needs_diggable"] = plan.rules.needs_diggable.into();
+                value["dark_craftable"] = plan.rules.dark_craftable.into();
+                value["deny_flags"] = serde_json::to_value(&plan.rules.deny_flags)?;
+                value["keep_items"] = plan.rules.keep_items.into();
+                value["byproducts"] = plan.rules.byproducts.clone().unwrap_or_default();
+            }
             println!("{value}");
         }
         Command::ListMods | Command::ModInfo(_) => unreachable!("handled above"),
@@ -1462,14 +1570,19 @@ fn run() -> Result<()> {
                 data.weapon_stats(item)
             };
             fields["weapon"] = serde_json::to_value(weapon)?;
+            let split = data.split_armor(item).filter(|_| combat);
             let stats = if combat {
                 data.combat_armor_stats(item)
+                    .or_else(|| split.map(|s| s.stats))
             } else {
                 data.armor_stats(item)
             };
             if let Some(armor) = stats {
                 fields["armor"] = armor_report(armor, None);
-                if let Some(profile) = data.armor_profile(item).filter(|_| combat) {
+                let profile = data
+                    .armor_profile(item)
+                    .or_else(|| split.map(|s| s.profile));
+                if let Some(profile) = profile.filter(|_| combat) {
                     armor_details(&mut fields["armor"], profile, 0);
                 }
             }
@@ -1881,9 +1994,15 @@ fn run() -> Result<()> {
                 };
                 if graphics {
                     #[cfg(feature = "graphics")]
-                    graphics::play(&mut session, language, &mut storage)?;
+                    graphics::play(
+                        &mut session,
+                        Languages::new(&data_dir, plan.as_ref()),
+                        locale,
+                        &mut storage,
+                    )?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
+                    let language = open_language(&data_dir, plan.as_ref(), locale);
                     terminal::play(&mut session, View { language, color }, &mut storage)?;
                 }
             } else if let Command::Replay(keys) = &command {
@@ -2035,6 +2154,15 @@ fn run() -> Result<()> {
                         state["crafting"]["matches"] = serde_json::json!(rows.len());
                         state["crafting"]["recipe"] =
                             serde_json::json!(rows.get(session.crafting.index).map(|r| &r.id));
+                        let mission = &session.mission;
+                        if mission.world.recipe_learning() {
+                            let guide = rows
+                                .get(session.crafting.index)
+                                .filter(|r| !mission.knows_recipe(&r.id))
+                                .zip(mission.recipes())
+                                .and_then(|(r, all)| mission.world.recipe_guide(all, &r.id));
+                            state["crafting"]["book"] = serde_json::to_value(guide)?;
+                        }
                     }
                     if session.mode == Mode::Character {
                         state["character_page"] = (session.character_page + 1).into();
@@ -2070,7 +2198,7 @@ fn run() -> Result<()> {
                 println!(
                     "{}",
                     View {
-                        language,
+                        language: open_language(&data_dir, plan.as_ref(), locale),
                         color: false
                     }
                     .frame(&session, 80, 24)
@@ -2142,11 +2270,28 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
                 covers.push(id);
             }
         }
+        let mut parts = stats.portion_groups().into_iter().flat_map(|g| g.0);
+        if parts.any(|p| p == crt_core::CoverPart::Mouth) {
+            covers.push("mouth");
+        }
     }
-    serde_json::json!({
+    let mut report = serde_json::json!({
         "slot":slot, "covers":covers, "protection":stats.protection,
         "coverage":stats.coverage, "encumbrance":stats.encumbrance,
-    })
+    });
+    if stats.is_split() {
+        report["portions"] = stats
+            .portion_groups()
+            .into_iter()
+            .map(|(parts, coverage, encumbrance)| {
+                let covers: Vec<_> = parts.into_iter().map(crt_core::CoverPart::id).collect();
+                serde_json::json!({
+                    "covers":covers, "coverage":coverage, "encumbrance":encumbrance,
+                })
+            })
+            .collect();
+    }
+    report
 }
 
 fn gun_report(
@@ -2238,6 +2383,17 @@ fn report(game: &Mission) -> serde_json::Value {
     });
     if let Some(setup) = &game.compatibility {
         setup.report(game, &mut result);
+    }
+    let dormant: Vec<_> = game
+        .world
+        .dormant_effects()
+        .map(|e| {
+            json!({"id":e.id, "part":e.part, "intensity":e.intensity,
+                "seconds":e.remaining_seconds})
+        })
+        .collect();
+    if !dormant.is_empty() {
+        result["dormant_effects"] = dormant.into();
     }
     if game.encounter.is_none() && game.campaign.is_none() {
         result["remaining_moves"] = game.remaining().into();
@@ -2839,8 +2995,8 @@ fn report(game: &Mission) -> serde_json::Value {
                     result["tactics"]["possible_symptoms"] = json!(symptoms);
                 }
             }
-            if world.native_blind_moves() > 0 {
-                result["tactics"]["blind_moves"] = world.native_blind_moves().into();
+            if world.blind_moves() > 0 {
+                result["tactics"]["blind_moves"] = world.blind_moves().into();
             }
             if world.native_invisible_moves() > 0 {
                 result["tactics"]["invisible_moves"] = world.native_invisible_moves().into();
@@ -3055,6 +3211,9 @@ fn report(game: &Mission) -> serde_json::Value {
             if !world.flame_deaths().is_empty() {
                 result["flame_deaths"] = json!(world.flame_deaths());
             }
+            if let Some(toll) = world.blast_toll() {
+                result["blast_toll"] = json!(toll);
+            }
             result["equipment"]["worn"] = world
                 .worn_armor_ids()
                 .map(serde_json::Value::from)
@@ -3219,6 +3378,13 @@ fn report(game: &Mission) -> serde_json::Value {
                     }
                     if m.burning_until() > world.elapsed_moves() {
                         actor["burning_moves"] = (m.burning_until() - world.elapsed_moves()).into();
+                    }
+                    let states = world.monster_conditions(m);
+                    if !states.is_empty() {
+                        actor["conditions"] = serde_json::json!(states);
+                    }
+                    if let Some(binding) = m.bound() {
+                        actor["tied"] = serde_json::json!(binding);
                     }
                     if m.sap_until() > world.elapsed_moves() {
                         actor["sap_moves"] = (m.sap_until() - world.elapsed_moves()).into();

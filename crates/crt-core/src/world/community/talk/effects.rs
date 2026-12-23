@@ -213,7 +213,12 @@ impl World<'_> {
     /// Whether this belongs to the timed effects of the survivor, like the one
     /// of a drug. The conversation then keeps nothing of its own about it.
     pub(super) fn is_timed(&self, who: Who, name: &str) -> bool {
-        who == Who::Player && self.map.catalog().effect_rule(name).is_some()
+        who == Who::Player
+            && self
+                .map
+                .catalog()
+                .effect_rule(name)
+                .is_some_and(|rule| self.in_wave(rule.wave))
     }
 
     /// Why the player cannot get this outcome now.
@@ -631,5 +636,30 @@ impl World<'_> {
         let index = n.features.talk.as_ref()?.quest?;
         let quest = n.quests().nth(index)?;
         (quest.status == QuestStatus::Active).then_some(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Point, Wave};
+
+    /// A conversation hands an effect to the timed store only when its rules
+    /// know it. An earlier campaign keeps the new ids in the talk memory.
+    #[test]
+    fn an_earlier_campaign_keeps_new_effects_in_the_talk_memory() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        for (wave, timed) in [
+            (Wave::CURRENT, true),
+            (Wave::of_release("0.209.0").unwrap(), false),
+        ] {
+            let map = spec.build(&data).unwrap();
+            let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            assert_eq!(w.is_timed(Who::Player, "blind"), timed);
+        }
     }
 }

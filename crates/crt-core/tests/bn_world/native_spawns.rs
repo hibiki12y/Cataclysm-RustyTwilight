@@ -130,12 +130,18 @@ fn native_spawn_rejects_invalid_markers_before_creating_a_world() {
     assert!(pending(json!([["mon_zombie", 1, 2, 3, -1, 7, false]]))
         .load()
         .is_err());
-    assert!(pending(json!([
-        ["mon_zombie", 4096, 0, 0, -1, -1, false, "NONE"],
-        good
-    ]))
-    .load()
-    .is_err());
+    // Several markers may together name more than one of them holds. The
+    // markers of an import are capped as its monsters are.
+    let full = json!(["mon_zombie", 4096, 0, 0, -1, -1, false, "NONE"]);
+    pending(json!([full, good])).load().unwrap();
+    let error = pending(json!(vec![good.clone(); 32_769]))
+        .load()
+        .unwrap_err();
+    let refused = error.downcast_ref::<crt_core::LimitExceeded>();
+    assert_eq!(
+        refused.map(|e| e.limit),
+        Some(crt_core::ImportLimit::Monsters)
+    );
 }
 
 /// A new import uses the original overmap search range. Walkable edges

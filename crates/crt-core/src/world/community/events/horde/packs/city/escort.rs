@@ -24,7 +24,7 @@ impl World<'_> {
 
     fn dog_at_exit(&self, zone: &str, dog: &Monster<'_>, exit: Point) -> bool {
         if dog.webbed() != 0
-            || dog.disabled_until() > self.elapsed_moves
+            || dog.cannot_act(self.elapsed_moves)
             || dog.stats.speed == 0
             || self.vehicle_in_zone(zone, dog.position).is_some()
         {

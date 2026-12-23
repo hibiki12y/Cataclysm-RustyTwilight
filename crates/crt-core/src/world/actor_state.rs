@@ -74,6 +74,7 @@ slots! {
     attacks: super::tactics::AttackStates,
     mood: super::mood::Temperament,
     grudges: super::mood::Grudges,
+    conditions: super::conditions::Conditions,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }

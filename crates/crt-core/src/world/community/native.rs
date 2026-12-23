@@ -4,7 +4,7 @@ use super::{distance, Duty, NativeReport, Npc, PersonGoal, Quest, QuestStatus, S
 use crate::Point;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod animals;
 pub(super) use animals::{jesse_followup, JESSE_ONE, JESSE_TWO};
@@ -71,6 +71,22 @@ pub(super) fn resident(n: &Npc, id: i32) -> bool {
             .strip_prefix("bn_resident_")
             .and_then(|s| s.parse::<i32>().ok())
             == Some(id)
+}
+
+/// Drop the record of data that went with a destroyed drive, for the
+/// assignments in `active` only.
+pub(super) fn forget_download(
+    logs: &mut BTreeMap<i32, Vec<Action>>,
+    active: &BTreeSet<i32>,
+    drive: u64,
+) {
+    logs.retain(|uid, log| {
+        log.retain(|a| {
+            !active.contains(uid)
+                || !matches!(a.event, Event::Downloaded { drive: d, .. } if d == drive)
+        });
+        !log.is_empty()
+    });
 }
 
 fn actions(s: &State, uid: i32) -> &[Action] {
@@ -651,6 +667,7 @@ impl World<'_> {
             && id <= self.items.last_id
             && seen.insert(id)
             && self.instance(id).is_none()
+            && !self.is_nested(id)
             && !self.items.cargo.contains_key(&id)
             && !self.zones.parked.values().any(|z| z.ground.has_object(id))
     }

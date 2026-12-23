@@ -732,9 +732,50 @@
   `Catalog::check_mutation_traits` when it is enabled and binds the fields
   it reads to its own fingerprint. A spell effect opens with its wave in
   `Rite::since` and its rule below `world/magic/rites.rs`.
+- `Snapshot::new` takes a `Status` (`crt/src/client/status.rs`): route, save
+  slots and the code of the last refusal. Pass the last reply that was not
+  `Ignored` to `client::status::status`; a test without a front end passes
+  `Status::default()`. The SDL painter gets no `Session`.
+- A recorded action that takes no time and leaves `mission.last` alone calls
+  `commit_setting`. Otherwise the message log writes the old result again.
+- An action for an animal or a robot is an `AnimalAction` and an entry in
+  `ACTIONS` (`crt/src/controls/mobility/companions.rs`). Its number is part of
+  every recorded row: take a new one from 21 on (255 is a test), never reuse
+  or swap one, and add it to `recorded_numbers_never_change`.
+- A use of an item is a `Rule` in `RULES` (`world/items/uses.rs`). A record
+  that holds an item id and a type checks the type with `World::can_become`,
+  not with `==`, because a use changes the type and keeps the id.
+- Start an effect with `World::take_dose` and end it with `end_effect`. Do not
+  write `needs.effect_symptoms` yourself. Give a mood through
+  `World::add_morale`; it takes at most 1000 points and refuses the types that
+  have rules of their own.
+- A new table by item id also belongs in `OwnState`
+  (`world/items/crafting/own_state.rs`), or an abandoned craft returns a
+  different item.
+- Read signs, consoles, pumps and vehicle requests through
+  `World::annotated_map()`; `Map` itself has no gate. `populate_vehicles`
+  already places `VehicleSource::Section`, and the wrecks of the convoy site,
+  which are `Nested`, are placed as well. Do not place either twice.
+- Start an event with `World::schedule_event`. The head of
+  `world/timed_events.rs` says how to add a kind.
+- A vehicle feature is a row in `SYSTEMS` (`world/vehicles/systems.rs`), with
+  its state in `VehicleSystems` or `PartSystems`. Damage a part through
+  `damage_vehicle_part`: during a vehicle action the blow waits for its end.
+  A hook must not remove a part, because queued blows name parts by index.
+- An attack between a new pair of fighters needs a line in `possible_pair`
+  (`world/snapshot/combat.rs`), or the save after it is refused.
+- One module owns each dialogue variable, see `KEPT` in
+  `world/community/talk/variables.rs`. An unknown condition or effect locks a
+  reply; pin new unsupported names in `crt-core/tests/dialogue_topics.rs`.
+- A tile that a collapse opens in a storey nobody visited is kept as
+  `Overhead` (`world/settlement/overhead.rs`) and applied on the first visit.
+- A new optional member of a BN submap is a field of `Rows` in
+  `bn_save/nearby/extras.rs`. Word a refusal of a damaged save as a
+  `SaveFault` and give its Korean text in `crt/src/compat/notice.rs`.
 - When a map changes its size or entrance, replay the recorded paths in
   `crates/docs/*.keys` and the guide examples that visit it. Tests
-  (`crt/tests/checkpoint/guides.rs`) read only some of them. The whole Tacoma ranch broke the garage path this way.
+  (`crt/tests/checkpoint/guides.rs`) read only some of them. The whole
+  Tacoma ranch broke the garage path this way.
 - A front end changes a session only through `client::apply` and draws from
   `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
   sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
@@ -1056,3 +1097,7 @@
 - `flame_deaths` covers the last action, like the combat log. One long wait
   and the same wait in parts can differ there after a fire death; compare
   the rest of the snapshot.
+- A client test with a fixed key script and exact numbers, whose subject is not
+  a new rule, plays by an earlier release: `Sandbox::pinned` in
+  `tests/checkpoint.rs`, `CampaignRules::pinned()` in unit tests. The release is
+  in `crt/tests/common/pinned.rs`. A test of a new rule must not pin.

@@ -5,6 +5,7 @@ use crate::{
     TrapPlacement, WorldSnapshot,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 const START: Point = Point { x: 1, y: 1 };
 const EAST: Point = Point { x: 2, y: 1 };
@@ -497,3 +498,38 @@ fn full_ground_stack_rolls_back_every_part_of_disarming() {
 
 mod deployment;
 mod utilities;
+
+/// BN `check_empty` refuses every trap, a benign or a hidden one too, also
+/// while the trap rules are off. A removed trap refuses nothing, and a
+/// construction without `check_empty` does not ask.
+#[test]
+fn check_empty_refuses_every_trap_until_it_is_removed() {
+    let trap = "trap on the construction site";
+    let asked = |w: &World<'_>, id: &str| {
+        let recipes = catalog().recipe_catalog().unwrap();
+        w.construction_preview(EAST, id, &BTreeMap::new(), recipes)
+            .map_or_else(|e| e.to_string(), |_| String::new())
+    };
+    let ready = |mut w: World<'static>| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        let mut w = armed(w);
+        w.enable_settlement(Calendar::default()).unwrap();
+        w
+    };
+    assert!(catalog().trap("tr_rollmat").unwrap().benign);
+    for id in ["tr_rollmat", "tr_landmine_buried"] {
+        let mut w = ready(level("t_floor", id));
+        assert_eq!(asked(&w, "constr_firering"), trap, "{id}, rules off");
+        w.enable_traps(0).unwrap();
+        assert_eq!(asked(&w, "constr_firering"), trap, "{id}");
+        let key = index(&w.map, EAST);
+        w.trap_area_mut().remove(key);
+        // The floor can burn: the next condition of the fire ring.
+        assert_eq!(asked(&w, "constr_firering"), "flammable construction site");
+    }
+    // A fence post does not ask for an empty tile.
+    let plain = catalog().construction("constr_fence_post").unwrap();
+    assert!(!plain.check_empty);
+    let w = ready(level("t_floor", "tr_rollmat"));
+    assert_ne!(asked(&w, "constr_fence_post"), trap);
+}

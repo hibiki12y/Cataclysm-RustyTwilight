@@ -107,6 +107,31 @@ impl World<'_> {
             })
     }
 
+    /// The bodies on a square of the active map move with its other things.
+    /// They keep their slot, clocks and origin. True if there was one.
+    pub(in crate::world) fn shift_bodies(&mut self, from: Point, to: Point) -> bool {
+        let zone = self.active_zone().to_owned();
+        let Some(population) = self.lifecycle.as_mut().and_then(|l| l.zones.get_mut(&zone)) else {
+            return false;
+        };
+        let own = population.changed.values_mut();
+        let own = own.filter_map(|fate| fate.remains.as_mut());
+        let mut moved = false;
+        for body in own.filter(|body| body.position == from) {
+            body.position = to;
+            moved = true;
+        }
+        for body in &mut population.bodies {
+            let Some(remains) = body.remains.as_mut().filter(|r| r.position == from) else {
+                continue;
+            };
+            remains.position = to;
+            body.shifted = Some(to);
+            moved = true;
+        }
+        moved
+    }
+
     /// The bodies on a square fall with the other things that lie there.
     pub(in crate::world) fn drop_bodies(
         &mut self,

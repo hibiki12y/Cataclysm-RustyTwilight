@@ -53,6 +53,7 @@ impl World<'_> {
             repair: None,
             recovery: None,
             remaining: None,
+            lesson: None,
         };
         let mut next = self.clone();
         match action {
@@ -63,7 +64,7 @@ impl World<'_> {
             }
             ItemWork::Dismantle => next.dismantle(recipes, &mut result)?,
             ItemWork::Maintain(_) => bail!("gun maintenance is unavailable"),
-            ItemWork::Study => next.study(recipes, &mut result)?,
+            ItemWork::Study => next.study(recipes, &mut result, known)?,
             ItemWork::Repair => next.repair(recipes, &mut result)?,
         }
         result.moves = u32::try_from(next.elapsed_moves - self.elapsed_moves)?;
@@ -71,7 +72,12 @@ impl World<'_> {
         Ok(result)
     }
 
-    fn study(&mut self, recipes: &RecipeCatalog, report: &mut WorkReport) -> Result<()> {
+    fn study(
+        &mut self,
+        recipes: &RecipeCatalog,
+        report: &mut WorkReport,
+        known: &std::collections::BTreeSet<String>,
+    ) -> Result<()> {
         let book = recipes
             .chapter(&report.kind)
             .context("select a readable book")?;
@@ -98,6 +104,11 @@ impl World<'_> {
         if self.hp == 0 {
             return Ok(());
         }
+        // BN memorizes a chapter's recipes before the practice of it.
+        let learning = self.recipe_learning();
+        if learning {
+            report.learned = self.chapter_recipes(recipes, &report.kind, book.required, known);
+        }
         if let Some(skill) = &book.skill {
             report.skill = Some(skill.clone());
             if book.max_level > 0 {
@@ -108,7 +119,7 @@ impl World<'_> {
                 );
             }
         }
-        for recipe in recipes.recipes.values() {
+        for recipe in recipes.recipes.values().filter(|_| !learning) {
             let Some(&need) = recipe.book_learn.get(&report.kind) else {
                 continue;
             };
@@ -190,7 +201,7 @@ impl World<'_> {
         ensure!(
             !it.equipped
                 && !def.liquid
-                && self.contents(id).is_none()
+                && !self.holds_items(id)
                 && !self.items.ammo.loads.contains_key(&id)
                 && !self.items.ammo.has_attachments(id)
                 && !self.tool_running(id)

@@ -5,8 +5,10 @@ mod cookoff;
 mod damage;
 mod fling;
 
+pub(in crate::world) use damage::{Contact, Frame};
+
 use super::{ActiveExplosive, RangedReport};
-use crate::{random::Random, world::death::KillCredit};
+use crate::{catalog::Burst, random::Random, world::death::KillCredit};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
@@ -16,16 +18,24 @@ use std::collections::VecDeque;
 /// A queue belongs to one attack or hazard. Only a committed death can
 /// append a wave, and that actor is gone before the wave can hit anyone.
 #[derive(Default)]
-pub(in crate::world) struct BlastQueue(VecDeque<Blast>);
+pub(in crate::world) struct BlastQueue {
+    waiting: VecDeque<Blast>,
+    /// Blasts of this queue that have started.
+    started: usize,
+}
 
 struct Blast {
     center: Point,
     stats: ExplosionStats,
     source: Source,
+    /// Fire stays on the ground.
+    fiery: bool,
 }
 
 enum Source {
     Survivor,
+    /// An item that a blast set off. BN credits whoever lit it.
+    Item(KillCredit),
     Monster {
         id: String,
         rolls: Random,
@@ -52,9 +62,10 @@ impl BlastQueue {
         stats: ExplosionStats,
         rolls: Random,
     ) {
-        self.0.push_back(Blast {
+        self.waiting.push_back(Blast {
             center,
             stats,
+            fiery: false,
             source: Source::Monster {
                 id: id.to_owned(),
                 rolls,
@@ -63,13 +74,29 @@ impl BlastQueue {
         });
     }
 
-    pub(in crate::world) fn resolve(self, world: &mut World<'_>) {
-        self.resolve_at(world, Some(world.player), world.elapsed_moves);
+    /// An item on the ground that a blast set off goes off after it.
+    pub(in crate::world) fn push_item(&mut self, center: Point, burst: Burst, credit: KillCredit) {
+        if self.waiting.len() < damage::DRAIN_LIMIT {
+            self.waiting.push_back(Blast {
+                center,
+                stats: burst.stats,
+                fiery: burst.fiery,
+                source: Source::Item(credit),
+            });
+        }
     }
 
-    fn resolve_at(mut self, world: &mut World<'_>, rider: Option<Point>, now: u64) {
-        while let Some(wave) = self.0.pop_front() {
-            world.apply_blast(wave, now, rider, &mut self);
+    pub(in crate::world) fn resolve(self, world: &mut World<'_>) {
+        let frame = Frame::at(world.player);
+        self.resolve_at(world, frame, world.elapsed_moves);
+    }
+
+    fn resolve_at(mut self, world: &mut World<'_>, frame: Frame, now: u64) {
+        while let Some(wave) = self.waiting.pop_front() {
+            if world.blast_damage_enabled() && self.started >= damage::DRAIN_LIMIT {
+                break;
+            }
+            world.apply_blast(wave, now, frame, &mut self);
         }
     }
 }
@@ -174,6 +201,7 @@ impl World<'_> {
                 pellets: 0,
                 thrown: None,
                 burst: None,
+                grazed: false,
             });
         }
     }
@@ -212,8 +240,10 @@ impl World<'_> {
         Some(distance)
     }
 
-    pub(super) fn blast(&mut self, center: Point, stats: ExplosionStats) {
-        self.blast_at(center, stats, self.elapsed_moves);
+    /// A round that explodes where it lands.
+    pub(super) fn fired_blast(&mut self, center: Point, stats: ExplosionStats, fiery: bool) {
+        let frame = Frame::at(self.player);
+        self.blast_framed_fiery(center, stats, self.elapsed_moves, frame, fiery);
     }
 
     pub(in crate::world) fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
@@ -228,35 +258,74 @@ impl World<'_> {
         now: u64,
         rider: Option<Point>,
     ) {
+        let frame = Frame {
+            rider,
+            contact: None,
+        };
+        self.blast_framed(center, stats, now, frame);
+    }
+
+    /// A blast at the instant that `frame` describes.
+    pub(in crate::world) fn blast_framed(
+        &mut self,
+        center: Point,
+        stats: ExplosionStats,
+        now: u64,
+        frame: Frame,
+    ) {
+        self.blast_framed_fiery(center, stats, now, frame, false);
+    }
+
+    fn blast_framed_fiery(
+        &mut self,
+        center: Point,
+        stats: ExplosionStats,
+        now: u64,
+        frame: Frame,
+        fiery: bool,
+    ) {
         let mut queue = BlastQueue::default();
         let blast = Blast {
             center,
             stats,
             source: Source::Survivor,
+            fiery,
         };
-        self.apply_blast(blast, now, rider, &mut queue);
-        queue.resolve_at(self, rider, now);
+        self.apply_blast(blast, now, frame, &mut queue);
+        queue.resolve_at(self, frame, now);
     }
 
-    fn apply_blast(
-        &mut self,
-        blast: Blast,
-        now: u64,
-        rider: Option<Point>,
-        queue: &mut BlastQueue,
-    ) {
+    fn apply_blast(&mut self, blast: Blast, now: u64, frame: Frame, queue: &mut BlastQueue) {
+        queue.started += 1;
+        let rider = frame.rider;
+        let damaging = self.blast_damage_enabled();
         let Blast {
             center,
             stats,
             mut source,
+            fiery,
         } = blast;
         // The loudness of a death follows its own pressure. Tools and shells
         // keep the volume earlier campaigns were played with.
         let volume = match source {
-            Source::Survivor => 150,
+            Source::Survivor | Source::Item(_) => 150,
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
         };
         self.noise(center, volume, now);
+        if damaging {
+            if let Source::Monster { unseen, .. } = &mut source {
+                *unseen = self.attacker_unseen(center);
+            }
+            let blast = Blast {
+                center,
+                stats,
+                source,
+                fiery,
+            };
+            self.blast_surroundings(blast, now, frame, queue);
+            queue.waiting.truncate(damage::DRAIN_LIMIT);
+            return;
+        }
         if let Source::Monster { rolls, unseen, .. } = &mut source {
             // The pressure below may open the view or fill it with smoke.
             *unseen = self.attacker_unseen(center);
@@ -330,7 +399,8 @@ impl World<'_> {
                 let health = actor.hp;
                 let outcome = self.land_harm(index, by, |world| match source {
                     Source::Survivor => world.damage_monster(index, &mut report, queue),
-                    Source::Monster { .. } => {
+                    // Only the rules that damage surroundings set off items.
+                    Source::Item(_) | Source::Monster { .. } => {
                         let damage = report.impact_damage();
                         report.cap_damage(health);
                         world.hit_in(index, damage, KillCredit::Other, queue)
@@ -373,7 +443,7 @@ impl World<'_> {
                         (base * 3 / 4, base * 5 / 4, 40)
                     };
                     let rolls = match &mut source {
-                        Source::Survivor => &mut self.ranged_state().rolls,
+                        Source::Survivor | Source::Item(_) => &mut self.ranged_state().rolls,
                         Source::Monster { rolls, .. } => rolls,
                     };
                     let damage = low + rolls.below(u64::from(high - low) + 1) as u32;

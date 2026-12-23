@@ -6,7 +6,8 @@ mod layers;
 mod powered;
 
 use super::{Item, ItemInstance, Outcome, World};
-use crate::{ArmorProfile, ArmorStats, BodyPart, Side};
+use crate::world::gates;
+use crate::{ArmorProfile, ArmorStats, BodyPart, CoverPart, Side, SplitArmor};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
@@ -94,7 +95,46 @@ impl World<'_> {
                 return Some(mask);
             }
         }
-        self.map.catalog().armor_profile(item)
+        self.map
+            .catalog()
+            .armor_profile(item)
+            .or_else(|| self.split_armor(item).map(|split| split.profile))
+    }
+
+    /// Armor with different values per body part. This does not ask for
+    /// combat: imports place damaged copies before they enable it.
+    pub fn split_armor(&self, item: Item) -> Option<SplitArmor> {
+        if !self.in_wave(gates::ITEMS_SPLIT_ARMOR) {
+            return None;
+        }
+        self.map.catalog().split_armor(item)
+    }
+
+    /// Character::run_cost adds the burden of feet and legs to a step. Only
+    /// split garments count so far. `items-encumbrance-effects` replaces
+    /// this sum with the one of all garments and must not add a second one.
+    pub(in crate::world) fn split_stride(&self) -> f32 {
+        let (feet, legs) = self
+            .items
+            .worn
+            .clothing()
+            .filter_map(|id| self.armor_instance_stats(id))
+            .filter(|armor| armor.is_split())
+            .fold((0, 0), |(feet, legs), a| {
+                (
+                    feet + a.encumbrance_foot(Side::Left) + a.encumbrance_foot(Side::Right),
+                    legs + a.encumbrance_on(BodyPart::LegL) + a.encumbrance_on(BodyPart::LegR),
+                )
+            });
+        (feet as f32 * 2.5 + legs as f32 * 1.5) / 10.0
+    }
+
+    fn split_clothing(&self) -> impl Iterator<Item = ArmorStats> + '_ {
+        self.items
+            .worn
+            .clothing()
+            .filter_map(|id| self.armor_instance_stats(id))
+            .filter(|armor| armor.is_split())
     }
 
     /// The old single-slot API presents the outermost layer on the torso.
@@ -135,6 +175,7 @@ impl World<'_> {
         debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
         self.items.worn.remove(id);
         self.eject_tool_cell(id);
+        self.spill_at_item(id);
         self.items.consume_one(id);
     }
 
@@ -182,7 +223,11 @@ impl World<'_> {
             .flatten()
             .filter(|a| a.covers_hand(side, self.shield_side()))
             .map(|a| u32::from(a.encumbrance))
-            .sum()
+            .sum::<u32>()
+            + self
+                .split_clothing()
+                .map(|a| a.encumbrance_hand(side))
+                .sum::<u32>()
     }
 
     /// BN chooses the side with the lower existing burden on the parts
@@ -194,7 +239,12 @@ impl World<'_> {
                 .glove_stats()
                 .filter(|a| shield.covers_hand(side, None) && a.covers_hand(side, None))
                 .map_or(0, |a| u32::from(a.encumbrance));
-            arm_cost + hand_cost
+            let split_cost: u32 = self
+                .split_clothing()
+                .filter(|_| shield.covers_hand(side, None))
+                .map(|a| a.encumbrance_hand(side))
+                .sum();
+            arm_cost + hand_cost + split_cost
         };
         if burden(Side::Left) <= burden(Side::Right) {
             Side::Left
@@ -232,6 +282,12 @@ impl World<'_> {
             return true;
         }
         let previous = self.armor_stats(old).expect("worn garment");
+        if stats.is_split() || previous.is_split() {
+            return a.layer == b.layer
+                && CoverPart::ALL.into_iter().any(|part| {
+                    self.covers_part(new, stats, part) && self.covers_part(old, previous, part)
+                });
+        }
         a.layer == b.layer
             && (BodyPart::ALL
                 .into_iter()
@@ -239,6 +295,17 @@ impl World<'_> {
                 || [Side::Left, Side::Right]
                     .into_iter()
                     .any(|side| stats.covers_foot(side) && previous.covers_foot(side)))
+    }
+
+    /// Whether clothing covers one of BN's twelve parts, so that split
+    /// garments also clash on hands and mouth.
+    fn covers_part(&self, kind: Item, armor: ArmorStats, part: CoverPart) -> bool {
+        match part {
+            CoverPart::Body(part) => armor.covers(part),
+            CoverPart::Mouth => armor.covers_mouth() || self.respirator(kind).is_some(),
+            CoverPart::Hand(side) => armor.covers_hand(side, None) || armor.suit_contact[0],
+            CoverPart::Foot(side) => armor.covers_foot(side) || armor.suit_contact[1],
+        }
     }
 
     /// Character::can_wear permits at most MAX_WORN_PER_TYPE copies.

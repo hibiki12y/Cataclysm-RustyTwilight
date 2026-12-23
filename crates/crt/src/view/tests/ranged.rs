@@ -822,3 +822,113 @@ fn gun_wear_shows_part_damage_and_destruction_in_both_languages() {
     );
     check_views(&game, &[("부착물이 파괴", "Attachment destroyed")]);
 }
+
+/// The range with a resident and, when asked, a car turned to the south-east,
+/// in the rules of a release or of the newest wave.
+fn people(release: Option<&str>, hour: u8, car: bool) -> Session<'static> {
+    let data = crate::tests::catalog();
+    let home = Point {
+        x: 4,
+        y: if car { 12 } else { 6 },
+    };
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": vec![".".repeat(46); 18], "fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), home).unwrap();
+    let wave = release.map_or(Some(crt_core::Wave::CURRENT), crt_core::Wave::of_release);
+    world.enable_wave(wave.unwrap()).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    let day = crt_core::Calendar::new(15, hour, 30).unwrap();
+    // Only the night game has sight limits; by day everything is in view.
+    if hour == 0 {
+        world.enable_senses(day).unwrap();
+    }
+    let cars = data.vehicle_catalog().unwrap();
+    world.enable_vehicles(cars, day).unwrap();
+    world
+        .enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    let rack = Point {
+        x: home.x + 1,
+        y: home.y,
+    };
+    for id in ["glock_19", "glockmag", "9mm"] {
+        world.place_single_by_id(rack, id).unwrap();
+    }
+    if car {
+        let at = Point { x: 10, y: 9 };
+        world
+            .spawn_vehicle("car", at, crt_core::Direction::SouthEast, 0)
+            .unwrap();
+    } else {
+        world
+            .spawn_npc("survivor_camper", Point { x: 7, y: 6 })
+            .unwrap();
+    }
+    let mut mission = encounter(34, false).mission;
+    mission.world = world;
+    let mut game = Session::new(mission);
+    game.replay("d;1e:*").unwrap();
+    assert_eq!(game.mode, Mode::Aim);
+    game
+}
+
+fn aim_at(game: &mut Session, x: u16, y: u16) {
+    game.aim = Some(crate::controls::AimCursor {
+        target: Point { x, y },
+        thrown: None,
+    });
+}
+
+/// The sight names a resident on the way, and on the aimed square shows their
+/// name and health. A game of an earlier release says neither on the way.
+#[test]
+fn the_sight_names_a_resident_on_the_way_and_on_the_target() {
+    let mut game = people(None, 12, false);
+    aim_at(&mut game, 10, 6);
+    check_views(&game, &[("! 사선에 주민 7,6", "! Resident 7,6")]);
+    aim_at(&mut game, 7, 6);
+    let npc = game.mission.world.npc(1).unwrap();
+    let (name, health) = (format!("! {}", npc.name), format!("HP {}", npc.hp));
+    check_views(&game, &[(&name, &name), (&health, &health)]);
+
+    let mut old = people(Some("0.209.0"), 12, false);
+    aim_at(&mut old, 10, 6);
+    check_views(&old, &[("사선 확보", "Clear line")]);
+}
+
+/// A corner that closes the line is named, and both walls get a cross, in the
+/// terminal and in the picture client. Nothing is marked behind them. When a
+/// wall is out of sight the row only says that the line is uncertain.
+#[test]
+fn the_sight_marks_the_walls_of_a_closed_corner() {
+    let walls = [Point { x: 7, y: 8 }, Point { x: 8, y: 9 }];
+    let behind = Point { x: 8, y: 8 };
+    for (hour, seen) in [(12, true), (0, false)] {
+        let mut game = people(None, hour, true);
+        aim_at(&mut game, behind.x, behind.y);
+        let world = &game.mission.world;
+        let sight = Sight::new(world, game.aim.unwrap());
+        for wall in walls {
+            let cross = sight.marker(wall, false).map(|mark| mark.1);
+            assert_eq!(cross == Some('×'), seen, "{wall:?}");
+        }
+        let crosses: Vec<_> = crate::view::sight::Seen::new(&game)
+            .marks()
+            .into_iter()
+            .filter(|mark| mark.glyph == Some('×'))
+            .map(|mark| mark.at)
+            .collect();
+        assert_eq!(crosses, if seen { walls.to_vec() } else { vec![] });
+        if seen {
+            check_views(&game, &[("× 차량 모서리 8,8", "× Car corner 8,8")]);
+        } else {
+            check_views(&game, &[("사선 미확인", "Line uncertain")]);
+            assert!(!frame(&game, Language::En).contains("Car corner"));
+        }
+    }
+}

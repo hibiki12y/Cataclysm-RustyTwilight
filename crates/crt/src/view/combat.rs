@@ -279,9 +279,9 @@ impl View {
             }
             Combatant::Vehicle(id) => {
                 let vehicle = game.world.vehicle(*id);
-                return vehicle
-                    .filter(|v| v.prototype != "none")
-                    .map_or(tr("조립 차량", "Custom vehicle"), |v| &v.prototype);
+                return vehicle.map_or(tr("조립 차량", "Custom vehicle"), |v| {
+                    self.language.vehicle_name(v)
+                });
             }
             Combatant::Monster(id) => id,
         };
@@ -538,6 +538,9 @@ impl View {
         if let Some(healing) = self.healing_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(healing);
         }
+        if let Some(toll) = self.toll_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(toll);
+        }
         if let Some(impact) = self.impact_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(impact);
         }
@@ -564,11 +567,11 @@ impl View {
         let healed = game.world.healed_monsters();
         let most = healed.iter().max_by_key(|healed| healed.amount)?;
         let amount = most.amount;
-        let mut tail = match (self.language, most.dark) {
-            (Language::Ko, false) => format!(": 체력을 {amount} 회복했습니다."),
-            (Language::Ko, true) => format!(": 어둠 속에서 체력을 {amount} 회복했습니다."),
-            (Language::En, false) => format!(": regenerates {amount} damage."),
-            (Language::En, true) => format!(": uses the darkness to regenerate {amount} damage."),
+        let mut tail = match (self.language.korean(), most.dark) {
+            (true, false) => format!(": 체력을 {amount} 회복했습니다."),
+            (true, true) => format!(": 어둠 속에서 체력을 {amount} 회복했습니다."),
+            (false, false) => format!(": regenerates {amount} damage."),
+            (false, true) => format!(": uses the darkness to regenerate {amount} damage."),
         };
         if healed.len() > 1 {
             tail.push_str(&format!("  +{}", healed.len() - 1));

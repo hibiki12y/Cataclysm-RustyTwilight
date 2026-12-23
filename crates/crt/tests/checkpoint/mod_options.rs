@@ -11,7 +11,7 @@ fn notice(out: &Output) -> Vec<String> {
 /// language, and the report on standard output stays valid JSON.
 #[test]
 fn unapplied_mod_options_are_named_once_in_each_process() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mods = "Old_Mutations,cbm_slots,crazy_cataclysm,StatsThroughSkills";
     let args = [
         "--campaign",

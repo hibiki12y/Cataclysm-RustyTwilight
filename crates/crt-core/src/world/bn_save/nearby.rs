@@ -16,6 +16,9 @@ mod husbandry;
 mod journal;
 mod lesson;
 mod limits;
+pub(in crate::world::bn_save) use limits::{check_values, Budget};
+pub use limits::{ImportLimit, LimitExceeded};
+pub(in crate::world) use limits::{MAX_AREAS, MAX_NEW_OBJECTS};
 mod memory;
 mod pet_play;
 mod pet_stash;
@@ -30,17 +33,16 @@ pub use lesson::NativeLesson;
 pub use study::{NativeSpellPractice, NativeSpellStudy};
 mod floors;
 pub use floors::NativeStairPush;
-mod travel;
-pub(in crate::world) use travel::MAX_AREAS;
 mod residents;
 mod source;
 mod spawns;
+mod travel;
 pub(in crate::world) use spawns::choose as choose_spawn;
 mod vehicles;
 mod wiring;
 use super::{items::MAX_STATE_BYTES, BnSave, Inventory, StartingItem, World, LIMIT};
 use crate::map::conditions::{Conditions, LoadedField};
-use crate::world::loot_zones::LootZones;
+use crate::world::{loot_zones::LootZones, SaveFault};
 use crate::{Catalog, Cell, Map, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -50,7 +52,6 @@ use std::{collections::HashSet, io::Read, path::Path};
 
 const SIDE: u16 = 120;
 const SUB: u16 = 12;
-pub(super) const MAX_ITEMS: usize = 16384;
 type Abs = [i32; 3];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,7 +176,7 @@ fn origin([x, y, z]: Abs) -> Result<Abs> {
     Ok([(x.div_euclid(24) - 2) * 24, (y.div_euclid(24) - 2) * 24, z])
 }
 fn offset(at: Point, x: u16, y: u16) -> Result<Point> {
-    ensure!(x < SUB && y < SUB, "BN position outside submap");
+    ensure!(x < SUB && y < SUB, SaveFault::OutsideSubmap);
     Ok(Point {
         x: at.x + x,
         y: at.y + y,
@@ -258,7 +259,7 @@ impl Nearby {
                     && x.abs_diff(home[0]) % u32::from(SIDE) == 0
                     && y.abs_diff(home[1]) % u32::from(SIDE) == 0
                     && x.abs_diff(home[0]).saturating_add(y.abs_diff(home[1]))
-                        <= u32::from(SIDE) * (travel::MAX_AREAS as u32 - 1)
+                        <= u32::from(SIDE) * (MAX_AREAS as u32 - 1)
             },
             "BN world origin mismatch"
         );
@@ -290,7 +291,6 @@ impl Nearby {
                 "invalid BN monster mission position"
             );
         }
-        ensure!(self.fleet.len() <= 256, "too many BN vehicles");
         self.validate_vehicle_cables()?;
         for vehicle in &self.fleet {
             vehicle.validate(saved)?;
@@ -304,6 +304,10 @@ impl Nearby {
         }
         if let Some(extras) = &self.extras {
             extras.validate(saved)?;
+            ensure!(
+                extras.crops.iter().all(|(at, _)| !stacks.contains(at)),
+                "invalid or duplicate BN crop"
+            );
         }
         Ok(())
     }
@@ -340,7 +344,7 @@ impl Nearby {
                 let raw: Vec<Raw> = serde_json::from_slice(&bytes)
                     .with_context(|| format!("invalid BN map {path}"))?;
                 ensure!((1..=4).contains(&raw.len()), "invalid BN submap group");
-                for sm in raw {
+                for mut sm in raw {
                     let [sx, sy, sz] = sm.coordinates;
                     ensure!(
                         (29..=30).contains(&sm.version)
@@ -351,7 +355,14 @@ impl Nearby {
                         .local([sx * 12, sy * 12, z])
                         .context("BN submap outside import")?;
                     conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
-                    extras.read_submap(at, sm.extras)?;
+                    extras.read_submap(at, sz, sm.extras, inventory)?;
+                    ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
+                    extras.add_crops(crops::take_seeds(
+                        at,
+                        &mut sm.furniture,
+                        &mut sm.items,
+                        inventory,
+                    )?);
                     let terrain = sm
                         .terrain
                         .into_iter()
@@ -371,11 +382,13 @@ impl Nearby {
                         furniture: sm.furniture,
                         traps: sm.traps,
                     });
+                    // Also neighbors that are rejected later keep these.
+                    inventory.read.take(sm.spawns.len())?;
                     area.queue_spawns(at, sm.spawns)?;
                     for vehicle in sm.vehicles {
+                        inventory.read.take(1 + vehicle.part_count())?;
                         area.fleet.push(vehicle.parse(at, inventory)?);
                     }
-                    ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
                     for row in sm.items.chunks_exact(3) {
                         let pos = offset(
                             at,
@@ -481,6 +494,11 @@ impl Nearby {
                     .filter(|c| c.temperature != 0)
                     .map(|c| ((c.at.x / SUB, c.at.y / SUB), c.temperature))
                     .collect(),
+                sites: std::sync::Arc::new(
+                    self.extras
+                        .as_ref()
+                        .map_or_else(Vec::new, |extras| extras.sites.clone()),
+                ),
             }));
         }
         map.initial_traps = traps;
@@ -529,6 +547,7 @@ impl BnSave {
         let clipped = save.warnings.take(super::progress::CAPPED_SPELL_XP);
         let body: Value =
             serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
+        drop(text);
         ensure!(
             body.get("current_dimension_id").map_or(true, |id| id == ""),
             "unsupported BN dimension"
@@ -545,7 +564,8 @@ impl BnSave {
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,
-            remaining: MAX_ITEMS,
+            items: Budget::new(ImportLimit::WorldItems),
+            read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: MAX_STATE_BYTES,
         };
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
@@ -561,9 +581,9 @@ impl BnSave {
         )?);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
-        let mut remaining = 4096;
+        let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
-            current.place_queued_spawns(position, &mut inventory, &mut remaining)?;
+            current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
         }
         save.position = Some(position);
         save.nearby = Some(area);
@@ -576,6 +596,7 @@ impl BnSave {
         let mut warnings = std::mem::take(&mut save.warnings);
         journal.resolve(&mut source, &body, data, &save, &mut warnings)?;
         save.missions = Some(journal);
+        save.settle_crops(data)?;
         save.age_queued_spawns(data)?;
         save.warnings = warnings;
         let jobs = activities::Jobs::new(&body, data, &mut save.warnings);
@@ -593,6 +614,7 @@ impl BnSave {
             }
         }
         save.validate()?;
+        save.validate_expansion(data)?;
         let mut preview = save.build_nearby(data)?;
         jobs.read(&mut save, activities::Stage::Map(&preview));
         // A live reading may coexist with an instructor in the backlog.
@@ -694,6 +716,12 @@ impl BnSave {
         if let Some(counts) = self.tile_vars_info() {
             info["tile_vars"] = counts;
         }
+        if let Some(count) = self.crops_info() {
+            info["crops"] = json!(count);
+        }
+        if let Some(count) = self.unfinished_count() {
+            info["unfinished"] = json!(count);
+        }
         if self.radiation().is_some() {
             let mut counts = std::collections::BTreeMap::<i32, u64>::new();
             for floor in self.native_areas() {
@@ -735,6 +763,8 @@ impl BnSave {
     pub fn build_nearby_with_seed<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         self.validate()?;
         self.validate_dropped_ammo(data)?;
+        self.validate_expansion(data)?;
+        self.validate_crops(data)?;
         let area = self.nearby.as_ref().context("no BN world")?;
         let at = area
             .local(self.position.context("no BN position")?)
@@ -745,8 +775,11 @@ impl BnSave {
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
         self.validate()?;
         self.validate_dropped_ammo(world.map.catalog())?;
+        self.validate_expansion(world.map.catalog())?;
+        self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        self.plant_crops(&mut next)?;
         next.tend_fuses();
         if let Some(clock) = self.native_evolution() {
             next.start_native_evolution(clock);

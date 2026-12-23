@@ -310,10 +310,7 @@ impl<'a> World<'a> {
     }
 
     pub fn riding_speed(&self) -> Option<u16> {
-        Some(
-            self.ridden_animal()?
-                .active_speed(self.map.catalog(), self.elapsed_moves),
-        )
+        Some(self.monster_speed(self.ridden_animal()?, self.elapsed_moves))
     }
 
     pub fn animal_at(&self, p: Point) -> Option<&Monster<'a>> {
@@ -481,8 +478,8 @@ impl<'a> World<'a> {
         };
         let def = m.definition.expect("mountable animal");
         self.mount_powered()
-            && m.disabled_until() <= self.elapsed_moves
-            && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0
+            && !m.cannot_act(self.elapsed_moves)
+            && self.monster_speed(m, self.elapsed_moves) > 0
             && def.allows_water_depth(cell)
             && !(def.combat.size_penalty < 0 && has_flag(cell, "SMALL_PASSAGE"))
             && (def.flags.contains("MOUNTABLE_OBSTACLES")
@@ -530,8 +527,8 @@ impl<'a> World<'a> {
         if self.pilotable(m) && self.native_companions_enabled() {
             ensure!(
                 self.valid_mech_rider(m)
-                    && m.disabled_until() <= self.elapsed_moves
-                    && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0,
+                    && !m.cannot_act(self.elapsed_moves)
+                    && self.monster_speed(m, self.elapsed_moves) > 0,
                 "mech needs a battery and free hands for its built-in weapon"
             );
             return Ok(i);
@@ -551,8 +548,7 @@ impl<'a> World<'a> {
             "animal overloaded"
         );
         ensure!(
-            m.disabled_until() <= self.elapsed_moves
-                && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0,
+            !m.cannot_act(self.elapsed_moves) && self.monster_speed(m, self.elapsed_moves) > 0,
             "animal unable to move"
         );
         Ok(i)

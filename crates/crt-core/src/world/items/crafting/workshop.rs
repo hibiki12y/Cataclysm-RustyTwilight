@@ -6,8 +6,8 @@ mod weapons;
 use super::{history::Part, World};
 use crate::{
     crafting::{
-        Adjustment, Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice,
-        RepairOutcome, RepairResult, TailoringPreview, Usage, WorkReport,
+        Adjustment, Consumption, ItemWork, Lesson, RecipeCatalog, Recovery, RepairChance,
+        RepairChoice, RepairOutcome, RepairResult, TailoringPreview, Usage, WorkReport,
     },
     random::Random,
     Direction, Point,
@@ -115,7 +115,8 @@ impl World<'_> {
             self.elapsed_moves == 0 && self.items.workshop.is_none(),
             "workshop rules require a fresh world"
         );
-        let rules = self.map().catalog().recipe_catalog()?.workshop_rules;
+        let learning = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
+        let rules = self.map().catalog().recipe_catalog()?.rules(learning);
         self.items.workshop = Some(Workshop {
             seed,
             rules,
@@ -292,25 +293,14 @@ impl World<'_> {
 
     pub(in crate::world) fn validate_work_site(&self) -> Result<()> {
         if let Some(j) = self.items.workshop.as_ref().and_then(|s| s.job.as_ref()) {
-            let kind = self
-                .items
-                .batch(j.item)
-                .map(|(_, b)| b.kind)
-                .or_else(|| self.items.cargo.get(&j.item).map(|b| b.kind))
-                .or_else(|| {
-                    self.items
-                        .ammo
-                        .installed
-                        .values()
-                        .find(|mag| mag.id == j.item)
-                        .map(|mag| mag.batch.kind)
-                })
-                .or_else(|| {
-                    self.zones
-                        .parked
-                        .values()
-                        .find_map(|z| z.ground.parked_kind(j.item))
-                });
+            let kind = self.kind_anywhere(j.item).or_else(|| {
+                self.items
+                    .ammo
+                    .installed
+                    .values()
+                    .find(|mag| mag.id == j.item)
+                    .map(|mag| mag.batch.kind)
+            });
             if let ItemWork::Maintain(method) = j.action {
                 ensure!(
                     self.items
@@ -387,7 +377,7 @@ impl World<'_> {
     // BN unloads tools and cells before dismantling. Until a suitable
     // destination exists, leave the charged object and its contents intact.
     fn unloaded_for_work(&self, id: u64) -> bool {
-        self.contents(id).is_none()
+        !self.holds_items(id)
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)
@@ -594,8 +584,9 @@ impl World<'_> {
         budget: u32,
         known: &BTreeSet<String>,
     ) -> Result<()> {
+        let learning = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
         ensure!(
-            recipes.workshop_rules == self.items.workshop.as_ref().unwrap().rules,
+            recipes.rules(learning) == self.items.workshop.as_ref().unwrap().rules,
             "workshop catalog changed"
         );
         let id = report.item;
@@ -712,6 +703,15 @@ impl World<'_> {
                 if let Some(skill) = &report.skill {
                     report.practice = self.practice(skill, u32::from(difficulty) * 2, difficulty);
                 }
+                // BN asks for the lesson last, so practice counts first.
+                if let Some((id, lesson)) =
+                    self.parts_lesson(recipes, &report.kind, known, &mut rng)
+                {
+                    report.lesson = Some(lesson);
+                    if lesson == Lesson::Learned {
+                        report.learned.insert(id);
+                    }
+                }
             }
         }
         report.consumption = confirmed.use_items;
@@ -804,6 +804,7 @@ impl World<'_> {
             }
             self.items.worn.remove(id);
             self.items.isolate(id);
+            self.spill_at_item(id);
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");

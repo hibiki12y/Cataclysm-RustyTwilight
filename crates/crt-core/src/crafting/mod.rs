@@ -5,6 +5,7 @@ pub(crate) use capabilities::quality_edits;
 mod gunsmith;
 mod instalments;
 mod learning;
+pub use learning::{Guide, Lesson, Recall};
 mod maintenance;
 pub use maintenance::{GunMaintenance, GunService};
 mod recipe;
@@ -96,12 +97,21 @@ pub struct RecipeCatalog {
     dismantle: BTreeMap<String, Recipe>,
     pub(crate) reversible: BTreeSet<String>,
     pub(crate) workshop_rules: u64,
+    /// The workshop rules of games that learn recipes from parts and books.
+    learning_rules: u64,
     pub(crate) gun_methods: BTreeMap<GunMaintenance, GunService>,
     pub(crate) maintenance_rules: u64,
     repair_parts: BTreeMap<String, String>,
     requirements: BTreeMap<String, Requirements>,
     raw: BTreeMap<String, Value>,
     tools: capabilities::Tools,
+}
+
+impl RecipeCatalog {
+    /// The id that a `MIGRATION` record gives an obsolete item.
+    pub(crate) fn replacement(&self, id: &str) -> Option<&str> {
+        self.tools.migrations.get(id).map(String::as_str)
+    }
 }
 
 fn ensure_reversible(recipe: &Recipe) -> Result<()> {
@@ -256,7 +266,36 @@ impl RecipeCatalog {
             &catalog.dismantle,
         ))?;
         catalog.workshop_rules = rules.finish();
+        let mut rules = crate::fingerprint::Fingerprint::new();
+        rules.record(&(
+            catalog.workshop_rules,
+            catalog
+                .dismantle
+                .values()
+                .filter(|r| !r.decomp_learn.is_empty())
+                .map(|r| (&r.id, &r.decomp_learn))
+                .collect::<Vec<_>>(),
+            catalog
+                .tools
+                .books
+                .iter()
+                .map(|(id, chapter)| (id, chapter.required))
+                .collect::<Vec<_>>(),
+        ))?;
+        catalog.learning_rules = rules.finish();
         Ok(catalog)
+    }
+    /// Every book, also one without a chapter.
+    pub(crate) fn is_book(&self, id: &str) -> bool {
+        self.tools.book_ids.contains(id)
+    }
+    /// The fingerprint that a workshop keeps.
+    pub(crate) fn rules(&self, learning: bool) -> u64 {
+        if learning {
+            self.learning_rules
+        } else {
+            self.workshop_rules
+        }
     }
     pub fn get(&self, id: &str) -> Option<&Recipe> {
         self.recipes.get(id)
@@ -328,6 +367,13 @@ pub struct CraftReport {
         skip_serializing_if = "Option::is_none"
     )]
     pub outcome: Option<CraftOutcome>,
+    /// What a finished craft of a recipe that was not known taught.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub recall: Option<Recall>,
 }
 
 /// What went wrong in one work interval.

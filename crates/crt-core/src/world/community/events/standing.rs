@@ -216,3 +216,14 @@ impl From<&Faction> for Reputation {
         }
     }
 }
+
+/// Stands in for successful missions, which alone raise a standing.
+#[cfg(test)]
+impl World<'_> {
+    pub(in crate::world) fn earn_standing(&mut self, faction: &str, gain: i32) {
+        let community = self.community.as_mut().expect("community");
+        let events = community.state.events.as_mut().expect("mission events");
+        let standing = events.standing.as_mut().expect("mission standing");
+        standing.gains.insert(faction.to_owned(), gain);
+    }
+}

@@ -380,6 +380,12 @@ impl Npc {
         parts.map_or(self.hp, |parts| parts.0[part.main_index()].hp)
     }
 
+    /// The whole health of the part that a blow strikes.
+    pub(in crate::world) fn part_max(&self, part: BodyPart) -> u16 {
+        let parts = self.profile().and_then(|p| p.parts.as_ref());
+        parts.map_or_else(|| self.max_hp(), |parts| parts.0[part.main_index()].max)
+    }
+
     /// A resident without rules of their own follows the defaults of BN.
     pub fn rules(&self) -> Cow<'_, Rules> {
         let own = self.profile().and_then(|p| p.rules.as_ref());

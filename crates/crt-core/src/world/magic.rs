@@ -470,8 +470,14 @@ impl<'a> World<'a> {
         let impact = if spell.projectile && spell.rules.is_some() {
             self.spell_impact(target)
         } else if spell.projectile {
-            let path = self.projectile_path(target);
-            let end = path.last().copied().context("no projectile path")?;
+            let mut path = self.projectile_path(target);
+            ensure!(!path.is_empty(), "no projectile path");
+            // Nothing enters the square behind a closed corner.
+            let before = path.iter().rev().nth(1).copied().unwrap_or(self.player);
+            if self.vehicle_corner(before, path[path.len() - 1]).is_some() {
+                path.pop();
+            }
+            let end = path.last().copied().unwrap_or(self.player);
             path.into_iter()
                 .find(|&p| self.zombies.iter().any(|m| m.position == p))
                 .unwrap_or(end)

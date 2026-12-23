@@ -3,7 +3,7 @@
 use super::World;
 use crate::{
     crafting::{Component, Consumption, RecipeCatalog, Requirements, Usage},
-    Freshness, Item,
+    Freshness, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeMap;
@@ -285,6 +285,16 @@ impl Planner<'_> {
 }
 
 impl World<'_> {
+    /// The tools of implants that work as if carried.
+    pub(in crate::world) fn crafting_implants(&self) -> impl Iterator<Item = &str> + '_ {
+        self.installed_bionics()
+            .filter(|(b, _)| {
+                matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
+                    || b.id == "bio_tools" && self.bionic_active(&b.id)
+            })
+            .filter_map(|(b, _)| b.fake_item.as_deref())
+    }
+
     /// Remaining charges of a material, medicine, food pack or loose ammo.
     pub fn pack_charges(&self, id: u64) -> Option<u16> {
         self.pack_charges_for(self.instance(id)?)
@@ -317,6 +327,13 @@ impl World<'_> {
         self.plan_requirements(recipes, requirements, batch, false)
     }
 
+    /// Whether work can use a thing that lies at `position`, or is carried.
+    pub(super) fn within_reach(&self, position: Option<Point>, underfoot: bool) -> bool {
+        position.map_or(true, |p| {
+            (!underfoot || p == self.player) && self.can_access_items(p)
+        })
+    }
+
     pub(in crate::world) fn plan_requirements(
         &self,
         recipes: &RecipeCatalog,
@@ -338,10 +355,7 @@ impl World<'_> {
         );
         let mut stock = Vec::new();
         for (first, placed) in self.items.batches() {
-            if placed
-                .position
-                .is_some_and(|p| (underfoot && p != self.player) || !self.can_access_items(p))
-            {
+            if !self.within_reach(placed.position, underfoot) {
                 continue;
             }
             let name = self.item_id(placed.kind);
@@ -356,7 +370,7 @@ impl World<'_> {
                     && self.caged_cat(id).is_none()
                     && self.conjured_seconds(id).is_none()
                     && !loaded
-                    && placed.contents.is_none()
+                    && !self.holds_items(id)
                     && !spoiled
                     && !self.needs_container(placed.kind);
                 let fuel = self
@@ -394,14 +408,7 @@ impl World<'_> {
             batch,
             budget: 65_536,
             nearby_fire: self.nearby_fire(),
-            implants: self
-                .installed_bionics()
-                .filter(|(b, _)| {
-                    matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
-                        || b.id == "bio_tools" && self.bionic_active(&b.id)
-                })
-                .filter_map(|(b, _)| b.fake_item.as_deref())
-                .collect(),
+            implants: self.crafting_implants().collect(),
             implant_j: self.bionic_power_j(),
         };
         planner

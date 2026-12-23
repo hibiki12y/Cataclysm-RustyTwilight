@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{
     Frontier, LevelCoord, RegionCoord, RegionKind, SiteStairs, SiteStart, Vertical,
 };
-use crt_core::{Catalog, Direction, Map, MapLibrary, Outcome, Point, World, MOVES_PER_TURN};
+use crt_core::{Catalog, Cell, Direction, Map, MapLibrary, Outcome, Point, World, MOVES_PER_TURN};
 
 use super::{Mission, Phase};
 use crt_core::overmap::Building;
@@ -216,7 +216,22 @@ pub enum CampaignRules {
     Wave(crt_core::Wave),
 }
 
+#[cfg(test)]
+#[path = "../../tests/common/pinned.rs"]
+mod pinned;
+
 impl CampaignRules {
+    /// The rules that `release` gave to a new campaign, if it has a wave.
+    pub fn of_release(release: &str) -> Option<Self> {
+        crt_core::Wave::of_release(release).map(Self::Wave)
+    }
+
+    /// The rules of the fixed key scripts of the tests.
+    #[cfg(test)]
+    pub fn pinned() -> Self {
+        Self::of_release(pinned::PINNED_RELEASE).unwrap()
+    }
+
     /// The wave of a campaign started after 0.206.0.
     pub fn wave(self) -> Option<crt_core::Wave> {
         match self {
@@ -498,17 +513,24 @@ impl Mission<'_> {
     pub(crate) fn check_passages(&self, next: &World, p: Point) -> Result<()> {
         let old = self.world.map().at(p).context("missing site")?;
         let new = next.map().at(p).context("missing result")?;
+        self.check_stairs(old, new)?;
+        self.check_access(next.map().standing_cost(p).is_some(), new, p)
+    }
+
+    pub(crate) fn check_stairs(&self, old: Cell<'_>, new: Cell<'_>) -> Result<()> {
         for dir in [Vertical::Down, Vertical::Up] {
             ensure!(
                 !dir.available(old) || dir.available(new),
                 "work would block the stairs"
             );
         }
+        Ok(())
+    }
+
+    /// The entrances and the landing of the active floor after the work.
+    pub(crate) fn check_access(&self, passable: bool, new: Cell<'_>, p: Point) -> Result<()> {
         if SIDES.into_iter().any(|d| self.region_exit(d) == Some(p)) {
-            ensure!(
-                next.map().standing_cost(p).is_some(),
-                "work would block the entrance"
-            );
+            ensure!(passable, "work would block the entrance");
         }
         if let Some(stairs) = self.campaign.as_ref().and_then(Campaign::stairs) {
             if self.world.active_zone() == "valley" && p == stairs.down {
@@ -632,6 +654,13 @@ impl Mission<'_> {
         Ok(())
     }
 
+    /// The stairs are under the survivor, but a fuse burns on this floor.
+    pub(crate) fn fuse_holds_stairs(&self, dir: Vertical) -> bool {
+        let world = &self.world;
+        let here = world.map().at(world.player());
+        !world.active_explosives().is_empty() && here.is_some_and(|cell| dir.available(cell))
+    }
+
     pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
         if let Some(block) = self.world.mount_stair_block(dir) {
             anyhow::bail!(match block {
@@ -639,6 +668,10 @@ impl Mission<'_> {
                 crt_core::MountStairBlock::Ladder => "dismount before using this ladder",
             });
         }
+        ensure!(
+            !self.fuse_holds_stairs(dir),
+            "wait for the active explosive"
+        );
         ensure!(
             self.can_travel_vertical(dir),
             "no accessible stairs in that direction"
