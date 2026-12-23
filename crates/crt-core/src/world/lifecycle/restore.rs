@@ -29,6 +29,8 @@ impl World<'_> {
                     == saved.and_then(|s| s.offspring_rules)
                 && self.lifecycle.as_ref().and_then(|s| s.blast_rules)
                     == saved.and_then(|s| s.blast_rules)
+                && self.lifecycle.as_ref().and_then(|s| s.yield_rules)
+                    == saved.and_then(|s| s.yield_rules)
                 && self.lifecycle.as_ref().and_then(|s| s.native_evolution)
                     == saved.and_then(|s| s.native_evolution),
             "monster lifecycle rules changed"
@@ -282,6 +284,8 @@ impl World<'_> {
                 // Actors stop at paused_at, but a parked body keeps aging
                 // with the global weather clock until the save is taken.
                 c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
+                let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));
+                c.check_damage(s.yield_rules.is_some(), nogib)?;
                 let deadline = if revives && !c.pulped {
                     f.waits_from(c.died_at).checked_add(REVIVAL)
                 } else {

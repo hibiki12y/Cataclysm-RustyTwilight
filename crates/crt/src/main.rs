@@ -373,7 +373,8 @@ Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
 In new campaigns, @ opens tactics. @G attempts to break free from grabs or webs.
 Stepping into a web consumes it. A step or wait also spends a turn trying to escape.
 @V shows visible threats and their attack cooldowns. Use [ and ] to change tabs.
-Use @C then X to pulp or B to butcher a nearby corpse with a carried butcher tool.
+Use @C then X to pulp or B to butcher a nearby corpse with a butcher tool.
+Y confirms the butchering of a human body.
 @M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
 Use @TK. for weighted automatic techniques or @T1. for basic attacks.
 Counters and defensive techniques respond automatically when eligible.
