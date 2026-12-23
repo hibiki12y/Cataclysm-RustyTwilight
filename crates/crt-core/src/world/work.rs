@@ -45,8 +45,9 @@ pub struct Job {
     pub wave: u16,
     /// Korean and English.
     pub name: (&'static str, &'static str),
-    /// The `ACT_` id of BN, for a job that a BN save has in progress.
-    pub activity: Option<&'static str>,
+    /// The activities of BN that are this job, for one that a BN save has in
+    /// progress. An activity belongs to one job at most.
+    pub activities: &'static [Activity],
     /// Any one of these will do. The engine offers each kind in reach, and
     /// refuses the job if there is none. Empty means bare hands. What a job
     /// needs besides this one tool is up to `plan` and `ready`.
@@ -64,6 +65,8 @@ pub struct Job {
     /// Whether the work can go on, asked before each stretch of it. The engine
     /// has checked that the worker lives and has target and tool in reach.
     pub ready: fn(&World<'_>, &Work) -> Result<(), Words>,
+    /// How fast the work goes now, asked before each 100 moves of it.
+    pub pace: fn(&World<'_>, &Work) -> Pace,
     /// Runs after each full 100 moves of work, wherever a pause divides them.
     /// Fuel, charges, noise and effort of the work itself belong here.
     pub turn: fn(&mut World<'_>, &mut Work) -> Result<Flow>,
@@ -80,13 +83,14 @@ impl Job {
         id: "",
         wave: 0,
         name: ("", ""),
-        activity: None,
+        activities: &[],
         tools: &[],
         interruption: Interruption::Resume,
         choices: |_, _, _| Vec::new(),
         plan: |_, _| Ok(Plan::default()),
         start: |_, _| Ok(()),
         ready: |_, _| Ok(()),
+        pace: |_, _| Pace::Worker(100),
         turn: |_, _| Ok(Flow::Go),
         finish: |_, _| Ok(Finish::default()),
         check: |_, work| {
@@ -100,14 +104,62 @@ impl Job {
         all().find(|job| job.id == id)
     }
 
-    /// The entry for an activity of a BN save.
-    pub fn of_activity(activity: &str) -> Option<&'static Self> {
-        all().find(|job| job.activity == Some(activity))
+    /// The entry for an activity of a BN save, and the way to read it.
+    pub fn of_activity(id: &str) -> Option<(&'static Self, &'static Activity)> {
+        all().find_map(|job| Some((job, job.activity(id)?)))
+    }
+
+    fn activity(&self, id: &str) -> Option<&'static Activity> {
+        self.activities.iter().find(|activity| activity.id == id)
     }
 }
 
 fn all() -> impl Iterator<Item = &'static Job> {
     TABLES.iter().copied().flatten().copied()
+}
+
+/// An activity of BN that is a job here. Only the job knows what the fields of
+/// the saved activity mean, so it reads them itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Activity {
+    /// The `ACT_` id.
+    pub id: &'static str,
+    /// The decision and the memory of the job, or why they cannot be read. The
+    /// importer takes the time that is left from the activity itself.
+    pub read: fn(&World<'_>, Worker, &SavedActivity<'_>) -> Result<Resumed>,
+}
+
+/// An activity as the importer hands it to its job.
+pub struct SavedActivity<'a> {
+    /// The object that `player_activity::serialize` wrote. Data of an actor is
+    /// below `actor.actor_data`.
+    pub row: &'a Value,
+    /// The square of a saved absolute position, such as `placement`. None if
+    /// it is not on the floor of the worker.
+    pub square: &'a dyn Fn(&Value) -> Option<Point>,
+    /// The physical id of a saved item reference, such as one in `targets`.
+    pub item: &'a dyn Fn(&Value) -> Option<u64>,
+}
+
+/// What [`Work`] needs besides the time to go on with a BN activity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resumed {
+    pub order: Order,
+    /// [`Work::notes`].
+    pub notes: Value,
+}
+
+/// How many moves of work fit in 100 moves of world time. Neither number may
+/// be zero. Work that cannot go on is refused in [`Job::ready`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Pace {
+    /// This percentage of the speed of the worker, for the activities with
+    /// `speed` in the `complex_moves` of BN. Light, helpers and the like
+    /// change the number.
+    Worker(u32),
+    /// This many at any speed, for all other activities. The number is 100 in
+    /// BN, except for work that depends on light alone.
+    Fixed(u32),
 }
 
 /// One way to have the right tool.
@@ -207,7 +259,7 @@ fn no_answer(answer: &Answer) -> bool {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Plan {
-    /// BN moves, before the speed of the worker. Zero is done at once.
+    /// BN moves of work, see [`Job::pace`]. Zero is done at once.
     pub moves: u32,
     /// What it takes or gives, shown before the player decides.
     pub note: Option<Words>,
@@ -263,7 +315,7 @@ pub struct Work {
 
 impl Work {
     /// A record at the start of the job. For one from a BN save, set `worked`
-    /// afterwards.
+    /// and `notes` afterwards.
     pub fn new(world: &World<'_>, job: &Job, order: Order, plan: &Plan) -> Self {
         let mut hash = Fingerprint::new();
         hash.record(&(job.id, &order, world.elapsed_moves, world.combat))
@@ -394,10 +446,10 @@ impl World<'_> {
         None
     }
 
-    /// Do at most `moves` BN moves of `work` and leave the clock alone. For a
+    /// Work for at most `budget` world moves and leave the clock alone. For a
     /// resident, whose time the caller counts. After [`WorkEnd::Finished`] the
     /// record is of no more use.
-    pub fn carry_on(&mut self, _work: &mut Work, _moves: u32) -> Result<WorkReport> {
+    pub fn carry_on(&mut self, _work: &mut Work, _budget: u32) -> Result<WorkReport> {
         closed()
     }
 }

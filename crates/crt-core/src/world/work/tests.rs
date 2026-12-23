@@ -1,3 +1,4 @@
+use anyhow::Context;
 use serde_json::json;
 
 use super::*;
@@ -11,7 +12,20 @@ const CLEAR: Job = Job {
     id: "clear_rubble",
     wave: 2,
     name: ("잔해 치우기", "Clear rubble"),
-    activity: Some("ACT_CLEAR_RUBBLE"),
+    activities: &[Activity {
+        id: "ACT_CLEAR_RUBBLE",
+        read: |_, worker, saved| {
+            let at = (saved.square)(&saved.row["placement"]);
+            let time = |key: &str| saved.row[key].as_u64().context("missing time");
+            Ok(Resumed {
+                order: Order {
+                    worker,
+                    ..order(Target::Square(at.context("the rubble is out of reach")?))
+                },
+                notes: (time("moves_total")?.saturating_sub(time("moves_left")?) / 100).into(),
+            })
+        },
+    }],
     tools: &[Tool::Quality("DIG", 2), Tool::Action("CLEAR_RUBBLE")],
     interruption: Interruption::Resume,
     choices: |world, _, target| {
@@ -125,6 +139,55 @@ fn one_entry_describes_a_whole_job() {
     assert!(world.map.at(HEAP).unwrap().furniture.is_none());
 }
 
+/// A BN save can hold a job in progress. The entry turns its fields into an
+/// order and notes, and the importer adds the time. The importer is not written
+/// yet, so the test translates the one position itself.
+#[test]
+fn an_activity_of_bn_goes_on_as_the_job() {
+    let world = yard();
+    let read = |row: Value| {
+        let saved = SavedActivity {
+            row: &row,
+            square: &|at| (*at == json!([62, 61, 0])).then_some(HEAP),
+            item: &|_| None,
+        };
+        let activity = CLEAR.activity(row["type"].as_str().unwrap()).unwrap();
+        (activity.read)(&world, Worker::Resident(3), &saved)
+    };
+    let mut row = json!({"type": "ACT_CLEAR_RUBBLE", "actor": null, "placement": [62, 61, 0],
+        "moves_total": 250, "moves_left": 130});
+    let Resumed { order, notes } = read(row.clone()).unwrap();
+    assert_eq!(order.worker, Worker::Resident(3));
+    let plan = Plan {
+        moves: 250,
+        ..Plan::default()
+    };
+    let mut work = Work::new(&world, &CLEAR, order, &plan);
+    (work.worked, work.notes) = (120, notes);
+    (CLEAR.check)(&world, &work).unwrap();
+    assert_eq!((CLEAR.ready)(&world, &work), Ok(()));
+    assert_eq!((CLEAR.plan)(&world, &work.order).unwrap(), plan);
+
+    row["placement"] = json!([0, 0, 0]);
+    assert!(read(row).is_err());
+    assert!(CLEAR.activity("ACT_WASH_SELF").is_none());
+}
+
+/// Work follows the speed of the worker unless its entry says otherwise, as an
+/// oxytorch does, whose charges burn by the turn.
+#[test]
+fn an_entry_can_ignore_the_speed_of_the_worker() {
+    const CUT: Job = Job {
+        pace: |_, _| Pace::Fixed(100),
+        ..CLEAR
+    };
+    let world = yard();
+    let clear = order(Target::Square(HEAP));
+    let work = Work::new(&world, &CLEAR, clear, &Plan::default());
+    assert_eq!((CLEAR.pace)(&world, &work), Pace::Worker(100));
+    assert_eq!((CUT.pace)(&world, &work), Pace::Fixed(100));
+}
+
 /// Many branches add a row at the same time. Git joins them without help only
 /// if it may keep the lines of both and if a row never shares its line, not
 /// even with the brackets.
@@ -225,7 +288,9 @@ fn every_job_is_unique_and_open() {
     let mut activities = std::collections::BTreeSet::new();
     for job in all() {
         assert!(!job.id.is_empty() && ids.insert(job.id), "{}", job.id);
-        assert!(job.activity.map_or(true, |name| activities.insert(name)));
+        for activity in job.activities {
+            assert!(activities.insert(activity.id), "{}", activity.id);
+        }
         assert!(Wave::CURRENT.reaches(job.wave), "{}", job.id);
         assert!(!job.name.0.is_empty() && !job.name.1.is_empty());
     }
