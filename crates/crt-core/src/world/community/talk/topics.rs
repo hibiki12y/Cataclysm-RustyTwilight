@@ -144,7 +144,8 @@ pub(super) enum Factor {
 /// The same reply for each carried item of a list or category.
 #[derive(Clone, Debug)]
 pub(super) struct Repeat {
-    pub items: BTreeSet<String>,
+    /// In the order of the data.
+    pub items: Vec<String>,
     pub categories: BTreeSet<String>,
     /// The resident has to carry the item.
     pub theirs: bool,
@@ -228,11 +229,16 @@ impl Topics {
                 .replies
                 .extend(list(&row["responses"]).map(&mut reply));
             let repeats = list(&row["repeat_responses"]);
-            topic.repeats.extend(repeats.map(|row| Repeat {
-                items: names(&row["for_item"]),
-                categories: names(&row["for_category"]),
-                theirs: row["is_npc"] == true,
-                reply: reply(&row["response"]),
+            topic.repeats.extend(repeats.map(|row| {
+                Repeat {
+                    items: effects(&row["for_item"])
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                    categories: names(&row["for_category"]),
+                    theirs: row["is_npc"] == true,
+                    reply: reply(&row["response"]),
+                }
             }));
             let openers = list(&row["speaker_effect"]);
             topic.openers.extend(openers.map(|row| {

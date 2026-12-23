@@ -5,12 +5,13 @@
 //! `effects` changes the world. This module keeps what a conversation leaves
 //! behind. A game of an earlier wave shows only the first line of a topic.
 use super::{
-    events::tuition::Instructor,
+    events::tuition::{Instructor, TrainingRoute},
     features::{Case, Feature},
     CommunityCatalog, Duty, Goal, MissionTopic, Npc, NpcAction, NpcReport, Quest, QuestStatus,
     ResidentRewards, World,
 };
 use crate::random::Random;
+use crate::world::gates;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -146,6 +147,9 @@ pub struct TalkView {
     pub topic: String,
     pub line: String,
     pub replies: Vec<TalkReply>,
+    /// Names this visit of the topic. A step to a topic draws a new one.
+    #[serde(skip)]
+    pub visit: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -157,6 +161,12 @@ pub struct TalkReply {
     /// Why this cannot be chosen now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locked: Option<TalkLock>,
+    /// BN asks "You may be attacked!" before it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hostile: bool,
+    /// BN asks "You'll be helpless!" before it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub helpless: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -683,13 +693,35 @@ impl<'w, 'd> Scene<'w, 'd> {
             who: Who::Player,
             any: vec!["DEBUG_MIND_CONTROL".to_owned()],
         });
-        let chance = if sure {
+        let lesson = self.lesson_trial(reply);
+        let chance = if let Some(chance) = lesson {
+            i64::from(chance)
+        } else if sure {
             100
         } else {
             let base = i64::from(score) + i64::from(trial.difficulty) + liking;
             base.saturating_add(self.weigh(&trial.modifiers))
         };
         Some((kind, chance.clamp(0, 100) as u8))
+    }
+
+    /// The private lesson of an ally has a trial and an account of its own.
+    /// A reply that asks for it rolls that one, or the lesson screen would
+    /// ask again.
+    fn lesson_trial(&self, reply: &Reply) -> Option<u8> {
+        let w = self.world;
+        if !w.in_wave(gates::NPC_DIALOGUE_UI)
+            || reply.trial.is_none()
+            || reply.success.next != "TALK_TRAIN"
+            || w.steps(&reply.success) > 0
+            || w.steps(&reply.failure) > 0
+        {
+            return None;
+        }
+        let offer = w.private_training(self.npc.id)?;
+        (offer.route == TrainingRoute::Ally && offer.blocked.is_none())
+            .then_some(offer.chance)
+            .flatten()
     }
 
     /// The line a resident says. The roll decides between its variants.
@@ -843,6 +875,9 @@ impl<'w, 'd> Scene<'w, 'd> {
         out
     }
 
+    /// BN puts the listed items in the order of the data, then one reply for
+    /// each carried item of a category. Every one goes in front of the list.
+    /// Earlier campaigns merge and sort them.
     fn repeated(&self, repeat: &topics::Repeat) -> Vec<String> {
         if repeat.theirs {
             let goods = self.npc.stock.keys();
@@ -853,11 +888,20 @@ impl<'w, 'd> Scene<'w, 'd> {
         }
         let w = self.world;
         let carried = w.instances().filter(|it| it.position.is_none());
-        let goods = carried.filter_map(|it| {
+        let goods = carried.map(|it| {
             let kind = w.contents(it.id).map_or(it.kind, |inside| inside.kind);
             let food = repeat.categories.contains("food") && w.food_for_npc(it.id).is_some();
-            let id = w.item_id(kind);
-            (food || repeat.items.contains(id)).then_some(id)
+            (w.item_id(kind), food)
+        });
+        if w.in_wave(gates::NPC_DIALOGUE_UI) {
+            let goods: Vec<_> = goods.collect();
+            let listed = repeat.items.iter();
+            let listed = listed.filter(|id| goods.iter().any(|(have, _)| have == id));
+            let kinds = goods.iter().filter(|(_, food)| *food).map(|(id, _)| *id);
+            return listed.cloned().chain(kinds.map(str::to_owned)).collect();
+        }
+        let goods = goods.filter_map(|(id, food)| {
+            (food || repeat.items.iter().any(|item| item == id)).then_some(id)
         });
         let goods: BTreeSet<&str> = goods.collect();
         goods.into_iter().map(str::to_owned).collect()
@@ -1033,7 +1077,8 @@ impl<'w, 'd> Scene<'w, 'd> {
                 out.push(choice);
             }
         }
-        if status == QuestStatus::Offered {
+        // BN has no "Bye." after the offers: the topic has its own way out.
+        if status == QuestStatus::Offered && !self.world.in_wave(gates::NPC_DIALOGUE_UI) {
             out.push(self.choice(
                 Cow::Owned(Reply::plain("Bye.".to_owned(), DONE)),
                 None,
@@ -1116,15 +1161,24 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn view(&self, open: &Open) -> TalkView {
-        let replies = self.choices(&open.topic).into_iter().map(|c| TalkReply {
-            text: c.text,
-            trial: c.trial.and_then(|(kind, chance)| Some((kind?, chance))),
-            locked: c.locked,
+        let warns = self.world.in_wave(gates::NPC_DIALOGUE_UI);
+        let replies = self.choices(&open.topic).into_iter().map(|c| {
+            let risk = (warns && c.locked.is_none())
+                .then(|| self.risk(&c.reply, c.trial.map(|(_, chance)| chance)))
+                .unwrap_or_default();
+            TalkReply {
+                text: c.text,
+                trial: c.trial.and_then(|(kind, chance)| Some((kind?, chance))),
+                locked: c.locked,
+                hostile: risk.hostile,
+                helpless: risk.helpless,
+            }
         });
         TalkView {
             topic: open.topic.clone(),
             line: self.say(&open.topic),
             replies: replies.collect(),
+            visit: open.roll,
         }
     }
 }
@@ -1187,6 +1241,18 @@ impl<'d> World<'d> {
     pub fn conversation(&self, id: u32) -> Option<TalkView> {
         let open = self.npc(id)?.features.talk.as_ref()?.open.last()?;
         Some(self.spoken_scene(id)?.view(open))
+    }
+
+    /// The resident with whom the player is talking and can go on talking.
+    pub fn talking_to(&self) -> Option<u32> {
+        self.npcs()
+            .map(|n| n.id)
+            .find(|&id| self.conversing(id) && self.can_talk(id).is_ok())
+    }
+
+    /// The mission that the open conversation is about.
+    pub fn talk_mission(&self, id: u32) -> Option<usize> {
+        self.npc(id)?.features.talk.as_ref()?.quest
     }
 
     /// Whether the player has ever talked with this resident.
@@ -1327,7 +1393,19 @@ impl<'d> World<'d> {
             self.run_openers(id, report)?;
             return Ok(true);
         }
-        let success = chance.map_or(true, |chance| self.try_talk(chance));
+        let lesson = self
+            .scene(id)
+            .is_some_and(|scene| scene.lesson_trial(&reply).is_some());
+        let success = match chance {
+            Some(_) if lesson => {
+                self.request_training(id)?;
+                let account = self.training_accounts().and_then(|all| all.get(&id));
+                account
+                    .and_then(|a| a.last_request)
+                    .is_some_and(|r| r.success)
+            }
+            _ => chance.map_or(true, |chance| self.try_talk(chance)),
+        };
         if chance.is_some() {
             report.talk.get_or_insert_with(TalkStep::default).success = Some(success);
         }
