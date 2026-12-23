@@ -467,11 +467,11 @@ impl Scene<'_, '_> {
 
     fn stat(&self, stat: Stat) -> u8 {
         let w = self.world;
-        let stats = w.training().map(|t| t.stats);
+        let intelligence = || w.training().map_or(8, |t| t.stats.intelligence);
         match stat {
             Stat::Strength => w.spell_survivor().map_or(8, |s| s.strength),
-            Stat::Dexterity => stats.map_or(8, |s| s.dexterity),
-            Stat::Intelligence => w.effective_intelligence(stats.map_or(8, |s| s.intelligence)),
+            Stat::Dexterity => w.spell_survivor().map_or(8, |s| s.dexterity),
+            Stat::Intelligence => w.effective_intelligence(intelligence()),
             Stat::Perception => w.perception(),
         }
     }
