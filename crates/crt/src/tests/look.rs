@@ -545,17 +545,21 @@ fn vehicles_stand_by_distance() {
 #[test]
 fn a_far_vehicle_is_not_listed() {
     for (square, listed) in [(at(31, 31), true), (at(50, 50), false)] {
-        let game = room(&["........................................................"; 56], at(1, 1), |world| {
-            world
-                .enable_vehicles(
-                    checkout().0.vehicle_catalog().unwrap(),
-                    Calendar::new(0, 12, 30).unwrap(),
-                )
-                .unwrap();
-            world
-                .spawn_vehicle("bicycle", square, Direction::South, 0)
-                .unwrap();
-        });
+        let game = room(
+            &["........................................................"; 56],
+            at(1, 1),
+            |world| {
+                world
+                    .enable_vehicles(
+                        checkout().0.vehicle_catalog().unwrap(),
+                        Calendar::new(0, 12, 30).unwrap(),
+                    )
+                    .unwrap();
+                world
+                    .spawn_vehicle("bicycle", square, Direction::South, 0)
+                    .unwrap();
+            },
+        );
         assert!(game.mission.world.can_see(square), "{square:?}");
         let list = shown_list(&game);
         let found = list.rows.iter().any(|r| r.cells[0] == "Vehicle");

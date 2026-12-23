@@ -106,8 +106,8 @@ impl World<'_> {
         let mut stats = self.armor_stats(kind)?;
         if self.tailoring_enabled() {
             let altered = self.items.alterations.get(&id).copied();
-            stats.encumbrance = self
-                .garment_encumbrance(stats.encumbrance, self.adjustments_of(kind, altered)?);
+            stats.encumbrance =
+                self.garment_encumbrance(stats.encumbrance, self.adjustments_of(kind, altered)?);
         }
         Some(stats)
     }

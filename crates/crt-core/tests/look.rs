@@ -401,7 +401,10 @@ fn rotten_food_shows_its_own_figures() {
 fn fractions_of_damage_and_penetration_follow_bn() {
     use FigureKind::*;
     let (_, round) = figures("odd_round");
-    assert_eq!(value(&round, RoundDamage).map(|v| format!("{v:.0}")), Some("25".into()));
+    assert_eq!(
+        value(&round, RoundDamage).map(|v| format!("{v:.0}")),
+        Some("25".into())
+    );
     assert_eq!(value(&round, RoundPierce), Some(5.0));
     let spec: MapSpec =
         serde_json::from_value(json!({"rows":["....","...."],"fill_ter":"ground"})).unwrap();
