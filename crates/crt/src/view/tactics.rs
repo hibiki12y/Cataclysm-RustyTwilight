@@ -603,6 +603,22 @@ impl View {
                             text += &format!(" · {}", tr("사람의 시체", "human remains"));
                         }
                         details.push(text);
+                        let carved = c.carved();
+                        let mut cut = Vec::new();
+                        if carved.badly_dressed() {
+                            cut.push(tr("손질 실패", "Badly dressed").to_owned());
+                        } else if carved.is_dressed() {
+                            cut.push(tr("손질됨", "Dressed").to_owned());
+                        }
+                        if carved.part_skinned() {
+                            cut.push(tr("가죽 없음", "Skinned").to_owned());
+                        }
+                        if let Some(left) = carved.quarters_left() {
+                            cut.push(format!("{} {left}/4", tr("남은 조각", "Quarters")));
+                        }
+                        if !cut.is_empty() {
+                            details.push(cut.join(" · "));
+                        }
                     }
                     let level = game.recipes().and_then(|r| world.butcher_level(r).ok());
                     details.push(match level {
@@ -638,10 +654,17 @@ impl View {
                         |(quality, id)| format!("{} #{id}   BUTCHER {quality}", tr("도구", "Tool")),
                     ));
                 }
-                tr(
-                    "X 파괴하여 부활 방지   B 도축",
-                    "X pulp to prevent revival   B butcher",
-                )
+                if world.butchery_methods_enabled() {
+                    tr(
+                        "X 파괴하여 부활 방지   B 해체 방법",
+                        "X pulp to prevent revival   B ways to butcher",
+                    )
+                } else {
+                    tr(
+                        "X 파괴하여 부활 방지   B 도축",
+                        "X pulp to prevent revival   B butcher",
+                    )
+                }
             }
             Styles => {
                 choices.push(tr("유파 해제", "No style").into());

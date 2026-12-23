@@ -325,6 +325,9 @@ impl View {
                         "Attachment damaged while firing.",
                     )
                 }
+                None if event.accuracy_lost && event.damage == 1 => {
+                    return tr("정밀 조정이 풀렸습니다.", "The fine adjustment is lost.")
+                }
                 None if event.damage > 0 => {
                     return tr("발사 중 총기가 손상됐습니다.", "Gun damaged while firing.")
                 }

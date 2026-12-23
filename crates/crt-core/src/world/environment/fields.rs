@@ -472,6 +472,31 @@ impl World<'_> {
         self.lay_field(p, kind, intensity)
     }
 
+    /// BN `mod_field_intensity`: add to a field and keep its age. A new one
+    /// starts at age zero. Exhaust smoke piles up this way.
+    pub(in crate::world) fn thicken_field(
+        &mut self,
+        p: Point,
+        kind: FieldKind,
+        by: u8,
+    ) -> Result<()> {
+        ensure!(
+            self.hp > 0 && self.map.at(p).is_some(),
+            "invalid place for a field"
+        );
+        let Some(e) = &mut self.environment else {
+            anyhow::bail!("environment disabled")
+        };
+        let new = Cloud {
+            intensity: by,
+            age: 0,
+        };
+        e.here.stack(&self.map, p, kind, new);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+
     fn lay_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         ensure!(
             self.hp > 0 && self.map.at(p).is_some(),

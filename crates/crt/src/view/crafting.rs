@@ -1,8 +1,12 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
-use crt_core::crafting::{
-    Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements, WorkPlace,
+use crt_core::{
+    crafting::{
+        Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements,
+        WorkPlace,
+    },
+    World,
 };
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
@@ -15,7 +19,12 @@ use crate::mission::Mission;
 
 impl Language {
     fn product<'a>(self, mission: &'a Mission, recipe: &'a Recipe) -> &'a str {
-        let data = mission.world.map().catalog();
+        self.result_name(&mission.world, recipe)
+    }
+
+    /// The name of what a recipe makes.
+    pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
+        let data = world.map().catalog();
         let name = data
             .item_definition(&recipe.result)
             .map_or(recipe.result.as_str(), |def| def.name.as_str());
@@ -28,7 +37,7 @@ impl Language {
         }
     }
 
-    fn craft_problem(self, reason: &str) -> &'static str {
+    pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
             "not enough liquid storage" => self.text(
                 "액체를 담을 용기가 부족합니다.",
@@ -73,7 +82,7 @@ impl Language {
         }
     }
 
-    fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
+    pub(super) fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
         let parts: Vec<_> = parts
             .into_iter()
             .map(|(id, count)| format!("{id} ×{count}"))
@@ -247,9 +256,30 @@ impl View {
                 tr("작업 중단", "Interrupted")
             } else {
                 match work.action {
-                    ItemWork::Maintain(method) => self.language.maintenance_label(method, true),
+                    ItemWork::Maintain(ref method) => {
+                        let kind = game.world.map().catalog().item_kind(&work.kind);
+                        let item = kind.map_or("", |kind| self.item(game, kind).1);
+                        return Some(fit_name(
+                            &format!(
+                                "{}  #{}  {}s",
+                                self.language
+                                    .maintenance_label(game.recipes(), method, true, item),
+                                work.item,
+                                seconds(u64::from(work.moves)),
+                            ),
+                            width,
+                        ));
+                    }
                     ItemWork::Study => tr("독서", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
+                    ItemWork::Repair if work.gun_repair.is_some() => {
+                        use crt_core::crafting::GunRepairStep::*;
+                        match work.gun_repair.as_ref().map(|r| r.step) {
+                            Some(Accurize) => tr("정밀 조정 완료", "Gun accurized"),
+                            Some(OneStep) => tr("총 수리", "Gun repaired"),
+                            _ => tr("총 수리 완료", "Gun fully repaired"),
+                        }
+                    }
                     ItemWork::Repair => {
                         use crt_core::crafting::RepairOutcome::*;
                         match work.repair.as_ref().map(|r| r.outcome) {
@@ -263,7 +293,11 @@ impl View {
                                     .as_ref()
                                     .is_some_and(|m| m.chance.tailoring.is_some()) =>
                             {
-                                tr("의복 변화 없음", "Garment unchanged")
+                                if game.world.garment_adjustments(work.item).is_none() {
+                                    tr("보강 실패, 변화 없음", "Not reinforced")
+                                } else {
+                                    tr("의복 변화 없음", "Garment unchanged")
+                                }
                             }
                             Some(Unchanged) => tr("수리 변화 없음", "No repair progress"),
                             Some(Damaged) => tr("수리 중 손상", "Damaged during repair"),

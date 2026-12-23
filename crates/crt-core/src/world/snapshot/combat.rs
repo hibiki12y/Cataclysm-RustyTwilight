@@ -581,10 +581,13 @@ pub(super) fn validate_ranged(
                     && w.valid_mod_damage(event.weapon, p))
                 && failure_ok
                 && report_ok
-                && (!event.cycled || rules.chamber_spent)
+                && (!event.cycled || rules.chamber_spent || w.gun_upkeep())
                 && u16::from(event.damage) <= event.fired.saturating_mul(2)
                 && u32::from(event.damage)
-                    <= w.weapon_condition(event.weapon).map_or(0, |d| d.damage),
+                    <= w.weapon_condition(event.weapon).map_or(0, |d| d.damage)
+                        + u32::from(event.accuracy_lost)
+                && (!event.accuracy_lost
+                    || w.gun_upkeep() && event.damage > 0 && !w.garment_reinforced(event.weapon)),
             "invalid firearm event"
         );
     }

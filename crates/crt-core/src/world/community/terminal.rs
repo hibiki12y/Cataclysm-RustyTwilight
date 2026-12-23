@@ -69,7 +69,7 @@ impl Log {
 /// entries. A separate stream keeps a replay independent of ambient AI.
 fn failure(seed: u64, index: usize, computer: u8, intelligence: u8) -> Option<AnalyzerResult> {
     let mut rng = Random(seed ^ 0x6c61_625f_6d6b_6976 ^ (index as u64).rotate_left(32));
-    if World::computer_access(&mut rng, computer, intelligence, SECURITY) {
+    if World::computer_access(&mut rng, computer, intelligence, SECURITY.into()) {
         return None;
     }
     Some(match rng.below(3) {
@@ -86,7 +86,7 @@ impl<'a> World<'a> {
         rng: &mut Random,
         computer: u8,
         intelligence: u8,
-        security: u8,
+        security: u32,
     ) -> bool {
         let mut dice = computer;
         if intelligence < 8 && rng.below(2) == 0 {
@@ -94,8 +94,8 @@ impl<'a> World<'a> {
         } else if intelligence > 8 && rng.below(3) == 0 {
             dice = dice.saturating_add(rng.below(u64::from(intelligence - 7)) as u8);
         }
-        let mut roll = |n| (0..n).map(|_| 1 + rng.below(6)).sum::<u64>();
-        roll(dice) >= roll(security)
+        let mut roll = |n: u32| (0..n).map(|_| 1 + rng.below(6)).sum::<u64>();
+        roll(dice.into()) >= roll(security)
     }
 
     pub fn analyzer(&self) -> Option<Analyzer> {

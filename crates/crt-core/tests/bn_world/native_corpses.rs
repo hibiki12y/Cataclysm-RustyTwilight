@@ -2,7 +2,12 @@
 //! to a restored checkpoint. BN's own numbers come from the capture of
 //! `tests/rusty_twilight/corpse_test.cpp`, which has the same nine bodies.
 use super::*;
-use crt_core::{character::CorpseState, crafting::RecipeCatalog, Corpse, Outcome, Wave};
+use crt_core::{
+    character::CorpseState,
+    crafting::RecipeCatalog,
+    work::{Target, WorkEnd, Worker},
+    Corpse, Outcome, Wave,
+};
 
 const NOW: i64 = 302_400;
 const HOUR: i64 = 3600;
@@ -768,20 +773,33 @@ fn cut_deer(more: Value) -> std::collections::BTreeMap<String, u32> {
     let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, row))]);
     edit_native(&files, "test.sav", |s| {
         s["player"]["worn"] = json!([{"typeid":"backpack"}]);
-        s["player"]["inv"] = json!([{"typeid":"knife_butcher"}]);
+        s["player"]["inv"] = json!([
+            {"typeid":"knife_butcher"},
+            {"typeid":"metal_butcher_rack"},
+            {"typeid":"leather_tarp"}
+        ]);
     });
     let save = files.load().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let recipes = RecipeCatalog::load(&root).unwrap();
     let mut w = resume(&save, &play(&save));
     assert!(w.yields_enabled());
     let slot = corpse(&w, 1, 0).unwrap().slot;
-    let report = w.butcher(slot, 5, &recipes).unwrap();
-    assert!(report.completed && !report.ruined, "{report:?}");
+    // Full butchery takes all of a body, as the one command of older games.
+    let before: Vec<u64> = w.instances().map(|it| it.id).collect();
+    let offers = w.work_offers(Worker::Survivor, &Target::Corpse(slot));
+    let offer = offers.into_iter().find(|o| o.job.id == "butcher_full");
+    let report = w
+        .start_work("butcher_full", offer.unwrap().order, u32::MAX)
+        .unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+    let produced: Vec<u64> = w
+        .instances()
+        .map(|it| it.id)
+        .filter(|id| !before.contains(id))
+        .collect();
     let w = resume(&save, &w);
     assert!(corpse(&w, 1, 0).is_none());
     let mut got = std::collections::BTreeMap::new();
-    for id in report.produced {
+    for id in produced {
         let name = w.item_id(w.instance(id).unwrap().kind).to_owned();
         if name == "meat" {
             assert!(w.food(id).unwrap().age_seconds >= 4000);
@@ -822,6 +840,77 @@ fn native_corpses_give_less_after_earlier_work() {
     assert!(of(&bled, "meat") < of(&plain, "meat"), "{bled:?}");
     let torn = cut_deer(json!({"damaged":2667,"item_tags":["GIBBED"]}));
     assert!(of(&torn, "meat") < of(&plain, "meat") / 2, "{torn:?}");
+}
+
+/// An imported body is checked against the BN file on each load. Why: the
+/// cuts of this game must pass that check. How: dress, skin and quarter one
+/// BN deer, with a load after each step and after some hours of rot.
+#[test]
+fn native_corpses_keep_the_cuts_of_this_game() {
+    let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, json!({"rot":4000})))]);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([{"typeid":"knife_butcher"}]);
+    });
+    let save = files.load().unwrap();
+    let mut w = resume(&save, &play(&save));
+    let slot = corpse(&w, 1, 0).unwrap().slot;
+    for job in ["field_dress", "skin_body", "quarter_body"] {
+        let offers = w.work_offers(Worker::Survivor, &Target::Corpse(slot));
+        let offer = offers.into_iter().find(|o| o.job.id == job).unwrap();
+        let report = w.start_work(job, offer.order, u32::MAX).unwrap();
+        assert_eq!(report.end, WorkEnd::Finished, "{job}");
+        w = resume(&save, &w);
+        w.advance_time(CHECK * SECOND).unwrap();
+        w = resume(&save, &w);
+    }
+    let cut = corpse(&w, 1, 0).unwrap();
+    assert_eq!(cut.carved().quarters_left(), Some(4));
+    assert!(cut.carved().is_dressed());
+}
+
+/// Data without BN's butchery activities has no methods, so an imported body
+/// keeps its marks as before them. How: a dressed deer with the shipped data
+/// less ACT_BUTCHER_FULL.
+#[test]
+fn native_corpses_stay_uncut_without_the_activity() {
+    fn link_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                link_tree(&entry.path(), &target);
+            } else if fs::hard_link(entry.path(), &target).is_err() {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let lacking = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bn-no-full-butchery");
+        let _ = fs::remove_dir_all(&root);
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        link_tree(&shipped, &root);
+        let file = root.join("player_activities.json");
+        let rows: Vec<Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let rest: Vec<Value> = rows
+            .into_iter()
+            .filter(|row| row["id"] != "ACT_BUTCHER_FULL")
+            .collect();
+        // A new file, so that the shipped one is not written through.
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, Value::from(rest).to_string()).unwrap();
+        Catalog::load(&root).unwrap()
+    });
+    let marks = json!({"rot":4000,"item_tags":["FIELD_DRESS"]});
+    let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, marks))]);
+    CATALOG.with(|c| c.set(Some(lacking)));
+    let save = files.load().unwrap();
+    let w = play(&save);
+    CATALOG.with(|c| c.set(None));
+    assert!(w.yields_enabled() && !w.butchery_methods_enabled());
+    assert!(corpse(&w, 1, 0).unwrap().carved().is_empty());
 }
 
 /// Pulping an imported body brings it to the most damage, and the save of

@@ -18,6 +18,7 @@ and, if it needs them:
 resume(run)     plays on without the BN files, see Run
 GFX = True      for a BN test that needs the gfx folder, such as every use_real_mapgen()
 MAGICAL_NIGHTS = True   to load that mod in BN and in CRT
+MODS            ids of other mods to load in BN and in CRT
 SEED, SEEDS     the CRT seed as text, for all stages and by stage; the default is 317
 KEYS            the CRT keys that follow the import, or keys(stage, source) to choose
 more_maps(names)        chooses more map records from their names for stage.cells
@@ -134,6 +135,8 @@ def generate(binary, root, case, scenario):
     command = [binary, f"[crt_native_{case}]", "-w", "NoTests", "--rng-seed", "42"]
     if getattr(scenario, "MAGICAL_NIGHTS", False):
         command.append("--mods=MagicalNights")
+    if mods := getattr(scenario, "MODS", ()):
+        command.append(f"--mods={','.join(mods)}")
     run([*command, f"--user-dir={user}"], home, env)
     return user
 
@@ -238,6 +241,8 @@ def compare(case, args, folder, say):
             start = ["--import-bn-world", avatar, "--seed", seed]
             if getattr(scenario, "MAGICAL_NIGHTS", False):
                 start.append("--magical-nights")
+            if mods := getattr(scenario, "MODS", ()):
+                start += ["--mods", ",".join(mods)]
             keys = getattr(scenario, "KEYS", "")
             if choose := getattr(scenario, "keys", None):
                 keys = choose(stage, source_save)

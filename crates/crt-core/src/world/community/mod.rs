@@ -32,6 +32,7 @@ mod factory;
 mod farm;
 pub use factory::MerchantCamp;
 mod features;
+mod fetched;
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -107,6 +108,7 @@ const FEATURES: &[features::Feature] = &[
     body::PROFILE,
     talk::TALK,
     aggression::GRUDGE,
+    fetched::FETCHED,
     #[cfg(feature = "lua")]
     save::PROGRESS,
     #[cfg(test)]
@@ -215,6 +217,8 @@ struct Features {
     talk: Option<talk::Talk>,
     #[serde(skip_serializing_if = "Option::is_none")]
     grudge: Option<aggression::Grudge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fetched: Option<fetched::Fetched>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,
@@ -531,6 +535,18 @@ impl World<'_> {
             && self.map.standing_cost(p).is_some()
             && self.npc_at(p).is_none()
             && self.vehicle_at(p).is_none()
+            && !self.zombies.iter().any(|z| z.position == p)
+            && self
+                .map
+                .at(p)
+                .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
+    }
+    /// Where a resident can walk, which includes a parked vehicle. Nobody is
+    /// put there: that is [`Self::npc_square_free`].
+    fn npc_can_enter(&self, p: Point) -> bool {
+        p != self.player
+            && self.foothold(p).is_some()
+            && self.npc_at(p).is_none()
             && !self.zombies.iter().any(|z| z.position == p)
             && self
                 .map

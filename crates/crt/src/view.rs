@@ -2,7 +2,7 @@
 
 mod achievements;
 pub(crate) mod actions;
-mod butchery;
+pub(crate) mod butchery;
 mod campaign;
 mod character;
 mod combat;
@@ -23,7 +23,7 @@ pub(crate) use homestead::takedown_block_text;
 mod inventory;
 mod items;
 mod layers;
-mod look;
+pub(crate) mod look;
 mod maintenance;
 pub(crate) mod marks;
 mod memorial;
@@ -54,10 +54,10 @@ mod tactics;
 #[cfg(test)]
 mod tests;
 mod toolmods;
-mod transfer;
+pub(crate) mod transfer;
 mod traps;
 mod treatment;
-mod unfinished;
+pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod valley;
 mod vehicles;
@@ -69,7 +69,7 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, MOVES_PER_TURN};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, PartFate, Point, Side, MOVES_PER_TURN};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
@@ -338,19 +338,27 @@ impl View {
         }
     }
 
-    fn tile(&self, game: &Mission, pos: Point, cell: Cell, guided: bool, visible: bool) -> String {
+    fn tile(
+        &self,
+        game: &Mission,
+        pos: Point,
+        cell: Cell,
+        guided: bool,
+        gaze: &crt_core::Gaze,
+    ) -> String {
+        let visible = gaze.sees(pos);
         let player = game.world.player();
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if let Some(trap) = game.world.known_trap(pos).filter(|_| visible) {
+        if let Some(trap) = gaze.known_trap(pos).filter(|_| visible) {
             let glyph = if trap.symbol.width() == Some(1) {
                 trap.symbol
             } else {
                 '^'
             };
             return self.paint(
-                if game.world.dangerous_trap(pos) {
+                if gaze.dangerous_trap(pos) {
                     DANGER
                 } else {
                     AMBER
@@ -363,6 +371,7 @@ impl View {
             return self.paint(MINT, '>');
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
+        let shown = gaze.sees_items(pos);
         match game.world.items_at(pos) {
             [(Item::Battery, _), ..] if !populated || game.sector_battery == Some(pos) => {
                 return self.paint(AMBER, '*')
@@ -370,9 +379,9 @@ impl View {
             _ if game.sector_gate() == Some(pos) => {
                 return self.paint(MINT, if game.in_sector() { '<' } else { 'H' })
             }
-            [_, _, ..] if visible => return self.paint(MINT, '&'),
-            [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
-            [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
+            [_, _, ..] if shown => return self.paint(MINT, '&'),
+            [(Item::Bandage, _)] if shown => return self.paint(MINT, '!'),
+            [(item, _)] if shown => return self.paint(WATER, self.item(game, *item).0),
             _ => {}
         }
         if visible && game.world.map().blood_at(pos).is_some() {
@@ -597,6 +606,36 @@ impl View {
         labels
     }
 
+    /// What a broken weapon left behind: the held part, then the counts on the
+    /// floor and lost.
+    fn broken_parts(&self, game: &Mission) -> Option<String> {
+        let parts = game.world.last_weapon_parts();
+        if parts.is_empty() {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+        // The counts come first: a narrow screen cuts the end of the name.
+        let mut text = format!(
+            "{}  {} {}  {} {}",
+            tr("무기가 부서져 흩어짐", "Weapon broke apart"),
+            tr("바닥", "floor"),
+            count(PartFate::Dropped),
+            tr("소실", "lost"),
+            count(PartFate::Destroyed),
+        );
+        if let Some(held) = parts.iter().find(|p| p.fate == PartFate::Held) {
+            let name = game
+                .world
+                .map()
+                .catalog()
+                .item_kind(&held.kind)
+                .map_or(held.kind.as_str(), |kind| self.item(game, kind).1);
+            text.push_str(&format!("  {} {name}", tr("쥠", "holding")));
+        }
+        Some(text)
+    }
+
     /// Show the physical copy in hand or under the cursor, even when its
     /// type also has an undamaged copy elsewhere in the inventory.
     fn weapon_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
@@ -605,14 +644,13 @@ impl View {
         }
         let world = &game.world;
         let condition = world.weapon_condition(id)?;
-        let kind = world.instance(id)?.kind;
         let tr = |ko, en| self.language.text(ko, en);
         let slot = if world.weapon_instance() == Some(id) {
             tr("들고 있음", "In hand")
         } else {
             tr("미장착", "Not equipped")
         };
-        let (color, note) = match world.wear_chance(kind) {
+        let (color, note) = match world.instance_wear_chance(id) {
             None => (WATER, tr("마모 없음", "No wear").to_owned()),
             Some(_) if condition.damage == condition.max_damage => {
                 (DANGER, tr("파괴 직전", "At limit").to_owned())
@@ -622,14 +660,25 @@ impl View {
                 format!("{} 1/{chance}", tr("마모 확률", "Wear risk")),
             ),
         };
-        let status = format!(
-            "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
-            tr("손상", "Wear"),
-            condition.damage,
-            condition.max_damage,
-            tr("타격", "Bash"),
-            condition.bashing,
-        );
+        let status = if world.reinforced(id) {
+            // Bashing is unchanged, so it gives way to the wear risk.
+            format!(
+                "  #{id}  {slot}  {} {} {}/{}  {note}",
+                tr("보강", "Reinforced"),
+                tr("손상", "Wear"),
+                condition.damage,
+                condition.max_damage,
+            )
+        } else {
+            format!(
+                "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
+                tr("손상", "Wear"),
+                condition.damage,
+                condition.max_damage,
+                tr("타격", "Bash"),
+                condition.bashing,
+            )
+        };
         Some(self.paint(color, fit_name(&status, usize::from(cols))))
     }
 
@@ -728,8 +777,18 @@ impl View {
         }
         if let Some(event) = game.world.last_weapon_wear() {
             let tr = |ko, en| self.language.text(ko, en);
+            if let Some(text) = self.broken_parts(game) {
+                let status = format!("  #{}  {text}", event.id);
+                return Some(self.paint(DANGER, fit_name(&status, usize::from(cols))));
+            }
             let action = if event.destroyed {
                 tr("무기 파괴", "Weapon broken")
+            } else if game
+                .world
+                .weapon_condition(event.id)
+                .is_some_and(|c| c.damage == 0 && c.max_damage > 0)
+            {
+                tr("보강이 벗겨짐", "Reinforcement worn off")
             } else {
                 tr("무기 손상", "Weapon damaged")
             };
@@ -815,7 +874,7 @@ impl View {
             .instances()
             .filter(|it| {
                 it.position
-                    .is_some_and(|pos| game.world.can_access_items(pos))
+                    .is_some_and(|pos| game.world.can_pick_up_at(pos))
             })
             .count();
         if game.world.ranged_enabled() {
@@ -1591,6 +1650,15 @@ impl View {
             }
             (_, None) => self.sidebar(game),
         };
+        // The map shows what the eyes see, which after a peek is the view from
+        // the corner. The readout above stays with the survivor.
+        let gaze = game.world.gaze();
+        let glyphs: Vec<_> = game
+            .world
+            .monsters()
+            .iter()
+            .filter(|z| z.position != player && gaze.sees_creature(z))
+            .collect();
         let mut lines = Vec::new();
         let bodies: std::collections::HashSet<_> =
             game.world.corpses().map(|c| c.position).collect();
@@ -1599,11 +1667,11 @@ impl View {
             for x in left..left + width {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
-                let in_sight = game.world.can_see(pos);
+                let in_sight = gaze.sees(pos);
                 let hidden = game.world.senses_enabled() && !in_sight;
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                let monster = visible.iter().find(|m| m.position == pos);
+                let monster = glyphs.iter().find(|m| m.position == pos);
                 let resident = self.visible_npc(game, pos, in_sight);
                 let someone = monster.is_some() || resident.is_some();
                 let charge = pos != player
@@ -1615,7 +1683,7 @@ impl View {
                         .any(|it| it.position == pos);
                 let field = self.field_marker(&game.world, pos, in_sight);
                 let vehicle = pos != player && in_sight && game.world.vehicle_at(pos).is_some();
-                let body = pos != player && in_sight && bodies.contains(&pos);
+                let body = pos != player && gaze.sees_items(pos) && bodies.contains(&pos);
                 let exit = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player);
@@ -1629,7 +1697,7 @@ impl View {
                         let occupied = someone || pos == player;
                         let danger = charge
                             || field.is_some() && game.world.harmful_field(pos)
-                            || (in_sight && !covered && game.world.dangerous_trap(pos));
+                            || (in_sight && !covered && gaze.dangerous_trap(pos));
                         let letter = sign.letter(occupied || danger)?;
                         Some((sign.tone.ink(), letter))
                     });
@@ -1654,7 +1722,12 @@ impl View {
                 } else if let Some(field) = field {
                     row.push_str(&field);
                 } else if vehicle {
-                    row.push_str(&self.paint(WATER, 'V'));
+                    let symbol = match game.world.vehicle_door(pos) {
+                        Some(true) => '\'',
+                        Some(false) => '+',
+                        None => 'V',
+                    };
+                    row.push_str(&self.paint(WATER, symbol));
                 } else if body {
                     row.push_str(&self.paint(PINK, '%'));
                 } else if let Some(exit) = exit {
@@ -1664,7 +1737,7 @@ impl View {
                         valley::arrow(exit.direction),
                     ));
                 } else {
-                    row.push_str(&self.tile(game, pos, cell, guided, in_sight));
+                    row.push_str(&self.tile(game, pos, cell, guided, &gaze));
                 }
                 let blazing = marker.is_none()
                     && monster.is_some_and(|m| !self.color && on_fire(&game.world, m));
@@ -1675,9 +1748,7 @@ impl View {
                         && cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)
                         && (!game.world.senses_enabled()
-                            || pos
-                                .neighbor(Direction::East)
-                                .is_some_and(|p| game.world.can_see(p)))
+                            || pos.neighbor(Direction::East).is_some_and(|p| gaze.sees(p)))
                     {
                         row.push_str(&self.paint(DIM, '─'));
                     } else {

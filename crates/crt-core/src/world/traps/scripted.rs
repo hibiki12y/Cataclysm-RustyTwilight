@@ -22,7 +22,7 @@ impl World<'_> {
             None
         };
         let power = if t.id == "tr_tesla_wire" {
-            self.grid_at(p).map_or(0, |g| g.stored_kj)
+            self.grid_at(p).map_or(0, |g| g.available_kj())
         } else {
             0
         };

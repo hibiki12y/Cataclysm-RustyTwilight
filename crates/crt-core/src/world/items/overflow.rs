@@ -58,7 +58,7 @@ impl crate::Catalog {
 }
 
 /// BN mapbuffer.cpp MAX_ITEM_IN_SQUARE.
-const MAX_ITEMS_IN_SQUARE: usize = 4096;
+pub(super) const MAX_ITEMS_IN_SQUARE: usize = 4096;
 /// add_item_or_charges searches this far for overflow.
 const OVERFLOW_RADIUS: i32 = 2;
 /// pathfinding_settings max_length: 4 times the radius.
@@ -321,7 +321,7 @@ impl World<'_> {
     }
 
     /// Volume and item count already on a square, leaving out `moving`.
-    fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
+    pub(super) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
         self.instances()
             .filter(|it| it.position == Some(at) && !moving.contains(&it.id))
             .fold((0, 0), |(volume, count), it| {
@@ -559,13 +559,13 @@ impl World<'_> {
         ids.sort_unstable();
         let mut ends = Vec::new();
         for id in ids {
-            self.relocate(id, from, to);
+            self.move_loose(id, from, to);
             let square = self.arrival_square(to, id);
             // BN loses an item that fits nowhere, a folded vehicle too. CRT
             // numbers vehicles by their place in the list and cannot remove
             // one, so the package stays with the survivor.
             if square.is_none() && self.folded_dimensions(id).is_some() {
-                self.relocate(id, to, self.player);
+                self.move_loose(id, to, self.player);
                 ends.push(self.player);
                 continue;
             }
@@ -582,7 +582,7 @@ impl World<'_> {
     }
 
     /// Put one physical item on another square, without any limit.
-    fn relocate(&mut self, id: u64, from: Point, to: Point) {
+    fn move_loose(&mut self, id: u64, from: Point, to: Point) {
         let batch = self.items.isolate(id);
         let (kind, count) = (batch.kind, batch.count);
         batch.position = Some(to);

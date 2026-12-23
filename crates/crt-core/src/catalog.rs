@@ -19,6 +19,7 @@ mod cover;
 mod creature_size;
 mod cutting;
 mod descriptions;
+pub use descriptions::Described;
 mod dreams;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
@@ -113,6 +114,7 @@ pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};
@@ -284,11 +286,13 @@ pub struct Catalog {
     excluded_items: BTreeSet<String>,
     excluded_monsters: BTreeSet<String>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
+    held_parts: std::sync::OnceLock<std::collections::BTreeSet<Item>>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
+    descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
@@ -1073,6 +1077,9 @@ impl Sources {
             "item_group" => return self.item_groups.add(input),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
+                }
                 if let Some(settings) = RegionSettings::read(text)? {
                     ensure!(
                         self.region.is_none() || self.region_layer != self.layer,
@@ -1080,6 +1087,12 @@ impl Sources {
                     );
                     self.region_layer = self.layer;
                     self.region = Some(settings);
+                }
+                return Ok(());
+            }
+            "region_overlay" | "map_extra" | "overmap_terrain" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
                 }
                 return Ok(());
             }
@@ -1249,11 +1262,13 @@ impl Sources {
             excluded_items: BTreeSet::new(),
             excluded_monsters: BTreeSet::new(),
             recipes: Default::default(),
+            held_parts: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
             activities: Default::default(),
             loot: Default::default(),
             monster_guns: Default::default(),
+            descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,

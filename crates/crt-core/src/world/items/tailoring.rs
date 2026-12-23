@@ -99,19 +99,38 @@ impl World<'_> {
         Some(stats)
     }
 
-    pub(super) fn valid_alterations(&self, kind: Item, damage: u32, a: Alterations) -> bool {
-        if !self.tailoring_enabled() {
-            return false;
+    /// The same for a garment in cargo.
+    pub(in crate::world) fn cargo_armor_stats(&self, id: u64) -> Option<ArmorStats> {
+        let kind = self.items.cargo.get(&id)?.kind;
+        let mut stats = self.armor_stats(kind)?;
+        if self.tailoring_enabled() {
+            let altered = self.items.alterations.get(&id).copied();
+            stats.encumbrance =
+                self.garment_encumbrance(stats.encumbrance, self.adjustments_of(kind, altered)?);
         }
+        Some(stats)
+    }
+
+    pub(super) fn valid_alterations(&self, kind: Item, damage: u32, a: Alterations) -> bool {
         let Some(def) = self.item_definition(kind) else {
             return false;
         };
+        // An accurized gun. BN needs no material for it, and any gun of a
+        // save may have negative damage. It has no part in the tailoring rules.
+        if def.kind == "GUN" && self.gun_upkeep() {
+            return damage == 0 && a.reinforced && !a.fitted && a.size.is_none();
+        }
+        if !self.tailoring_enabled() {
+            return false;
+        }
         let variable = def.flags.contains("VARSIZE")
             && !def.flags.contains("FIT")
             && (matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
                 || self.armor_stats(kind).is_some());
+        // A stick is counted by charges, but BN reinforces its stack.
+        let sturdy = a.reinforced && self.can_reinforce_weapon(kind);
         (a.fitted || a.reinforced || a.size.is_some())
-            && !def.count_by_charges
+            && (!def.count_by_charges || (sturdy && !a.fitted && a.size.is_none()))
             && (a.size.is_none()
                 || (self.garment_sizing_enabled()
                     && matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
@@ -121,7 +140,7 @@ impl World<'_> {
             && (!a.reinforced
                 || (damage == 0
                     && !def.flags.contains("NO_REPAIR")
-                    && self.armor_stats(kind).is_some()
+                    && (self.armor_stats(kind).is_some() || sturdy)
                     && def.reinforceable
                     && (!variable || a.fitted)
                     && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")))
@@ -171,6 +190,9 @@ impl World<'_> {
     }
 
     pub(super) fn next_adjustment(&self, id: u64) -> Option<(Adjustment, u16, u16)> {
+        if let Some(action) = self.weapon_adjustment(id) {
+            return Some((action, 0, 0));
+        }
         if !self.tailoring_enabled() || self.armor_damage(id)? != 0 {
             return None;
         }

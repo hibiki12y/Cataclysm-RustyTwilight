@@ -49,7 +49,7 @@ impl Wave {
             .map(|&(_, number)| Self(number))
     }
 
-    pub(super) fn reaches(self, number: u16) -> bool {
+    pub(crate) fn reaches(self, number: u16) -> bool {
         let wanted = Self(number);
         debug_assert!(wanted <= Self::CURRENT, "{wanted:?} is not open yet");
         self >= wanted

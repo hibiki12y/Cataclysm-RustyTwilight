@@ -149,7 +149,7 @@ impl World<'_> {
             .is_some_and(|item| self.item_has_flag(item, "RAIN_PROTECT"));
         if amount < 1
             || self.sheltered(self.player)
-            || self.inside_vehicle()
+            || self.under_vehicle_cover()
             || umbrella
             || self.has_mutation("FEATHERS")
             || self.mutation_powered("SHELL2")

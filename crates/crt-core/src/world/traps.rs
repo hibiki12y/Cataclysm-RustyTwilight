@@ -327,6 +327,15 @@ impl<'a> World<'a> {
             .is_some_and(|t| !t.benign && t.action != "none")
     }
 
+    /// Whether a walk has to keep off a known trap here. None goes off under
+    /// somebody in a vehicle.
+    pub fn trap_on_the_way(&self, p: Point) -> bool {
+        self.dangerous_trap(p)
+            && !(self.in_wave(super::gates::VEH_ACCESS_DOORS)
+                && !self.is_riding()
+                && self.vehicle_mount_flag(p, "BOARDABLE"))
+    }
+
     pub fn trap_alert(&self) -> bool {
         self.trap_event().is_some_and(|event| {
             event.outcome != TrapOutcome::Disarmed
@@ -456,7 +465,7 @@ impl<'a> World<'a> {
     }
 
     fn resolve_player_trap(&mut self) {
-        if !self.traps.as_ref().is_some_and(|s| !s.preview) || self.boarded_vehicle().is_some() {
+        if !self.traps.as_ref().is_some_and(|s| !s.preview) || self.in_vehicle() {
             return;
         }
         let p = self.player;

@@ -18,7 +18,7 @@ use super::{
     ranged::RangedState,
     Injuries, Survivor, WeaponWear, WeaponWearEvent, World, FADED_LIMIT, PLAYER_MAX_HP,
 };
-use crate::{random::Random, BodyPart, Distance};
+use crate::{random::Random, BodyPart, Distance, Point};
 
 const MAX_TILES: usize = 1 << 22;
 
@@ -49,6 +49,8 @@ struct Feedback {
     healed: u16,
     treated: Option<BodyPart>,
     stopped_running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peeked: Option<Point>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -400,6 +402,7 @@ impl<'a> World<'a> {
                 healed: self.healed,
                 treated: self.last_treated,
                 stopped_running: self.stopped_running,
+                peeked: self.peeked,
             },
         };
         s.check_zones()?;
@@ -736,6 +739,8 @@ impl<'a> World<'a> {
         self.training = s.training.clone();
         if let Some(t) = &mut self.training {
             t.temper_morale = self.pet_play.is_some();
+            // News of one action, which no save holds either.
+            t.gains.clear();
         }
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;
@@ -833,6 +838,20 @@ impl<'a> World<'a> {
         self.last_hit = f.last_hit;
         self.healed = f.healed;
         self.stopped_running = f.stopped_running;
+        ensure!(
+            f.peeked.map_or(true, |at| {
+                self.in_wave(super::gates::UI_LOOK)
+                    && self.hp > 0
+                    // A peek is kept only after its moves are paid.
+                    && self.elapsed_moves > 0
+                    && self.map.at(at).is_some()
+                    && at != self.player
+                    && at.x.abs_diff(self.player.x) <= 1
+                    && at.y.abs_diff(self.player.y) <= 1
+            }),
+            "invalid peeked square"
+        );
+        self.peeked = f.peeked;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
         ensure!(

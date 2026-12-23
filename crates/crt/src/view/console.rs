@@ -1,8 +1,9 @@
 //! The terminal list as data: for each console next to the survivor a header,
 //! BN's warning, one row for each command and the screen of the last one.
 use crt_core::{
-    CommandDenial, CommandView, Direction, MissingCommand, PageText, TerminalDenial,
-    TerminalReport, TerminalScreen, TerminalView, MOVES_PER_TURN,
+    CommandDenial, CommandView, Direction, HackBlock, HackReport, HackView, MissingCommand,
+    PageText, SampleError, TerminalDenial, TerminalReport, TerminalScreen, TerminalView,
+    MOVES_PER_TURN,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -14,7 +15,7 @@ use super::{
 };
 use crate::{
     controls::{
-        console::{row, COMMANDS, HEADER, PAGE, PANEL, WARNING},
+        console::{row, COMMANDS, HEADER, LOGIN, PAGE, PANEL, WARNING},
         PanelMenu, Session,
     },
     messages::Message,
@@ -97,6 +98,9 @@ fn block(
         entry.enabled = false;
         entry
     };
+    if let Some(attempt) = view.login {
+        rows.push(login_row(language, view, attempt, id(LOGIN), &elapsed));
+    }
     if view.security > 0 {
         let warning = if view.blocked_until.is_some() {
             tr(
@@ -151,17 +155,102 @@ fn header(language: Language, view: &TerminalView, id: u64) -> PanelRow {
     entry
 }
 
+/// The row that tries to get past the login. It says before Enter what BN
+/// asks about: the time, and whether the attempt can pass at all.
+fn login_row(
+    language: Language,
+    view: &TerminalView,
+    attempt: HackView,
+    id: u64,
+    elapsed: &impl Fn(u32) -> u32,
+) -> PanelRow {
+    let time = seconds(elapsed(attempt.cost).into());
+    let cell = language
+        .text(
+            &format!("보안 우회 ({time}초)"),
+            &format!("Bypass security ({time} s)"),
+        )
+        .to_owned();
+    let detail = match attempt.block {
+        Some(block) => blocked(language, block),
+        None => {
+            let mut lines = hopeless(language, attempt);
+            let all = view.commands.len();
+            if attempt.idle > 0 {
+                let some = all.saturating_sub(attempt.idle.into());
+                let works = language
+                    .text(
+                        &format!("명령 {all}개 중 {some}개를 쓸 수 있습니다."),
+                        &format!("{some} of {all} commands work."),
+                    )
+                    .to_owned();
+                lines = if lines.is_empty() {
+                    works
+                } else {
+                    format!("{lines} {works}")
+                };
+            }
+            lines
+        }
+    };
+    let mut entry = PanelRow::new(id, [cell]);
+    entry.enabled = attempt.block.is_none();
+    entry.detail = detail;
+    entry
+}
+
+/// BN's warning before an attempt that cannot pass, or nothing.
+fn hopeless(language: Language, attempt: HackView) -> String {
+    let warning = language.text(
+        "지금의 컴퓨터 기술과 지능으로는 이 보안을 절대 뚫을 수 없습니다.",
+        "Your computer skill and intelligence are too low to ever bypass this security.",
+    );
+    if attempt.hopeless {
+        warning.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+fn blocked(language: Language, block: HackBlock) -> String {
+    let (ko, en) = match block {
+        HackBlock::Failure => (
+            "이 단말기의 보안 장치는 아직 다룰 수 없습니다.",
+            "The defenses of this terminal are not supported yet.",
+        ),
+        HackBlock::Commands => (
+            "이 단말기의 명령은 아직 하나도 쓸 수 없습니다.",
+            "No command of this terminal works yet.",
+        ),
+        HackBlock::Job => (
+            "의뢰용 단말기입니다. 의뢰 화면에서 조작하세요.",
+            "This terminal belongs to a job. Use it from the job screen.",
+        ),
+    };
+    language.text(ko, en).to_owned()
+}
+
 fn command_row(language: Language, command: &CommandView, id: u64, detail: String) -> PanelRow {
+    let open = command.hack.filter(|hack| hack.block.is_none());
     // Dimming alone does not show without colour.
-    let suffix = match command.denial {
-        Some(_) => language.text(" (불가)", " (no)"),
-        None => "",
+    let suffix = match (command.denial, open) {
+        (None, _) => String::new(),
+        (Some(_), Some(hack)) => {
+            let security = hack.security;
+            language
+                .text(
+                    &format!(" (해킹 {security})"),
+                    &format!(" (hack {security})"),
+                )
+                .to_owned()
+        }
+        (Some(_), None) => language.text(" (불가)", " (no)").to_owned(),
     };
     let name = label(language, command.name);
     let cell = fit_name(&name, ROW - suffix.width());
     let cut = cell != name;
-    let mut entry = PanelRow::new(id, [cell + suffix]);
-    entry.enabled = command.denial.is_none();
+    let mut entry = PanelRow::new(id, [cell + &suffix]);
+    entry.enabled = command.denial.is_none() || open.is_some();
     entry.detail = if cut {
         format!("{name}: {detail}")
     } else {
@@ -190,6 +279,10 @@ fn detail(
             "거점 메뉴의 Z로 이 단말기를 해킹할 수 있습니다.",
             "Hack this terminal with Z in the homestead menu.",
         ),
+        Some(CommandDenial::Login) if view.login.is_some() => tr(
+            "먼저 로그인 보안을 우회해야 합니다.",
+            "Bypass the security of the login first.",
+        ),
         Some(CommandDenial::Login) => language
             .text(
                 &format!("보안 {security} 단말기입니다. 로그인하려면 해킹해야 하며, 해킹은 아직 할 수 없습니다."),
@@ -206,10 +299,28 @@ fn detail(
                 )
                 .to_owned()
         }
-        Some(CommandDenial::Password) => tr(
-            "암호가 필요합니다. 해킹은 아직 할 수 없습니다.",
-            "Password required. Hacking is not possible yet.",
-        ),
+        Some(CommandDenial::Password) => match command.hack {
+            Some(HackView {
+                block: Some(block), ..
+            }) => blocked(language, block),
+            Some(attempt) => {
+                let time = seconds(elapsed(attempt.cost).into());
+                let cost = language
+                    .text(
+                        &format!("암호가 필요합니다. 해킹 {time}초."),
+                        &format!("Password required. Hacking takes {time} s."),
+                    )
+                    .to_owned();
+                match hopeless(language, attempt) {
+                    warning if warning.is_empty() => cost,
+                    warning => format!("{cost} {warning}"),
+                }
+            }
+            None => tr(
+                "암호가 필요합니다. 해킹은 아직 할 수 없습니다.",
+                "Password required. Hacking is not possible yet.",
+            ),
+        },
         Some(CommandDenial::Missing(why)) => match why {
             MissingCommand::Maps => tr(
                 "지역 지도를 공개하는 기능이 아직 없습니다.",
@@ -364,6 +475,95 @@ pub(crate) fn done(report: TerminalReport, action: &str) -> Message {
     Message::new(tone, ko, en)
 }
 
+/// What the message log says after an attempt, in BN's words where it has
+/// them. `action` is the command that a password was for.
+pub(crate) fn hacked(report: HackReport, action: &str) -> Message {
+    let robots = |count: u8| match count {
+        0 => (
+            "격납함이 열렸지만 아무것도 나오지 않습니다.".to_owned(),
+            "Compartments open, but nothing comes out.".to_owned(),
+        ),
+        1 => (
+            "천장의 격납함에서 맨핵 1대가 떨어집니다!".to_owned(),
+            "A manhack drops from the ceiling!".to_owned(),
+        ),
+        n => (
+            format!("천장의 격납함에서 맨핵 {n}대가 떨어집니다!"),
+            format!("{n} manhacks drop from the ceiling!"),
+        ),
+    };
+    let fixed = |ko: &str, en: &str| (ko.to_owned(), en.to_owned());
+    let (tone, (ko, en)) = match report {
+        HackReport::Passed(Some(report)) => return done(report, action),
+        HackReport::Passed(None) => (Tone::Good, fixed("로그인했습니다.", "Login successful.")),
+        HackReport::Refused => (
+            Tone::Warn,
+            fixed(
+                "로그인 시도 횟수를 넘었습니다.",
+                "Maximum login attempts exceeded.",
+            ),
+        ),
+        HackReport::Locked => (
+            Tone::Warn,
+            fixed("접속이 차단되었습니다.", "Access is blocked."),
+        ),
+        HackReport::Shutdown => (
+            Tone::Warn,
+            fixed("콘솔이 꺼졌습니다.", "The console shuts down."),
+        ),
+        HackReport::Alarm => (Tone::Danger, fixed("경보가 울립니다!", "An alarm sounds!")),
+        HackReport::Manhacks(count) => (Tone::Danger, robots(count)),
+        HackReport::Secubots(0) => (Tone::Warn, robots(0)),
+        HackReport::Secubots(_) => (
+            Tone::Danger,
+            fixed(
+                "바닥의 격납함에서 보안 로봇이 나옵니다!",
+                "A secubot emerges from the floor!",
+            ),
+        ),
+        HackReport::Shock(loss) => (
+            Tone::Danger,
+            (
+                format!("콘솔에 감전되었습니다! 모든 부위 -{loss}"),
+                format!("The console shocks you! All parts -{loss}"),
+            ),
+        ),
+        HackReport::Insulated => (
+            Tone::Good,
+            fixed(
+                "감전을 막아 냈습니다.",
+                "You're protected from electric shocks.",
+            ),
+        ),
+        HackReport::Data(SampleError::Destroyed) => (
+            Tone::Danger,
+            fixed(
+                "오류: 데이터 저장 장치가 파괴되었습니다.",
+                "ERROR: Data bank destroyed.",
+            ),
+        ),
+        HackReport::Data(_) => (
+            Tone::Warn,
+            fixed(
+                "오류: 데이터에 접근하지 못했습니다.",
+                "ERROR: ACCESSING DATA MALFUNCTION",
+            ),
+        ),
+        HackReport::Blood(SampleError::Destroyed) => (
+            Tone::Danger,
+            fixed(
+                "오류: 혈액 표본이 파괴되었습니다.",
+                "ERROR: Blood sample destroyed.",
+            ),
+        ),
+        HackReport::Blood(_) => (
+            Tone::Warn,
+            fixed("오류: 원심 분리 불량", "ERROR: Disruptive Spin"),
+        ),
+    };
+    Message::new(tone, &ko, &en)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,8 +590,10 @@ mod tests {
                 action: "open",
                 cost: 0,
                 denial: Some(CommandDenial::Login),
+                hack: None,
             }],
             page: None,
+            login: None,
         }
     }
 
@@ -508,5 +710,97 @@ mod tests {
                 assert!(text.contains("4321"), "{text}");
             },
         );
+    }
+
+    fn attempt(security: u64, block: Option<HackBlock>, idle: u16) -> HackView {
+        HackView {
+            security,
+            cost: 470,
+            hopeless: security > 6,
+            block,
+            idle,
+        }
+    }
+
+    /// The login row has the price; with the cursor on it the detail has BN's
+    /// warning, or the reason why the attempt is refused. A refused row and a
+    /// locked terminal cannot be chosen.
+    #[test]
+    fn the_login_row_warns_or_gives_the_reason() {
+        for (block, ko, en) in [
+            (None, "절대 뚫을 수 없습니다", "ever bypass this security."),
+            (
+                Some(HackBlock::Failure),
+                "아직 다룰 수 없습니다",
+                "not supported yet.",
+            ),
+            (
+                Some(HackBlock::Commands),
+                "하나도 쓸 수 없습니다",
+                "works yet.",
+            ),
+            (
+                Some(HackBlock::Job),
+                "의뢰 화면에서 조작하세요",
+                "job screen.",
+            ),
+        ] {
+            let mut view = terminal(12, Some(WARNING_TEXT));
+            view.login = Some(attempt(12, block, 0));
+            frames(
+                &view,
+                None,
+                |rows| {
+                    assert_eq!(rows[1].id, row(0, LOGIN));
+                    assert_eq!(rows[1].enabled, block.is_none());
+                    1
+                },
+                |language, text| {
+                    let price = language.text("보안 우회 (4.70초)", "Bypass security (4.70 s)");
+                    assert!(text.contains(price), "{text}");
+                    let reason = language.text(ko, en);
+                    let packed = |t: &str| t.split_whitespace().collect::<String>();
+                    assert!(packed(text).contains(&packed(reason)), "{reason}\n{text}");
+                },
+            );
+        }
+        let mut locked = terminal(4, None);
+        locked.blocked_until = Some(12_000);
+        locked.commands[0].denial = Some(CommandDenial::Lockout);
+        frames(
+            &locked,
+            None,
+            |rows| {
+                assert!(rows.iter().all(|r| r.id != row(0, LOGIN)));
+                0
+            },
+            |_, _| {},
+        );
+    }
+
+    /// A command behind a password shows the security of the attempt and can be
+    /// chosen; with a failure that CRT lacks it cannot.
+    #[test]
+    fn a_password_row_offers_the_hack() {
+        for block in [None, Some(HackBlock::Failure)] {
+            let mut view = terminal(0, None);
+            view.commands[0].denial = Some(CommandDenial::Password);
+            view.commands[0].hack = Some(attempt(12, block, 0));
+            frames(
+                &view,
+                None,
+                |rows| {
+                    assert_eq!(rows[1].enabled, block.is_none());
+                    1
+                },
+                |language, text| {
+                    let suffix = match block {
+                        None => language.text("(해킹 12)", "(hack 12)"),
+                        Some(_) => language.text("(불가)", "(no)"),
+                    };
+                    assert!(text.contains(suffix), "{text}");
+                },
+            );
+        }
     }
 }

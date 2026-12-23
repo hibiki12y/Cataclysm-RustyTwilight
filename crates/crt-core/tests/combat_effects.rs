@@ -16,6 +16,7 @@ fn data() -> &'static Catalog {
         let records=json!([
             {"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
             {"type":"terrain","id":"wall","name":"wall","move_cost":0,"symbol":"#"},
+            {"type":"GENERIC","id":"stone","weight":"1 g","volume":"5 ml"},
             {"type":"MONSTER","abstract":"base","hp":120,"speed":100,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,"melee_skill":50,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES"]},
             {"type":"MONSTER","id":"still","copy-from":"base","speed":0,"flags":["IMMOBILE"]},
             {"type":"MONSTER","id":"hunter","copy-from":"base","special_attacks":[{"type":"leap","cooldown":6,"max_range":5,"min_consider_range":3,"max_consider_range":7,"move_cost":0}]},
@@ -311,4 +312,30 @@ fn bile_taser_and_shriek_use_separate_defenses() {
     assert_eq!(w.monsters()[0].special_ready_at(ShriekAlert), Some(6150));
     assert_eq!(w.last_special_attack(), Some(ShriekStun));
     assert!((6000..=12000).contains(&w.combat_conditions()[&Dazed]));
+}
+
+/// BN ends a haul where a monster grabs, and a drag starts with a grab.
+#[test]
+fn a_drag_ends_a_haul() {
+    // The monster under test arrives after the haul is on.
+    let mut w = game("still", 9);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let kind = data().item_kind("stone").unwrap();
+    let stone = w.give_starting_item(kind).unwrap();
+    w.apply(crt_core::Action::Drop {
+        id: stone,
+        count: 1,
+        position: p(1),
+    });
+    assert!(w.toggle_haul().unwrap(), "{:?}", w.haul_check());
+    w.spawn_monster(p(2), "dragger").unwrap();
+    for _ in 0..40 {
+        if w.grabbed() {
+            break;
+        }
+        w.apply(crt_core::Action::Wait);
+    }
+    assert!(w.grabbed());
+    assert!(!w.hauling());
+    assert!(w.haul_report().unwrap().stopped);
 }

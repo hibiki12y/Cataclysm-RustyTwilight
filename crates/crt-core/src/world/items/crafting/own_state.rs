@@ -3,7 +3,7 @@
 //! they come back with their names, filters and dirt.
 use super::World;
 use crate::{
-    character::{NativeItemState, RobotItemState},
+    character::{NativeItemState, RobotItemState, StartingItem},
     world::items::{GasMask, GunCondition},
     Item,
 };
@@ -27,9 +27,32 @@ pub(super) struct OwnState {
     gun_condition: Option<GunCondition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fire_mode: Option<String>,
+    /// The imported files of a data drive or laptop, and what a mission log
+    /// says about them, stay under this id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    medium: Option<u64>,
 }
 
 impl OwnState {
+    pub(super) fn medium_origin(&self) -> Option<u64> {
+        self.medium
+    }
+
+    /// The state of an ingredient as BN wrote it on a row of an unfinished
+    /// item. None when the row has none.
+    pub(super) fn of_gear(gear: &StartingItem) -> Option<Box<Self>> {
+        let state = Self {
+            native: gear.native.clone().and_then(NativeItemState::nonempty),
+            robot: gear.robot.clone(),
+            gas_mask: gear.gas_mask,
+            relic_turn: gear.relic_turn,
+            gun_condition: gear.gun_condition,
+            fire_mode: gear.fire_mode.clone(),
+            medium: None,
+        };
+        (state != Self::default()).then(|| Box::new(state))
+    }
+
     /// The rules for the same state of a loose item, see restore_object.
     pub(super) fn validate(&self, w: &World<'_>, kind: Item, charges: Option<u32>) -> Result<()> {
         let data = w.map().catalog();
@@ -50,9 +73,13 @@ impl OwnState {
                 || state.conjured.is_some()
                 || state.running.is_some()
                 || state.fuse.is_some()
-                || state.corpse.is_some();
+                || state.corpse.is_some()
+                || state.craft.is_some();
             ensure!(
-                state.valid() && !held && (!state.singed() || w.burns_fuel()),
+                state.valid()
+                    && !held
+                    && w.valid_faults(kind, state)
+                    && (!state.singed() || w.burns_fuel()),
                 "invalid item state"
             );
         }
@@ -78,7 +105,7 @@ impl OwnState {
             .context("gun state without a gun")?;
         if let Some(condition) = self.gun_condition {
             ensure!(w.gun_reliability_enabled(), "unexpected gun condition");
-            condition.validate(gun.reliability)?;
+            condition.validate(gun.reliability, w.gun_upkeep())?;
         }
         if let Some(mode) = &self.fire_mode {
             ensure!(
@@ -100,6 +127,7 @@ impl World<'_> {
             relic_turn: batch.relic_turn,
             gun_condition: self.items.ammo.condition.get(&id).copied(),
             fire_mode: self.items.ammo.modes.get(&id).cloned(),
+            medium: self.recorded_medium(id),
         };
         (state != OwnState::default()).then(|| Box::new(state))
     }
@@ -126,6 +154,48 @@ impl World<'_> {
             }
             if let Some(mode) = &state.fire_mode {
                 self.items.ammo.modes.insert(id, mode.clone());
+            }
+            if let Some(origin) = state.medium {
+                self.carry_records(id, origin);
+            }
+        }
+    }
+
+    /// The id under which imported files and mission logs know this item.
+    pub(in crate::world) fn medium(&self, id: u64) -> u64 {
+        self.items.moved_media.get(&id).copied().unwrap_or(id)
+    }
+
+    fn recorded_medium(&self, id: u64) -> Option<u64> {
+        let origin = self.medium(id);
+        self.keeps_records(origin).then_some(origin)
+    }
+
+    /// Whether imported files or mission logs are kept under `origin`, the
+    /// first id of a medium. The tables are not there while a single item is
+    /// checked, so ask only for a whole game.
+    pub(in crate::world::items) fn keeps_records(&self, origin: u64) -> bool {
+        let files = self.items.analysis_files.as_ref();
+        origin <= self.items.last_id
+            && !self.items.moved_media.contains_key(&origin)
+            && (self.items.native_tags.contains_key(&origin)
+                || files.is_some_and(|f| f.contains_key(&origin)))
+    }
+
+    /// Give a new id the imported files of the medium it was before.
+    pub(in crate::world::items) fn carry_records(&mut self, id: u64, origin: u64) {
+        // The history of a product can come from a damaged save. An id
+        // without records would make the next save unreadable.
+        if !self.keeps_records(origin) {
+            return;
+        }
+        self.items.moved_media.insert(id, origin);
+        if let Some(tags) = self.items.native_tags.get(&origin).cloned() {
+            self.items.native_tags.insert(id, tags);
+        }
+        if let Some(files) = &mut self.items.analysis_files {
+            if let Some(&data) = files.get(&origin) {
+                files.insert(id, data);
             }
         }
     }
@@ -171,5 +241,20 @@ mod tests {
             ..Default::default()
         });
         assert!(!check(NativeItemState { corpse, ..labelled }));
+    }
+
+    /// The history of a product in a damaged save can name a medium that has
+    /// no records. Taking it apart must not write that id down, because the
+    /// next save with it would not load. How: give a new id the records of an
+    /// id that has none.
+    #[test]
+    fn an_id_without_records_is_not_written_down() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec = serde_json::json!({"rows":[".."],"fill_ter":"t_floor"});
+        let spec: MapSpec = serde_json::from_value(spec).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.carry_records(2, 999_999);
+        assert!(w.items.moved_media.is_empty());
     }
 }
