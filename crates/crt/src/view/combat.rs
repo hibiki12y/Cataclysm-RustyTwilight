@@ -2,7 +2,8 @@
 //! not roll another attack, even when the target or weapon has disappeared.
 
 use crt_core::{
-    ArmorLayer, AttackSource, Combatant, DamageType, HitResult, Item, Outcome, ZombieKind,
+    ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome,
+    ZombieKind,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -62,6 +63,14 @@ fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
         line.push_str(cell);
     }
     line
+}
+
+/// Blows between people follow simple rules without an accuracy roll.
+fn unrolled(attack: &AttackReport) -> bool {
+    [&attack.attacker, &attack.defender]
+        .iter()
+        .any(|who| matches!(who, Combatant::Resident(_)))
+        && (attack.attack_roll, attack.dodge_roll) == (0, 0)
 }
 
 impl View {
@@ -234,8 +243,20 @@ impl View {
     }
 
     pub(super) fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
-        let Combatant::Monster(id) = who else {
-            return self.language.text("생존자", "You");
+        let tr = |ko, en| self.language.text(ko, en);
+        let id = match who {
+            Combatant::Player => return tr("생존자", "You"),
+            Combatant::Resident(id) => {
+                let npc = game.world.npc(*id);
+                return npc.map_or(tr("주민", "Resident"), |npc| &npc.name);
+            }
+            Combatant::Vehicle(id) => {
+                let vehicle = game.world.vehicle(*id);
+                return vehicle
+                    .filter(|v| v.prototype != "none")
+                    .map_or(tr("조립 차량", "Custom vehicle"), |v| &v.prototype);
+            }
+            Combatant::Monster(id) => id,
         };
         if let Some(kind) = ZombieKind::ALL.into_iter().find(|kind| kind.id() == id) {
             return self.enemy(game, kind).2;
@@ -295,6 +316,8 @@ impl View {
                     tr("폭발", "Blast")
                 } else if attack.source == AttackSource::Trap {
                     tr("함정", "Trap")
+                } else if attack.unseen_attacker {
+                    tr("보이지 않는 공격자", "Unseen attacker")
                 } else {
                     self.actor(game, &attack.attacker)
                 };
@@ -318,7 +341,9 @@ impl View {
                         self.actor(game, &aimed)
                     )));
                 }
-                if let Some(trail) = &attack.trajectory {
+                // The gun and the start of the path would give the shooter away.
+                let trail = attack.trajectory.as_ref();
+                if let Some(trail) = trail.filter(|_| !attack.unseen_attacker) {
                     if let Some(gun) = &trail.gun {
                         lines.push(line(&format!(
                             "{}  {}  ·  {}",
@@ -365,6 +390,9 @@ impl View {
                     (AttackSource::Trap, None) => tr("함정 피해", "Trap damage").into(),
                     (AttackSource::Melee, None) if attack.retaliation => {
                         tr("접촉 반격", "Contact retaliation").into()
+                    }
+                    (AttackSource::Melee, None) if unrolled(attack) => {
+                        tr("판정 없이 명중", "Always hits").into()
                     }
                     (AttackSource::Melee, None) => format!(
                         "{} {}    {} {}",
