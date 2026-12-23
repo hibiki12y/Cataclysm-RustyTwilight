@@ -1502,26 +1502,26 @@ impl View {
             .saturating_sub(height / 2)
             .min(map.height() - height);
         // Use the same visibility test for the map and the nearest enemy readout.
+        // With senses, the readout also covers what the survivor sees beyond the
+        // drawn map, as the news of the last action does. Without them sight
+        // has no range, and only what is drawn counts as in view.
+        let listed = |p: Point| {
+            game.world.senses_enabled()
+                || (left..left + width).contains(&p.x) && (top..top + height).contains(&p.y)
+        };
         let visible: Vec<_> = game
             .world
             .monsters()
             .iter()
             .filter(|z| {
-                z.position != player
-                    && (left..left + width).contains(&z.position.x)
-                    && (top..top + height).contains(&z.position.y)
-                    && game.world.can_see(z.position)
+                z.position != player && listed(z.position) && game.world.can_see(z.position)
             })
             .collect();
         let foes: Vec<_> = game
             .world
             .npcs()
             .filter(|n| n.alive() && n.hostile && n.zone == game.world.active_zone())
-            .filter(|n| {
-                (left..left + width).contains(&n.position.x)
-                    && (top..top + height).contains(&n.position.y)
-                    && game.world.can_see(n.position)
-            })
+            .filter(|n| listed(n.position) && game.world.can_see(n.position))
             .collect();
         let panel = match (sight, &game.valley) {
             (Some(sight), _) => self.aim_sidebar(game, sight),
