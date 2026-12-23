@@ -717,6 +717,29 @@ fn work_abandoned_from_another_map_needs_room_somewhere() {
     }
 }
 
+/// A starving survivor works slower, so the same job takes more moves. Take
+/// three quarters of the stored energy out of a save and compare the time of
+/// the job with the speed of the survivor.
+#[test]
+fn starvation_slows_the_work() {
+    let room = Room::default();
+    let mut w = room.stocked();
+    w.enable_needs().unwrap();
+    let mut state = save(&w);
+    let stomach = state["needs"]["stomach_kcal"].as_i64().unwrap();
+    state["needs"]["stored_kcal"] = json!(4_375);
+    state["needs"]["hunger"] = json!(17_500 - 4_375 - stomach);
+    w.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .unwrap();
+    let speed = w.speed();
+    assert!(speed < 75, "{speed}");
+    let craft = w.craft_speed(recipes(), "box_easy", 1).unwrap();
+    assert_eq!(craft.rate(), speed * 100);
+    let report = w.craft(recipes(), "box_easy", 1).unwrap();
+    assert!(report.completed);
+    assert_eq!(report.moves, (TOTAL * 100).div_ceil(speed));
+}
+
 /// Paws take dice from the success roll and a heavy shell halves the speed,
 /// in every build. With no dice left the first turn fails, as without any
 /// skill. A game before wave 2 ignores both.

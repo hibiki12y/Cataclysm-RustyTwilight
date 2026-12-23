@@ -155,6 +155,8 @@ fn replay_files_and_inline_keys_use_the_same_parser() {
 /// Play seven days from the shipped key file in one go and with a restart
 /// on every line. Verify the real door, companion, camp supplies, combat,
 /// batteries and crop rather than accepting two equally broken replays.
+/// The survivor never eats, so the last two water batches go on too slowly
+/// for one resume and their lines in the key file resume twice.
 #[test]
 #[ignore = "full campaign week with 18 process boundaries"]
 fn a_week_with_a_companion_matches_the_uninterrupted_game() {
