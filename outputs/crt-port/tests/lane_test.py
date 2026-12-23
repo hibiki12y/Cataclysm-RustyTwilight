@@ -339,6 +339,15 @@ class Roles(unittest.TestCase):
              "train": "merged rejected conflicts", "check-tests": "passed not_run failures", "capture": "captures", "settle": "changed open", "docs": "text_ko"}
     SAME = {"fix": "build", "second": "review", "play": "check-tests", "check-saves": "check-tests", "check-diff": "check-tests"}
 
+    def test_the_texts_are_in_git(self):
+        """The root .gitignore ignores build.*, which would drop roles/build.md from a new commit or checkout. Ask Git itself."""
+        files = sorted((HERE.parent / "roles").glob("*.md"))
+        git = lambda *words: subprocess.run(["git", "-C", str(HERE), *words], text=True, capture_output=True)
+        for path in files:
+            with self.subTest(path.name):
+                self.assertEqual(git("check-ignore", "-q", "--no-index", str(path)).returncode, 1, "ignored")
+                self.assertEqual(git("ls-files", "--error-unmatch", str(path)).returncode, 0, "not tracked")
+
     def test_the_texts_fit_to_the_tools(self):
         """Fill in every text, parse its example of a result and look up every lane command that it names."""
         folder = HERE.parent / "roles"
