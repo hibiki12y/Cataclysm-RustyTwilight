@@ -377,3 +377,65 @@ fn guardian_adds_natural_resistances_before_clamping() {
         assert_eq!(w.mutation_physical_armor(DamageType::Acid), 0);
     }
 }
+
+/// What: the class armor in a game with the natural body. Why: the RPG rules
+/// and the mutation armor read the same record, so one hit must not lose the
+/// four points twice. How: a Guardian takes a bashing blow.
+#[test]
+fn rpg_rules_do_not_add_armor_twice() {
+    let new = || {
+        let mut w = roster(false);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_magic(10, &[]).unwrap();
+        w.enable_mutations(&[]).unwrap();
+        w.enable_mutation_progression().unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_martial_arts(0, &[]).unwrap();
+        w
+    };
+    let mut state = save(&new());
+    for m in state["zones"][0]["monsters"].as_array_mut().unwrap() {
+        m["hp"] = json!(1);
+    }
+    let mut w = new();
+    w.restore_snapshot(
+        &serde_json::from_value(state).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    let mut w = train_against_pair(w);
+    promote(&mut w, 1, 2);
+    assert!(w.natural_body());
+    assert_eq!(
+        w.mutation_resistance(crt_core::BodySite::Torso, DamageType::Bash),
+        4.
+    );
+    w.spawn_zombie(
+        pos(2, 1),
+        ZombieStats {
+            hp: 100,
+            speed: 100,
+            vision_night: 5,
+            melee_dice: 9,
+            melee_dice_sides: 1,
+            attack_cost: 100,
+        },
+    )
+    .unwrap();
+    for _ in 0..40 {
+        w.apply(Action::Wait);
+        if let Some(row) = w.combat_report().and_then(|r| {
+            r.attacks
+                .iter()
+                .flat_map(|a| &a.damage)
+                .find(|d| d.kind == DamageType::Bash)
+        }) {
+            assert_eq!((row.raw, row.blocked, row.dealt), (9, 4, 5));
+            return;
+        }
+    }
+    panic!("expected a physical attack");
+}

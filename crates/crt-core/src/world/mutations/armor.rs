@@ -97,10 +97,17 @@ impl<'a> World<'a> {
     /// How far weak bones can lift a logged hit on the survivor above the
     /// damage of its source, for the checks of a restored record.
     pub(in crate::world) fn bone_bound(&self, attack: &AttackReport, kind: DamageType) -> f64 {
-        if self.natural_body() && kind == DamageType::Bash && attack.defender == Combatant::Player {
-            1.4 * 1.8
-        } else {
+        if attack.defender != Combatant::Player {
             1.
+        } else if self.natural_body() && self.mutation_progression() {
+            // A mutation of the same action can have removed the bones.
+            if kind == DamageType::Bash {
+                1.4 * 1.8
+            } else {
+                1.
+            }
+        } else {
+            self.bone_factor(kind)
         }
     }
 
