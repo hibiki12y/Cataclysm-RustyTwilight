@@ -316,11 +316,9 @@ impl World<'_> {
         change(&mut state);
         let state = state.nonempty();
         ensure!(
-            state
-                .as_ref()
-                .map_or(true, |s| s.valid()
-                    && s.magazine.is_none()
-                    && (!s.singed() || self.burns_fuel())),
+            state.as_ref().map_or(true, |s| s.valid()
+                && s.magazine.is_none()
+                && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );
         if self.instance(id).is_some() {

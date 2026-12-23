@@ -222,9 +222,12 @@ impl<'a> World<'a> {
     /// without debris, collapse or damage. Stairs hold, and without a
     /// settlement record nothing can be edited.
     pub(in crate::world) fn burn_tile(&mut self, p: Point, cell: Cell<'a>) {
-        if self.settlement.is_none() || self.map.at(p).map_or(true, |old| {
-            stairs(old) && old.terrain.id != cell.terrain.id
-        }) {
+        if self.settlement.is_none()
+            || self
+                .map
+                .at(p)
+                .map_or(true, |old| stairs(old) && old.terrain.id != cell.terrain.id)
+        {
             return;
         }
         let i = index(&self.map, p);

@@ -293,7 +293,9 @@ impl Fields {
         self.cells.retain(|&i, cell| {
             let burning = fuel
                 && cell.contains_key(&FieldKind::Fire)
-                && map.at(point(map, i)).is_some_and(|t| t.terrain.id != "t_lava");
+                && map
+                    .at(point(map, i))
+                    .is_some_and(|t| t.terrain.id != "t_lava");
             if !burning && cell.keys().next_back().map_or(true, |k| k.classic()) {
                 return true;
             }
@@ -618,7 +620,11 @@ impl World<'_> {
         let e = self.environment.as_mut().expect("enabled");
         let present = |fields: &Fields| {
             fields.recent().next().is_some()
-                || fuel && fields.cells.values().any(|c| c.contains_key(&FieldKind::Fire))
+                || fuel
+                    && fields
+                        .cells
+                        .values()
+                        .any(|c| c.contains_key(&FieldKind::Fire))
         };
         let away = e.parked.values().any(present);
         if seconds.is_empty() || !away && !present(&e.here) {

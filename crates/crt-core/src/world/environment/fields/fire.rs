@@ -363,14 +363,7 @@ impl Fields {
     }
 
     /// Either the excess fuel flows to the fires around, or the fire grows.
-    fn gather(
-        &mut self,
-        map: &Map<'_>,
-        i: u32,
-        tile: Ground,
-        rng: &mut Random,
-        out: &mut Flames,
-    ) {
+    fn gather(&mut self, map: &Map<'_>, i: u32, tile: Ground, rng: &mut Random, out: &mut Flames) {
         let p = point(map, i);
         let Some(fire) = self.fire(i) else { return };
         let level = fire.intensity;
@@ -696,9 +689,7 @@ impl<'a> World<'a> {
 
     /// Which neighbors hold something that burns.
     fn tinder_around(&self, p: Point) -> [bool; 8] {
-        EIGHT.map(|(dx, dy)| {
-            shifted(&self.map, p, dx, dy).is_some_and(|q| self.tinder_on(q))
-        })
+        EIGHT.map(|(dx, dy)| shifted(&self.map, p, dx, dy).is_some_and(|q| self.tinder_on(q)))
     }
 
     fn tinder_on(&self, p: Point) -> bool {

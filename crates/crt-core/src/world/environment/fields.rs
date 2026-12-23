@@ -215,7 +215,7 @@ impl Fields {
                         && (1..=3).contains(&c.intensity)
                         && (*k == Fire && world.burns_fuel() && i32::try_from(c.age).is_ok()
                             || (0..i64::from(map.catalog().climate.fields[k].half_life))
-                            .contains(&c.age)
+                                .contains(&c.age)
                             || source().is_some_and(|f| {
                                 // Native fire can be fuelled beyond turn zero.
                                 // An already mature field keeps its exact age

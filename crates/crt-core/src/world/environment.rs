@@ -20,8 +20,8 @@ use super::{
 };
 use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
-use fields::{Fields, Habits};
 pub(super) use fields::Glow;
+use fields::{Fields, Habits};
 pub use physiology::{EnvironmentalHarm, EnvironmentalProtection, Exposure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

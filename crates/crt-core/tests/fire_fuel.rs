@@ -298,7 +298,11 @@ fn more_fire_is_more_fuel() {
 /// and after many short ones, also with a reload in the middle.
 #[test]
 fn the_length_of_a_wait_changes_nothing() {
-    let marks = [(HERE, 'c'), (Point { x: 5, y: 4 }, 'W'), (Point { x: 3, y: 4 }, 'F')];
+    let marks = [
+        (HERE, 'c'),
+        (Point { x: 5, y: 4 }, 'W'),
+        (Point { x: 3, y: 4 }, 'F'),
+    ];
     let new = || {
         let mut world = game(&marks, Some(Wave::CURRENT), 11);
         for (id, count) in [("box_small", 3), ("2x4", 4), ("gasoline", 1)] {
@@ -333,7 +337,9 @@ fn an_earlier_campaign_is_unchanged() {
     for wave in waves {
         let new = || {
             let mut world = game(&[(HERE, 'W')], wave, 5);
-            world.place_item_by_id(Point { x: 2, y: 2 }, "paper", 1).unwrap();
+            world
+                .place_item_by_id(Point { x: 2, y: 2 }, "paper", 1)
+                .unwrap();
             world
         };
         let mut world = new();
@@ -416,9 +422,13 @@ fn a_fire_on_open_air_falls() {
 #[test]
 fn a_burnt_wall_brings_nothing_down() {
     let mut world = floors('W', UPPER, '.');
-    world.enter_zone_at(UPPER, None, Point { x: 0, y: 0 }).unwrap();
+    world
+        .enter_zone_at(UPPER, None, Point { x: 0, y: 0 })
+        .unwrap();
     world.place_item_by_id(HERE, "rock", 1).unwrap();
-    world.enter_zone_at("valley", None, Point { x: 0, y: 0 }).unwrap();
+    world
+        .enter_zone_at("valley", None, Point { x: 0, y: 0 })
+        .unwrap();
     world.add_field(HERE, Fire, 2).unwrap();
     let hp = world.hp();
     while terrain(&world, HERE) == "t_wall_wood" {
@@ -427,7 +437,9 @@ fn a_burnt_wall_brings_nothing_down() {
     assert_eq!(terrain(&world, HERE), "t_dirt");
     assert!(world.items_at(HERE).is_empty());
     assert_eq!(world.hp(), hp);
-    world.enter_zone_at(UPPER, None, Point { x: 0, y: 0 }).unwrap();
+    world
+        .enter_zone_at(UPPER, None, Point { x: 0, y: 0 })
+        .unwrap();
     assert_eq!(terrain(&world, HERE), "t_rock_floor");
     assert_eq!(held(&world, HERE, "rock"), 1);
 }
@@ -493,7 +505,9 @@ fn a_fire_age_outside_the_range_is_refused() {
     snapshot["environment"]["here"]["40"]["fd_fire"]["age"] = json!(-2_147_483_649_i64);
     let snapshot = serde_json::from_value(snapshot).unwrap();
     let mut fresh = new(&[(HERE, '.')]);
-    assert!(fresh.restore_snapshot(&snapshot, |_| unreachable!()).is_err());
+    assert!(fresh
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .is_err());
 }
 
 /// A bottle that burns lets its water out. The water stays on the tile and

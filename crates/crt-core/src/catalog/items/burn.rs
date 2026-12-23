@@ -111,7 +111,8 @@ impl Sources {
         match record.get("copy-from").and_then(Value::as_str) {
             Some(parent) => self.copy(id.to_owned(), parent.to_owned(), edit),
             None => {
-                self.values.insert(id.to_owned(), edit.apply(Burn::default()));
+                self.values
+                    .insert(id.to_owned(), edit.apply(Burn::default()));
             }
         }
     }
@@ -201,8 +202,8 @@ impl Catalog {
             }
         }
         let count = def.materials.len();
-        let smothers = (def.liquid && fuel < 200.)
-            .then(|| [(400. * litres) as u32, (1200. * litres) as u32]);
+        let smothers =
+            (def.liquid && fuel < 200.).then(|| [(400. * litres) as u32, (1200. * litres) as u32]);
         if smothers.is_none() {
             if count > 1 {
                 fuel /= count as f32;
