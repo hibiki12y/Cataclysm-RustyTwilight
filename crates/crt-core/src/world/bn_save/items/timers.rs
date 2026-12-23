@@ -1,21 +1,68 @@
 //! Items that were running when BN saved, and the clocks they carry.
 use super::{Inventory, Row, Vars};
-use crate::{character::StartingItem, GasMask};
+use crate::{
+    character::{NativeItemState, StartingItem},
+    GasMask,
+};
 use anyhow::{ensure, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
+/// BN marks every item of a spell with this tag, whatever holds the item.
+fn conjured(raw: &Value) -> bool {
+    let tags = raw["item_tags"].as_array();
+    tags.is_some_and(|tags| tags.iter().any(|tag| tag == "ETHEREAL_ITEM"))
+}
+
+/// Take every conjured item out of `raw` at any depth, and tell whether there
+/// was one. `children` reports contents of another shape later.
+fn remove_conjured(raw: &mut Value) -> bool {
+    let contents = match raw.get_mut("contents") {
+        Some(Value::Array(items)) => Some(items),
+        Some(Value::Object(pockets)) => pockets.get_mut("items").and_then(Value::as_array_mut),
+        _ => None,
+    };
+    let Some(items) = contents else {
+        return false;
+    };
+    let before = items.len();
+    items.retain(|item| !conjured(item));
+    let mut removed = items.len() < before;
+    for item in items {
+        removed |= remove_conjured(item);
+    }
+    removed
+}
+
 impl Inventory<'_> {
-    /// CRT lets no conjured item into a vehicle or a resident's hands, where
-    /// nothing would count its turns. An import leaves it out as well.
-    pub(in crate::world::bn_save) fn omits_conjured(&mut self, raw: &Value) -> bool {
-        let tags = raw["item_tags"].as_array();
-        let conjured = tags.is_some_and(|tags| tags.iter().any(|tag| tag == "ETHEREAL_ITEM"));
-        if conjured {
+    /// Read an item for a vehicle or a resident. CRT lets no conjured item in
+    /// there, where nothing would count its turns. An import leaves it out as
+    /// well, also when it is inside another item, such as a blade in a sheath.
+    pub(in crate::world::bn_save) fn lasting_item(
+        &mut self,
+        raw: &Value,
+        flag: Option<&str>,
+    ) -> Result<Option<StartingItem>> {
+        let mut raw = raw.clone();
+        let whole = !conjured(&raw);
+        if !whole || remove_conjured(&mut raw) {
             self.warnings
                 .insert("Conjured items in vehicles and with residents were omitted.".into());
         }
-        conjured
+        whole.then(|| self.item(&raw, flag, 0)).transpose()
+    }
+
+    /// CRT keeps the battery of a mech like cargo. A mech with a rider needs
+    /// it, so the import keeps the battery instead of its count.
+    pub(in crate::world::bn_save) fn keep_mech_battery(&mut self, cell: &mut StartingItem) {
+        let Some(state) = cell.native.as_mut() else {
+            return;
+        };
+        if state.conjured.take().is_some() {
+            self.warnings
+                .insert("The conjured battery of a mech stays for good.".into());
+        }
+        cell.native = cell.native.take().and_then(NativeItemState::nonempty);
     }
 
     pub(super) fn read_timers(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {

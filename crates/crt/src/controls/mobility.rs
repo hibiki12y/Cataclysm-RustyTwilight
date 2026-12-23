@@ -381,11 +381,13 @@ impl Session<'_> {
         }
         action.push(key);
         self.cancel();
-        self.notice = feedback;
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.push_str(&action);
         self.commit_commands();
+        if let Some(notice) = feedback {
+            self.announce(notice);
+        }
         Ok(())
     }
 }

@@ -127,9 +127,10 @@ crt-compare:
     {{ quote(just_executable()) }} test tiles '[crt]' --user-dir=./test_user_dir_crt/
     cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-reference.json
 
-# Import real BN worlds, then upgrade checkpoints written by the prior CRT release.
-crt-check-saves:
+# Import real BN worlds, then upgrade checkpoints written by the prior CRT release: just crt-check-saves [--jobs N].
+[positional-arguments]
+crt-check-saves *args:
     {{ quote(just_executable()) }} build tiles --tests --keep-sound
     cargo build --locked --release --bin crt --features bn-sqlite
-    python3 crates/scripts/native-save-smoke.py --bn-tests out/build/{{preset}}/tests/cata_test-tiles --crt "${CARGO_TARGET_DIR:-target}/release/crt"
-    bash crates/scripts/upgrade-history.sh "${CARGO_TARGET_DIR:-target}/release/crt"
+    python3 crates/scripts/native-save-smoke.py --bn-tests out/build/{{preset}}/tests/cata_test-tiles --crt "${CARGO_TARGET_DIR:-target}/release/crt" "$@"
+    bash crates/scripts/upgrade-history.sh "${CARGO_TARGET_DIR:-target}/release/crt" "$@"

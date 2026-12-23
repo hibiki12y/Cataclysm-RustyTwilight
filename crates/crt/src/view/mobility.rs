@@ -8,7 +8,13 @@ mod play;
 mod stash;
 mod training;
 
-use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{
+    fit_name,
+    marks::Tone,
+    notices::{told, Told},
+    valley::arrow,
+    Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+};
 use crate::controls::{riding, step_key, Session};
 use crt_core::{LeashAction, Posture, World};
 use unicode_width::UnicodeWidthChar;
@@ -383,7 +389,7 @@ impl View {
                                 } else {
                                     tr("길들이기", "Tame")
                                 },
-                                fit_name(name, 18)
+                                self.own_name(world, id, name).fit(18)
                             )
                         }
                     };

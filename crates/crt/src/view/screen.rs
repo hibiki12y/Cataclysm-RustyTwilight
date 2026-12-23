@@ -157,6 +157,17 @@ fn body(lines: Vec<Line>, game: &Session) -> Vec<Row> {
         .collect()
 }
 
+/// Marks that change the direction of the letters around them. A terminal
+/// could reverse the rest of the row.
+pub(super) fn turns(ch: char) -> bool {
+    matches!(ch, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Anything that is no letter but changes where or how a row is written.
+pub(super) fn unprintable(ch: char) -> bool {
+    ch.is_control() || turns(ch) || matches!(ch, '\u{2028}' | '\u{2029}')
+}
+
 /// Read `38;5;N` with an optional `;48;5;M`, or the reset `0`.
 fn colors(code: &str) -> Option<(Option<u8>, Option<u8>)> {
     let parts: Vec<_> = code.split(';').collect();
@@ -194,7 +205,7 @@ fn spans(raw: &str) -> (Vec<Line>, Vec<String>) {
                 Some(next) => paint = next,
                 None => dropped.push(format!("[{code}{}", end.map_or("".into(), String::from))),
             }
-        } else if ch.is_control() {
+        } else if unprintable(ch) {
             dropped.push(ch.escape_default().to_string());
         } else {
             let line = lines.last_mut().expect("at least one line");
@@ -358,5 +369,17 @@ mod tests {
         assert_eq!(lines[0].len(), 1);
         assert_eq!(dropped.len(), 8, "{dropped:?}");
         assert!(!dropped.concat().chars().any(char::is_control));
+    }
+
+    /// The name of a pet or a resident from a BN save can hold marks that
+    /// turn the direction of writing. Each kind must go, and joined signs
+    /// like an emoji of two parts must stay whole.
+    #[test]
+    fn marks_of_direction_are_dropped() {
+        let marks = "\u{61c}\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}\u{2028}";
+        let (lines, dropped) = spans(&format!("a{marks}b🐕\u{200d}🦺"));
+        assert_eq!(plain(&lines[0]), "ab🐕\u{200d}🦺");
+        assert_eq!(dropped.len(), marks.chars().count());
+        assert!(!dropped.concat().chars().any(unprintable));
     }
 }

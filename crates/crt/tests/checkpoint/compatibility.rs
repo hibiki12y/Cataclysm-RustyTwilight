@@ -237,7 +237,71 @@ fn explicit_directories_are_checked_by_content() {
     fs::write(crt.dir.join("moved/addon/changed.json"), "[]").unwrap();
     let error = crt.run(&resume);
     assert!(!error.status.success());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("mod data fingerprint mismatch"));
+    let text = String::from_utf8_lossy(&error.stderr);
+    assert!(text.contains("mod data fingerprint mismatch"));
+    let reason = "Error: 저장한 뒤에 모드나 BN 데이터가 바뀌었습니다";
+    assert!(text.starts_with(reason), "{text}");
+    let error = crt.run(&[&["--lang", "en"], &resume[..]].concat());
+    let text = String::from_utf8_lossy(&error.stderr);
+    assert!(text.contains("changed after the game was saved"), "{text}");
+}
+
+/// A game that was started with --mods-dir needs the option again. The
+/// refusal must name the missing mod and the option in both languages. With the
+/// option, but without one of its mods, it must point at that directory.
+#[test]
+fn a_save_without_its_mod_directory_says_how_to_resume() {
+    let mut crt = Sandbox::with_local_tiles();
+    let root = crt.dir.join("packs");
+    fs::create_dir(&root).unwrap();
+    fs::rename(&crt.data, root.join("core")).unwrap();
+    crt.data = root.join("core");
+    for (id, needs) in [("core", ""), ("base", "core"), ("addon", "base")] {
+        let info = json!([{"type":"MOD_INFO","id":id,"name":id,"core":id == "core",
+            "dependencies": if needs.is_empty() { json!([]) } else { json!([needs]) }}]);
+        fs::create_dir_all(root.join(id)).unwrap();
+        fs::write(root.join(id).join("modinfo.json"), info.to_string()).unwrap();
+    }
+    let packs = ["--mods-dir", "packs"];
+    let start = ["--mods", "addon", "--save", SAVE, "--replay", "d"];
+    let game = crt.replay(&[&packs[..], &start].concat());
+    let resume = ["--load", SAVE, "--replay", ""];
+    assert_eq!(game, crt.replay(&[&packs[..], &resume].concat()));
+    // The standard directory lies beside the core and lacks the two mods.
+    let standard = root.join("mods");
+    fs::create_dir_all(standard.join("core")).unwrap();
+    let info = "core/modinfo.json";
+    fs::copy(root.join(info), standard.join(info)).unwrap();
+    let refused = |args: &[&str]| {
+        let out = crt.run(args);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let english = refused(&[&["--lang", "en"], &resume[..]].concat());
+    let both = "mods base, addon are not installed";
+    assert!(english.contains(both), "{english}");
+    assert!(
+        english.contains("name the same directory again"),
+        "{english}"
+    );
+    let korean = refused(&resume);
+    for text in [&english, &korean] {
+        assert!(text.contains("--mods-dir"), "{text}");
+        assert!(!text.contains("dependency"), "{text}");
+    }
+    assert!(korean.contains("모드 base, addon이(가)"), "{korean}");
+    assert!(
+        korean.contains("같은 디렉터리를 다시 지정하세요"),
+        "{korean}"
+    );
+    fs::remove_dir_all(standard).unwrap();
+    fs::remove_dir_all(root.join("base")).unwrap();
+    let resume = [&["--lang", "en"], &packs[..], &resume].concat();
+    let broken = refused(&resume);
+    assert!(
+        broken.contains("packs must lie beside the BN JSON directory"),
+        "{broken}"
+    );
 }
 
 /// The default build reads mod JSON but cannot process Lua authorization.

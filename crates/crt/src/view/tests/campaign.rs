@@ -5,6 +5,7 @@ mod community;
 mod crafting;
 mod flames;
 mod homestead;
+mod item_names;
 mod levels;
 mod masks;
 mod mobility;

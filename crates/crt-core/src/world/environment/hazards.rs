@@ -1,7 +1,8 @@
 //! BN map::player_in_field. Roll each contact from the absolute turn and
 //! field kind so changing action length never changes the next exposure.
 use super::{
-    ensure, Deserialize, Environment, FieldKind, Random, Result, Serialize, ThermalPart, World,
+    ensure, Deserialize, Environment, EnvironmentalHarm, FieldKind, Random, Result, Serialize,
+    ThermalPart, World,
 };
 use crate::{BodyPart, DamageType, DamageUnit, Posture};
 use FieldKind::{Acid, ColdAir, Electricity, Fire, FungalHaze};
@@ -284,7 +285,7 @@ impl World<'_> {
     fn contact_hit(
         &mut self,
         region: ThermalPart,
-        kind: DamageType,
+        harm: EnvironmentalHarm,
         amount: u16,
         rng: &mut Random,
     ) -> u16 {
@@ -292,6 +293,7 @@ impl World<'_> {
             return 0;
         }
         let part = region.main();
+        let kind = harm.kind();
         let mut unit = DamageUnit {
             kind,
             amount,
@@ -307,7 +309,7 @@ impl World<'_> {
             .amount
             .min(self.injuries().expect("combat").part(part).hp);
         if lost > 0 {
-            self.receive_units(part, [(kind, unit.amount)], false);
+            self.suffer(part, harm, unit.amount);
         }
         lost
     }
@@ -331,7 +333,7 @@ impl World<'_> {
             let raw = roll(&mut rng, 1, (scale + u16::from(level)) / 2);
             let (resist, env) = self.acid_gear(region);
             if resist < raw {
-                self.contact_hit(region, DamageType::Acid, raw, &mut rng);
+                self.contact_hit(region, EnvironmentalHarm::Acid, raw, &mut rng);
             }
             if sticky && penetrates(&mut rng, 2 + u16::from(level), env) {
                 let duration = roll(&mut rng, 2, 1 + u16::from(level)) as u8;
@@ -372,7 +374,7 @@ impl World<'_> {
             let intensity = (*timer / 5).clamp(1, 5);
             *timer -= 1;
             if self.hp > 0 && rng.below(10) < u64::from(intensity) {
-                self.receive_units(region.main(), [(DamageType::Acid, 1)], false);
+                self.suffer(region.main(), EnvironmentalHarm::Acid, 1);
             }
         }
     }
@@ -442,7 +444,7 @@ impl World<'_> {
             };
             for &region in regions {
                 let raw = roll(&mut rng, u16::from(fire), 3 * u16::from(fire) + 3);
-                self.contact_hit(region, DamageType::Heat, raw, &mut rng);
+                self.contact_hit(region, EnvironmentalHarm::Heat, raw, &mut rng);
             }
         }
         let electric = self.contact_intensity(Electricity);
@@ -451,7 +453,7 @@ impl World<'_> {
             let mut lost = 0;
             for region in MAIN {
                 let raw = roll(&mut rng, 1, u16::from(electric));
-                lost += self.contact_hit(region, DamageType::Electric, raw, &mut rng);
+                lost += self.contact_hit(region, EnvironmentalHarm::Electricity, raw, &mut rng);
             }
             if lost > 0 && self.has_mutation("ELECTRORECEPTORS") {
                 self.spell_pain(-i64::from(lost / 2));

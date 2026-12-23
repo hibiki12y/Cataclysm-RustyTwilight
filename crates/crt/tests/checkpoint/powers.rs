@@ -567,7 +567,10 @@ fn arcana_summons_resume_without_duplicate_cats() {
     let pending = crt.replay(&[&start[..], &["--replay", "w0m.0s.0s.0s", "--save", SAVE]].concat());
     assert_eq!(pending["powers_menu"]["product"], "mon_cat");
     assert_eq!(pending["powers_menu"]["spell"], "summon_cats");
-    assert_eq!(pending["powers"]["magic"]["arcana"]["summons"], json!([]));
+    let arcana = &pending["powers"]["magic"]["arcana"];
+    assert_eq!(arcana["summons"], json!([]));
+    // A new campaign knows the four spells that came with rule wave 1.
+    assert_eq!(arcana["supported"], 184);
     let live = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "cat.json"]);
     let cats = live["powers"]["magic"]["arcana"]["summons"]
         .as_array()

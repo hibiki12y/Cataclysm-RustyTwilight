@@ -1396,8 +1396,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.state
             .as_ref()
-            .and_then(|state| state.message())
-            .map_or(true, |message| lists && message.valid()),
+            .map_or(true, |state| state.messages().all(|m| lists && m.valid())),
         "invalid saved report"
     );
     let plain = if lists {

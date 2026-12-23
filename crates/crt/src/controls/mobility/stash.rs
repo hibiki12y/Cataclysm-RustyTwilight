@@ -168,11 +168,11 @@ impl super::Session<'_> {
         self.mission.clear_work_reports();
         self.mission.last = None;
         self.cancel();
-        self.notice = Some(notice);
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.extend(['_', command]);
         self.commit_commands();
+        self.announce(notice);
         Ok(())
     }
 }

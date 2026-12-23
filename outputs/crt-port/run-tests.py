@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the workspace tests once and run them in parallel processes.
 Executables with many tests are split into shards, and every listed test runs exactly once.
+An ignored (extended) test can take minutes, so each gets a process and the whole --timeout for itself.
 
 Usage: run-tests.py [--timeout S] [cargo test selection] [FILTER...] [-- --ignored | --include-ignored]
   run-tests.py                                             the whole workspace
@@ -49,7 +50,7 @@ for arg in row:
     select += [arg, value]
 share = jobs.take()
 os.nice(5)
-opt.j = max(opt.j or 4, share // 2)
+opt.j = max(opt.j or 4, share if which == ["--ignored"] else share // 2)  # an extended test uses one thread
 start = time.time()
 build = subprocess.run(
     ["cargo", "test", "--locked", "--no-run", "--message-format=json", *(select if {a.split("=")[0] for a in select} & {"-p", "--package", "--workspace", "--manifest-path"} else ["--workspace", *select])],
@@ -67,7 +68,8 @@ for line in build.stdout.splitlines():
         bins.append((row["target"]["name"], row["executable"], str(pathlib.Path(row["manifest_path"]).parent)))
 print(f"build {time.time() - start:.0f}s, {len(bins)} test executables", flush=True)
 
-# Seconds per test of each executable in earlier runs. Slow executables get smaller shards and start first.
+# Seconds per test of each executable, and of each extended test, in earlier runs.
+# Slow executables get smaller shards and start first. An extended test without a time starts before all others.
 SHARD, SECONDS = 24, 20
 PACE = pathlib.Path(json.loads((jobs.HERE / "packages.json").read_text())["policy"]["root"]) / "jobs" / "pace.json"
 try:
@@ -77,15 +79,20 @@ except (OSError, ValueError):
 
 def shards(item):
     name, exe, cwd = item
-    listed = subprocess.run([exe, "--list", "--format", "terse", *which], cwd=cwd, text=True, check=True, stdout=subprocess.PIPE).stdout
-    tests = [l[:-len(": test")] for l in listed.splitlines() if l.endswith(": test")]
+    def listed(*flags):
+        out = subprocess.run([exe, "--list", "--format", "terse", *flags], cwd=cwd, text=True, check=True, stdout=subprocess.PIPE).stdout
+        return [l[:-len(": test")] for l in out.splitlines() if l.endswith(": test")]
+    tests = listed(*which)
     if name in only and name not in whole:
         tests = [t for t in tests if t.startswith(tuple(only[name]))]
     if filters:
         tests = [t for t in tests if any(f in t for f in filters)]
+    extended = set(listed("--ignored")) if which else set()
+    alone = [(f"{name} {t}", exe, cwd, [t]) for t in tests if t in extended]
+    tests = [t for t in tests if t not in extended]
     size = min(SHARD, max(2, int(SECONDS / pace[name]))) if pace.get(name) else SHARD
     parts = max(1, -(-len(tests) // size))
-    return [(name, exe, cwd, tests[i::parts]) for i in range(parts)] if tests else []
+    return alone + ([(name, exe, cwd, tests[i::parts]) for i in range(parts)] if tests else [])
 
 def run(item):
     name, exe, cwd, tests = item
@@ -103,7 +110,7 @@ def run(item):
 
 t = time.time(); failed = ignored = 0; slow = []; spent = {}
 with cf.ThreadPoolExecutor(opt.j) as pool:
-    work = sorted((w for part in pool.map(shards, bins) for w in part), key=lambda w: -len(w[3]) * pace.get(w[0], 1))
+    work = sorted((w for part in pool.map(shards, bins) for w in part), key=lambda w: -len(w[3]) * pace.get(w[0], opt.timeout if " " in w[0] else 1))
     total = sum(len(w[3]) for w in work)
     for (name, _, _, tests), (_, code, out, took) in zip(work, pool.map(run, work)):
         slow.append((took, name))

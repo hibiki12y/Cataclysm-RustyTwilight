@@ -120,6 +120,16 @@ impl NativeItemState {
         (self != Self::default()).then_some(self)
     }
 
+    /// The name that somebody gave this item, as BN wrote it.
+    pub fn label(&self) -> Option<&str> {
+        self.vars.get("item_label").map(String::as_str)
+    }
+
+    /// The note that somebody attached to this item, as BN wrote it.
+    pub fn note(&self) -> Option<&str> {
+        self.vars.get("item_note").map(String::as_str)
+    }
+
     /// Named variables of a bounded size, and no gun inside a magazine.
     pub fn valid(&self) -> bool {
         *self != Self::default()

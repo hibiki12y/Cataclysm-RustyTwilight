@@ -37,7 +37,7 @@ pub use catalog::{
 pub use catalog::{
     AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
 };
-pub use catalog::{GameOption, GameOptions, OptionValue};
+pub use catalog::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
 pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
@@ -47,8 +47,8 @@ pub use world::{
     ArmorDamage, AttackPath, AttackReport, AttackSource, BatteryState, BnSave, BodyTemperature,
     BotPayment, BuildActivity, BuildReport, BurstReport, ButcheryReport, CellRecharge,
     CombatCondition, CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, DeployedRobot,
-    Disease, EffectSymptoms, EnvironmentalProtection, EquipmentBlock, Exposure, FlameDeath,
-    FlameOutcome, FoodState, FoodStorage, FoodTemperature, Freshness, FungalInfection,
+    Disease, EffectSymptoms, EnvironmentalHarm, EnvironmentalProtection, EquipmentBlock, Exposure,
+    FlameDeath, FlameOutcome, FoodState, FoodStorage, FoodTemperature, Freshness, FungalInfection,
     FungicideTaste, GasMask, GridPower, GunCondition, GunEvent, GunFailure, GunModDamage,
     GunModFailure, GunModKit, GunModOdds, Gunshot, HitResult, HordeSighting, Infestation, Injuries,
     InjuryKind, Item, ItemInstance, LeashAction, LeashState, LiquidStack, Livestock, Load,

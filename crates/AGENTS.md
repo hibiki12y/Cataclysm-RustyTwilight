@@ -700,6 +700,8 @@
 - Read a mod option through `Catalog::options` and add its name to
   `APPLIED` together with the rule. Do not refuse a loosely typed row:
   older modded saves hold them.
+- A new warning in `crt-core/src/world/bn_save` needs its Korean text in
+  `crt/src/compat/warnings.rs`. Never reword an old one: saves keep it.
 - A rule that starts to use `Mutation::traits` calls
   `Catalog::check_mutation_traits` when it is enabled and binds the fields
   it reads to its own fingerprint. A spell effect opens with its wave in
@@ -716,6 +718,8 @@
   or a drawing branch. `choose` checks everything itself, because a replay
   calls it without an open list, and returns `Step::Changed` only when the
   game changed. Report with `Session::tell` and never with a new `Notice`.
+  An older action that shows a `Notice` calls `Session::announce` after it is
+  recorded, so that a save keeps the words.
   Its row ids start at 1. `crt/src/controls/panels/tests.rs` has an example.
 - A restart needs two commands: `Restart` opens the question and only
   `Answer { yes: true }` restarts. While it is open, every key except Y only

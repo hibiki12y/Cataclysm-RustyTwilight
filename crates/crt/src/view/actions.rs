@@ -1,7 +1,7 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
 use super::{panels, Language, Mode, Session};
 use crate::client::Command;
-use crt_core::overmap::Vertical;
+use crt_core::{overmap::Vertical, Scan};
 use serde::Serialize;
 
 /// A button. `key` is the shortcut to print on it, and `pick` is what to
@@ -459,7 +459,30 @@ impl Language {
                 }
                 actions
             }
-            Mode::Rest if world.needs().is_some() => vec![('z', tr("수면 전환", "Sleep"))],
+            Mode::Rest => {
+                let sleep = if game.sleeping {
+                    tr("대기로 전환", "Wait instead")
+                } else {
+                    tr("수면 전환", "Sleep")
+                };
+                self.waits()
+                    .into_iter()
+                    .filter(|&(key, _)| game.wait_moves(key).is_some())
+                    .chain(world.needs().map(|_| ('z', sleep)))
+                    .collect()
+            }
+            Mode::Treat => crate::controls::treatment_choices()
+                .map(|(key, part)| (key, self.body_part(part)))
+                .collect(),
+            Mode::Weather => [
+                (Scan::Ground, 'g', tr("지면 측정", "Scan ground")),
+                (Scan::Body, 's', tr("몸 측정", "Scan body")),
+                (Scan::Implant, 'b', tr("체내 선량계", "Dosimeter")),
+            ]
+            .into_iter()
+            .filter(|&(scan, ..)| world.scan_cost(scan).is_some())
+            .map(|(_, key, label)| (key, label))
+            .collect(),
 
             #[cfg(feature = "lua")]
             Mode::Character if game.lua_skill_selection().is_some() => vec![

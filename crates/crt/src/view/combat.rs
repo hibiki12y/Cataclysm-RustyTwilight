@@ -444,13 +444,13 @@ impl View {
                     }
                 }
                 if world.last_weapon_wear().is_some() && lines.len() < 16 {
-                    lines.push(self.pickup_line(game, cols));
+                    lines.extend(self.action_line(game, cols));
                 }
             }
             Some(CombatPage::Armor(events)) => {
                 lines.push(self.paint(AMBER, line(tr("방어구 손상", "ARMOR DAMAGE"))));
                 for event in events {
-                    let (_, name) = self.item(game, event.item);
+                    let name = self.name_of(game, Some(event.id), event.item);
                     let state = if event.destroyed {
                         tr("파괴", "Destroyed").to_owned()
                     } else {

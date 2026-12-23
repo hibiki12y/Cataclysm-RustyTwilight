@@ -8,6 +8,7 @@ mod creation;
 mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
+mod hazard;
 mod messages;
 mod mission;
 mod mod_notice;
@@ -19,6 +20,7 @@ mod view;
 
 use std::collections::hash_map::RandomState;
 use std::env;
+use std::ffi::OsString;
 use std::hash::BuildHasher;
 use std::io::{self, IsTerminal, Write};
 use std::mem::ManuallyDrop;
@@ -27,6 +29,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
+use compat::Notice;
 use controls::{Mode, Session};
 use mission::{InjuryStart, Mission, Phase, PickupMode, ShelterKit, Start, Wound};
 use view::{Language, SpawnFormat, View};
@@ -60,7 +63,8 @@ const HELP: &str =
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
                    A BN import uses the mods.json of its world without this option.
-  --mods-dir PATH  Use a mods directory beside the selected BN JSON core.
+  --mods-dir PATH  Use this directory in place of the standard mods directory. It
+                   must lie beside the BN JSON core and hold every mod, also bn.
   --include-obsolete  Include hidden mods in a query or new selection.
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
                    Use --campaign or --survival. Repeat the same list on --load.
@@ -478,7 +482,23 @@ fn replay_file(path: &Path) -> Result<String> {
     Ok(text)
 }
 
+/// The arguments are read in order, but a refusal of an earlier one also has
+/// to use the language of a later --lang.
+fn spoken(args: impl Iterator<Item = OsString>) -> Language {
+    let args = args.collect::<Vec<_>>();
+    let named = args.windows(2).rev().find_map(|pair| {
+        let flag = pair[0].to_str().filter(|flag| *flag == "--lang");
+        flag.and_then(|_| Language::named(pair[1].to_str()?))
+    });
+    named.unwrap_or_default()
+}
+
 fn main() -> Result<()> {
+    let language = spoken(env::args_os());
+    run().map_err(|e| compat::translate(e, language))
+}
+
+fn run() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
     #[cfg(feature = "graphics")]
@@ -605,11 +625,11 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--lang") => {
-                language = match args.next().as_deref().and_then(|v| v.to_str()) {
-                    Some("en") => Language::En,
-                    Some("ko") => Language::Ko,
-                    _ => bail!("--lang requires ko or en"),
-                };
+                let name = args.next();
+                language = name
+                    .as_deref()
+                    .and_then(|v| Language::named(v.to_str()?))
+                    .context("--lang requires ko or en")?;
                 continue;
             }
             Some(flag @ ("--manual-pickup" | "--dangerous-pickups")) => {
@@ -688,22 +708,13 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--hazard") => {
-                ensure!(hazard.is_none(), "--hazard can only be used once");
-                let text = args
-                    .next()
-                    .and_then(|s| s.into_string().ok())
-                    .context("--hazard requires FIELD:INTENSITY")?;
-                let (id, level) = text
-                    .split_once(':')
-                    .context("--hazard requires FIELD:INTENSITY")?;
-                let field = serde_json::from_value::<crt_core::FieldKind>(serde_json::json!(id))
-                    .context("unknown hazard field")?;
-                let intensity = level
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|n| (1..=3).contains(n))
-                    .context("hazard intensity must be 1-3")?;
-                hazard = Some((field, intensity));
+                if hazard.replace(hazard::parse(args.next())?).is_some() {
+                    return Err(Notice::new(
+                        "--hazard는 한 번만 쓸 수 있습니다",
+                        "--hazard can only be used once",
+                    )
+                    .into());
+                }
                 continue;
             }
             Some("--wound") => {
@@ -1117,7 +1128,13 @@ fn main() -> Result<()> {
         !ranged || survival || matches!(command, Command::ItemInfo(_)),
         "--ranged requires --survival, --encounter or --item-info"
     );
-    ensure!(hazard.is_none() || campaign, "--hazard requires --campaign");
+    if hazard.is_some() && !campaign {
+        return Err(Notice::new(
+            "--hazard는 --campaign과 함께 써야 합니다",
+            "--hazard requires --campaign",
+        )
+        .into());
+    }
     let ranged = campaign || ranged || ranged_kit.is_some();
     let combat = combat || ranged;
     let inspect = matches!(command, Command::ItemInfo(_) | Command::MonsterInfo(_));
@@ -1221,6 +1238,7 @@ fn main() -> Result<()> {
                 Command::ModInfo(id) => Some(id),
                 _ => None,
             },
+            language,
         );
     }
     if survival {
@@ -1261,7 +1279,14 @@ fn main() -> Result<()> {
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
-    let plan = compatibility.plan(&data_dir, saved.as_ref(), language)?;
+    let choice = compatibility.choose(&data_dir, saved.as_ref(), language)?;
+    if matches!(
+        command,
+        Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap
+    ) {
+        choice.print(&compatibility, language);
+    }
+    let plan = choice.plan;
     let load_maps = || match &plan {
         Some(plan) => {
             let pair = plan.load_with_maps()?;
@@ -1803,6 +1828,9 @@ fn main() -> Result<()> {
                         )
                     })?,
                 None => {
+                    if let Some(hazard) = hazard {
+                        hazard::check(hazard, &data)?;
+                    }
                     let imported = compatibility.read_import(&data)?;
                     let mut game = Start {
                         bn_import: imported.as_ref(),
@@ -1811,7 +1839,8 @@ fn main() -> Result<()> {
                     .prepare(&data, maps)?;
                     if let Some(save) = &imported {
                         for warning in save.warnings() {
-                            eprintln!("BN import: {warning}");
+                            let source = language.text("BN 가져오기", "BN import");
+                            eprintln!("{source}: {}", compat::import_warning(warning, language));
                         }
                     }
                     let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
@@ -2706,7 +2735,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 "installed": w.installed_bionics().map(|(b,n)|json!({
                     "id":b.id,"count":n,"active":w.bionic_active(&b.id)
                 })).collect::<Vec<_>>(),
-                "report": game.campaign.as_ref().and_then(|c| c.powers_report)
+                "report": game.campaign.as_ref().and_then(|c| c.powers_report.as_ref())
             });
             if w.mutation_powers_enabled() {
                 result["powers"]["abilities"] = json!(w
@@ -2764,7 +2793,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     magic["effects"] = json!(w.spell_effects());
                     if w.arcana_enabled() {
                         magic["arcana"] = json!({
-                            "supported":w.map().catalog().spells().filter(|s|s.supported()).count(),
+                            "supported":w.playable_spells().count(),
                             "allies": w.npcs().filter(|n| !w.companion_spells(n.id).is_empty()).map(|n|json!({"id":n.id,"effects":w.companion_spells(n.id)})).collect::<Vec<_>>(),
                             "creations":w.instances().filter_map(|it|Some(json!({"instance":it.id,"effect":w.conjuration(it.id)?}))).collect::<Vec<_>>(),
                             "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&w.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()

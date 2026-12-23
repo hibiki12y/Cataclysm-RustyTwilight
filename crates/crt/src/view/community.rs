@@ -1,6 +1,6 @@
 //! Show the exact physical trade row and faction balance before an action.
 
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHint, Session};
 use crate::mission::Mission;
 use crt_core::{
@@ -10,6 +10,7 @@ use crt_core::{
     },
     Point, World,
 };
+use unicode_width::UnicodeWidthStr;
 
 impl Language {
     pub(super) fn dave_reply(self, choice: crt_core::community::DaveReply) -> &'static str {
@@ -108,7 +109,6 @@ impl Language {
     }
 
     pub(super) fn native_mission_goal(self, hint: &NativeMissionHint<'_>, width: usize) -> String {
-        use unicode_width::UnicodeWidthStr;
         let location = |site: &str| match hint.destination() {
             Some([x, y, z]) => format!("{site} OMT ({x},{y}) Z{z:+}  "),
             None => String::new(),
@@ -375,12 +375,96 @@ impl Language {
     }
 }
 
+/// Write `words` behind `title` on as many lines as they need, but on `limit`
+/// at most. The last line then ends with the number of words that are missing.
+fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String> {
+    let mut lines = vec![title.to_owned()];
+    for (i, word) in words.iter().enumerate() {
+        let last = lines.len() >= limit;
+        let row = lines.last_mut().expect("the title");
+        let left = words.len() - i;
+        let more = if last && left > 1 {
+            format!(" +{}", left - 1).width()
+        } else {
+            0
+        };
+        if row.width() + 1 + word.width() + more <= width {
+            row.push_str(&format!(" {word}"));
+        } else if last {
+            row.push_str(&format!(" +{left}"));
+            break;
+        } else {
+            lines.push(format!("  {word}"));
+        }
+    }
+    lines
+}
+
 impl View {
     pub(super) fn visible_npc(&self, game: &Mission, p: Point, visible: bool) -> Option<bool> {
         if !visible || p == game.world.player() {
             return None;
         }
         game.world.npc_at(p).map(|npc| npc.hostile)
+    }
+
+    /// Everything that ails a resident at the moment, then the traits. Short
+    /// notes share a row, and no note hides another one.
+    fn resident_state(&self, world: &World, npc: &Npc, width: usize) -> Vec<String> {
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let mut notes = Vec::new();
+        if npc.webbed > 0 {
+            let note = format!(
+                "{} ×{}   {} -{}",
+                tr("거미줄 얽힘", "Webbed"),
+                npc.webbed,
+                tr("속도", "Speed"),
+                npc.web_speed_penalty()
+            );
+            notes.push((DANGER, note));
+        }
+        for (kind, left) in world.resident_conditions(npc.id) {
+            let note = format!("{} {}s", lang.combat_condition(kind), seconds(left));
+            notes.push((AMBER, note));
+        }
+        let changes = world.mission_rewards();
+        if let Some(status) = changes.and_then(|r| r.residents.get(&npc.id)) {
+            if status.infection {
+                notes.push((
+                    DANGER,
+                    tr("감염   속도 -80", "Infection   Speed -80").into(),
+                ));
+            }
+            let now = world.elapsed_moves();
+            if status.revival_until.is_some_and(|at| at > now) {
+                let note = tr("발효종 회복 중", "Sourdough starter recovering");
+                notes.push((AMBER, note.into()));
+            }
+        }
+        let traits = world.shown_resident_traits(npc.id);
+        if !traits.is_empty() {
+            let note = format!("{} {}", tr("특성", "Traits"), traits.join(", "));
+            notes.push((PALE, note));
+        }
+        let mut rows: Vec<String> = Vec::new();
+        let mut used = 0;
+        for (tint, note) in notes {
+            let note = fit_name(&note, width);
+            let size = note.width();
+            let note = self.paint(tint, note);
+            match rows.last_mut() {
+                Some(row) if used + 3 + size <= width => {
+                    row.push_str(&format!("   {note}"));
+                    used += 3 + size;
+                }
+                _ => {
+                    rows.push(format!("  {note}"));
+                    used = size;
+                }
+            }
+        }
+        rows
     }
 
     pub(super) fn community_feedback(&self, game: &Mission, width: usize) -> Option<String> {
@@ -1390,7 +1474,10 @@ impl View {
             return lines;
         }
         let rep = world.reputation(&npc.faction).expect("known faction");
-        let soiled = world.resident_conditions(npc.id);
+        let mut state = self.resident_state(world, npc, width);
+        if state.is_empty() {
+            state.push(rule.clone());
+        }
         let mut lines = vec![
             title,
             self.paint(
@@ -1418,52 +1505,9 @@ impl View {
                 "{}   {}   {},{}",
                 npc.faction, npc.template, npc.position.x, npc.position.y
             )),
-            if npc.webbed > 0 {
-                self.paint(
-                    DANGER,
-                    line(&format!(
-                        "{} ×{}   {} -{}",
-                        tr("거미줄 얽힘", "Webbed"),
-                        npc.webbed,
-                        tr("속도", "Speed"),
-                        npc.web_speed_penalty()
-                    )),
-                )
-            } else if !soiled.is_empty() {
-                let effects: Vec<_> = soiled
-                    .iter()
-                    .map(|(&kind, &left)| {
-                        format!("{} {}s", lang.combat_condition(kind), seconds(left))
-                    })
-                    .collect();
-                self.paint(AMBER, line(&effects.join("   ")))
-            } else if let Some(status) = world
-                .mission_rewards()
-                .and_then(|r| r.residents.get(&npc.id))
-            {
-                if status.infection {
-                    self.paint(DANGER, line(tr("감염   속도 -80", "Infection   Speed -80")))
-                } else if status
-                    .revival_until
-                    .is_some_and(|at| at > world.elapsed_moves())
-                {
-                    self.paint(
-                        AMBER,
-                        line(tr("발효종 회복 중", "Sourdough starter recovering")),
-                    )
-                } else if !status.traits.is_empty() {
-                    line(&format!(
-                        "{} {}",
-                        tr("특성", "Traits"),
-                        status.traits.iter().cloned().collect::<Vec<_>>().join(", ")
-                    ))
-                } else {
-                    rule.clone()
-                }
-            } else {
-                rule.clone()
-            },
         ];
+        let mut reserved = 14 + state.len() as u16;
+        lines.extend(state);
         if let Some(gear) = &npc.gear {
             let arm = gear
                 .weapon
@@ -1477,8 +1521,8 @@ impl View {
                 tr("소지", "Carried"),
                 gear.carried.len()
             )));
+            reserved += 1;
         }
-        let mut reserved = 15 + u16::from(npc.gear.is_some());
         if let Some(offer) = world
             .negotiation(npc.id)
             .filter(|_| menu.input == Talk || menu.input.negotiation())
@@ -1575,6 +1619,22 @@ impl View {
             )));
             reserved += 1;
         }
+        // A stock is a count without room for a label. Say why these wait.
+        let refused: Vec<_> = world
+            .instances()
+            .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
+            .filter(|it| world.npc_refuses_state(npc.id, it.id))
+            .map(|it| format!("#{}", it.id))
+            .collect();
+        if !refused.is_empty() {
+            let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
+            // Leave three rows for the goods themselves.
+            let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
+            for text in wrap(title, &refused, width, limit) {
+                lines.push(self.paint(DIM, line(&text)));
+                reserved += 1;
+            }
+        }
         let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
             let goods = menu.goods(world, npc);
@@ -1596,7 +1656,10 @@ impl View {
                         "{marker} {}   {price}{id}×{}  {}",
                         i + 1,
                         row.quantity,
-                        row.name
+                        match row.physical {
+                            Some(id) => self.own_name(world, id, &row.name).to_string(),
+                            None => row.name.clone(),
+                        }
                     )),
                 ));
             }
@@ -1943,5 +2006,32 @@ impl View {
             close,
         ]);
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trader can refuse hundreds of items. No line may be wider than the
+    /// screen, and shown and missing words must add up for every limit.
+    #[test]
+    fn a_wrapped_list_counts_what_is_missing() {
+        let words: Vec<_> = (1..=120).map(|n| format!("#{n}")).collect();
+        for (limit, width) in [(1, 20), (2, 33), (3, 52), (100, 20)] {
+            let lines = wrap("title:", &words, width, limit);
+            assert!(lines.len() <= limit);
+            assert!(lines.iter().all(|row| row.width() <= width), "{lines:?}");
+            let text = lines.join(" ");
+            let shown = text.split_whitespace().filter(|w| w.starts_with('#'));
+            let missing = text.split_once('+').map_or(0, |(_, n)| n.parse().unwrap());
+            assert_eq!(shown.count() + missing, words.len(), "{lines:?}");
+            assert_eq!(missing == 0, limit == 100);
+        }
+        let two = &words[..2];
+        assert_eq!(wrap("t:", two, 8, 1), ["t: #1 #2"]);
+        assert_eq!(wrap("t:", two, 8, 2), ["t: #1 #2"]);
+        assert_eq!(wrap("t:", two, 7, 2), ["t: #1", "  #2"]);
+        assert_eq!(wrap("t:", two, 7, 1), ["t: +2"]);
     }
 }

@@ -1,5 +1,5 @@
 //! Training requirements stay visible even when the pet cannot start a lesson.
-use super::{fit_name, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{fit_name, told, Language, Session, Told, Tone, View, AMBER, DIM, MINT, RUST, WATER};
 use crate::view::seconds;
 use crt_core::PetTrainingReport;
 
@@ -28,12 +28,12 @@ impl Language {
 }
 
 impl View {
-    pub(in crate::view) fn training_feedback(&self, report: PetTrainingReport) -> String {
+    pub(in crate::view) fn training_feedback(&self, report: PetTrainingReport) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
         let elapsed = seconds(u64::from(report.elapsed_moves));
         if !report.finished {
-            return self.paint(
-                AMBER,
+            return told(
+                Tone::Warn,
                 format!(
                     " {}   {elapsed}s   {} {}",
                     tr("훈련 중단", "Training paused"),
@@ -43,11 +43,11 @@ impl View {
             );
         }
         let (color, result) = if report.success {
-            (MINT, tr("훈련 성공", "Training succeeded"))
+            (Tone::Good, tr("훈련 성공", "Training succeeded"))
         } else {
-            (DANGER, tr("훈련 실패", "Training failed"))
+            (Tone::Danger, tr("훈련 실패", "Training failed"))
         };
-        self.paint(
+        told(
             color,
             format!(
                 " {result}   {elapsed}s   Lv {}/{}   {} {}",

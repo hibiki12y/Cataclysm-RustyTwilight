@@ -16,7 +16,9 @@ mod items;
 mod maintenance;
 pub(crate) mod marks;
 mod mobility;
+pub(crate) mod names;
 mod needs;
+pub(crate) mod notices;
 pub(crate) mod panels;
 mod powers;
 mod preview;
@@ -75,6 +77,15 @@ pub enum Language {
 }
 
 impl Language {
+    /// The value of --lang.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "ko" => Some(Self::Ko),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+
     pub fn text<'a>(self, ko: &'a str, en: &'a str) -> &'a str {
         match self {
             Self::Ko => ko,
@@ -100,7 +111,7 @@ pub struct View {
     pub color: bool,
 }
 
-fn seconds(moves: u64) -> String {
+pub(crate) fn seconds(moves: u64) -> String {
     let rate = u64::from(MOVES_PER_TURN);
     format!("{}.{:02}", moves / rate, moves % rate)
 }
@@ -156,15 +167,6 @@ fn fit_name(name: &str, width: usize) -> String {
 }
 
 impl View {
-    /// BN item::tname shows an inactive robot's label in place of the
-    /// type name.
-    fn instance_name<'a>(&self, game: &'a Mission, it: crt_core::ItemInstance) -> &'a str {
-        game.world
-            .robot_item(it.id)
-            .and_then(|state| state.label.as_deref())
-            .unwrap_or_else(|| self.item(game, it.kind).1)
-    }
-
     /// Map, pickup report and equipment shortcuts share the same glyphs.
     fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {
@@ -610,38 +612,80 @@ impl View {
         Some(self.paint(color, fit_name(&status, usize::from(cols))))
     }
 
+    /// The row below the map. A storm has it to itself when the last action
+    /// left nothing to tell. Otherwise it is noted behind the other report.
+    fn event_line(&self, session: &Session, cols: u16) -> String {
+        let game = &session.mission;
+        let report = |cols| {
+            let news = self
+                .gun_warning(game, cols)
+                .or_else(|| self.flame_line(game, cols))
+                .or_else(|| self.temporary_ally(game, cols))
+                .or_else(|| self.action_line(game, cols));
+            // Pursuers stay on this row for many steps. Leave them beside it.
+            match (news, self.owned_ground(game, cols)) {
+                (Some(news), Some(owner))
+                    if painted_width(&news) + painted_width(&owner) <= usize::from(cols) =>
+                {
+                    Some(news + &owner)
+                }
+                (news, owner) => news.or(owner),
+            }
+        };
+        let storm = self.storm_news(session).filter(|_| !game.phase.finished());
+        let Some([line, note]) = storm else {
+            return report(cols).unwrap_or_else(|| self.supplies_line(game, cols));
+        };
+        let room = cols.saturating_sub(painted_width(&note) as u16);
+        report(room).map_or(line, |text| text + &note)
+    }
+
+    /// Items on the ground of a faction stay there when the survivor steps on
+    /// them. Say whose they are, or the pickup seems to have failed.
+    fn owned_ground(&self, game: &Mission, cols: u16) -> Option<String> {
+        if game.phase.finished() {
+            return None;
+        }
+        let owner = game.world.pickup_barred_by()?;
+        let text = match self.language {
+            Language::Ko => format!("  [,] 줍기   {owner} 소유"),
+            Language::En => format!("  [,] Take   Owner {owner}"),
+        };
+        Some(self.paint(AMBER, fit_name(&text, usize::from(cols))))
+    }
+
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
-    fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+    fn action_line(&self, game: &Mission, cols: u16) -> Option<String> {
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return format!("  {feedback}");
+            return Some(format!("  {feedback}"));
         }
         if let Some(feedback) = self.vehicle_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.community_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.powers_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.tactics_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.homestead_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(&id) = game.world.last_rust().first() {
             if let Some(item) = game.world.instance(id) {
                 let action = self.language.text("바닷물 부식", "Salt water corrosion");
-                let (_, name) = self.item(game, item.kind);
-                return self.paint(
+                let name = self.instance_name(game, item);
+                return Some(self.paint(
                     PINK,
                     fit_name(&format!("  #{id}  {action}  {name}"), usize::from(cols)),
-                );
+                ));
             }
         }
         if let Some(event) = game.world.last_weapon_wear() {
@@ -669,81 +713,34 @@ impl View {
             } else {
                 DANGER
             };
-            let (_, name) = self.item(game, event.kind);
-            return self.paint(
+            let name = self.name_of(game, Some(event.id), event.kind);
+            return Some(self.paint(
                 color,
                 fit_name(&format!("{status}   {name}"), usize::from(cols)),
-            );
+            ));
         }
-        let stacks = game.world.last_pickups();
+        let stacks = self.pickups(game);
         if stacks.is_empty() {
             if let Some(impact) = self.impact_line(game, cols) {
-                return impact;
+                return Some(impact);
             }
             if let Some(summary) = self.combat_summary(game, cols) {
-                return summary;
+                return Some(summary);
             }
         }
         if stacks.is_empty()
             || (stacks.len() == 1
                 && !game.world.stopped_running()
-                && !matches!(stacks[0].0, Item::Dynamic(_)))
+                && !stacks[0].own
+                && !matches!(stacks[0].kind, Item::Dynamic(_)))
         {
-            if game.phase.finished() {
-                return String::new();
-            }
-            if let Some(line) = self.storm_line(game, cols) {
-                return line;
-            }
-            let nearby = game
-                .world
-                .instances()
-                .filter(|it| {
-                    it.position
-                        .is_some_and(|pos| game.world.can_access_items(pos))
-                })
-                .count();
-            if game.world.ranged_enabled() {
-                return self.ranged_supplies(game, nearby, cols);
-            }
-            let mode = if game.world.manual_pickup() {
-                self.language.text("수동", "Manual")
-            } else {
-                self.language.text("자동", "Auto")
-            };
-            if mapgen_area(game) && game.world.injuries().is_none() {
-                let carried = game
-                    .world
-                    .instances()
-                    .filter(|it| it.position.is_none())
-                    .count();
-                return self.paint(
-                    DIM,
-                    format!(
-                        "  {mode}   {} {nearby}   {} {carried}",
-                        self.language.text("주변 물건", "Nearby"),
-                        self.language.text("소지품", "Carried")
-                    ),
-                );
-            }
-            return self.paint(
-                DIM,
-                format!(
-                    "  {mode}   [,] {} {nearby}   [;] {}",
-                    self.language.text("주변", "Nearby"),
-                    if game.survival {
-                        self.language.text("내려놓기·장착", "Drop / equip")
-                    } else {
-                        self.language.text("내려놓기", "Drop")
-                    }
-                ),
-            );
+            return None;
         }
         let mut names = String::new();
         let mut icons = String::new();
-        for (index, &(item, count)) in stacks.iter().enumerate() {
-            let (symbol, name) = self.item(game, item);
-            let name = fit_name(name, usize::from(cols).saturating_sub(13));
+        for (index, stack) in stacks.iter().enumerate() {
+            let (symbol, count) = (stack.symbol, stack.count);
+            let name = stack.name.fit(usize::from(cols).saturating_sub(13));
             let entry = format!("  {symbol} {name} × {count}");
             if mapgen_area(game) {
                 // Several pieces of clothing can share one glyph. Keep the first
@@ -764,7 +761,57 @@ impl View {
         } else {
             fit_name(&icons, usize::from(cols))
         };
-        self.paint(MINT, line)
+        Some(self.paint(MINT, line))
+    }
+
+    /// What lies nearby, while there is nothing to report.
+    fn supplies_line(&self, game: &Mission, cols: u16) -> String {
+        if game.phase.finished() {
+            return String::new();
+        }
+        let nearby = game
+            .world
+            .instances()
+            .filter(|it| {
+                it.position
+                    .is_some_and(|pos| game.world.can_access_items(pos))
+            })
+            .count();
+        if game.world.ranged_enabled() {
+            return self.ranged_supplies(game, nearby, cols);
+        }
+        let mode = if game.world.manual_pickup() {
+            self.language.text("수동", "Manual")
+        } else {
+            self.language.text("자동", "Auto")
+        };
+        if mapgen_area(game) && game.world.injuries().is_none() {
+            let carried = game
+                .world
+                .instances()
+                .filter(|it| it.position.is_none())
+                .count();
+            return self.paint(
+                DIM,
+                format!(
+                    "  {mode}   {} {nearby}   {} {carried}",
+                    self.language.text("주변 물건", "Nearby"),
+                    self.language.text("소지품", "Carried")
+                ),
+            );
+        }
+        self.paint(
+            DIM,
+            format!(
+                "  {mode}   [,] {} {nearby}   [;] {}",
+                self.language.text("주변", "Nearby"),
+                if game.survival {
+                    self.language.text("내려놓기·장착", "Drop / equip")
+                } else {
+                    self.language.text("내려놓기", "Drop")
+                }
+            ),
+        )
     }
 
     /// Keep the preview and the outcome after confirming a failed operation in sync.
@@ -938,16 +985,20 @@ impl View {
             )
             .into();
         }
-        // Like an outcome: a danger comes first, and wounds are added.
+        let since = session.action_start() / u64::from(MOVES_PER_TURN);
+        let faded = self.faded(game, since).unwrap_or_default();
+        // Like an outcome: a danger comes first. Vanished items and wounds are added.
         if let Some(report) = &session.report {
             let text = plain(&report.line(self.language));
-            let room = usize::from(cols).saturating_sub(1);
+            let room = usize::from(cols).saturating_sub(1 + faded.width());
             if taken > 0 && text.width() + wound.width() + guard.width() > room {
                 wound = format!("  @-{taken}");
             }
             let text = fit_name(&text, room.saturating_sub(wound.width() + guard.width()));
             let text = self.paint(report.tone().ink(), text);
-            return format!("{text}{}", wounds(&wound));
+            let faded = Some(faded).filter(|text| !text.is_empty());
+            let faded = faded.map_or_else(String::new, |text| self.paint(AMBER, text));
+            return format!("{text}{faded}{}", wounds(&wound));
         }
         if session.mode == Mode::Move
             && !game.phase.finished()
@@ -980,6 +1031,10 @@ impl View {
                     "Moving the cursor takes no time.",
                 )
                 .into();
+            }
+            // Crafting and the lists report on the row above.
+            if !faded.is_empty() {
+                return self.paint(AMBER, faded.trim_start());
             }
             if game.world.magic_enabled() {
                 return tr(
@@ -1317,8 +1372,6 @@ impl View {
             | Outcome::Removed(_)
             | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
-        let since =
-            game.world.elapsed_moves().saturating_sub(cost) / u64::from(crt_core::MOVES_PER_TURN);
         let symptoms = game.world.needs().and_then(|n| n.infestation);
         let (color, effect) = if symptoms.is_some_and(|p| p.last_vomit_turn > since) {
             (DANGER, tr("  구토", "  Vomited").to_owned())
@@ -1339,8 +1392,8 @@ impl View {
         };
         // Measure before adding ANSI escapes. A long strike can accumulate many blocked hits.
         let mut time = format!("  {} s", seconds(cost));
-        let width =
-            1 + text.width() + effect.width() + wound.width() + guard.width() + time.width();
+        let effects = effect.width() + faded.width();
+        let width = 1 + text.width() + effects + wound.width() + guard.width() + time.width();
         if width > usize::from(cols) {
             if taken > 0 {
                 wound = format!("  @-{taken}");
@@ -1350,14 +1403,19 @@ impl View {
         let text = fit_name(
             text,
             usize::from(cols)
-                .saturating_sub(1 + effect.width() + wound.width() + guard.width() + time.width()),
+                .saturating_sub(1 + effects + wound.width() + guard.width() + time.width()),
         );
         let effect = if effect.is_empty() {
             effect
         } else {
             self.paint(color, effect)
         };
-        format!("{text}{effect}{}{time}", wounds(&wound))
+        let faded = if faded.is_empty() {
+            faded
+        } else {
+            self.paint(AMBER, faded)
+        };
+        format!("{text}{effect}{faded}{}{time}", wounds(&wound))
     }
 
     fn guide(session: &Session, exits: &[campaign::Exit]) -> Option<Guide> {
@@ -1416,10 +1474,20 @@ impl View {
                     && game.world.can_see(z.position)
             })
             .collect();
+        let foes: Vec<_> = game
+            .world
+            .npcs()
+            .filter(|n| n.alive() && n.hostile && n.zone == game.world.active_zone())
+            .filter(|n| {
+                (left..left + width).contains(&n.position.x)
+                    && (top..top + height).contains(&n.position.y)
+                    && game.world.can_see(n.position)
+            })
+            .collect();
         let panel = match (sight, &game.valley) {
             (Some(sight), _) => self.aim_sidebar(game, sight),
             (_, _) if mapgen_area(game) => {
-                self.encounter_sidebar(session, &visible, guide.as_ref(), &exits)
+                self.encounter_sidebar(session, (&visible, &foes), guide.as_ref(), &exits)
             }
             (_, Some(valley)) => {
                 self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible)
@@ -1439,6 +1507,8 @@ impl View {
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
                 let monster = visible.iter().find(|m| m.position == pos);
+                let resident = self.visible_npc(game, pos, in_sight);
+                let someone = monster.is_some() || resident.is_some();
                 let charge = pos != player
                     && !hidden
                     && game
@@ -1456,12 +1526,10 @@ impl View {
                 let covered = vehicle || body || exit.is_some();
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))
-                    .and_then(|s| s.marker(pos, monster.is_some()))
+                    .and_then(|s| s.marker(pos, someone))
                     .or_else(|| {
                         let sign = signs.iter().rev().find(|mark| mark.at == pos)?;
-                        let occupied = monster.is_some()
-                            || pos == player
-                            || self.visible_npc(game, pos, in_sight).is_some();
+                        let occupied = someone || pos == player;
                         let danger = charge
                             || field.is_some() && game.world.harmful_field(pos)
                             || (in_sight && !covered && game.world.dangerous_trap(pos));
@@ -1479,15 +1547,15 @@ impl View {
                     } else {
                         self.paint(color, symbol)
                     });
-                } else if charge {
-                    row.push_str(&self.paint(DANGER, '^'));
-                } else if let Some(field) = field {
-                    row.push_str(&field);
-                } else if let Some(hostile) = self.visible_npc(game, pos, in_sight) {
+                } else if let Some(hostile) = resident {
                     row.push_str(&self.paint(
                         if hostile { DANGER } else { MINT },
                         if hostile { 'X' } else { 'N' },
                     ));
+                } else if charge {
+                    row.push_str(&self.paint(DANGER, '^'));
+                } else if let Some(field) = field {
+                    row.push_str(&field);
                 } else if vehicle {
                     row.push_str(&self.paint(WATER, 'V'));
                 } else if body {
@@ -1565,205 +1633,7 @@ impl View {
                 subtitle
             ),
             format!(" {}", self.objective(session, cols)),
-            match session.notice {
-                Some(Notice::Saved) => self.paint(MINT, tr(" 저장했습니다.", " Game saved.")),
-                Some(Notice::MaskPrepared { worn }) => self.paint(
-                    MINT,
-                    if worn {
-                        tr(" 필터를 준비했습니다.", " Mask filter ready.")
-                    } else {
-                        tr(
-                            " 필터를 준비했습니다. 마스크를 착용하세요.",
-                            " Filter ready. Wear the mask for protection.",
-                        )
-                    },
-                ),
-                Some(Notice::AnimalWork(report)) => self.animal_work_feedback(report),
-                Some(Notice::AnimalWorkCancelled) => self.paint(
-                    AMBER,
-                    tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),
-                ),
-                Some(Notice::RobotCard(card)) => match card.item {
-                    None => self.paint(
-                        AMBER,
-                        format!(
-                            " {}{}",
-                            self.language.security_card(card.card),
-                            tr("가 있어야 작동합니다.", " required to activate it.")
-                        ),
-                    ),
-                    Some(_) if card.mech => self.paint(
-                        MINT,
-                        tr(
-                            " 기체가 깨어나 조종석을 열었습니다.",
-                            " The mech whirs to life for a pilot.",
-                        ),
-                    ),
-                    Some(_) => self.paint(
-                        MINT,
-                        tr(
-                            " 로봇이 당신을 따라오기 시작합니다.",
-                            " The robot begins to follow you.",
-                        ),
-                    ),
-                },
-                Some(Notice::RobotDeployed(robot)) => self.paint(
-                    if robot.friendly { MINT } else { DANGER },
-                    format!(
-                        " {} · HP {}",
-                        if robot.pet {
-                            tr("반려 로봇을 배치했습니다", "Pet robot deployed")
-                        } else if robot.friendly {
-                            tr("우호 로봇을 배치했습니다", "Friendly robot deployed")
-                        } else {
-                            tr("로봇이 적대로 깨어났습니다!", "The robot turned hostile!")
-                        },
-                        robot.hp
-                    ),
-                ),
-                Some(Notice::RobotBlocked) => self.paint(
-                    AMBER,
-                    tr(
-                        " 로봇을 놓을 빈칸이 없습니다.",
-                        " No free square for the robot.",
-                    ),
-                ),
-                Some(Notice::RobotShutdown { item }) => self.paint(
-                    MINT,
-                    format!(
-                        " {}{}",
-                        tr("로봇을 껐습니다: ", "Robot deactivated: "),
-                        fit_name(self.item(&session.mission, item).1, 34)
-                    ),
-                ),
-                Some(Notice::RobotAmmo {
-                    item,
-                    count,
-                    unloaded,
-                }) => self.paint(
-                    MINT,
-                    format!(
-                        " {}{} ×{count}",
-                        if unloaded {
-                            tr("탄약 회수: ", "Unloaded: ")
-                        } else {
-                            tr("장전: ", "Reloaded: ")
-                        },
-                        fit_name(self.item(&session.mission, item).1, 34)
-                    ),
-                ),
-                Some(Notice::RobotAmmoRefused { full }) => self.paint(
-                    AMBER,
-                    if full {
-                        tr(
-                            " 로봇의 무기가 이미 가득 찼습니다.",
-                            " The robot's weapons are already fully loaded.",
-                        )
-                    } else {
-                        tr(
-                            " 장전할 호환 탄약이 없습니다.",
-                            " You don't have compatible ammo to reload it.",
-                        )
-                    },
-                ),
-                Some(Notice::BotPayment(pay)) if pay.minutes == 0 => self.paint(
-                    AMBER,
-                    tr(
-                        " 지금은 친선 관계를 연장할 수 없습니다.",
-                        " You cannot extend the friendship now.",
-                    ),
-                ),
-                Some(Notice::BotPayment(pay)) => self.paint(
-                    MINT,
-                    format!(
-                        "{}{}{}",
-                        tr(" 친선이 깊어져 ", " Friendship grows: it follows you for "),
-                        self.language.friendship_time(pay.pet_seconds.unwrap_or(0)),
-                        tr(" 동안 따라옵니다.", ".")
-                    ),
-                ),
-                Some(Notice::MechBattery(change)) => self.paint(
-                    MINT,
-                    match change {
-                        crt_core::MechAction::Insert(_) => {
-                            tr(" 로봇에 배터리를 장착했습니다.", " Mech battery installed.")
-                        }
-                        crt_core::MechAction::Remove => tr(
-                            " 배터리를 발밑에 놓았습니다.",
-                            " Battery placed at your feet.",
-                        ),
-                    },
-                ),
-                Some(Notice::PetPlay(report)) => self.play_feedback(report),
-                Some(Notice::PetTraining(report)) => self.training_feedback(report),
-                Some(Notice::PetMeal(outcome)) => self.meal_feedback(outcome),
-                Some(Notice::PetArmor(action)) => {
-                    self.paint(MINT, self.language.armor_feedback(action))
-                }
-                Some(Notice::PetStashCancelled) => self.paint(
-                    AMBER,
-                    tr(
-                        " 가방 보관 작업을 취소했습니다.",
-                        " Pet transfer cancelled.",
-                    ),
-                ),
-                Some(Notice::PetStashProgress(report)) => self.stash_progress(report),
-                Some(Notice::PetStash { stored, skipped }) => self.paint(
-                    if skipped == 0 { MINT } else { AMBER },
-                    format!(
-                        " {} {stored}   {} {skipped}",
-                        tr("가방에 넣은 묶음", "Stacks stored"),
-                        tr("제외", "Skipped")
-                    ),
-                ),
-                Some(Notice::PetBag(action)) => {
-                    self.paint(MINT, self.language.bag_feedback(action))
-                }
-                Some(Notice::PetLeash(action)) => {
-                    self.paint(MINT, self.language.leash_feedback(action))
-                }
-                Some(Notice::PetRenamed) => {
-                    self.paint(MINT, tr(" 이름을 바꿨습니다.", " Name changed."))
-                }
-                Some(Notice::PetPushed { moved: true }) => {
-                    self.paint(MINT, tr(" 한 칸 밀어냈습니다.", " Pushed one tile away."))
-                }
-                Some(Notice::PetPushed { moved: false }) => self.paint(
-                    AMBER,
-                    tr(
-                        " 밀었지만 움직이지 않았습니다.",
-                        " Pushed, but it stayed in place.",
-                    ),
-                ),
-                Some(Notice::PetOrders { docile }) => self.paint(
-                    MINT,
-                    if docile {
-                        tr(" 전투 중단을 명령했습니다.", " Ordered to ignore enemies.")
-                    } else {
-                        tr(" 전투 재개를 명령했습니다.", " Ordered to engage enemies.")
-                    },
-                ),
-                Some(Notice::DogWhistle { responded: 0 }) => self.paint(
-                    AMBER,
-                    tr(
-                        " 호루라기에 반응한 개가 없습니다.",
-                        " No dogs responded to the whistle.",
-                    ),
-                ),
-                Some(Notice::DogWhistle { responded }) => self.paint(
-                    MINT,
-                    format!(
-                        " {} {responded}",
-                        tr("호루라기에 반응한 개", "Dogs responding to whistle")
-                    ),
-                ),
-                Some(Notice::SaveFailed) => self.paint(
-                    DANGER,
-                    tr(
-                        " 저장 실패. 경로와 권한을 확인하세요.",
-                        " Save failed. Check the path and permissions.",
-                    ),
-                ),
+            match &session.notice {
                 Some(Notice::SectorGate) if !game.world.active_explosives().is_empty() => self
                     .paint(
                         DANGER,
@@ -1773,6 +1643,10 @@ impl View {
                         ),
                     ),
                 Some(Notice::SectorGate) => self.sector_hint(game, cols),
+                Some(notice) => {
+                    let (tone, text) = self.notice(game, notice);
+                    self.paint(tone.ink(), fit_name(&text, usize::from(cols)))
+                }
                 None if session.mode == Mode::Overmap
                     && game.sector_id().is_some()
                     && !game.phase.finished() =>
@@ -1898,7 +1772,8 @@ impl View {
         } else if session.mode == Mode::Character {
             lines.extend(self.character_panel(session, cols, rows));
         } else if session.mode == Mode::Weather {
-            lines.extend(self.weather_panel(game, cols));
+            let room = usize::from(rows).saturating_sub(lines.len());
+            lines.extend(self.weather_panel(game, cols, room));
         } else if session.mode == Mode::Vehicle {
             lines.extend(self.vehicle_panel(session, cols, rows));
         } else if session.mode == Mode::Community {
@@ -1976,10 +1851,7 @@ impl View {
             } else if let Some(cursor) = session.map_cursor() {
                 self.cursor_hint(game, cursor.at, cols)
             } else if session.mode == Mode::Move {
-                self.gun_warning(game, cols)
-                    .or_else(|| self.flame_line(game, cols))
-                    .or_else(|| self.temporary_ally(game, cols))
-                    .unwrap_or_else(|| self.pickup_line(game, cols))
+                self.event_line(session, cols)
             } else {
                 String::new()
             });

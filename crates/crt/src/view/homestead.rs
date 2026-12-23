@@ -5,7 +5,8 @@ use crt_core::{CropStage, Point};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    fit_name, seconds, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+    fit_name, seconds, valley::arrow, weather::field_rows, Language, View, AMBER, DANGER, DIM,
+    MINT, RUST, WATER,
 };
 use crate::controls::{HomesteadInput, Session};
 use crate::mission::Mission;
@@ -159,6 +160,8 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
         let target = menu.square(game).expect("adjacent work site");
         let grid = world.grid_at(target).unwrap_or_default();
+        // The row for the fields of the square, and what lies there.
+        let mut here = None;
         let mut lines = vec![
             self.paint(
                 RUST,
@@ -534,10 +537,10 @@ impl View {
                     let fields = world
                         .fields_at(target)
                         .map(|(kind, intensity)| format!("{} {intensity}", lang.field_name(kind)))
-                        .collect::<Vec<_>>()
-                        .join("   ");
+                        .collect::<Vec<_>>();
                     if !fields.is_empty() {
-                        lines.push(self.paint(DANGER, line(&fields)));
+                        lines.push(String::new());
+                        here = Some((lines.len() - 1, fields));
                     }
                 }
             }
@@ -585,7 +588,7 @@ impl View {
                                     menu.index + 1,
                                     vessels.len(),
                                     it.id,
-                                    world.item_id(it.kind)
+                                    self.own_name(world, it.id, world.item_id(it.kind))
                                 )),
                             ));
                             let mut label = format!("+{n}  {}", world.item_id(kind));
@@ -808,6 +811,12 @@ impl View {
                 "| / Esc 닫기   P 저장   R 재시작   Q 종료",
                 "| / Esc back   P save   R restart   Q quit",
             )));
+        }
+        // The names of the fields may take the rows that nothing else needs.
+        if let Some((at, fields)) = here {
+            let limit = usize::from(rows.saturating_sub(3)).saturating_sub(lines.len()) + 1;
+            let fields = field_rows("", &fields, width, limit).into_iter();
+            lines.splice(at..=at, fields.map(|row| self.paint(DANGER, line(&row))));
         }
         lines
     }

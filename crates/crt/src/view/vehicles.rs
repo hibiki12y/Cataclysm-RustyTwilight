@@ -650,7 +650,7 @@ impl View {
                 let items = menu.items(world, v);
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
-                    let name = world.item_id(it.kind);
+                    let name = self.own_name(world, id, world.item_id(it.kind));
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
                             .food

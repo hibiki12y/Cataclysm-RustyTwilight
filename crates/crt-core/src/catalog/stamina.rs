@@ -1,8 +1,9 @@
 //! Movement and recovery options from game_balance.jsonc.
 
-use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
+
+use super::{OptionFault, Wanted};
 
 /// Whole stamina points, with regeneration per turn and full-strength burn per 100 moves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -23,10 +24,7 @@ pub(super) struct Options {
 }
 
 impl Options {
-    pub(super) fn add(&mut self, record: &Value) -> Result<()> {
-        let Some(name) = record["name"].as_str() else {
-            return Ok(());
-        };
+    pub(super) fn option(&mut self, name: &str, record: &Value) -> Result<(), OptionFault> {
         let (slot, kind) = match name {
             "PLAYER_MAX_STAMINA" => (&mut self.maximum, "int"),
             "PLAYER_BASE_STAMINA_REGEN_RATE" => (&mut self.regen, "float"),
@@ -34,15 +32,19 @@ impl Options {
             "MIN_MOVE_COST" => (&mut self.min_move_cost, "int"),
             _ => return Ok(()),
         };
-        ensure!(slot.is_none(), "duplicate EXTERNAL_OPTION {name}");
-        ensure!(record["stype"] == kind, "{name} expected stype {kind}");
+        if record["stype"] != kind {
+            return Err(OptionFault::Stype(kind));
+        }
         if name == "MIN_MOVE_COST" {
             // Character::run_cost clamps the option at one. Bound the time spent
             // processing enemy turns from a single custom movement setting.
             let n = record["value"]
                 .as_i64()
                 .and_then(|v| u16::try_from(v.max(1)).ok())
-                .context("MIN_MOVE_COST expected an integer up to 65535")?;
+                .ok_or(OptionFault::Value(Wanted::Whole {
+                    min: None,
+                    max: u32::from(u16::MAX),
+                }))?;
             *slot = Some(u32::from(n));
             return Ok(());
         }
@@ -58,9 +60,11 @@ impl Options {
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|&n| n > 0)
         };
-        *slot = Some(
-            value.with_context(|| format!("{name} expected a positive whole value in range"))?,
-        );
+        let wanted = Wanted::Whole {
+            min: Some(1),
+            max: u32::MAX,
+        };
+        *slot = Some(value.ok_or(OptionFault::Value(wanted))?);
         Ok(())
     }
 

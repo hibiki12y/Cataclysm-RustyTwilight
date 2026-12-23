@@ -766,6 +766,9 @@ impl RawMonster {
                 .items
                 .push(inventory.item(row, Some("no_auto_equip"), 0)?);
         }
+        if let Some(cell) = state.battery_index.and_then(|i| state.items.get_mut(i)) {
+            inventory.keep_mech_battery(cell);
+        }
         state.validate_rope(inventory.data)?;
         state.validate_bag(inventory.data)?;
         state.validate_armor(inventory.data)?;

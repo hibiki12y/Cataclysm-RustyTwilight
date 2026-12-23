@@ -2,7 +2,7 @@
 //! Menus are always opened by replay keys and rendered at both supported sizes.
 
 use super::*;
-use crate::controls::{PowersMenu, PowersPage};
+use crate::controls::{PowersMenu, PowersPage, PowersReport};
 use crt_core::Action;
 
 fn laboratory(items: &[&str], spells: &[(&str, u8)]) -> Mission<'static> {
@@ -296,6 +296,7 @@ fn cast_preview_and_target_survive_replay() {
             .as_ref()
             .unwrap()
             .powers_report
+            .as_ref()
             .unwrap()
             .hits,
         1
@@ -980,4 +981,216 @@ fn random_spells_and_accuracy_are_described() {
     s.key('.').unwrap();
     assert!(s.mission.world.elapsed_moves() > 0);
     replayed(start(), &s);
+}
+
+/// The page of a stunning spell shows every time that the cast can roll, and
+/// how long whoever stands on the target stays stunned. Read the page of the
+/// trap spell before and after it hits its caster, and then the page of a
+/// spell that holds a monster.
+#[test]
+fn a_stun_shows_its_range_and_the_time_left() {
+    let spells = [("spell_trap_tripwire_shock", 0), ("druid_veggrasp", 0)];
+    let zombie = Point { x: 12, y: 10 };
+    let start = || {
+        let mut game = wave_lab(&spells);
+        let w = &mut game.world;
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        // Without the skill, the spell of the trap always fails.
+        let survivor = w.survivor().unwrap();
+        let mut profile = crt_core::character::CharacterProfile::valley(survivor, 15);
+        profile.skills.insert("spellcraft".into(), 10);
+        w.enable_training(&profile).unwrap();
+        w.spawn_monster(zombie, "mon_zombie_hulk").unwrap();
+        game
+    };
+    let mut s = Session::new(start());
+    let row = |s: &Session, id| {
+        let at = PowersMenu::spells(&s.mission.world).position(|(spell, _)| spell.id == id);
+        char::from_digit(at.unwrap() as u32 + 1, 10).unwrap()
+    };
+    let shows = |s: &Session, (ko, en): (&str, &str), time: &str, left: u32| {
+        screens(s, |lang, screen| {
+            let status = lang.text(ko, en);
+            let text = format!("{status} {time}  {} {left}s", lang.text("남음", "Left"));
+            assert!(screen.contains(&text), "{text} in {screen}");
+        });
+    };
+    let open = |s: &mut Session, id, target| {
+        s.cancel();
+        s.replay("0s").unwrap();
+        s.key(row(s, id)).unwrap();
+        let targets = PowersMenu::targets(&s.mission.world);
+        while targets[s.powers.target] != target {
+            s.key(';').unwrap();
+        }
+    };
+
+    // The tactics page uses the same word for a stun.
+    let stun = ("멍함", "Dazed");
+    let hold = ("덩굴에 얽힘", "Vegetative Grasp");
+    let trap = spells[0].0;
+    let me = s.mission.world.player();
+    open(&mut s, trap, me);
+    shows(&s, stun, "3..9s", 0);
+    let dazed = |s: &Session| {
+        let all = s.mission.world.combat_conditions();
+        all.get(&crt_core::CombatCondition::Dazed).copied()
+    };
+    while dazed(&s).is_none() {
+        s.key('.').unwrap();
+        open(&mut s, trap, me);
+    }
+    let left = dazed(&s).unwrap().div_ceil(100) as u32;
+    assert!((1..=9).contains(&left), "{left}");
+    shows(&s, stun, "3..9s", left);
+
+    let vines = spells[1].0;
+    open(&mut s, vines, zombie);
+    shows(&s, hold, "85s", 0);
+    while s.mission.world.monsters()[0].spell_effects().is_empty() {
+        s.key('.').unwrap();
+        open(&mut s, vines, zombie);
+    }
+    let left = s.mission.world.monsters()[0].spell_effects()[0].seconds;
+    assert_eq!(left, 85);
+    // The first cast raised the level, so the next one lasts longer.
+    shows(&s, hold, "95s", left);
+    replayed(start(), &s);
+}
+
+/// After a random spell, the map names the spell that was drawn. Without the
+/// name, a draw that hits nobody reads like a cast that did nothing. The world
+/// tells which spell it was: vines hold the zombie, a crocodile appears, and
+/// otherwise the caster was healed. Spells that fail before the cast move the
+/// random numbers on. Do so until each of the three came up, and check the line at both sizes and languages.
+#[test]
+fn a_random_spell_names_what_it_drew() {
+    let list = "spell_shaman_base";
+    let zombie = Point { x: 11, y: 10 };
+    // It is free, and always fails without the skill.
+    let failing = "spell_trap_tripwire_shock";
+    let start = |failures| {
+        let mut game = wave_lab(&[(list, 0), (failing, 0)]);
+        let me = game.world.player();
+        for _ in 0..failures {
+            assert!(!game.world.cast_spell(failing, me).unwrap().success);
+        }
+        game.world.spawn_monster(zombie, "mon_zombie_hulk").unwrap();
+        game
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for failures in 0..60 {
+        let mut s = Session::new(start(failures));
+        s.replay("0s.").unwrap();
+        let monsters = s.mission.world.monsters();
+        let drawn = if monsters.iter().any(|m| !m.spell_effects().is_empty()) {
+            "druid_veggrasp"
+        } else if monsters.len() > 1 {
+            "spell_summon_crocodile"
+        } else {
+            "light_healing"
+        };
+        if !seen.insert(drawn) {
+            continue;
+        }
+        let campaign = s.mission.campaign.as_ref().unwrap();
+        let report = campaign.powers_report.as_ref().unwrap();
+        assert_eq!(report.drawn, [drawn]);
+        // The report is part of a save, so only a spell of the list is valid.
+        let saved = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            &serde_json::from_value::<PowersReport>(saved).unwrap(),
+            report
+        );
+        assert!(report.valid(&s.mission.world));
+        let mut forged = report.clone();
+        forged.drawn[0] = list.into();
+        assert!(!forged.valid(&s.mission.world));
+        screens(&s, |lang, screen| {
+            let hits = screen.contains(lang.text("명중 1  피해", "Hits 1  Damage"));
+            assert_eq!(hits, drawn == "druid_veggrasp", "{screen}");
+            assert!(screen.contains(drawn), "{drawn} in {screen}");
+            assert!(
+                !screen.contains(lang.text("명중 0  피해 0", "Hits 0  Damage 0")),
+                "{screen}"
+            );
+        });
+        replayed(start(failures), &s);
+    }
+    assert_eq!(seen.len(), 3, "{seen:?}");
+}
+
+/// Several draws of one cast are counted by name, and the numbers behind the
+/// names stay on the smallest screen. The names lose their label first and
+/// then their end. A cast without a random list keeps its old report, also in
+/// a save.
+#[test]
+fn many_draws_leave_room_for_the_numbers() {
+    let mut game = wave_lab(&[("AEA_STORM", 0)]);
+    // A report cannot tell of more time than the world has seen.
+    game.world.advance_time(100).unwrap();
+    let bolt = || "AEA_STORM_bolt".to_owned();
+    let mut report = PowersReport {
+        action: PowersPage::Spells,
+        moves: 100,
+        complete: true,
+        units: 0,
+        hits: 0,
+        healed: 0,
+        experience: Some(0),
+        self_damage: None,
+        fuel_j: None,
+        drawn: vec![],
+    };
+    let line = |report: &PowersReport| {
+        let mut game = game.clone();
+        assert!(report.valid(&game.world));
+        game.campaign.as_mut().unwrap().powers_report = Some(report.clone());
+        let view = View {
+            language: Language::En,
+            color: false,
+        };
+        view.powers_feedback(&game, 54).unwrap()
+    };
+    assert_eq!(line(&report), "Hits 0  Damage 0  +0 XP  1.00s");
+    assert!(serde_json::to_value(&report)
+        .unwrap()
+        .get("drawn")
+        .is_none());
+    report.drawn = vec![bolt(), bolt(), bolt()];
+    assert_eq!(line(&report), "Drew AEA_STORM_bolt ×3  +0 XP  1.00s");
+    (report.hits, report.units) = (2, 34);
+    assert_eq!(
+        line(&report),
+        "AEA_STORM_bolt ×3  Hits 2  Damage 34  +0 XP  1.00s"
+    );
+    report.experience = Some(4281);
+    report.self_damage = Some(12);
+    let long = line(&report);
+    assert!(long.starts_with("AEA_"), "{long}");
+    assert!(
+        long.ends_with("…  Hits 2  Damage 34  -12 HP  +4281 XP  1.00s"),
+        "{long}"
+    );
+}
+
+/// A Korean spell page must not show the id of a status. Open the page of
+/// every spell of a new campaign that causes one, so that a later spell with
+/// a new status fails here until the status has a name.
+#[test]
+fn every_status_of_a_spell_has_a_korean_name() {
+    let mut names = std::collections::BTreeMap::new();
+    let game = wave_lab(&[]);
+    for spell in game.world.playable_spells() {
+        let status = spell.rules.as_ref().and_then(|r| r.status.as_deref());
+        if let Some(id) = status {
+            names.insert(id, Language::Ko.spell_status(id));
+            assert_ne!(Language::En.spell_status(id), id);
+        }
+    }
+    assert!(names.len() > 20, "{names:?}");
+    for (id, name) in names {
+        assert!(!name.is_ascii(), "{id}: {name}");
+    }
 }

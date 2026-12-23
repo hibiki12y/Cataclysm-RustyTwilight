@@ -220,6 +220,8 @@ fn mission_identities_restore_the_foreman_trait_from_placement() {
         residents[&staff.foreman].traits,
         BTreeSet::from(["NPC_MISSION_LEV_1".into()])
     );
+    // The trait only opens further jobs. BN never displays it.
+    assert!(w.shown_resident_traits(staff.foreman).is_empty());
     assert!(!residents.contains_key(&staff.worker));
     assert!(!residents.contains_key(&1));
     for swapped in [false, true] {

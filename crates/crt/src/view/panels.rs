@@ -9,7 +9,7 @@ use super::{
     actions::ActionItem,
     fit_name,
     marks::{Mark, Shape, Tone},
-    screen::{plain, Line, Row, Span},
+    screen::{plain, unprintable, Line, Row, Span},
     Language, View, AMBER, DIM, MINT, PALE,
 };
 use crate::{
@@ -178,7 +178,7 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
 
 /// A name from a mod can contain anything.
 fn clean(text: &mut String) {
-    text.retain(|ch| !ch.is_control());
+    text.retain(|ch| !unprintable(ch));
 }
 
 /// The marks of the open list and its cursor, in drawing order.
