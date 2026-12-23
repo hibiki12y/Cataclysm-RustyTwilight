@@ -13,6 +13,7 @@ use crate::{
     mission::CampaignRules,
     view::{
         marks::{Mark, Shape},
+        zones::SORT,
         panels::{current, ListPanel},
         snapshot::Snapshot,
     },
@@ -430,4 +431,40 @@ fn a_text_finds_the_closest_name() {
         assert_eq!(found[0].id, first, "{text}");
     }
     assert!(matching(choices(&game, zone, KIND), "없는 이름").is_empty());
+}
+
+/// Why: sorting starts from the zone list and must replay. How: an unsorted
+/// square with a stick beside a wood zone, then 'g' in both languages.
+#[test]
+fn the_list_sorts_loot() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let player = game.mission.world.player();
+    let west = |n| Point {
+        x: player.x - n,
+        y: player.y,
+    };
+    let world = &mut game.mission.world;
+    table.done(open(), &mut game);
+    let unsorted = template(&game, "LOOT_UNSORTED");
+    let world = &mut game.mission.world;
+    world.add_loot_zone("LOOT_UNSORTED", west(1), west(1)).unwrap();
+    world.add_loot_zone("LOOT_WOOD", west(2), west(2)).unwrap();
+    world.place_item_by_id(west(1), "stick", 1).unwrap();
+    for language in [Language::Ko, Language::En] {
+        let list = current(&game, language).unwrap();
+        let found = list.actions.iter().find(|a| a.key == Some(SORT)).unwrap();
+        let label = language.text("정리 시작", "Sort loot");
+        assert_eq!(found.label, label);
+    }
+    assert!(frames(&game).iter().all(|f| f.contains('g')));
+    let kind = game.mission.world.items_at(west(1))[0].0;
+    table.done(act(unsorted, SORT), &mut game);
+    assert!(!game
+        .mission
+        .world
+        .items_at(west(1))
+        .iter()
+        .any(|&(other, _)| other == kind));
+    assert!(game.mission.world.elapsed_moves() > 0);
 }

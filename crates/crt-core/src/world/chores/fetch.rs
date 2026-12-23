@@ -18,10 +18,6 @@ use crate::{
     Direction, ItemInstance, Outcome, Point,
 };
 
-/// How near the builder the materials must lie. CRT builds from the squares
-/// within 1, while BN reaches 5.
-const NEAR: u16 = 1;
-
 /// A task that needs things.
 pub(in crate::world) struct Errand<'r> {
     pub worker: Worker,
@@ -516,7 +512,6 @@ impl World<'_> {
         std::iter::once(stand)
             .chain(Direction::ALL.into_iter().filter_map(|d| stand.neighbor(d)))
             .find(|&p| {
-                debug_assert!(chebyshev(stand, p) <= NEAR);
                 !busy.contains(&p)
                     && visible(p)
                     && self
