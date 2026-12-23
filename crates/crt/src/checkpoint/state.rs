@@ -475,6 +475,11 @@ impl MissionState {
                         None =>
                             report.input != HomesteadInput::Gate || !game.ranch_winch(report.target),
                     }
+                    && report.reclaimed.map_or(true, |_| {
+                        report.input == HomesteadInput::Build
+                            && !report.completed
+                            && game.world.build_site_gone(report.target)
+                    })
                     && report.input.available(game)
                     && report.input != HomesteadInput::Inspect
                     && report.moves <= now

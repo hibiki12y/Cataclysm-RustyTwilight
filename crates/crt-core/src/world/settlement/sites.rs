@@ -93,6 +93,11 @@ impl<'a> World<'a> {
             .is_some_and(|floor| !floor.sites.is_empty())
     }
 
+    /// Whether the construction at `p` was finished or taken down.
+    pub fn build_site_gone(&self, p: Point) -> bool {
+        self.was_build_site(p) && !self.has_live_site(self.active_zone(), p)
+    }
+
     fn site_plan(&self, site: &SavedSite) -> Option<&'a Construction> {
         self.map.catalog().construction(site.plan.as_deref()?)
     }
