@@ -928,6 +928,7 @@ fn a_storm_aims_by_itself() {
         let mut copy = resumed(trial.game(&["squall"]), &w);
         let r = cast(&mut w, "squall", at(0, 0));
         assert_eq!(r.power, 3);
+        assert_eq!(r.drawn, ["AEA_STORM_bolt"; 3]);
         assert!(r.hits.is_empty());
         assert_eq!(r.self_damage, 0);
         assert_eq!(r, cast(&mut copy, "squall", at(0, 0)));

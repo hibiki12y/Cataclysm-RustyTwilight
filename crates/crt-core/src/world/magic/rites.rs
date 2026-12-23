@@ -469,6 +469,7 @@ impl<'a> World<'a> {
             }
             let rolls = &mut self.magic.as_mut().expect("caster").rolls;
             let step = &list[rolls.below(list.len() as u64) as usize];
+            result.drawn.push(step.id.clone());
             self.cast_child(step, cast, result, staged)?;
         }
         Ok(())

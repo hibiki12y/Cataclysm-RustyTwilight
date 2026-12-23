@@ -22,6 +22,22 @@ fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
         })
 }
 
+/// List each name once, with the number of times it came up.
+fn tally(names: &[String]) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for name in names {
+        match counts.iter_mut().find(|(seen, _)| *seen == name.as_str()) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((name, 1)),
+        }
+    }
+    let rows = counts.into_iter().map(|(name, count)| match count {
+        1 => name.to_owned(),
+        _ => format!("{name} ×{count}"),
+    });
+    rows.collect::<Vec<_>>().join(", ")
+}
+
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
@@ -50,6 +66,43 @@ impl Language {
             FourHours => self.text("4시간", "4 hours"),
             EightHours => self.text("8시간", "8 hours"),
             UntilLevel => self.text("다음 주문 레벨까지", "Until the next spell level"),
+        }
+    }
+
+    /// Name a status that a spell can cause. The words for a fall, a stun and
+    /// blindness are those of the tactics page.
+    pub(super) fn spell_status(self, id: &str) -> &str {
+        use crt_core::CombatCondition::{Dazed, Downed};
+        match id {
+            "downed" => self.combat_condition(Downed),
+            "stunned" => self.combat_condition(Dazed),
+            "blind" => self.text("실명", "Blind"),
+            "corroding" => self.text("부식", "Corroding"),
+            "magic_slowed" => self.text("둔화", "Slowed"),
+            "entangled" => self.text("덩굴에 얽힘", "Vegetative Grasp"),
+            "root_impale" => self.text("뿌리에 꿰임", "Root Impale"),
+            "effect_ethereal_grasp" => self.text("영체의 속박", "Ethereal Hold"),
+            "biomancer_dart_venom" => self.text("생체술 독", "Biomantic Venom"),
+            "haste" => self.text("가속", "Hasted"),
+            "synaptic_stim" => self.text("시냅스 자극", "Synaptic Stimulation"),
+            "bless" => self.text("축복", "Blessed"),
+            "invisibility" => self.text("투명화", "Invisibility"),
+            "dark_sight" => self.text("어둠 시야", "Dark Sight"),
+            "ward_cold" => self.text("냉기 보호", "Ward Against Ice"),
+            "ward_fire" => self.text("화염 보호", "Ward Against Fire"),
+            "ward_acid" => self.text("산성 보호", "Ward Against Acid"),
+            "ward_lightning" => self.text("번개 보호", "Ward Against Lightning"),
+            "ogres_strength" => self.text("오거의 힘", "Ogre's Strength"),
+            "cats_grace" => self.text("고양이의 날렵함", "Cat's Grace"),
+            "eagles_sight" => self.text("독수리의 눈", "Eagle's Sight"),
+            "foxs_cunning" => self.text("여우의 꾀", "Fox's Cunning"),
+            "bio_boost" => self.text("기괴한 강화", "Grotesque Enhancement"),
+            "blademaster_repose" => self.text("검술 달인의 평정", "Blademaster's Repose"),
+            "mana_fatigue" => self.text("마나 피로", "Mana Fatigue"),
+            "bio_weave" => self.text("응혈 직조", "Coagulant Weave"),
+            "adventure_cure" => self.text("모험가의 치유", "Adventurer's Cure"),
+            "biomancer_visceral_side_effects" => self.text("장기 혹사", "Visceral Overexertion"),
+            _ => id,
         }
     }
 
@@ -84,7 +137,7 @@ impl View {
             };
             return Some(fit_name(&format!("{hint}  {}", study.spell), width));
         }
-        let r = game.campaign.as_ref()?.powers_report?;
+        let r = game.campaign.as_ref()?.powers_report.as_ref()?;
         let text = match r.action {
             Spells if !r.complete => tr("집중 실패", "Lost concentration").into(),
             Books if r.experience.is_some() && r.complete => {
@@ -137,6 +190,10 @@ impl View {
             }
             Fuel if r.fuel_j.is_some() => format!("{} +{} J", tr("충전", "Charged"), r.fuel_j?),
             Fuel | Grid => format!("{} +{} kJ", tr("충전", "Charged"), r.units),
+            // The name of the drawn spell says more than two zeros.
+            Spells if !r.drawn.is_empty() && r.hits == 0 && r.units == 0 && r.healed == 0 => {
+                String::new()
+            }
             Spells if r.healed != 0 => format!("{} +{} HP", tr("치유", "Healed"), r.healed),
             Spells => format!(
                 "{} {}  {} {}",
@@ -159,10 +216,17 @@ impl View {
         if let Some(n) = r.experience {
             message.push_str(&format!("  +{n} XP"))
         }
-        Some(fit_name(
-            &format!("{message}  {}s", seconds(r.moves)),
-            width,
-        ))
+        message.push_str(&format!("  {}s", seconds(r.moves)));
+        if !r.drawn.is_empty() {
+            // A long name gives way to the numbers behind it.
+            let numbers = message.trim_start();
+            let room = width.saturating_sub(numbers.width() + 2);
+            let names = tally(&r.drawn);
+            let label = format!("{} {names}", tr("추첨", "Drew"));
+            let label = if label.width() > room { names } else { label };
+            message = format!("{}  {numbers}", fit_name(&label, room));
+        }
+        Some(fit_name(&message, width))
     }
 
     pub(super) fn powers_panel(&self, s: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -1354,7 +1418,8 @@ impl View {
                                 spell.rules.as_ref().filter(|r| r.status.is_some())
                             {
                                 let (short, long) = spell.seconds(level).into_inner();
-                                let mut line = r.status.clone().unwrap_or_default();
+                                let id = r.status.as_deref().unwrap_or_default();
+                                let mut line = self.language.spell_status(id).to_owned();
                                 if short == long {
                                     line.push_str(&format!(" {short}s"));
                                 } else {

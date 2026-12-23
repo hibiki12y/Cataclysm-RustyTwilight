@@ -2713,7 +2713,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 "installed": w.installed_bionics().map(|(b,n)|json!({
                     "id":b.id,"count":n,"active":w.bionic_active(&b.id)
                 })).collect::<Vec<_>>(),
-                "report": game.campaign.as_ref().and_then(|c| c.powers_report)
+                "report": game.campaign.as_ref().and_then(|c| c.powers_report.as_ref())
             });
             if w.mutation_powers_enabled() {
                 result["powers"]["abilities"] = json!(w
@@ -2771,7 +2771,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     magic["effects"] = json!(w.spell_effects());
                     if w.arcana_enabled() {
                         magic["arcana"] = json!({
-                            "supported":w.map().catalog().spells().filter(|s|s.supported()).count(),
+                            "supported":w.playable_spells().count(),
                             "allies": w.npcs().filter(|n| !w.companion_spells(n.id).is_empty()).map(|n|json!({"id":n.id,"effects":w.companion_spells(n.id)})).collect::<Vec<_>>(),
                             "creations":w.instances().filter_map(|it|Some(json!({"instance":it.id,"effect":w.conjuration(it.id)?}))).collect::<Vec<_>>(),
                             "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&w.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
