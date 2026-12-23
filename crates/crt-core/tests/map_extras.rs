@@ -430,6 +430,8 @@ fn regions_without_an_extra_are_the_same_map() {
     let off = Frontier::new(42);
     let old = off.with_wave(Some(earlier()));
     let new = off.with_wave(Some(Wave::CURRENT));
+    let (data, maps) = checkout();
+    let mut compared = 0;
     for x in -3..=3 {
         for y in -3..=3 {
             let coord = RegionCoord::new(x, y);
@@ -439,13 +441,16 @@ fn regions_without_an_extra_are_the_same_map() {
             let plain = region(&off, coord);
             same(&plain, &region(&old, coord));
             let made = region(&new, coord);
-            if made.extra.is_none() {
+            // `W_MAPGEN_RULES` draws some ids from records that the older rules skip.
+            if made.extra.is_none() && !maps.redraws(data, &made.map_id) {
+                compared += 1;
                 same(&plain, &made);
             } else {
                 assert_eq!((&made.map_id, made.seed), (&plain.map_id, plain.seed));
             }
         }
     }
+    assert!(compared > 24, "{compared} of 48 regions compared");
     let (x, y, ..) = FOUND[0];
     let coord = RegionCoord::new(x, y);
     same(&region(&off, coord), &region(&old, coord));

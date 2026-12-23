@@ -191,6 +191,18 @@ impl MapLibrary {
         self.rules.iter().flat_map(|rules| rules.ids(catalog))
     }
 
+    /// Whether the new rules draw `id` from a record that `build_populated` cannot read.
+    /// Any other id keeps the map that it has there.
+    pub fn redraws(&self, catalog: &Catalog, id: &str) -> bool {
+        let older = self
+            .sections
+            .get(id)
+            .map_or_else(|| self.extended.variants(catalog, id).count(), Vec::len);
+        self.rules
+            .as_ref()
+            .is_some_and(|rules| rules.variants(catalog, id).count() > older)
+    }
+
     /// Generate a map by the new rules of `W_MAPGEN_RULES`: conditions on nested maps ask
     /// `around`, `predecessor_mapgen` draws its ground first, and the map lies `turns`
     /// quarter turns from the way it was written. An id without a record that needs these
@@ -205,15 +217,10 @@ impl MapLibrary {
         turns: u16,
     ) -> Result<GeneratedMap<'a>> {
         let index = self.rules.as_ref().context("start map index not loaded")?;
-        let variants: Vec<_> = index.variants(catalog, id).collect();
-        // An id whose records `build_populated` reads all keeps the map it had there.
-        let older = self
-            .sections
-            .get(id)
-            .map_or_else(|| self.extended.variants(catalog, id).count(), Vec::len);
-        if turns % 4 == 0 && variants.len() <= older {
+        if turns % 4 == 0 && !self.redraws(catalog, id) {
             return self.build_populated(catalog, id, seed);
         }
+        let variants: Vec<_> = index.variants(catalog, id).collect();
         ensure!(!variants.is_empty(), "no record of {id:?} can turn");
         let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         let section = choices.pick(&mut Random(!seed));
