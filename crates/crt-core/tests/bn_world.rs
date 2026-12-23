@@ -1954,8 +1954,9 @@ fn native_power_station_charges_only_ground_cells_on_its_own_square() {
         files.map(&late);
         let save = files.load().unwrap();
         let w = layered(&save);
-        assert_eq!(w.grid().unwrap().stored_kj, 776 - 61);
-        // BN gives all of it to the first cell. The others get nothing.
+        // The 123 seconds of the saved clock cost 73 kJ. BN takes all of
+        // it from the grid for the first cell. The others get nothing.
+        assert_eq!(w.grid().unwrap().stored_kj, 776 - 73);
         let mut levels = w
             .instances()
             .filter_map(|it| Some(w.battery(it.id)?.charges))

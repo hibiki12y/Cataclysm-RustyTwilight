@@ -701,7 +701,7 @@ fn grid_cables_cannot_be_forged() {
         .unwrap();
     for (pointer, value) in [
         ("/vehicles/vehicles/0/origin/x", json!(x + 1)),
-        ("/vehicles/vehicles/0/facing", json!("South")),
+        ("/vehicles/vehicles/0/facing", json!("south")),
         ("/vehicles/cables/grid/0/rank", json!(1)),
     ] {
         let mut changed = good.clone();
