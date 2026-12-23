@@ -428,6 +428,7 @@
    "w-mapgen-vehicles"
   ],
   "order": [
+   "b-tainted-food",
    "f-site-work",
    "animal-breeding",
    "combat-attack-registry",
@@ -533,7 +534,6 @@
    "b-monster-clocks",
    "b-monster-pursuit",
    "b-overmap-hordes",
-   "b-tainted-food",
    "b-world-options",
    "combat-shot-paths",
    "combat-gun-payloads",
