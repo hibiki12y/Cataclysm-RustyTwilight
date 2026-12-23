@@ -4,9 +4,10 @@
 use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
+    character::CharacterProfile,
     work::{Answer, Order, Target, WorkEnd, WorkReport, Worker},
-    Action, Calendar, Catalog, CropStage, Dose, Fertilizer, MapSpec, Outcome, Point, Survivor,
-    Wave, World,
+    Action, Calendar, Catalog, CropStage, Direction, Dose, Fertilizer,
+    GeneratedMap, MapSpec, Outcome, Point, Spawn, SpawnKind, Survivor, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 
@@ -508,6 +509,11 @@ fn roots_need_a_digging_tool() {
 }
 
 fn sleeper(painkiller: bool, wait: u32) -> World<'static> {
+    sleeper_after(0, painkiller, wait)
+}
+
+/// The same after `awake` moves without sleep.
+fn sleeper_after(awake: u32, painkiller: bool, wait: u32) -> World<'static> {
     let mut w = bare('p');
     w.enable_wave(Wave::CURRENT).unwrap();
     w.set_survivor(Survivor::new(data())).unwrap();
@@ -518,6 +524,9 @@ fn sleeper(painkiller: bool, wait: u32) -> World<'static> {
     let calendar = Calendar::new(0, 12, 14).unwrap();
     w.enable_senses(calendar).unwrap();
     w.enable_settlement(calendar).unwrap();
+    if awake > 0 {
+        w.advance_time(awake).unwrap();
+    }
     if painkiller {
         let dose = Dose {
             id: "pkill2",
@@ -643,4 +652,115 @@ fn a_filter_mask_keeps_the_poppy_away() {
     };
     assert!(caught(false) > 0);
     assert_eq!(caught(true), 0);
+}
+
+/// What: the two hours of the poppy. Why: BN calls `fall_asleep( 2_hours )`
+/// and then takes 50 moves. How: a survivor who was awake for twenty hours, with
+/// a painkiller, is not rested before the two hours end.
+#[test]
+fn a_tired_sleeper_stays_down_two_hours() {
+    let slept = (0..40)
+        .find_map(|n| {
+            let mut w = sleeper_after(20 * 360_000, true, n * 600);
+            let start = w.elapsed_moves();
+            let report = finish(&mut w, "forage_poppy", "");
+            let asleep = report.said.iter().any(|s| s.en == "You fall asleep…");
+            asleep.then(|| w.elapsed_moves() - start)
+        })
+        .expect("one time in three");
+    assert_eq!(slept, 720_000 + 50);
+}
+
+/// What: a survivor who dies in the sleep of the poppy stays dead. Why: the
+/// 50 moves after the sleep must not fail, or the engine takes the whole
+/// picking back. How: put a killer beside the sleeper and try at many times,
+/// until the blow that wakes them hits a deadly place.
+#[test]
+fn a_sleeper_can_die_under_the_poppy() {
+    let killer = ZombieStats {
+        hp: 100,
+        speed: 100,
+        vision_night: 40,
+        melee_dice: 250,
+        melee_dice_sides: 250,
+        attack_cost: 100,
+    };
+    let died = (0..200).any(|n| {
+        let mut w = sleeper(true, n * 600);
+        w.spawn_zombie(Point { x: 0, y: 1 }, killer).unwrap();
+        let report = w.start_work("forage_poppy", order(""), u32::MAX);
+        let report = report.expect("death is no error");
+        let asleep = report.said.iter().any(|s| s.en == "You fall asleep…");
+        if asleep && w.hp() == 0 {
+            assert!(held(&w, "poppy_bud") > 0);
+            assert!(w.map().at(THERE).unwrap().furniture.is_none());
+        }
+        asleep && w.hp() == 0
+    });
+    assert!(died);
+}
+
+/// A tame saddled horse east of the survivor, and the plant west of them.
+fn stable() -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["A..", "..."], "fill_ter": "t_floor", "terrain": { "A": "t_tree_apple" }
+    }))
+    .unwrap();
+    let horse = Spawn::new(SpawnKind::Monster, "mon_horse", Point { x: 2, y: 0 }, 1);
+    let generated = GeneratedMap {
+        map: spec.build(data()).unwrap(),
+        spawns: vec![horse],
+    };
+    let mut w = World::from_frontier(generated, 42, Point { x: 1, y: 0 }).unwrap();
+    let survivor = Survivor::new(data());
+    w.set_survivor(survivor).unwrap();
+    let mut profile = CharacterProfile::valley(survivor, 0);
+    profile.skills.insert("survival".into(), 1);
+    w.enable_training(&profile).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    let calendar = Calendar::new(28, 12, 14).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.enable_animal_care().unwrap();
+    for name in ["cattlefodder", "horse_tack"] {
+        let id = w.place_single_by_id(Point { x: 2, y: 0 }, name).unwrap();
+        assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    }
+    w
+}
+
+/// What: a rider cannot work on a plant. Why: BN `game::examine` says "You
+/// cannot do that while mounted." How: look at the line of an apple tree on
+/// foot and from the back of a horse.
+#[test]
+fn a_rider_cannot_pick() {
+    let mut w = stable();
+    w.feed_animal(Direction::East).unwrap();
+    w.toggle_animal_tack(Direction::East).unwrap();
+    let tree = Point { x: 0, y: 0 };
+    let line = |w: &World<'static>| {
+        let offers = w.work_offers(Worker::Survivor, &Target::Square(tree));
+        let offer = offers.into_iter().find(|o| o.job.id == "forage_pick");
+        let offer = offer.expect("the line");
+        offer.plan.map(|p| p.moves).map_err(|why| why.en)
+    };
+    assert_eq!(line(&w), Ok(1000));
+    // The horse carries the survivor to its own square.
+    w.mount_animal(Direction::East).unwrap();
+    let beside = Point { x: 1, y: 0 };
+    assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+    assert_eq!(w.player(), beside);
+    assert_eq!(line(&w), Err("You cannot do that while mounted.".into()));
 }

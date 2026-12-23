@@ -115,6 +115,17 @@ impl<'a> World<'a> {
             .flatten()
     }
 
+    /// BN `game::examine` refuses every one of these squares to a rider.
+    fn on_foot(&self) -> Result<(), Words> {
+        if self.is_riding() {
+            return Err(words(
+                "탈것에 탄 채로는 할 수 없습니다.",
+                "You cannot do that while mounted.",
+            ));
+        }
+        Ok(())
+    }
+
     fn flora_target(&self, worker: Worker, target: &Target) -> Option<(Point, Cell<'a>)> {
         match (worker, target) {
             (Worker::Survivor, &Target::Square(p)) => Some((p, self.plant_site(p)?)),
@@ -124,6 +135,7 @@ impl<'a> World<'a> {
 
     /// The square of an order whose tile still has one of these actions.
     fn flora_square(&self, order: &Order, actions: &[&str]) -> Result<(Point, Cell<'a>), Words> {
+        self.on_foot()?;
         square_of(order)
             .and_then(|p| Some((p, self.plant_site(p)?)))
             .filter(|&(_, cell)| actions.contains(&action(cell)))

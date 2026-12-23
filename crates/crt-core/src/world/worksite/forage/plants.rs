@@ -159,6 +159,12 @@ fn resume_search(_: &World<'_>, worker: Worker, saved: &SavedActivity<'_>) -> Re
     })
 }
 
+/// BN looks at the start of each of the ten minutes before `now`, and not at
+/// the present moment.
+fn rain_sampled(now: u64, rains_at: impl Fn(u64) -> bool) -> bool {
+    (1..=10).any(|minute| rains_at(now.saturating_sub(minute * 60 * u64::from(MOVES_PER_TURN))))
+}
+
 /// The percentage chance of a find in underbrush: BN `rng(1, 100) <
 /// survival * 3 + per - 2`.
 fn find_chance(survival: u32, per: u32) -> u32 {
@@ -368,10 +374,7 @@ impl<'a> World<'a> {
         let Some(sky) = &self.environment else {
             return false;
         };
-        (0..=10).any(|minute| {
-            let at = self
-                .elapsed_moves
-                .saturating_sub(minute * 60 * u64::from(MOVES_PER_TURN));
+        rain_sampled(self.elapsed_moves, |at| {
             let weather = self.map.catalog().weather_at(sky.calendar, sky.seed, at);
             weather.rain && !weather.acidic && weather.precipitation > 0
         })
@@ -425,15 +428,19 @@ impl<'a> World<'a> {
         if painkiller >= ROOT_DAMAGE {
             self.poppy_sleep()?;
         }
-        // BN also takes 50 moves.
-        self.advance_time(50)?;
+        // BN also takes 50 moves. A sleeper who died has none left, and an
+        // error here would take the whole picking back.
+        if self.hp > 0 {
+            self.advance_time(50)?;
+        }
         self.damage_taken = self.damage_taken.saturating_add(harm);
         Ok(())
     }
 
     /// Where the sleep rules of `sm-sleep` connect: two hours that nobody chose.
     fn poppy_sleep(&mut self) -> Result<()> {
-        if self.needs().is_some() && !self.is_riding() {
+        // A rider never gets here: the job refuses them.
+        if self.needs().is_some() {
             self.sleep(POPPY_SLEEP)
         } else {
             self.advance_time(POPPY_SLEEP)
@@ -452,6 +459,19 @@ mod tests {
         for (survival, per, want) in [(0, 8, 5), (5, 10, 22), (0, 1, 0), (10, 8, 35), (34, 8, 100)]
         {
             assert_eq!(find_chance(survival, per), want, "{survival} {per}");
+        }
+    }
+
+    /// What: which moments count as recent rain for the poppy. Why: BN's
+    /// `sum_conditions` takes ten samples and leaves out the present one. How:
+    /// rain at one moment only, some minutes before now.
+    #[test]
+    fn rain_of_this_very_moment_does_not_count() {
+        let minute = 60 * u64::from(MOVES_PER_TURN);
+        let now = 100 * minute;
+        for (ago, want) in [(0, false), (1, true), (10, true), (11, false)] {
+            let got = rain_sampled(now, |at| at == now - ago * minute);
+            assert_eq!(got, want, "{ago}");
         }
     }
 }

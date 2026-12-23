@@ -478,6 +478,7 @@ impl World<'_> {
     }
 
     fn fertilizer_for(&self, order: &Order) -> Result<(Point, Source), Words> {
+        self.on_foot()?;
         let at = square_of(order)
             .filter(|&p| self.plant_site(p).is_some())
             .filter(|&p| {
