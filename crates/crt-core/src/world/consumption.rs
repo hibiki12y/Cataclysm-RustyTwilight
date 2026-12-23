@@ -54,11 +54,13 @@ struct Check {
     ask: fn(&World, &Serving) -> Option<Outcome>,
 }
 
+type Attempt = fn(&mut World, &Serving) -> Result<(), Outcome>;
+
 struct Effect {
     gate: Option<u16>,
     /// BN's use action, before the portion is taken. It can still refuse: then
     /// nothing is eaten, and what the row itself spent stays spent.
-    attempt: Option<fn(&mut World, &Serving) -> Result<(), Outcome>>,
+    attempt: Option<Attempt>,
     apply: fn(&mut World, &Serving),
     /// The certain part only, for the view before eating.
     preview: Option<fn(&World, &Serving, &mut Needs)>,
