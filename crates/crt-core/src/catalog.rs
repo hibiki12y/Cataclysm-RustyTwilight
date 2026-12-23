@@ -46,6 +46,7 @@ mod settlement;
 mod stamina;
 pub(crate) mod status;
 pub use status::ModifierRule;
+mod effect_types;
 mod tactics;
 mod traps;
 mod vitamins;
@@ -286,6 +287,7 @@ pub struct Catalog {
     injuries: InjuryRules,
     status: BTreeMap<String, ModifierRule>,
     moods: morale::Moods,
+    effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
@@ -531,6 +533,10 @@ impl Catalog {
     /// The highest intensity of a field.
     pub fn field_levels(&self, kind: FieldKind) -> u8 {
         self.climate.fields[&kind].levels()
+    }
+
+    pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
+        self.effect_types.get(id)
     }
 
     /// Rows and members that only newer rules read and that could not be read.
@@ -808,6 +814,7 @@ struct Sources {
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
     moods: morale::Moods,
+    effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     options: options::Loader,
     stamina: stamina::Options,
@@ -967,6 +974,7 @@ impl Sources {
             "effect_type" => {
                 let row = serde_json::from_str(text)?;
                 ModifierRule::load(&mut self.status, &row, &mut self.tolerated)?;
+                effect_types::load(&mut self.effect_types, &row);
                 // Releases before wave 2 read neither of these two.
                 let mood = self.moods.add_effect(&row);
                 self.tolerate(mood, file, index);
@@ -1168,6 +1176,7 @@ impl Sources {
             injuries: injuries.rules,
             status: self.status,
             moods: self.moods,
+            effect_types: self.effect_types,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
             items,

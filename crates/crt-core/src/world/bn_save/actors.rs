@@ -5,7 +5,9 @@ use super::effects::SurvivorEffects;
 use super::modifiers::Modifiers;
 use super::{BnSave, BodyPart, Catalog, Player, World};
 use crate::character::Ledger;
+use crate::world::survivor_effects::Dormant;
 use crate::world::tactics::CombatCondition;
+use crate::world::{gates, rules::Wave};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -168,6 +170,9 @@ pub(super) struct Actors {
     /// Every mood entry from wave 2 on. The two fields above then stay empty.
     #[serde(default, skip_serializing_if = "Ledger::is_empty")]
     ledger: Ledger,
+    /// Effects without any behaviour, from the rules of B_SURVIVOR_EFFECTS.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dormant: Vec<Dormant>,
 }
 
 impl Actors {
@@ -190,6 +195,7 @@ impl Actors {
             fungicide_morale: None,
             pet_play_morale: None,
             ledger: Ledger::default(),
+            dormant: Vec::new(),
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -224,6 +230,8 @@ impl Actors {
             let has = player.traits.contains(id) || player.mutations.contains_key(id);
             has && data.mutation(id).is_some()
         };
+        // A fresh import plays by the current rules.
+        let keep_dormant = Wave::CURRENT.reaches(gates::B_SURVIVOR_EFFECTS);
         let mut ledger = Ledger::read(&player.morale, data, inborn, warnings)?;
         let mut modifiers = Modifiers::default();
         let mut imported = SurvivorEffects::new(player.healthy, turn, warnings)?;
@@ -323,12 +331,31 @@ impl Actors {
                             return Ok(());
                         }
                     }
-                    warnings.insert("Unsupported temporary effects were omitted.".into());
+                    if keep_dormant && Dormant::plain_id(id) {
+                        // The mood ledger already plays a drug with a mood.
+                        if !mood && !Dormant::derived(id) {
+                            let kind = data.effect_type(id);
+                            result.dormant.push(Dormant {
+                                id: id.into(),
+                                part: bp.into(),
+                                intensity,
+                                seconds,
+                                permanent: permanent || kind.is_some_and(|k| k.permanent),
+                            });
+                            warnings
+                                .insert("Some effects are kept without their behaviour.".into());
+                        }
+                    } else {
+                        warnings.insert("Unsupported temporary effects were omitted.".into());
+                    }
                 }
                 Ok(())
             },
         )?;
         result.effects = Some(imported);
+        result
+            .dormant
+            .sort_unstable_by(|a, b| (&a.id, &a.part).cmp(&(&b.id, &b.part)));
         ledger.check_effects(&player.morale, warnings);
         result.ledger = ledger;
         result.modifiers = Some(modifiers.finish(turn, data, player.pkill, player.healthy_mod)?);
@@ -362,6 +389,13 @@ impl Actors {
             "BN mood entries need the rules of wave 2"
         );
         self.ledger.validate()?;
+        ensure!(
+            self.dormant.is_empty()
+                || save.in_wave(gates::B_SURVIVOR_EFFECTS)
+                    && self.modifiers.is_some()
+                    && Dormant::valid_list(&self.dormant),
+            "invalid BN effects without behaviour"
+        );
         let profile = save.profile();
         ensure!(
             self.effects.map_or(true, |e| e.valid(save.turn))
@@ -418,6 +452,7 @@ impl Actors {
         if let Some(start) = &self.modifiers {
             start.apply(world)?;
         }
+        world.keep_dormant(&self.dormant);
         if let Some(initial) = self.effects.and_then(|e| e.illness) {
             world.enable_disease_progression()?;
             let needs = world.needs.as_mut().expect("enabled");

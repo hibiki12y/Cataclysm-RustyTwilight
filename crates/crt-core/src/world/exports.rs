@@ -153,6 +153,7 @@ pub use super::start_site::StartSite;
 pub use super::survivor::Ability;
 pub use super::survivor::AbilityOutOfRange;
 pub use super::survivor::Survivor;
+pub use super::survivor_effects::DormantEffect;
 pub use super::symptoms::EffectSymptoms;
 pub use super::tactics::AttackNotice;
 pub use super::tactics::AttackText;

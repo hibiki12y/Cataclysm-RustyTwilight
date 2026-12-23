@@ -145,6 +145,9 @@ pub(super) struct Schedule {
     rows: Vec<Span>,
     /// The rows and every aftereffect they lead to.
     spans: Vec<Span>,
+    /// Effects of the import without any behaviour here. Nothing but their
+    /// time passes, so a save need not hold them.
+    pub(super) dormant: Vec<super::survivor_effects::Dormant>,
 }
 
 /// The part of a snapshot that play adds to the imported effects.
@@ -174,6 +177,7 @@ impl Schedule {
             played: false,
             rows: Vec::new(),
             spans: Vec::new(),
+            dormant: Vec::new(),
         }
     }
 
