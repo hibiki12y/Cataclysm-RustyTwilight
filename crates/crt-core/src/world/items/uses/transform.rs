@@ -14,7 +14,7 @@ use crate::{
 impl<'a> World<'a> {
     /// The new type, unless this transformation needs a rule that CRT does
     /// not have. That depends on the two types alone, not on the situation.
-    fn transform_target(&self, from: Item, rule: &Transform) -> Option<Item> {
+    pub(super) fn transform_target(&self, from: Item, rule: &Transform) -> Option<Item> {
         let data = self.map.catalog();
         let to = data.item_kind(&rule.target)?;
         let (old, new) = (self.item_definition(from)?, self.item_definition(to)?);

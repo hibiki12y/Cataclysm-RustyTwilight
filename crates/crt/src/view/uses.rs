@@ -135,6 +135,15 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             rule.transform_charges
         ));
     }
+    if it.one_way {
+        parts.push(
+            tr(
+                "이 메뉴로는 되돌릴 수 없습니다.",
+                "This menu cannot undo it.",
+            )
+            .to_owned(),
+        );
+    }
     parts.join("   ")
 }
 
