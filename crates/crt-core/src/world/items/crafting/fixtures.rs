@@ -579,4 +579,55 @@ mod tests {
         assert_eq!(w.furniture_charges(AT, "fake_game"), None);
         assert!(w.furniture_tools_for(AT, "PLAY_GAME").is_empty());
     }
+
+    /// A job that paid in full and one that still owes both need the tool
+    /// when they go on: without the furniture the next request is refused
+    /// and no time passes.
+    #[test]
+    fn a_job_without_its_furniture_does_not_go_on() {
+        let rows = json!([
+                    {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                    {"type":"furniture","id":"f_store","name":"battery","symbol":"B",
+                        "move_cost_mod":0,"required_str":5,"active":["battery",{"max_stored":100}]},
+                    {"type":"furniture","id":"f_weld","name":"welder","symbol":"W",
+                        "move_cost_mod":0,"required_str":5,"crafting_pseudo_item":"fake_weld"},
+                    {"type":"TOOL","id":"fake_weld","name":"welder","flags":["USES_GRID_POWER"]},
+                    {"type":"GENERIC","id":"plank","name":"plank","weight":"1 g","volume":"1 ml"},
+                    {"type":"GENERIC","id":"box","name":"box","weight":"1 g","volume":"1 ml"},
+                    {"type":"recipe","result":"box","time":"1 m","tools":[[["fake_weld",40]]],
+                        "components":[[["plank",1]]]}
+        ]);
+        let dir = std::env::temp_dir().join(format!("crt-fixtures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fixtures.json");
+        std::fs::write(&file, rows.to_string()).unwrap();
+        let data = Box::leak(Box::new(Catalog::load_for_mission(&dir).unwrap()));
+        data.recipe_catalog().unwrap();
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        let recipes = data.recipe_catalog().unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":[".WB"],"fill_ter":"t_floor","furniture":{"W":"f_weld","B":"f_store"}
+        }))
+        .unwrap();
+        for stored in [30, 100] {
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            let calendar = Calendar::new(0, 12, 14).unwrap();
+            w.enable_senses(calendar).unwrap();
+            w.enable_settlement(calendar).unwrap();
+            w.place_item_by_id(AT, "plank", 1).unwrap();
+            let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+            state["settlement"]["zones"]["valley"]["stored_kj"] = json!(stored);
+            w.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+                .unwrap();
+            w.craft_for(recipes, "box", 1, 600).unwrap();
+            let mut cell = w.map().at(AT).unwrap();
+            cell.furniture = None;
+            w.edit_site(AT, cell);
+            let moves = w.elapsed_moves();
+            assert!(w.craft(recipes, "box", 1).is_err(), "{stored}");
+            assert_eq!(w.elapsed_moves(), moves);
+        }
+    }
 }
