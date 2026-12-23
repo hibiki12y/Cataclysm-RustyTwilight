@@ -505,7 +505,7 @@ impl<'a> World<'a> {
             return;
         }
         let dodge = def.map_or(1, |m| {
-            (self.monster_dodge(actor, m.combat.dodge, now) as u32).saturating_add(1)
+            (actor.trained_dodge(m.combat.dodge) as u32).saturating_add(1)
         });
         if self.trap_dice(3, dodge) < self.trap_dice(3, trap.avoidance) {
             self.trigger_trap(p, trap, Some(i), false, now);

@@ -169,16 +169,14 @@ impl World<'_> {
                     index += 1;
                     continue;
                 }
-                // A tied monster only pulls at its bonds, once a second.
-                if self.zombies[index].bound().is_some() {
-                    self.zombies[index].credit = 0;
-                    if new_turn && speed > 0 {
-                        self.struggle_bonds(index);
-                    }
-                    index += 1;
-                    continue;
-                }
-                let until = self.zombies[index].disabled_until();
+                // A tied monster earns moves also while it is stunned, as
+                // it needs them to pull at its bonds.
+                let tied = self.zombies[index].bound().is_some();
+                let until = if tied {
+                    0
+                } else {
+                    self.zombies[index].disabled_until()
+                };
                 if until > eligible {
                     self.zombies[index].credit = 0;
                 }
@@ -195,7 +193,14 @@ impl World<'_> {
                     if let Some(order) = civilians.get(&slot) {
                         self.civilian_action(index, *order);
                     }
-                    self.act(index, now);
+                    // It has one turn in each second, and an immobile one none.
+                    if !tied || new_turn && speed > 0 && self.bound_turn(index, now) {
+                        self.act(index, now);
+                    } else if new_turn {
+                        if let Some(i) = self.monster_index(slot) {
+                            self.zombies[i].credit = 0;
+                        }
+                    }
                 }
                 if self
                     .zombies

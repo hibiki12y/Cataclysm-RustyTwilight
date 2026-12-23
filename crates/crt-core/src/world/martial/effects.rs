@@ -112,7 +112,7 @@ impl World<'_> {
         {
             actor.timers.down_until = until(e.down);
         }
-        if actor.cannot_act(now) {
+        if actor.disabled_until() > now {
             actor.timers.release_grip();
             actor.credit = 0;
         }

@@ -323,7 +323,7 @@ impl World<'_> {
         lost
     }
 
-    fn acid_contact(&mut self, level: u8, mut rng: Random) {
+    fn acid_contact(&mut self, level: u8, second: u64, mut rng: Random) {
         let prone = self.posture() == Posture::Prone;
         let injured = [BodyPart::ArmL, BodyPart::ArmR]
             .into_iter()
@@ -347,7 +347,7 @@ impl World<'_> {
             if sticky && penetrates(&mut rng, 2 + u16::from(level), env) {
                 let duration = roll(&mut rng, 2, 1 + u16::from(level)) as u8;
                 if self.in_wave(crate::world::gates::COMBAT_CONDITIONS) && self.ailments_enabled() {
-                    self.corrode_part(region, duration);
+                    self.corrode_part(region, duration, second);
                     continue;
                 }
                 let timer = &mut self
@@ -364,18 +364,19 @@ impl World<'_> {
     }
 
     /// Under the new rules a burn is a dose of the timed effect store.
-    fn corrode_part(&mut self, region: ThermalPart, seconds: u8) {
+    fn corrode_part(&mut self, region: ThermalPart, seconds: u8, second: u64) {
         // A death, a ward or an immunity simply leaves no burn.
         if self.hp == 0 {
             return;
         }
-        self.take_dose(crate::Dose {
+        let dose = crate::Dose {
             id: "corroding",
             seconds: seconds.into(),
             part: Some(part_id(region)),
             intensity: 0,
-        })
-        .expect("a dose of a known effect on a known part");
+        };
+        self.dose_at(dose, second)
+            .expect("a dose of a known effect on a known part");
     }
 
     /// Seconds of the old timer that a corrosion dose on `part` takes over.
@@ -477,7 +478,7 @@ impl World<'_> {
     pub(super) fn contact_fields(&mut self, second: u64) {
         let acid = self.contact_intensity(Acid);
         if acid > 0 {
-            self.acid_contact(acid, self.field_rolls(second, Acid, 0));
+            self.acid_contact(acid, second, self.field_rolls(second, Acid, 0));
         }
         let fire = self.contact_intensity(Fire);
         if fire > 0 {

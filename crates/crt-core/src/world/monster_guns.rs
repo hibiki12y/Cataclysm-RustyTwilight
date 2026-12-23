@@ -138,7 +138,7 @@ impl<'a> World<'a> {
                     && !m.is_docile()
                     && m.webbed() == 0
                     && !m.timers.disarmed
-                    && !m.cannot_act(now)
+                    && m.disabled_until() <= now
                     && m.attitude(self.player) == crate::MonsterAttitude::Attack
                     && self.can_see(m.position)
             })

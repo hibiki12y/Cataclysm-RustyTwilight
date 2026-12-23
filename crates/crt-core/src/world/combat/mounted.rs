@@ -145,7 +145,8 @@ impl World<'_> {
         let def = mech.definition.expect("mech stats");
         let stats = mech.melee_stats();
         let disarmed = mech.disarmed();
-        let accuracy = mech.trained_melee(def.combat.melee_skill);
+        let accuracy = mech.trained_melee(def.combat.melee_skill)
+            + self.condition_hit(mech, self.elapsed_moves);
         let mut rolls = self.combat_rules.as_ref().expect("combat").rolls;
         let smash = def
             .tactics

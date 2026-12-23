@@ -11,7 +11,10 @@ use super::{
     actor_state::Slot, death::KillCredit, gates, CombatCondition, Dose, DoseOutcome, Monster,
     World, MOVES_PER_TURN,
 };
-use crate::{fingerprint::Fingerprint, Catalog, DamageType, Map, ModifierRule, MonsterDefinition};
+use crate::{
+    fingerprint::Fingerprint, Catalog, DamageType, Map, ModifierRule, MonsterAttitude,
+    MonsterDefinition, Point, SpecialAttack,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -530,8 +533,6 @@ impl World<'_> {
             });
         let (seconds, level) = rule.dose(prior, seconds, level);
         let rules = rules_hash(data)?;
-        let far =
-            m.position.x.abs_diff(self.player.x) > 1 || m.position.y.abs_diff(self.player.y) > 1;
         let m = &mut self.zombies[index];
         let state = m
             .timers
@@ -548,10 +549,6 @@ impl World<'_> {
                 level,
             },
         );
-        // A blind monster loses the survivor that it was watching.
-        if kind == MonsterCondition::Blind && far {
-            m.last_seen = None;
-        }
         Ok(if prior.is_some() {
             DoseOutcome::Extended
         } else {
@@ -593,35 +590,125 @@ impl World<'_> {
         if let Some(state) = self.zombies[index].timers.state.conditions.as_deref_mut() {
             state.tied = None;
         }
-        self.prune_conditions(index);
+        self.prune_conditions(index, self.elapsed_moves);
         held
     }
 
     /// Forget states that are over, and the slot with the last of them.
-    fn prune_conditions(&mut self, index: usize) {
-        let now = self.elapsed_moves;
+    fn prune_conditions(&mut self, index: usize, now: u64) {
         let slot = &mut self.zombies[index].timers.state.conditions;
         if let Some(state) = slot {
-            state.rows.retain(|&kind, r| now < r.last(kind));
+            state.rows.retain(|&kind, r| now <= r.last(kind));
             if state.rows.is_empty() && state.tied.is_none() {
                 *slot = None;
             }
         }
     }
 
-    /// The one attempt a second of a tied monster to get free. It costs the
-    /// turn also when it works.
-    pub(super) fn struggle_bonds(&mut self, index: usize) {
+    /// One turn of a tied monster, in BN's order: a special attack or a shot,
+    /// which does not ask for free limbs, and then a pull at the bonds. A
+    /// monster that owes moves does neither. True lets it go on as a free one.
+    pub(super) fn bound_turn(&mut self, index: usize, now: u64) -> bool {
+        let m = &self.zombies[index];
+        let slot = m.spawn_index;
+        if m.credit == 0 {
+            return false;
+        }
+        if m.disabled_until() <= now && m.webbed() == 0 && !self.bound_attack(index, now) {
+            // BN's leap tests the bonds itself before it gives up, and a
+            // monster that gets free there still has its turn.
+            if self.monster_index(slot) == Some(index) && self.leap_ready(index, now) {
+                self.struggle_bonds(index);
+                if self.zombies[index].bound().is_none() {
+                    return true;
+                }
+            }
+        }
+        if let Some(i) = self.monster_index(slot) {
+            if self.zombies[i].move_debt_hundredths() == 0 {
+                self.struggle_bonds(i);
+            }
+        }
+        false
+    }
+
+    /// The shot or special of a tied monster. It cannot leap.
+    fn bound_attack(&mut self, index: usize, now: u64) -> bool {
+        if self.try_firearm(index, now) {
+            return true;
+        }
+        let gap = |a: Point, b: Point| a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
+        let m = &self.zombies[index];
+        let distance = gap(m.position, self.player);
+        let aim_mount = self.targets_mount(index, now);
+        let Some((kind, cost)) = self.ready_special(index, now, distance).filter(|&(kind, _)| {
+            kind != SpecialAttack::Leap
+                && (!aim_mount
+                    || kind.companion_projectile()
+                    || matches!(kind, SpecialAttack::Acid | SpecialAttack::Boomer))
+        }) else {
+            return false;
+        };
+        let m = &self.zombies[index];
+        let attitude = if aim_mount {
+            MonsterAttitude::Attack
+        } else {
+            m.attitude(self.player)
+        };
+        let willing = if kind == SpecialAttack::Rattle {
+            attitude != MonsterAttitude::Friend || distance == 1
+        } else {
+            attitude == MonsterAttitude::Attack
+                && self
+                    .perceived_target(m, now)
+                    .or_else(|| self.pack_target(index, now))
+                    == Some(self.player)
+        };
+        if !willing {
+            return false;
+        }
+        // A lunge from afar only gains moves, which a tied monster loses.
+        if kind != SpecialAttack::Lunge || distance == 1 {
+            self.zombies[index].charge_moves(cost);
+        }
+        self.use_special(index, kind, now);
+        true
+    }
+
+    fn leap_ready(&self, index: usize, now: u64) -> bool {
+        let m = &self.zombies[index];
+        let kind = SpecialAttack::Leap;
+        self.tactics.is_some()
+            && !m.special_disabled(kind)
+            && m.special_ready_at(kind).map_or(true, |at| at <= now)
+            && self.monster_definition(m.kind).is_some_and(|def| {
+                def.tactics
+                    .available_with_projectiles(
+                        self.advanced_tactics_enabled(),
+                        self.combat_effects_enabled(),
+                        self.native_companion_actions_enabled(),
+                    )
+                    .any(|(&k, _)| k == kind)
+            })
+    }
+
+    /// One pull at the bonds. It costs the turn also when it works.
+    fn struggle_bonds(&mut self, index: usize) {
         let m = &self.zombies[index];
         let Some(binding) = m.bound() else { return };
-        let slot = m.spawn_index;
         let slips = m
             .definition
             .or_else(|| self.monster_definition(m.kind))
             .is_some_and(slips_bonds);
         let force = u32::from(m.stats.melee_dice) * u32::from(m.stats.melee_dice_sides);
         if slips || self.combat_state().rolls.below(901) < release_chance(force, binding) {
-            self.release_monster(slot);
+            let slot = &mut self.zombies[index].timers.state.conditions;
+            if let Some(state) = slot {
+                state.tied = None;
+                if state.rows.is_empty() {
+                    *slot = None;
+                }
+            }
         }
     }
 
@@ -643,7 +730,7 @@ impl World<'_> {
                     let rule = self.map.catalog().effect_rule(kind.effect())?;
                     Some(r.level(rule, self.effect_epoch(), kind, now))
                 });
-            self.prune_conditions(index);
+            self.prune_conditions(index, now);
             if let Some(level) = level {
                 if self.combat_state().rolls.below(10) < u64::from(level) {
                     self.apply_monster_hit(index, 1, KillCredit::Other);
@@ -873,6 +960,87 @@ mod world_tests {
                 assert_eq!((w.zombies[0].position.x, w.hp), (x, hp));
             }
         }
+    }
+
+    /// BN's trap check of a monster uses its own dodge, without the states.
+    /// Step on a pit with the same dice, once slimed and once not.
+    #[test]
+    fn states_do_not_change_the_dodge_against_a_trap() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":["....^......."],"fill_ter":"t_floor","terrain":{"^":"t_pit"}
+        }))
+        .unwrap();
+        let step = |seed, slimed| {
+            let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_traps(seed).unwrap();
+            w.spawn_monster(Point { x: 9, y: 0 }, "mon_dog").unwrap();
+            if slimed {
+                w.afflict_monster(0, MonsterCondition::Slimed, 60, 0).unwrap();
+            }
+            w.zombies[0].position = Point { x: 4, y: 0 };
+            w.on_monster_trap(0, 0);
+            w.zombies.first().map_or(0, |m| m.hp)
+        };
+        let plain: Vec<_> = (0..64).map(|seed| step(seed, false)).collect();
+        assert!(plain.iter().any(|&hp| hp != plain[0]), "{plain:?}");
+        assert_eq!((0..64).map(|seed| step(seed, true)).collect::<Vec<_>>(), plain);
+    }
+
+    /// A tie is no stun: a technique without stun or fall leaves the grip of
+    /// a tied monster on the survivor.
+    #[test]
+    fn a_technique_leaves_the_grip_of_a_tied_monster() {
+        let mut w = yard("mon_zombie");
+        w.enable_monster_tactics().unwrap();
+        w.zombies[0].position = Point { x: 1, y: 0 };
+        for _ in 0..60 {
+            if w.grabbed() {
+                break;
+            }
+            w.advance_time(100).unwrap();
+        }
+        assert!(w.grabbed());
+        w.bind_monster(0, Binding::Loose).unwrap();
+        let mut effects = data().techniques().next().expect("technique").effects;
+        (effects.stun, effects.down, effects.disarm) = (0, 0, false);
+        let now = w.elapsed_moves;
+        w.martial_effects(0, effects, now, &mut crate::world::Random(1));
+        assert!(w.grabbed());
+    }
+
+    /// Acid that sticks in the middle of a long action starts in that
+    /// second, as if the time passed turn by turn. Run the environment over
+    /// six seconds at once and one second at a time, and compare the burns.
+    #[test]
+    fn acid_of_a_long_action_starts_in_the_second_of_the_contact() {
+        let burns = |step: u64| {
+            let mut w = yard("mon_zombie");
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_environment(crate::Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.add_field(Point { x: 0, y: 0 }, crate::FieldKind::Acid, 3)
+                .unwrap();
+            for start in (0..600).step_by(step as usize) {
+                w.elapsed_moves = start + step;
+                w.advance_environment(start);
+            }
+            w.native_modifiers()
+                .filter(|e| e.id == "corroding")
+                .map(|e| (e.part.to_owned(), e.remaining_moves, e.intensity))
+                .collect::<Vec<_>>()
+        };
+        let short = burns(100);
+        assert!(!short.is_empty());
+        assert_eq!(burns(600), short);
     }
 
     /// Paralysis loses a level at each full ten minutes of the calendar.

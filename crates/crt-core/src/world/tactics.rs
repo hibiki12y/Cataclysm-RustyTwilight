@@ -634,7 +634,7 @@ impl<'a> World<'a> {
         if kind == SpecialAttack::Smash && hit && self.hp > 0 {
             if let Some(actor) = self.zombies.get(index).filter(|m| {
                 m.spawn_index == slot
-                    && !m.cannot_act(now)
+                    && m.disabled_until() <= now
                     && distance(m.position, self.player) == 1
             }) {
                 self.knock_player_back(actor.position, def.tactics.throw_strength);
@@ -644,7 +644,7 @@ impl<'a> World<'a> {
             && hit
             && self.zombies.get(index).is_some_and(|m| {
                 m.spawn_index == slot
-                    && !m.cannot_act(now)
+                    && m.disabled_until() <= now
                     && distance(m.position, self.player) == 1
             })
         {

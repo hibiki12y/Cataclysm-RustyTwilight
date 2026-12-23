@@ -311,28 +311,49 @@ fn monsters_refuse_what_cannot_touch_them() {
     }
 }
 
-/// A blind monster loses the survivor that it sees from three squares, but
-/// attacks next to them. A speed of 70 gives a step within two seconds.
+/// BN's blind monster loses sight but keeps its goal. Let a zombie see the
+/// survivor, blind it, and watch it walk on to the seen square. It must also
+/// attack a neighbor. A speed of 70 gives a step within two seconds.
 #[test]
-fn a_blind_monster_loses_its_target_but_not_its_neighbor() {
-    let mut control = with("mon_zombie", 3);
-    wait(&mut control, 200);
-    assert_ne!(control.monsters()[0].position, p(3));
+fn a_blind_monster_walks_on_to_where_it_saw_the_survivor() {
     let mut w = with("mon_zombie", 3);
     wait(&mut w, 100);
     let seen = w.monsters()[0].position;
     w.afflict_monster(0, Blind, 3, 0).unwrap();
     let mut copy = load(with("mon_zombie", 3), &saved(&w)).unwrap();
     for w in [&mut w, &mut copy] {
-        wait(w, 400);
-        assert_eq!(w.monsters()[0].position, seen);
         wait(w, 300);
-        assert_ne!(w.monsters()[0].position, seen);
+        assert!(w.monsters()[0].position.x < seen.x);
     }
     let mut w = with("mon_zombie", 1);
     w.afflict_monster(0, Blind, 60, 0).unwrap();
     wait(&mut w, 2_000);
     assert!(hurt(&w) > 0);
+}
+
+/// A state of D seconds still acts in the turn that starts when its time is
+/// out. Play that last turn: a zombie blinded before it saw anyone for 3 s
+/// stays for four turns, and a zombie slimed for 1 s is slow for two turns
+/// (45 + 45 moves make no step, 45 + 70 would).
+#[test]
+fn a_state_still_acts_in_its_last_turn() {
+    let mut control = with("mon_zombie", 3);
+    wait(&mut control, 100);
+    wait(&mut control, 100);
+    assert_ne!(control.monsters()[0].position, p(3));
+    for (kind, seconds, turns) in [(Slimed, 1, 2), (Blind, 3, 4)] {
+        let mut w = with("mon_zombie", 3);
+        w.afflict_monster(0, kind, seconds, 0).unwrap();
+        for turn in 1..=turns {
+            wait(&mut w, 100);
+            assert_eq!(w.monsters()[0].position, p(3), "{kind:?} {turn}");
+            w = load(with("mon_zombie", 3), &saved(&w)).unwrap();
+        }
+        for _ in 0..3 {
+            wait(&mut w, 100);
+        }
+        assert_ne!(w.monsters()[0].position, p(3), "{kind:?}");
+    }
 }
 
 /// A tied monster neither attacks from the next square nor walks.
@@ -350,6 +371,52 @@ fn a_tied_monster_does_nothing() {
             assert_eq!(w.monsters()[0].position, p(x));
             assert_eq!(hurt(&w), 0);
         }
+    }
+}
+
+/// A yard whose monsters use their specials and guns.
+fn armed(id: &str, x: u16) -> World<'static> {
+    let mut w = yard(Wave::CURRENT);
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_monster_guns().unwrap();
+    // A shot at the survivor asks for their height.
+    w.enable_mobility(0).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.spawn_monster(p(x), id).unwrap();
+    w
+}
+
+/// BN fires specials and guns before the monster pulls at its bonds, and only
+/// the leap tests them. Tie a spitter and a gunner three squares away and a
+/// leaper: the first two still hurt the survivor, and none of them moves.
+#[test]
+fn a_tied_monster_still_spits_and_shoots_but_does_not_leap() {
+    for (id, x, hurts) in [
+        ("mon_zombie_spitter", 1, true),
+        ("mon_feral_labsecurity_9mm", 3, true),
+        ("mon_zombie_hunter", 3, false),
+    ] {
+        // Twenty games, as a shot can miss.
+        let hit = (0..20).any(|seed| {
+            let mut w = armed(id, x);
+            w.seed_combat(seed);
+            w.bind_monster(0, Binding::Bolas).unwrap();
+            for _ in 0..12 {
+                wait(&mut w, 100);
+                if w.monsters()[0].bound().is_none() || hurt(&w) > 0 {
+                    break;
+                }
+                assert_eq!(w.monsters()[0].position, p(x), "{id}");
+            }
+            hurt(&w) > 0
+        });
+        assert_eq!(hit, hurts, "{id}");
     }
 }
 
@@ -495,3 +562,5 @@ fn scent_leads_a_blind_monster() {
     }
     assert!(hurt(&w) > 0, "{:?}", w.monsters()[0].position);
 }
+
+
