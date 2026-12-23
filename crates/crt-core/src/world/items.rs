@@ -22,6 +22,7 @@ mod haul;
 mod holsters;
 mod liquids;
 mod loot;
+pub(in crate::world) use loot::{LootRule, Room};
 mod marks;
 mod modifications;
 mod native;

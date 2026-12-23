@@ -392,7 +392,7 @@ impl<'a> Mission<'a> {
                     self.world.place_single_by_id(bike, "screwdriver")?;
                 }
             }
-            self.park_roadside_vehicle();
+            self.park_roadside_vehicle()?;
             self.world.finish_start_observation()?;
         }
         Ok(())
@@ -400,7 +400,8 @@ impl<'a> Mission<'a> {
 
     /// Prefer the east road, leaving room to walk through the gate.
     /// If a generated obstacle occupies a mount, try the next lane or road.
-    fn park_roadside_vehicle(&mut self) {
+    fn park_roadside_vehicle(&mut self) -> Result<()> {
+        let seed = self.seed().context("missing campaign seed")?;
         for (dir, inward) in [
             (Direction::East, Direction::West),
             (Direction::West, Direction::East),
@@ -418,11 +419,15 @@ impl<'a> Mission<'a> {
                 if distance < 5 {
                     continue;
                 }
-                if self.world.spawn_vehicle("car", p, dir, 60).is_ok() {
-                    return;
+                let car = self
+                    .world
+                    .spawn_stocked_vehicle("car", p, dir, 60, seed)?;
+                if car.is_some() {
+                    return Ok(());
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn populate_residents(&mut self) -> Result<()> {

@@ -8,6 +8,11 @@ impl World<'_> {
     pub fn cargo_item(&self, id: u64) -> Option<ItemInstance> {
         Some(self.items.cargo.get(&id)?.instance(id, false))
     }
+    /// The liquid in a stored vessel. [`World::contents`] looks only at items
+    /// on the map and carried ones.
+    pub fn cargo_contents(&self, id: u64) -> Option<super::LiquidStack> {
+        self.items.cargo.get(&id)?.contents
+    }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
     }

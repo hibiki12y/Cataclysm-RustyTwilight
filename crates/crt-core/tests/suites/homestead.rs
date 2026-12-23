@@ -7,6 +7,8 @@ mod community;
 mod dialogue_topics;
 #[path = "../settlement.rs"]
 mod settlement;
+#[path = "../vehicle_loot.rs"]
+mod vehicle_loot;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]

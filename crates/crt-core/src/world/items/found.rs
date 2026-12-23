@@ -39,13 +39,13 @@ impl Found {
 }
 
 /// One physical item to put on the ground.
-struct Put {
-    gear: StartingItem,
-    damage: u32,
-    guns: Vec<GunModifier>,
+pub(super) struct Put {
+    pub(super) gear: StartingItem,
+    pub(super) damage: u32,
+    pub(super) guns: Vec<GunModifier>,
     base: bool,
     /// A liquid that lies on the square without a vessel.
-    loose: bool,
+    pub(super) loose: bool,
 }
 
 impl Put {
@@ -105,7 +105,7 @@ fn is_liquid(data: &Catalog, item: &FoundPiece) -> bool {
 
 /// List the item, its packages and its contents as separate objects. Only a
 /// liquid stays inside a vessel.
-fn separate(data: &Catalog, item: &FoundPiece, vessel: Option<&str>, out: &mut Vec<Put>) {
+pub(super) fn separate(data: &Catalog, item: &FoundPiece, vessel: Option<&str>, out: &mut Vec<Put>) {
     if !data.spawn_enabled(crate::SpawnKind::Item, &item.id) {
         return;
     }
@@ -296,7 +296,7 @@ impl World<'_> {
 
     /// How much of [`super::Batch::damage`] makes one level. Wrecks and gun
     /// parts that wear out keep the thousandths of BN.
-    fn damage_unit(&self, kind: Item) -> u32 {
+    pub(super) fn damage_unit(&self, kind: Item) -> u32 {
         let part = self.map.catalog().gun_mod_stats(kind);
         if self.wreck_limit(kind).is_some() || part.is_some_and(|part| part.wear.is_some()) {
             1000
@@ -307,7 +307,7 @@ impl World<'_> {
 
     /// The most damage that a save of this campaign accepts for the item.
     /// `starting` is a site that the campaign chooses before its first turn.
-    fn found_damage_limit(&self, kind: Item, starting: bool) -> u32 {
+    pub(super) fn found_damage_limit(&self, kind: Item, starting: bool) -> u32 {
         let data = self.map.catalog();
         let def = self.item_definition(kind);
         let mut limit = self
@@ -431,7 +431,7 @@ impl World<'_> {
         true
     }
 
-    fn put_found(&mut self, at: Point, put: &Put) -> Result<Vec<u64>> {
+    pub(super) fn put_found(&mut self, at: Point, put: &Put) -> Result<Vec<u64>> {
         if !put.loose {
             return self.place_bn_stack(at, std::slice::from_ref(&put.gear));
         }
@@ -506,7 +506,7 @@ impl World<'_> {
         }
     }
 
-    fn apply_gun_modifier(
+    pub(super) fn apply_gun_modifier(
         &mut self,
         id: u64,
         kind: Item,

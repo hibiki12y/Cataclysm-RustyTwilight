@@ -207,8 +207,39 @@ impl World<'_> {
         if let Some(load) = storage.loads.get(&holder) {
             let def = self.item_definition(load.ammo).expect("loaded ammunition");
             weight = weight.saturating_add(def.weight_for(load.rounds));
+            volume = volume.saturating_add(self.belt_volume(id, kind, holder, load));
         }
         (weight, volume)
+    }
+
+    /// BN `item::volume`: a disintegrating belt is as big as its rounds, and
+    /// in a gun it adds what does not go into the magazine well. CRT counts
+    /// an empty belt 1 ml, which this replaces.
+    fn belt_volume(&self, id: u64, kind: Item, holder: u64, load: &Load) -> u64 {
+        if !self.in_wave(crate::world::gates::VEH_LOOT) {
+            return 0;
+        }
+        let belt = self
+            .items
+            .ammo
+            .installed
+            .get(&id)
+            .map_or(kind, |mag| mag.batch.kind);
+        let Some(def) = self.item_definition(belt).filter(|def| {
+            def.flags.contains("MAG_BELT") && def.flags.contains("MAG_DESTROY")
+        }) else {
+            return 0;
+        };
+        let rounds = self
+            .item_definition(load.ammo)
+            .map_or(0, |d| d.volume_for(load.rounds));
+        if holder == id {
+            return rounds.saturating_sub(def.volume_for(1));
+        }
+        let well = self.map.catalog().gun_stats(kind);
+        let well = well.map_or(0, |gun| gun.magazine_well_ml);
+        let empty = def.volume_for(1).saturating_sub(well);
+        rounds.saturating_sub(well).saturating_sub(empty)
     }
 
     pub(super) fn accepts_round(

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
     WRECK,
+    super::loot::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]

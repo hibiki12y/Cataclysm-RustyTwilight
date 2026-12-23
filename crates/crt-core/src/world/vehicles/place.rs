@@ -168,7 +168,6 @@ impl World<'_> {
         let data = fleet.data.clone();
         // Mapgen's vehicles collide as in BN, and can break walls.
         let collide = self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES);
-        #[cfg(feature = "lua")]
         let before = collide.then(|| self.clone());
         let mut requests = vec![];
         let mut ids = vec![];
@@ -283,8 +282,7 @@ impl World<'_> {
         if collide {
             self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
-        #[cfg(feature = "lua")]
-        if let Err(error) = self.lua_mapgen(&ids) {
+        if let Err(error) = self.furnish_vehicles(&ids, seed) {
             if let Some(before) = before {
                 *self = before;
                 return Err(error);
