@@ -218,9 +218,11 @@ fn an_earlier_import_keeps_its_start() {
     rewind(&mut old, "0.209.0");
     assert!(load(&old).is_err());
     old.as_object_mut().unwrap().remove("climate");
-    assert!(parts(&start(&load(&old).unwrap()))
-        .iter()
-        .all(|p| (p.centi_c, p.wetness, p.frostbite_timer) == (3700, 0, 0)));
+    assert!(parts(&start(&load(&old).unwrap())).iter().all(|p| (
+        p.centi_c,
+        p.wetness,
+        p.frostbite_timer
+    ) == (3700, 0, 0)));
     for (field, value) in [
         ("centi_c", json!(1000)),
         ("wetness", json!(101)),

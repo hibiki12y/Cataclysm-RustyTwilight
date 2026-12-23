@@ -669,12 +669,13 @@ impl BnSave {
             "invalid BN base speed"
         );
         ensure!(
-            self.climate.as_ref().map_or(true, |parts| self
-                .in_wave(super::gates::B_BODY_CLIMATE)
-                && parts
-                    .iter()
-                    .zip(super::ThermalPart::ALL)
-                    .all(|(state, part)| state.valid(part))),
+            self.climate
+                .as_ref()
+                .map_or(true, |parts| self.in_wave(super::gates::B_BODY_CLIMATE)
+                    && parts
+                        .iter()
+                        .zip(super::ThermalPart::ALL)
+                        .all(|(state, part)| state.valid(part))),
             "invalid BN body temperature"
         );
         fn text(value: &str) -> bool {

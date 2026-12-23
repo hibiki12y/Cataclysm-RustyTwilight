@@ -77,8 +77,7 @@ pub(super) fn read(player: &Value) -> Result<Option<Climate>> {
             out.recovering = recovering[index] && (1..3600).contains(&out.frostbite_timer);
         }
     }
-    Ok((parts != ThermalPart::ALL.map(BodyTemperature::new))
-        .then_some(Climate { parts, limited }))
+    Ok((parts != ThermalPart::ALL.map(BodyTemperature::new)).then_some(Climate { parts, limited }))
 }
 
 /// Round away from 37 °C, so that a value just past one of BN's thresholds
