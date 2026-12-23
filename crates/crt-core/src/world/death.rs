@@ -171,7 +171,9 @@ impl World<'_> {
         if late {
             // A death that cannot place them must not happen at all.
             let previous = self.items.clone();
-            let fits = self.drop_monster_items(position, &[], &[], &salvage).is_ok();
+            let fits = self
+                .drop_monster_items(position, &[], &[], &salvage)
+                .is_ok();
             self.items = previous;
             if !fits {
                 return false;
