@@ -394,3 +394,70 @@ fn approach_by_route(w: &mut World<'_>, target: Point) {
     };
     w.player = near;
 }
+
+/// The frequency list exists once, whether the player asks for it in the short
+/// talk or by the topics of BN. The test takes it in a conversation, reports
+/// the captain's job and accepts the operator's own job, which needs the list.
+#[test]
+fn necropolis_conversation_and_short_talk_share_one_frequency_list() {
+    const ASK: &str = "[MISSION] The captain sent me to get a frequency list from you.";
+    let mut initial = expedition(REPEATER, &["PROF_MILITARY"]);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    let commo = initial.spawn_npc(COMMO, at(1, 1)).unwrap();
+    let mut start = initial.clone();
+    start.interact_npc(1, NpcAction::Talk).unwrap();
+    start.interact_npc(1, NpcAction::Accept).unwrap();
+
+    let mut w = start.clone();
+    w.interact_npc(commo, NpcAction::Open).unwrap();
+    assert!(!offers(&w, commo, "Do you need any help?"));
+    answer(&mut w, commo, ASK);
+    let given = answer(&mut w, commo, "Thanks.").received;
+    assert_eq!(given.len(), 1);
+    assert_eq!(w.item_id(w.instance(given[0]).unwrap().kind), LIST);
+    assert!(w.mission_variables().unwrap().has_og_comm_freq);
+    let mut w = resume(&initial, &w, None);
+    assert!(!offers(&w, commo, ASK));
+    assert_eq!(w.vault_topic(commo), None);
+    assert!(w.interact_npc(commo, NpcAction::Talk).is_err());
+    w.interact_npc(1, report()).unwrap();
+    answer(&mut w, commo, "Do you need any help?");
+    answer(&mut w, commo, "Tell me about it.");
+    answer(&mut w, commo, "I'll do it!");
+    let quest = w.npc(commo).unwrap().quest.as_ref().unwrap();
+    assert_eq!(
+        (quest.id.as_str(), quest.status),
+        (REPEATER, QuestStatus::Active)
+    );
+    resume(&initial, &w, None);
+
+    let mut w = start;
+    w.interact_npc(commo, NpcAction::Talk).unwrap();
+    w.interact_npc(commo, NpcAction::Open).unwrap();
+    assert!(!offers(&w, commo, ASK));
+}
+
+/// The captain writes one report for the representative. He hands it over when
+/// his topic opens, and neither way of talking gives another one while the
+/// first one lies at the player's feet.
+#[test]
+fn necropolis_conversation_gives_one_report() {
+    let mut initial = expedition(LINK, &["PROF_FED"]);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    initial.set_manual_pickup(true);
+    let captain = initial.spawn_npc(CAPTAIN, at(1, 1)).unwrap();
+    let mut w = initial.clone();
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    w.interact_npc(captain, NpcAction::Talk).unwrap();
+    assert_eq!(w.vault_topic(captain), Some(VaultTopic::Report));
+    w.interact_npc(captain, NpcAction::Open).unwrap();
+    let ask = "[MISSION] I was asked to get a report from you to send to your superiors.";
+    let given = answer(&mut w, captain, ask).received;
+    assert_eq!(given.len(), 1);
+    assert_eq!(w.item_id(w.instance(given[0]).unwrap().kind), SHEET);
+    assert_eq!(w.vault_topic(captain), None);
+    let mut w = resume(&initial, &w, None);
+    answer(&mut w, captain, "Thank you.");
+    assert!(!offers(&w, captain, ask));
+    assert!(w.interact_npc(captain, NpcAction::Talk).is_err());
+}

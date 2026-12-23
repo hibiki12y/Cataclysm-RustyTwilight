@@ -1,0 +1,108 @@
+//! Conversations with residents of a BN save, who bring their own opinion of
+//! the player, their weapons and several missions.
+use super::*;
+use crate::{
+    community::{Quest, TalkTrial},
+    Wave,
+};
+
+/// One neighbour from a save of BN. `change` edits their record.
+fn neighbour(change: impl FnOnce(&mut serde_json::Value)) -> World<'static> {
+    let player = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[2404,2400,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},"active_monsters":[]});
+    let mut npc = json!({"id":2,"name":"Neighbor","abs_pos":[2403,2400,0],"my_fac":"no_faction",
+        "myclass":"NC_SCAVENGER","attitude":1,"str_max":9,"int_max":8,"per_max":8,
+        "op_of_u":{"trust":0,"value":0,"fear":0,"anger":0},"personality":{"aggression":0},"inv":[],
+        "chatbin":{"first_topic":"TALK_DESCRIBE_SUPPLYDROP_CHECK"},
+        "body":{"torso":{"hp_cur":83,"hp_max":87}}});
+    change(&mut npc);
+    let region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[npc]});
+    let mut w = imported(
+        &fixture(
+            player,
+            json!({"next_mission_id":8,"active_missions":[]}),
+            region,
+        ),
+        1,
+    );
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w
+}
+
+/// A grudge from BN counts like one from a conversation: BN compares the whole
+/// anger after every reply. Opening the talk is still peaceful, and a point
+/// less, or some fear, keeps the peace.
+#[test]
+fn an_old_grudge_breaks_out_after_a_reply() {
+    for (anger, fear, aggression, hostile) in [
+        (20, 0, 0, true),
+        (19, 0, 0, false),
+        (20, 1, 0, false),
+        (17, 0, 3, true),
+    ] {
+        let start = neighbour(|n| {
+            n["op_of_u"]["anger"] = json!(anger);
+            n["op_of_u"]["fear"] = json!(fear);
+            n["personality"]["aggression"] = json!(aggression);
+        });
+        let mut w = start.clone();
+        w.interact_npc(1, NpcAction::Open).unwrap();
+        assert!(!w.npc(1).unwrap().hostile);
+        answer(&mut w, 1, "I'll get back to you about that.");
+        assert_eq!(
+            w.npc(1).unwrap().hostile,
+            hostile,
+            "anger {anger}, fear {fear}, aggression {aggression}"
+        );
+        assert_eq!(resume(&start, &w).npc(1).unwrap().hostile, hostile);
+    }
+}
+
+/// A weapon protects a resident from threats as it helps the player to make
+/// them: ten points for a gun and five for a heavy or sharp one.
+#[test]
+fn an_armed_resident_is_harder_to_intimidate() {
+    let chance = |weapon: Option<(&str, u32)>| {
+        let mut w = neighbour(|n| {
+            if let Some((id, damage)) = weapon {
+                n["weapon"] = json!({"typeid":id,"damaged":damage});
+            }
+        });
+        w.interact_npc(1, NpcAction::Open).unwrap();
+        let view = w.conversation(1).unwrap();
+        let mut trials = view.replies.iter().filter_map(|r| r.trial);
+        let found = trials.find(|(kind, _)| *kind == TalkTrial::Intimidate);
+        i32::from(found.unwrap().1)
+    };
+    // The topic gives 65 points, and the neighbour is one point stronger.
+    assert_eq!(chance(None), 63);
+    assert_eq!(chance(Some(("rock", 0))), 63);
+    assert_eq!(chance(Some(("knife_combat", 0))), 58);
+    // A badly damaged blade is no threat.
+    assert_eq!(chance(Some(("knife_combat", 4000))), 63);
+    assert_eq!(chance(Some(("glock_19", 0))), 53);
+    assert_eq!(chance(Some(("m1014", 0))), 48);
+}
+
+/// Of several urgent offers the hardest one comes up, not the first one.
+#[test]
+fn the_hardest_urgent_offer_comes_up_first() {
+    let rules = data().data.community_catalog().unwrap();
+    let mut w = speaker(rules, "evac_broker", 1, false);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let jobs = [
+        "MISSION_GET_ANTIBIOTICS",
+        "MISSION_KILL_JABBERWOCK",
+        "MISSION_KILL_ZOMBIE_MOM",
+    ];
+    let mut quests = jobs.map(|id| Quest::offered(id.into())).into_iter();
+    let n = w.npc_mut(1);
+    n.quest = quests.next();
+    n.other_quests = quests.collect();
+    w.interact_npc(1, NpcAction::Open).unwrap();
+    let view = w.conversation(1).unwrap();
+    assert_eq!(view.topic, "TALK_MISSION_DESCRIBE_URGENT");
+    let line = &rules.missions()[jobs[1]];
+    let line = line.mission_line(crate::community::MissionTopic::Describe);
+    assert_eq!(view.line, line.unwrap());
+}

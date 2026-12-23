@@ -257,3 +257,33 @@ fn mission_identities_restore_the_foreman_trait_from_placement() {
         .residents
         .contains_key(&older.ranch().unwrap().foreman));
 }
+
+/// The foreman has one prospectus for both ways of talking. The test takes it
+/// in a conversation and asks again, and then does the same the other way round.
+#[test]
+fn ranch_prospectus_is_the_same_in_a_conversation() {
+    const ASK: &str =
+        "[MISSION] The merchant at the Refugee Center sent me to get a prospectus from you.";
+    let (mut initial, route) = setup(JOB);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    let mut w = initial.clone();
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    visit(&mut w, &route, 0);
+    let foreman = w.ranch().unwrap().foreman;
+    let at = w.npc(foreman).unwrap().position;
+    approach(&mut w, at);
+    let mut short = w.clone();
+    w.interact_npc(foreman, NpcAction::Open).unwrap();
+    answer(&mut w, foreman, ASK);
+    let given = answer(&mut w, foreman, "Thanks.").received;
+    assert_eq!(given.len(), 1);
+    assert_eq!(w.ranch().unwrap().issued, Some(given[0]));
+    let mut w = resume(&w, &route, &initial);
+    assert!(!offers(&w, foreman, ASK));
+    assert!(!w.prospectus_contact(foreman));
+    assert!(w.interact_npc(foreman, NpcAction::Talk).is_err());
+
+    short.interact_npc(foreman, NpcAction::Talk).unwrap();
+    short.interact_npc(foreman, NpcAction::Open).unwrap();
+    assert!(!offers(&short, foreman, ASK));
+}

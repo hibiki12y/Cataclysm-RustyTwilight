@@ -8,7 +8,7 @@ use super::{
     conditions::{Condition, Who},
     effects::Effect,
 };
-use crate::random::Random;
+use crate::{random::Random, MOVES_PER_TURN};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,7 +158,18 @@ pub(super) struct People {
     groups: BTreeMap<String, Draws>,
     men: BTreeMap<String, bool>,
     flags: BTreeMap<String, BTreeSet<String>>,
-    permanent: BTreeSet<String>,
+    timings: BTreeMap<String, Timing>,
+}
+
+/// How long an effect lasts by its definition.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Timing {
+    /// Without an end, whatever time a topic gives.
+    permanent: bool,
+    /// How much of the time counts in percent when the effect is already there.
+    again: i64,
+    /// The longest time in seconds.
+    longest: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -601,6 +612,50 @@ impl Factor {
     }
 }
 
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            permanent: false,
+            again: 100,
+            longest: None,
+        }
+    }
+}
+
+impl Timing {
+    fn read(row: &Value) -> Self {
+        let longest = &row["max_duration"];
+        let longest = longest
+            .as_i64()
+            .or_else(|| crate::catalog::duration(longest));
+        Self {
+            permanent: row["permanent"] == true,
+            again: row.get("dur_add_perc").map_or(100, number).into(),
+            longest: longest.filter(|&n| n > 0),
+        }
+    }
+
+    /// When an effect ends that starts now or that is already there until
+    /// `old`. More time adds to what is left, as in Creature::add_effect.
+    pub fn extend(self, old: Option<Option<u64>>, seconds: Option<u32>, now: u64) -> Option<u64> {
+        let seconds = i64::from(seconds.filter(|_| !self.permanent)?);
+        let turn = i64::from(MOVES_PER_TURN);
+        let left = match old {
+            Some(until) => until?.saturating_sub(now),
+            None => 0,
+        };
+        let more = if left > 0 {
+            seconds.saturating_mul(self.again) / 100
+        } else {
+            seconds
+        };
+        let left = i64::try_from(left).unwrap_or(i64::MAX);
+        let time = left.saturating_add(more.saturating_mul(turn));
+        let most = self.longest.map_or(i64::MAX, |n| n.saturating_mul(turn));
+        Some(now.saturating_add(time.clamp(0, most).unsigned_abs()))
+    }
+}
+
 impl People {
     fn read(&mut self, row: &Value) {
         let id = text(&row["id"]).to_owned();
@@ -623,16 +678,15 @@ impl People {
             "mutation" if !row["flags"].is_null() => {
                 self.flags.insert(id, names(&row["flags"]));
             }
-            "effect_type" if row["permanent"] == true => {
-                self.permanent.insert(id);
+            "effect_type" => {
+                self.timings.insert(id, Timing::read(row));
             }
             _ => (),
         }
     }
 
-    /// An effect without an end in its definition ignores a given time.
-    pub fn permanent(&self, effect: &str) -> bool {
-        self.permanent.contains(effect)
+    pub fn timing(&self, effect: &str) -> Timing {
+        self.timings.get(effect).copied().unwrap_or_default()
     }
 
     pub fn flagged(&self, id: &str, flag: &str) -> bool {

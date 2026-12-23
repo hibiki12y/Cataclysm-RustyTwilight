@@ -43,6 +43,21 @@ fn report() -> NpcAction {
     }
 }
 
+/// Choose a reply of the open conversation by its text.
+fn answer(w: &mut World<'_>, id: u32, text: &str) -> crate::community::NpcReport {
+    let view = w.conversation(id).expect("an open conversation");
+    let index = view.replies.iter().position(|r| r.text == text);
+    let index = index.unwrap_or_else(|| panic!("no {text:?} in {view:#?}"));
+    w.interact_npc(id, NpcAction::Reply(index)).unwrap()
+}
+
+fn offers(w: &World<'_>, id: u32, text: &str) -> bool {
+    let view = w.conversation(id).expect("an open conversation");
+    view.replies
+        .iter()
+        .any(|r| r.text == text && r.locked.is_none())
+}
+
 fn trip(id: &str) -> (World<'static>, Building<'static>, World<'static>) {
     trip_with_rules(id, false)
 }

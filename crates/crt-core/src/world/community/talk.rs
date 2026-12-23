@@ -22,6 +22,7 @@ use std::{
 
 mod conditions;
 mod effects;
+mod papers;
 mod topics;
 use conditions::{Condition, Who};
 use effects::Effect;
@@ -179,7 +180,7 @@ pub enum TalkTrial {
 pub enum TalkLock {
     /// The BN name of a condition, effect or topic that CRT does not have.
     Unsupported(String),
-    /// A mission or another dialogue decides this variable.
+    /// A mission or another dialogue decides this variable, effect or paper.
     Mission(String),
     /// Cents of trade credit that are missing.
     Credit(u32),
@@ -371,13 +372,26 @@ fn pick(rolls: &mut Option<Random>, count: usize) -> usize {
     rolls.as_mut().map_or(0, roll)
 }
 
-/// Going back leaves all adjacent topics of one kind.
+/// Going back leaves all adjacent topics of one kind. These are the names of
+/// topic_category in BN, so topics with a similar name go back one by one.
 fn category(topic: &str) -> Option<u8> {
     Some(match topic {
-        "TALK_MISSION_LIST" | "TALK_MISSION_LIST_ASSIGNED" => return None,
-        id if id.starts_with("TALK_MISSION_") => 1,
+        "TALK_MISSION_START"
+        | "TALK_MISSION_DESCRIBE"
+        | "TALK_MISSION_DESCRIBE_URGENT"
+        | "TALK_MISSION_OFFER"
+        | "TALK_MISSION_ACCEPTED"
+        | "TALK_MISSION_REJECTED"
+        | "TALK_MISSION_ADVICE"
+        | "TALK_MISSION_INQUIRE"
+        | "TALK_MISSION_SUCCESS"
+        | "TALK_MISSION_SUCCESS_LIE"
+        | "TALK_MISSION_FAILURE"
+        | "TALK_MISSION_REWARD"
+        | "TALK_MISSION_END" => 1,
         "TALK_SHARE_EQUIPMENT" | "TALK_GIVE_EQUIPMENT" | "TALK_DENY_EQUIPMENT" => 2,
         "TALK_SUGGEST_FOLLOW" | "TALK_AGREE_FOLLOW" | "TALK_DENY_FOLLOW" => 3,
+        "TALK_TRAIN" | "TALK_TRAIN_START" | "TALK_TRAIN_FORCE" => 6,
         "TALK_FRIEND" | "TALK_GIVE_ITEM" | "TALK_USE_ITEM" => 9,
         _ => return None,
     })
@@ -669,7 +683,7 @@ impl<'w, 'd> Scene<'w, 'd> {
             ),
             TrialKind::Intimidate => (
                 Some(TalkTrial::Intimidate),
-                w.force() - 2 * i32::from(self.npc.strength)
+                w.force() - w.resident_force(self.npc)
                     + w.social_bonus(super::Approach::Intimidate),
                 regard.fear * 2,
             ),
@@ -792,10 +806,7 @@ impl<'w, 'd> Scene<'w, 'd> {
             "u_name" => "survivor".to_owned(),
             "npc_name" => self.npc.name.clone(),
             "yrwp" => weapon(w.weapon()),
-            "mywp" => {
-                let held = self.npc.gear.as_ref().and_then(|g| w.instance(g.weapon?));
-                weapon(held.map(|it| it.kind))
-            }
+            "mywp" => weapon(w.resident_weapon(self.npc).map(|it| it.kind)),
             "ammo" => "ammo".to_owned(),
             "current_activity" => "doing this and that".to_owned(),
             "punc" => [".", "…", "!"][pick(rolls, 3)].to_owned(),
@@ -1023,13 +1034,17 @@ impl<'w, 'd> Scene<'w, 'd> {
             let quest = self.npc.quests().nth(*index);
             quest.map_or((false, 0), |q| self.topics.urgency(&q.id))
         };
-        if let Some(index) = self.jobs(QuestStatus::Offered).find(|i| urgent(i).0) {
+        // The hardest mission comes up first, an urgent one before that. A
+        // mission without a difficulty is not worth a word unless it is urgent.
+        let hardest = |status, counts: fn((bool, i32)) -> bool| {
+            let jobs = self.jobs(status).filter(|i| counts(urgent(i)));
+            jobs.max_by_key(|i| (urgent(i), std::cmp::Reverse(*i)))
+        };
+        if let Some(index) = hardest(QuestStatus::Offered, |(soon, hard)| soon && hard > 0) {
             stack.push("TALK_MISSION_DESCRIBE_URGENT".to_owned());
             quest = Some(index);
         }
-        // The hardest mission comes up first, an urgent one before that.
-        let active = self.jobs(QuestStatus::Active);
-        if let Some(index) = active.max_by_key(|i| (urgent(i), std::cmp::Reverse(*i))) {
+        if let Some(index) = hardest(QuestStatus::Active, |(soon, hard)| soon || hard > 0) {
             stack.push("TALK_MISSION_INQUIRE".to_owned());
             quest = Some(index);
         }
@@ -1256,6 +1271,7 @@ impl<'d> World<'d> {
         self.talk_mut(id).quest = quest;
         if reply.boasts() {
             self.boast(id, report)?;
+            self.turn_hostile(id);
             self.run_openers(id, report)?;
             return Ok(true);
         }
@@ -1302,7 +1318,8 @@ impl<'d> World<'d> {
         success
     }
 
-    /// Enough anger ends any friendship, as in npc::turned_hostile.
+    /// Enough anger ends any friendship, as in npc::turned_hostile. BN asks
+    /// after every reply and every effect of a line, but not when a talk opens.
     fn turn_hostile(&mut self, id: u32) {
         let Some(scene) = self.scene(id) else { return };
         if !scene.npc.alive() {
@@ -1310,8 +1327,7 @@ impl<'d> World<'d> {
             return;
         }
         let regard = scene.regard();
-        let angered = scene.talk().is_some_and(|t| t.opinion.anger > 0)
-            && regard.anger >= 20 + regard.fear - scene.aggression();
+        let angered = regard.anger >= 20 + regard.fear - scene.aggression();
         if angered || self.npc(id).is_some_and(|n| n.hostile) {
             self.npc_mut(id).hostile = true;
             let talk = self.talk_mut(id);
@@ -1367,7 +1383,7 @@ impl<'d> World<'d> {
             let vars = self.talk_variables(id, who).clone();
             (vars, self.talk_effects(id, who).clone())
         });
-        let mut acted = false;
+        let (mut acted, mut applied) = (false, false);
         for opener in data
             .0
             .topics
@@ -1380,7 +1396,7 @@ impl<'d> World<'d> {
             // The history has room for one entry at a time. A second one
             // waits until the topic comes up again.
             if !runs
-                || opener.act.steps() > 0 && self.just_booked()
+                || self.steps(&opener.act) > 0 && self.just_booked()
                 || self
                     .outcome_lock(id, &opener.act, item.as_deref())
                     .is_some()
@@ -1393,6 +1409,7 @@ impl<'d> World<'d> {
                     .insert(key.clone(), "yes".to_owned());
             }
             acted |= opener.act.acts();
+            applied = true;
         }
         let new = sides.map(|who| {
             let vars = self.talk_variables(id, who).clone();
@@ -1400,7 +1417,9 @@ impl<'d> World<'d> {
         });
         let [player, resident] = [0, 1].map(|i| Past::between(&old[i], &new[i]));
         self.talk_mut(id).before = Before { player, resident };
-        self.turn_hostile(id);
+        if applied {
+            self.turn_hostile(id);
+        }
         Ok(acted)
     }
 

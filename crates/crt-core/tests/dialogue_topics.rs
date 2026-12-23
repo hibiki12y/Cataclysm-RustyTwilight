@@ -1075,3 +1075,113 @@ fn everyone_in_the_checkout_can_be_talked_to() {
     }
     assert_eq!(spoken, 104);
 }
+
+/// An effect that is still there gets longer, as in BN, and never shorter. How
+/// much counts and how long it can last come from its definition. The test
+/// waits a minute between two replies and reads the end from the save.
+#[test]
+fn a_repeated_effect_lasts_longer() {
+    let add = |text: &str, id: &str, seconds: u32| json!({"text":text,"topic":"TALK_GUIDE","effect":{"npc_add_effect":id,"duration":seconds}});
+    let rules = camp(json!([
+        {"type":"effect_type","id":"half","dur_add_perc":50},
+        {"type":"effect_type","id":"short","max_duration":"3 m"},
+        {"type":"effect_type","id":"forever","permanent":true},
+        topic(json!([
+            add("plain", "plain", 600), add("brief", "plain", 60), add("half", "half", 600),
+            add("short", "short", 100), add("forever", "forever", 5)]))
+    ]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let end = |w: &World<'_>, id: &str| {
+        state(w)["community"]["npcs"][0]["features"]["talk"]["effects"][id].clone()
+    };
+    // Tell how long an effect lasts from the moment of the reply, in seconds.
+    let lasts = |w: &mut World<'_>, text: &str, id: &str| {
+        let now = w.elapsed_moves();
+        say(w, text);
+        (end(w, id).as_u64().unwrap() - now) / 100
+    };
+    assert_eq!(lasts(&mut w, "plain", "plain"), 600);
+    // The reply itself took a second.
+    assert_eq!(lasts(&mut w, "brief", "plain"), 599 + 60);
+    assert_eq!(lasts(&mut w, "half", "half"), 600);
+    w.advance_time(5900).unwrap();
+    assert_eq!(lasts(&mut w, "half", "half"), 540 + 300);
+    assert_eq!(lasts(&mut w, "short", "short"), 100);
+    assert_eq!(lasts(&mut w, "short", "short"), 180);
+    for _ in 0..2 {
+        say(&mut w, "forever");
+        assert_eq!(end(&w, "forever"), Value::Null);
+    }
+    setup.resume(&w);
+}
+
+/// Going back skips the other mission topics of the game, but the Bone Seer's
+/// own ones are not in the list of BN: she goes back to her offer.
+#[test]
+fn only_the_topics_listed_by_bn_go_back_together() {
+    let setup = Setup::new(residents(), "SEER_Brigitte_LaCroix");
+    let mut w = setup.start();
+    open(&mut w);
+    say(&mut w, "What?  What do you mean?  What song?");
+    say(&mut w, "What?  Singing bones?  What are you talking about?");
+    say(
+        &mut w,
+        "I'm still not quite sure what you mean about songs or strength.",
+    );
+    w.interact_npc(ID, NpcAction::Leave).unwrap();
+    open(&mut w);
+    say(&mut w, "Is there a way I can help you with your song?");
+    say(&mut w, "I'm listening.");
+    say(&mut w, "Not interested.");
+    say(&mut w, "Maybe some other time.  Changing the topic…");
+    assert_eq!(talk(&w).topic, "TALK_MISSION_OFFER_SEER");
+
+    let back = |id: &str, next: &str| {
+        json!({"type":"talk_topic","id":id,
+        "responses":[{"text":"on","topic":next},{"text":"back","topic":"TALK_NONE"}]})
+    };
+    let rules = camp(json!([
+        topic(json!([{"text":"on","topic":"TALK_MISSION_OFFER"}])),
+        back("TALK_MISSION_OFFER", "TALK_MISSION_REJECTED"),
+        back("TALK_MISSION_REJECTED", "TALK_TRAIN_START"),
+        back("TALK_TRAIN_START", "TALK_TRAIN_FORCE"),
+        back("TALK_TRAIN_FORCE", "TALK_DONE")
+    ]));
+    let mut w = Setup::new(&rules, "guide").start();
+    open(&mut w);
+    for _ in 0..4 {
+        say(&mut w, "on");
+    }
+    say(&mut w, "back");
+    assert_eq!(talk(&w).topic, "TALK_MISSION_REJECTED");
+    say(&mut w, "back");
+    assert_eq!(talk(&w).topic, "TALK_GUIDE");
+}
+
+/// An accepted mission without a difficulty does not interrupt the greeting
+/// unless it is urgent. Every other one is the first thing to talk about.
+#[test]
+fn an_easy_mission_waits_until_the_player_asks() {
+    for (difficulty, urgent, first) in [
+        (0, false, "TALK_GUIDE"),
+        (0, true, "TALK_MISSION_INQUIRE"),
+        (1, false, "TALK_MISSION_INQUIRE"),
+    ] {
+        let rules = camp(json!([
+            topic(json!([{"text":"Bye.","topic":"TALK_DONE"}])),
+            {"type":"talk_topic","id":"TALK_MISSION_INQUIRE",
+             "responses":[{"text":"back","topic":"TALK_NONE"}]},
+            {"type":"mission_definition","id":"visit","name":"Visit","value":0,
+             "difficulty":difficulty,"urgent":urgent,"goal":"MGOAL_FIND_ITEM","item":"rock",
+             "dialogue":{"describe":"-","offer":"-","accepted":"-","rejected":"-","advice":"-",
+                         "inquire":"-","success":"-","success_lie":"-","failure":"-"}},
+            {"type":"npc","id":"host","name_suffix":"Host","class":"helper","faction":"camp",
+             "mission_offered":"visit","chat":"TALK_GUIDE"}
+        ]));
+        let mut w = Setup::new(&rules, "host").start();
+        w.interact_npc(ID, NpcAction::Accept).unwrap();
+        assert_eq!(open(&mut w).topic, first, "{difficulty} {urgent}");
+    }
+}

@@ -411,7 +411,7 @@ impl World<'_> {
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
             NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
-            NpcAction::Talk if self.writ_contact(id) => self.issue_writ(id, report)?,
+            NpcAction::Talk if self.writ_contact(id) => self.issue_writ(id, None, report)?,
             NpcAction::Talk => {
                 if let Some(topic) = self.vault_topic(id) {
                     self.vault_dialogue(id, topic, report)?;

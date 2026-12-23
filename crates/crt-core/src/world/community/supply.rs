@@ -300,37 +300,55 @@ impl World<'_> {
     /// How threatening the survivor looks, without mutations and implants.
     pub(super) fn force(&self) -> i32 {
         let force = 2 * i32::from(self.spell_survivor().map_or(8, |s| s.strength));
-        let gun = self
-            .weapon()
-            .and_then(|w| self.item_definition(w))
-            .is_some_and(|d| d.kind == "GUN");
-        let stim = self.needs().is_some_and(|n| n.stimulant > 20);
-        let drunk = self.native_modifier_active("drunk") || self.has_spell_effect("drunk");
-        force + 10 * i32::from(gun) + 5 * i32::from(self.threatening_weapon()) + 2 * i32::from(stim)
-            - 4 * i32::from(drunk)
-    }
-
-    // BN awards a single five-point bonus for any qualifying damage type.
-    // Use the equipped copy's wear and selected melee profile.
-    fn threatening_weapon(&self) -> bool {
-        use crate::DamageType;
-        let Some(item) = self.weapon() else {
-            return false;
-        };
-        let Some(def) = self.item_definition(item) else {
-            return false;
-        };
         let level = self
             .weapon_instance()
             .and_then(|id| self.weapon_condition(id))
             .map_or(0, |w| w.level);
-        if let Some(a) = self.preview_weapon_attack(item) {
+        let armed = |item| self.menace(item, self.preview_weapon_attack(item), level);
+        let stim = self.needs().is_some_and(|n| n.stimulant > 20);
+        let drunk = self.native_modifier_active("drunk") || self.has_spell_effect("drunk");
+        force + self.weapon().map_or(0, armed) + 2 * i32::from(stim) - 4 * i32::from(drunk)
+    }
+
+    /// What a resident holds. Their own things are stored apart from the items
+    /// of the player.
+    pub(super) fn resident_weapon(&self, npc: &super::Npc) -> Option<crate::world::ItemInstance> {
+        self.cargo_item(npc.gear.as_ref()?.weapon?)
+    }
+
+    /// The same for a resident. Nobody but the player gets drunk in CRT.
+    pub(super) fn resident_force(&self, npc: &super::Npc) -> i32 {
+        let armed = self.resident_weapon(npc).map_or(0, |weapon| {
+            let kind = weapon.kind;
+            let damage = self.cargo_damage(weapon.id).unwrap_or(0);
+            let durability = self.weapon_durability(kind);
+            let level =
+                durability.map_or(0, |d| crate::catalog::damage_level(damage, d.max_damage));
+            let attack = self
+                .item_definition(kind)
+                .filter(|_| self.weapon_attacks_enabled())
+                .and_then(crate::ItemDefinition::preview_melee_attack);
+            self.menace(kind, attack, level)
+        });
+        let stim = npc.needs.stimulant > 20;
+        2 * i32::from(npc.strength) + armed + 2 * i32::from(stim)
+    }
+
+    // BN awards a single five-point bonus for any qualifying damage type.
+    // Use the equipped copy's wear and selected melee profile.
+    fn menace(&self, item: crate::Item, attack: Option<&crate::MeleeAttack>, level: u8) -> i32 {
+        use crate::DamageType;
+        let Some(def) = self.item_definition(item) else {
+            return 0;
+        };
+        let heavy = if let Some(a) = attack {
             a.bash(def, level) >= 12
                 || a.amount(DamageType::Cut, level) >= 12
                 || a.amount(DamageType::Stab, level) >= 12
         } else {
             def.bashing_at_level(level) >= 12 || def.cutting_at_level(level) >= 12
-        }
+        };
+        10 * i32::from(def.kind == "GUN") + 5 * i32::from(heavy)
     }
 
     fn legacy_social_score(&self, choice: Approach) -> u8 {

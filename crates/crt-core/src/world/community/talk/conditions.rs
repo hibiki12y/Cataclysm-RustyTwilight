@@ -431,6 +431,9 @@ impl Scene<'_, '_> {
 
     pub(super) fn has_effect(&self, who: Who, id: &str) -> bool {
         let w = self.world;
+        if let Some(marked) = w.paper_mark(id).filter(|_| who == Who::Player) {
+            return marked;
+        }
         let now = w.elapsed_moves;
         let own = match who {
             Who::Player => w.talk_memory().map(|m| &m.effects),
@@ -444,12 +447,7 @@ impl Scene<'_, '_> {
         let active = past.copied().unwrap_or_else(active);
         active
             || match who {
-                Who::Player => {
-                    w.native_modifier_active(id)
-                        || w.has_spell_effect(id)
-                        || id == "has_og_comm_freq"
-                            && w.mission_variables().is_some_and(|v| v.has_og_comm_freq)
-                }
+                Who::Player => w.native_modifier_active(id) || w.has_spell_effect(id),
                 Who::Resident => {
                     matches!(id, "infection" | "infected")
                         && self.rewards().is_some_and(|r| r.infection)

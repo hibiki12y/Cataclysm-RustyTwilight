@@ -9,7 +9,6 @@ use super::{
     topics::{number, Factor, Opinion, Outcome},
     TalkLock, TalkMenu,
 };
-use crate::MOVES_PER_TURN;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -222,7 +221,7 @@ impl World<'_> {
         if let Some(name) = out.unsupported().next() {
             return Some(TalkLock::Unsupported(name.to_owned()));
         }
-        if out.steps() > 1 {
+        if self.steps(out) > 1 {
             return Some(TalkLock::Unsupported("combined effects".to_owned()));
         }
         let mut wallet = npc.balance();
@@ -231,6 +230,18 @@ impl World<'_> {
                 if topics.keeps(key) =>
             {
                 Some(TalkLock::Mission(key.clone()))
+            }
+            Effect::Affect(Who::Player, name, _) | Effect::Cure(Who::Player, name)
+                if self.paper_mark(name).is_some() && !out.earns(name) =>
+            {
+                Some(TalkLock::Mission(name.clone()))
+            }
+            Effect::Buy { item, .. }
+                if self
+                    .paper(item)
+                    .is_some_and(|paper| !self.offers_paper(id, paper, item)) =>
+            {
+                Some(TalkLock::Mission(item.clone()))
             }
             Effect::Buy { item, cost, .. } => {
                 if self.map.catalog().item_kind(item).is_none() {
@@ -371,18 +382,13 @@ impl World<'_> {
                 self.talk_variables(id, *who)
                     .insert(key.clone(), value.to_string());
             }
+            // The record of the paper is enough.
+            Effect::Affect(Who::Player, name, _) if self.paper_mark(name).is_some() => (),
             Effect::Affect(who, name, seconds) => {
-                let people = &self
-                    .community
-                    .as_ref()
-                    .expect("enabled")
-                    .data
-                    .0
-                    .topics
-                    .people;
-                let until = seconds
-                    .filter(|_| !people.permanent(name))
-                    .map(|n| now + u64::from(n) * u64::from(MOVES_PER_TURN));
+                let old = self.talk_effects(id, *who).get(name).copied();
+                let data = &self.community.as_ref().expect("enabled").data;
+                let timing = data.0.topics.people.timing(name);
+                let until = timing.extend(old, *seconds, now);
                 self.talk_effects(id, *who).insert(name.clone(), until);
             }
             Effect::Cure(who, name) => {
@@ -406,6 +412,9 @@ impl World<'_> {
                 container,
             } => {
                 *change -= i64::from(*cost);
+                if let Some(paper) = self.paper(item) {
+                    return self.hand_paper(id, paper, item, report);
+                }
                 let gift = Gift {
                     item: item.clone(),
                     count: *count,

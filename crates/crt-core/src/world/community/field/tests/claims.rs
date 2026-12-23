@@ -37,6 +37,7 @@ mod city;
 mod horde;
 mod packs;
 mod robots;
+mod talk;
 mod tracker;
 
 fn fixture(
