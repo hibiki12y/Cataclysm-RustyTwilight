@@ -86,7 +86,7 @@ impl World<'_> {
     }
 
     /// The cargo part that can take this item now.
-    fn shelf_for(&self, id: u64, at: Point, volume_ml: u64) -> Option<Hold> {
+    pub(in crate::world) fn shelf_for(&self, id: u64, at: Point, volume_ml: u64) -> Option<Hold> {
         let hold = self.hold_at(at)?;
         let open_vessel = self
             .contents(id)
@@ -188,16 +188,68 @@ impl World<'_> {
         matches!(self.drop_item(id, count, at), crate::Outcome::Dropped(_))
     }
 
+    /// The id of a new pack taken from `id`, refused before any change.
+    fn next_pack(&self, id: u64) -> Result<u64> {
+        let batch = self
+            .items
+            .batch(id)
+            .map(|(_, batch)| batch)
+            .or_else(|| self.items.cargo.get(&id).copied())
+            .context("missing pack")?;
+        anyhow::ensure!(
+            batch.kind == super::Item::Bandage
+                || self
+                    .items
+                    .quantities
+                    .get(&batch.kind)
+                    .is_some_and(|q| q.total < u16::MAX),
+            "too many packs"
+        );
+        self.items.last_id.checked_add(1).context("too many items")
+    }
+
+    /// Take `count` charges off a pack in vehicle cargo as a new pack in
+    /// the same part.
+    pub(in crate::world) fn divide_cargo_pack(
+        &mut self,
+        id: u64,
+        count: u16,
+        vehicle: u32,
+        part: usize,
+    ) -> Result<u64> {
+        ensure_fleet(self)?;
+        let have = self
+            .cargo_item(id)
+            .and_then(|item| self.pack_charges_for(item))
+            .context("not a pack")?;
+        anyhow::ensure!(count > 0 && count < have, "impossible split");
+        let new = self.next_pack(id)?;
+        let mut batch = *self.items.cargo.get(&id).context("missing pack")?;
+        self.items.last_id = new;
+        self.items.native.divide(id, new);
+        if batch.kind == super::Item::Bandage {
+            self.items.cargo.get_mut(&id).expect("pack").count -= count;
+            batch.count = count;
+        } else {
+            self.items.portions.insert(id, have - count);
+            self.items.portions.insert(new, count);
+            let quantity = self.items.quantities.entry(batch.kind).or_default();
+            quantity.total += 1;
+            batch.count = 1;
+        }
+        self.items.cargo.insert(new, batch);
+        let v = self.vehicle_mut(vehicle);
+        v.cargo.push(new);
+        v.cargo_parts.push(part);
+        Ok(new)
+    }
+
     /// Take `count` charges off a pack on the ground as a new pack on the
     /// same square.
     pub(in crate::world) fn divide_ground_pack(&mut self, id: u64, count: u16) -> Result<u64> {
         let have = self.pack_charges(id).context("not a pack")?;
         anyhow::ensure!(count > 0 && count < have, "impossible split");
-        let new = self
-            .items
-            .last_id
-            .checked_add(1)
-            .context("too many items")?;
+        let new = self.next_pack(id)?;
         let kind = self.items.isolate(id).kind;
         let at = self
             .items
@@ -227,5 +279,33 @@ impl World<'_> {
             },
         );
         Ok(new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{catalog::checkout, MapSpec, Point, World};
+
+    /// Why: a split at the item limit fails before it changes a pack. How:
+    /// the count of nail packs is at its limit.
+    #[test]
+    fn a_split_at_the_item_limit_changes_nothing() {
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let map = spec.build(checkout::data()).unwrap();
+        let at = Point { x: 1, y: 0 };
+        let mut world = World::new(map, Point { x: 0, y: 0 }).unwrap();
+        world.place_item_by_id(at, "nail", 1).unwrap();
+        let nails = world.instances().next().unwrap().id;
+        let kind = world.instance(nails).unwrap().kind;
+        let have = world.pack_charges(nails).unwrap();
+        world.items.quantities.get_mut(&kind).unwrap().total = u16::MAX;
+        let last = world.items.last_id;
+        assert!(world.divide_ground_pack(nails, 1).is_err());
+        assert_eq!(
+            (world.items.last_id, world.pack_charges(nails)),
+            (last, Some(have))
+        );
     }
 }

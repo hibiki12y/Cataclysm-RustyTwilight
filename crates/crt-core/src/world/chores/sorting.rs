@@ -66,6 +66,9 @@ struct Sorting {
     unreachable: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     no_room: u32,
+    /// Whether the survivor ran when the job started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    run: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -103,6 +106,8 @@ impl World<'_> {
             .loot_squares_near(kind, search, None)
             .into_iter()
             .filter_map(|square| point_of(&origin, &square))
+            // A zone can reach beyond the loaded map.
+            .filter(|&p| self.map().at(p).is_some())
             .collect();
         points.sort_by_key(|p| (p.y, p.x));
         points
@@ -198,8 +203,10 @@ impl World<'_> {
                     .collect()
             })
         };
+        let usable =
+            |&p: &Point| self.map().at(p).is_some() && self.map().faction_owner(p).is_none();
         let reach = |square: &ZoneSquare| {
-            point_of(&origin, square).is_some_and(|p| {
+            point_of(&origin, square).filter(usable).is_some_and(|p| {
                 let seen = seen();
                 std::iter::once(p).chain(neighbors(p)).any(|p| {
                     seen.get(usize::from(p.y) * width + usize::from(p.x))
@@ -224,13 +231,12 @@ impl World<'_> {
             .loot_squares_near(&kind, search, Some(&loot))
             .into_iter()
             .filter_map(|square| point_of(&origin, &square))
-            .filter(|&p| self.map().faction_owner(p).is_none())
             .collect();
         // CRT has no hook for what an item does when it lands.
         let lands = def.is_some_and(|d| d.flags.contains("DESTROY_ON_DROP"))
             || self.item_id(instance.kind) == "aerial_bomb_armed";
         if lands {
-            squares.retain(|&p| self.hold_at(p).is_some());
+            squares.retain(|&p| self.shelf_for(item.id, p, item.volume).is_some());
         }
         squares.sort_by_key(|&p| (self.distance_to(source, p), p.y, p.x));
         if squares.is_empty() {
@@ -251,11 +257,12 @@ impl World<'_> {
             let at = self.place_of(worker)?;
             if let Some(source) = notes.source.clone() {
                 if chebyshev(at, source.at) > 1 {
-                    if let Approach::Go(act, moves) = self.approach(worker, source.stand) {
+                    if let Approach::Go(act, moves) = self.approach(worker, source.stand, notes.run)
+                    {
                         notes.act = Some(act);
                         return Some(moves);
                     }
-                    notes.unreachable += 1;
+                    notes.unreachable = notes.unreachable.saturating_add(1);
                     notes.source = None;
                     continue;
                 }
@@ -270,7 +277,7 @@ impl World<'_> {
                                 notes.act = Some(Act::Carry { item: item.id, to });
                                 return Some(self.carry_cost(item.volume, source.at, to));
                             }
-                            Goes::Full => notes.no_room += 1,
+                            Goes::Full => notes.no_room = notes.no_room.saturating_add(1),
                             Goes::Stay => {}
                         }
                         if let Some(source) = &mut notes.source {
@@ -299,7 +306,7 @@ impl World<'_> {
                         passed: None,
                     });
                 }
-                None => notes.unreachable += 1,
+                None => notes.unreachable = notes.unreachable.saturating_add(1),
             }
         }
     }
@@ -356,6 +363,7 @@ fn fresh(world: &World<'_>, worker: Worker) -> Sorting {
         moved: 0,
         unreachable: 0,
         no_room: 0,
+        run: worker == Worker::Survivor && world.running,
     }
 }
 
@@ -404,7 +412,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let mut notes: Sorting = serde_json::from_value(work.notes.take())?;
     match notes.act.take() {
         Some(act @ (Act::Step(_) | Act::Open(_))) => {
-            let extra = world.take_step(worker, act, work.total)?;
+            let extra = world.take_step(worker, act, work.total, &mut notes.run)?;
             if extra > 0 {
                 notes.act = Some(Act::Held);
                 work.notes = serde_json::to_value(notes)?;
@@ -427,7 +435,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
                         // choice pays for it again.
                         if now == to {
                             world.relocate(item, found.spot, to)?;
-                            notes.moved += 1;
+                            notes.moved = notes.moved.saturating_add(1);
                             if let Some(source) = &mut notes.source {
                                 source.passed = Some((found.place, item));
                             }
@@ -459,7 +467,11 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
 fn check(world: &World<'_>, work: &Work) -> Result<()> {
     ensure!(work.order.target == Target::Here, "sorting has no target");
     let notes: Sorting = serde_json::from_value(work.notes.clone())?;
-    let inside = |p: Point| world.map().at(p).is_some();
+    // A paused job can wait while the survivor is on another map.
+    let map = world
+        .zone_map(&work.zone)
+        .context("sorting on an unknown floor")?;
+    let inside = |p: Point| map.at(p).is_some();
     ensure!(
         notes
             .rest
@@ -473,16 +485,23 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
             inside(source.at)
                 && inside(source.stand)
                 && chebyshev(source.at, source.stand) <= 1
-                && !notes.rest.contains(&source.at),
+                && !notes.rest.contains(&source.at)
+                && source
+                    .passed
+                    .map_or(true, |(_, id)| (1..=world.items.last_id).contains(&id)),
             "invalid source of sorting"
         );
     }
+    ensure!(
+        notes.source.is_some() && work.total > 0,
+        "sorting without a source or a duration"
+    );
     match notes.act {
         Some(Act::Step(p) | Act::Open(p)) => ensure!(inside(p), "step outside the map"),
         Some(Act::Carry { item, to }) => {
             let source = notes.source.context("carry without a source")?;
             ensure!(
-                inside(to) && to != source.at && work.total <= 500,
+                inside(to) && to != source.at && (200..=500).contains(&work.total),
                 "invalid carry"
             );
             ensure!(

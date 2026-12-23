@@ -138,9 +138,9 @@ fn items_go_to_their_zones_and_ignored_squares_stay() {
     );
 }
 
-/// Checks the second acceptance line: a hostile stops the work and going on
-/// does the rest without a new start. A zombie comes into view after the
-/// first stack; later it is gone and the same record finishes.
+/// Checks the second acceptance line: a hostile stops the work and keeps the
+/// record. A zombie comes into view after the first stack. The unit tests of
+/// the chores remove it and finish the record.
 #[test]
 fn an_enemy_stops_sorting_and_the_rest_goes_on() {
     let mut world = yard();
@@ -251,6 +251,8 @@ fn a_resident_sorts_without_the_clock() {
 fn an_earlier_campaign_has_no_sorting() {
     let mut world = floor(Wave::of_release("0.209.0"));
     zone(&mut world, "LOOT_UNSORTED", 4, 1);
+    // With a destination, only the gate keeps the job away.
+    zone(&mut world, "LOOT_WOOD", 14, 1);
     put(&mut world, "stick", 4, 1);
     let before = saved(&world);
     assert!(world

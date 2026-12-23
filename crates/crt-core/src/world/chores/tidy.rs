@@ -58,6 +58,9 @@ struct Tidying {
     act: Option<Act>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     moved: bool,
+    /// Whether the survivor ran when the job started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    run: bool,
 }
 
 impl World<'_> {
@@ -70,6 +73,7 @@ impl World<'_> {
             .filter_map(|it| it.position)
             .filter(|&p| {
                 u32::from(chebyshev(at, p)) <= rules::RANGE
+                    && self.map().faction_owner(p).is_none()
                     && !self.map().at(p).is_some_and(|cell| {
                         cell.furniture.is_some_and(|f| f.flags.contains("PLANT"))
                     })
@@ -114,7 +118,7 @@ impl World<'_> {
             .min_by_key(|&p| (self.distance_to(target, p), p.y, p.x))
     }
 
-    fn drop_carried(&mut self, worker: Worker, at: Point) -> bool {
+    pub(super) fn drop_carried(&mut self, worker: Worker, at: Point) -> bool {
         let Some(square) = self.zone_square(at) else {
             return false;
         };
@@ -123,19 +127,26 @@ impl World<'_> {
         }
         let mut any = false;
         for id in self.marked_carried(worker) {
-            match worker {
-                Worker::Survivor => {
-                    self.set_mark(id, None);
-                    any |= self.lay_down(id, at);
-                }
+            let mark = self.mark_on(id).map(str::to_owned);
+            // Cleared first, so that the item can join its like.
+            self.set_mark(id, None);
+            let down = match worker {
+                Worker::Survivor => self.lay_down(id, at),
                 Worker::Resident(npc) => {
-                    self.set_mark(id, None);
-                    if self.take_fetched(npc, id) {
+                    let taken = self.take_fetched(npc, id);
+                    if taken {
                         let zone = self.active_zone().to_owned();
                         self.drop_stored_items(&zone, at, std::iter::once(id));
-                        any = true;
                     }
+                    taken
                 }
+            };
+            if down {
+                // BN's put_into_vehicle_or_drop: cargo first, else the
+                // ground with its overflow.
+                any |= self.relocate(id, Spot::Ground(at), at).is_ok();
+            } else {
+                self.set_mark(id, mark);
             }
         }
         any
@@ -188,7 +199,7 @@ impl World<'_> {
             let stand = self.stand_for(worker, target)?;
             (notes.goal, notes.stand) = (Some(goal), Some(stand));
             if chebyshev(at, target) > 1 {
-                let Approach::Go(act, moves) = self.approach(worker, stand) else {
+                let Approach::Go(act, moves) = self.approach(worker, stand, notes.run) else {
                     return None;
                 };
                 notes.act = Some(act);
@@ -239,7 +250,7 @@ impl World<'_> {
         }
         let stand = self.stand_for(worker, target).ok_or_else(nothing)?;
         if chebyshev(at, target) > 1 {
-            return match self.approach(worker, stand) {
+            return match self.approach(worker, stand, self.running) {
                 Approach::Go(_, moves) => Ok(moves),
                 _ => Err(nothing()),
             };
@@ -292,7 +303,10 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
 }
 
 fn start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
-    let mut notes = Tidying::default();
+    let mut notes = Tidying {
+        run: work.order.worker == Worker::Survivor && world.running,
+        ..Tidying::default()
+    };
     let next = world.next_tidy(work.order.worker, &mut notes, false, &mut work.rolls);
     work.total = next.unwrap_or(0);
     work.notes = serde_json::to_value(notes)?;
@@ -309,7 +323,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let mut arrived = false;
     match notes.act.take() {
         Some(act @ (Act::Step(_) | Act::Open(_))) => {
-            let extra = world.take_step(worker, act, work.total)?;
+            let extra = world.take_step(worker, act, work.total, &mut notes.run)?;
             if extra > 0 {
                 notes.act = Some(Act::Held);
                 work.notes = serde_json::to_value(notes)?;
@@ -358,18 +372,22 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
 fn check(world: &World<'_>, work: &Work) -> Result<()> {
     ensure!(work.order.target == Target::Here, "tidying has no target");
     let notes: Tidying = serde_json::from_value(work.notes.clone())?;
-    let inside = |p: Point| world.map().at(p).is_some();
+    let map = world
+        .zone_map(&work.zone)
+        .context("tidying on an unknown floor")?;
+    let inside = |p: Point| map.at(p).is_some();
     let goal = notes.goal.context("tidying without a goal")?;
     let stand = notes.stand.context("tidying without a stand")?;
     ensure!(
         inside(goal.at()) && inside(stand) && chebyshev(goal.at(), stand) <= 1,
         "invalid goal of tidying"
     );
+    ensure!(work.total > 0, "tidying without a duration");
     match notes.act {
         Some(Act::Step(p) | Act::Open(p)) => ensure!(inside(p), "step outside the map"),
         Some(Act::Carry { item, to }) => {
             ensure!(
-                matches!(goal, Goal::Ground(_)) && inside(to) && work.total <= 500,
+                matches!(goal, Goal::Ground(_)) && inside(to) && (200..=500).contains(&work.total),
                 "invalid carry"
             );
             ensure!(

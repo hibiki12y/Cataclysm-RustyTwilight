@@ -7,7 +7,7 @@ use crate::{Direction, FieldKind::Fire, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
-    pub(in crate::world) fn nearby_fire(&self) -> bool {
+    pub(super) fn nearby_fire(&self) -> bool {
         self.environment.is_some()
             && Direction::ALL
                 .into_iter()

@@ -354,15 +354,13 @@ impl World<'_> {
     }
 
     /// Whether these physical items, carried, on the ground or in cargo, meet
-    /// the requirements with the search of crafting. The implants belong to
-    /// the survivor alone.
+    /// the requirements with the search of crafting. As BN's
+    /// are_requirements_nearby, no fire and no implant counts.
     pub(in crate::world) fn met_by(
         &self,
         recipes: &RecipeCatalog,
         requirements: &Requirements,
         ids: &[u64],
-        nearby_fire: bool,
-        implants: bool,
     ) -> Result<bool> {
         let mut stock = Vec::new();
         for &id in ids {
@@ -382,13 +380,9 @@ impl World<'_> {
             requirements,
             batch: 1,
             budget: 65_536,
-            nearby_fire,
-            implants: if implants {
-                self.crafting_implants()
-            } else {
-                Vec::new()
-            },
-            implant_j: if implants { self.bionic_power_j() } else { 0 },
+            nearby_fire: false,
+            implants: Vec::new(),
+            implant_j: 0,
         };
         Ok(planner.search(0, Plan::default())?.is_some())
     }

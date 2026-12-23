@@ -98,7 +98,7 @@ impl World<'_> {
             .into_iter()
             .filter_map(|d| stand.neighbor(d))
             .chain([stand])
-            .filter(|&p| self.map().at(p).is_some())
+            .filter(|&p| self.map().at(p).is_some() && self.map().faction_owner(p).is_none())
             .collect();
         squares.sort_by_key(|p| (p.y, p.x));
         squares
@@ -151,10 +151,7 @@ impl World<'_> {
     }
 
     fn possible(&self, errand: &Errand<'_>, recipes: &RecipeCatalog, have: &[u64]) -> bool {
-        let fire = self.nearby_fire();
-        let implants = errand.worker == Worker::Survivor;
-        self.met_by(recipes, errand.needs, have, fire, implants)
-            .unwrap_or(false)
+        self.met_by(recipes, errand.needs, have).unwrap_or(false)
     }
 
     /// What the worker has, and for a delivery also what lies near.
@@ -210,7 +207,7 @@ impl World<'_> {
 
     /// The squares that BN's `requirements_map` picks, with the item type.
     /// Only the last square that completes a sum is listed, as in BN.
-    fn wanted(&self, errand: &Errand<'_>, recipes: &RecipeCatalog) -> Vec<(Point, String)> {
+    fn wanted(&self, errand: &Errand<'_>, recipes: &RecipeCatalog) -> Vec<(Point, String, i64)> {
         let mut groups = Self::alternatives(errand.needs);
         let delivery = matches!(errand.bring, Bring::Beside(_));
         let near = self.near_squares(errand.stand);
@@ -271,7 +268,7 @@ impl World<'_> {
                         .iter()
                         .find(|(_, id, _)| self.fits_alternative(recipes, a, id))
                     {
-                        list.push((*p, id.clone()));
+                        list.push((*p, id.clone(), 1));
                         break;
                     }
                     continue;
@@ -288,7 +285,7 @@ impl World<'_> {
                     }
                     sum += n;
                     if sum >= need {
-                        list.push((*p, id.clone()));
+                        list.push((*p, id.clone(), need.min(*n)));
                         done = *n >= need;
                         break;
                     }
@@ -301,22 +298,41 @@ impl World<'_> {
         list
     }
 
-    /// The charges or pieces that the list asks of a delivered pack.
-    fn asked(&self, errand: &Errand<'_>, id: &str) -> i64 {
-        errand
-            .needs
+    /// Names the first group that the stock cannot meet by itself.
+    fn missing(&self, errand: &Errand<'_>, stock: &[u64]) -> Words {
+        let needs = errand.needs;
+        let alone = |components, tools, qualities| Requirements {
+            components,
+            tools,
+            qualities,
+        };
+        let single = needs
             .components
             .iter()
-            .chain(&errand.needs.tools)
-            .flatten()
-            .find(|c| c.id == id)
-            .map_or(1, |c| i64::from(c.count).max(1))
-    }
-
-    fn missing(&self, errand: &Errand<'_>) -> Words {
-        let first = Self::alternatives(errand.needs)
-            .into_iter()
-            .find_map(|g| g.into_iter().next());
+            .map(|g| alone(vec![g.clone()], Vec::new(), Vec::new()))
+            .chain(
+                needs
+                    .tools
+                    .iter()
+                    .map(|g| alone(Vec::new(), vec![g.clone()], Vec::new())),
+            )
+            .chain(
+                needs
+                    .qualities
+                    .iter()
+                    .map(|g| alone(Vec::new(), Vec::new(), vec![g.clone()])),
+            );
+        let recipes = self.map().catalog().recipe_catalog().ok();
+        let unmet = recipes.and_then(|recipes| {
+            single
+                .zip(Self::alternatives(needs))
+                .find(|(one, _)| !self.met_by(recipes, one, stock).unwrap_or(false))
+                .map(|(_, group)| group)
+        });
+        // Each group alone can be met when they only compete for one thing.
+        let first = unmet
+            .or_else(|| Self::alternatives(needs).into_iter().next())
+            .and_then(|g| g.into_iter().next());
         let (name, count) = first.map_or_else(
             || (String::new(), 1),
             |a| {
@@ -341,7 +357,7 @@ impl World<'_> {
     /// What to fetch next for a task.
     pub(in crate::world) fn supply(&self, errand: &Errand<'_>) -> Supply {
         let Ok(recipes) = self.map().catalog().recipe_catalog() else {
-            return Supply::Missing(self.missing(errand));
+            return Supply::Missing(self.missing(errand, &[]));
         };
         if self.possible(errand, recipes, &self.at_hand(errand)) {
             return Supply::Ready;
@@ -360,13 +376,13 @@ impl World<'_> {
         stock.sort_unstable();
         stock.dedup();
         if !self.possible(errand, recipes, &stock) {
-            return Supply::Missing(self.missing(errand));
+            return Supply::Missing(self.missing(errand, &stock));
         }
         let Some(at) = self.place_of(errand.worker) else {
-            return Supply::Missing(self.missing(errand));
+            return Supply::Missing(self.missing(errand, &stock));
         };
         let list = self.wanted(errand, recipes);
-        let mut squares: Vec<Point> = list.iter().map(|(p, _)| *p).collect();
+        let mut squares: Vec<Point> = list.iter().map(|(p, _, _)| *p).collect();
         squares.retain(|&p| !self.harmful_field(p));
         squares.sort_by_key(|&p| (self.distance_to(at, p), p.y, p.x));
         squares.dedup();
@@ -374,7 +390,12 @@ impl World<'_> {
             if self.stand_for(errand.worker, square).is_none() {
                 continue;
             }
-            let listed = |id: &str| list.iter().any(|(p, other)| *p == square && other == id);
+            // BN serves the first entry of the list for this square and type.
+            let listed = |id: &str| {
+                list.iter()
+                    .find(|(p, other, _)| *p == square && other == id)
+                    .map(|&(_, _, amount)| amount)
+            };
             let cargo = self
                 .hold_at(square)
                 .into_iter()
@@ -383,16 +404,15 @@ impl World<'_> {
                 .filter_map(|id| self.cargo_item(id));
             for item in cargo.chain(self.ground_at(square)) {
                 let id = self.item_id(item.kind);
-                if !listed(id)
-                    || errand.bring == Bring::Hand && !self.may_take(errand.worker, square, item)
-                {
+                let Some(amount) = listed(id) else {
+                    continue;
+                };
+                if errand.bring == Bring::Hand && !self.may_take(errand.worker, square, item) {
                     continue;
                 }
                 let have = self.units(item);
                 let count = match errand.bring {
-                    Bring::Beside(_) if self.pack_charges_for(item).is_some() => {
-                        self.asked(errand, id).min(have)
-                    }
+                    Bring::Beside(_) if self.pack_charges_for(item).is_some() => amount.min(have),
                     _ => 1,
                 };
                 return Supply::Fetch(Haul {
@@ -406,7 +426,7 @@ impl World<'_> {
                 });
             }
         }
-        Supply::Missing(self.missing(errand))
+        Supply::Missing(self.missing(errand, &stock))
     }
 
     /// The moves of a haul. Nothing for one by hand. BN splits first, so the
@@ -454,6 +474,14 @@ impl World<'_> {
         let mark = self.mark_of(worker);
         match haul.to {
             Some(to) => {
+                // BN asks the drop square again before it moves anything.
+                if !self
+                    .map()
+                    .at(to)
+                    .is_some_and(|c| !has_flag(c, "NOITEM") && !has_flag(c, "SEALED"))
+                {
+                    return Ok(None);
+                }
                 let spot = match (&held, ground) {
                     (_, Some(_)) => Spot::Ground(haul.from),
                     (Some(h), None) => Spot::Cargo {
@@ -462,10 +490,12 @@ impl World<'_> {
                     },
                     (None, None) => return Ok(None),
                 };
-                let id = if count < have && ground.is_some() {
-                    self.divide_ground_pack(haul.item, u16::try_from(count)?)?
-                } else {
-                    haul.item
+                let id = match spot {
+                    _ if count >= have => haul.item,
+                    Spot::Ground(_) => self.divide_ground_pack(haul.item, u16::try_from(count)?)?,
+                    Spot::Cargo { vehicle, part } => {
+                        self.divide_cargo_pack(haul.item, u16::try_from(count)?, vehicle, part)?
+                    }
                 };
                 // Before the move, so that packs with other marks do not join.
                 self.set_mark(id, Some(mark));
@@ -473,6 +503,13 @@ impl World<'_> {
             }
             None => {
                 if ground.is_none() || !self.may_take(worker, haul.from, item) {
+                    return Ok(None);
+                }
+                // Asked of the whole stack, before a split or a mark.
+                if worker == Worker::Survivor
+                    && !matches!(self.pickup_preview(haul.item), Outcome::PickedUp(_))
+                {
+                    // Without this test a full bag would wield or wear it.
                     return Ok(None);
                 }
                 let id = if have > 1 && self.pack_charges_for(item).is_some() {
@@ -483,10 +520,6 @@ impl World<'_> {
                 self.set_mark(id, Some(mark));
                 match worker {
                     Worker::Survivor => {
-                        // Without this test a full bag would wield or wear it.
-                        if !matches!(self.pickup_preview(id), Outcome::PickedUp(_)) {
-                            return Ok(None);
-                        }
                         let taken = self.pickup(id);
                         ensure!(matches!(taken, Outcome::PickedUp(_)), "pickup refused");
                     }
@@ -510,11 +543,15 @@ impl World<'_> {
         stand: Point,
         busy: &[Point],
     ) -> Option<Point> {
-        let visible = |p: Point| worker != Worker::Survivor || self.can_see(p);
+        let visible = |p: Point| match worker {
+            Worker::Survivor => self.can_see(p),
+            Worker::Resident(_) => self.place_of(worker).is_some_and(|at| self.sees(at, p)),
+        };
         std::iter::once(stand)
             .chain(Direction::ALL.into_iter().filter_map(|d| stand.neighbor(d)))
             .find(|&p| {
                 !busy.contains(&p)
+                    && self.map().faction_owner(p).is_none()
                     && visible(p)
                     && self
                         .map()

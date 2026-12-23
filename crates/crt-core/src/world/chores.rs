@@ -204,16 +204,21 @@ impl World<'_> {
         // A door appears twice: once to open and once to enter.
         for step in route.steps {
             let next = at.neighbor(step)?;
+            let opens = self.map().standing_cost(next).is_none()
+                && self.map().at(next).is_some_and(|c| c.can_bump_open())
+                && squares.last() != Some(&next);
             squares.push(next);
-            if squares.len() < 2 || squares[squares.len() - 2] != next {
+            if !opens {
                 at = next;
             }
         }
         Some(squares)
     }
 
-    /// The next step of a walk to `stand`, with its BN moves.
-    pub(in crate::world) fn approach(&self, worker: Worker, stand: Point) -> Approach {
+    /// The next step of a walk to `stand`, with its BN moves. `run` is the
+    /// pace of the survivor, chosen when the job starts: the engine stops
+    /// the running after each command.
+    pub(in crate::world) fn approach(&self, worker: Worker, stand: Point, run: bool) -> Approach {
         let Some(at) = self.place_of(worker) else {
             return Approach::Blocked;
         };
@@ -240,7 +245,7 @@ impl World<'_> {
             return Approach::Blocked;
         };
         let moves = match worker {
-            Worker::Survivor => self.step_moves(next, base, at.x != next.x && at.y != next.y),
+            Worker::Survivor => self.movement_cost(base, at.x != next.x && at.y != next.y, run),
             Worker::Resident(_) => base,
         };
         Approach::Go(Act::Step(next), moves.max(1))
@@ -253,7 +258,8 @@ impl World<'_> {
             return Some(at);
         }
         let closed = self.walk_closed(worker, false);
-        if self.map().standing_cost(target).is_some() {
+        // A closed square, such as a vehicle, is worked from beside.
+        if self.map().standing_cost(target).is_some() && !closed.contains(&target) {
             let mut squares = self.walk(at, target, &closed)?;
             squares.dedup();
             squares.pop();
@@ -275,6 +281,7 @@ impl World<'_> {
         worker: Worker,
         act: Act,
         paid: u32,
+        run: &mut bool,
     ) -> Result<u32> {
         let Some(at) = self.place_of(worker) else {
             return Ok(0);
@@ -304,7 +311,7 @@ impl World<'_> {
                         let load = self.load();
                         self.yield_square(target);
                         self.move_in(target, false);
-                        self.stepped(paid, load);
+                        self.stepped(paid, load, run);
                         return Ok(self.trap_delay());
                     }
                     Worker::Resident(id) => {
@@ -322,13 +329,17 @@ impl World<'_> {
 
     /// What an ordinary step does besides the clock, which the job engine
     /// moves as if the survivor waited.
-    fn stepped(&mut self, cost: u32, load: crate::Load) {
+    fn stepped(&mut self, cost: u32, load: crate::Load, run: &mut bool) {
         let now = self.elapsed_moves;
         let start = now.saturating_sub(u64::from(cost));
         self.trigger_buffs(crate::catalog::BuffEvent::Move, start, now);
         self.action_stimulus(Outcome::Moved);
         self.advance_bionics(Outcome::Moved, 0);
+        let running = std::mem::replace(&mut self.running, *run);
         self.advance_stamina(Outcome::Moved, cost, 0, load, false);
+        // Too little stamina ends the running for the rest of the job.
+        *run = self.running;
+        self.running &= running;
     }
 
     /// pickup time of BN for one stack carried from `from` to `to`.
