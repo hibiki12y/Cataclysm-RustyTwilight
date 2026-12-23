@@ -60,7 +60,8 @@ fn spilled_milk_keeps_its_age() {
     let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
     let mut copy = start();
     let saved: WorldSnapshot = serde_json::from_slice(&saved).unwrap();
-    copy.restore_snapshot(&saved, |_| panic!("one map")).unwrap();
+    copy.restore_snapshot(&saved, |_| panic!("one map"))
+        .unwrap();
     assert_eq!(spilled(&copy, milk), [2_000]);
 }
 
