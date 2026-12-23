@@ -405,3 +405,172 @@ fn odd_bn_treatment_values_are_accepted() {
     let w = import(bn_character(gone, json!([]), 30, 84, 54));
     assert!(part(&w, ArmR).get("disinfected_seconds").is_none());
 }
+
+/// What: the wound screen and the use menu both refuse bandages under water.
+/// Why: BN's heal_actor treats nobody under water or on a mount. How: stand in
+/// deep water with a hurt arm and try both doors; nothing changes.
+#[test]
+fn no_door_dresses_a_wound_under_water() {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_water_cube"})).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    let pack = give(&mut w, "bandages");
+    w.enable_mobility(0).unwrap();
+    assert!(w.oxygen().is_some());
+    assert_eq!(row(&w, pack).1, Some(UseDenial::Underwater));
+    let charges = w.count(Item::Bandage);
+    for action in [Action::Treat(ArmL), Action::Bandage] {
+        assert_eq!(w.apply(action), Outcome::Blocked);
+    }
+    assert_eq!((w.count(Item::Bandage), w.elapsed_moves()), (charges, 0));
+}
+
+/// What: a burn that kills still ends the use and takes the battery charge.
+/// Why: BN runs all steps of cauterize_effect after a deadly burn. How: burn a
+/// bleeding torso at 2 HP with a soldering iron on a battery.
+#[test]
+fn a_deadly_burn_is_not_undone() {
+    let w = new_patient();
+    let mut w = wounded(
+        &w,
+        Torso,
+        json!({"hp": 2, "bleeding": 3, "bleed_seconds": 100}),
+    );
+    let iron = give(&mut w, "soldering_iron");
+    let cell = give(&mut w, "light_battery_cell");
+    w.set_initial_charge(cell, 5).unwrap();
+    let slot = row(&w, iron).0;
+    w.use_item(iron, slot).unwrap();
+    assert_eq!(w.hp(), 0);
+    assert_eq!(w.battery(cell).unwrap().charges, 4);
+}
+
+/// What: a midnight that nothing else happens in still clears the marks of
+/// natural healing. Why: BN's sums last one day; an old mark would take the
+/// point of a later midnight. How: a whole survivor with all marks set waits a
+/// day.
+#[test]
+fn a_quiet_midnight_clears_the_healing_marks() {
+    let w = new_patient();
+    let mut state = save(&w);
+    state["injuries"]["mended"] = json!(63);
+    let mut w = load(&state, Wave::CURRENT).unwrap();
+    w.advance_time(86_400 * 100).unwrap();
+    assert!(save(&w)["injuries"].get("mended").is_none());
+}
+
+/// What: a dressing gives the same treatment advice before and after a reload.
+/// Why: a value that only restore computed changed the status line. How: age a
+/// bandage for seven hours, then save and load.
+#[test]
+fn an_old_dressing_reads_the_same_after_a_reload() {
+    let w = new_patient();
+    let mut w = wounded(
+        &w,
+        ArmL,
+        json!({"hp": 30, "bandaged": true, "bandage_seconds": 86_400}),
+    );
+    w.advance_time(7 * 3600 * 100).unwrap();
+    let loaded = load(&save(&w), Wave::CURRENT).unwrap();
+    let of = |w: &World<'_>| {
+        let health = w.injuries().unwrap();
+        (
+            health.treatment_target(),
+            health.part(ArmL).needs_treatment(),
+        )
+    };
+    assert_eq!(of(&w), of(&loaded));
+}
+
+/// What: the daily rate counts a break without a splint as a quarter, and as
+/// full with one. Why: the wound screen shows the real rate and BN's factor is
+/// 0.25. How: one bandage of level 4 on a broken arm.
+#[test]
+fn a_break_without_a_splint_heals_at_a_quarter() {
+    let w = new_patient();
+    let mut w = wounded(
+        &w,
+        ArmR,
+        json!({"hp": 0, "fractured": true, "bandaged": true, "bandage_seconds": 86_399}),
+    );
+    assert_eq!(w.medicine_per_day_x100(ArmR), Some(100));
+    let splint = carry(&mut w, "arm_splint");
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(splint)),
+        Outcome::Worn(_)
+    ));
+    assert_eq!(w.medicine_per_day_x100(ArmR), Some(400));
+}
+
+/// What: a BN save may hold a splint in the hands; a worn one without a side
+/// goes to the left limb. Why: BN can wield any item, and item::on_wear starts
+/// on the left. How: import both.
+#[test]
+fn imported_splints_that_are_wielded_or_have_no_side() {
+    let mut raw = bn_character(json!({}), json!([]), 84, 84, 0);
+    raw["player"]["weapon"] = json!({"typeid": "arm_splint"});
+    let mut w = blank();
+    w.import_bn_save(&parse(&raw)).unwrap();
+    assert!(w.splints().is_empty());
+    let worn = json!([{"typeid": "arm_splint"}]);
+    let raw = bn_character(json!({}), worn, 84, 84, 0);
+    let mut w = blank();
+    w.import_bn_save(&parse(&raw)).unwrap();
+    assert_eq!(w.splints().iter().map(|s| s.1).collect::<Vec<_>>(), [ArmL]);
+}
+
+/// What: a changed normalized import with a counter on a bleeding is refused.
+/// Why: only the two dressings have a healing counter. How: edit one wound.
+#[test]
+fn a_counter_belongs_to_a_dressing_only() {
+    let effects = json!({"bleed": bn_effect("bleed", 100, 1)});
+    let save = parse(&bn_character(effects, json!([]), 60, 84, 0));
+    let mut text = serde_json::to_value(&save).unwrap();
+    let mut edited = 0;
+    edit_wounds(&mut text, &mut edited);
+    assert_eq!(edited, 1);
+    let bad: crt_core::BnSave = serde_json::from_value(text).unwrap();
+    assert!(blank().import_bn_save(&bad).is_err());
+}
+
+fn edit_wounds(value: &mut Value, edited: &mut u32) {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("part") && map.get("kind") == Some(&json!("bleed")) {
+                map.insert("damage".into(), json!(5));
+                *edited += 1;
+            }
+            map.values_mut().for_each(|v| edit_wounds(v, edited));
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(|v| edit_wounds(v, edited)),
+        _ => {}
+    }
+}
+
+/// What: a remedy in a bottle shows its doses, and a use takes one. Why: the
+/// number of bottles says nothing about them. How: pour antiseptic into a
+/// bottle and use it from there.
+#[test]
+fn a_bottle_shows_its_doses() {
+    let w = new_patient();
+    let mut w = wounded(&w, ArmL, json!({"hp": 30}));
+    let bottle = w
+        .place_single_by_id(Point { x: 1, y: 0 }, "bottle_plastic")
+        .unwrap();
+    let antiseptic = data().item_kind("disinfectant").unwrap();
+    w.place_liquid(bottle, antiseptic, 3).unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(bottle)),
+        Outcome::PickedUp(_)
+    ));
+    let doses = w.contents(bottle).unwrap().charges;
+    let found = w.item_uses().into_iter().find(|u| u.item == bottle);
+    let found = found.unwrap();
+    assert_eq!(found.count, doses);
+    w.use_item(bottle, found.slot).unwrap();
+    assert_eq!(w.contents(bottle).map_or(0, |c| c.charges), doses - 1);
+    assert_eq!(part(&w, ArmL)["damage_disinfected"], 54);
+}

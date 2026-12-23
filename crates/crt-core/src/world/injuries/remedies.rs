@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 
 use super::super::disease::WoundCare;
 use super::super::work::{
-    Ask, Choice, Interruption, Job, Order, Pace, Plan, Target, Words, Worker,
+    Answer, Ask, Choice, Interruption, Job, Order, Pace, Plan, Target, Words, Worker,
 };
 use super::{rounded, Injuries, PartHealth, HOUR};
 use crate::fingerprint::Fingerprint;
@@ -121,9 +121,12 @@ impl PartHealth {
         }
     }
 
-    fn medicine(&mut self, part: BodyPart, care: &Care, rolls: &mut Random) {
+    /// `ran_out` tells that the disinfection had time left before this second.
+    fn medicine(&mut self, part: BodyPart, care: &Care, ran_out: bool, rolls: &mut Random) {
         let bandage = self.bandaged.then_some(self.bandage_seconds);
-        let disinfect = (self.disinfected_seconds > 0 || self.damage_disinfected > 0)
+        let disinfect = (self.disinfected_seconds > 0
+            || self.damage_disinfected > 0
+            || ran_out && self.hp < self.max_hp)
             .then_some(self.disinfected_seconds);
         if bandage.is_none() && disinfect.is_none() {
             return;
@@ -183,6 +186,7 @@ impl Injuries {
                 return lost;
             }
         }
+        let timed = self.parts.each_ref().map(|p| p.disinfected_seconds > 0);
         for state in &mut self.parts {
             state.bandage_seconds = state.bandage_seconds.saturating_sub(1);
             state.disinfected_seconds = state.disinfected_seconds.saturating_sub(1);
@@ -198,7 +202,8 @@ impl Injuries {
                 return lost;
             }
             for part in CARE_ORDER {
-                self.parts[part.main_index()].medicine(part, care, rolls);
+                let i = part.main_index();
+                self.parts[i].medicine(part, care, timed[i], rolls);
             }
         }
         for state in &mut self.parts {
@@ -270,6 +275,8 @@ pub struct CareReport {
     pub disinfect: u16,
     /// The part was burnt instead of treated.
     pub cauterized: bool,
+    /// The burn gave no pain.
+    pub painless: bool,
 }
 
 impl CareReport {
@@ -283,6 +290,7 @@ impl CareReport {
             bandage: 0,
             disinfect: 0,
             cauterized: false,
+            painless: false,
         }
     }
 }
@@ -541,6 +549,7 @@ impl<'a> World<'a> {
     fn burn(&mut self, part: BodyPart) -> CareReport {
         let mut report = CareReport::new(part);
         report.cauterized = true;
+        report.painless = self.has_mutation("NOPAIN");
         if self.injuries.as_ref().is_some_and(|h| h.part(part).hp >= 1) {
             self.feel_pain(1);
             self.effect_damage(part, 2, false);
@@ -586,6 +595,9 @@ impl<'a> World<'a> {
         let UseRule::Heal(rule) = &action.rule else {
             return Err(Outcome::NoBandage);
         };
+        if self.dressing_refusal().is_some() {
+            return Err(Outcome::Blocked);
+        }
         let part = requested
             .map(BodyPart::main)
             .or_else(|| self.remedy_choice(&action.rule))
@@ -598,6 +610,31 @@ impl<'a> World<'a> {
         self.last_treated = Some(part);
         self.consume(Item::Bandage);
         Ok(rule.moves.saturating_add(MEDICINE_MOVES))
+    }
+
+    /// Why `heal_actor::use` refuses every part: under water or mounted.
+    pub fn dressing_refusal(&self) -> Option<UseDenial> {
+        if !self.treats_wounds() {
+            None
+        } else if self.oxygen().is_some() {
+            Some(UseDenial::Underwater)
+        } else if self.is_riding() {
+            Some(UseDenial::Mounted)
+        } else {
+            None
+        }
+    }
+
+    /// The HP that the dressings of a part give in a day, in hundredths, with
+    /// rest, health, traits and a break that has no splint.
+    pub fn medicine_per_day_x100(&self, part: BodyPart) -> Option<u32> {
+        let care = self.care()?;
+        let state = self.injuries.as_ref()?.part(part);
+        let bandage = state.bandaged.then_some(state.bandage_seconds);
+        let disinfect =
+            (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
+        let rate = care.rules.rate_x100(part, bandage, disinfect);
+        Some((f64::from(rate) * care.factor * care.mending_of(part, &state)).round() as u32)
     }
 
     /// The `heal` action of the bandages.
@@ -689,11 +726,8 @@ impl<'a> World<'a> {
         let def = self.item_definition(kind).ok_or(UseDenial::NoPartHelped)?;
         match &action.rule {
             UseRule::Heal(_) => {
-                if self.oxygen().is_some() {
-                    return Err(UseDenial::Underwater);
-                }
-                if self.is_riding() {
-                    return Err(UseDenial::Mounted);
+                if let Some(denial) = self.dressing_refusal() {
+                    return Err(denial);
                 }
                 if def.flags.contains("CANT_HEAL_EVERYONE") {
                     return Err(UseDenial::Incompatible);
@@ -764,16 +798,20 @@ impl<'a> World<'a> {
         next.clear_action_feedback();
         let (care, moves, time) = match &action.rule {
             UseRule::Heal(rule) => {
+                // Tool charges leave first: a battery gives nothing to a
+                // survivor whom the remedy has killed.
+                let powered = def.tool_capacity > 0 || !def.tool_cells.is_empty();
+                if powered && slot < LIQUID_SLOT {
+                    let (holder, _) = next.power(id).context("no charges")?;
+                    ensure!(next.drain(holder, def.charges_per_use), "no charges");
+                }
                 let care = next.apply_heal(rule, part);
                 if let Some(leaves) = &rule.leaves {
                     next.leave_behind(leaves, id)?;
                 }
                 if slot >= LIQUID_SLOT {
                     next.remove_liquid_portions(id, 1);
-                } else if def.tool_capacity > 0 || !def.tool_cells.is_empty() {
-                    let (holder, _) = next.power(id).context("no charges")?;
-                    ensure!(next.drain(holder, def.charges_per_use), "no charges");
-                } else {
+                } else if !powered {
                     next.consume_material(id, 1);
                 }
                 let extra = if def.kind == "COMESTIBLE" {
@@ -785,7 +823,7 @@ impl<'a> World<'a> {
                 (care, moves, next.elapsed_cost(moves))
             }
             UseRule::Cauterize(rule) => {
-                let care = next.burn(part);
+                // As above: the burn can kill, so the fuel leaves first.
                 if rule.flame {
                     ensure!(next.take_fire(FLAME), "no fire");
                 } else if id != 0 {
@@ -796,6 +834,7 @@ impl<'a> World<'a> {
                         }
                     }
                 }
+                let care = next.burn(part);
                 // The rest of the turn is the whole price.
                 let turn = u64::from(MOVES_PER_TURN);
                 let rest = turn - next.elapsed_moves % turn;
@@ -922,7 +961,9 @@ pub(in crate::world) const CAUTERIZE_AT: Job = Job {
     id: "cauterize_at",
     wave: gates::SM_TREATMENT,
     name: ("지지기", "Cauterize"),
-    interruption: Interruption::Restart,
+    // BN sets the moves of the turn to zero and starts no activity, so the
+    // pain of the burn itself cannot end it.
+    interruption: Interruption::Ignore,
     choices: |world, worker, target| {
         let (Worker::Survivor, Target::Square(at)) = (worker, target) else {
             return Vec::new();
@@ -971,7 +1012,6 @@ pub(in crate::world) const CAUTERIZE_AT: Job = Job {
         let UseRule::Cauterize(rule) = action.rule else {
             bail!("no cauterization");
         };
-        world.burn(part);
         if rule.flame {
             ensure!(world.take_fire(FLAME), "no fire");
         } else {
@@ -983,9 +1023,30 @@ pub(in crate::world) const CAUTERIZE_AT: Job = Job {
                 world.draw_at(at, cost as u32);
             }
         }
+        world.burn(part);
         Ok(())
     },
     pace: |_, _| Pace::Fixed(100),
+    check: |world, work| {
+        let order = &work.order;
+        ensure!(work.notes.is_null(), "unexpected notes of {}", work.job);
+        ensure!(
+            matches!(order.target, Target::Square(_))
+                && order.answer == Answer::None
+                && (1..=MOVES_PER_TURN).contains(&work.total),
+            "impossible cauterization"
+        );
+        let (tool, part) = order.pick.split_once('/').context("no tool and part")?;
+        let burns = world.map.catalog().item_kind(tool).is_some_and(|kind| {
+            let mut uses = world.uses_of(kind).into_iter().flatten();
+            uses.any(|(_, a)| matches!(a.rule, UseRule::Cauterize(_)))
+        });
+        ensure!(
+            burns && BodyPart::from_id(part).is_some_and(|p| p.main() == p),
+            "impossible choice of cauterization"
+        );
+        Ok(())
+    },
     ..Job::PLAIN
 };
 

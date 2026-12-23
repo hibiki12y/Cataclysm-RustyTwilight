@@ -1169,7 +1169,7 @@ impl World<'_> {
 }
 
 /// BN stores the side of a worn splint in `lateral`. One without it goes to
-/// the broken limb that has no splint yet, the right one first.
+/// the left limb, or to the right one if that is broken and still free.
 fn place_splints(
     worn: &mut [StartingItem],
     data: &Catalog,
@@ -1184,7 +1184,8 @@ fn place_splints(
     let splint = |gear: &StartingItem| {
         data.item_kind(&gear.id)
             .and_then(|kind| data.splint(kind))
-            .filter(|_| !gear.flags.contains("no_auto_equip"))
+            // Only a worn row has a side: not the pack, not the wielded one.
+            .filter(|_| gear.flags.is_empty())
     };
     let mut taken = Vec::new();
     for gear in worn.iter() {
@@ -1196,18 +1197,17 @@ fn place_splints(
         let Some(s) = splint(gear).filter(|_| gear.shield_side.is_none()) else {
             continue;
         };
-        let (right, left) = if s.arm {
-            (BodyPart::ArmR, BodyPart::ArmL)
+        let right = if s.arm {
+            BodyPart::ArmR
         } else {
-            (BodyPart::LegR, BodyPart::LegL)
+            BodyPart::LegR
         };
         let free = |side| !taken.contains(&(s.arm, side));
-        let side = if free(Side::Right) && disabled(right) {
+        // item::on_wear: left, but right for a broken right limb.
+        let side = if free(Side::Right) && (disabled(right) || !free(Side::Left)) {
             Side::Right
-        } else if free(Side::Left) && (disabled(left) || !free(Side::Right)) {
-            Side::Left
         } else {
-            Side::Right
+            Side::Left
         };
         gear.shield_side = Some(side);
         taken.push((s.arm, side));

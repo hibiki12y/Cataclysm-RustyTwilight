@@ -343,11 +343,7 @@ impl View {
         let state = injuries.part(part);
         let bandage = state.bandaged.then_some(state.bandage_seconds);
         let disinfect = (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
-        let rate = world
-            .map()
-            .catalog()
-            .dressing_rules()
-            .rate_x100(part, bandage, disinfect);
+        let rate = world.medicine_per_day_x100(part).unwrap_or_default();
         let clock =
             |left: u32| format!("{:02}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60);
         let mut text = self.language.body_part(part).to_owned();

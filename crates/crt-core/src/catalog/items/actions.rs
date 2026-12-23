@@ -450,6 +450,31 @@ mod tests {
         assert_eq!(of("bandages").bleed.ppm, 900_000);
         assert_eq!(of("disinfectant").bite.ppm, 950_000);
         assert_eq!(of("disinfectant").bandage.at(10), 0);
+        // Every heal item of BN: moves, both levels and both chances.
+        for (id, moves, bandage, disinfect, bleed, bite) in [
+            ("rag", 200, 0, 0, 500000, 0),
+            ("bandages", 300, 4, 0, 900000, 0),
+            ("bandages_makeshift", 300, 2, 0, 750000, 0),
+            ("bandages_makeshift_bleached", 300, 3, 0, 750000, 0),
+            ("bandages_makeshift_boiled", 300, 3, 0, 750000, 0),
+            ("bfipowder", 100, 0, 4, 0, 950000),
+            ("chem_hydrogen_peroxide", 100, 0, 4, 0, 950000),
+            ("cotton_ball", 300, 2, 0, 500000, 0),
+            ("disinfectant", 100, 0, 4, 0, 950000),
+            ("disinfectant_makeshift", 100, 0, 3, 0, 800000),
+            ("medical_gauze", 200, 4, 0, 500000, 0),
+            ("quikclot", 100, 0, 0, 990000, 0),
+            ("saline", 200, 0, 0, 0, 500000),
+            ("thyme_oil", 100, 0, 3, 0, 800000),
+            ("disinrag", 200, 0, 2, 0, 500000),
+            ("disincotton_ball", 200, 0, 1, 0, 500000),
+            ("cattail_jelly", 100, 0, 3, 0, 800000),
+        ] {
+            let heal = of(id);
+            let found = (heal.moves, heal.bandage.at(0), heal.disinfect.at(0));
+            assert_eq!(found, (moves, bandage, disinfect), "{id}");
+            assert_eq!((heal.bleed.ppm, heal.bite.ppm), (bleed, bite), "{id}");
+        }
     }
 
     /// What: a heal action with a wrong value is a data error, and the item

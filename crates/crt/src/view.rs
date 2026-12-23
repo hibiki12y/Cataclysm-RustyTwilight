@@ -67,7 +67,9 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, MOVES_PER_TURN};
+use crt_core::{
+    BodyPart, Cell, Direction, Item, Outcome, Point, Side, UseDenial, MOVES_PER_TURN,
+};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
@@ -1373,6 +1375,23 @@ impl View {
                 "이미 그쪽에 방패를 찼습니다.",
                 "Shield already on that side.",
             ),
+            Outcome::Blocked
+                if session.commands().ends_with('f')
+                    && game.world.dressing_refusal() == Some(UseDenial::Mounted) =>
+            {
+                tr(
+                    "타고 있는 동안에는 할 수 없습니다.",
+                    "You can't do that while mounted.",
+                )
+            }
+            Outcome::Blocked
+                if session.commands().ends_with('f') && game.world.dressing_refusal().is_some() =>
+            {
+                tr(
+                    "물속에서는 할 수 없습니다.",
+                    "You can't do that while underwater.",
+                )
+            }
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
             Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
             Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),

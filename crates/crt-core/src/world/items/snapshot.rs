@@ -883,7 +883,7 @@ impl World<'_> {
                     && (splint.arm || matches!(limb, BodyPart::LegL | BodyPart::LegR))
             });
             ensure!(
-                splint.is_some() && !self.splinted(limb),
+                splint.is_some() && !self.splinted(limb) && !self.mutation_blocks_gear(batch.kind),
                 "invalid worn splint"
             );
             self.items.worn = self.items.worn.splinted_with(item, limb);

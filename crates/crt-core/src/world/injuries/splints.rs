@@ -52,10 +52,8 @@ impl World<'_> {
     pub fn splint_moves(&self, id: u64) -> Option<u32> {
         let it = self.instance(id)?;
         self.splint_kind(it.kind)?;
-        let (weight, mut volume) = self.dimensions(it);
-        if self.tiny_wearer() {
-            volume = volume.saturating_mul(2);
-        }
+        // A TINY wearer doubles the encumbrance, not the volume.
+        let (weight, volume) = self.dimensions(it);
         let base = 100 + (volume / 20).min(200) as u32;
         let grab = if self.grabbed() { 2 } else { 1 };
         let (left, right) = (

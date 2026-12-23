@@ -1,14 +1,12 @@
 use super::*;
+use crate::world::work::{Work, WorkEnd};
+use crate::world::disease::WoundCare;
 use crate::{Calendar, Catalog, MapSpec, Survivor, UseDenial, Wave};
 use serde_json::json;
 
-/// What: a furniture tool that BN examines with `use_furn_fake_item`
-/// cauterizes and takes one kJ from its grid. Why: the grid soldering iron is
-/// such furniture. How: order the job beside it with an empty grid, which
-/// refuses, and with power, which closes the bleeding wound.
-#[test]
-fn furniture_with_a_fake_tool_cauterizes() {
-    let data = Catalog::from_json(
+/// A bleeding survivor beside a grid soldering iron with an empty grid.
+fn bench() -> (World<'static>, Order) {
+    let data: &'static Catalog = Box::leak(Box::new(Catalog::from_json(
         &json!([
             {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,
                 "flags":"TRANSPARENT"},
@@ -22,14 +20,14 @@ fn furniture_with_a_fake_tool_cauterizes() {
         ])
         .to_string(),
     )
-    .unwrap();
+    .unwrap()));
     let spec: MapSpec = serde_json::from_value(json!({
         "rows":[".BS"],"fill_ter":"floor","furniture":{"B":"bench","S":"sun"}
     }))
     .unwrap();
-    let mut world = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
     world.enable_wave(Wave::CURRENT).unwrap();
-    world.set_survivor(Survivor::new(&data)).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
     world.enable_injuries().unwrap();
     let calendar = Calendar::new(0, 12, 14).unwrap();
     world.enable_senses(calendar).unwrap();
@@ -44,6 +42,16 @@ fn furniture_with_a_fake_tool_cauterizes() {
         tool: None,
         answer: Default::default(),
     };
+    (world, order)
+}
+
+/// What: a furniture tool that BN examines with `use_furn_fake_item`
+/// cauterizes and takes one kJ from its grid. Why: the grid soldering iron is
+/// such furniture. How: order the job beside it with an empty grid, which
+/// refuses, and with power, which closes the bleeding wound.
+#[test]
+fn furniture_with_a_fake_tool_cauterizes() {
+    let (mut world, order) = bench();
     let budget = 1000;
     // A job menu finds it beside the survivor, with its refusal.
     let offered = |world: &World<'_>| {
@@ -66,7 +74,11 @@ fn furniture_with_a_fake_tool_cauterizes() {
     let at = Point { x: 1, y: 0 };
     let stored = world.grid_at(at).unwrap().stored_kj;
     assert_eq!(offered(&world), [row(true)]);
-    world.start_work("cauterize_at", order, budget).unwrap();
+    let report = world.start_work("cauterize_at", order, budget).unwrap();
+    // The burn's own pain does not end the job: it takes the rest of the turn.
+    assert_eq!(report.end, WorkEnd::Finished);
+    assert!(report.moves > 0 && world.current_work().is_none());
+    assert_eq!(world.elapsed_moves() % 100, 0);
     let health = world.injuries().unwrap();
     assert_eq!(health.part(BodyPart::LegL).bleeding, 0);
     assert_eq!(health.part(BodyPart::LegL).hp, 82);
@@ -86,6 +98,8 @@ fn a_cauterize_action_with_a_flame_needs_fire() {
                 "flags":"TRANSPARENT"},
             {"type":"TOOL","id":"brand","name":"brand","symbol":"b",
                 "use_action":{"type":"cauterize"}},
+            {"type":"TOOL","id":"lighter","name":"lighter","symbol":"l","flags":["FIRESTARTER"],
+                "max_charges":9,"initial_charges":9},
             {"type":"GENERIC","id":"embers","name":"embers","symbol":"e","flags":["FIRE"]}
         ])
         .to_string(),
@@ -108,6 +122,12 @@ fn a_cauterize_action_with_a_flame_needs_fire() {
     let (slot, denial) = row(&world);
     assert_eq!(denial, Some(UseDenial::NoFire));
     assert!(world.use_item(brand, slot).is_err());
+    let mut lit = world.clone();
+    let lighter = lit
+        .give_starting_item(data.item_kind("lighter").unwrap())
+        .unwrap();
+    lit.use_item(brand, slot).unwrap();
+    assert_eq!(lit.tool_charges(lighter), Some(5));
     world
         .give_starting_item(data.item_kind("embers").unwrap())
         .unwrap();
@@ -116,4 +136,59 @@ fn a_cauterize_action_with_a_flame_needs_fire() {
     let health = world.injuries().unwrap();
     assert_eq!(health.part(BodyPart::LegL).bleeding, 0);
     assert_eq!(health.pain(), 16);
+}
+
+/// What: a saved cauterization that play cannot write is refused. Why: restore
+/// must not accept a job that only lets time pass. How: pause the real job and
+/// change one value of its record at a time.
+#[test]
+fn a_changed_cauterization_record_is_refused() {
+    let (mut world, order) = bench();
+    // Ten minutes of noon sun charge the grid.
+    world.advance_time(60_000).unwrap();
+    let leg = &mut world.injuries.as_mut().unwrap().parts[BodyPart::LegL.main_index()];
+    (leg.bleeding, leg.bleed_seconds, leg.hp) = (3, 100, leg.max_hp);
+    world.injuries.as_mut().unwrap().pain = 0;
+    world.start_work("cauterize_at", order, 1).unwrap();
+    let good = world.current_work().unwrap().clone();
+    let check = |work: &Work| (CAUTERIZE_AT.check)(&world, work);
+    check(&good).unwrap();
+    let edits: [fn(&mut Work); 5] = [
+        |w| w.order.target = Target::Here,
+        |w| w.order.pick = "x".into(),
+        |w| w.order.pick = "iron/nothing".into(),
+        |w| w.total = 100_000,
+        |w| w.order.answer = Answer::Amount(1),
+    ];
+    for edit in edits {
+        let mut bad = good.clone();
+        edit(&mut bad);
+        assert!(check(&bad).is_err());
+    }
+}
+
+/// What: the last second of a disinfection without a counter still heals. Why:
+/// a timer that ends now counts with intensity 1. How: heal very fast, at the
+/// second of a regeneration, with one second left.
+#[test]
+fn a_disinfection_in_its_last_second_heals() {
+    let (mut world, _) = bench();
+    let mut care = world.care().unwrap();
+    care.factor = 100_000.;
+    let rules = world.map.catalog().injury_rules().clone();
+    let health = world.injuries.as_mut().unwrap();
+    let arm = &mut health.parts[BodyPart::ArmL.main_index()];
+    (arm.hp, arm.disinfected_seconds) = (30, 1);
+    let mut wounds = WoundCare::new(None, false, 0);
+    health.tick_care(1, 300, &rules, &care, &mut world.injury_rolls, &mut wounds);
+    assert!(health.part(BodyPart::ArmL).hp > 30);
+}
+
+/// What: healing all parts counts for the day. Why: BN's healall adds to the
+/// healed total, so no midnight point follows. How: heal and read the marks.
+#[test]
+fn healing_all_parts_counts_for_the_day() {
+    let (mut world, _) = bench();
+    world.heal_parts(5, true);
+    assert_eq!(world.injuries().unwrap().mended, 63);
 }

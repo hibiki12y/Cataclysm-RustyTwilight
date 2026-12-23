@@ -764,12 +764,17 @@ impl World<'_> {
     /// Character::healall also reaches parts at zero HP. Spell healing
     /// keeps its existing rule for limbs that still need a splint.
     pub(super) fn heal_parts(&mut self, amount: u16, include_broken: bool) -> u16 {
+        let counted = amount > 0 && self.dressing_care().is_some();
         let health = self.injuries.as_mut().expect("healing requires injuries");
         let mut gained = 0u16;
         for part in &mut health.parts {
             if include_broken || part.hp > 0 {
                 gained = gained.saturating_add(part.heal(amount));
             }
+        }
+        if counted {
+            // Character::healall adds to the healed total of every part.
+            health.mended = (1 << BodyPart::MAIN.len()) - 1;
         }
         self.healed = gained;
         self.sync_injuries();
@@ -1008,6 +1013,11 @@ impl World<'_> {
             // With the daily minimum a damaged part waits for midnight.
             let whole = treat.is_none() || injuries.parts.iter().all(|p| p.hp == p.max_hp);
             if !damaged && !injuries.has_effects() && healing == 0. && whole {
+                // BN clears the sums of natural healing at each midnight.
+                let day = |s: u64| (epoch + s) / 86_400;
+                if treat.is_some() && day(second - 1) != day(now / turn) {
+                    injuries.mended = 0;
+                }
                 care.elapse((now / turn - second + 1) as u32);
                 break;
             }
@@ -1152,7 +1162,9 @@ impl Injuries {
                     state.bandage_seconds <= longest,
                     "invalid dressing duration"
                 );
-                state.set_dressing(state.bandage_seconds, treatment);
+                if care.is_none() {
+                    state.set_dressing(state.bandage_seconds, treatment);
+                }
             }
         }
         Ok(self.vital_health())

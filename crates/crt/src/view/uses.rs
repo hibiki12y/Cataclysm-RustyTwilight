@@ -335,7 +335,12 @@ fn remedy(care: CareReport) -> Message {
     );
     let mut news: Vec<(String, String)> = Vec::new();
     let mut say = |ko: String, en: String| news.push((ko, en));
-    if care.cauterized {
+    if care.cauterized && care.painless {
+        say(
+            "상처를 지졌습니다. 조금 가렵습니다.".into(),
+            "You cauterize yourself. It itches a little.".into(),
+        );
+    } else if care.cauterized {
         say(
             "상처를 지졌습니다. 몹시 아픕니다!".into(),
             "You cauterize yourself. It hurts like hell!".into(),
@@ -374,6 +379,19 @@ fn remedy(care: CareReport) -> Message {
             );
         }
     }
+    // A failed roll is news too.
+    if care.bite == Some(false) {
+        news.push((
+            "상처가 여전히 쑤십니다.".into(),
+            "Your wound still aches.".into(),
+        ));
+    }
+    if care.infection == Some(false) {
+        news.push((
+            "상처가 여전히 아픕니다.".into(),
+            "Your wound still hurts.".into(),
+        ));
+    }
     if news.is_empty() {
         news.push((
             format!("{ko_part}을(를) 치료했습니다."),
@@ -381,5 +399,39 @@ fn remedy(care: CareReport) -> Message {
         ));
     }
     let (ko, en): (Vec<_>, Vec<_>) = news.into_iter().unzip();
-    Message::new(Tone::Good, &ko.join(" "), &en.join(" "))
+    let failed = [care.bleed, care.bite, care.infection].contains(&Some(false));
+    let tone = if failed { Tone::Warn } else { Tone::Good };
+    Message::new(tone, &ko.join(" "), &en.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crt_core::BodyPart;
+
+    /// What: the news of a remedy says when a roll failed and when a burn gave
+    /// no pain. Why: a failed bite roll must not read as a success. How: word a
+    /// report of each kind.
+    #[test]
+    fn a_failed_roll_and_a_painless_burn_are_told() {
+        let mut care = CareReport {
+            part: BodyPart::ArmL,
+            gained: 0,
+            bleed: None,
+            bite: Some(false),
+            infection: None,
+            bandage: 0,
+            disinfect: 0,
+            cauterized: false,
+            painless: false,
+        };
+        let said = remedy(care);
+        assert_eq!(said.tone(), Tone::Warn);
+        assert_eq!(said.text(Language::En), "Your wound still aches.");
+        (care.cauterized, care.painless) = (true, true);
+        assert_eq!(
+            remedy(care).text(Language::En),
+            "You cauterize yourself. It itches a little. Your wound still aches."
+        );
+    }
 }

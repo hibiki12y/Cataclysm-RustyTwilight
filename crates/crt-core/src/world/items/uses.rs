@@ -215,7 +215,11 @@ impl<'a> World<'a> {
                     Some(ItemUse {
                         item,
                         kind,
-                        count: batch.count,
+                        // A bottle gives one dose for each charge in it.
+                        count: match batch.contents {
+                            Some(liquid) if slot >= LIQUID_SLOT => liquid.charges,
+                            _ => batch.count,
+                        },
                         equipped: self.items.equipped(item),
                         slot,
                         action,

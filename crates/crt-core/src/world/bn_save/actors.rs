@@ -429,6 +429,10 @@ impl Actors {
                     || wound.damage == 0 && !matches!(wound.kind, Kind::Disinfected | Kind::Broken),
                 "BN treatment state needs newer rules"
             );
+            ensure!(
+                wound.damage == 0 || matches!(wound.kind, Kind::Bandaged | Kind::Disinfected),
+                "invalid or duplicate imported BN wound"
+            );
             let (bit, cap) = match wound.kind {
                 Kind::Bleed => (1, 255),
                 Kind::Bite => (2, 2),

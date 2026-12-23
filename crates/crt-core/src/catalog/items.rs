@@ -181,11 +181,11 @@ pub struct ItemDefinition {
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
-    /// The variables that BN copies into every new item of this type. An
-    /// item with these values has no state of its own.
     /// Bound by the treatment rules, outside the legacy item checksum.
     #[serde(skip)]
     pub splint: Option<super::Splint>,
+    /// The variables that BN copies into every new item of this type. An
+    /// item with these values has no state of its own.
     #[serde(skip)]
     pub(crate) item_vars: BTreeMap<String, String>,
     #[serde(skip)]
