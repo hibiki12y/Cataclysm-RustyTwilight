@@ -250,6 +250,8 @@ fn a_client_reads_the_history_as_data() {
     let command: Command = serde_json::from_value(button["pick"].clone()).unwrap();
     assert!(matches!(command, Command::Choose { action: 'e', .. }));
     table.done(command, &mut game);
+    table.done(Command::Text { text: "y".into() }, &mut game);
+    table.press(Input::Enter, &mut game);
     let rows = data(&game)["list"]["rows"].clone();
     assert!(rows.as_array().map_or(true, Vec::is_empty), "{rows}");
 }
@@ -474,10 +476,30 @@ fn erasing_is_recorded_and_replayed() {
     let now = game.mission.world.elapsed_moves();
     table.done(Command::Back {}, &mut game);
     table.done(open(), &mut game);
+    // Only a confirmed question erases, and the list asks each time.
+    let kept = texts(&game, Language::En);
+    let played = game.commands().to_owned();
+    for answer in ["", "n"] {
+        table.done(erase(), &mut game);
+        table.done(
+            Command::Text {
+                text: answer.into(),
+            },
+            &mut game,
+        );
+        table.press(Input::Enter, &mut game);
+        assert_eq!(
+            (texts(&game, Language::En), game.commands()),
+            (kept.clone(), &*played)
+        );
+    }
     table.done(erase(), &mut game);
+    table.done(Command::Text { text: "y".into() }, &mut game);
+    table.press(Input::Enter, &mut game);
     assert!(texts(&game, Language::En).is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), now);
-    assert!(game.commands().ends_with("{messages:0:e}"));
+    // The answer is kept as the bytes of its letter.
+    assert!(game.commands().ends_with("{messages:0:erase=79}"));
     let empty = ["비었습니다", "비었습니다", "is empty", "is empty"];
     for (frame, text) in frames(&game).iter().zip(empty) {
         assert!(frame.contains(text), "{frame}");
