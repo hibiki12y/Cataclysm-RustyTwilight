@@ -6,6 +6,7 @@ mod character;
 mod combat;
 mod community;
 mod crafting;
+mod effects;
 mod encounter;
 mod events;
 mod flames;

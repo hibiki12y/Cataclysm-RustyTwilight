@@ -1,0 +1,205 @@
+//! The names of the timed effects and of the body parts that carry them. A
+//! save and the history keep BN's ids, but the player reads these words.
+use super::Language;
+
+/// An effect id with its name at each level, Korean and English. The English
+/// names are those of BN. A higher level than the last one keeps its name.
+type Names = (&'static str, &'static [(&'static str, &'static str)]);
+
+const PAINKILLERS: &[(&str, &str)] = &[("진통제", "Painkillers")];
+
+const NAMES: &[Names] = &[
+    ("adrenaline", &[("아드레날린 분비", "Adrenaline Rush")]),
+    (
+        "adrenaline_comedown",
+        &[("아드레날린 후유증", "Adrenaline Comedown")],
+    ),
+    (
+        "adrenaline_mycus",
+        &[
+            ("균류의 유예", "Mycus Respite"),
+            ("균류의 분노", "Mycus Wrath"),
+        ],
+    ),
+    ("antitoxin", &[("해독제", "Antitoxin")]),
+    (
+        "asthma",
+        &[
+            ("천식", "Asthma"),
+            ("천식", "Asthma"),
+            ("천식", "Asthma"),
+            ("천식", "Asthma"),
+            ("심한 천식", "Heavy Asthma"),
+        ],
+    ),
+    ("badpoison", &[("심한 중독", "Badly Poisoned")]),
+    ("blisters", &[("물집", "Blisters")]),
+    ("cig", &[("니코틴", "Nicotine")]),
+    ("cocaine_high", &[("코카인 도취", "High")]),
+    ("command_buff", &[("고양", "Empowered")]),
+    ("datura", &[("다투라 중독", "Experiencing Datura")]),
+    ("dazed", &[("멍함", "Dazed")]),
+    (
+        "drunk",
+        &[
+            ("알딸딸함", "Tipsy"),
+            ("취함", "Drunk"),
+            ("만취", "Trashed"),
+            ("인사불성", "Wasted"),
+            ("곤드레만드레", "Dead Drunk"),
+        ],
+    ),
+    ("fetid_goop", &[("악취 점액 범벅", "Covered in fetid goop")]),
+    (
+        "formication",
+        &[
+            ("가려운 피부", "Itchy skin"),
+            ("꿈틀거리는 피부", "Writhing skin"),
+            ("피부 속 벌레", "Bugs in skin"),
+        ],
+    ),
+    ("glare", &[("눈부심", "Glare")]),
+    (
+        "jetinjector",
+        &[
+            ("RX12 치료 후유증", "RX12 Healing Comedown"),
+            ("RX12 치료 효과", "RX12 Healing Rush"),
+        ],
+    ),
+    ("lack_sleep", &[("수면 부족", "Lacking Sleep")]),
+    ("meth", &[("필로폰 도취", "High on Meth")]),
+    (
+        "migo_atmosphere",
+        &[
+            ("악취 나는 공기", "Stinking air"),
+            ("어지러운 공기", "Disorienting air"),
+            ("어지러운 공기", "Disorienting air"),
+            ("숨 막히는 공기", "Smothering air"),
+        ],
+    ),
+    ("motor_seizure", &[("발작", "Seizure")]),
+    ("panacea", &[("만병통치약", "Panacea")]),
+    (
+        "paralyzepoison",
+        &[
+            ("둔해짐", "Slowed"),
+            ("둔해짐", "Slowed"),
+            ("둔해짐", "Slowed"),
+            ("둔해짐", "Slowed"),
+            ("둔해짐", "Slowed"),
+            ("굼뜸", "Sluggish"),
+            ("굼뜸", "Sluggish"),
+            ("굼뜸", "Sluggish"),
+            ("굼뜸", "Sluggish"),
+            ("굼뜸", "Sluggish"),
+            ("부분 마비", "Partially Paralyzed"),
+            ("부분 마비", "Partially Paralyzed"),
+            ("부분 마비", "Partially Paralyzed"),
+            ("부분 마비", "Partially Paralyzed"),
+            ("부분 마비", "Partially Paralyzed"),
+            ("완전 마비", "Totally Paralyzed"),
+        ],
+    ),
+    ("pkill", PAINKILLERS),
+    ("pkill1", PAINKILLERS),
+    ("pkill2", PAINKILLERS),
+    ("pkill3", PAINKILLERS),
+    ("pkill_l", PAINKILLERS),
+    ("poison", &[("중독", "Poisoned")]),
+    ("rat", &[("쥐 변이 징후", "Ratting")]),
+    ("relax_gas", &[("이완 가스", "Relaxation gas")]),
+    ("sap", &[("수액에 덮임", "Sap-coated")]),
+    ("shakes", &[("떨림", "Shakes")]),
+    ("slimed", &[("점액 범벅", "Slimed")]),
+    ("smoke", &[("연기", "Smoke")]),
+    ("snow_glare", &[("설원 눈부심", "Snow glare")]),
+    (
+        "spores",
+        &[
+            ("포자 묻음", "Spore dusted"),
+            ("포자 덮임", "Spore covered"),
+            ("포자 범벅", "Spore coated"),
+        ],
+    ),
+    (
+        "stimpack",
+        &[
+            ("RX11 각성제 후유증", "RX11 Stimulant Comedown"),
+            ("RX11 각성 효과", "RX11 Stimulant Rush"),
+        ],
+    ),
+    ("supercharged", &[("과충전", "Supercharged")]),
+    ("teargas", &[("최루 가스", "Tear gas")]),
+    ("tpollen", &[("꽃가루 흡입", "Pollen Inhalation")]),
+    ("visuals", &[("환각", "Hallucinating")]),
+    ("weed_high", &[("대마 도취", "High")]),
+    ("zapped", &[("감전", "Zapped")]),
+];
+
+/// The name of an effect at this level. An effect without one keeps its id.
+pub(super) fn name(language: Language, id: &str, level: u16) -> &str {
+    let Some((_, levels)) = NAMES.iter().find(|(known, _)| *known == id) else {
+        return id;
+    };
+    let at = usize::from(level.max(1) - 1).min(levels.len() - 1);
+    language.text(levels[at].0, levels[at].1)
+}
+
+/// The name of one of BN's body parts.
+pub(super) fn part(language: Language, id: &str) -> &str {
+    let (ko, en) = match id {
+        "torso" => ("몸통", "Torso"),
+        "head" => ("머리", "Head"),
+        "eyes" => ("눈", "Eyes"),
+        "mouth" => ("입", "Mouth"),
+        "arm_l" => ("왼팔", "L arm"),
+        "arm_r" => ("오른팔", "R arm"),
+        "hand_l" => ("왼손", "L hand"),
+        "hand_r" => ("오른손", "R hand"),
+        "leg_l" => ("왼다리", "L leg"),
+        "leg_r" => ("오른다리", "R leg"),
+        "foot_l" => ("왼발", "L foot"),
+        "foot_r" => ("오른발", "R foot"),
+        other => return other,
+    };
+    language.text(ko, en)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::path::Path;
+
+    /// Every effect that a save can bring needs words for the screen. Read
+    /// BN's own effect file and compare the name of each level with ours.
+    #[test]
+    fn every_effect_has_the_name_of_bn() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let text = std::fs::read_to_string(root.join("effects.json")).unwrap();
+        let rows: Vec<Value> = serde_json::from_str(&text).unwrap();
+        let mut found = 0;
+        for id in crt_core::Catalog::load(&root)
+            .unwrap()
+            .modifier_rules()
+            .map(|(id, _)| id)
+        {
+            assert_ne!(name(Language::En, id, 1), id);
+            assert_ne!(name(Language::Ko, id, 1), id);
+            let Some(row) = rows.iter().find(|r| r["id"] == id) else {
+                continue;
+            };
+            let names = row["name"].as_array().into_iter().flatten();
+            for (level, bn) in (1..).zip(names) {
+                let bn = bn.as_str().or_else(|| bn["str"].as_str()).unwrap();
+                assert_eq!(name(Language::En, id, level), bn, "{id} {level}");
+                found += 1;
+            }
+        }
+        assert!(found > 60, "{found}");
+        assert_eq!(name(Language::En, "drunk", 0), "Tipsy");
+        assert_eq!(name(Language::En, "drunk", 90), "Dead Drunk");
+        assert_eq!(name(Language::En, "from_a_mod", 1), "from_a_mod");
+        assert_eq!(part(Language::Ko, "mouth"), "입");
+    }
+}
