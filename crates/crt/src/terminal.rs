@@ -1,4 +1,6 @@
 use std::io::{self, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -304,30 +306,80 @@ impl Drop for Screen {
     }
 }
 
+/// Set when the terminal is gone or a hang-up asks the game to end.
+type HangUp = Arc<AtomicBool>;
+
+/// How often a loss of the terminal is looked for.
+const TICK: Duration = Duration::from_millis(100);
+
 /// A terminal can go away without a hang-up signal, when the game has no
-/// controlling terminal. Reading it then never ends and takes a whole core,
-/// so end the program. Nothing is left to restore or to show.
-fn watch_terminal() {
-    if !io::stdin().is_terminal() {
-        return;
-    }
-    thread::spawn(|| loop {
-        thread::sleep(Duration::from_secs(1));
+/// controlling terminal. The reader of crossterm then repeats an empty read
+/// for ever. If that holds the game, give it an idle socket to read instead,
+/// so that it gets back to its loop and saves.
+#[cfg(unix)]
+fn watch_terminal() -> io::Result<HangUp> {
+    use std::os::unix::net::UnixStream;
+
+    let lost = HangUp::default();
+    signal_hook::flag::register(signal_hook::consts::SIGHUP, Arc::clone(&lost))?;
+    let (idle, open) = UnixStream::pair()?;
+    idle.set_nonblocking(true)?;
+    let seen = Arc::clone(&lost);
+    thread::spawn(move || {
         // A terminal that was hung up does not answer as one any more.
-        if !io::stdin().is_terminal() {
-            std::process::exit(1);
+        while !seen.load(Ordering::Relaxed) && io::stdin().is_terminal() {
+            thread::sleep(TICK);
         }
+        seen.store(true, Ordering::Relaxed);
+        // The game usually sees the loss itself and puts the terminal back.
+        thread::sleep(Duration::from_millis(500));
+        let _ = rustix::stdio::dup2_stdin(&idle);
+        // The last resort, far longer than any command and its save take.
+        thread::sleep(Duration::from_secs(60));
+        drop(open);
+        std::process::exit(1);
     });
+    Ok(lost)
 }
 
+#[cfg(not(unix))]
+fn watch_terminal() -> io::Result<HangUp> {
+    Ok(HangUp::default())
+}
+
+/// The next event, or none when the terminal is lost. Never wait for long in
+/// crossterm, which cannot tell.
+fn next_event(lost: &AtomicBool) -> io::Result<Option<Event>> {
+    while !lost.load(Ordering::Relaxed) {
+        if event::poll(TICK)? {
+            return event::read().map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// Play until Q or until the terminal is lost. The caller saves after both,
+/// and also after an error.
 pub(crate) fn play<'a>(
+    session: &mut Session<'a>,
+    view: View,
+    storage: &mut Storage<'a, '_>,
+) -> io::Result<()> {
+    match interact(session, view, storage) {
+        // Reading or writing a lost terminal fails. That is no other error.
+        Err(_) if !io::stdin().is_terminal() => Ok(()),
+        ended => ended,
+    }
+}
+
+fn interact<'a>(
     session: &mut Session<'a>,
     view: View,
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
-    watch_terminal();
+    let lost = watch_terminal()?;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
@@ -353,7 +405,10 @@ pub(crate) fn play<'a>(
         let ready = Instant::now();
         let event = match keyboard.ahead.take() {
             Some(event) => event,
-            None => event::read()?,
+            None => match next_event(&lost)? {
+                Some(event) => event,
+                None => break,
+            },
         };
         let Event::Key(key) = event else {
             continue;

@@ -1737,6 +1737,9 @@ fn run() -> Result<()> {
             println!("{}", winning_route(&session)?);
         }
         Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap => {
+            // Ask before loading. A terminal that is lost on the way must not
+            // turn play into a printed frame.
+            let at_terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
             let manual_path = save_path
                 .as_deref()
                 .or(load_path.as_deref())
@@ -1853,10 +1856,7 @@ fn run() -> Result<()> {
                     Session::new(game)
                 }
             };
-            let interactive = graphics
-                || (matches!(command, Command::Play)
-                    && io::stdin().is_terminal()
-                    && io::stdout().is_terminal());
+            let interactive = graphics || (matches!(command, Command::Play) && at_terminal);
             let slot = checkpoint::Slot {
                 path: manual_path,
                 data_dir: &data_dir,
@@ -1868,6 +1868,8 @@ fn run() -> Result<()> {
                 load_path.as_deref(),
                 &session,
             )?;
+            // A game that ends with an error of the terminal is saved first.
+            let mut ended = Ok(());
             if interactive {
                 if save_path.is_some() {
                     slot.check()
@@ -1884,7 +1886,7 @@ fn run() -> Result<()> {
                     graphics::play(&mut session, language, &mut storage)?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
-                    terminal::play(&mut session, View { language, color }, &mut storage)?;
+                    ended = terminal::play(&mut session, View { language, color }, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
@@ -1902,6 +1904,7 @@ fn run() -> Result<()> {
                     .with_context(|| format!("saving {}", slot.path.display()))?;
             }
             autosave.save(&session)?;
+            ended?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
                 if session.menu.deploying {
