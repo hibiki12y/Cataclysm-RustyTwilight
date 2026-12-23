@@ -945,6 +945,57 @@ fn bn_activities_go_on() {
     }
 }
 
+/// Checks BN's backlog: a split that an earlier order left paused comes back
+/// after a tree is felled, although the tree waits one command for its way.
+/// How: half a split, a whole tree, a reload while it asks, the answer.
+#[test]
+fn a_felled_tree_gives_the_paused_split_back() {
+    let mut world = yard();
+    give(&mut world, "ax");
+    set(&mut world, WEST, "t_trunk");
+    set(&mut world, EAST, "t_tree");
+    start(&mut world, &CHOP_LOGS, "", 1_000);
+    let split = world.current_work().unwrap().clone();
+    assert!(split.worked > 0);
+
+    let cut = start(&mut world, &CHOP_TREE, "", LONG);
+    assert_eq!(cut.end, WorkEnd::Stopped(which_way()));
+    let asked = offers(&world, &CHOP_TREE);
+    assert_eq!(asked[0].label, Some(which_way()));
+    // Asking again keeps both.
+    assert_eq!(world.continue_work(LONG).unwrap().end, cut.end);
+
+    let saved = save(&world);
+    let mut copy = load(yard(), &saved).unwrap();
+    assert_eq!(save(&copy), saved);
+    assert_eq!(say(&mut copy, EAST_WAY).end, WorkEnd::Finished);
+    assert_eq!(copy.current_work(), Some(&split));
+    assert!(save(&copy)["features"]["work"].get("held").is_none());
+    assert_eq!(say(&mut world, EAST_WAY).end, WorkEnd::Finished);
+    assert_eq!(world.current_work(), Some(&split));
+}
+
+/// Checks that giving up the cut tree gives up what it held, and that a save
+/// with paused work beside unfinished work is refused.
+#[test]
+fn paused_work_is_held_only_beside_done_work() {
+    let mut world = yard();
+    give(&mut world, "ax");
+    set(&mut world, WEST, "t_trunk");
+    set(&mut world, EAST, "t_tree");
+    start(&mut world, &CHOP_LOGS, "", 1_000);
+    start(&mut world, &CHOP_TREE, "", LONG);
+    let mut forged = save(&world);
+    let record = &mut forged["features"]["work"];
+    assert!(record.get("held").is_some());
+    record["work"]["worked"] = json!(0);
+    let sound = save(&world);
+    assert!(load(yard(), &sound).is_ok());
+    assert!(load(yard(), &forged).is_err());
+    world.cancel_work().unwrap();
+    assert!(save(&world)["features"].get("work").is_none());
+}
+
 /// Acceptance 3. Checks a campaign of the last release before this one: no
 /// offers, a refused start, and a save without any new key.
 #[test]

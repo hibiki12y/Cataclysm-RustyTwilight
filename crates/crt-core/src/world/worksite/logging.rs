@@ -72,6 +72,8 @@ pub(super) const CHOP_TREE: Job = Job {
             return one_choice(world, worker, target, Kind::Tree);
         }
         vec![Choice {
+            // A menu shows it on the paused line too, also after a reload.
+            label: Some(which_way()),
             ask: Ask::Amount { most: WAYS },
             ..Choice::default()
         }]
