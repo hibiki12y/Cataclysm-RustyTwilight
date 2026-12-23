@@ -11,7 +11,9 @@ use std::collections::BinaryHeap;
 
 pub(in crate::world) use rules::Gait;
 use rules::{bash_rating, choose, closer, Choice};
-pub(in crate::world) use state::{Buried, ImportedGait, Retreat, Route, Shoved, LONGEST_RUN};
+pub(in crate::world) use state::{
+    Buried, ImportedGait, Pushed, Retreat, Route, Shoved, LONGEST_RUN,
+};
 
 use super::super::{death::KillCredit, gates, items::has_flag, Monster, World, MOVES_PER_TURN};
 use crate::{
@@ -734,13 +736,13 @@ impl<'a> World<'a> {
                 }
                 if let Some(i) = self.monster_index(pusher_slot) {
                     if self.zombies.iter().any(|m| m.position == at) {
-                        self.zombies[i].charge_moves(price);
+                        self.zombies[i].push_moves(price);
                     } else {
                         self.shove_forward(i, at, price, now);
                     }
                 }
                 if let Some(v) = self.monster_index(victim_slot) {
-                    self.zombies[v].charge_moves(50 * u32::from(mc));
+                    self.zombies[v].push_moves(50 * u32::from(mc));
                 }
                 return true;
             }
@@ -768,29 +770,28 @@ impl<'a> World<'a> {
             other.timers.stunned_until =
                 (other.timers.stunned_until.max(now) + turns * SECOND).min(now + 255 * SECOND);
             if from <= 100 {
-                other.charge_moves(from);
+                other.push_moves(from);
             }
             other.credit = 0;
         } else if from <= 100 {
-            self.zombies[victim].charge_moves(from);
+            self.zombies[victim].push_moves(from);
         }
         if from > 100 {
             self.knock_down(victim, now, from / 100 + 1);
         }
-        self.zombies[index].charge_moves(price);
+        self.zombies[index].push_moves(price);
         self.invalidate_visibility();
         true
     }
 
     /// The most a monster may owe for the movement rules, in hundredths of a
     /// move. BN sets no bound, and pushes can add up: every pusher may charge
-    /// the same victim again, and it may be gone without a record before the
-    /// debt is paid. So with the advanced tactics only the limit by elapsed
-    /// time holds. Otherwise only a crossing owes.
+    /// the same victim again, an immobile one included. So who owes for a
+    /// push has only the limit by elapsed time. Otherwise only a crossing owes.
     pub(in crate::world) fn gait_debt_limit(&self, m: &Monster<'_>) -> u64 {
         if !self.in_wave(gates::COMBAT_MONSTER_GAIT) {
             0
-        } else if self.advanced_tactics_enabled() {
+        } else if m.timers.state.pushed.is_some() {
             u64::MAX
         } else if self.gait_flag(m, "CLIMBS") || self.gait_flag(m, "FLIES") {
             150 * u64::from(MOVES_PER_TURN)
@@ -812,8 +813,8 @@ impl<'a> World<'a> {
         let actor = &self.zombies[index];
         let cost = self.gait_cost(actor, actor.position, to, now).unwrap_or(0);
         let actor = &mut self.zombies[index];
-        actor.charge_moves(cost);
-        actor.charge_moves(price);
+        actor.push_moves(cost);
+        actor.push_moves(price);
         actor.finish_rally(now);
         self.arrive_monster(index, to, now);
     }
@@ -1162,6 +1163,8 @@ mod tests {
                     "path_settings":{"max_dist":20,"allow_open_doors":true}},
                 monster("flier", &["FLIES", "SEES", "HEARS"]),
                 monster("pusher", &["PUSH_MON", "SEES"]),
+                {"type":"MONSTER","id":"brute","hp":100,"speed":100,"melee_dice":10,
+                    "melee_dice_sides":10,"flags":["PUSH_MON"]},
                 monster("steed", &[]),
             ]);
             Catalog::from_json(&rows.to_string()).unwrap()
@@ -1269,6 +1272,38 @@ mod tests {
             way.and_then(|w| w.last().copied()),
             Some(Point { x: 4, y: 0 })
         );
+    }
+
+    /// A pusher can leave without a record, as a summon that expires does, or
+    /// turn into a species that does not push, while its victim still owes
+    /// for the push. The save must load.
+    #[test]
+    fn a_push_debt_outlives_its_pusher() {
+        let make = |pusher| {
+            let mut w = game(map(&["......", "######"]));
+            w.spawn_monster(Point { x: 5, y: 0 }, pusher).unwrap();
+            w.spawn_monster(Point { x: 4, y: 0 }, "steed").unwrap();
+            w
+        };
+        let mut w = (0..100)
+            .find_map(|seed| {
+                let mut w = make("brute");
+                w.seed_combat(seed);
+                w.advance_time(100).unwrap();
+                w.zombies[0].position = Point { x: 2, y: 0 };
+                w.zombies[1].position = Point { x: 1, y: 0 };
+                w.zombies[1].credit = 0;
+                w.shove(0, Point { x: 1, y: 0 }, 0, 0, 100);
+                (w.zombies[1].move_debt_hundredths() > 0).then_some(w)
+            })
+            .expect("some seed charges the victim");
+        // The pusher turns into a species that does not push.
+        w.zombies[0].kind = w.zombies[1].kind;
+        w.zombies[0].stats = w.zombies[1].stats;
+        let saved = w.snapshot().unwrap();
+        let mut copy = make("steed");
+        copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert!(copy.zombies[1].move_debt_hundredths() > 0);
     }
 
     /// An imported map saved for each square only whether one of the nine

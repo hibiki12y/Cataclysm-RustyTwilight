@@ -26,6 +26,12 @@ pub(in crate::world) struct Shoved {
     pub(in crate::world) until: u64,
 }
 
+/// A push has charged it moves that it may still owe. BN sets no bound on
+/// such a debt, and the pusher may be gone without a record before it is paid.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Pushed {}
+
 /// A CAN_DIG monster is underground. The slot is absent above ground.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +90,28 @@ impl Slot for Shoved {
     }
     fn settled(&self, now: u64) -> bool {
         self.until < now
+    }
+}
+
+impl Slot for Pushed {
+    fn wave(&self) -> u16 {
+        gates::COMBAT_MONSTER_GAIT
+    }
+    fn validate(&self, world: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
+        ensure!(
+            world.advanced_tactics_enabled(),
+            "invalid monster push debt"
+        );
+        Ok(())
+    }
+    fn survives(&self, _: &MonsterDefinition) -> bool {
+        true
+    }
+    fn travels(&self) -> bool {
+        true
+    }
+    fn settled(&self, _: u64) -> bool {
+        true
     }
 }
 
@@ -159,6 +187,17 @@ impl Monster<'_> {
             .is_some_and(|s| s.until < now)
         {
             self.timers.state.shoved = None;
+        }
+        if self.move_debt_hundredths() == 0 {
+            self.timers.state.pushed = None;
+        }
+    }
+
+    /// Pay for a push, the pusher as well as its victim.
+    pub(super) fn push_moves(&mut self, moves: u32) {
+        self.charge_moves(moves);
+        if self.move_debt_hundredths() > 0 {
+            self.timers.state.pushed = Some(Box::new(Pushed {}));
         }
     }
 }

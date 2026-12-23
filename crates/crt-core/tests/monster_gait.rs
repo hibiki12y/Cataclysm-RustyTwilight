@@ -594,20 +594,6 @@ fn a_biter_flees_the_nearer_resident_towards_the_survivor() {
     assert_eq!(at(&w, 0), p(4, 0));
 }
 
-/// A pusher can leave without a record, as a summon that expires does, while
-/// its victim still owes for the push. The save must load.
-#[test]
-fn a_push_debt_outlives_its_pusher() {
-    let rows = ["............"];
-    let start = [(p(3, 0), "walker")];
-    let mut w = game(&rows, p(0, 0), &start);
-    w.advance_time(100).unwrap();
-    let mut saved = save(&w);
-    saved["zones"][0]["monsters"][0]["timers"] =
-        json!({"ready": {}, "holding_until": 0, "pet_push_debt": 8_000});
-    assert_eq!(save(&load(&rows, p(0, 0), &start, &saved)), saved);
-}
-
 /// Windows and furniture doors open like doors. A stationary monster opens
 /// them too: BN bars it from walking only (monmove.cpp 1455-1472).
 #[test]

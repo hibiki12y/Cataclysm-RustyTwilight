@@ -31,8 +31,6 @@ fn data() -> &'static Catalog {
 struct Scene {
     source: &'static str,
     wave: bool,
-    /// The rules of 0.209.0, in which nobody pushes a monster into debt.
-    pushless: bool,
     goggles: bool,
     zombies: bool,
     /// The kind of the creatures on the squares in `ZOMBIES`.
@@ -51,7 +49,6 @@ struct Scene {
 const HUGE: Scene = Scene {
     source: "mon_boomer_huge",
     wave: true,
-    pushless: false,
     goggles: false,
     zombies: true,
     neighbor: "mon_zombie",
@@ -105,12 +102,7 @@ impl Scene {
     fn fresh(self) -> World<'static> {
         let mut w = self.yard();
         if self.wave {
-            let wave = if self.pushless {
-                Wave::of_release("0.209.0").unwrap()
-            } else {
-                Wave::CURRENT
-            };
-            w.enable_wave(wave).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
         }
         w.set_survivor(Survivor {
             strength: 20,
@@ -468,13 +460,7 @@ fn implanted_lenses_keep_the_eyes_clean() {
 /// and a world without the rules refuses the goo.
 #[test]
 fn impossible_effects_are_refused() {
-    // A move debt of pushes has no bound, so the delay of a burst can be told
-    // from a forged one only in a game whose monsters do not push.
-    let huge = Scene {
-        pushless: true,
-        ..HUGE
-    };
-    let w = huge.burst();
+    let w = HUGE.burst();
     let state = save(&w);
     let refused = |scene: Scene, state: Value| {
         let mut target = scene.fresh();
@@ -492,21 +478,21 @@ fn impossible_effects_are_refused() {
     ] {
         let mut wrong = state.clone();
         *wrong.pointer_mut(&format!("{effects}/{path}")).unwrap() = json!(value);
-        refused(huge, wrong);
+        refused(HUGE, wrong);
     }
     // One dead boomer explains one delay, and before the death there is none.
     let timers = state["zones"][0]["monsters"][1]["timers"].clone();
-    for (mut wrong, debt) in [(state, 2 * DELAY), (save(&huge.start()), 1)] {
+    for (mut wrong, debt) in [(state, 2 * DELAY), (save(&HUGE.start()), 1)] {
         let zombie = &mut wrong["zones"][0]["monsters"][1];
         zombie["credit"] = json!(0);
         zombie["timers"] = timers.clone();
         zombie["timers"]["pet_push_debt"] = json!(debt);
-        refused(huge, wrong);
+        refused(HUGE, wrong);
     }
     // A dead zombie explains none, although it is a recorded death.
     let zombie = Scene {
         source: "mon_zombie",
-        ..huge
+        ..HUGE
     };
     let mut wrong = save(&zombie.burst());
     let neighbor = &mut wrong["zones"][0]["monsters"][1];
@@ -516,7 +502,7 @@ fn impossible_effects_are_refused() {
     refused(zombie, wrong);
     let old = Scene {
         wave: false,
-        ..huge
+        ..HUGE
     };
     let mut wrong = save(&old.burst());
     wrong.pointer_mut(effects).unwrap()["glowing"] = json!(w.elapsed_moves() + 1);
