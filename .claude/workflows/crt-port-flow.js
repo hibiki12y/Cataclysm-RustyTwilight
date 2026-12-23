@@ -56,6 +56,7 @@ const work = async place => {
       stopped = stopped || r.state === 'stop'
       return wake(parked.length)
     }
+    if (reason) return // nobody is left to wake a place that parks now
     wake(r.more)
     if (r.state === 'wait') {
       // Tasks also appear without a finish in this run: from other tracks, from GPT, by time. One waiting place looks for them.
