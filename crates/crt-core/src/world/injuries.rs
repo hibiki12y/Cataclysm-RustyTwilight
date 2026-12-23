@@ -366,8 +366,7 @@ impl Injuries {
         turn: u64,
         rules: &InjuryRules,
         rolls: &mut Random,
-        first_aid: bool,
-        mending: f32,
+        Healer { first_aid, mending }: Healer,
         care: &mut WoundCare<'_>,
         happened: &mut Vec<Happening>,
     ) -> u16 {
@@ -420,6 +419,12 @@ impl Injuries {
         }
         lost
     }
+}
+
+/// What of the survivor works on his wounds as time passes.
+struct Healer {
+    first_aid: bool,
+    mending: f32,
 }
 
 fn hurt_of(amount: u16) -> Happening {
@@ -1015,8 +1020,10 @@ impl World<'_> {
                 second,
                 rules,
                 &mut self.injury_rolls,
-                self.last_treated.is_some(),
-                mending,
+                Healer {
+                    first_aid: self.last_treated.is_some(),
+                    mending,
+                },
                 &mut care,
                 &mut happened,
             );
