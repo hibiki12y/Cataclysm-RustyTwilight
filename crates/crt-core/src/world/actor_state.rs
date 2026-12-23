@@ -71,6 +71,7 @@ macro_rules! slots {
 }
 
 slots! {
+    attacks: super::tactics::AttackStates,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }

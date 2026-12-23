@@ -3,8 +3,11 @@
 
 mod advanced;
 mod effects;
+mod named;
 pub use effects::CombatCondition;
 pub(in crate::world) use effects::GOO_GLOW;
+pub(super) use named::AttackStates;
+pub use named::{AttackNotice, AttackText};
 
 use super::{actor_state::ActorState, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
@@ -317,6 +320,8 @@ pub(super) struct TacticsState {
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_attacker: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) notices: Vec<named::SavedNotice>,
 }
 
 impl TacticsState {
@@ -382,6 +387,7 @@ impl<'a> World<'a> {
             rolls: Random(self.combat.0 ^ 0x6372_745f_6772_6162),
             last: None,
             last_attacker: None,
+            notices: Vec::new(),
         });
         Ok(())
     }
@@ -748,6 +754,7 @@ impl<'a> World<'a> {
                 },
                 "invalid special attack source"
             );
+            self.check_notices(&t.notices)?;
         }
         self.tactics = s.cloned();
         Ok(())

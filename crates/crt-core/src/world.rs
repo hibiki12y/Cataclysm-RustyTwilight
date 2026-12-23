@@ -40,7 +40,7 @@ mod survivor;
 mod symptoms;
 pub use symptoms::EffectSymptoms;
 mod tactics;
-pub use tactics::CombatCondition;
+pub use tactics::{AttackNotice, AttackText, CombatCondition};
 mod training;
 mod traps;
 pub use traps::{TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, WheelHit};
@@ -730,6 +730,7 @@ impl<'a> World<'a> {
         if let Some(t) = &mut self.tactics {
             t.last = None;
             t.last_attacker = None;
+            t.notices.clear();
         }
         if let Some(state) = &mut self.combat_rules {
             state.report = None;

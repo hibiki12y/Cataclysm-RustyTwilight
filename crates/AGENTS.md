@@ -687,6 +687,10 @@
   a monster in the slots of `world/actor_state.rs`, a resident in a row of
   `FEATURES` with the same name as its field in `Features`, a physical item
   in `NativeItemState`. Each row brings its own wave and restore check.
+- A special attack without a `SpecialAttack` is one line in `NAMED` of
+  `world/tactics/named.rs`; its header explains the parts and its test has an
+  example. Its cooldown, memory, save and notice need no other code. Read what
+  a species is like from the groups of `MonsterDefinition::traits`.
 - A creature that appears during play, a change of a body's species and a
   revival need a cause in `BIRTHS` or `BODIES` in `lifecycle/births.rs`.
   Spawn number ranges live only in `RANGES` there and may never move.

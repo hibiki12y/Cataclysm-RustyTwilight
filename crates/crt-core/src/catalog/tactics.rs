@@ -2,7 +2,9 @@
 //! available to a later implementation without disabling the base monster.
 
 mod effects;
+mod named;
 pub(crate) use effects::{Affliction, AttackProfile};
+pub(crate) use named::AttackDeclaration;
 
 use super::{Catalog, MonsterDefinition};
 use crate::fingerprint::Fingerprint;
@@ -122,6 +124,10 @@ pub struct Tactics {
     pending: BTreeMap<SpecialAttack, Value>,
     #[serde(skip)]
     pub(crate) profiles: BTreeMap<SpecialAttack, AttackProfile>,
+    /// Every special attack by its id, those of [`SpecialAttack`] included.
+    /// combat-attack-registry fills this while the catalog loads.
+    #[serde(skip)]
+    pub(crate) declared: BTreeMap<String, AttackDeclaration>,
     #[serde(skip)]
     pub smash_requires_grab: bool,
     #[serde(skip)]
