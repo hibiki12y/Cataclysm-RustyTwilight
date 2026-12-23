@@ -63,12 +63,14 @@ pub(crate) const PAY: AnimalAction = AnimalAction {
             return vec![Entry::blocked(label, reason)];
         }
         let now = offer.pet_seconds.map_or_else(
-            || site.tr("없음", "none").to_owned(),
-            |seconds| site.language.friendship_time(seconds),
+            || site.tr("현재 친선 없음", "No friendship now").to_owned(),
+            |seconds| {
+                let time = site.language.friendship_time(seconds);
+                format!("{} {time}", site.tr("현재 친선", "Friendship lasts"))
+            },
         );
         let detail = format!(
-            "{} {now}. {} {}{}. {}",
-            site.tr("현재 친선", "Friendship lasts"),
+            "{now}. {} {}{}. {}",
             site.tr("분당 10센트 · 최대", "10 cents/min · max"),
             offer.max_minutes,
             site.tr("분", " min"),

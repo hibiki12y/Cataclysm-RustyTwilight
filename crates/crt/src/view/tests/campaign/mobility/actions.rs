@@ -298,6 +298,9 @@ fn minutes_of_friendship_are_typed_in_the_list() {
     let initial = s.mission.clone();
     let mut table = Table::new(&s);
     let text = |text: &str| Command::Text { text: text.into() };
+    open(&mut s);
+    let detail = row(&s, "", "Extend friendship").detail;
+    assert!(detail.starts_with("No friendship now. "), "{detail}");
     let enter = || Command::Press { key: Input::Enter };
     act(&mut s, "", "Extend friendship");
     shows(&s, &[("친선 시간(분)", "Minutes"), ("123", "123")]);
