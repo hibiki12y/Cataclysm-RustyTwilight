@@ -173,6 +173,9 @@ pub struct ItemDefinition {
     pub(crate) robot_use: Option<Box<Result<RobotUse, String>>>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
+    /// An armed canister: it gives off a field until its countdown ends.
+    #[serde(skip)]
+    pub(crate) canister: bool,
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
@@ -1318,6 +1321,9 @@ impl Loaded {
                 .map(|(_, n)| n.max(0) as u16)
                 .max()
                 .unwrap_or_default();
+        }
+        if record.get("emits").is_some() && record.get("countdown_action").is_some() {
+            def.canister = true;
         }
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.
