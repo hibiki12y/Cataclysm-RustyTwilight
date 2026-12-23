@@ -82,7 +82,10 @@ pub enum GunRepairDenial {
     /// The gun is already accurized.
     Best,
     NoKit,
-    NoPower { kit: String, charges: u32 },
+    NoPower {
+        kit: String,
+        charges: u32,
+    },
 }
 
 impl fmt::Display for GunRepairDenial {
@@ -114,9 +117,7 @@ pub(crate) fn mend(
     dirt: &mut u16,
 ) {
     faults.remove(fault);
-    if let Some(next) =
-        turns_into.filter(|&n| !(needs_no_lube && n == "fault_gun_unlubricated"))
-    {
+    if let Some(next) = turns_into.filter(|&n| !(needs_no_lube && n == "fault_gun_unlubricated")) {
         faults.insert(next.to_owned());
     }
     if let Some(other) = also_mends {
@@ -166,7 +167,11 @@ mod tests {
     #[test]
     fn mending_follows_bn() {
         let set = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<BTreeSet<_>>();
-        let (black, dirty, dry) = ("fault_gun_blackpowder", "fault_gun_dirt", "fault_gun_unlubricated");
+        let (black, dirty, dry) = (
+            "fault_gun_blackpowder",
+            "fault_gun_dirt",
+            "fault_gun_unlubricated",
+        );
         let mut faults = set(&[black, dirty]);
         let mut dirt = 185;
         mend(black, Some(dry), None, false, &mut faults, &mut dirt);

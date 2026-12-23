@@ -160,10 +160,9 @@ impl NativeItemState {
                 .map(|(name, value)| name.len() + value.len())
                 .sum::<usize>()
                 <= Self::MAX_BYTES
-            && self
-                .magazine
-                .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.faults.is_empty() && m.valid())
+            && self.magazine.as_ref().map_or(true, |m| {
+                m.magazine.is_none() && m.faults.is_empty() && m.valid()
+            })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
     }
 }

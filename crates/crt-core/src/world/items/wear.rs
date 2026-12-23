@@ -96,6 +96,13 @@ impl World<'_> {
             .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
             .max(self.additional_damage_limit(kind))
             .max(pet.map_or(0, |a| a.max_damage))
+            // A gun that CRT cannot fire still wears and can be repaired.
+            .max(
+                self.item_definition(kind)
+                    .filter(|d| d.kind == "GUN" && self.gun_upkeep())
+                    .and_then(|d| d.gun_durability)
+                    .map_or(0, |d| d.max_damage),
+            )
     }
 
     /// Return the accumulated damage and the last serviceable value.

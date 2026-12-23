@@ -499,9 +499,7 @@ pub(super) fn validate_ranged(
                     <= w.weapon_condition(event.weapon).map_or(0, |d| d.damage)
                         + u32::from(event.accuracy_lost)
                 && (!event.accuracy_lost
-                    || w.gun_upkeep()
-                        && event.damage > 0
-                        && !w.garment_reinforced(event.weapon)),
+                    || w.gun_upkeep() && event.damage > 0 && !w.garment_reinforced(event.weapon)),
             "invalid firearm event"
         );
     }

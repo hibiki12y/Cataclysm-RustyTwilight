@@ -331,10 +331,7 @@ impl World<'_> {
                     let state = self.items.ammo.condition.get(&j.item);
                     state.is_some_and(|c| method.applies(*c))
                 };
-                ensure!(
-                    found,
-                    "missing gun fault for saved maintenance"
-                );
+                ensure!(found, "missing gun fault for saved maintenance");
             }
             ensure!(
                 self.zone_map(&j.zone)
@@ -425,9 +422,8 @@ impl World<'_> {
         let change = self.next_adjustment(id);
         // A firearm takes a gun repair kit instead. A bow or a sling takes
         // the ordinary tools, loaded or not, but not in the dark.
-        let primitive = self.gun_upkeep()
-            && def.kind == "GUN"
-            && def.flags.contains("PRIMITIVE_RANGED_WEAPON");
+        let primitive =
+            self.gun_upkeep() && def.kind == "GUN" && def.flags.contains("PRIMITIVE_RANGED_WEAPON");
         if primitive {
             ensure!(
                 self.oxygen().is_none() && !self.is_riding() && self.fine_vision() <= 4.,

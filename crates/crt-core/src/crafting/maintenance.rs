@@ -228,7 +228,10 @@ impl RecipeCatalog {
             .filter(|id| !id.is_empty())
             .context("missing method id")?;
         let success = text(&row["success_msg"]).context("missing success message")?;
-        ensure!(success.matches("%s").count() == 1, "invalid success message");
+        ensure!(
+            success.matches("%s").count() == 1,
+            "invalid success message"
+        );
         let requirement = |id: &str| -> Result<Requirements> {
             match inline.get(id) {
                 Some(object) => self.resolve(object),
@@ -392,9 +395,16 @@ mod tests {
             fault("test_a", vec![first]),
             fault("test_b", vec![second, refers]),
         ]));
-        for (fault, method) in [("test_a", "shared"), ("test_b", "shared"), ("test_b", "refers")] {
+        for (fault, method) in [
+            ("test_a", "shared"),
+            ("test_b", "shared"),
+            ("test_b", "refers"),
+        ] {
             let service = &data.fault(fault).unwrap().methods[method].service;
-            assert_eq!(service.requirements.tools[0][0].id, "hammer", "{fault}/{method}");
+            assert_eq!(
+                service.requirements.tools[0][0].id, "hammer",
+                "{fault}/{method}"
+            );
         }
     }
 
@@ -402,10 +412,16 @@ mod tests {
     #[test]
     fn released_names_are_stable() {
         let six = GunMaintenance::of("fault_gun_dirt", "mend_fault_gun_dirt_clean");
-        assert_eq!(serde_json::to_string(&six).unwrap(), "\"mend_fault_gun_dirt_clean\"");
+        assert_eq!(
+            serde_json::to_string(&six).unwrap(),
+            "\"mend_fault_gun_dirt_clean\""
+        );
         let other = GunMaintenance::of("test_a", "mend_fault_gun_dirt_clean");
         let text = serde_json::to_string(&other).unwrap();
-        assert_eq!(serde_json::from_str::<GunMaintenance>(&text).unwrap(), other);
+        assert_eq!(
+            serde_json::from_str::<GunMaintenance>(&text).unwrap(),
+            other
+        );
         assert_ne!(other, six);
     }
 }

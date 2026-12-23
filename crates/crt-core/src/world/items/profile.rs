@@ -396,7 +396,9 @@ impl Outfit {
             // An accurized gun of the save needs no garment sizing.
             let accurized = a.reinforced
                 && world.gun_upkeep()
-                && data.definition_for_item(kind).is_some_and(|d| d.kind == "GUN")
+                && data
+                    .definition_for_item(kind)
+                    .is_some_and(|d| d.kind == "GUN")
                 && gear.damage.is_none();
             ensure!(
                 (accurized || world.garment_sizing_enabled() && !a.reinforced)

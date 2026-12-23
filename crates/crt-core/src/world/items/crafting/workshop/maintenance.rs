@@ -61,7 +61,7 @@ impl World<'_> {
     }
 
     /// Whether this campaign has the gun repair and the faults from data.
-    pub(crate) fn gun_upkeep(&self) -> bool {
+    pub fn gun_upkeep(&self) -> bool {
         self.in_wave(gates::ITEMS_GUN_UPKEEP_REPAIR)
     }
 
@@ -69,8 +69,34 @@ impl World<'_> {
     pub fn firearm(&self, id: u64) -> bool {
         self.instance(id)
             .and_then(|it| self.item_definition(it.kind))
-            .is_some_and(|def| {
-                def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")
+            .is_some_and(|def| def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON"))
+    }
+
+    /// Damage of a gun in whole steps, also of one that CRT cannot fire.
+    pub fn gun_damage(&self, id: u64) -> Option<u32> {
+        self.items.batch(id).map(|(_, batch)| batch.damage)
+    }
+
+    /// Whether this gun has the fine adjustment of `gun_repair`.
+    pub fn gun_accurized(&self, id: u64) -> bool {
+        self.gun_upkeep()
+            && self.garment_reinforced(id)
+            && self
+                .instance(id)
+                .and_then(|it| self.item_definition(it.kind))
+                .is_some_and(|def| def.kind == "GUN")
+    }
+
+    /// Whether the carried item opens the list of gun faults.
+    pub fn gun_cleaner(&self, id: u64) -> bool {
+        self.gun_upkeep()
+            && self.instance(id).is_some_and(|it| {
+                it.position.is_none()
+                    && self
+                        .map
+                        .catalog()
+                        .recipe_catalog()
+                        .is_ok_and(|r| r.gun_cleaner(self.item_id(it.kind)))
             })
     }
 
@@ -179,8 +205,8 @@ impl World<'_> {
         options
     }
 
-    pub fn gun_maintenance_preview(&self, id: u64, method: &GunMaintenance) -> Result<Consumption> {
-        let plan = self.maintenance_plan(self.map.catalog().recipe_catalog()?, id, method)?;
+    pub fn gun_maintenance_preview(&self, id: u64, method: GunMaintenance) -> Result<Consumption> {
+        let plan = self.maintenance_plan(self.map.catalog().recipe_catalog()?, id, &method)?;
         Ok(plan.use_items)
     }
 
@@ -338,23 +364,21 @@ impl World<'_> {
         };
         let type_of = self.item_definition(kind).map(|d| d.kind.as_str());
         // These are fields of the condition of a gun that can fire.
-        let counted = self.map.catalog().gun_stats(kind).is_some() && self.gun_reliability_enabled();
+        let counted =
+            self.map.catalog().gun_stats(kind).is_some() && self.gun_reliability_enabled();
         self.gun_upkeep()
             && matches!(type_of, Some("GUN" | "GUNMOD"))
             && state.faults.len() <= MOST_FAULTS
             && state.faults.iter().all(|fault| {
                 recipes.fault(fault).is_some()
-                    && !(counted
-                        && matches!(fault.as_str(), BLACKPOWDER | UNLUBRICATED | SPENT))
+                    && !(counted && matches!(fault.as_str(), BLACKPOWDER | UNLUBRICATED | SPENT))
             })
     }
 
     /// The gun that a tool with `GUN_CLEAN` opens: the wielded one if it has
     /// something to mend, else the first carried one that does.
     pub fn gun_to_clean(&self, tool: u64) -> Option<u64> {
-        let tool = self.instance(tool).filter(|it| it.position.is_none())?;
-        let recipes = self.map.catalog().recipe_catalog().ok()?;
-        if !self.gun_upkeep() || !recipes.gun_cleaner(self.item_id(tool.kind)) {
+        if !self.gun_cleaner(tool) {
             return None;
         }
         let dirty = |id: &u64| !self.gun_maintenance_options(*id).is_empty();
@@ -440,10 +464,7 @@ impl World<'_> {
 
     /// The plan with the best carried kit: the lowest cost that has enough
     /// power, then the lowest item id. Also the kit and the power holder.
-    fn gun_repair_choice(
-        &self,
-        id: u64,
-    ) -> Result<(GunRepairPreview, u64, u64), GunRepairDenial> {
+    fn gun_repair_choice(&self, id: u64) -> Result<(GunRepairPreview, u64, u64), GunRepairDenial> {
         self.gun_repair_target(id)?;
         let recipes = self
             .map
@@ -479,7 +500,18 @@ impl World<'_> {
 
     /// The plan with the best carried kit.
     pub fn gun_repair_preview(&self, id: u64) -> Result<GunRepairPreview, GunRepairDenial> {
+        if !self.gun_upkeep() {
+            return Err(GunRepairDenial::NoKit);
+        }
         self.gun_repair_choice(id).map(|c| c.0)
+    }
+
+    /// The dispersion of the unloaded gun now and after it is accurized.
+    pub fn accurize_dispersion(&self, id: u64) -> Option<[u16; 2]> {
+        let mut gun = self.fitted_gun_stats(id)?.into_owned();
+        let now = gun.gun_dispersion(None);
+        gun.wear_level = -1;
+        Some([now, gun.gun_dispersion(None)])
     }
 
     /// Noise, practice and the new damage. Neither pays nor spends time.
