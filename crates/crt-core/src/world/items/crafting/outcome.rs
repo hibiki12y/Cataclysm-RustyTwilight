@@ -282,7 +282,7 @@ impl World<'_> {
                 .min(u64::from(budget - report.moves))
                 .min((total - done).div_ceil(rate)) as u32;
             let before = self.elapsed_moves;
-            let undisturbed = self.advance_guided_activity(slice, |_| true)?;
+            let undisturbed = self.advance_tending(slice, |_| true)?;
             let passed = (self.elapsed_moves - before) as u32;
             report.moves += passed;
             work.job.worked = work

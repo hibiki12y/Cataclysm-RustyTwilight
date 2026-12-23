@@ -21,6 +21,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 use super::Catalog;
+use crate::Firestarter;
 
 /// The actions of one item by their key: BN's `internal_name`, or the type.
 pub type UseActions = BTreeMap<String, UseAction>;
@@ -43,6 +44,7 @@ pub enum UseRule {
     Practice(Box<SkillPractice>),
     /// `musical_instrument`. No rule yet.
     Instrument(Box<Instrument>),
+    Firestarter(Firestarter),
     SetTransform(Box<SetTransform>),
     SetTransformed(Box<SetTransformed>),
     Heal(Box<crate::Heal>),
@@ -205,6 +207,7 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "consume_drug" => UseRule::Drug(Box::new(DrugUse::read(value)?)),
         "train_skill" => UseRule::Practice(Box::new(SkillPractice::read(value)?)),
         "musical_instrument" => UseRule::Instrument(Box::new(Instrument::read(value)?)),
+        "firestarter" => UseRule::Firestarter(Firestarter::read(value)?),
         "set_transform" => UseRule::SetTransform(Box::new(SetTransform {
             change: Transform::read(value)?,
             flag: field(value, "flag")?.unwrap_or_default(),
@@ -495,7 +498,7 @@ mod tests {
                             burns += 1;
                         }
                     }
-                    UseRule::Untyped => {}
+                    UseRule::Untyped | UseRule::Firestarter(_) => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }

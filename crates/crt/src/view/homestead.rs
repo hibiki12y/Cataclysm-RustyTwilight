@@ -995,6 +995,17 @@ impl View {
                     };
                     lines.push(self.paint(DANGER, line(&warning)));
                 }
+                Light if world.lights_by_job() => {
+                    let advice = match world.fire_advice(target) {
+                        Ok(note) => note.map_or_else(
+                            || tr("선택한 칸에 불을 붙입니다.", "Light a fire there.").into(),
+                            |w| lang.text(&w.ko, &w.en).to_owned(),
+                        ),
+                        Err(w) => lang.text(&w.ko, &w.en).to_owned(),
+                    };
+                    let rows = super::panels::wrap(&advice, width);
+                    lines.extend(rows.iter().map(|row| line(row)));
+                }
                 _ => lines.push(line(match menu.input {
                     Inspect => world
                         .known_trap(target)

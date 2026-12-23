@@ -448,9 +448,13 @@ enum Until<'f, W> {
     Landed,
     /// Work stops when the survivor is disturbed or this turns false.
     Idle(&'f dyn Fn(&W) -> bool),
+    /// As [`Until::Done`], for an activity during which BN refuels fires.
+    Fed,
     /// A wait stops at the first attack, blast, rising body, collapse or
     /// notice of a waiting event.
     News,
+    /// As [`Until::Idle`], for an activity during which BN refuels fires.
+    Tending(&'f dyn Fn(&W) -> bool),
 }
 
 impl World<'_> {
@@ -853,6 +857,12 @@ impl World<'_> {
         Ok(())
     }
 
+    /// [`World::advance_time`] for one of BN's activities with
+    /// `refuel_fires` that nothing interrupts here.
+    pub(super) fn advance_fed_time(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, Until::Fed).map(drop)
+    }
+
     /// Let the time of an action pass and keep what it has already told.
     pub(super) fn advance_after(&mut self, moves: u32) -> Result<()> {
         self.advance_interval(moves, Until::Paid).map(drop)
@@ -873,6 +883,20 @@ impl World<'_> {
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
         self.advance_guided_activity(moves, |_| true).map(drop)
+    }
+
+    /// [`World::advance_activity`] for one of BN's activities with
+    /// `refuel_fires`, such as crafting, building or reading.
+    pub(super) fn advance_tending_activity(&mut self, moves: u32) -> Result<()> {
+        self.advance_tending(moves, |_| true).map(drop)
+    }
+
+    pub(super) fn advance_tending(
+        &mut self,
+        moves: u32,
+        available: impl Fn(&Self) -> bool,
+    ) -> Result<bool> {
+        self.advance_interval(moves, Until::Tending(&available))
     }
 
     /// Return false when the activity was interrupted, even on its last
@@ -940,9 +964,11 @@ impl World<'_> {
         explosives: usize,
     ) -> Result<bool> {
         let working = match until {
-            Until::Idle(available) => Some(available),
+            Until::Idle(available) | Until::Tending(available) => Some(available),
             _ => None,
         };
+        // BN waits with `ACT_WAIT`, which refuels too.
+        let tends = matches!(until, Until::Fed | Until::News | Until::Tending(_));
         let damage = self.damage_taken;
         let blocked = self.blocked_damage;
         let trapped = self.trap_alert();
@@ -973,6 +999,7 @@ impl World<'_> {
             let slice = self.until_horde_tick(slice);
             let slice = self.until_timed_event(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
+            let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;

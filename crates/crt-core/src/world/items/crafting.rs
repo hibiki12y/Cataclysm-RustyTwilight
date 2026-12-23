@@ -238,9 +238,9 @@ impl World<'_> {
             self.craft_preview(recipes, id, batch)?;
             let before = self.elapsed_moves;
             if interruptible {
-                self.advance_activity(step.min(moves))?;
+                self.advance_tending_activity(step.min(moves))?;
             } else {
-                self.advance_time(step.min(moves))?;
+                self.advance_fed_time(step.min(moves))?;
             }
             let elapsed = (self.elapsed_moves - before) as u32;
             job.worked = job
@@ -294,7 +294,7 @@ impl World<'_> {
         if budget.is_some() {
             self.items.craft = None;
             let start = self.elapsed_moves;
-            self.advance_time(moves)?;
+            self.advance_fed_time(moves)?;
             report.moves = (self.elapsed_moves - start) as u32;
             if self.hp == 0 || report.moves != moves {
                 return Ok(report);

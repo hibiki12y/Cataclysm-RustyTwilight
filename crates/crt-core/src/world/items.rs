@@ -16,6 +16,7 @@ pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
 mod fire;
+pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
 mod firing;
 mod flaming;
 mod food;

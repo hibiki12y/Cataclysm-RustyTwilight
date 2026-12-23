@@ -173,7 +173,7 @@ impl<'a> World<'a> {
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
             // [`World::use_remedy`] performs these.
             UseRule::Heal(_) | UseRule::Cauterize(_) => None,
-            UseRule::Untyped | UseRule::Invalid(_) => None,
+            UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
 
@@ -328,8 +328,16 @@ impl<'a> World<'a> {
     pub(super) fn record_uses(&self, kind: Item, hash: &mut Fingerprint) -> Result<()> {
         for (key, action) in self.uses_of(kind).into_iter().flatten() {
             let usable = !matches!(action.rule, UseRule::Invalid(_));
-            if usable && self.use_rule(action).is_some() {
+            // A firestarter has no line in the use menu, but a job reads it.
+            let job = matches!(action.rule, UseRule::Firestarter(_))
+                && self.in_wave(gates::ITEMS_FIRESTARTING);
+            if usable && (job || self.use_rule(action).is_some()) {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
+            }
+            // A lens also reads which weathers have a strong sun.
+            if job && matches!(action.rule, UseRule::Firestarter(rule) if rule.need_sunlight) {
+                let sunny = self.map.catalog().sunny_weathers();
+                hash.record(&("BN lens weather", sunny))?;
             }
         }
         Ok(())
@@ -446,6 +454,10 @@ impl<'a> World<'a> {
         let kind = self.items.batch(id).expect("carried tool").1.kind;
         let def = self.item_definition(kind).expect("checked tool");
         if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+            // BN `Character::has_fire` asks `can_use`, also for a lens.
+            if self.in_wave(gates::ITEMS_FIRESTARTING) {
+                return self.fire_tool_ready(id);
+            }
             return def.firestarter_moves.is_some();
         }
         self.power(id)
@@ -464,6 +476,29 @@ fn is_remedy(action: &UseAction) -> bool {
 mod tests {
     use super::*;
     use crate::Wave;
+
+    /// A save names the rules that its work reads. A lens reads which weathers
+    /// have a strong sun, so a change of that data changes the fingerprint.
+    #[test]
+    fn a_lens_binds_the_sunny_weathers() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let load = || crate::Catalog::load_for_mission(&root).unwrap();
+        let record = |data: &crate::Catalog| {
+            let spec: crate::MapSpec =
+                serde_json::from_value(serde_json::json!({"rows": ["."], "fill_ter": "t_floor"}))
+                    .unwrap();
+            let at = crate::Point { x: 0, y: 0 };
+            let mut w = World::new(spec.build(data).unwrap(), at).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            let mut hash = Fingerprint::new();
+            let lens = data.item_kind("magnifying_glass").unwrap();
+            w.record_uses(lens, &mut hash).unwrap();
+            hash.finish()
+        };
+        let (data, mut cloudy) = (load(), load());
+        cloudy.cloud_over("clear");
+        assert_ne!(record(&data), record(&cloudy));
+    }
 
     /// Two rules for one action would hide each other, and a rule of a wave
     /// that is not open could never be used.

@@ -667,7 +667,7 @@ impl World<'_> {
         if job.worked == 0 && self.gun_upkeep() && matches!(action, ItemWork::Maintain(_)) {
             self.copy_part_faults(id)?;
         }
-        self.advance_activity(budget.min(job.total - job.worked))?;
+        self.advance_tending_activity(budget.min(job.total - job.worked))?;
         job.worked += u32::try_from(self.elapsed_moves - started)?;
         let workshop = self.items.workshop.as_mut().unwrap();
         workshop.job = None;

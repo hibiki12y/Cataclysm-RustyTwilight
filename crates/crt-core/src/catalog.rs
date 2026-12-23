@@ -85,9 +85,10 @@ pub use injury::{
     Strength,
 };
 pub(crate) use items::RobotUse;
+pub(crate) use items::{after_turn, sun_power, turns, Fuel};
 pub use items::{
-    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
-    SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
+    BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, Instrument, ItemDefinition,
+    SetTransform, SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};

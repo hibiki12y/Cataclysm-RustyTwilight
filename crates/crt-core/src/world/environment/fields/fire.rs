@@ -772,7 +772,7 @@ impl<'a> World<'a> {
 
     /// The units of a pile as BN stacks: equal packs of a type that counts by
     /// charges are one.
-    fn stacks(&self, pile: &[u64]) -> Vec<(Item, Vec<u64>)> {
+    pub(in crate::world) fn stacks(&self, pile: &[u64]) -> Vec<(Item, Vec<u64>)> {
         type Key = (Item, Option<NativeItemState>, (u32, i128, i128));
         let mut out: Vec<(Item, Vec<u64>)> = Vec::new();
         let mut packs: Vec<(Key, usize)> = Vec::new();

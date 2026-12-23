@@ -597,7 +597,12 @@ impl World<'_> {
         );
         let paused = self
             .current_work()
-            .filter(|w| w.zone == self.active_zone() && w.continues(job.id, &order));
+            .filter(|w| w.zone == self.active_zone() && w.continues(job.id, &order))
+            // Work that starts again does so also with another tool.
+            .filter(|w| {
+                job.interruption != Interruption::Restart
+                    || order.tool.map_or(true, |tool| w.order.tool == Some(tool))
+            });
         if let Some(paused) = paused {
             let mut work = paused.clone();
             if let Some(tool) = order.tool {
@@ -840,8 +845,8 @@ impl World<'_> {
                 if self.hp == 0 {
                     break Ending::dropped(WorkEnd::Disturbed);
                 }
-                if let Some(words) = end {
-                    break Ending::kept(WorkEnd::Stopped(words));
+                if let Some(ending) = end {
+                    break ending;
                 }
                 let now = self.watch().enemies;
                 calm &= now <= seen && !self.hurt_since(before);
@@ -889,16 +894,19 @@ impl World<'_> {
         Ok(ending)
     }
 
-    /// [`Job::turn`] for each 100 moves of work that are now done. The reason
-    /// if the job stops.
-    fn turns(&mut self, job: &Job, work: &mut Work, old: u32) -> Result<Option<Words>> {
+    /// [`Job::turn`] for each 100 moves of work that are now done. The end
+    /// of the command if the job stops.
+    fn turns(&mut self, job: &Job, work: &mut Work, old: u32) -> Result<Option<Ending>> {
         for hundred in old / 100 + 1..=work.worked / 100 {
             match (job.turn)(self, work)? {
                 Flow::Go => {}
                 Flow::Stop(words) => {
                     // Work beyond this point is not kept.
                     (work.worked, work.part, work.beat) = (hundred * 100, 0, None);
-                    return Ok(Some(words));
+                    return Ok(Some(Ending::kept(WorkEnd::Stopped(words))));
+                }
+                Flow::Cancel(words) => {
+                    return Ok(Some(Ending::dropped(WorkEnd::Stopped(words))));
                 }
                 Flow::Done => {
                     (work.worked, work.part, work.beat) = (work.total, 0, None);
@@ -960,8 +968,8 @@ impl World<'_> {
                     at: trial.elapsed_moves,
                     rate,
                 });
-                if let Some(words) = trial.turns(job, &mut next, old)? {
-                    break WorkEnd::Stopped(words);
+                if let Some(ending) = trial.turns(job, &mut next, old)? {
+                    break ending.end;
                 }
                 idle = 0;
                 continue;
