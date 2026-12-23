@@ -106,6 +106,7 @@ const FEATURES: &[features::Feature] = &[
     save::WEBS,
     bile::BILE,
     body::PROFILE,
+    restock::RESTOCK,
     talk::TALK,
     aggression::GRUDGE,
     fetched::FETCHED,
@@ -213,6 +214,8 @@ struct Features {
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restock: Option<restock::Restock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     talk: Option<talk::Talk>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -599,15 +602,27 @@ impl World<'_> {
         let mut stock = BTreeMap::new();
         let items = self.map.catalog();
         if !hostile {
-            let mut contents = vec![
-                ("bandages".to_owned(), 1),
-                ("jerky".to_owned(), 2),
-                ("light_disposable_cell".to_owned(), 1),
-            ];
-            if let Some(group) = &class.shop {
-                if items.item_groups.contains(group) {
-                    contents.extend(items.roll_death_drops(Some(group), &[], &mut rolls)?);
-                }
+            let group = class
+                .shop
+                .as_deref()
+                .filter(|g| items.item_groups.contains(g));
+            // BN gives a shop the goods of its group and nothing else.
+            let restocks = self.in_wave(super::gates::NPC_TRADE_RESTOCK);
+            let shop = restocks && group.is_some_and(|g| g != "EMPTY_GROUP");
+            let mut contents = if shop {
+                Vec::new()
+            } else {
+                vec![
+                    ("bandages".to_owned(), 1),
+                    ("jerky".to_owned(), 2),
+                    ("light_disposable_cell".to_owned(), 1),
+                ]
+            };
+            if let Some(group) = group {
+                contents.extend(items.roll_death_drops(Some(group), &[], &mut rolls)?);
+            }
+            if shop {
+                contents.retain(|(id, _)| items.spawn_enabled(crate::SpawnKind::Item, id));
             }
             for (name, count) in contents {
                 if count == 0 || stock.len() >= MAX_STOCK || self.trade_base(&name).is_none() {
@@ -617,6 +632,10 @@ impl World<'_> {
                 *n = n.saturating_add(count.min(u32::from(u16::MAX)) as u16);
             }
         }
+        let needs = Needs::new(rolls.next());
+        let shop_seed = self
+            .in_wave(super::gates::NPC_TRADE_RESTOCK)
+            .then(|| rolls.next());
         let npc = Npc {
             #[cfg(feature = "lua")]
             rpg: None,
@@ -633,7 +652,7 @@ impl World<'_> {
             hostile,
             field_role: None,
             duty: Duty::Guard,
-            needs: Needs::new(rolls.next()),
+            needs,
             quest: rule.mission.clone().map(Quest::offered),
             other_quests: Vec::new(),
             native_contact: None,
@@ -657,6 +676,9 @@ impl World<'_> {
             .npcs
             .push(npc);
         self.enter_resident_web(id);
+        if let Some(seed) = shop_seed {
+            self.open_shop(id, seed);
+        }
         Ok(id)
     }
 

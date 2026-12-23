@@ -141,7 +141,10 @@ impl World<'_> {
                 .get(&row.class)
                 .context("unknown BN NPC class")?
                 .clone();
-            class.shop = None;
+            // Earlier imports sold only the goods of the save.
+            if !save.in_wave(super::super::gates::NPC_TRADE_RESTOCK) {
+                class.shop = None;
+            }
             let instructor = row
                 .state
                 .as_ref()
@@ -262,6 +265,13 @@ impl World<'_> {
             if let Some(state) = &row.state {
                 self.install_body(id, state)?;
             }
+            // Last, because the duty and the health decide who gets goods.
+            // BN gives an ally nothing. A companion of an old save is not in
+            // the ally list yet, so it keeps its goods for a whole delay.
+            let companion = journal.is_some_and(|j| j.legacy_ally(row.id));
+            let due = self.npc(id).and_then(|n| n.profile()?.restock);
+            let due = due.or(companion.then_some(u64::MAX));
+            self.resume_shop(id, due);
         }
         Ok(())
     }
