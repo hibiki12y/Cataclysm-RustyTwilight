@@ -1,5 +1,6 @@
 //! The screen of a draft: totals and limits from the rules, then one side.
 use super::super::{fit_name, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::wrap;
 use crate::controls::{CommunityMenu, Session};
 use crt_core::community::{Npc, Refusal};
 use unicode_width::UnicodeWidthStr;
@@ -46,7 +47,11 @@ impl View {
             ),
             self.paint(
                 MINT,
-                line(&format!("{}   {} {balance}¢", npc.name, tr("잔액", "Credit"))),
+                line(&format!(
+                    "{}   {} {balance}¢",
+                    npc.name,
+                    tr("잔액", "Credit")
+                )),
             ),
             self.paint(DIM, line(&"─".repeat(width.min(72)))),
         ];
@@ -55,7 +60,11 @@ impl View {
         let mut refusal = Vec::new();
         if let Some(quote) = menu.quote(world, npc) {
             if quote.cost > 0 {
-                lines.push(line(&format!("{} {}¢", tr("수업료", "Tuition"), quote.cost)));
+                lines.push(line(&format!(
+                    "{} {}¢",
+                    tr("수업료", "Tuition"),
+                    quote.cost
+                )));
             }
             if quote.free {
                 lines.push(line(tr("자유 교환", "Free exchange")));
@@ -94,11 +103,13 @@ impl View {
                     )
                     .to_owned(),
                 ),
-                Some(Refusal::Credit(n)) => Some(lang.text(
-                    &format!("외상은 {n}¢까지만 됩니다."),
-                    &format!("Sorry, I'm only willing to extend you {n}¢ in credit."),
-                )
-                .to_owned()),
+                Some(Refusal::Credit(n)) => Some(
+                    lang.text(
+                        &format!("외상은 {n}¢까지만 됩니다."),
+                        &format!("Sorry, I'm only willing to extend you {n}¢ in credit."),
+                    )
+                    .to_owned(),
+                ),
                 Some(Refusal::Load) => Some(
                     lang.text(
                         &format!("{}은(는) 그만큼 들 수 없습니다.", npc.name),
@@ -108,10 +119,7 @@ impl View {
                 ),
                 Some(Refusal::Surplus(n)) => {
                     let ask = if draft.warned {
-                        tr(
-                            "거래하려면 .을 다시 누르세요.",
-                            "Press . again to trade.",
-                        )
+                        tr("거래하려면 .을 다시 누르세요.", "Press . again to trade.")
                     } else {
                         ""
                     };
@@ -142,12 +150,14 @@ impl View {
             .map(|it| format!("#{}", it.id))
             .collect::<Vec<_>>();
         if menu.input == crate::controls::CommunityInput::Sell && !labelled.is_empty() {
-            let text = format!(
-                "{} {}",
-                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
-                labelled.join(" ")
-            );
-            lines.push(self.paint(DIM, line(&text)));
+            let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
+            // Leave three rows for the goods and three for the lines below.
+            let limit = usize::from(rows)
+                .saturating_sub(lines.len() + refusal.len() + 5)
+                .max(1);
+            for text in wrap(title, &labelled, width, limit) {
+                lines.push(self.paint(DIM, line(&text)));
+            }
         }
         let goods = menu.goods(world, npc);
         // The refusal, the hint and the close line stay below the list.
@@ -164,26 +174,27 @@ impl View {
             } else {
                 (' ', WATER)
             };
-            let (chosen, available, name) = match row.physical {
+            let (chosen, id, name) = match row.physical {
                 Some(id) => {
                     let mut name = self.own_name(world, id, &row.name).to_string();
                     if world.weapon_instance() == Some(id) {
                         name = format!("{name} {}", tr("(손에 듦)", "(in hand)"));
                     }
-                    (u16::from(draft.give.contains(&id)), 1, format!("#{id} {name}"))
+                    (u16::from(draft.give.contains(&id)), format!("#{id} "), name)
                 }
                 None => (
                     draft.take.get(&row.name).copied().unwrap_or(0),
-                    row.quantity,
+                    String::new(),
                     row.name.clone(),
                 ),
             };
-            let price = row.price.unwrap_or(0);
+            let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
             lines.push(self.paint(
                 color,
                 line(&format!(
-                    "{marker} {}  {chosen}/{available}  {price}¢  {name}",
-                    i + 1
+                    "{marker} {} [{chosen}]  {price}{id}×{}  {name}",
+                    i + 1,
+                    row.quantity
                 )),
             ));
         }

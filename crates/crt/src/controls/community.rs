@@ -5,8 +5,8 @@ mod dialogue;
 mod markers;
 mod orders;
 mod trade;
-pub(crate) use trade::{deals, Draft};
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
+pub(crate) use trade::{deals, Draft};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{

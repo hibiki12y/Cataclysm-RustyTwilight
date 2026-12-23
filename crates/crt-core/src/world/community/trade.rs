@@ -226,10 +226,7 @@ impl World<'_> {
         }
         let community = self.community.as_ref().expect("enabled");
         let mut wants = Wants {
-            missing_kcal: npc
-                .needs
-                .healthy_kcal
-                .saturating_sub(npc.needs.stored_kcal),
+            missing_kcal: npc.needs.healthy_kcal.saturating_sub(npc.needs.stored_kcal),
             thirst: npc.needs.thirst,
             ..Wants::default()
         };

@@ -209,9 +209,7 @@ impl Mission<'_> {
             "choose something to trade"
         );
         let quote = menu.quote(&self.world, npc);
-        if !draft.warned
-            && matches!(quote.and_then(|q| q.refusal), Some(Refusal::Surplus(_)))
-        {
+        if !draft.warned && matches!(quote.and_then(|q| q.refusal), Some(Refusal::Surplus(_))) {
             menu.deal = Some(Draft {
                 warned: true,
                 ..draft

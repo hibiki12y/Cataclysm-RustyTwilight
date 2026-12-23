@@ -62,8 +62,7 @@ fn rules() -> &'static CommunityCatalog {
 
 fn yard() -> World<'static> {
     let rows = vec![".........."; 2];
-    let spec: MapSpec =
-        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor"})).unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor"})).unwrap();
     World::new(spec.build(data()).unwrap(), p(0)).unwrap()
 }
 
@@ -161,9 +160,7 @@ fn lender(cents: i64) -> (Setup, World<'static>) {
             ..Setup::new("guide")
         })
         .map(|s| (s, s.start()))
-        .find(|(_, w)| {
-            w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit >= cents
-        })
+        .find(|(_, w)| w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit >= cents)
         .expect("a generous resident")
 }
 
@@ -377,7 +374,10 @@ fn an_earlier_campaign_trades_as_before() {
     let likes = w.reputation("camp").unwrap().likes;
     let flat = |base: u32, percent: u32| (base * percent).div_ceil(100);
     assert_eq!(likes, 2);
-    assert_eq!(w.npc_buy_price(ID, "light_disposable_cell"), Some(flat(200, 119)));
+    assert_eq!(
+        w.npc_buy_price(ID, "light_disposable_cell"),
+        Some(flat(200, 119))
+    );
     assert_eq!(w.npc_sell_price(ID, knife), Some(1250 * 61 / 100));
     assert!(barter(&mut w, deal(&[knife], &[])).is_err());
     w.interact_npc(ID, NpcAction::Sell(knife)).unwrap();
