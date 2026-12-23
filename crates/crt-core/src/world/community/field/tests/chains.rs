@@ -1,7 +1,7 @@
 //! Exercise the current campaign resolver. Supplies in the local hand-in
 //! matrix are fixtures. The merchant and animal jobs use the actual maps.
 use super::*;
-use crate::{Calendar, Survivor};
+use crate::{community::TalkLock, Calendar, Survivor};
 use std::collections::BTreeMap;
 
 const CLAIRE: &str = "MISSION_ISHERWOOD_CLAIRE_1";
@@ -449,4 +449,50 @@ fn hundred_zombie_chain_keeps_the_species_count_and_opens_the_tracker_offer() {
     assert_eq!(w.npc_quest(1).unwrap().id, "MISSION_RECRUIT_TRACKER");
     w.interact_npc(1, NpcAction::Accept).unwrap();
     resume(&w, &initial);
+}
+
+/// The merchant signs one writ for each trade job. A signature given in a
+/// conversation is noted for the job like one from the short talk, and the
+/// reply that would bring a second one is locked.
+#[test]
+fn trade_chains_issue_the_same_writ_in_a_conversation() {
+    for (id, doc, ask) in [
+        (
+            "MISSION_CABIN_CHEMIST_SET_TRADE_ROUTE",
+            "trade_writ_chemist",
+            "Are you interested in any chemical supplies?",
+        ),
+        (
+            "MISSION_LUMBERMILL_SET_TRADE_ROUTE",
+            "trade_writ_lumberyard",
+            "Are you interested in buying any processed lumber?",
+        ),
+        (
+            "MISSION_SCRAPPER_SET_TRADE_ROUTE",
+            "trade_writ_scrap",
+            "Does this center need any metal?",
+        ),
+    ] {
+        let (mut initial, b) = job(id);
+        initial.enable_wave(crate::Wave::CURRENT).unwrap();
+        let mut w = initial.clone();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        enter(&mut w, &b);
+        let merchant = w.npcs().find(|n| n.template == "evac_merchant").unwrap();
+        let (merchant, at) = (merchant.id, merchant.position);
+        approach(&mut w, at);
+        w.interact_npc(merchant, NpcAction::Open).unwrap();
+        answer(&mut w, merchant, ask);
+        let given = w.interact_npc(merchant, NpcAction::Reply(0)).unwrap();
+        assert_eq!(given.received.len(), 1, "{id}");
+        let kind = w.instance(given.received[0]).unwrap().kind;
+        assert_eq!(w.item_id(kind), doc);
+        assert!(!w.writ_contact(merchant));
+        let mut w = restore(&w, &b, &initial);
+        refused(&mut w, merchant, NpcAction::Talk);
+        w.interact_npc(merchant, NpcAction::Open).unwrap();
+        answer(&mut w, merchant, ask);
+        let lock = w.conversation(merchant).unwrap().replies[0].locked.clone();
+        assert_eq!(lock, Some(TalkLock::Mission(doc.into())));
+    }
 }

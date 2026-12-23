@@ -2457,7 +2457,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 .filter_map(|id| Some((id, game.world.reputation(id)?)))
                 .collect::<std::collections::BTreeMap<_, _>>());
             result["community_report"] = json!(game.community_report());
-            if let Some(variables) = game.world.mission_variables() {
+            if let Some(variables) = game.world.dialogue_variables() {
                 result["mission_variables"] = json!(variables);
             }
             if let Some(hospital) = game.world.hospital_progress() {

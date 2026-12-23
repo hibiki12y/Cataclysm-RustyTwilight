@@ -113,11 +113,34 @@ impl World<'_> {
         fleet.state.boarded = None;
         fleet.state.passenger_only = false;
         for (id, offset) in std::mem::take(&mut fleet.state.passengers) {
-            let from = v.position(offset).expect("registered seat");
-            let to = self.exit_square(v, from)?;
-            self.npc_mut(id).position = to;
-            self.enter_resident_web(id);
+            self.set_down(v, id, offset)?;
         }
+        Ok(())
+    }
+
+    /// Nobody rides on with an enemy. Who turns on the driver gets out at once.
+    pub(in crate::world) fn release_hostile_riders(&mut self) -> Result<()> {
+        let Some(v) = self.boarded_vehicle().cloned() else {
+            return Ok(());
+        };
+        let seats = &self.fleet.as_ref().expect("aboard").state.passengers;
+        let angry: Vec<_> = seats
+            .iter()
+            .map(|(&id, &offset)| (id, offset))
+            .filter(|&(id, _)| self.npc(id).is_some_and(|n| n.hostile))
+            .collect();
+        for (id, offset) in angry {
+            let fleet = self.fleet.as_mut().expect("aboard");
+            fleet.state.passengers.remove(&id);
+            self.set_down(&v, id, offset)?;
+        }
+        Ok(())
+    }
+
+    fn set_down(&mut self, v: &Vehicle, id: u32, offset: [i16; 2]) -> Result<()> {
+        let from = v.position(offset).expect("registered seat");
+        self.npc_mut(id).position = self.exit_square(v, from)?;
+        self.enter_resident_web(id);
         Ok(())
     }
 }

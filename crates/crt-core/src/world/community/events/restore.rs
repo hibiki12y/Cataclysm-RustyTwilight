@@ -200,6 +200,10 @@ impl State {
                 replay.replay_trade(event, n, change)?;
                 continue;
             }
+            if let Phase::Loan(amount) = event.phase {
+                replay.replay_loan(event, n, amount)?;
+                continue;
+            }
             let faction = replay
                 .rewards
                 .as_ref()
@@ -340,7 +344,8 @@ impl State {
                 | Phase::Study(_)
                 | Phase::Private(_)
                 | Phase::Dave(_)
-                | Phase::Trade(_) => unreachable!(),
+                | Phase::Trade(_)
+                | Phase::Loan(_) => unreachable!(),
             }
             // Report to the faction in force before the end script. A
             // mission can recruit or dismiss its own giver on completion.

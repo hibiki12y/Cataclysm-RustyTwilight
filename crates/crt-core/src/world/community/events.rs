@@ -15,7 +15,7 @@ pub(super) mod payment;
 mod pets;
 pub use payment::VolunteerOpinion;
 mod restore;
-mod standing;
+pub(super) mod standing;
 pub(super) mod tracker;
 pub(super) mod tuition;
 pub(in crate::world) use pets::{Pet, PET_SLOT};
@@ -136,6 +136,8 @@ pub(super) enum Phase {
     Study(lesson::Study),
     Private(private::Booking),
     Trade(i64),
+    /// The price of equipment that a resident gave away against a debt.
+    Loan(u32),
 }
 
 const BORIS: &str = "npctalk_var_mission_cleanup_promises_Boris_mission_1";
@@ -291,7 +293,8 @@ impl EventState {
             | Phase::Study(_)
             | Phase::Private(_)
             | Phase::Dave(_)
-            | Phase::Trade(_) => {
+            | Phase::Trade(_)
+            | Phase::Loan(_) => {
                 unreachable!("not a quest event")
             }
         };
@@ -407,9 +410,12 @@ impl World<'_> {
         }
         c.state.events = Some(events);
         c.origin = Some(std::sync::Arc::new(origin));
+        self.hand_over_variables();
         Ok(())
     }
 
+    /// The variables that missions own. Without the conversations of BN these
+    /// are all there are, see [`World::dialogue_variables`].
     pub fn mission_variables(&self) -> Option<&MissionVariables> {
         Some(&self.community.as_ref()?.state.events.as_ref()?.variables)
     }

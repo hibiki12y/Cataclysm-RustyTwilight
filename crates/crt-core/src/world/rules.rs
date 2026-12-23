@@ -79,6 +79,7 @@ impl World<'_> {
             *self.wave.get_or_insert(wave) == wave,
             "the game already has the rules of another wave"
         );
+        self.hand_over_variables();
         Ok(())
     }
 

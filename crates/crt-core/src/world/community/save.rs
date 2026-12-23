@@ -72,7 +72,6 @@ impl World<'_> {
                     n.template == saved.template
                         && n.strength == saved.strength
                         && saved.native_contact == n.native_contact
-                        && saved.debt <= n.debt
                 })
             }),
             "missing or replaced starting resident"
@@ -144,7 +143,9 @@ impl World<'_> {
                     && n.hp <= n.max_hp()
                     && n.moves <= 5_000_000
                     && (n.credit == 0 || n.debt == 0)
-                    && (start.is_some() || (n.debt == 0 && n.native_contact.is_none())),
+                    && u64::from(n.debt)
+                        <= start.map_or(0, |n| u64::from(n.debt)) + saved.lent(n.id)
+                    && (start.is_some() || n.native_contact.is_none()),
                 "invalid NPC statistics"
             );
             if let Some(mission) = &n.field_role {

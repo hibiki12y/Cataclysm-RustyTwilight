@@ -13,6 +13,9 @@ pub(super) const CULL: &str = "MISSION_OLD_GUARD_NEC_2";
 pub(super) const REPEATER: &str = "MISSION_OLD_GUARD_NEC_COMMO_1";
 pub(super) const CAPTAIN: &str = "old_guard_necropolis_cpt";
 pub(super) const COMMO: &str = "old_guard_necropolis_commo";
+/// The officers hand out both papers. The game records only who has the list.
+pub(super) const SHEET: &str = "necropolis_datasheet";
+pub(super) const LIST: &str = "necropolis_freq";
 const CLEARANCE: &str = "npctalk_var_dialogue_necropolis_npc_necro_gave_clearance";
 
 impl super::CommunityCatalog {
@@ -141,10 +144,13 @@ impl MissionVariables {
 
 impl World<'_> {
     pub(in crate::world) fn expedition_badge(&self, item: crate::Item) -> bool {
-        self.item_id(item) == "badge_marshal"
-            && self
-                .mission_definition(LOCATE)
-                .is_some_and(MissionDefinition::underground_issuer)
+        self.item_id(item) == "badge_marshal" && self.expedition()
+    }
+
+    /// Whether this campaign has the officers and their jobs.
+    pub(super) fn expedition(&self) -> bool {
+        self.mission_definition(LOCATE)
+            .is_some_and(MissionDefinition::underground_issuer)
     }
 
     /// Keep older rule revisions and the representative's opening offer intact.
@@ -181,7 +187,7 @@ impl World<'_> {
                     return None;
                 }
             }
-            CAPTAIN if !self.can_hand_in_object("necropolis_datasheet") => VaultTopic::Report,
+            CAPTAIN if !self.can_hand_in_object(SHEET) => VaultTopic::Report,
             COMMO if vars.cleared() && !vars.has_og_comm_freq => VaultTopic::Frequencies,
             _ => return None,
         };
@@ -203,8 +209,8 @@ impl World<'_> {
             report.message.clone_from(text);
         }
         let item = match topic {
-            VaultTopic::Report => "necropolis_datasheet",
-            VaultTopic::Frequencies => "necropolis_freq",
+            VaultTopic::Report => SHEET,
+            VaultTopic::Frequencies => LIST,
             _ => return Ok(()),
         };
         self.pay_gifts(

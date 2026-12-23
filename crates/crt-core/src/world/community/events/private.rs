@@ -1,7 +1,7 @@
 //! Private lessons share study and interruption rules with rewards. A
 //! conversation can authorize one ally lesson. The fee belongs to the
 //! instructor and is due at enrollment, even if the first tick is lost.
-use super::super::{Community, Npc, TrainingOffer, TrainingRoute};
+use super::super::{Community, Npc, State, TrainingOffer, TrainingRoute};
 use super::tuition::{FOOD_TRAIN_FAILURE, FOOD_TRAIN_SUCCESS, IMPRESSED, SHARING, UYEN_TEACH};
 use super::{Enrollment, EventState, Phase, Step, World};
 use crate::MOVES_PER_TURN;
@@ -263,6 +263,29 @@ impl EventState {
         }
         Ok(())
     }
+
+    /// The balance also shows what a mission payment or a sale has repaid.
+    pub(super) fn replay_loan(&self, step: &Step, n: &mut Npc, amount: u32) -> Result<()> {
+        ensure!(
+            self.private.is_some() && step.independent() && step.lesson.is_none() && amount > 0,
+            "invalid loan"
+        );
+        n.borrow(amount)
+    }
+}
+
+impl State {
+    /// All that a resident ever lent to the player.
+    pub(in crate::world::community) fn lent(&self, id: u32) -> u64 {
+        let history = self.events.iter().flat_map(|e| &e.history);
+        let loans = history.filter(|step| step.giver == id);
+        loans
+            .map(|step| match step.phase {
+                Phase::Loan(amount) => u64::from(amount),
+                _ => 0,
+            })
+            .sum()
+    }
 }
 
 impl World<'_> {
@@ -418,20 +441,39 @@ impl World<'_> {
     }
 
     pub(in crate::world::community) fn record_trade(&mut self, id: u32, change: i64) {
-        let Some(events) = self
+        if change != 0 {
+            self.record_payment(id, Phase::Trade(change));
+        }
+    }
+
+    pub(in crate::world::community) fn record_loan(&mut self, id: u32, amount: u32) {
+        self.record_payment(id, Phase::Loan(amount));
+    }
+
+    /// Without the accounts of private lessons nobody could check a loan.
+    pub(in crate::world::community) fn keeps_accounts(&self) -> bool {
+        let events = self
             .community
-            .as_mut()
-            .and_then(|c| c.state.events.as_mut())
-        else {
-            return;
-        };
-        if events.private.is_some() && change != 0 {
-            events.history.push(Step::conversation(
-                self.elapsed_moves,
-                id,
-                Phase::Trade(change),
-                None,
-            ));
+            .as_ref()
+            .and_then(|c| c.state.events.as_ref());
+        events.is_some_and(|events| events.private.is_some())
+    }
+
+    /// Whether the history already has an entry for this moment.
+    pub(in crate::world::community) fn just_booked(&self) -> bool {
+        let events = self
+            .community
+            .as_ref()
+            .and_then(|c| c.state.events.as_ref());
+        let last = events.and_then(|events| events.history.last());
+        last.is_some_and(|step| step.at == self.elapsed_moves)
+    }
+
+    fn record_payment(&mut self, id: u32, phase: Phase) {
+        if self.keeps_accounts() {
+            let step = Step::conversation(self.elapsed_moves, id, phase, None);
+            let c = self.community.as_mut().expect("enabled");
+            c.state.events.as_mut().expect("kept").history.push(step);
         }
     }
 

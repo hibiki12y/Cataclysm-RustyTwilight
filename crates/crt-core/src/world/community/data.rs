@@ -21,7 +21,15 @@ pub(crate) const RECORDS: Selection = Selection {
     kinds: KINDS,
     project: |row| match row.kind() {
         "mapgen" => section(row),
-        "snippet" => super::dialogue::snippet(row),
+        // A talk can use every line of a snippet.
+        "snippet" => row
+            .pick(|key| matches!(key, "type" | "category" | "text"))
+            .map(Some),
+        // Only the talk topics read these, and only a few members of each.
+        "mutation" => row
+            .pick(|key| matches!(key, "type" | "id" | "flags"))
+            .map(Some),
+        "effect_type" => row.pick(super::talk::times_effect).map(Some),
         _ => row.value().map(Some),
     },
     whole: |row| row,
@@ -55,6 +63,9 @@ const KINDS: &[&str] = &[
     "talk_topic",
     "snippet",
     "mapgen",
+    "trait_group",
+    "mutation",
+    "effect_type",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +217,9 @@ pub(super) struct Rules {
     pub greetings: BTreeMap<String, String>,
     #[serde(skip)]
     pub mission_snippets: BTreeMap<String, String>,
+    // Only conversations of a later wave read these, so no fingerprint does.
+    #[serde(skip)]
+    pub topics: super::talk::Topics,
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
     pub supply_topic: Option<Value>,
@@ -565,6 +579,7 @@ impl CommunityCatalog {
     ) -> Result<Self> {
         let mut rules = Rules {
             mission_snippets: super::dialogue::snippets(&rows),
+            topics: super::talk::Topics::read(&rows),
             ..Rules::default()
         };
         let mut groups = ItemGroups::default();
@@ -583,7 +598,7 @@ impl CommunityCatalog {
                 }
                 continue;
             }
-            if kind == "snippet" {
+            if matches!(kind, "snippet" | "trait_group" | "mutation" | "effect_type") {
                 continue;
             }
             if kind == "item_group" {

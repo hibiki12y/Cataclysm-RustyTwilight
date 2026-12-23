@@ -35,7 +35,7 @@ impl Instructor {
         }
     }
 
-    pub(super) fn stats(&self, seed: u64, id: u32) -> (u8, u8) {
+    pub(in crate::world::community) fn stats(&self, seed: u64, id: u32) -> (u8, u8) {
         match self {
             // Do not replace a missing field in a native save with class
             // rolls. Use the character baseline only for the estimate.
@@ -194,6 +194,8 @@ impl Trial {
         if let Some(o) = w.volunteer_opinions().and_then(|v| v.get(&npc.id)) {
             add(o.trust, o.value, o.anger);
         }
+        let o = npc.talk_opinion();
+        add(o.trust, o.value, o.anger);
         score.clamp(0, 100) as u8
     }
 }
@@ -301,6 +303,7 @@ impl World<'_> {
         let topics = &c.data.0.tuition;
         let free = events.allies.contains(&id) || n.faction == "your_followers";
         let chat = template.chat.as_str();
+        let blocked_until = blocked_until.max(n.refuses_lessons_until());
         let (route, trial, blocked) =
             if free && (n.duty == Duty::Follow || chat == "TALK_FRIEND") && topics.ally_request {
                 (

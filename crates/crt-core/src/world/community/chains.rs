@@ -1,8 +1,8 @@
 //! Ordinary campaign follow-ups, including the refugee merchant's three
 //! free writs and the family jobs that pay with factory-sealed drinks.
 use super::{
-    data::effects, objectives::reached, CommunityCatalog, Gift, Goal, NpcReport, QuestEvidence,
-    QuestStatus, World,
+    data::effects, objectives::reached, CommunityCatalog, Gift, Goal, MissionDefinition, Npc,
+    NpcReport, QuestEvidence, QuestStatus, World,
 };
 use crate::{fingerprint::Fingerprint, Catalog, MapLibrary};
 use anyhow::{ensure, Context, Result};
@@ -224,36 +224,59 @@ impl World<'_> {
         Ok(true)
     }
 
-    fn writ_request(&self, merchant: u32) -> Option<(u32, &str)> {
-        let n = self.npc(merchant)?;
-        if n.template != MERCHANT || self.can_talk(merchant).is_err() {
-            return None;
-        }
-        self.npcs().find_map(|giver| {
+    /// The active trade jobs of a campaign with the document each one needs.
+    fn writ_jobs(&self) -> impl Iterator<Item = (&Npc, &MissionDefinition, &str)> {
+        self.npcs().filter_map(|giver| {
             let q = giver.quest.as_ref()?;
-            if q.status != QuestStatus::Active || q.evidence.is_some() || q.native_uid.is_some() {
-                return None;
-            }
             let def = self.npc_quest(giver.id)?;
             let Goal::Item { item, count: 1 } = &def.goal else {
                 return None;
             };
-            (def.site.writ.is_some()
-                && def
-                    .route_maps()
-                    .iter()
-                    .any(|map| reached(&self.map, n.position, map)))
-            .then_some((giver.id, item.as_str()))
+            (q.status == QuestStatus::Active && q.native_uid.is_none() && def.site.writ.is_some())
+                .then_some((giver, def, item.as_str()))
         })
     }
 
-    pub fn writ_contact(&self, merchant: u32) -> bool {
-        self.writ_request(merchant).is_some()
+    /// Whether an active job keeps a record of who issued this document.
+    pub(super) fn tracks_writ(&self, item: &str) -> bool {
+        self.writ_jobs().any(|(_, _, wanted)| wanted == item)
     }
 
-    pub(super) fn issue_writ(&mut self, merchant: u32, report: &mut NpcReport) -> Result<()> {
+    /// What this merchant can sign now, or only the given document of it.
+    fn writ_request(&self, merchant: u32, only: Option<&str>) -> Option<(u32, &str)> {
+        let n = self.npc(merchant)?;
+        if n.template != MERCHANT || self.can_talk(merchant).is_err() {
+            return None;
+        }
+        let here = |def: &MissionDefinition| {
+            let mut maps = def.route_maps().iter();
+            maps.any(|map| reached(&self.map, n.position, map))
+        };
+        self.writ_jobs()
+            .find(|(giver, def, item)| {
+                giver.quest.as_ref().is_some_and(|q| q.evidence.is_none())
+                    && only.map_or(true, |only| only == *item)
+                    && here(def)
+            })
+            .map(|(giver, _, item)| (giver.id, item))
+    }
+
+    pub fn writ_contact(&self, merchant: u32) -> bool {
+        self.writ_request(merchant, None).is_some()
+    }
+
+    pub(super) fn can_issue_writ(&self, merchant: u32, item: &str) -> bool {
+        self.writ_request(merchant, Some(item)).is_some()
+    }
+
+    pub(super) fn issue_writ(
+        &mut self,
+        merchant: u32,
+        only: Option<&str>,
+        report: &mut NpcReport,
+    ) -> Result<()> {
         let (giver, item) = self
-            .writ_request(merchant)
+            .writ_request(merchant, only)
             .context("no pending trade agreement")?;
         self.pay_gifts(
             &[Gift {

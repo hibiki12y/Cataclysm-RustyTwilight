@@ -15,7 +15,7 @@ const SITE: &str = "ranch_camp_67";
 const GARAGE: &str = "evac_center_8";
 const FOREMAN: &str = "ranch_foreman";
 const WORKER: &str = "ranch_construction_1";
-const ITEM: &str = "commune_prospectus";
+pub(super) const ITEM: &str = "commune_prospectus";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

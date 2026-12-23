@@ -50,6 +50,11 @@ pub enum NpcAction {
     Buy(String),
     Sell(u64),
     Donate(u64),
+    /// Start a conversation, or go on with the open one.
+    Open,
+    /// Choose a reply of the open topic by its place in the list.
+    Reply(usize),
+    Leave,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -60,6 +65,9 @@ pub struct Conversation {
     pub advice: Option<String>,
     pub reputation: Reputation,
     pub stock: BTreeMap<String, u32>,
+    /// The open topic with its replies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk: Option<super::TalkView>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -71,6 +79,8 @@ pub struct NpcReport {
     pub completed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim: Option<super::ClaimResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk: Option<super::TalkStep>,
     pub message: String,
     pub elapsed: u64,
 }
@@ -193,10 +203,10 @@ impl World<'_> {
         let template = &data.templates()[&n.template];
         let greeting = self
             .dave_dialogue(id)
-            .map(|d| d.greeting)
-            .or_else(|| data.0.greetings.get(topic).map(String::as_str))
-            .unwrap_or(&data.classes()[&template.class].description)
-            .to_owned();
+            .map(|d| d.greeting.to_owned())
+            .or_else(|| self.talk_greeting(id, topic))
+            .or_else(|| data.0.greetings.get(topic).cloned())
+            .unwrap_or_else(|| data.classes()[&template.class].description.clone());
         let nearby = self.npc_in_reach(n);
         let quest = self.npc_quest(id).filter(|_| nearby);
         let stock = n
@@ -212,6 +222,7 @@ impl World<'_> {
             offer: quest.map(|q| q.offer.clone()),
             advice: quest.map(|q| q.advice.clone()),
             reputation: self.reputation(&n.faction).expect("checked faction"),
+            talk: self.conversation(id),
         })
     }
 
@@ -279,19 +290,19 @@ impl World<'_> {
         action: NpcAction,
     ) -> Result<NpcReport> {
         self.check_npc_range(id, action == NpcAction::Talk && index == 0)?;
+        let settles = matches!(
+            action,
+            NpcAction::Accept
+                | NpcAction::Abandon
+                | NpcAction::ClaimVictory
+                | NpcAction::Complete { .. }
+                | NpcAction::Volunteer { .. }
+                | NpcAction::Train { .. }
+                | NpcAction::TrainStyle { .. }
+                | NpcAction::TrainSpell { .. }
+        );
         ensure!(
-            !self.mission_claim_exposed(id, index)
-                || !matches!(
-                    action,
-                    NpcAction::Accept
-                        | NpcAction::Abandon
-                        | NpcAction::ClaimVictory
-                        | NpcAction::Complete { .. }
-                        | NpcAction::Volunteer { .. }
-                        | NpcAction::Train { .. }
-                        | NpcAction::TrainStyle { .. }
-                        | NpcAction::TrainSpell { .. }
-                ),
+            !settles || !self.mission_claim_exposed(id, index),
             "mission already cleared"
         );
         let mut next = self.clone();
@@ -318,14 +329,28 @@ impl World<'_> {
             index == 0 || !(resumes || private || action == NpcAction::AskTraining),
             "a lesson has no mission slot"
         );
+        let talks = matches!(
+            action,
+            NpcAction::Open | NpcAction::Reply(_) | NpcAction::Leave
+        );
+        ensure!(index == 0 || !talks, "a conversation chooses its mission");
+        let mut busy = !resumes;
         next.npc_mut(id).select_quest(index)?;
-        if !resumes {
+        if talks {
+            busy = next.converse(id, &action, &mut report)?;
+        } else if !resumes {
             next.perform_npc(id, action, &mut report)?;
+        }
+        if next.in_wave(super::talk::WAVE) {
+            next.release_hostile_riders()?;
+        }
+        if settles {
+            next.drop_mission_talk(id);
         }
         #[cfg(feature = "lua")]
         next.rpg_dialogue_end(id)?;
         next.npc_mut(id).select_quest(index)?;
-        if !resumes {
+        if busy {
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         }
         if resumes
@@ -342,7 +367,12 @@ impl World<'_> {
         Ok(report)
     }
 
-    fn perform_npc(&mut self, id: u32, action: NpcAction, report: &mut NpcReport) -> Result<()> {
+    pub(super) fn perform_npc(
+        &mut self,
+        id: u32,
+        action: NpcAction,
+        report: &mut NpcReport,
+    ) -> Result<()> {
         ensure!(
             !self.is_vehicle_passenger(id)
                 || !matches!(
@@ -395,7 +425,7 @@ impl World<'_> {
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
             NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
-            NpcAction::Talk if self.writ_contact(id) => self.issue_writ(id, report)?,
+            NpcAction::Talk if self.writ_contact(id) => self.issue_writ(id, None, report)?,
             NpcAction::Talk => {
                 if let Some(topic) = self.vault_topic(id) {
                     self.vault_dialogue(id, topic, report)?;
@@ -411,10 +441,17 @@ impl World<'_> {
                     self.reputation(&faction).is_some_and(|r| r.likes >= 0),
                     "faction distrusts you"
                 );
+                let returns = self.is_ally(self.npc(id).expect("registered"));
                 self.change_company(id, Phase::Recruit);
                 self.npc_mut(id).duty = Duty::Follow;
+                if returns {
+                    self.greet_next(id, "TALK_FRIEND");
+                }
             }
             NpcAction::Guard => {
+                if self.is_ally(self.npc(id).expect("registered")) {
+                    self.greet_next(id, "TALK_FRIEND_GUARD");
+                }
                 self.change_company(id, Phase::StopEscort);
                 self.npc_mut(id).duty = Duty::Guard;
             }
@@ -580,6 +617,9 @@ impl World<'_> {
                 q.accepted_at = Some(now);
                 self.mission_event(id, Phase::Accept)?;
                 self.update_objectives()?;
+            }
+            NpcAction::Open | NpcAction::Reply(_) | NpcAction::Leave => {
+                unreachable!("a conversation has its own transaction")
             }
             NpcAction::ResumeLesson => unreachable!("handled before the mission transaction"),
             NpcAction::ClaimVictory

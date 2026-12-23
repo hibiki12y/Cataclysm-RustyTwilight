@@ -2,10 +2,8 @@
 //! invokes the associated mission effects, checks a trial or changes a reward.
 
 use super::{data::text, MissionDefinition, World};
-use crate::catalog::records::Record;
-use anyhow::Result;
 use serde::Serialize;
-use serde_json::{value::RawValue, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -54,22 +52,6 @@ impl MissionDefinition {
         .filter_map(|topic| self.mission_line(topic).map(|line| (topic, line)))
         .collect()
     }
-}
-
-/// Keep only the line of a snippet that `snippets` would choose.
-pub(super) fn snippet(row: Record<'_>) -> Result<Option<Value>> {
-    let Some(list) = row.get("text").filter(|list| list.starts_with('[')) else {
-        return row.value().map(Some);
-    };
-    for line in serde_json::from_str::<Vec<&RawValue>>(list)? {
-        let line = serde_json::from_str(line.get())?;
-        if readable(text(&line)) {
-            let mut value = row.pick(|key| matches!(key, "type" | "category"))?;
-            value["text"] = line;
-            return Ok(Some(value));
-        }
-    }
-    Ok(None)
 }
 
 fn readable(line: &str) -> bool {
