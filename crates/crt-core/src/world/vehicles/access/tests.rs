@@ -34,7 +34,7 @@ fn cab() -> VehicleCatalog {
         part("door", "center", &["OBSTACLE", "OPENABLE", "BOARDABLE"]),
         part("board", "center", &["OBSTACLE"]),
         json!({"type":"vehicle_part","id":"pedals","item":"steel_chunk","location":"engine_block",
-            "symbol":"+","durability":100,"flags":["ENGINE"],"power":1,"fuels":["muscle"]}),
+            "symbol":"+","durability":100,"flags":["ENGINE"],"power":1,"fuel_type":"muscle"}),
         json!({"type":"vehicle","id":"cab","name":"cab","parts":mounts}),
     ];
     VehicleCatalog::from_json(&json!(rows).to_string()).unwrap()
