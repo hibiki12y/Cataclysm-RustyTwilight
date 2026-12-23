@@ -303,9 +303,18 @@ impl VehicleFeedback {
         let Some(cable) = self.cable else {
             return self.input != VehicleInput::Cables;
         };
+        // A grid cable names its own vehicle and can only be taken off.
+        if self.id == cable.other {
+            return self.input == VehicleInput::Cables
+                && self.produced == 1
+                && world.is_vehicle_cable(cable.item)
+                && world.grid_cables().iter().all(|c| c.item != cable.item)
+                && world
+                    .instance(cable.item)
+                    .is_some_and(|item| item.position.is_none());
+        }
         if self.input != VehicleInput::Cables
             || !world.vehicle_cables_enabled()
-            || self.id == cable.other
             || !world
                 .vehicle(cable.other)
                 .is_some_and(|v| v.zone == world.active_zone() && v.folded_item.is_none())

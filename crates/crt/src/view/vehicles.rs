@@ -184,8 +184,13 @@ impl View {
                 } else {
                     tr("케이블 회수", "Cable recovered")
                 };
+                let other = if cable.other == v.id {
+                    tr("전력망", "grid").into()
+                } else {
+                    format!("#{}", cable.other)
+                };
                 return Some(fit_name(
-                    &format!("{key}{action}  #{} ↔ #{}   {time}s", v.id, cable.other),
+                    &format!("{key}{action}  #{} ↔ {other}   {time}s", v.id),
                     width,
                 ));
             }
@@ -610,16 +615,25 @@ impl View {
                     } else {
                         tr("연결", "Connect")
                     };
-                    row(
-                        i,
+                    let text = if choice.other == v.id {
+                        format!("{action} {}  {}", tr("전력망", "grid"), choice.cable)
+                    } else {
                         format!(
                             "{action} #{}  {}/{}  {}",
                             choice.other, choice.distance, choice.reach, choice.cable
-                        ),
-                    );
+                        )
+                    };
+                    row(i, text);
                 }
                 if let Some(choice) = options.get(menu.index) {
-                    if let Some(other) = world.vehicle(choice.other) {
+                    if choice.other == v.id {
+                        lines.push(line(&match world.grid_cable_energy(choice.item) {
+                            Some((stored, capacity)) => {
+                                format!("{} {stored}/{capacity} kJ", tr("전력망", "Grid"))
+                            }
+                            None => tr("전력망 없음", "No grid").into(),
+                        }));
+                    } else if let Some(other) = world.vehicle(choice.other) {
                         let name = other
                             .identity
                             .as_ref()
