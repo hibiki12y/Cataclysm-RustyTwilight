@@ -560,6 +560,16 @@ mod tests {
         let found = w.furniture_tools_for(AT, "PLAY_GAME");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].charges, 10);
+        // Until a rule opens the action, the menu says why it cannot.
+        let offers = w.work_offers(Worker::Survivor, &Target::Square(AT));
+        let refused: Vec<_> = offers
+            .iter()
+            .filter(|o| o.job.id == "furniture_closed")
+            .collect();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].order.pick, "PLAY_GAME");
+        let reason = refused[0].plan.as_ref().unwrap_err();
+        assert_eq!(reason.en, "This cannot be done yet.");
         w.pay_furniture(AT, "fake_game", 3).unwrap();
         assert_eq!(w.furniture_charges(AT, "fake_game"), Some(7));
         assert!(w.pay_furniture(AT, "fake_game", 8).is_err());

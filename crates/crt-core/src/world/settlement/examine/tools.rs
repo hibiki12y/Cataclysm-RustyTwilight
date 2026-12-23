@@ -1,7 +1,8 @@
 //! Jobs that use the tool of a piece of furniture: `use_furn_fake_item` of BN.
 //! This package opens the repairs and `manualnoise`. The package of another
 //! action adds one [`Job`] with `World::furniture_tools_for`,
-//! `furniture_charges` and `pay_furniture`, and one row in the table.
+//! `furniture_charges` and `pay_furniture`, one row in the table, and takes
+//! its line out of [`CLOSED_ACTIONS`].
 use super::super::super::World;
 use crate::{
     crafting::RepairOutcome,
@@ -14,6 +15,18 @@ use anyhow::{bail, Result};
 /// `moves` and `noise` of the `manualnoise` action of BN's fake_billybass.
 const NOISE_MOVES: u32 = 100;
 const NOISE_VOLUME: u8 = 50;
+
+/// Actions of furniture tools that no rule does yet, with the name of each in
+/// both languages. The menu shows them with the reason.
+const CLOSED_ACTIONS: &[(&str, &str, &str)] = &[
+    ("train_skill", "훈련", "Practise"),
+    ("PLAY_GAME", "게임", "Play"),
+    ("ARTIFACT_ANALYZER", "유물 분석", "Analyze an artifact"),
+    ("dna_editor", "유전자 편집", "Edit DNA"),
+    ("GUN_REPAIR", "총기 수리", "Repair a gun"),
+    ("sew_advanced", "의복 개조", "Modify clothing"),
+    ("cauterize", "상처 지지기", "Cauterize"),
+];
 
 /// The square of an order of the survivor.
 pub(super) fn square(order: &Order) -> Result<Point> {
@@ -164,6 +177,33 @@ pub(super) const NOISE: Job = Job {
             said: vec![said],
             next: None,
         })
+    },
+    ..Job::PLAIN
+};
+
+pub(super) const CLOSED: Job = Job {
+    id: "furniture_closed",
+    wave: gates::ITEMS_FURNITURE_TOOLS,
+    name: ("이 도구의 다른 동작", "Other use of this tool"),
+    choices: |world, worker, target| {
+        let (Worker::Survivor, &Target::Square(at)) = (worker, target) else {
+            return Vec::new();
+        };
+        CLOSED_ACTIONS
+            .iter()
+            .filter(|(action, ..)| !world.furniture_tools_for(at, action).is_empty())
+            .map(|&(action, ko, en)| Choice {
+                pick: action.to_owned(),
+                label: Some(Words::new(ko, en)),
+                ..Choice::default()
+            })
+            .collect()
+    },
+    plan: |_, _| {
+        Err(Words::new(
+            "아직 할 수 없는 동작입니다.",
+            "This cannot be done yet.",
+        ))
     },
     ..Job::PLAIN
 };
