@@ -15,6 +15,8 @@ mod implants;
 mod magic;
 #[path = "../mobility.rs"]
 mod mobility;
+#[path = "../morale.rs"]
+mod morale;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../needs.rs"]

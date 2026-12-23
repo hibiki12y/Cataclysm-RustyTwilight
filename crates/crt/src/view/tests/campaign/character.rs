@@ -262,3 +262,124 @@ fn an_imported_survivor_shows_abilities_above_twenty() {
         );
     }
 }
+
+/// Import a mood with every sort of entry: about a meal, from an effect and
+/// without a subject. The first page lists the causes with the strongest
+/// ones first, also on the smallest screen. An older game keeps its page.
+#[test]
+fn overview_lists_the_causes_of_the_mood() {
+    let (data, maps) = populated_catalog();
+    let row = |kind: &str, item: Option<&str>, bonus: i32, age: u32| {
+        let subtype = match item {
+            Some(id) => serde_json::json!({"subtype_type":"by_item","item_type":id}),
+            None => serde_json::json!({"subtype_type":"single"}),
+        };
+        serde_json::json!({"type":kind,"subtype":subtype,"bonus":bonus,
+            "duration":43200,"decay_start":21600,"age":age})
+    };
+    let build = |morale: serde_json::Value| {
+        let raw = serde_json::json!({"turn":43200,"player":{
+            "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+            "traits":["OPTIMISTIC"],"worn":[{"typeid":"backpack"}],"morale":morale,
+            "effects":{"drunk":{"12":{"eff_type":"drunk","bp":"num_bp","duration":15000,"intensity":3}}}
+        }});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        imported_campaign(save, Start::default())
+    };
+    let mut rows = vec![
+        row("morale_food_bad", Some("fungicide"), -15, 0),
+        row("morale_food_good", Some("cookies"), 12, 0),
+        row("morale_killed_innocent", None, -100, 0),
+        row("morale_haircut", None, 1, 43140),
+    ];
+    let mut game = build(serde_json::json!(rows));
+    game.key('%').unwrap();
+    screens(&game, |lang, screen| {
+        let causes: Vec<_> = [
+            ("-80 무고한 사람을 죽임", "-80 Killed Innocent"),
+            ("+30 술에 취함", "+30 Drunk"),
+            ("+14 cookie 즐김", "+14 Enjoyed cookie"),
+            ("-12 fungicide 맛없음", "-12 Disliked fungicide"),
+            ("+10 낙천적", "+10 Optimist"),
+        ]
+        .into_iter()
+        .map(|(ko, en)| {
+            let at = screen.find(lang.text(ko, en));
+            at.unwrap_or_else(|| panic!("{ko}\n{screen}"))
+        })
+        .collect();
+        assert!(causes.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");
+        // An entry that has faded to nothing explains nothing.
+        assert!(
+            !screen.contains(lang.text("머리를 자름", "Haircut")),
+            "{screen}"
+        );
+        for (ko, en) in [
+            ("사기 -", "Morale -"),
+            ("누적 경험치 0", "Total XP 0"),
+            ("시나리오 지점", "Scenario site"),
+            ("알고 있는 책", "Known books"),
+            ("% / Esc 닫기", "% / Esc back"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    // More causes than places leave the weakest ones out and say so.
+    let many = [
+        "chat", "music", "honey", "game", "shower", "bath", "support", "photos", "wet", "cold",
+        "hot", "comfy", "scream", "shave", "butcher", "funeral", "failure",
+    ];
+    for kind in many {
+        rows.push(row(&format!("morale_{kind}"), None, 3, 0));
+    }
+    let mut game = build(serde_json::json!(rows));
+    game.key('%').unwrap();
+    for (language, end) in [(Language::Ko, "개"), (Language::En, " more")] {
+        for (cols, rows, more) in [(MIN_COLS, MIN_ROWS, 13), (80, 24, 7)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            let text = format!("{} {more}{end}", language.text("외", "and"));
+            assert!(screen.contains(&text), "{screen}");
+            assert!(screen.contains(language.text("% / Esc 닫기", "% / Esc back")));
+        }
+    }
+    // A saved game shows the same page, and one of wave 1 has no causes.
+    let bytes = crate::checkpoint::encode(data, &game).unwrap();
+    let copy = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(frame(&copy, Language::En), frame(&game, Language::En));
+    let mut old = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.208.0").unwrap()),
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    old.mission.world.adjust_morale(5);
+    old.key('%').unwrap();
+    screens(&old, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("사기 +5", "Morale +5")),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(lang.text("최근에 겪은 일", "Recent events")),
+            "{screen}"
+        );
+    });
+}
+
+/// Every type of the game data has a Korean text. It keeps the place of the
+/// item exactly where the English one has it.
+#[test]
+fn all_morale_types_have_a_korean_text() {
+    let (data, _) = populated_catalog();
+    for (id, kind) in data.morale_types() {
+        let korean = Language::Ko.morale(id, data);
+        assert_ne!(korean, kind.text, "{id}");
+        assert_eq!(korean.contains("%s"), kind.text.contains("%s"), "{id}");
+        assert_eq!(Language::En.morale(id, data), kind.text);
+    }
+}

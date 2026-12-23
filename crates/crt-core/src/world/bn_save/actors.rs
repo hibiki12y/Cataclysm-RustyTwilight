@@ -4,6 +4,7 @@
 use super::effects::SurvivorEffects;
 use super::modifiers::Modifiers;
 use super::{BnSave, BodyPart, Catalog, Player, World};
+use crate::character::Ledger;
 use crate::world::tactics::CombatCondition;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -164,6 +165,9 @@ pub(super) struct Actors {
         skip_serializing_if = "Option::is_none"
     )]
     pet_play_morale: Option<crate::character::PetPlayMorale>,
+    /// Every mood entry from wave 2 on. The two fields above then stay empty.
+    #[serde(default, skip_serializing_if = "Ledger::is_empty")]
+    ledger: Ledger,
 }
 
 impl Actors {
@@ -183,8 +187,9 @@ impl Actors {
             exercise: BTreeMap::new(),
             recovery: BTreeMap::new(),
             disabled_training: BTreeSet::new(),
-            fungicide_morale: crate::character::FungicideMorale::read(&player.morale)?,
-            pet_play_morale: crate::character::PetPlayMorale::read(&player.morale)?,
+            fungicide_morale: None,
+            pet_play_morale: None,
+            ledger: Ledger::default(),
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -215,6 +220,11 @@ impl Actors {
                 }
             }
         }
+        let inborn = |id: &str| {
+            let has = player.traits.contains(id) || player.mutations.contains_key(id);
+            has && data.mutation(id).is_some()
+        };
+        let mut ledger = Ledger::read(&player.morale, data, inborn, warnings)?;
         let mut modifiers = Modifiers::default();
         let mut imported = SurvivorEffects::new(player.healthy, turn, warnings)?;
         read_effects(
@@ -224,6 +234,12 @@ impl Actors {
                 if id == "riding" {
                     // A world import verifies the original active_monsters index separately.
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
+                    return Ok(());
+                }
+                // The mood is only one part of most effects, so the checks
+                // below still see all but the two that do nothing else.
+                let mood = !permanent && ledger.read_effect(id, seconds, intensity, data);
+                if mood && data.effect_mood(id).is_none() {
                     return Ok(());
                 }
                 if imported.read(id, bp, seconds, intensity, permanent, warnings)? {
@@ -313,6 +329,8 @@ impl Actors {
             },
         )?;
         result.effects = Some(imported);
+        ledger.check_effects(&player.morale, warnings);
+        result.ledger = ledger;
         result.modifiers = Some(modifiers.finish(turn, data, player.pkill, player.healthy_mod)?);
         Ok(result)
     }
@@ -335,6 +353,15 @@ impl Actors {
                 "invalid BN riding transition"
             );
         }
+        ensure!(
+            if save.in_wave(2) {
+                self.fungicide_morale.is_none() && self.pet_play_morale.is_none()
+            } else {
+                self.ledger.is_empty()
+            },
+            "BN mood entries need the rules of wave 2"
+        );
+        self.ledger.validate()?;
         let profile = save.profile();
         ensure!(
             self.effects.map_or(true, |e| e.valid(save.turn))
@@ -415,6 +442,10 @@ impl Actors {
         let training = world.training.as_mut().expect("enabled");
         training.focus = self.focus;
         training.fungicide_morale = self.fungicide_morale;
+        if training.has_ledger() {
+            self.ledger.check_rules(world.map.catalog())?;
+            training.ledger = Some(self.ledger.clone());
+        }
         training.practice = self.exercise.clone();
         training.recovery.clone_from(&self.recovery);
         training
@@ -484,7 +515,7 @@ impl BnSave {
     pub fn has_fungicide_morale(&self) -> bool {
         self.actors
             .as_ref()
-            .is_some_and(|a| a.fungicide_morale.is_some())
+            .is_some_and(|a| a.fungicide_morale.is_some() || a.ledger.has_fungicide())
     }
 
     pub(super) fn has_sap(&self) -> bool {

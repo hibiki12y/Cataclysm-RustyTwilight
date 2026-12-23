@@ -1,9 +1,7 @@
 //! A pet has one morale entry shared by repeated play sessions. BN
 //! combines positive entries by the square root of their squared bonuses.
 use super::Training;
-use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 const PLATEAU: u16 = 25;
 const DURATION: u16 = 5 * 60;
@@ -16,34 +14,6 @@ pub(crate) struct PetPlayMorale {
 }
 
 impl PetPlayMorale {
-    pub(crate) fn read(points: &Value) -> Result<Option<Self>> {
-        let mut found = None;
-        for entry in points
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| p["type"] == "morale_play_with_pet")
-        {
-            let age = entry["age"].as_u64().context("missing BN pet morale age")?;
-            ensure!(
-                found.is_none()
-                    && entry["subtype"]["subtype_type"] == "single"
-                    && entry["duration"] == 18000
-                    && entry["decay_start"] == 1500
-                    && age < 18000
-                    && age % 60 == 0,
-                "invalid BN pet morale duration"
-            );
-            let point = Self {
-                bonus: u16::deserialize(&entry["bonus"])?,
-                age_minutes: (age / 60) as u16,
-            };
-            ensure!(point.valid(), "invalid BN pet morale bonus");
-            found = Some(point);
-        }
-        Ok(found)
-    }
-
     pub(crate) fn valid(self) -> bool {
         (3..=10).contains(&self.bonus) && self.age_minutes < DURATION
     }
@@ -69,10 +39,14 @@ impl PetPlayMorale {
 
 impl Training {
     pub fn pet_play_morale(&self) -> u16 {
-        self.pet_play_morale.map_or(0, PetPlayMorale::net)
+        self.ledger_pet_play()
+            .unwrap_or_else(|| self.pet_play_morale.map_or(0, PetPlayMorale::net))
     }
 
     pub(crate) fn finish_pet_play(&mut self, bonus: u16) {
+        if self.has_ledger() {
+            return self.record_pet_play(bonus);
+        }
         let points = f64::from(self.pet_play_morale()).hypot(f64::from(bonus)) as u16;
         self.pet_play_morale = Some(PetPlayMorale {
             bonus: points.min(10),

@@ -1,7 +1,10 @@
 //! SkillLevel::train and the morale/fatigue curve from character_effects.cpp.
 //! Practice has a separate random stream so studying cannot reroll a hit.
+mod ledger;
 mod play;
 mod taste;
+pub(crate) use ledger::{Ledger, MoodRules};
+pub use ledger::{MoraleGain, MoraleSource, MoraleSubject};
 pub(crate) use play::PetPlayMorale;
 pub(crate) use taste::FungicideMorale;
 
@@ -44,6 +47,14 @@ pub struct Training {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) pet_play_morale: Option<PetPlayMorale>,
+    /// Every reason for the mood from wave 2 on. The two fields above then
+    /// stay empty and `morale` holds only what has no entry of its own.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) ledger: Option<Ledger>,
     /// Derived from the campaign revision when the snapshot is restored.
     #[serde(skip)]
     pub(crate) temper_morale: bool,
@@ -131,6 +142,7 @@ impl Training {
             morale: 0,
             fungicide_morale: None,
             pet_play_morale: None,
+            ledger: None,
             temper_morale: false,
             #[cfg(feature = "lua")]
             damaged_soul: false,
@@ -201,7 +213,11 @@ impl Training {
         self.traits.contains(id)
     }
 
+    /// The ledger has entries for both traits instead.
     fn baseline(&self) -> i16 {
+        if self.ledger.is_some() {
+            return 0;
+        }
         9 * (i16::from(self.has_trait("OPTIMISTIC")) - i16::from(self.has_trait("BADTEMPER")))
     }
 
@@ -215,6 +231,9 @@ impl Training {
     /// Permanent effects have their own lifetime and do not distort the
     /// decay of ordinary morale while they are active.
     pub fn effective_morale(&self) -> i16 {
+        if let Some(ledger) = &self.ledger {
+            return self.ledger_level(ledger);
+        }
         #[cfg(feature = "lua")]
         if self.damaged_soul {
             return self.morale_with_taste().saturating_sub(20);
@@ -333,6 +352,7 @@ impl Training {
             }),
             "invalid skill recovery target"
         );
+        ensure!(self.valid_ledger(initial), "invalid morale ledger");
         ensure!(
             self.disabled_training == initial.disabled_training
                 && self.stats == initial.stats

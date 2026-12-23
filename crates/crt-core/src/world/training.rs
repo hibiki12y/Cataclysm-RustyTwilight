@@ -1,6 +1,6 @@
 //! Connect paid actions and the world clock to character progression.
 use super::{Outcome, World, MOVES_PER_TURN};
-use crate::character::{CharacterProfile, Training};
+use crate::character::{CharacterProfile, Ledger, MoodRules, MoraleGain, Training};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -18,7 +18,11 @@ impl World<'_> {
                     },
             "invalid starting skills"
         );
-        self.training = Some(Training::new(profile, self.combat.0));
+        let mut training = Training::new(profile, self.combat.0);
+        if self.in_wave(2) {
+            training.open_ledger();
+        }
+        self.training = Some(training);
         Ok(())
     }
 
@@ -77,6 +81,65 @@ impl World<'_> {
         }
     }
 
+    /// Character::add_morale. Games before wave 2 have no ledger, so the
+    /// entry is checked but changes nothing. A snapshot from before the first
+    /// move must equal the start of the game, so an entry needs a later time.
+    pub fn add_morale(&mut self, gain: &MoraleGain<'_>) -> Result<()> {
+        gain.check(self.map.catalog())?;
+        if let Some(training) = &mut self.training {
+            ensure!(
+                self.elapsed_moves > 0 || !training.has_ledger(),
+                "a mood entry needs a game that has begun"
+            );
+            training.add_morale(gain);
+        }
+        Ok(())
+    }
+
+    /// Whether the mood of a saved game can follow from the start of this one.
+    pub(super) fn check_mood(
+        &self,
+        saved: &Training,
+        initial: &Training,
+        elapsed: u64,
+    ) -> Result<()> {
+        let rules = MoodRules {
+            data: self.map.catalog(),
+            minutes: self.taste_minutes(elapsed),
+            turns: elapsed / u64::from(MOVES_PER_TURN),
+            moved: elapsed > 0,
+            fungicide: self.fungal_infections_enabled(),
+            pet_play: self.native_pet_play_enabled(),
+        };
+        if let Some(valid) = saved.mood_follows(initial, &rules) {
+            ensure!(valid, "invalid mood entries");
+            return Ok(());
+        }
+        ensure!(
+            saved.valid_pet_play(initial, rules.minutes, rules.pet_play, elapsed),
+            "invalid pet play morale"
+        );
+        ensure!(
+            saved.valid_taste(initial, rules.minutes, rules.fungicide, rules.moved),
+            "invalid fungicide morale"
+        );
+        Ok(())
+    }
+
+    /// A mutation can give or take a temper after the start.
+    fn follow_temper(&mut self) {
+        if !self.training.as_ref().is_some_and(Training::has_ledger) {
+            return;
+        }
+        let tempers = Ledger::TEMPERS.map(|id| match self.mutations {
+            Some(_) => self.has_mutation(id),
+            None => self.training.as_ref().is_some_and(|t| t.has_trait(id)),
+        });
+        if let Some(training) = &mut self.training {
+            training.follow_temper(tempers);
+        }
+    }
+
     pub fn skill(&self, id: &str) -> u8 {
         self.training().map_or(0, |t| t.level(id))
     }
@@ -106,15 +169,19 @@ impl World<'_> {
         if self.training.is_none() || self.hp == 0 {
             return;
         }
-        const MINUTE: u64 = 60 * MOVES_PER_TURN as u64;
+        self.follow_temper();
+        const TURN: u64 = MOVES_PER_TURN as u64;
+        const MINUTE: u64 = 60 * TURN;
         let mut last_taste = self.taste_minutes(start);
+        let mut last_turn = start / TURN;
         for minute in start / MINUTE..self.elapsed_moves / MINUTE {
             let now = self.taste_minutes((minute + 1) * MINUTE);
-            self.training
-                .as_mut()
-                .expect("training enabled")
-                .advance_taste(now - last_taste);
+            let turn = (minute + 1) * 60;
+            let training = self.training.as_mut().expect("training enabled");
+            training.advance_taste(now - last_taste);
+            training.advance_ledger(now - last_taste, turn - last_turn);
             last_taste = now;
+            last_turn = turn;
             let fatigue = self.needs.as_ref().map_or(0, |n| n.fatigue);
             let pain = self.perceived_pain();
             self.training
@@ -123,12 +190,10 @@ impl World<'_> {
                 .minute(fatigue, pain);
         }
         let now = self.taste_minutes(self.elapsed_moves);
-        if now > last_taste {
-            self.training
-                .as_mut()
-                .expect("training enabled")
-                .advance_taste(now - last_taste);
-        }
+        let turn = self.elapsed_moves / TURN;
+        let training = self.training.as_mut().expect("training enabled");
+        training.advance_taste(now - last_taste);
+        training.advance_ledger(now - last_taste, turn - last_turn);
         match result {
             Outcome::Missed | Outcome::Hit | Outcome::Killed => {
                 let points = match result {

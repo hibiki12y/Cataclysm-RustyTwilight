@@ -676,24 +676,7 @@ impl<'a> World<'a> {
             if let Some(learned) = &s.training {
                 let initial = self.training.as_ref().context("training disabled")?;
                 learned.validate(initial)?;
-                ensure!(
-                    learned.valid_pet_play(
-                        initial,
-                        self.taste_minutes(s.elapsed_moves),
-                        self.native_pet_play_enabled(),
-                        s.elapsed_moves
-                    ),
-                    "invalid pet play morale"
-                );
-                ensure!(
-                    learned.valid_taste(
-                        initial,
-                        self.taste_minutes(s.elapsed_moves),
-                        self.fungal_infections_enabled(),
-                        s.elapsed_moves > 0
-                    ),
-                    "invalid fungicide morale"
-                );
+                self.check_mood(learned, initial, s.elapsed_moves)?;
                 original.melee = learned.level("melee");
             }
             ensure!(

@@ -2,9 +2,7 @@
 //! each item. The agricultural powder is independent of ordinary morale,
 //! including its six-hour plateau and the following six hours of decay.
 use super::Training;
-use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 const PLATEAU: u16 = 360;
 const DURATION: u16 = 2 * PLATEAU;
@@ -18,41 +16,10 @@ pub(crate) struct FungicideMorale {
 
 /// BN truncates the scaled entry after applying logarithmic_range.
 pub(super) fn decay(value: u16, after: u16, span: u16) -> u16 {
-    let progress = f64::from(after) / f64::from(span);
-    let logistic = |t: f64| 1.0 / (1.0 + (-t).exp());
-    let scale =
-        (logistic(4.0 - 8.0 * progress) - logistic(-4.0)) / (logistic(4.0) - logistic(-4.0));
-    (f64::from(value) * scale) as u16
+    (f64::from(value) * super::ledger::fade(after.into(), span.into())) as u16
 }
 
 impl FungicideMorale {
-    pub(crate) fn read(points: &Value) -> Result<Option<Self>> {
-        let mut taste = None;
-        for entry in points.as_array().into_iter().flatten() {
-            let subtype = &entry["subtype"];
-            if entry["type"] != "morale_food_bad" || subtype["item_type"] != "fungicide" {
-                continue;
-            }
-            let bonus = entry["bonus"].as_i64().context("invalid BN taste bonus")?;
-            let age = entry["age"].as_u64().context("invalid BN taste age")?;
-            ensure!(
-                taste.is_none()
-                    && subtype["subtype_type"] == "by_item"
-                    && entry["duration"] == 43200
-                    && entry["decay_start"] == 21600
-                    && (-90..0).contains(&bonus)
-                    && age < 43200
-                    && age % 60 == 0,
-                "invalid BN fungicide morale"
-            );
-            taste = Some(Self {
-                penalty: (-bonus) as u16,
-                age_minutes: (age / 60) as u16,
-            });
-        }
-        Ok(taste)
-    }
-
     pub(crate) fn valid(self) -> bool {
         (1..=90).contains(&self.penalty) && self.age_minutes < DURATION
     }
@@ -81,6 +48,9 @@ impl FungicideMorale {
 
 impl Training {
     pub(crate) fn taste_fungicide(&mut self, penalty: u16, cap: u16) {
+        if self.has_ledger() {
+            return self.record_fungicide(penalty, cap);
+        }
         let prior = self.fungicide_morale.map_or(0, FungicideMorale::net);
         self.fungicide_morale = Some(FungicideMorale {
             penalty: FungicideMorale::combine(prior, penalty).min(cap),
