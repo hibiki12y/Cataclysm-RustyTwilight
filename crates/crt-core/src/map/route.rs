@@ -112,13 +112,6 @@ impl<'a> Map<'a> {
             self.walk_cost(self.cells[origin])?;
         }
         let mut passable: Vec<_> = self.cells.iter().map(|&cell| self.passage(cell)).collect();
-        for index in avoid
-            .into_iter()
-            .filter_map(|pos| self.index(pos))
-            .filter(|i| *i != origin)
-        {
-            passable[index] = None;
-        }
         // A vehicle square replaces the ground below it. A blocked one under
         // the walker costs nothing to leave.
         for (&at, deck) in decks {
@@ -134,6 +127,14 @@ impl<'a> Map<'a> {
                 }),
                 None => None,
             };
+        }
+        // What the caller avoids stays shut, also on a vehicle square.
+        for index in avoid
+            .into_iter()
+            .filter_map(|pos| self.index(pos))
+            .filter(|i| *i != origin)
+        {
+            passable[index] = None;
         }
         passable[target]?;
         // Even the unobstructed route must pay the cheapest tile cost on every step.

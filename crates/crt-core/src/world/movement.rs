@@ -282,10 +282,8 @@ impl World<'_> {
                     .chain(self.occupied_mounts().filter(|_| !doors))
                     .chain(
                         self.known_traps()
-                            .filter(|(_, t)| !t.benign && t.action != "none")
                             .map(|(p, _)| p)
-                            // No trap goes off under somebody in a vehicle.
-                            .filter(|&p| !(doors && self.vehicle_mount_flag(p, "BOARDABLE"))),
+                            .filter(|&p| self.dangerous_trap(p)),
                     ),
                 |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
@@ -326,15 +324,10 @@ impl World<'_> {
         }
         if self.hp > 0
             && (self.pickups_can_slow(load)
-                || self.mobility_enabled() && {
-                    let mut p = self.player;
-                    route.steps.iter().any(|&d| {
-                        p = p.neighbor(d).expect("route step");
-                        // A door consumes the first step without moving.
-                        // Let the simulation open it before pricing the rest.
-                        self.map.standing_cost(p).is_none() || self.deep(p)
-                    })
-                }
+                || self.mobility_enabled()
+                    // A door consumes a step without moving. Let the
+                    // simulation open it before pricing the rest.
+                    && route.squares.iter().any(|&p| self.map.standing_cost(p).is_none() || self.deep(p))
                 || doors && route.squares.iter().any(|&p| self.vehicle_at(p).is_some())
                 || self.injuries.as_ref().is_some_and(Injuries::has_effects))
         {
