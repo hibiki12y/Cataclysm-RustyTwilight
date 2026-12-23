@@ -8,7 +8,7 @@ mod vehicles;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use super::{World, Zombie, MOVES_PER_TURN};
+use super::{tactics::NamedTurn, World, Zombie, MOVES_PER_TURN};
 use crate::{BodyPart, Direction, MonsterAttitude, Point, ZombieStats};
 
 const MEMORY: u64 = 5 * MOVES_PER_TURN as u64;
@@ -213,7 +213,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn act(&mut self, index: usize, now: u64) {
+    pub(super) fn act(&mut self, mut index: usize, now: u64) {
         let slot = self.zombies[index].spawn_index;
         while self
             .zombies
@@ -248,6 +248,23 @@ impl World<'_> {
             // movement rules decide whether it should take a step.
             if self.try_firearm(index, now) {
                 continue;
+            }
+            let turn = self.named_attack_turn(index, now);
+            if turn == NamedTurn::Saving {
+                return;
+            }
+            // BN goes on to the movement of the same action, without a
+            // second attack. The attack may have moved or killed anyone.
+            let struck = turn == NamedTurn::Acted;
+            if struck {
+                let Some(found) = self.monster_index(slot).filter(|_| self.hp > 0) else {
+                    return;
+                };
+                index = found;
+                if self.zombies[index].disabled_until() > now {
+                    self.zombies[index].credit = 0;
+                    return;
+                }
             }
             if self.zombies[index].timers.friendly_until.is_some() {
                 if self.advance_ally(index, now) {
@@ -305,6 +322,7 @@ impl World<'_> {
             let aim_mount = self.targets_mount(index, now);
             let special = self
                 .ready_special(index, now, range(self.zombies[index].position, self.player))
+                .filter(|_| !struck)
                 .filter(|(kind, _)| {
                     !aim_mount
                         || kind.companion_projectile()

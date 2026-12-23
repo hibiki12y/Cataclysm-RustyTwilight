@@ -131,6 +131,9 @@ pub struct Tactics {
     /// combat-attack-registry fills this while the catalog loads.
     #[serde(skip)]
     pub(crate) declared: BTreeMap<String, AttackDeclaration>,
+    /// Raw entries until the table of `monster_attack` rows is complete.
+    #[serde(skip)]
+    undeclared: BTreeMap<String, Value>,
     #[serde(skip)]
     pub smash_requires_grab: bool,
     #[serde(skip)]

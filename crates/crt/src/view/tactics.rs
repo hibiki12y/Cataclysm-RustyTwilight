@@ -6,7 +6,7 @@ use crate::{
     controls::{Session, TacticsAction, TacticsMenu, TacticsPage},
     mission::Mission,
 };
-use crt_core::{Combatant, SpecialAttack};
+use crt_core::{AttackNotice, Combatant, SpecialAttack, ZombieKind};
 use unicode_width::UnicodeWidthStr;
 
 /// Reserve space for each condition before paging the choices. A category
@@ -29,6 +29,40 @@ fn technique_details(details: &[String], width: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+/// One part of the HUD line per attack that the survivor noticed, newest
+/// first, because the cut of a long line removes its end. Equal ones in a row
+/// are counted.
+fn attack_rows<'n>(
+    language: Language,
+    name: impl Fn(&str) -> String,
+    notices: impl Iterator<Item = AttackNotice<'n>>,
+) -> Vec<String> {
+    let mut rows = Vec::<(String, usize)>::new();
+    for notice in notices {
+        let text = match notice.line {
+            Some(line) => language.text(&line.ko, &line.en).to_owned(),
+            None => {
+                let attack = language.text(&notice.name.ko, &notice.name.en);
+                format!("{}: {attack}", name(notice.attacker))
+            }
+        };
+        match rows.last_mut() {
+            Some((last, count)) if *last == text => *count += 1,
+            _ => rows.push((text, 1)),
+        }
+    }
+    rows.into_iter()
+        .rev()
+        .map(|(text, count)| {
+            if count == 1 {
+                text
+            } else {
+                format!("{text} x{count}")
+            }
+        })
+        .collect()
 }
 
 impl Language {
@@ -208,6 +242,10 @@ impl View {
         }
         if let Some(attack) = w.last_special_attack().filter(|_| live) {
             text.push(self.language.special(attack).to_owned());
+        }
+        if live {
+            let name = |id: &str| self.enemy(game, ZombieKind::Dynamic(id)).2.to_owned();
+            text.extend(attack_rows(self.language, name, w.attack_notices()));
         }
         (!text.is_empty()).then(|| fit_name(&text.join("  "), width))
     }
@@ -417,6 +455,14 @@ impl View {
                             if let Some(p) = m.rally_destination(world.elapsed_moves()) {
                                 details.push(format!("{} ({},{})", tr("집결", "Rally"), p.x, p.y));
                             }
+                        }
+                        for clock in world.named_attack_clocks(m) {
+                            let name = self.language.text(&clock.name.ko, &clock.name.en);
+                            details.push(if clock.off {
+                                format!("{name} {}", tr("비활성", "Disabled"))
+                            } else {
+                                format!("{name} {}s", seconds(clock.left))
+                            });
                         }
                         if let Some(def) = world.monster_definition(m.kind) {
                             for (&attack, _) in def.tactics.available_with_projectiles(
@@ -904,5 +950,55 @@ impl View {
             "P save   R restart   Q quit",
         )));
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crt_core::AttackText;
+    use std::borrow::Cow;
+
+    fn text(ko: &'static str, en: &'static str) -> AttackText {
+        AttackText {
+            ko: Cow::Borrowed(ko),
+            en: Cow::Borrowed(en),
+        }
+    }
+
+    /// The HUD shows what named attacks did, newest first, in both
+    /// languages, and the line cut to 56 and 80 columns keeps whole
+    /// characters. The table has no real attack yet, so the notices are
+    /// written by hand.
+    #[test]
+    fn notices_become_short_rows() {
+        let fuse: &'static AttackText = Box::leak(Box::new(text("시험 도화선", "Test fuse")));
+        let bang = text("쾅!", "Bang!");
+        let notice = |attack, line| AttackNotice {
+            attacker: "bomber",
+            attack,
+            name: fuse,
+            line,
+        };
+        let notices = [
+            notice("TEST_FUSE", None),
+            notice("TEST_FUSE", None),
+            notice("TEST_FUSE", Some(&bang)),
+        ];
+        let rows = |language, name: &'static str| {
+            attack_rows(language, |_| name.to_owned(), notices.iter().copied())
+        };
+        let korean = rows(Language::Ko, "폭탄병");
+        assert_eq!(korean, ["쾅!", "폭탄병: 시험 도화선 x2"]);
+        let english = rows(Language::En, "Bomber");
+        assert_eq!(english, ["Bang!", "Bomber: Test fuse x2"]);
+        for cols in [56, 80] {
+            for parts in [&korean, &english] {
+                let long = vec![parts.join("  "); 6].join("  ");
+                let cut = fit_name(&long, cols - 2);
+                assert!(cut.width() <= cols - 2);
+                assert!(cut.starts_with(&parts[0]));
+            }
+        }
     }
 }

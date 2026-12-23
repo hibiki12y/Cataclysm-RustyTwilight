@@ -2916,6 +2916,13 @@ fn report(game: &Mission) -> serde_json::Value {
                         .collect();
                 }
                 result["tactics"]["last_attacker"] = json!(world.last_special_attacker());
+                let named = world
+                    .attack_notices()
+                    .map(|n| json!({"attacker": n.attacker, "attack": n.attack}))
+                    .collect::<Vec<_>>();
+                if !named.is_empty() {
+                    result["tactics"]["named_attacks"] = json!(named);
+                }
                 result["tactics"]["pursuers"] = world.approaching_monsters().into();
             }
         }
@@ -3254,6 +3261,13 @@ fn report(game: &Mission) -> serde_json::Value {
                                 .collect::<Vec<_>>());
                         }
                         actor["special_cooldowns"] = json!(cooldowns);
+                        let named = world
+                            .named_attack_clocks(m)
+                            .map(|c| (c.attack, json!({"left": c.left, "off": c.off})))
+                            .collect::<std::collections::BTreeMap<_, _>>();
+                        if !named.is_empty() {
+                            actor["named_attacks"] = json!(named);
+                        }
                         if world.advanced_tactics_enabled() {
                             let now = world.elapsed_moves();
                             actor["combat_status"] = json!({

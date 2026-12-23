@@ -119,6 +119,9 @@ impl Filters {
                         def.flags.remove(name);
                     }
                 }
+                if rule["special"] == "no_zombify" {
+                    def.traits.remains.zombify_into = None;
+                }
                 if let Some(stat) = rule.get("stat") {
                     let f = stat["modifier"].as_f64().context("missing modifier")?;
                     let slot = match stat["name"].as_str() {

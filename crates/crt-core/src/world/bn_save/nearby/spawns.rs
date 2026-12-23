@@ -167,6 +167,7 @@ impl super::BnSave {
         let Some(clock) = self.native_evolution() else {
             return Ok(());
         };
+        let named = self.in_wave(crate::world::gates::COMBAT_ATTACK_REGISTRY);
         for area in self
             .nearby
             .iter_mut()
@@ -186,7 +187,7 @@ impl super::BnSave {
                 if let Some(new) = forms.last() {
                     *hp = new.hp;
                     kind.clone_from(&new.id);
-                    actor.apply_spawn_form(new);
+                    actor.apply_spawn_form(new, data, named);
                 }
             }
         }

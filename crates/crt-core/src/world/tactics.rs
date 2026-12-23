@@ -22,9 +22,10 @@ mod uncanny;
 pub use effects::CombatCondition;
 pub(in crate::world) use effects::GOO_GLOW;
 pub(super) use named::AttackStates;
-pub use named::{AttackNotice, AttackText};
+pub(super) use named::{import_limit, NamedTurn};
+pub use named::{AttackNotice, AttackSupport, AttackText, NamedClock};
 
-use super::{actor_state::ActorState, Action, Monster, World, MOVES_PER_TURN};
+use super::{actor_state::ActorState, gates, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -331,6 +332,13 @@ pub(super) struct TacticsState {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) gun_rules: Option<u64>,
+    /// Traits and declared attacks, of games that play named attacks.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    trait_rules: Option<u64>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -393,7 +401,13 @@ impl<'a> World<'a> {
                 && self.zones.parked.is_empty(),
             "monster tactics need a new combat world"
         );
+        let trait_rules = if self.in_wave(gates::COMBAT_ATTACK_REGISTRY) {
+            Some(self.map.catalog().monster_traits_hash()?)
+        } else {
+            None
+        };
         self.tactics = Some(TacticsState {
+            trait_rules,
             rules: self.map.catalog().tactics_hash()?,
             advanced: None,
             effects: None,
@@ -746,6 +760,10 @@ impl<'a> World<'a> {
         ensure!(
             self.tactics.as_ref().and_then(|t| t.gun_rules) == s.and_then(|t| t.gun_rules),
             "monster gun rules changed"
+        );
+        ensure!(
+            self.tactics.as_ref().and_then(|t| t.trait_rules) == s.and_then(|t| t.trait_rules),
+            "monster traits or named attacks changed"
         );
         if let Some(t) = s {
             if let Some(effects) = &t.effects {

@@ -30,6 +30,7 @@ mod thralls;
 mod yields;
 mod zombify;
 
+use super::rules;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{catalog::CorpseRules, Map, MonsterDefinition, Point, ZombieKind};
 use anyhow::{ensure, Context, Result};
@@ -298,7 +299,8 @@ impl Population {
         now: u64,
         seed: u64,
         id: &str,
-        advanced: bool,
+        // Whether forms change again, and the wave that restarts named attacks.
+        (advanced, wave): (bool, Option<rules::Wave>),
     ) {
         for actor in monsters {
             if actor.summon.is_some()
@@ -339,6 +341,7 @@ impl Population {
                     break;
                 }
                 actor.transform(def);
+                actor.restart_named_attacks(map.catalog(), now, wave);
                 let fate = self.changed.entry(slot).or_default();
                 fate.evolved = true;
                 if !advanced {
@@ -655,7 +658,15 @@ impl World<'_> {
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");
             let advanced = self.advanced_tactics_enabled();
-            population.grow(&self.map, &mut self.zombies, now, s.seed, id, advanced);
+            let wave = self.wave;
+            population.grow(
+                &self.map,
+                &mut self.zombies,
+                now,
+                s.seed,
+                id,
+                (advanced, wave),
+            );
         }
         let native = s.native_evolution.filter(|c| c.factor > 0);
         self.lifecycle = Some(s);
