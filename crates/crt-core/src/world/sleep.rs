@@ -140,7 +140,7 @@ impl Rest {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Live {
     /// An attempt is running now.
-    trying: bool,
+    pub(super) trying: bool,
     /// Elapsed moves at which the sleep timer ends.
     end: u64,
     /// The sleep began in this second, which BN checks twice.
@@ -535,6 +535,7 @@ impl World<'_> {
     /// The player's sleep of at most `moves`.
     pub(super) fn try_sleep(&mut self, moves: u32) -> Result<()> {
         ensure!(moves <= LONGEST, "cannot sleep that long");
+        self.brush_web_aside();
         self.set_attempt(moves);
         self.run_attempt()
     }
@@ -556,6 +557,19 @@ impl World<'_> {
         ensure!(self.sleep_question(), "no attempt to sleep waits");
         self.needs.as_mut().expect("needs").sleep.attempt = None;
         Ok(())
+    }
+
+    /// BN brushes a thin web aside before the attempt, unless the survivor
+    /// sleeps in webs.
+    fn brush_web_aside(&mut self) {
+        let spider = self.has_mutation("THRESH_SPIDER")
+            && (self.has_mutation("WEB_SPINNER") || self.has_mutation("WEB_WEAVER"));
+        if self.has_mutation("WEB_WALKER")
+            && !spider
+            && (1..3).contains(&self.field_at(self.player, FieldKind::Web))
+        {
+            self.clear_web();
+        }
     }
 
     fn run_attempt(&mut self) -> Result<()> {
@@ -948,7 +962,12 @@ mod tests {
     use crate::{Calendar, Catalog, MapSpec, Survivor};
     use std::path::Path;
 
-    fn asleep<'a>(data: &'a Catalog, traits: &[&str]) -> World<'a> {
+    fn catalog() -> Catalog {
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    }
+
+    /// A survivor with needs and no climate yet.
+    fn lying<'a>(data: &'a Catalog, traits: &[&str]) -> World<'a> {
         let spec: MapSpec =
             serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
                 .unwrap();
@@ -962,6 +981,11 @@ mod tests {
         w.enable_needs().unwrap();
         w.enable_disease_progression().unwrap();
         w.enable_parasites().unwrap();
+        w
+    }
+
+    fn asleep<'a>(data: &'a Catalog, traits: &[&str]) -> World<'a> {
+        let mut w = lying(data, traits);
         w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
             .unwrap();
         w.needs.as_mut().unwrap().sleeping = true;
@@ -973,8 +997,7 @@ mod tests {
     /// the rule with the volume that reaches the bed.
     #[test]
     fn a_loud_noise_wakes_unless_deaf() {
-        let data =
-            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let data = catalog();
         let woken = |traits: &[&str], volume| {
             let mut w = asleep(&data, traits);
             w.noise_at_bed(volume, 100);
@@ -994,6 +1017,93 @@ mod tests {
                 .count()
         };
         assert!(hits(&["HEAVYSLEEPER"]) < hits(&[]));
+    }
+
+    /// Pain wakes when it rises by 3 to 5 at once: the test raises the
+    /// perceived pain of a sleeper and asks for the reason to wake.
+    #[test]
+    fn a_sudden_pain_wakes() {
+        let data = catalog();
+        for (rise, woken) in [(2, None), (6, Some(Wake::Pain))] {
+            let mut w = asleep(&data, &[]);
+            w.needs.as_mut().unwrap().fatigue = 300;
+            w.spell_pain(-rise);
+            assert_eq!(w.wake_reason(false), woken, "{rise}");
+        }
+    }
+
+    /// The lit lamp wakes a rested sleeper within minutes, the dark night
+    /// does not. The test asks for the reason to wake in each of 3000 seconds.
+    #[test]
+    fn a_lit_lamp_wakes() {
+        let data = catalog();
+        let woken = |lamp| {
+            let mut w = lying(&data, &[]);
+            w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            if lamp {
+                w.toggle_light().unwrap();
+            }
+            w.needs.as_mut().unwrap().sleeping = true;
+            w.needs.as_mut().unwrap().fatigue = 30;
+            (1..3000u64).any(|second| {
+                w.elapsed_moves = second * SECOND;
+                w.wake_reason(true) == Some(Wake::Bright)
+            })
+        };
+        assert!(woken(true));
+        assert!(!woken(false));
+    }
+
+    /// Two coughs halve the recovery for ten minutes. BN recovers 2 each five
+    /// minutes, so 15 minutes of sleep give 5 instead of 6.
+    #[test]
+    fn a_cough_halves_the_recovery() {
+        let data = catalog();
+        for (coughs, fatigue) in [(0, 294), (2, 295)] {
+            let mut w = lying(&data, &[]);
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            let n = w.needs.as_mut().unwrap();
+            n.fatigue = 300;
+            for _ in 0..coughs {
+                n.sleep.cough(0);
+            }
+            w.sleep_for(901).unwrap();
+            assert_eq!(w.needs().unwrap().fatigue, fatigue, "{coughs}");
+        }
+    }
+
+    /// The warmth of the floor in BN's units, and the bonus that exists only
+    /// while trying or asleep.
+    #[test]
+    fn the_floor_takes_warmth_from_a_sleeper() {
+        let data = catalog();
+        let mut w = asleep(&data, &[]);
+        assert_eq!(w.bed_warmth(), -2000);
+        assert_eq!(w.bed_bonus(), Some(-400));
+        w.needs.as_mut().unwrap().sleeping = false;
+        assert_eq!(w.bed_bonus(), None);
+    }
+
+    /// A web walker brushes a thin web aside before trying to sleep and keeps
+    /// a thick one.
+    #[test]
+    fn a_thin_web_is_brushed_aside() {
+        let data = catalog();
+        for (laid, left) in [(2, 0), (3, 3)] {
+            let mut w = lying(&data, &["WEB_WALKER"]);
+            w.seed_combat(42);
+            w.enable_combat().unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.add_field(w.player, FieldKind::Web, laid).unwrap();
+            w.brush_web_aside();
+            assert_eq!(w.field_at(w.player, FieldKind::Web), left, "{laid}");
+        }
     }
 
     /// BN's limit with EATDEAD, EATHEALTH and both: the lowest negative and

@@ -468,7 +468,7 @@ impl World<'_> {
             if leak {
                 n.health = (n.health - 1).max(-200);
             }
-            if sleepy && !n.sleeping {
+            if sleepy && !n.sleeping && !n.live.trying {
                 n.fatigue = n.fatigue.saturating_add(1);
             }
         }

@@ -316,7 +316,7 @@ impl World<'_> {
             };
         }
         if units.iter().all(|u| u.amount == 0)
-            || (!projectile && self.needs.as_ref().is_some_and(|n| n.sleeping))
+            || (!projectile && self.in_sleep_state())
         {
             return Guard::default();
         }

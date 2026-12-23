@@ -440,7 +440,7 @@ impl World<'_> {
                     self.die_from_needs();
                 }
             }
-            Fatigue if !n.sleeping => n.fatigue = change(n.fatigue).max(0),
+            Fatigue if !n.sleeping && !n.live.trying => n.fatigue = change(n.fatigue).max(0),
             Pain | Damage => self.apply_injury_pulse(event, Some(state)),
             Sleep if !n.sleeping && state.pending_sleep_seconds == 0 && amount > 0 => {
                 if !self.is_riding() && self.boarded_vehicle().is_none() {

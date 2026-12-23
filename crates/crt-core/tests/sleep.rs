@@ -262,3 +262,74 @@ fn an_import_keeps_the_last_try_and_the_reserve() {
     let plain = import(100_000, player(json!({"stored_calories":17_501})));
     assert_eq!(plain["stored_kcal"], 17_500);
 }
+
+/// Fatigue from 575 brings random naps of 30 seconds, rolled on each
+/// five-minute mark. The test lets a tired survivor wait until one comes and
+/// sleeps it: BN ends it after 29 seconds.
+#[test]
+fn a_tired_survivor_nods_off() {
+    let mut w = tired(None, 700, 0);
+    for _ in 0..96 {
+        w.advance_time(HOUR / 12).unwrap();
+        if w.passed_out() {
+            break;
+        }
+    }
+    assert!(w.passed_out());
+    let at = w.elapsed_moves();
+    assert_eq!(at % u64::from(HOUR / 12), 0);
+    assert!(w.resolve_effect_sleep().unwrap());
+    assert_eq!(w.elapsed_moves() - at, u64::from(29 * SECOND));
+    assert_eq!(w.sleep_report().unwrap().cause, Some(Drowse::Nap));
+}
+
+/// A torso at 34 degrees wakes a sleeper without a roll, one a little warmer
+/// does not. The test writes the temperature into a save and sleeps.
+#[test]
+fn hypothermia_wakes() {
+    let body = |centi: i32| {
+        let climate = || {
+            let mut w = start(Wave::CURRENT, &[], None);
+            w.enable_thermoregulation().unwrap();
+            w
+        };
+        let mut w = climate();
+        w.advance_time(60 * SECOND).unwrap();
+        let mut value = state(&w);
+        value["needs"]["fatigue"] = 383.into();
+        value["environment"]["exposure"]["parts"][0]["centi_c"] = centi.into();
+        value["environment"]["exposure"]["body_temp_centi_c"] = centi.into();
+        let mut w = climate();
+        let save = serde_json::from_value(value).unwrap();
+        w.restore_snapshot(&save, |_| unreachable!()).unwrap();
+        w.sleep(10 * SECOND).unwrap();
+        w.sleep_report().unwrap().ended
+    };
+    assert_eq!(body(3300), Some(Wake::Cold));
+    assert_eq!(body(3600), Some(Wake::TimeUp));
+}
+
+/// Each six hours of the calendar warn about the reserve: nothing at 70 per
+/// cent, then a stronger text below 70, 50, 25 and 10 per cent.
+#[test]
+fn a_low_reserve_is_warned_about() {
+    for (stored, stage) in [
+        (17_000, None),
+        (11_000, Some(1)),
+        (7_000, Some(2)),
+        (3_000, Some(3)),
+        (1_200, Some(4)),
+    ] {
+        let w = start(Wave::CURRENT, &[], None);
+        let mut value = state(&w);
+        value["needs"]["stored_kcal"] = stored.into();
+        value["needs"]["hunger"] = (17_500 - stored).into();
+        let mut w = restore(&value, None).unwrap();
+        let mut heard = None;
+        for _ in 0..72 {
+            w.advance_time(HOUR / 12).unwrap();
+            heard = heard.or(w.take_body_news().hungry);
+        }
+        assert_eq!(heard, stage, "{stored}");
+    }
+}

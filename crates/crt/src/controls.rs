@@ -325,7 +325,7 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
         let now = mission.world.elapsed_moves();
-        Self {
+        let mut session = Self {
             initial: mission.clone(),
             mission,
             mode: Mode::Move,
@@ -358,7 +358,13 @@ impl<'a> Session<'a> {
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+        };
+        // A save can hold an attempt to sleep that still waits for an answer.
+        if session.mission.world.sleep_question() {
+            let opened = session.open_panel("sleep-question");
+            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         }
+        session
     }
 
     pub fn commands(&self) -> &str {

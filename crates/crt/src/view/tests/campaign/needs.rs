@@ -581,3 +581,30 @@ fn a_rested_survivor_is_asked_whether_to_keep_trying() {
         serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
     );
 }
+
+/// An attempt that waits for an answer is asked again after a load, and a lit
+/// lamp is named below the sleep choices. Both are checked by building a new
+/// session from the saved state and by pressing the lamp key in the list.
+#[test]
+fn a_loaded_attempt_asks_again_and_the_lamp_is_named() {
+    let mut game = campaign(None);
+    game.replay("~z3").unwrap();
+    let loaded = Session::new(game.mission.clone());
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&loaded, language, cols, rows);
+            let row = language.text("계속 잠을 청합니다", "Keep trying");
+            assert!(screen.contains(row), "{screen}");
+        }
+    }
+    let mut lit = campaign(None);
+    lit.replay("^~z").unwrap();
+    assert!(lit.mission.world.light_on());
+    shows(
+        &lit,
+        &[(
+            "등불을 켜 두면 잠에서 깰 수 있습니다.",
+            "The lamp can wake you.",
+        )],
+    );
+}

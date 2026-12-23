@@ -275,7 +275,12 @@ impl View {
             ));
         }
         rows.extend([
-            line(if session.sleeping && game.world.sleep_rules() {
+            line(if session.sleeping && game.world.sleep_rules() && game.world.light_on() {
+                tr(
+                    "등불을 켜 두면 잠에서 깰 수 있습니다.",
+                    "The lamp can wake you.",
+                )
+            } else if session.sleeping && game.world.sleep_rules() {
                 tr(
                     "소리, 빛, 추위와 통증에도 깹니다.",
                     "Noise, light, cold and pain wake you.",

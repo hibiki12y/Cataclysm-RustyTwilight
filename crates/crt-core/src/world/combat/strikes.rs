@@ -1102,7 +1102,7 @@ impl<'a> World<'a> {
         let blockable_melee = special.is_none() || special == Some(Grab) && stats.melee_dice > 0;
         let buffs = if equipment_blocks
             && blockable_melee
-            && !self.needs.as_ref().is_some_and(|n| n.sleeping)
+            && !self.in_sleep_state()
         {
             self.trigger_buffs(BuffEvent::GetHit, now, now);
             self.martial_bonuses(self.weapon(), now)

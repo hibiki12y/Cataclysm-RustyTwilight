@@ -214,7 +214,12 @@ impl World<'_> {
             } else if one_in(&mut rolls, 75) {
                 self.lose_moves(10);
                 let braced = self.has_mutation("LEG_TENT_BRACE") && self.bare_feet();
-                if self.combat_effects_enabled() && !braced && one_in(&mut rolls, 10) {
+                let standing = !self.downed_at(self.elapsed_moves);
+                if self.combat_effects_enabled()
+                    && standing
+                    && !braced
+                    && one_in(&mut rolls, 10)
+                {
                     let seconds = between(&mut rolls, 3, 10) as u16;
                     self.inflict(CombatCondition::Downed, self.elapsed_moves, seconds);
                 }
@@ -235,7 +240,47 @@ impl World<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{chances, hourly};
+    use super::{chances, hourly, stream};
+    use crate::{Calendar, Catalog, MapSpec, Point, Survivor, World};
+    use std::path::Path;
+
+    /// The symptoms of a debt of 7200 minutes: over many seconds each of pain,
+    /// lost moves, nausea, visuals, hallucinations and shakes comes, and a
+    /// strong stomach keeps the nausea away. The test calls the rule once a
+    /// second with the stream of that second.
+    #[test]
+    fn a_great_debt_brings_every_symptom() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        for (traits, sick) in [(&[][..], true), (&["STRONGSTOMACH"][..], false)] {
+            let spec: MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(crate::Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            if !traits.is_empty() {
+                w.enable_mutations(traits).unwrap();
+            }
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w.needs.as_mut().unwrap().sleep_deprivation = 7200;
+            for second in 0..200_000 {
+                w.debt_symptoms(stream(42, "without_sleep", second));
+            }
+            assert!(w.perceived_pain() > 0);
+            let n = w.needs().unwrap();
+            assert!(n.live.lost_moves > 0);
+            assert_eq!(n.infestation.unwrap().nausea_seconds > 0, sick);
+            for id in ["visuals", "hallu", "shakes"] {
+                assert!(w.native_modifiers().any(|m| m.id == id), "{id}");
+            }
+        }
+    }
 
     /// The table of BN for each hour of debt at perception 8: fatigue added,
     /// and one in n for the nap and the collapse. Single precision gives 57
