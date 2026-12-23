@@ -41,6 +41,8 @@ mod map_extras;
 mod map_loot;
 #[path = "../mapgen.rs"]
 mod mapgen;
+#[path = "../mapgen_neighbors.rs"]
+mod mapgen_neighbors;
 #[path = "../nested_mapgen.rs"]
 mod nested_mapgen;
 #[path = "../overmap.rs"]
