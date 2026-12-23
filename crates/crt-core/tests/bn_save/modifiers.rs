@@ -229,7 +229,7 @@ fn adrenaline_followup_is_not_applied_or_extended_early() {
 }
 
 /// Stacking large electric and gas penalties cannot reduce CRT speed
-/// below 25 or perception below one. Permanent effects stay unsupported.
+/// below 25 or perception below one. A permanent effect has no behaviour.
 #[test]
 fn protected_stat_bounds_and_unsupported_effects() {
     let mut raw = source(&[
@@ -243,11 +243,15 @@ fn protected_stat_bounds_and_unsupported_effects() {
     assert!(save
         .warnings()
         .iter()
-        .any(|s| s.contains("Unsupported temporary")));
+        .any(|s| s.contains("kept without their behaviour")));
     assert!(save
         .warnings()
         .iter()
         .any(|s| s.contains("additional behavior")));
+    let kept = start(raw.clone());
+    assert!(kept
+        .dormant_effects()
+        .any(|e| e.id == "cig" && e.remaining_seconds.is_none()));
     let mut world = earlier(raw);
     assert_eq!(world.speed(), 25);
     assert_eq!(world.perception(), 1);

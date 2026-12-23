@@ -1105,7 +1105,8 @@ fn imported_effects_keep_distinct_clocks_across_a_snapshot() {
 }
 
 /// Validate both native records and the normalized checkpoint. An expired
-/// effect is harmless, while unsupported permanent blindness must be reported.
+/// effect is harmless, while permanent blindness, which has no behaviour, must
+/// be kept and reported.
 #[test]
 fn imported_effects_validate_clocks_intensities_and_body_parts() {
     for (key, value) in [
@@ -1137,7 +1138,10 @@ fn imported_effects_validate_clocks_intensities_and_body_parts() {
     assert_eq!(w.native_blind_moves(), 0);
     assert!(save
         .warnings()
-        .contains("Unsupported temporary effects were omitted."));
+        .contains("Some effects are kept without their behaviour."));
+    assert!(w
+        .dormant_effects()
+        .any(|e| e.id == "blind" && e.remaining_seconds.is_none()));
     let normalized = serde_json::to_value(save).unwrap();
     for (key, value) in [
         ("/shared/webbed", json!(4)),

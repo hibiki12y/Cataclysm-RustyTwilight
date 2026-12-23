@@ -62,6 +62,12 @@ pub fn rewind(import: &mut Value, release: &str) {
     let complete = fields.remove("wave").is_some();
     // Wave 2 began to keep the start of the cataclysm.
     fields.remove("cataclysm");
+    // Wave 3 began to keep effects that have no behaviour.
+    if minor < 210 {
+        if let Some(actors) = fields.get_mut("actors").and_then(Value::as_object_mut) {
+            actors.remove("dormant");
+        }
+    }
     if let Some(wave) = Wave::of_release(release) {
         fields.insert("wave".into(), json!(wave));
         return;

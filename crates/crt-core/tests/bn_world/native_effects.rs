@@ -188,8 +188,10 @@ fn earlier_imports_have_no_list_and_damaged_ones_are_refused() {
             world.import_bn_save(&save).is_err()
         })
     };
-    assert!(refused(old.clone()));
-    old["actors"].as_object_mut().unwrap().remove("dormant");
+    assert!(old["actors"].get("dormant").is_none());
+    let mut forged = old.clone();
+    forged["actors"]["dormant"] = current["actors"]["dormant"].clone();
+    assert!(refused(forged));
     let save: BnSave = serde_json::from_value(old).unwrap();
     let mut world = start(&save);
     assert!(listed(&world).is_empty());
