@@ -842,6 +842,8 @@ fn an_earlier_campaign_does_not_get_the_new_list() {
     };
     assert!(offered(&game()) && !offered(&old));
     assert!(old.replay(&format!("{{{}:1:e}}", WAVE.id)).is_err());
+    // Apart from the row that answers the refused command.
+    old.refused = None;
     assert!((encode(&old), frames(&old)) == before);
 
     table.done(open(ID), &mut old);
@@ -1016,7 +1018,8 @@ fn a_report_stays_until_the_next_action() {
         let mut shown = frames(game).into_iter().zip(words);
         shown.all(|(frame, words)| frame.contains(words))
     };
-    assert!(told(&game) && told(&reload(&game)));
+    // The screen says that the choice was refused, so the report waits.
+    assert!(!told(&game) && told(&reload(&game)));
     table.done(Command::Back {}, &mut game);
     assert!(told(&game) && told(&reload(&game)));
     table.type_keys("5", &mut game);
