@@ -5,7 +5,7 @@ use super::{penetrates, roll, BodyPart, Environment, FieldKind, World};
 use crate::{CombatCondition, Direction, Infestation, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, ops::Range};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
@@ -180,6 +180,23 @@ impl World<'_> {
         }
     }
 
+    /// Whether spores infected the survivor in these seconds, or the first
+    /// fungicide took them off.
+    pub(in crate::world) fn records_spores_in(&self, seconds: Range<u64>) -> bool {
+        self.fungal_state().is_some_and(|state| {
+            let infections = state
+                .history
+                .iter()
+                .filter_map(|change| match change.cause {
+                    Cause::Spores(_) => Some(change.at),
+                    _ => None,
+                });
+            infections
+                .chain(state.cleared_spores)
+                .any(|at| seconds.contains(&at))
+        })
+    }
+
     pub(in crate::world) fn cleared_modifier_at(&self, id: &str, second: u64) -> bool {
         let cleared = match id {
             "spores" => self.fungal_state().and_then(|s| s.cleared_spores),
@@ -213,7 +230,7 @@ impl World<'_> {
         }
     }
 
-    fn refresh_fungal_penalty(&mut self) {
+    pub(in crate::world) fn refresh_fungal_penalty(&mut self) {
         let penalty = if self.fungal_infection().is_some() {
             self.fungal_penalty()
         } else {
@@ -271,17 +288,11 @@ impl World<'_> {
                     haze = Some(at);
                 }
                 Cause::Spores(count) => {
-                    let parts = self
-                        .modifiers_at(at * SECOND)
-                        .filter(|m| m.id == "spores")
-                        .count();
                     ensure!(
                         count > 0
-                            && usize::from(count) <= parts
+                            && usize::from(count) <= self.spores_at(at, state.cleared_spores)
                             && at < now
-                            && spores != Some(at)
-                            && state.cleared_spores.map_or(true, |t| at < t)
-                            && self.native_modifier_active_at("spores", at),
+                            && spores != Some(at),
                         "invalid spore contact"
                     );
                     spores = Some(at);
@@ -467,8 +478,17 @@ impl World<'_> {
         let Some(mut hits) = hits.filter(|_| self.native_modifier_active("spores")) else {
             return;
         };
-        self.fungal_state_mut().cleared_spores = Some(self.elapsed_moves / SECOND);
-        self.release_spores();
+        // The record of a treatment holds the first one. Spores can only come
+        // back through the effect store, which ends them for all later ones.
+        let first = self
+            .fungal_state()
+            .is_some_and(|state| state.cleared_spores.is_none());
+        if first {
+            self.fungal_state_mut().cleared_spores = Some(self.elapsed_moves / SECOND);
+            self.release_spores();
+        } else {
+            self.end_effect("spores", None).expect("spores from play");
+        }
         for (index, direction) in Direction::ALL.into_iter().enumerate() {
             if hits == 0 {
                 break;
@@ -483,7 +503,11 @@ impl World<'_> {
             hits >>= 1;
             if selected && !self.fungicide_monster(p) && self.npc_at(p).is_none() {
                 // A mod may remove the spore or its allowed habitat.
-                let _ = self.spawn_spore(index, p);
+                let _ = if first {
+                    self.spawn_spore(index, p)
+                } else {
+                    self.release_again(p)
+                };
             }
         }
     }

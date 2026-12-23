@@ -309,7 +309,7 @@ impl World<'_> {
             .amount
             .min(self.injuries().expect("combat").part(part).hp);
         if lost > 0 {
-            self.suffer(part, harm, unit.amount);
+            self.take_harm(part, harm, unit.amount);
         }
         lost
     }
@@ -374,7 +374,7 @@ impl World<'_> {
             let intensity = (*timer / 5).clamp(1, 5);
             *timer -= 1;
             if self.hp > 0 && rng.below(10) < u64::from(intensity) {
-                self.suffer(region.main(), EnvironmentalHarm::Acid, 1);
+                self.take_harm(region.main(), EnvironmentalHarm::Acid, 1);
             }
         }
     }

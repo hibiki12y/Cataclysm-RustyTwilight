@@ -161,6 +161,35 @@ impl SymptomRule {
         Ok(rules)
     }
 
+    /// What a new effect changes once, before its first turn. The amount
+    /// needs no luck, but the limits of the channel still hold.
+    pub(super) fn onset(raw: &Value) -> Result<Vec<Self>> {
+        let mut rules = Vec::new();
+        for (kind, prefix) in CHANNELS {
+            let amount = format!("{prefix}_amount");
+            if ["base_mods", "scaling_mods"]
+                .iter()
+                .all(|block| raw[*block].get(&amount).is_none())
+            {
+                continue;
+            }
+            let field = |suffix: &str| Parameter::read(raw, &format!("{prefix}_{suffix}"));
+            rules.push(Self {
+                kind,
+                min: field("amount")?,
+                max: Parameter::default(),
+                lower: field("min_val")?,
+                upper: field("max_val")?,
+                top: Parameter::default(),
+                bottom: Parameter::default(),
+                tick: Parameter::default(),
+                sizing: false,
+                harmful: false,
+            });
+        }
+        Ok(rules)
+    }
+
     pub(crate) fn at(&self, intensity: u16, resisted: bool) -> Pulse {
         let level = Level {
             column: usize::from(resisted),

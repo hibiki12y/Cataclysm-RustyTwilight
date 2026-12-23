@@ -63,10 +63,25 @@ pub(super) struct ImportedParasites {
     pub(super) cough_suppress_seconds: u32,
 }
 
+/// Split a BN decimal into whole points and ten thousandths. A whole number
+/// has no second part, so it is saved as before.
+pub(super) fn decimal(value: f32) -> (i32, Option<i32>) {
+    let parts = (f64::from(value) * 10_000.).round() as i32;
+    let fraction = parts % 10_000;
+    (parts / 10_000, (fraction != 0).then_some(fraction))
+}
+
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Illness {
     pub(super) health: i32,
+    /// The part below one point, in ten thousandths.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) health_fraction: Option<i32>,
     phase: u16,
     #[serde(
         default,
@@ -120,13 +135,15 @@ pub(in crate::world) struct RiderChange {
 impl SurvivorEffects {
     pub(super) fn new(healthy: f32, turn: u32, warnings: &mut BTreeSet<String>) -> Result<Self> {
         ensure!(healthy.is_finite(), "invalid BN health");
-        let health = healthy.clamp(-200., 200.) as i32;
-        if health as f32 != healthy {
-            warnings.insert("Health was limited to the CRT integer range.".into());
+        let limited = healthy.clamp(-200., 200.);
+        if limited != healthy {
+            warnings.insert("Health was limited to the range of BN.".into());
         }
+        let (health, health_fraction) = decimal(limited);
         Ok(Self {
             illness: Some(Illness {
                 health,
+                health_fraction,
                 phase: (turn % 600) as u16,
                 parasites: Some(ImportedParasites::default()),
                 ..Default::default()
@@ -231,6 +248,7 @@ impl SurvivorEffects {
                         p.nausea_seconds <= 900 && p.cough_suppress_seconds <= i32::MAX as u32
                     })
                     && (-200..=200).contains(&n.health)
+                    && n.health_fraction.map_or(true, |f| f.abs() < 10_000)
                     && n.foodpoison <= 86400
                     && n.timers.valid()
             })

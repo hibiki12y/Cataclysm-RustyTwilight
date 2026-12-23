@@ -36,6 +36,14 @@ fn fixture() -> Value {
 fn encoded(v: Value) -> String {
     format!("# version 30\n{v}")
 }
+/// The same import as 0.208.0 wrote it. In its rules an effect ends in the
+/// second in which its time runs out.
+fn before_last_turns(raw: Value) -> BnSave {
+    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let mut save = serde_json::to_value(save).unwrap();
+    older::rewind(&mut save, "0.208.0");
+    serde_json::from_value(save).unwrap()
+}
 fn bytes(w: &World<'_>) -> Vec<u8> {
     serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
 }

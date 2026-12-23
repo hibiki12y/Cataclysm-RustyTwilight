@@ -1,13 +1,29 @@
-//! A dose dislodges surface spores at most once. These are permanent
-//! monsters, with the same death and migration history as map spawns.
-//! Store the source square and directions, never monster stats or loot.
-use super::{ensure, Context, Monster, Point, Population, Result, World};
+//! Fungicide dislodges the surface spores. These are permanent monsters,
+//! with the same death and migration history as map spawns. The first dose
+//! that works has a record of its own with the source square and directions,
+//! never monster stats or loot. Spores that return in play and are dislodged
+//! again are ordinary births.
+use super::{
+    births::{BirthCause, Newborn},
+    ensure,
+    offspring::Side,
+    Context, Monster, Point, Population, Result, World,
+};
 use crate::{fingerprint::Fingerprint, Direction, SpawnKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub(super) const FIRST: usize = super::SlotRange::Spores.start();
 const ID: &str = "mon_spore";
+
+/// Every fungicide after the first that worked. Before wave 2 spores only
+/// came from an import, so there was never a second one.
+pub(super) static AGAIN: BirthCause = BirthCause {
+    name: "fungicide",
+    wave: 2,
+    allows: |_, birth| birth.kind == ID && birth.maker.is_none() && birth.side == Side::Wild,
+    shape: |_, _| {},
+};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +166,16 @@ impl<'a> World<'a> {
         zone.spores.as_mut().expect("spore release").directions |= 1 << direction;
         self.zombies.insert(index, actor);
         Ok(())
+    }
+
+    pub(in crate::world) fn release_again(&mut self, position: Point) -> Result<()> {
+        let young = Newborn {
+            kind: ID,
+            maker: None,
+            side: Side::Wild,
+            position,
+        };
+        self.give_birth(&AGAIN, young).map(drop)
     }
 
     /// Rebuild all births, including dead or absent spores, before routing

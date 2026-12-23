@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const BODY: [&str; 13] = [
+pub(in crate::world) const BODY: [&str; 13] = [
     "torso", "head", "eyes", "mouth", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r",
     "foot_l", "foot_r", "num_bp",
 ];
@@ -96,14 +96,13 @@ fn read_effects(
                         )),
                 "invalid BN effect duration"
             );
-            // BN keeps a row through its zero-duration turn, in which poison
-            // and fire act once more. A missing row means the effect has
-            // already been removed.
-            if row.duration > 0
-                || (!row.permanent
-                    && (id == "onfire"
-                        || survivor && matches!(id.as_str(), "poison" | "badpoison")))
-            {
+            // BN keeps a row through its zero-duration turn, in which the
+            // effect acts once more. A missing row means the effect has
+            // already been removed. Sap has a clock of its own, which ends
+            // at zero.
+            let last_turn = id == "onfire"
+                || survivor && id != "sap" && crate::catalog::status::IDS.contains(&id.as_str());
+            if row.duration > 0 || !row.permanent && last_turn {
                 ensure!(row.intensity > 0, "invalid BN effect intensity");
                 visit(id, name, row.duration as u32, row.intensity, row.permanent)?;
             }
@@ -328,7 +327,7 @@ impl Actors {
                 !start.includes_symptoms() || save.includes_parasites(),
                 "missing native symptom timers"
             );
-            start.validate(save.turn)?;
+            start.validate(save.turn, save.in_wave(2))?;
         }
         if let Some(change) = self.effects.and_then(|e| e.rider_change) {
             ensure!(

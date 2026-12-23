@@ -957,6 +957,71 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     assert_eq!(session.mission.world.elapsed_moves(), 0);
 }
 
+/// An effect taken in a new campaign shows up where imported ones do. Take
+/// one that helps and one that hurts, wait with the real key and reload. Both
+/// languages must show the time that is left, and the page must end with it.
+#[test]
+fn effects_from_play_are_listed_in_a_new_campaign() {
+    let mut session = campaign(None);
+    let start = session.mission.world.clone();
+    session.key('@').unwrap();
+    screens(&session, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("상태 효과", "Effects")),
+            "{screen}"
+        );
+    });
+    session.key('@').unwrap();
+    for (id, seconds) in [("paralyzepoison", 90), ("pkill1", 60)] {
+        let dose = crt_core::Dose {
+            id,
+            seconds,
+            intensity: 4,
+            ..Default::default()
+        };
+        assert_eq!(
+            session.mission.world.take_dose(dose).unwrap(),
+            crt_core::DoseOutcome::Started
+        );
+    }
+    session.mission.world.advance_time(2_000).unwrap();
+    let saved = state(&session.mission.world);
+    let mut world = start;
+    world
+        .restore_snapshot(
+            &serde_json::from_value(saved.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(state(&world), saved);
+    session.mission.world = world;
+    session.key('@').unwrap();
+    shows(&session, &[("E 상태 효과 2", "E Effects 2")]);
+    session.key('e').unwrap();
+    shows(
+        &session,
+        &[
+            ("paralyzepoison ×4  70.00s", "paralyzepoison ×4  70.00s"),
+            ("민첩-1", "DEX-1"),
+            ("속도-20", "Speed-20"),
+            ("전신", "Whole body"),
+        ],
+    );
+    session.replay("2").unwrap();
+    shows(
+        &session,
+        &[
+            ("pkill1 ×1  40.00s", "pkill1 ×1  40.00s"),
+            ("발생 가능 진통", "Possible Pain relief"),
+        ],
+    );
+    session.mission.world.advance_time(7_100).unwrap();
+    assert_eq!(session.mission.world.native_modifiers().count(), 0);
+    screens(&session, |_, screen| {
+        assert!(!screen.contains("pkill1"), "{screen}");
+    });
+}
+
 /// Learn each style from its manual and inspect the live technique page.
 /// Snatch mentions the target. Toad Slam cannot be chosen as an attack.
 #[test]

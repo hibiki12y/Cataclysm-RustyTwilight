@@ -254,7 +254,7 @@ impl World<'_> {
     }
 
     /// Damage from the surroundings after every protection.
-    pub(super) fn suffer(&mut self, part: BodyPart, harm: EnvironmentalHarm, n: u16) {
+    pub(super) fn take_harm(&mut self, part: BodyPart, harm: EnvironmentalHarm, n: u16) {
         let before = self.damage_taken;
         if self.injuries.is_some() {
             self.receive_units(part, [(harm.kind(), n)], false);
@@ -273,7 +273,7 @@ impl World<'_> {
         if self.hp == 0 || n == 0 || self.hazard_immune(kind) {
             return;
         }
-        self.suffer(BodyPart::Torso, harm, n);
+        self.take_harm(BodyPart::Torso, harm, n);
         if self.hp == 0 {
             self.running = false;
         }

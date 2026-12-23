@@ -52,6 +52,16 @@ pub(crate) const IDS: &[&str] = &[
     "fetid_goop",
     "command_buff",
 ];
+
+/// Effects that only play can start, with the wave that added each one. The
+/// import never reads this list, so a BN save brings what it always brought.
+/// A row needs no other rule: its stat and symptom fields say all it does.
+const PLAYED: &[(&str, u16)] = &[("pkill1", 2), ("pkill2", 2), ("pkill3", 2), ("pkill_l", 2)];
+/// BN derives this effect from the painkiller of a character each turn. It is
+/// neither taken nor saved.
+const RELIEF: &str = "pkill";
+/// The wave in which play could first start the imported effects as well.
+const FIRST_DOSE: u16 = 2;
 const STATS: [&str; 5] = ["str_mod", "dex_mod", "per_mod", "int_mod", "speed_mod"];
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,8 +79,64 @@ pub struct ModifierRule {
     // preceding it is part of the v0.101 save format.
     #[serde(skip)]
     pub(crate) symptoms: Vec<SymptomRule>,
+    // Only a dose taken in play reads these. They have a fingerprint of
+    // their own, so an import from before wave 2 keeps the one it has.
+    #[serde(skip)]
+    pub(crate) dosing: Dosing,
+    #[serde(skip)]
+    pub(crate) wave: u16,
     base: [[f64; 2]; 5],
     scaling: [[f64; 2]; 5],
+}
+
+/// How an effect starts, grows and gets along with the others.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Dosing {
+    /// Share of a repeated dose that lengthens the effect.
+    percent: u32,
+    /// Levels that a repeated dose without a level of its own adds.
+    step: i16,
+    /// A hit on a hand counts for the arm.
+    pub(crate) main_part: bool,
+    /// Effects that this one ends.
+    pub(crate) removes: Vec<String>,
+    /// Effects that cannot start next to this one.
+    blocks: Vec<String>,
+    /// What the first dose does at once.
+    pub(crate) onset: Vec<SymptomRule>,
+}
+
+impl Dosing {
+    fn load(raw: &Value) -> Result<Self> {
+        let list = |key: &str| names(raw, key);
+        Ok(Self {
+            percent: raw
+                .get("dur_add_perc")
+                .map_or(Ok(100), |v| serde_json::from_value(v.clone()))
+                .context("invalid effect duration share")?,
+            step: raw
+                .get("int_add_val")
+                .map_or(Ok(0), |v| serde_json::from_value(v.clone()))
+                .context("invalid effect intensity step")?,
+            main_part: raw["main_parts_only"] == true,
+            removes: list("removes_effects")?,
+            blocks: list("blocks_effects")?,
+            onset: SymptomRule::onset(raw)?,
+        })
+    }
+
+    /// BN also refuses what the effect would remove a turn later.
+    pub(crate) fn refuses(&self, id: &str) -> bool {
+        self.removes.iter().chain(&self.blocks).any(|x| x == id)
+    }
+}
+
+fn names(raw: &Value, key: &str) -> Result<Vec<String>> {
+    Ok(raw
+        .get(key)
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()?
+        .unwrap_or_default())
 }
 
 fn seconds(raw: &Value) -> Result<u32> {
@@ -106,10 +172,15 @@ fn columns(raw: &Value) -> Result<[[f64; 2]; 5]> {
 
 impl ModifierRule {
     pub(super) fn load(table: &mut BTreeMap<String, Self>, raw: &Value) -> Result<()> {
-        let Some(id) = raw["id"].as_str().filter(|id| IDS.contains(id)) else {
+        let Some(id) = raw["id"].as_str() else {
             return Ok(());
         };
-        if raw["permanent"] == true {
+        let played = PLAYED.iter().find(|row| row.0 == id).map(|row| row.1);
+        let known = id == RELIEF || IDS.contains(&id);
+        let Some(wave) = played.or_else(|| known.then_some(FIRST_DOSE)) else {
+            return Ok(());
+        };
+        if raw["permanent"] == true && id != RELIEF {
             table.remove(id);
             return Ok(());
         }
@@ -121,13 +192,6 @@ impl ModifierRule {
             "invalid maximum effect intensity"
         );
         let duration = |key: &str| raw.get(key).map_or(Ok(0), seconds);
-        let list = |key: &str| -> Result<Vec<String>> {
-            Ok(raw
-                .get(key)
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()?
-                .unwrap_or_default())
-        };
         let after = raw["effects_on_remove"]
             .as_array()
             .and_then(|a| a.first())
@@ -149,11 +213,13 @@ impl ModifierRule {
                 decay_step: raw
                     .get("int_decay_step")
                     .map_or(Ok(-1), |v| serde_json::from_value(v.clone()))?,
-                resist_traits: list("resist_traits")?,
-                resist_effects: list("resist_effects")?,
+                resist_traits: names(raw, "resist_traits")?,
+                resist_effects: names(raw, "resist_effects")?,
                 after,
                 has_symptoms,
                 symptoms: SymptomRule::load(raw)?,
+                dosing: Dosing::load(raw)?,
+                wave,
                 base: columns(&raw["base_mods"])?,
                 scaling: columns(&raw["scaling_mods"])?,
             },
@@ -170,14 +236,125 @@ impl ModifierRule {
             (self.base[index][column] + self.scaling[index][column] * count) as i32
         })
     }
+
+    /// The seconds and the level after a dose. `prior` holds what is left of
+    /// an earlier one. A zero `level` leaves the choice to the effect.
+    pub(crate) fn dose(&self, prior: Option<(u32, u16)>, seconds: u32, level: u16) -> (u32, u16) {
+        let added = match prior {
+            Some(_) => u64::from(seconds) * u64::from(self.dosing.percent) / 100,
+            None => u64::from(seconds),
+        };
+        let cap = match self.max_duration {
+            0 => i32::MAX as u32,
+            cap => cap,
+        };
+        let left = prior.map_or(0, |(left, _)| u64::from(left));
+        let seconds = (left + added).min(u64::from(cap)) as u32;
+        let level = match prior {
+            _ if self.intensity_period > 0 => i64::from(seconds / self.intensity_period) + 1,
+            Some((_, old)) if level == 0 => i64::from(old) + i64::from(self.dosing.step),
+            _ => i64::from(level),
+        };
+        (
+            seconds,
+            level.clamp(1, i64::from(self.max_intensity)) as u16,
+        )
+    }
 }
 
 impl Catalog {
+    /// The rule of an effect that a BN save can bring.
     pub fn modifier_rule(&self, id: &str) -> Option<&ModifierRule> {
-        self.status.get(id)
+        self.status.get(id).filter(|_| IDS.contains(&id))
     }
 
     pub fn modifier_rules(&self) -> impl ExactSizeIterator<Item = (&str, &ModifierRule)> {
-        self.status.iter().map(|(id, r)| (id.as_str(), r))
+        let rules = self.status.iter().map(|(id, r)| (id.as_str(), r));
+        let imported: Vec<_> = rules.filter(|(id, _)| IDS.contains(id)).collect();
+        imported.into_iter()
+    }
+
+    /// The rule of any effect the survivor can have.
+    pub(crate) fn effect_rule(&self, id: &str) -> Option<&ModifierRule> {
+        self.status.get(id).filter(|_| id != RELIEF)
+    }
+
+    /// The effect of a painkiller value with its level, which numbs the
+    /// survivor a little.
+    pub(crate) fn relief(&self, painkiller: u16) -> Option<(&str, &ModifierRule, u16)> {
+        let rule = self.status.get(RELIEF).filter(|_| painkiller > 0)?;
+        let (_, level) = rule.dose(None, painkiller.into(), 1);
+        Some((RELIEF, rule, level))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rule(id: &str, fields: Value) -> ModifierRule {
+        let mut raw = fields;
+        raw["id"] = json!(id);
+        let mut table = BTreeMap::new();
+        ModifierRule::load(&mut table, &raw).unwrap();
+        table.remove(id).unwrap()
+    }
+
+    /// BN lets each effect say how a repeated dose counts. Read every field
+    /// from a row like the ones in effects.json and add doses to it by hand.
+    #[test]
+    fn a_row_says_how_doses_add_up() {
+        let step = rule(
+            "dazed",
+            json!({"int_add_val": 2, "max_intensity": 4, "max_duration": "10 m"}),
+        );
+        assert_eq!(step.dose(None, 240, 0), (240, 1));
+        assert_eq!(step.dose(Some((240, 1)), 240, 0), (480, 3));
+        assert_eq!(step.dose(Some((480, 3)), 240, 0), (600, 4));
+        assert_eq!(step.dose(Some((480, 3)), 240, 2), (600, 2));
+        let share = rule("zapped", json!({"dur_add_perc": 20, "max_duration": 2}));
+        assert_eq!(share.dose(Some((1, 1)), 2, 0), (1, 1));
+        assert_eq!(share.dose(Some((1, 1)), 5, 0), (2, 1));
+        let timed = rule("drunk", json!({"int_dur_factor": 6000, "max_intensity": 5}));
+        assert_eq!(timed.dose(None, 5400, 4), (5400, 1));
+        assert_eq!(timed.dose(Some((5400, 1)), 5400, 4), (10800, 2));
+        // Without a limit of its own an effect stops where BN's clock does.
+        assert_eq!(
+            timed.dose(Some((i32::MAX as u32, 5)), 9, 0),
+            (i32::MAX as u32, 5)
+        );
+    }
+
+    /// Defaults matter as much as fields: a plain row adds the whole dose,
+    /// keeps its level, gets along with everything and starts quietly.
+    #[test]
+    fn a_plain_row_keeps_the_defaults() {
+        let plain = rule("glare", json!({"max_intensity": 3}));
+        assert_eq!(plain.dose(Some((5, 2)), 7, 0), (12, 2));
+        assert!(!plain.dosing.main_part && plain.dosing.onset.is_empty());
+        assert!(!plain.dosing.refuses("poison"));
+        let shield = rule(
+            "jetinjector",
+            json!({"removes_effects": ["poison"], "blocks_effects": ["dazed"]}),
+        );
+        assert!(shield.dosing.refuses("poison") && shield.dosing.refuses("dazed"));
+        assert_eq!(shield.dosing.removes, ["poison"]);
+        for broken in [json!({"dur_add_perc": -1}), json!({"int_add_val": "2"})] {
+            let mut raw = broken;
+            raw["id"] = json!("dazed");
+            assert!(ModifierRule::load(&mut BTreeMap::new(), &raw).is_err());
+        }
+    }
+
+    /// A BN save must bring exactly what it brought before this list grew.
+    /// Load a new effect and check that only the play side can see it.
+    #[test]
+    fn played_effects_stay_out_of_the_import() {
+        for (id, wave) in PLAYED {
+            assert!(!IDS.contains(id), "{id}");
+            assert_eq!(rule(id, json!({})).wave, *wave);
+        }
+        assert_eq!(rule("dazed", json!({})).wave, FIRST_DOSE);
     }
 }

@@ -28,9 +28,18 @@ fn game(raw: &Value) -> World<'static> {
     setup_patient(raw, 29, fresh())
 }
 
-fn setup_patient(raw: &Value, seed: u64, mut w: World<'static>) -> World<'static> {
+/// The patient under the rules of 0.208.0, see `before_last_turns`.
+fn earlier_game(raw: &Value) -> World<'static> {
+    setup_import(&before_last_turns(raw.clone()), 29, fresh())
+}
+
+fn setup_patient(raw: &Value, seed: u64, w: World<'static>) -> World<'static> {
     let save = BnSave::parse(&encoded(raw.clone()), data()).unwrap();
-    w.import_bn_save(&save).unwrap();
+    setup_import(&save, seed, w)
+}
+
+fn setup_import(save: &BnSave, seed: u64, mut w: World<'static>) -> World<'static> {
+    w.import_bn_save(save).unwrap();
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
     w.enable_combat_effects().unwrap();
@@ -104,7 +113,7 @@ fn fungal_resistance_tracks_the_patient_and_the_effect_expiry() {
     let mut raw = patient(3600, 1, &[]);
     raw["player"]["effects"]["antitoxin"]["12"] =
         json!({"bp":12,"eff_type":"antitoxin","duration":2,"intensity":1});
-    let initial = game(&raw);
+    let initial = earlier_game(&raw);
     let mut w = initial.clone();
     w.advance_time(199).unwrap();
     assert_eq!(w.speed(), 95);
@@ -388,7 +397,7 @@ fn fungal_gas_resistance_and_imported_poison_do_not_double_count() {
         raw["player"]["effects"][id]["12"] =
             json!({"bp":12,"eff_type":id,"duration":duration,"intensity":1});
     }
-    let start = game(&raw);
+    let start = earlier_game(&raw);
     let mut w = start.clone();
     w.add_field(w.player(), FungicidalGas, 1).unwrap();
     w.advance_time(100).unwrap();
@@ -611,6 +620,200 @@ fn fungal_native_poison_zero_stays_active_until_the_next_decay() {
             assert_eq!(resume(&start, &copy).perception(), 8);
         }
     }
+}
+
+/// Fungicide clears the spores of its whole second. A new contact starts a
+/// fresh cover, which the old treatment must not hide. Spores that a fungal
+/// record points at stay in the save when they are over, here those that the
+/// powder took off, and all others are forgotten. Reload at every step.
+#[test]
+fn fungal_powder_does_not_clear_later_spores() {
+    let mut raw = patient(0, 0, &[]);
+    raw["player"]["speed"] = json!(400);
+    let start = game(&raw);
+    let mut w = start.clone();
+    let spores = |w: &mut World<'_>, seconds| {
+        w.take_dose(crt_core::Dose {
+            id: "spores",
+            part: Some("hand_l"),
+            seconds,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    spores(&mut w, 40);
+    assert!(w.native_modifier_active("spores"));
+    w = resume(&start, &w);
+    let id = item(&w, "fungicide");
+    assert!(matches!(w.apply(Action::Consume(id)), Outcome::Consumed(_)));
+    assert!(w.elapsed_moves() < 100 && !w.native_modifier_active("spores"));
+    // The powder still works for the rest of this second.
+    assert_eq!(spores(&mut w, 10), crt_core::DoseOutcome::Started);
+    assert!(!w.native_modifier_active("spores"));
+    w = resume(&start, &w);
+    w.advance_time(100).unwrap();
+    assert!(w.native_modifier_active("spores"));
+    for _ in 0..5 {
+        assert_eq!(spores(&mut w, 10), crt_core::DoseOutcome::Extended);
+        w.advance_time(200).unwrap();
+        w = resume(&start, &w);
+    }
+    w.advance_time(6_000).unwrap();
+    assert!(!w.native_modifier_active("spores"));
+    let state: Value = serde_json::from_slice(&bytes(&resume(&start, &w))).unwrap();
+    let rows = state["ailments"]["spans"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    // Without its witness the record of the treatment is not credible.
+    let mut forged = state.clone();
+    forged["ailments"]["spans"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    assert!(start
+        .clone()
+        .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+        .is_err());
+}
+
+const PARTS: [&str; 6] = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+
+/// Cover the whole survivor with an hour of the thickest spores.
+fn cover(w: &mut World<'_>) {
+    for part in PARTS {
+        w.take_dose(crt_core::Dose {
+            id: "spores",
+            part: Some(part),
+            seconds: 3600,
+            intensity: 3,
+        })
+        .unwrap();
+    }
+}
+
+fn history(w: &World<'_>) -> Value {
+    let state: Value = serde_json::from_slice(&bytes(w)).unwrap();
+    state["environment"]["hazards"]["fungus"].clone()
+}
+
+/// Spores that return after a fungicide can infect like the first ones. The
+/// save then holds an infection that is younger than the treatment. Play
+/// several games until that happens, reload before and after the spores are
+/// over, and refuse an infection from a second without spores.
+#[test]
+fn fungal_spores_can_infect_after_a_treatment() {
+    let mut infected = 0;
+    for seed in 0..40 {
+        let start = setup_patient(&patient(0, 0, &[]), seed, fresh());
+        let mut w = start.clone();
+        cover(&mut w);
+        let id = item(&w, "fungicide");
+        assert!(matches!(w.apply(Action::Consume(id)), Outcome::Consumed(_)));
+        if w.native_modifier_active("spores") {
+            continue;
+        }
+        w.advance_time(300).unwrap();
+        let clean = w.elapsed_moves() / 100 - 1;
+        cover(&mut w);
+        for _ in 0..12 {
+            w.advance_time(30_000).unwrap();
+            w = resume(&start, &w);
+        }
+        let record = history(&w);
+        let Some(first) = record["history"].get(0) else {
+            continue;
+        };
+        infected += 1;
+        assert!(first["at"].as_u64() > record["cleared_spores"].as_u64());
+        w.advance_time(30_000).unwrap();
+        assert!(!w.native_modifier_active("spores"));
+        w = resume(&start, &w);
+        let mut bad: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+        bad["environment"]["hazards"]["fungus"]["history"][0]["at"] = json!(clean);
+        let error = start
+            .clone()
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "invalid spore contact");
+        if infected == 3 {
+            break;
+        }
+    }
+    assert_eq!(infected, 3, "too few seeds infect after the powder");
+}
+
+/// Each powder that works dislodges spores, also when spores have returned
+/// since the last one. The first release has its own record and later ones are
+/// ordinary births, so the creatures of both must live side by side. Treat
+/// several patients four times, reload after each step, kill what came out
+/// and refuse a birth that no powder can explain.
+#[test]
+fn fungal_powder_works_again_when_spores_return() {
+    let mut twice = 0;
+    for seed in 0..12 {
+        let start = setup_patient(&patient(0, 0, &[]), seed, fresh());
+        let mut w = start.clone();
+        let id = item(&w, "fungicide");
+        let mut cleared = 0;
+        for _ in 0..4 {
+            cover(&mut w);
+            w = resume(&start, &w);
+            let before = w.monsters().len();
+            assert!(matches!(w.apply(Action::Consume(id)), Outcome::Consumed(_)));
+            w = resume(&start, &w);
+            if w.native_modifier_active("spores") {
+                assert_eq!(w.monsters().len(), before);
+            } else {
+                cleared += 1;
+            }
+            w.advance_time(300).unwrap();
+            w = resume(&start, &w);
+        }
+        let good: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+        let zone = &good["lifecycle"]["zones"]["valley"];
+        let Some(births) = zone["births"].as_array() else {
+            continue;
+        };
+        assert!(cleared > 1 && w.monsters().len() >= births.len());
+        twice += 1;
+        for (key, value) in [
+            ("kind", json!("mon_zombie")),
+            ("maker", json!("mon_zombie")),
+            ("side", json!("Friendly")),
+            ("at", json!(w.elapsed_moves() + 1)),
+        ] {
+            let mut bad = good.clone();
+            bad["lifecycle"]["zones"]["valley"]["births"][0][key] = value;
+            let bad = serde_json::from_value(bad).unwrap();
+            let mut copy = start.clone();
+            assert!(copy.restore_snapshot(&bad, |_| unreachable!()).is_err());
+        }
+        let living = w.monsters().len() as u32;
+        for x in 0..4 {
+            w.add_field(Point { x, y: 0 }, FungicidalGas, 3).unwrap();
+        }
+        w.advance_time(100).unwrap();
+        w = resume(&start, &w);
+        assert_eq!((w.monsters().len(), w.kills()), (0, living));
+    }
+    assert!(twice > 0, "no seed releases spores twice");
+}
+
+/// The speed penalty of an infection is kept in the save. An antidote taken
+/// in play has to change it at once, or that save would contradict itself.
+#[test]
+fn fungal_penalty_follows_an_antidote_from_play() {
+    let start = game(&patient(3601, 1, &[]));
+    let mut w = start.clone();
+    assert_eq!(w.speed(), 90);
+    w.take_dose(crt_core::Dose {
+        id: "antitoxin",
+        seconds: 5,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(resume(&start, &w).speed(), 95);
+    assert!(w.end_effect("antitoxin", None).unwrap());
+    assert_eq!(resume(&start, &w).speed(), 90);
 }
 
 /// The same dose can produce a living spore and permanently change the

@@ -148,6 +148,12 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     native_modifiers: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    ailments: Option<super::ailments::SavedAilments>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     training: Option<crate::character::Training>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,7 +307,8 @@ impl<'a> World<'a> {
             survivor: self.survivor,
             base_speed: self.base_speed,
             imported_effects: self.imported_effects,
-            native_modifiers: self.native_modifiers.as_ref().map(|s| s.rules),
+            native_modifiers: self.native_modifiers.as_ref().and_then(|s| s.rules),
+            ailments: self.save_ailments()?,
             training: self.training.clone(),
             needs: self.needs.clone(),
             senses: self.save_senses()?,
@@ -427,7 +434,7 @@ impl<'a> World<'a> {
         ensure!(s.base_speed == self.base_speed, "changed BN base speed");
         ensure!(
             s.imported_effects == self.imported_effects
-                && s.native_modifiers == self.native_modifiers.as_ref().map(|m| m.rules),
+                && s.native_modifiers == self.native_modifiers.as_ref().and_then(|m| m.rules),
             "changed initial BN effects"
         );
         ensure!(
@@ -442,6 +449,7 @@ impl<'a> World<'a> {
             next.zones = Default::default();
         }
         next.restore_player(s)?;
+        next.restore_ailments(s.ailments.as_ref())?;
         next.restore_mounts(s.mounts)?;
         next.restore_magic(s.magic.as_ref(), s.community.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
@@ -684,7 +692,9 @@ impl<'a> World<'a> {
                     && needs
                         .effect_symptoms
                         .map_or(true, |e| e.valid(s.elapsed_moves))
-                    && (s.elapsed_moves > 0 || needs.effect_symptoms == initial_symptoms),
+                    && (s.elapsed_moves > 0
+                        || s.ailments.is_some()
+                        || needs.effect_symptoms == initial_symptoms),
                 "invalid timed symptom state"
             );
             if s.elapsed_moves == 0 && needs.disease.is_some() {

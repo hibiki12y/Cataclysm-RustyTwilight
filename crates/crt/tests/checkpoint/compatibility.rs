@@ -2487,7 +2487,7 @@ fn native_modifiers_survive_pending_selection_and_restart() {
     assert_eq!(start["tactics"]["native_modifiers"][1]["strength"], -1);
     fs::remove_file(crt.dir.join(file)).unwrap();
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
-    let expired = crt.replay(&["--load", SAVE, "--replay", "@.@e", "--save", SAVE]);
+    let expired = crt.replay(&["--load", SAVE, "--replay", "@..@e", "--save", SAVE]);
     let row = &expired["tactics"]["native_modifiers"][0];
     assert_eq!(row["id"], "badpoison");
     assert_eq!(row["strength"], -3);

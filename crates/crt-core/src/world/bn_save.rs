@@ -9,7 +9,7 @@ pub(super) use evolution::NativeEvolution;
 mod items;
 use items::{children, count, read_shield_side, Inventory};
 pub(super) mod modifiers;
-pub use modifiers::NativeModifier;
+pub(super) use actors::BODY;
 pub(super) mod monsters;
 mod nearby;
 pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS};

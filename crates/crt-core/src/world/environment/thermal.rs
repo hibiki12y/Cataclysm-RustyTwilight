@@ -406,7 +406,7 @@ impl World<'_> {
             }
             let hurt = cold >= 2 && rng.below(200) < 60 || hot == 3 && rng.below(100) < 60;
             if hurt && self.hp > 0 {
-                self.suffer(p.part.main(), harm, 1);
+                self.take_harm(p.part.main(), harm, 1);
             }
         }
         if self.hp == 0 {
