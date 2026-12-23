@@ -181,6 +181,13 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     base_speed: Option<u16>,
+    /// The body parts of a survivor who is not at the normal values.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    climate: Option<climate::Parts>,
     warnings: BTreeSet<String>,
 }
 
@@ -319,6 +326,7 @@ impl BnSave {
             .and_then(|m| data.monster_definition(m["typeid"].as_str()?))
             .filter(|d| d.rideable_mech())
             .and_then(|d| d.mech_weapon.as_deref());
+        let climate = climate::read(&root["player"])?;
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -341,6 +349,10 @@ impl BnSave {
         ]);
         warnings.extend(omitted);
         let wave = super::rules::Wave::CURRENT;
+        let climate = climate.filter(|_| wave.reaches(super::gates::B_BODY_CLIMATE));
+        if climate.as_ref().is_some_and(|c| c.limited) {
+            warnings.insert("Body temperature was limited to the CRT range.".into());
+        }
         let progress = Some(progress::Progress::read(
             &mut player,
             data,
@@ -529,6 +541,7 @@ impl BnSave {
             base_speed: player
                 .speed
                 .filter(|&speed| u32::from(speed) != crate::MOVES_PER_TURN),
+            climate: climate.map(|c| c.parts),
             nearby: None,
             wiring: None,
             floors: None,
@@ -654,6 +667,15 @@ impl BnSave {
             self.base_speed.map_or(true, |speed| speed != 0
                 && u32::from(speed) != crate::MOVES_PER_TURN),
             "invalid BN base speed"
+        );
+        ensure!(
+            self.climate.as_ref().map_or(true, |parts| self
+                .in_wave(super::gates::B_BODY_CLIMATE)
+                && parts
+                    .iter()
+                    .zip(super::ThermalPart::ALL)
+                    .all(|(state, part)| state.valid(part))),
+            "invalid BN body temperature"
         );
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
@@ -1211,6 +1233,9 @@ impl World<'_> {
         )?;
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
+        }
+        if let Some(parts) = save.climate {
+            next.import_body_climate(parts);
         }
         if !save.has_world() {
             next.tend_fuses();
