@@ -223,6 +223,7 @@ impl World<'_> {
                 &self.items.provenance,
             ))?;
         }
+        self.record_dust_rules(&mut hash)?;
         if self.tailoring_enabled() {
             hash.record(&("BN garment fit and reinforcement", &self.items.alterations))?;
         }
@@ -585,7 +586,11 @@ impl World<'_> {
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()
-                    && state.magazine.is_none(),
+                    && state.magazine.is_none()
+                    && super::native::dust::faults_allowed(
+                        state,
+                        self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_CLOG)
+                    ),
                 "invalid item state"
             );
             self.items.native.insert(obj.id, state.clone());

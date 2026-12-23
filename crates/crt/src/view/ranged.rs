@@ -491,6 +491,13 @@ impl View {
                 text.push_str(tr("  방수", "  Waterproof"));
             }
         }
+        if world.dusty(id) {
+            // After "Dry", so the rounds and faults that matter stay in view.
+            let at = text
+                .find(tr("  방수", "  Waterproof"))
+                .unwrap_or(text.len());
+            text.insert_str(at, self.dust_word(true));
+        }
         if world.advanced_gun_mods_enabled()
             && world.bipod_fitted(id)
             && world.weapon_instance() == Some(id)

@@ -22,6 +22,8 @@ impl Language {
             }
             (Lubricate, false) => self.text("윤활", "Lubricate"),
             (Lubricate, true) => self.text("윤활 완료", "Lubricated"),
+            (Wipe, false) => self.text("먼지 닦기", "Wipe clean"),
+            (Wipe, true) => self.text("먼지 닦기 완료", "Wiped clean"),
         }
     }
 }
@@ -81,6 +83,11 @@ impl View {
             tr("기존 윤활 부족도 해소합니다.", "Also restores lubrication.")
         } else if method == GunMaintenance::Eject {
             tr("탄약은 그대로 유지됩니다.", "Live ammunition stays loaded.")
+        } else if method == GunMaintenance::Wipe {
+            tr(
+                "먼지는 사격에 영향을 주지 않습니다.",
+                "Dust does not affect shooting.",
+            )
         } else {
             tr(
                 "총기 손상도는 변하지 않습니다.",

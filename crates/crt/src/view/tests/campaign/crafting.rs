@@ -753,3 +753,67 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
         assert_eq!(world.wielded_ranged().unwrap().rounds, 11);
     }
 }
+
+/// BN's "Dusty" from a save shows in the gun status, the fitted part's row
+/// and the detail of a spare, in both languages and sizes. Wiping is the
+/// fifth kind of maintenance and here the only one: it records one second,
+/// replays and takes the word away.
+#[test]
+fn dusty_guns_are_named_and_wiped_clean() {
+    let (data, maps) = populated_catalog();
+    let dust = ["fault_gun_clogged"];
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"m134","faults":dust}],
+        "weapon":{"typeid":"glock_19","contents":[{"typeid":"red_dot_sight","faults":dust}]}}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    let kind = data.item_kind("m134").unwrap();
+    let spare = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.kind == kind)
+        .unwrap()
+        .id;
+    let word = |lang: Language| lang.text("  먼지", "  Dusty");
+    for keys in [format!(";{id}"), format!(";{spare}"), format!(";{id}g")] {
+        let mut list = Session::new(initial.clone());
+        list.replay(&keys).unwrap();
+        screens(&list, |lang, screen| {
+            assert!(screen.contains(word(lang)), "{keys}\n{screen}")
+        });
+    }
+    game.replay(&format!(";{id}l")).unwrap();
+    shows(
+        &game,
+        &[
+            ("먼지 닦기", "Wipe clean"),
+            ("먼지는 사격에 영향을", "Dust does not affect"),
+            ("정비 가능", "Ready for maintenance"),
+            ("1.00s", "1.00s"),
+        ],
+    );
+    game.key('.').unwrap();
+    assert_eq!(game.commands(), format!(";{id}l1."));
+    shows(&game, &[("먼지 닦기 완료", "Wiped clean")]);
+    let mut clean = Session::new(game.mission.clone());
+    clean.replay(&format!(";{id}")).unwrap();
+    screens(&clean, |lang, screen| {
+        assert!(!screen.contains(word(lang)), "{screen}")
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    for world in [&game.mission.world, &replay.mission.world] {
+        assert!(!world.dusty(id) && world.dusty(spare));
+        assert_eq!(world.elapsed_moves(), 100);
+    }
+}

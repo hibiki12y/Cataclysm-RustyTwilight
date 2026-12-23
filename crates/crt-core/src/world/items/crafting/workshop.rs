@@ -4,6 +4,7 @@ mod learning;
 mod maintenance;
 mod weapons;
 use super::{history::Part, World};
+use crate::crafting::GunMaintenance;
 use crate::{
     crafting::{
         Adjustment, Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice,
@@ -76,6 +77,7 @@ struct Plan {
 enum Task {
     Mend(Mend),
     Maintain(crate::GunCondition),
+    Wipe,
     Recover {
         parts: Vec<Part>,
         difficulty: u8,
@@ -98,13 +100,13 @@ impl Plan {
     fn adjustment(&self) -> Option<Adjustment> {
         match &self.task {
             Task::Mend(m) => m.chance.tailoring.map(|t| t.action),
-            Task::Recover { .. } | Task::Maintain(_) => None,
+            Task::Recover { .. } | Task::Maintain(_) | Task::Wipe => None,
         }
     }
     fn tool(&self) -> Option<&str> {
         match &self.task {
             Task::Mend(m) => Some(&m.chance.tool),
-            Task::Recover { .. } | Task::Maintain(_) => None,
+            Task::Recover { .. } | Task::Maintain(_) | Task::Wipe => None,
         }
     }
 }
@@ -262,6 +264,8 @@ impl World<'_> {
                 }
                 ItemWork::Maintain(method) => {
                     w.maintenance.is_some()
+                        && (method != GunMaintenance::Wipe
+                            || self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_CLOG))
                         && j.tool.is_none()
                         && recipes
                             .gun_service(method)
@@ -313,11 +317,15 @@ impl World<'_> {
                 });
             if let ItemWork::Maintain(method) = j.action {
                 ensure!(
-                    self.items
-                        .ammo
-                        .condition
-                        .get(&j.item)
-                        .is_some_and(|c| method.applies(*c)),
+                    match method {
+                        GunMaintenance::Wipe => self.dusty(j.item),
+                        _ => self
+                            .items
+                            .ammo
+                            .condition
+                            .get(&j.item)
+                            .is_some_and(|c| method.applies(*c)),
+                    },
                     "missing gun fault for saved maintenance"
                 );
             }
@@ -665,6 +673,10 @@ impl World<'_> {
             Task::Maintain(after) => {
                 self.apply_consumption(&confirmed.use_items);
                 self.set_gun_condition(id, after);
+            }
+            Task::Wipe => {
+                self.apply_consumption(&confirmed.use_items);
+                self.wipe_dust(id)?;
             }
             Task::Mend(m) => {
                 let mut rng = self.items.workshop.as_mut().unwrap().begin_attempt()?;

@@ -123,6 +123,10 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub corpse: Option<CorpseState>,
+    /// BN faults that no other field holds. `fault_gun_clogged` ("Dusty")
+    /// comes only from a BN save and never changes a shot.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub faults: BTreeSet<String>,
 }
 
 impl NativeItemState {

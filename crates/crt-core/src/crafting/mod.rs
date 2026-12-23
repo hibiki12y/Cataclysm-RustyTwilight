@@ -208,7 +208,14 @@ impl RecipeCatalog {
         }
         // A separate fingerprint keeps pre-maintenance workshop saves stable.
         let mut rules = crate::fingerprint::Fingerprint::new();
-        rules.record(&(&catalog.gun_methods, &catalog.tools.qualities))?;
+        // Released games hold the checksum of the first six methods.
+        // World::item_rules binds the later one.
+        let first: BTreeMap<_, _> = catalog
+            .gun_methods
+            .iter()
+            .filter(|(&method, _)| method != GunMaintenance::Wipe)
+            .collect();
+        rules.record(&(&first, &catalog.tools.qualities))?;
         catalog.maintenance_rules = rules.finish();
         // Fill the table at once. Its nodes are large, and the ids are sorted.
         let mut known = Vec::with_capacity(recipes.len());

@@ -21,6 +21,10 @@ pub enum GunMaintenance {
     CleanBlackpowderAndLube,
     #[serde(rename = "mend_fault_gun_unlubricated")]
     Lubricate,
+    /// Wipe off BN's obsolete "Dusty". It stays last: the order is the menu
+    /// order, and recorded commands hold the menu index.
+    #[serde(rename = "mend_fault_gun_clogged")]
+    Wipe,
 }
 
 impl GunMaintenance {
@@ -30,6 +34,7 @@ impl GunMaintenance {
             Self::Clean | Self::CleanAndLube => "fault_gun_dirt",
             Self::CleanBlackpowder | Self::CleanBlackpowderAndLube => "fault_gun_blackpowder",
             Self::Lubricate => "fault_gun_unlubricated",
+            Self::Wipe => "fault_gun_clogged",
         }
     }
 
@@ -39,6 +44,8 @@ impl GunMaintenance {
             Self::Clean | Self::CleanAndLube => condition.dirt > 0 && !condition.blackpowder,
             Self::CleanBlackpowder | Self::CleanBlackpowderAndLube => condition.blackpowder,
             Self::Lubricate => condition.unlubricated,
+            // No condition holds it. See World::dusty.
+            Self::Wipe => false,
         }
     }
 }

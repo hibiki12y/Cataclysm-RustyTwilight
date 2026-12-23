@@ -370,7 +370,7 @@ impl Session<'_> {
                 let n = requirements(options[index].1).max(1);
                 menu.offset = (menu.offset + if key == 'a' { n - 1 } else { 1 }) % n;
             }
-            'w' | 'k' | 's' | 'j' | '1'..='4' => {
+            'w' | 'k' | 's' | 'j' | '1'..='5' => {
                 let next = match key {
                     'w' | 'k' => (index + count - 1) % count,
                     's' | 'j' => (index + 1) % count,

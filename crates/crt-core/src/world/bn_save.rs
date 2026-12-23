@@ -697,6 +697,10 @@ impl BnSave {
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
+                            && crate::world::items::native::dust::imported_faults_allowed(
+                                s,
+                                save.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_CLOG)
+                            )
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (s.magazine.is_none() || item.magazine.is_some()))
                         && (item.shield_side.is_none()

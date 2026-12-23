@@ -24,7 +24,10 @@ pub(super) use vars::MAX_STATE_BYTES;
 pub(super) use wear::read_shield_side;
 
 use super::StartingItem;
-use crate::{world::Item, Catalog, ItemDefinition};
+use crate::{
+    world::{items::native::dust::DUSTY, Item},
+    Catalog, ItemDefinition,
+};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -164,6 +167,7 @@ impl Inventory<'_> {
             return Ok(gear);
         }
         self.read_wear(&row, &mut gear)?;
+        self.read_dust(&row, raw, &mut gear);
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;
         self.read_food(&row, &mut gear)?;
@@ -190,6 +194,25 @@ impl Inventory<'_> {
             gear.charges = Some(fuel);
         }
         Ok(gear)
+    }
+
+    /// Keep "Dusty" of a gun or gun mod, also of one that CRT cannot use.
+    /// Not part of `unread_state`, which drops its record when the variables
+    /// are too long. `raw` is the object that has the faults.
+    fn read_dust(&self, row: &Row<'_>, raw: &Value, gear: &mut StartingItem) {
+        if self.dusty_object(row.def, row.kind, raw) {
+            let state = gear.native.get_or_insert_with(Default::default);
+            state.faults.insert(DUSTY.into());
+        }
+    }
+
+    /// Whether `raw`, a gun or gun mod of this type or a part inside it, has
+    /// the fault.
+    pub(super) fn dusty_object(&self, def: &ItemDefinition, kind: Item, raw: &Value) -> bool {
+        (matches!(def.kind.as_str(), "GUN" | "GUNMOD") || self.data.gun_mod_stats(kind).is_some())
+            && raw["faults"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|id| id == DUSTY))
     }
 
     /// A cell holds its charge as a nested stack of `battery` ammunition.
@@ -227,6 +250,9 @@ impl Inventory<'_> {
                     children(child)?.is_empty() && count(child)?.unwrap_or_default() == 0,
                     "unsupported loaded integral gunmod"
                 );
+                // It has no record of its own, so the gun gets the fault.
+                // BN's mend menu does the same.
+                self.read_dust(row, child, gear);
                 continue;
             }
             if self.data.gun_stats(row.kind).is_some()

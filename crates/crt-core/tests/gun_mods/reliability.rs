@@ -318,3 +318,55 @@ fn gun_reliability_manual_cycle_precedes_the_next_fault() {
     assert!(!condition(&w).spent);
     assert_eq!(w.shot_preview(TARGET).unwrap().move_cost, 75);
 }
+
+/// BN's "Dusty" has no effect. Fire twin rifles that differ only in it, with
+/// the same seeds, through normal shots, every failure and wear. After each
+/// trigger the whole saved games, random streams included, must be equal once
+/// the fault is taken out of the dusty one.
+#[test]
+fn a_dusty_gun_shoots_and_draws_like_a_clean_one() {
+    let cases: [(&str, u16, &[&str], &[&str], bool, u64); 7] = [
+        ("bp_223", 0, &[], &[], false, 1),
+        ("223", 10_000, &[], &[], false, 42),
+        ("223", 0, &[], &[], true, 7),
+        ("223", 0, &[], &[], false, 899),
+        ("bp_223", 0, &[], &[], false, 308),
+        ("223", 7150, &[], &["fault_gun_unlubricated"], false, 1),
+        ("223", 0, &[], &["fault_gun_chamber_spent"], false, 3),
+    ];
+    for (round, dirt, parts, faults, wet, seed) in cases {
+        let mut dusty_faults = faults.to_vec();
+        dusty_faults.push("fault_gun_clogged");
+        let mut plain = rifle(&source(round, dirt, parts, faults), wet);
+        let mut dusty = rifle(&source(round, dirt, parts, &dusty_faults), wet);
+        assert!(dusty.dusty(dusty.weapon_instance().unwrap()));
+        for trigger in 0..2 {
+            for w in [&mut plain, &mut dusty] {
+                if trigger == 0 {
+                    w.seed_combat(seed);
+                }
+            }
+            let outcomes = [plain.apply(Shoot(TARGET)), dusty.apply(Shoot(TARGET))];
+            assert_eq!(outcomes[0], outcomes[1], "{round} {dirt} {seed}");
+            let mut left = serde_json::to_value(dusty.snapshot().unwrap()).unwrap();
+            strip_dust(&mut left);
+            let right = serde_json::to_value(plain.snapshot().unwrap()).unwrap();
+            assert_eq!(left, right, "{round} {dirt} {seed}");
+        }
+        assert!(dusty.dusty(dusty.weapon_instance().unwrap()));
+    }
+}
+
+/// Remove the records that hold only the obsolete fault.
+fn strip_dust(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if fields.get("native") == Some(&json!({"faults":["fault_gun_clogged"]})) {
+                fields.remove("native");
+            }
+            fields.values_mut().for_each(strip_dust);
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(strip_dust),
+        _ => {}
+    }
+}

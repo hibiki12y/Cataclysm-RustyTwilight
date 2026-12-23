@@ -237,7 +237,14 @@ impl<'a> Mission<'a> {
                         && r.skill.is_none()
                         && r.practice == 0
                         && r.produced.is_empty()
-                        && (!r.completed || condition.is_some_and(|state| !method.applies(state)))
+                        && match method {
+                            crt_core::crafting::GunMaintenance::Wipe => {
+                                self.world.wipe_report_fits(r.item, r.completed)
+                            }
+                            _ =>
+                                !r.completed
+                                    || condition.is_some_and(|state| !method.applies(state)),
+                        }
                         && (!r.completed
                             || self
                                 .world

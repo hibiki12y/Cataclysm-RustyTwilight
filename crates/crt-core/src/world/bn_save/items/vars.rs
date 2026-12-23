@@ -133,7 +133,9 @@ impl Inventory<'_> {
     /// count cannot stand for it.
     pub(in crate::world::bn_save) fn keeps_state(&self, raw: &Value) -> Result<bool> {
         let row = Row::read(raw, self.data, self.native_world, 0)?;
-        let keeps = row.conjured().is_some() || self.unread(&row).any(|(_, text)| text.is_some());
+        let keeps = row.conjured().is_some()
+            || self.dusty_object(row.def, row.kind, raw)
+            || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
     }
 

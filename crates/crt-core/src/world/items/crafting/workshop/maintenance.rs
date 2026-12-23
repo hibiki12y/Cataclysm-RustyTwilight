@@ -1,7 +1,10 @@
 //! A maintenance activity never rolls a repair outcome, consumes a round,
 //! changes damage or creates a replacement gun.
 use super::{Consumption, ItemWork, Plan, RecipeCatalog, Task, Workshop, World};
-use crate::crafting::{GunMaintenance, GunService};
+use crate::{
+    crafting::{GunMaintenance, GunService},
+    world::gates::ITEMS_GUN_UPKEEP_CLOG,
+};
 use anyhow::{ensure, Context, Result};
 
 impl Workshop {
@@ -44,16 +47,18 @@ impl World<'_> {
         if !self.gun_maintenance_enabled() {
             return Vec::new();
         }
-        let Some(state) = self.gun_condition(id) else {
-            return Vec::new();
-        };
+        let state = self.gun_condition(id);
+        let dusty = self.in_wave(ITEMS_GUN_UPKEEP_CLOG) && self.dusty(id);
         self.map
             .catalog()
             .recipe_catalog()
             .expect("workshop catalog")
             .gun_methods
             .iter()
-            .filter(|(method, _)| method.applies(state))
+            .filter(|(&method, _)| match method {
+                GunMaintenance::Wipe => dusty,
+                _ => state.is_some_and(|state| method.applies(state)),
+            })
             .map(|(&method, service)| (method, service))
             .collect()
     }
@@ -91,8 +96,17 @@ impl World<'_> {
                 "return to the item work site"
             );
         }
-        let mut after = self.gun_condition(id).context("select a gun")?;
-        ensure!(method.applies(after), "gun does not have this fault");
+        let condition = if method == GunMaintenance::Wipe {
+            ensure!(
+                self.in_wave(ITEMS_GUN_UPKEEP_CLOG) && self.dusty(id),
+                "gun does not have this fault"
+            );
+            None
+        } else {
+            let condition = self.gun_condition(id).context("select a gun")?;
+            ensure!(method.applies(condition), "gun does not have this fault");
+            Some(condition)
+        };
         let service = recipes
             .gun_service(method)
             .context("unknown maintenance method")?;
@@ -108,31 +122,41 @@ impl World<'_> {
             use_items.components.iter().all(|part| part.id != id),
             "cannot consume the gun being maintained"
         );
-        match method {
-            GunMaintenance::Eject => after.spent = false,
-            GunMaintenance::Lubricate => after.unlubricated = false,
-            _ => {
-                after.dirt = 0;
-                after.blackpowder = false;
+        let task = match condition {
+            None => Task::Wipe,
+            Some(mut after) => {
+                match method {
+                    GunMaintenance::Eject => after.spent = false,
+                    GunMaintenance::Lubricate => after.unlubricated = false,
+                    GunMaintenance::Clean
+                    | GunMaintenance::CleanAndLube
+                    | GunMaintenance::CleanBlackpowder
+                    | GunMaintenance::CleanBlackpowderAndLube => {
+                        after.dirt = 0;
+                        after.blackpowder = false;
+                    }
+                    GunMaintenance::Wipe => unreachable!("wiping has no condition"),
+                }
+                if service.turns_unlubricated
+                    && !self
+                        .item_definition(target.kind)
+                        .expect("known gun")
+                        .flags
+                        .contains("NEEDS_NO_LUBE")
+                {
+                    after.unlubricated = true;
+                }
+                if service.also_lubricates {
+                    after.unlubricated = false;
+                }
+                Task::Maintain(after)
             }
-        }
-        if service.turns_unlubricated
-            && !self
-                .item_definition(target.kind)
-                .expect("known gun")
-                .flags
-                .contains("NEEDS_NO_LUBE")
-        {
-            after.unlubricated = true;
-        }
-        if service.also_lubricates {
-            after.unlubricated = false;
-        }
+        };
         Ok(Plan {
             total: service.moves,
             skill: None,
             use_items,
-            task: Task::Maintain(after),
+            task,
         })
     }
 }

@@ -24,7 +24,7 @@ mod liquids;
 mod loot;
 mod marks;
 mod modifications;
-mod native;
+pub(super) mod native;
 mod nesting;
 mod overflow;
 pub(super) use overflow::ItemDrop;

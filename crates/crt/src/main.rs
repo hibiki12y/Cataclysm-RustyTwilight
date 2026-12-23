@@ -2183,6 +2183,9 @@ fn gun_report(
                     (world.weapon_instance() == Some(id) && world.gun_support_available()).into();
             }
         }
+        if world.dusty(id) {
+            value["dusty"] = true.into();
+        }
         if let Some(stats) = world.fitted_gun_stats(id) {
             if let Some(state) = world.gun_condition(id) {
                 value["condition"] = serde_json::json!(state);

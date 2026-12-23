@@ -381,6 +381,7 @@ impl View {
                         Err(reason) => self.ranged_error(reason),
                     };
                     let mut hint = format!("{hint}   #{} {}", it.id, part.location);
+                    hint.push_str(self.dust_word(world.dusty(it.id)));
                     if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
                         hint.push_str(&format!("  {} {damage}/{limit}", tr("손상", "wear")));
                     }
@@ -467,7 +468,8 @@ impl View {
                 format!("{prefix}{name}{cost}")
             } else {
                 let note = self.note(world, it.id);
-                format!("{action} ×{count}  {time}   #{}  {name}{note}", it.id)
+                let dust = self.dust_word(world.dusty(it.id));
+                format!("{action} ×{count}  {time}   #{}  {name}{dust}{note}", it.id)
             }
         } else if let Some(id) = menu.id {
             format!("#{id}   {}", tr("목록에 없는 번호", "ID outside this list"))

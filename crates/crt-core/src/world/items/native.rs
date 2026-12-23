@@ -12,12 +12,16 @@
 //!
 //! Packs with different records do not merge, as in item::stacks_with.
 
+pub(in crate::world) mod dust;
 mod labels;
 mod taint;
 mod timers;
 mod wear;
 
-use super::{super::FADED_LIMIT, World};
+use super::{
+    super::{gates::ITEMS_GUN_UPKEEP_CLOG, FADED_LIMIT},
+    World,
+};
 use crate::{
     character::{NativeItemState, StartingItem},
     Item, MOVES_PER_TURN,
@@ -227,9 +231,9 @@ impl World<'_> {
         change(&mut state);
         let state = state.nonempty();
         ensure!(
-            state
-                .as_ref()
-                .map_or(true, |s| s.valid() && s.magazine.is_none()),
+            state.as_ref().map_or(true, |s| s.valid()
+                && s.magazine.is_none()
+                && dust::faults_allowed(s, self.in_wave(ITEMS_GUN_UPKEEP_CLOG))),
             "invalid item state"
         );
         if self.instance(id).is_some() {
