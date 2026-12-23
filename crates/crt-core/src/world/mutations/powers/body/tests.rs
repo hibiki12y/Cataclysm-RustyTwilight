@@ -58,3 +58,29 @@ fn wings_and_falls() {
         harm(&mut jumper(&[], older))
     );
 }
+
+/// Folded butterfly wings draw whether they break the fall. That draw must not
+/// move the stream of the doses, or a save with a dose history does not load.
+#[test]
+fn butterfly_fall_of_a_history_loads() {
+    let make = || {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+            .unwrap();
+        w.enable_mutations(&["WINGS_BUTTERFLY"]).unwrap();
+        w.enable_mutation_progression().unwrap();
+        w
+    };
+    let mut w = make();
+    harm(&mut w);
+    let saved = w.snapshot().unwrap();
+    let mut fresh = make();
+    fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+}

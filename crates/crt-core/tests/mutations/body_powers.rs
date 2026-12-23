@@ -89,7 +89,7 @@ fn stored(w: &World) -> i32 {
 }
 
 /// Switch both grazing powers on and eat along the row: brush gives 174 kcal
-/// and grass 70, each takes four seconds, and the ground is grazed down one
+/// and grass 70, each takes six and a half seconds, and the ground is grazed down one
 /// step as in BN.
 #[test]
 fn grazing_eats_the_ground() {
@@ -108,8 +108,9 @@ fn grazing_eats_the_ground() {
         let (food, time) = (stored(&w), w.elapsed_moves());
         assert_eq!(w.graze().unwrap(), meal);
         assert_eq!(ground(&w, x), after);
-        let paid = 40_000u64.div_ceil(u64::from(w.speed()));
-        assert!(paid.abs_diff(w.elapsed_moves() - time) <= 20, "400 moves");
+        // 400 moves to tear it off and 250 to eat it, as BN's eat does.
+        let paid = 65_000u64.div_ceil(u64::from(w.speed()));
+        assert!(paid.abs_diff(w.elapsed_moves() - time) <= 20, "650 moves");
         assert!((stored(&w) - food - kcal).abs() <= 10, "{x}");
         if x == 2 {
             walk_to(&mut w, 3);
@@ -138,16 +139,18 @@ fn a_ruminant_leaves_the_grass() {
     assert_eq!(save(&w), before);
 }
 
-/// Stand by the poppy. Without a proboscis nothing happens; with it the drink
-/// takes thirty seconds, gives 130 kcal, adds 20 fatigue and a painkiller of
-/// seven minutes. Winter kills the flower.
+/// Stand by the poppy. Without a beak or proboscis nothing happens; with one
+/// the drink takes thirty seconds, adds 20 fatigue and a painkiller of seven
+/// minutes. Nectar is a food in BN: a beak eats it (130 kcal and 450 moves
+/// more), a proboscis takes only drinks and gets nothing. Winter kills the
+/// flower.
 #[test]
 fn poppy_nectar() {
     for id in ["PROBOSCIS", "BEAK_HUM"] {
-        let power = if id == "PROBOSCIS" {
-            BodyPower::Proboscis
+        let (power, kcal, moves) = if id == "PROBOSCIS" {
+            (BodyPower::Proboscis, 0, 300_000u64)
         } else {
-            BodyPower::BeakHum
+            (BodyPower::BeakHum, 130, 345_000)
         };
         let mut w = new(&[id]);
         set_needs(&mut w, |n| fill(n, 5000));
@@ -159,9 +162,10 @@ fn poppy_nectar() {
         let fatigue = w.needs().unwrap().fatigue;
         let report = w.drink_nectar(at(8, 1)).unwrap();
         assert!(report.poppy);
-        let paid = 300_000u64.div_ceil(u64::from(w.speed()));
+        assert_eq!(report.refused, kcal == 0);
+        let paid = moves.div_ceil(u64::from(w.speed()));
         assert!(paid.abs_diff(w.elapsed_moves() - time) <= 100, "30 seconds");
-        assert!((stored(&w) - food - 130).abs() <= 10);
+        assert!((stored(&w) - food - kcal).abs() <= 10, "{id}");
         assert!((20..=22).contains(&(w.needs().unwrap().fatigue - fatigue)));
         let dose = w.native_modifiers().find(|m| m.id == "pkill2");
         assert!(dose.is_some(), "the poppy dulls pain");
@@ -326,7 +330,8 @@ fn shell_changes_and_stays() {
     assert_eq!(fresh.shell_form(), Some(ShellForm::Chimera));
     fresh.morph_shell().unwrap();
     assert_eq!(fresh.shell_form(), Some(ShellForm::Subdermal));
-    assert!(save(&fresh)["mutations"].get("body").is_none());
+    let body = save(&fresh)["mutations"]["body"].clone();
+    assert!(body.get("morphed").is_none() && body["changes"] == json!([0, 100]));
     let mut bad = save(&w);
     bad["mutations"]["body"]["morphed"] = json!(["GILLS"]);
     assert!(restore(&mut fresh, bad).is_err());
@@ -346,4 +351,119 @@ fn earlier_campaigns_do_not_change() {
     assert!(!w.antennae_sense(at(1, 1)));
     w.apply(Wait);
     assert!(save(&w)["mutations"].get("body").is_none());
+}
+
+/// `land` with the mutation history of a campaign: a load replays every dose.
+fn evolved(traits: &[&str], seed: u64) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".P"], "fill_ter": "t_floor",
+        "terrain": {"P": "t_grass"}, "furniture": {"P": "f_mutpoppy"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(real()).unwrap(), at(0, 0)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(real())).unwrap();
+    w.seed_combat(seed);
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_disease_progression().unwrap();
+    w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    w.enable_mutations(traits).unwrap();
+    w.enable_mutation_progression().unwrap();
+    w.enable_mutation_powers().unwrap();
+    w
+}
+
+fn reloads(w: &World, traits: &[&str], seed: u64) {
+    let mut fresh = evolved(traits, seed);
+    restore(&mut fresh, save(w)).unwrap();
+    assert_eq!(save(&fresh), save(w));
+}
+
+/// The addiction draw of the poppy must not move the stream of the doses, or
+/// the load, which replays the doses, refuses the save.
+#[test]
+fn poppy_save_of_a_history_loads() {
+    for (id, power) in [
+        ("PROBOSCIS", BodyPower::Proboscis),
+        ("BEAK_HUM", BodyPower::BeakHum),
+    ] {
+        let mut w = evolved(&[id], 42);
+        set_needs(&mut w, |n| fill(n, 5000));
+        w.toggle_body_power(power).unwrap();
+        w.drink_nectar(at(1, 0)).unwrap();
+        reloads(&w, &[id], 42);
+    }
+}
+
+/// Take serum in the chimera form, where skin mutations are allowed, and in
+/// the other form. After each step the save must load: the replay needs the
+/// form that the armor had at each dose.
+#[test]
+fn doses_in_both_forms_load() {
+    let traits = ["SUBDERMALARMOR"];
+    let mut skins = 0;
+    for seed in 1..=8 {
+        let mut w = evolved(&traits, seed);
+        let data = w.map().catalog();
+        w.give_starting_item(data.item_kind("syringe").unwrap())
+            .unwrap();
+        let serum = data.item_kind("iv_mutagen_raptor").unwrap();
+        let doses: Vec<_> = (0..6)
+            .map(|_| w.give_starting_injection(serum).unwrap())
+            .collect();
+        for (i, dose) in doses.into_iter().enumerate() {
+            if i % 2 == 0 {
+                w.morph_shell().unwrap();
+                reloads(&w, &traits, seed);
+            }
+            w.inject_mutagen(dose).unwrap();
+            reloads(&w, &traits, seed);
+        }
+        skins += w
+            .mutations()
+            .filter(|m| m.id != "SUBDERMALARMOR" && m.types.contains("SKIN"))
+            .count();
+        // Back to the first form with what was gained in the other one.
+        if w.shell_form() == Some(ShellForm::Chimera) {
+            w.morph_shell().unwrap();
+            reloads(&w, &traits, seed);
+        }
+        assert_eq!(w.shell_form(), Some(ShellForm::Subdermal));
+    }
+    assert!(skins > 0, "no dose gave a skin in the chimera form");
+}
+
+/// A proboscis takes no grass, but BN tears it off all the same.
+#[test]
+fn a_proboscis_grazes_for_nothing() {
+    let mut w = new(&["GRAZER", "PROBOSCIS"]);
+    set_needs(&mut w, |n| fill(n, 5000));
+    w.toggle_body_power(BodyPower::Grazer).unwrap();
+    assert!(w.graze_refused());
+    let (food, time) = (stored(&w), w.elapsed_moves());
+    w.graze().unwrap();
+    assert_eq!(ground(&w, 0), "t_grass_long");
+    assert!(food - stored(&w) <= 10 && stored(&w) <= food);
+    let paid = 40_000u64.div_ceil(u64::from(w.speed()));
+    assert!(paid.abs_diff(w.elapsed_moves() - time) <= 20, "400 moves");
+}
+
+/// A gas mask covers the mouth, so no nectar can be drunk through it.
+#[test]
+fn a_mask_stops_the_drink() {
+    let mut w = new(&["BEAK_HUM"]);
+    set_needs(&mut w, |n| fill(n, 5000));
+    w.toggle_body_power(BodyPower::BeakHum).unwrap();
+    walk_to(&mut w, 7);
+    assert!(w.nectar_ready(at(8, 1)));
+    let kind = w.map().catalog().item_kind("mask_gas").unwrap();
+    let mask = w.give_starting_item(kind).unwrap();
+    assert_eq!(
+        w.apply(crt_core::Action::ToggleInstance(mask)),
+        Outcome::Worn(kind)
+    );
+    let refusal = w.nectar_refusal(at(8, 1)).unwrap_err().to_string();
+    assert_eq!(refusal, "something covers your mouth");
 }

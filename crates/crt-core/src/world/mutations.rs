@@ -471,7 +471,7 @@ impl<'a> World<'a> {
             "lost imported mutation prerequisites"
         );
         ensure!(next.powered == saved.powered, "missing powered trait");
-        saved.body.check()?;
+        saved.body.check(self.elapsed_moves)?;
         ensure!(
             next.body == saved.body
                 && (saved.body.is_empty() || self.in_wave(gates::SM_MUTATION_BODY_POWERS)),

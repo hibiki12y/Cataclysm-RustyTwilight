@@ -16,6 +16,9 @@ use crate::{
     },
 };
 
+const REFUSED_KO: &str = "몸이 그것을 받아들이지 않습니다.";
+const REFUSED_EN: &str = "Ugh, your body will not take that!";
+
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
     key: None,
@@ -48,7 +51,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             tell(game, "갑각이 바뀝니다.", "Your armor changes.");
         }
         (GRAZE, Deed::Act('.')) => {
+            let refused = world.graze_refused();
             let (ko, en) = match world.graze()? {
+                _ if refused => (REFUSED_KO, REFUSED_EN),
                 Meal::Grass => ("풀을 뜯어먹었습니다.", "You eat the grass."),
                 Meal::Underbrush => ("덤불을 먹었습니다.", "You eat the underbrush."),
             };
@@ -91,7 +96,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 
 fn drink(game: &mut Session, at: Point) -> Result<()> {
     let report = game.mission.world.drink_nectar(at)?;
-    let (ko, en) = if report.poppy {
+    let (ko, en) = if report.refused {
+        (REFUSED_KO, REFUSED_EN)
+    } else if report.poppy {
         ("몽롱한 꿀을 마셨습니다.", "You slowly suck up the nectar.")
     } else {
         ("꿀을 마셨습니다.", "You drink some nectar.")

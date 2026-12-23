@@ -285,12 +285,17 @@ impl Mutations {
         };
         let mut check = self.clone();
         let mut previous = None;
+        let mut changes = saved.body.changes().iter().copied().peekable();
         for event in events {
             ensure!(
                 event.at < elapsed && previous.map_or(true, |at| event.at > at),
                 "invalid mutation history time"
             );
             previous = Some(event.at);
+            // A dose acts on the form that the armor had then.
+            while let Some(at) = changes.next_if(|&at| at < event.at) {
+                check.change_shell(data, at)?;
+            }
             let def = data.item_definition(&event.item).context("unknown dose")?;
             ensure!(check.accepts_mutagen(), "mutagen rejected by survivor");
             if let Some(target) = &event.target {
@@ -304,8 +309,12 @@ impl Mutations {
                 check.oral(data, def.mutagen.as_ref().context("not a mutagen")?);
             }
         }
+        for at in changes {
+            check.change_shell(data, at)?;
+        }
         ensure!(
-            check.rolls == saved.rolls
+            check.body.same_shell(&saved.body)
+                && check.rolls == saved.rolls
                 && check.acquired == saved.acquired
                 && check.imported == saved.imported,
             "inconsistent mutation history"

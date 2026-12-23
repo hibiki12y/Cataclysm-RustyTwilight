@@ -9,8 +9,9 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use super::super::super::{gates, Dose, World};
-use crate::{Cell, NeedsRates, Point, MOVES_PER_TURN};
+use super::super::super::{consumption::Serving, gates, Dose, World};
+use super::super::Mutations;
+use crate::{random::Random, Catalog, Cell, Item, NeedsRates, Point, MOVES_PER_TURN};
 
 const SUBDERMAL: &str = "SUBDERMALARMOR";
 const CHIMERA: &str = "CHIMERAARMOR";
@@ -115,6 +116,9 @@ pub struct NectarReport {
     /// The one in twenty draw of a painkiller addiction came up. BN adds one
     /// level of `PKILLER`; CRT has no addictions yet.
     pub addicted: bool,
+    /// The body did not take the nectar, as with a proboscis: it is not a
+    /// drink. The time passed all the same.
+    pub refused: bool,
 }
 
 /// The saved part. Both sets stay empty for a game without these powers.
@@ -127,6 +131,14 @@ pub(in crate::world) struct BodyState {
     /// The form of the armor that the history holds, if it shows the other.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     morphed: BTreeSet<String>,
+    /// When the armor changed its form, in order. A replayed dose history
+    /// needs the form of each dose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<u64>,
+    /// The draws of these powers. The mutation stream belongs to the doses,
+    /// and a replayed history must end on its saved state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rolls: Option<Random>,
 }
 
 fn partner(id: &str) -> Option<&'static str> {
@@ -139,14 +151,25 @@ fn partner(id: &str) -> Option<&'static str> {
 
 impl BodyState {
     pub(in crate::world) fn is_empty(&self) -> bool {
-        self.on.is_empty() && self.morphed.is_empty()
+        self.on.is_empty()
+            && self.morphed.is_empty()
+            && self.changes.is_empty()
+            && self.rolls.is_none()
     }
 
-    /// While a history is replayed, stand for a changed armor with the form
-    /// that forbids less. Otherwise a mutation that the survivor gained in
-    /// that form would be refused.
+    pub(in crate::world) fn changes(&self) -> &[u64] {
+        &self.changes
+    }
+
+    pub(in crate::world) fn same_shell(&self, other: &Self) -> bool {
+        self.morphed == other.morphed && self.changes == other.changes
+    }
+
+    /// While the gained mutations are replayed, stand for an armor that has
+    /// changed with the form that forbids less. Otherwise a mutation that the
+    /// survivor gained in that form would be refused.
     pub(in crate::world) fn replaying(&self, active: &mut BTreeSet<String>) {
-        if !self.morphed.is_empty() && (active.remove(SUBDERMAL) || active.contains(CHIMERA)) {
+        if !self.changes.is_empty() && (active.remove(SUBDERMAL) || active.contains(CHIMERA)) {
             active.insert(CHIMERA.into());
         }
     }
@@ -158,18 +181,22 @@ impl BodyState {
         held: impl Fn(&str) -> bool,
     ) {
         self.morphed.retain(|id| partner(id).is_some() && held(id));
-        for id in &self.morphed {
-            active.remove(id);
-            active.remove(CHIMERA);
-            active.remove(SUBDERMAL);
-            active.extend(partner(id).map(String::from));
+        if let Some(shell) = [SUBDERMAL, CHIMERA].into_iter().find(|id| held(id)) {
+            let forms = [active.remove(SUBDERMAL), active.remove(CHIMERA)];
+            if forms.contains(&true) {
+                let other = partner(shell).filter(|_| self.morphed.contains(shell));
+                active.insert(other.unwrap_or(shell).into());
+            }
         }
         self.on.retain(|id| active.contains(id));
     }
 
-    pub(in crate::world) fn check(&self) -> Result<()> {
+    pub(in crate::world) fn check(&self, elapsed: u64) -> Result<()> {
         ensure!(
             self.morphed.len() <= 1
+                && (self.morphed.is_empty() || !self.changes.is_empty())
+                && self.changes.windows(2).all(|w| w[0] < w[1])
+                && self.changes.last().map_or(true, |&at| at < elapsed)
                 && self
                     .on
                     .iter()
@@ -177,6 +204,28 @@ impl BodyState {
             "invalid body powers"
         );
         Ok(())
+    }
+}
+
+impl Mutations {
+    /// Change the armor at the time `at`, in play or in a replayed history.
+    pub(in crate::world) fn change_shell(&mut self, data: &Catalog, at: u64) -> Result<()> {
+        let shown = [SUBDERMAL, CHIMERA]
+            .into_iter()
+            .find(|&id| self.active.contains(id))
+            .context("no changing armor")?;
+        let held = partner(shown).expect("a form");
+        if !self.body.morphed.remove(held) {
+            self.body.morphed.insert(shown.into());
+        }
+        self.body.changes.push(at);
+        self.update(data);
+        Ok(())
+    }
+
+    fn body_draw(&mut self, sides: u64) -> u64 {
+        let seed = Random(self.rolls.0 ^ 0x626f_6479);
+        self.body.rolls.get_or_insert(seed).below(sides)
     }
 }
 
@@ -253,23 +302,15 @@ impl<'a> World<'a> {
     /// BN `transform`: change one armor for the other. It costs 100 moves.
     pub fn morph_shell(&mut self) -> Result<()> {
         ensure!(self.hp > 0, "nobody is left to change");
-        let shown = match self.shell_form().context("no changing armor")? {
-            ShellForm::Subdermal => SUBDERMAL,
-            ShellForm::Chimera => CHIMERA,
-        };
+        self.shell_form().context("no changing armor")?;
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
         let data = next.map.catalog();
         let moves = next.elapsed_cost(MORPH_MOVES);
+        let at = next.elapsed_moves;
         let state = next.mutations.as_mut().context("mutations disabled")?;
-        let back = partner(shown).expect("a form");
-        if !state.body.morphed.remove(back) {
-            state.body.morphed.insert(shown.into());
-        }
-        state.active.remove(shown);
-        state.active.insert(back.into());
-        state.update(data);
+        state.change_shell(data, at)?;
         next.resize_mutation_health();
         next.displace_mutation_gear();
         next.invalidate_visibility();
@@ -340,13 +381,35 @@ impl<'a> World<'a> {
         let at = next.player;
         next.edit_site(at, cell);
         let kind = data.item_kind(meal.item()).context("no such food")?;
-        let stats = next.serving_stats(kind, true).context("no such food")?;
-        next.ingest_serving(kind, stats, 0);
-        let moves = next.elapsed_cost(GRAZE_MOVES);
+        let (meal_moves, _) = next.eat_from_plant(kind)?;
+        let moves = next.elapsed_cost(GRAZE_MOVES + meal_moves);
         next.advance_time(moves)?;
         next.observe();
         *self = next;
         Ok(meal)
+    }
+
+    /// BN `Character::eat` of what a plant gives: the moves of the meal and
+    /// whether the body took it. A refused meal costs no time of its own.
+    fn eat_from_plant(&mut self, kind: Item) -> Result<(u32, bool)> {
+        let stats = self.serving_stats(kind, true).context("no such food")?;
+        if self.refusal(&Serving::fresh(kind, stats, 0)).is_some() {
+            return Ok((0, false));
+        }
+        let moves = self.consume_moves(kind);
+        self.ingest_serving(kind, stats, 0);
+        Ok((moves, true))
+    }
+
+    /// Whether the body would not take what grazing here eats.
+    pub fn graze_refused(&self) -> bool {
+        self.graze_preview().is_ok_and(|meal| {
+            let kind = self.map.catalog().item_kind(meal.item());
+            kind.and_then(|kind| Some((kind, self.serving_stats(kind, true)?)))
+                .is_some_and(|(kind, stats)| {
+                    self.refusal(&Serving::fresh(kind, stats, 0)).is_some()
+                })
+        })
     }
 
     /// The season, spring being 0.
@@ -407,9 +470,10 @@ impl<'a> World<'a> {
             "you are too full to drink"
         );
         let masked = self.worn_armor_ids().any(|id| {
-            self.instance(id)
-                .and_then(|i| self.armor_stats(i.kind))
-                .is_some_and(|a| a.covers_mouth())
+            self.instance(id).is_some_and(|i| {
+                self.respirator(i.kind).is_some()
+                    || self.armor_stats(i.kind).is_some_and(|a| a.covers_mouth())
+            })
         });
         ensure!(!masked, "something covers your mouth");
         Ok(())
@@ -421,14 +485,15 @@ impl<'a> World<'a> {
         let mut report = NectarReport {
             poppy: self.nectar_plant(at) == Some(true),
             addicted: false,
+            refused: false,
         };
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
         let data = next.map.catalog();
         let kind = data.item_kind("nectar").context("no nectar")?;
-        let stats = next.serving_stats(kind, true).context("no nectar")?;
-        next.ingest_serving(kind, stats, 0);
+        let (meal_moves, taken) = next.eat_from_plant(kind)?;
+        report.refused = !taken;
         if report.poppy {
             let needs = next.needs.as_mut().context("no needs")?;
             needs.fatigue = needs.fatigue.saturating_add(POPPY_FATIGUE);
@@ -440,9 +505,9 @@ impl<'a> World<'a> {
                 })?;
             }
             let state = next.mutations.as_mut().context("mutations disabled")?;
-            report.addicted = state.rolls.below(POPPY_ADDICTION_ODDS) == 0;
+            report.addicted = state.body_draw(POPPY_ADDICTION_ODDS) == 0;
         }
-        let moves = next.elapsed_cost(NECTAR_MOVES);
+        let moves = next.elapsed_cost(NECTAR_MOVES + meal_moves);
         next.advance_time(moves)?;
         next.observe();
         *self = next;
@@ -531,7 +596,7 @@ impl<'a> World<'a> {
             && self
                 .mutations
                 .as_mut()
-                .is_some_and(|s| s.rolls.below(2) == 0)
+                .is_some_and(|s| s.body_draw(2) == 0)
     }
 }
 
