@@ -1,6 +1,9 @@
 //! Reuse the crafting planner for BN install, removal and repair materials.
 //! A successful operation consumes the base item only on installation.
-use super::{Vehicle, VehicleCatalog, VehiclePart, VehicleReport, World, MAX_PARTS};
+use super::{
+    PartDefinition, TurretRef, Vehicle, VehicleCatalog, VehiclePart, VehicleReport, World,
+    MAX_PARTS,
+};
 use crate::{
     catalog::duration,
     crafting::{Component, RecipeCatalog},
@@ -123,6 +126,10 @@ impl World<'_> {
         let mut next = self.clone();
         let mut report = VehicleReport::default();
         let mut recover = false;
+        let turrets = self.turrets_enabled();
+        // The mounted gun is the item of a turret part, with all it holds.
+        let mut mounted = None;
+        let mut released = None;
         match work {
             Install { part, .. } => {
                 ensure!(
@@ -155,13 +162,27 @@ impl World<'_> {
                         v.cooling_parts.insert(v.parts.len());
                     }
                 }
+                if turrets {
+                    check_turret_mount(&v, data, def, offset)?;
+                }
                 v.parts.push(new);
                 ensure!(!frame || v.connected(), "detached frame");
-                requirements.components.push(vec![Component {
-                    id: def.item.clone(),
-                    count: 1,
-                    recoverable: false,
-                }]);
+                if turrets && def.flags.contains("TURRET") {
+                    let kind = self.map.catalog().item_kind(&def.item);
+                    let gun = self.instances().find(|it| {
+                        Some(it.kind) == kind
+                            && !it.equipped
+                            && it.position.map_or(true, |p| self.can_access_items(p))
+                    });
+                    let gun = gun.with_context(|| format!("missing {}", def.item))?;
+                    mounted = Some((v.parts.len() - 1, gun.id));
+                } else {
+                    requirements.components.push(vec![Component {
+                        id: def.item.clone(),
+                        count: 1,
+                        recoverable: false,
+                    }]);
+                }
                 if self
                     .map
                     .catalog()
@@ -207,9 +228,19 @@ impl World<'_> {
                     self.cargo_volume(&v).is_some_and(|n| n <= v.storage(data)),
                     "empty cargo before removal"
                 );
+                ensure!(
+                    !(turrets
+                        && def.flags.contains("TURRET_MOUNT")
+                        && v.parts.iter().any(|p| p.offset == offset
+                            && data.parts()[&p.part].flags.contains("TURRET"))),
+                    "remove dependents first"
+                );
                 if old.hp > 0 {
                     ensure!(self.can_drop_at(self.player), "no room for removed part");
-                    recover = true;
+                    match World::turret_gun_of(&old) {
+                        Some(gun) => released = Some((v.zone.clone(), gun)),
+                        None => recover = true,
+                    }
                 }
             }
             Repair(i) => {
@@ -219,6 +250,13 @@ impl World<'_> {
         }
         next.consume_requirements(recipes, &requirements, 1)?;
         *next.vehicle_mut(id) = v;
+        if let Some((part, gun)) = mounted {
+            next.mount_gun(TurretRef { vehicle: id, part }, gun)?;
+        }
+        if let Some((zone, gun)) = released {
+            next.drop_stored_items(&zone, self.player, std::iter::once(gun));
+            report.produced.push(gun);
+        }
         next.refresh_vehicle_sight();
         next.reset_aim();
         next.advance_time(moves.max(1))?;
@@ -229,4 +267,36 @@ impl World<'_> {
         *self = next;
         Ok(report)
     }
+}
+
+/// BN's mount rules for turrets (`veh_interact` and `vehicle::can_mount`).
+fn check_turret_mount(
+    v: &Vehicle,
+    data: &VehicleCatalog,
+    new: &PartDefinition,
+    offset: [i16; 2],
+) -> Result<()> {
+    let here = |flag: &str| {
+        v.parts
+            .iter()
+            .any(|p| p.offset == offset && data.parts()[&p.part].flags.contains(flag))
+    };
+    if new.flags.contains("TURRET") {
+        ensure!(
+            v.working(data)
+                .any(|(p, d)| p.offset == offset && d.flags.contains("TURRET_MOUNT")),
+            "missing support"
+        );
+        ensure!(!here("TURRET"), "mount occupied");
+    }
+    ensure!(
+        !(new.flags.contains("TURRET_MOUNT") && here("TURRET_MOUNT")),
+        "mount occupied"
+    );
+    ensure!(
+        !((new.flags.contains("TURRET_CONTROLS") || new.flags.contains("LASER_DESIGNATOR"))
+            && here("MANUAL")),
+        "no controls on a manual turret"
+    );
+    Ok(())
 }

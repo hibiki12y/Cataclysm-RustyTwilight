@@ -153,6 +153,11 @@ impl<'a> World<'a> {
             .collect()
     }
 
+    /// The issued gun of a turret part.
+    pub(super) fn turret_gun_of(part: &VehiclePart) -> Option<u64> {
+        part.systems.turret.as_ref().map(|t| t.gun)
+    }
+
     fn turret_part(&self, at: TurretRef) -> Result<(&Vehicle, &VehiclePart), TurretFault> {
         let turrets = self.vehicle_turrets(at.vehicle);
         if !turrets.contains(&at) {

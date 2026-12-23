@@ -622,6 +622,14 @@ impl World<'_> {
                     && self.boarded_vehicle().map(|v| v.id) != Some(id),
                 "vehicle has a driver, cargo or motion"
             );
+            let guns: Vec<_> = v
+                .parts
+                .iter()
+                .filter_map(|p| Some(p.systems.turret.as_ref()?.gun))
+                .collect();
+            for gun in guns {
+                self.discard_cargo_item(gun);
+            }
             self.vehicle_mut(id).parts.clear();
         }
         for (&id, model) in edits {
