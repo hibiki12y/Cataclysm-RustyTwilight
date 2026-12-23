@@ -383,3 +383,33 @@ fn a_death_leaves_blood() {
     kill(&mut w);
     assert!(w.field_at(p(1), FieldKind::Blood) > 0);
 }
+
+/// Only an IRRADIATED species gives a dose with its blows, and a game of the
+/// last release gives none.
+#[test]
+fn an_irradiated_blow_leaves_a_dose() {
+    let dose = |wave: Wave, id: &str| {
+        (0..6)
+            .map(|seed| {
+                let mut w = empty(real());
+                w.enable_wave(wave).unwrap();
+                w.set_survivor(Survivor::new(real())).unwrap();
+                w.enable_injuries().unwrap();
+                w.seed_combat(seed);
+                w.enable_combat().unwrap();
+                w.enable_environment(Calendar::default(), 9).unwrap();
+                w.enable_radiation(0).unwrap();
+                w.spawn_monster(p(1), id).unwrap();
+                for _ in 0..30 {
+                    w.apply(Action::Wait);
+                }
+                let dose = w.exposure().unwrap().radiation;
+                u32::from(dose)
+            })
+            .sum::<u32>()
+    };
+    assert!(dose(Wave::CURRENT, "mon_zombie_radiation_1") > 0);
+    assert_eq!(dose(Wave::CURRENT, "mon_zombie"), 0);
+    let old = Wave::of_release("0.209.0").unwrap();
+    assert_eq!(dose(old, "mon_zombie_radiation_1"), 0);
+}
