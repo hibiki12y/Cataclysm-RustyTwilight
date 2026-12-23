@@ -46,6 +46,8 @@ mod traps;
 pub use traps::{TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, WheelHit};
 pub mod vehicles;
 mod wear;
+pub mod work;
+mod worksite;
 mod zones;
 
 use anyhow::{ensure, Context, Result};

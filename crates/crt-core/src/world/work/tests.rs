@@ -1,0 +1,205 @@
+use serde_json::json;
+
+use super::*;
+use crate::{Calendar, Cell, Map, Wave};
+
+const HOME: Point = Point { x: 1, y: 1 };
+const HEAP: Point = Point { x: 2, y: 1 };
+
+/// Clearing rubble, as a later package writes it: one entry and its functions.
+const CLEAR: Job = Job {
+    id: "clear_rubble",
+    wave: 2,
+    name: ("잔해 치우기", "Clear rubble"),
+    activity: Some("ACT_CLEAR_RUBBLE"),
+    tools: &[Tool::Quality("DIG", 2), Tool::Action("CLEAR_RUBBLE")],
+    interruption: Interruption::Resume,
+    choices: |world, _, target| {
+        rubble(world, target)
+            .then(Choice::default)
+            .into_iter()
+            .collect()
+    },
+    plan: |world, order| {
+        if !rubble(world, &order.target) {
+            return Err(Words::new(
+                "치울 잔해가 없습니다.",
+                "There is no rubble here.",
+            ));
+        }
+        Ok(Plan {
+            moves: 250,
+            ..Plan::default()
+        })
+    },
+    turn: |_, work| {
+        let turns = work.notes.as_u64().unwrap_or(0) + 1;
+        work.notes = turns.into();
+        Ok(Flow::Go)
+    },
+    finish: |world, work| {
+        let Target::Square(at) = work.order.target else {
+            bail!("rubble lies on a square");
+        };
+        let mut cell = world.work_square(at)?;
+        cell.furniture = None;
+        world.edit_site(at, cell);
+        Ok(Finish {
+            said: vec![Words::new("잔해를 치웠습니다.", "You clear up the rubble.")],
+            ..Finish::default()
+        })
+    },
+    check: |_, work| {
+        let turns = work.notes.as_u64().unwrap_or(0);
+        ensure!(turns == u64::from(work.worked / 100), "invalid rubble work");
+        Ok(())
+    },
+    ..Job::PLAIN
+};
+
+fn rubble(world: &World<'_>, target: &Target) -> bool {
+    let Target::Square(at) = *target else {
+        return false;
+    };
+    let furniture = world.map.at(at).and_then(|cell| cell.furniture);
+    furniture.is_some_and(|f| f.site.examine.as_deref() == Some("rubble"))
+}
+
+fn yard() -> World<'static> {
+    let data = crate::catalog::checkout::data();
+    let cell = Cell {
+        terrain: data.terrain("t_dirt").unwrap(),
+        furniture: None,
+    };
+    let mut cells = vec![cell; 9];
+    cells[5].furniture = data.furniture("f_rubble");
+    let mut world = World::new(Map::from_cells(data, 3, 3, cells), HOME).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    world
+}
+
+fn order(target: Target) -> Order {
+    Order {
+        worker: Worker::Survivor,
+        target,
+        pick: String::new(),
+        tool: None,
+        answer: Answer::None,
+    }
+}
+
+/// One entry from the menu to its effect, with a save after the first turn.
+/// The functions are called in the order that `Job` promises, because the
+/// engine is not written yet. The saved copy must end in the same game.
+#[test]
+fn one_entry_describes_a_whole_job() {
+    let mut world = yard();
+    let clear = order(Target::Square(HEAP));
+    let choices = |target: &Target| (CLEAR.choices)(&world, Worker::Survivor, target);
+    assert_eq!(choices(&clear.target), [Choice::default()]);
+    assert!(choices(&Target::Square(HOME)).is_empty());
+    let refused = (CLEAR.plan)(&world, &order(Target::Square(HOME))).unwrap_err();
+    assert_eq!(refused.en, "There is no rubble here.");
+
+    let plan = (CLEAR.plan)(&world, &clear).unwrap();
+    let mut work = Work::new(&world, &CLEAR, clear.clone(), &plan);
+    (CLEAR.start)(&mut world, &mut work).unwrap();
+    assert_eq!((CLEAR.ready)(&world, &work), Ok(()));
+    work.worked = 100;
+    assert_eq!((CLEAR.turn)(&mut world, &mut work).unwrap(), Flow::Go);
+
+    let saved = serde_json::to_string(&work).unwrap();
+    let mut copy: Work = serde_json::from_str(&saved).unwrap();
+    assert_eq!(copy, work);
+    assert_eq!(copy.remaining(), 150);
+    assert!(copy.continues(CLEAR.id, &clear));
+    (CLEAR.check)(&world, &copy).unwrap();
+    copy.worked = 200;
+    assert!((CLEAR.check)(&world, &copy).is_err());
+    (CLEAR.turn)(&mut world, &mut copy).unwrap();
+    (CLEAR.check)(&world, &copy).unwrap();
+
+    let done = (CLEAR.finish)(&mut world, &mut copy).unwrap();
+    assert_eq!((done.said.len(), done.next), (1, None));
+    assert!(world.map.at(HEAP).unwrap().furniture.is_none());
+}
+
+/// Nothing in play has jobs yet. The calls refuse and the game stays the same.
+#[test]
+fn the_gate_is_closed() {
+    let mut world = yard();
+    let clear = order(Target::Square(HEAP));
+    let before = format!("{world:?}");
+    assert!(!world.jobs_enabled());
+    assert!(world.nearby_offers().is_empty());
+    assert!(world.work_offers(clear.worker, &clear.target).is_empty());
+    assert!(world.start_work(CLEAR.id, clear.clone(), 100).is_err());
+    assert!(world.continue_work(100).is_err());
+    let mut work = Work::new(&world, &CLEAR, clear, &Plan::default());
+    assert!(world.carry_on(&mut work, 100).is_err());
+    assert!(world.resume_work(work, 100).is_err());
+    assert!(world.current_work().is_none() && world.cancel_work().is_none());
+    assert_eq!(format!("{world:?}"), before);
+}
+
+/// A list finds a line by its row. The answer of the player does not move it,
+/// but another target, choice or tool is another line.
+#[test]
+fn a_row_names_the_job_and_the_choice() {
+    let base = order(Target::Square(HEAP));
+    let row = |order: Order| {
+        let offer = Offer {
+            job: &CLEAR,
+            order,
+            label: None,
+            ask: Ask::Nothing,
+            plan: Ok(Plan::default()),
+        };
+        offer.row()
+    };
+    let first = row(base.clone());
+    let answered = Order {
+        answer: Answer::Amount(5),
+        ..base.clone()
+    };
+    assert_eq!(row(answered), first);
+    let picked = Order {
+        pick: "scrap".into(),
+        ..base.clone()
+    };
+    let armed = Order {
+        tool: Some(7),
+        ..base
+    };
+    let others = [
+        picked,
+        armed,
+        order(Target::Square(HOME)),
+        order(Target::Here),
+    ];
+    assert!(others.into_iter().all(|other| row(other) != first));
+    assert!(first > 0 && first < 1 << 53);
+}
+
+/// The smallest record that a save can hold. Its form may never change.
+#[test]
+fn an_order_is_saved_without_what_it_leaves_open() {
+    let square = serde_json::to_value(order(Target::Square(HEAP))).unwrap();
+    let expected = json!({"worker": "survivor", "target": {"square": {"x": 2, "y": 1}}});
+    assert_eq!(square, expected);
+}
+
+/// Two jobs with one name would hide each other, and a job of a wave that is
+/// not open could never be done.
+#[test]
+fn every_job_is_unique_and_open() {
+    let mut ids = std::collections::BTreeSet::new();
+    let mut activities = std::collections::BTreeSet::new();
+    for job in all() {
+        assert!(!job.id.is_empty() && ids.insert(job.id), "{}", job.id);
+        assert!(job.activity.map_or(true, |name| activities.insert(name)));
+        assert!(Wave::CURRENT.reaches(job.wave), "{}", job.id);
+        assert!(!job.name.0.is_empty() && !job.name.1.is_empty());
+    }
+}
