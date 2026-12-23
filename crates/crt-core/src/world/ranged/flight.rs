@@ -778,6 +778,8 @@ impl World<'_> {
         let mut before = from;
         let mut reach = Reach::new(squares.len(), shell.energy.tire());
         let mut moving = true;
+        // A wall or a body took all that was left.
+        let mut spent = false;
         for (i, &p) in squares.iter().enumerate() {
             if !reach.covers(i) || !(moving || tags.stream) || self.map.resident(p).is_none() {
                 break;
@@ -791,6 +793,7 @@ impl World<'_> {
                 let met = self.shoot_square(from, wall, &mut shell.energy, false, rolls);
                 CoverHit::keep(&mut flight.cover, met.cover);
                 if shell.energy.total() <= 0.0 {
+                    spent = true;
                     break;
                 }
             }
@@ -827,14 +830,16 @@ impl World<'_> {
                 reach.tired(&mut shell.energy);
             }
             if !moving && self.shot_solid(p) && !self.shot_thin(p) {
+                spent = true;
                 break;
             }
         }
         if flight.landing != from && self.shot_solid(flight.landing) {
             flight.landing = before;
         }
-        // A wild shot never reached the square that was aimed at.
-        if !flight.path.contains(&target) && end != Some(target) {
+        // A wild shot never reached the square that was aimed at. One that a
+        // wall stopped says nothing, as without the cover rules.
+        if !spent && !flight.path.contains(&target) && end != Some(target) {
             if let Some(contact) = self.wild_miss(target, line, shell.wide, by.is_some()) {
                 self.ranged_state().rolls = *rolls;
                 self.projectile_hit(&contact, &[], None, load);

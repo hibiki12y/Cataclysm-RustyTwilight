@@ -435,13 +435,13 @@ fn a_crushed_creature_keeps_the_wound_when_it_falls() {
 
 /// A thrown creature runs into a squirrel, breaks the wall behind it and is
 /// buried by what the wall carried. The flight ends there, and the log must
-/// still tell of the squirrel. Throw a hulk west with many dice until the
-/// debris kills it.
+/// still tell of the squirrel. Throw a hulk west with new dice until the
+/// debris kills it once. That is rare: the floor beside the wall must fall.
 #[test]
 fn a_buried_flight_still_reports_its_collisions() {
     let squirrel = Combatant::Monster("mon_squirrel".into());
     let mut buried = 0;
-    for rolls in 1..=300 {
+    for rolls in 1..=2000 {
         let mut w = room(rolls);
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
@@ -470,6 +470,7 @@ fn a_buried_flight_still_reports_its_collisions() {
                 report.attacks
             );
             buried += 1;
+            break;
         }
     }
     assert!(buried > 0);
