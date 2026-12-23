@@ -657,7 +657,9 @@ fn native_followups_abandoned_work_returns_the_files_of_a_drive() {
         let medium = held.find_map(|p| p.pointer_mut("/own/medium")).unwrap();
         *medium = json!(999_999);
         let state = serde_json::from_value(state).unwrap();
-        assert!(begin().restore_snapshot(&state, |_| unreachable!()).is_err());
+        assert!(begin()
+            .restore_snapshot(&state, |_| unreachable!())
+            .is_err());
         w.cancel_craft().unwrap().unwrap();
         let mut w = reload(&w);
         // The job puts what comes back on the floor.
