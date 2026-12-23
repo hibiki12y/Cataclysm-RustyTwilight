@@ -1,2 +1,0 @@
-# Tables with one entry per line. Parallel branches each add their own line.
-crt-core/src/world/features.rs merge=union
