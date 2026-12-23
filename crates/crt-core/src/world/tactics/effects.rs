@@ -43,7 +43,7 @@ impl Affliction {
 
 impl CombatCondition {
     /// BN `bio_spasm` knocks its owner down for ten turns.
-    fn spasm_seconds(self) -> u16 {
+    pub(in crate::world) fn spasm_seconds(self) -> u16 {
         if self == Downed {
             10
         } else {

@@ -8,7 +8,7 @@ use generators::Devices;
 mod senses;
 mod surgery;
 mod survival;
-pub(in crate::world) use survival::{marked_volume, recycled, whole_water};
+pub(in crate::world) use survival::{marked_volume, recycled, whole_water, FILTERED};
 pub use survival::{ImplantSign, SignKind};
 mod travel;
 mod weapons;
@@ -51,9 +51,16 @@ pub(super) struct Bionics {
     support: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sign: Option<ImplantSign>,
+    /// The blood filter has run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    filtered: bool,
 }
 
 impl Bionics {
+    pub(super) fn filtered(&self) -> bool {
+        self.filtered
+    }
+
     fn validate(&mut self, data: &Catalog) -> Result<()> {
         (self.capacity, self.slots) = Self::check_modules(
             data,
@@ -263,6 +270,7 @@ impl<'a> World<'a> {
             wave: self.wave(),
             support: None,
             sign: None,
+            filtered: false,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
             power: power_j,
@@ -623,6 +631,10 @@ impl<'a> World<'a> {
         ensure!(
             saved.rules == initial.rules && saved.support == initial.support,
             "changed implant rules"
+        );
+        ensure!(
+            !saved.filtered || saved.support.is_some() && self.elapsed_moves > 0,
+            "invalid blood filter record"
         );
         if let Some(sign) = saved.sign {
             ensure!(

@@ -1,8 +1,9 @@
 //! The survival implants and the faulty implants of wave 3, with BN's numbers.
 use super::{carry, p, saved};
 use crt_core::{
-    Action, BodyPart, Calendar, Catalog, CombatCondition, Direction, Dose, MapSpec, Point,
-    SignKind, Survivor, Wave, World,
+    character::{CharacterProfile, MoraleSubject},
+    Action, BnSave, BodyPart, Calendar, Catalog, CombatCondition, Direction, Dose, MapSpec,
+    Point, SignKind, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
@@ -351,9 +352,14 @@ fn scratching() {
         dose(&mut w, "formication", 30_000, Some("torso"));
         w
     };
-    let (w, _) = first_event(make);
+    let (mut w, _) = first_event(make);
     assert_eq!(w.implant_sign().unwrap().kind, SignKind::Scratching);
     assert!(w.hp() < make().hp());
+    // Many scratches: BN's pain of one point of damage is half of it, so none.
+    wait(&mut w, 25_000);
+    let torso = |w: &World| w.injuries().unwrap().part(BodyPart::Torso).hp;
+    assert!(torso(&make()) - torso(&w) >= 5);
+    assert_eq!(w.injuries().unwrap().pain(), 0);
 }
 
 /// A tripping implant distorts the sight for 600 seconds.
@@ -596,4 +602,207 @@ fn purifier_protects_the_mouth() {
     assert_eq!(seal(&w), (7, 0));
     w.set_bionic("bio_purifier_active", true).unwrap();
     assert_eq!(seal(&w), (15, 0));
+}
+
+/// BN's `mod_pain` does nothing for a survivor with NOPAIN, also for the pain
+/// of a faulty implant.
+#[test]
+fn no_pain_from_a_faulty_implant() {
+    let setup = Setup {
+        traits: &["NOPAIN"],
+        ..Default::default()
+    };
+    for id in ["bio_spasm", "bio_dis_shock"] {
+        let (w, _) = first_event(|| start(setup, &["bio_power_storage", id], 100_000));
+        assert_eq!(w.injuries().unwrap().pain(), 0, "{id}");
+    }
+}
+
+/// BN deletes the trait that a purifier cancels. It stays gone when a
+/// purifier that the survivor had from the start is removed.
+#[test]
+fn a_removed_starting_purifier_keeps_the_trait_gone() {
+    let setup = Setup {
+        traits: &["ASTHMA"],
+        ..Default::default()
+    };
+    let make = |seed: u64| {
+        let ids = ["bio_power_storage", "bio_purifier", "bio_purifier_active"];
+        let mut w = start(setup, &ids, 0);
+        w.seed_combat(seed);
+        let mut profile = CharacterProfile::valley(w.survivor().unwrap(), 0);
+        let skills = ["firstaid", "electronics", "computer"];
+        profile
+            .skills
+            .extend(skills.map(|skill| (skill.to_owned(), 8)));
+        w.enable_training(&profile).unwrap();
+        for id in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+            w.place_single_by_id(p(1), id).unwrap();
+        }
+        w
+    };
+    let removed = (0..40).find_map(|seed| {
+        let mut w = make(seed);
+        assert!(!w.has_mutation("ASTHMA"));
+        let done = w.uninstall_bionic("bio_purifier").unwrap()?;
+        done.success.then_some((seed, w))
+    });
+    let (seed, w) = removed.expect("a removal that succeeds");
+    assert!(!w.has_bionic("bio_purifier") && !w.has_mutation("ASTHMA"));
+    assert!(!resume(make(seed), &w).has_mutation("ASTHMA"));
+}
+
+/// A BN survivor with these implants, effects and things.
+fn imported(implants: &[&str], effects: &[(&str, u32)], inventory: Value) -> BnSave {
+    let modules: Vec<_> = implants.iter().map(|id| json!({ "id": id })).collect();
+    let mut rows = serde_json::Map::new();
+    for &(id, duration) in effects {
+        rows.insert(
+            id.into(),
+            json!({"12":{"eff_type":id,"bp":"num_bp","duration":duration,"intensity":1,
+                "start_turn":0}}),
+        );
+    }
+    let mut raw = json!({"turn":43200,"player":{"name":"Implants","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000,"power_level":"1 kJ","max_power_level":"100 kJ",
+        "my_bionics":modules,"effects":rows,"inv":inventory}});
+    for part in BodyPart::MAIN {
+        raw["player"]["body"][part.id()] = json!({"hp_cur":84,"hp_max":84});
+    }
+    BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap()
+}
+fn import(save: &BnSave) -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), p(1)).unwrap();
+    w.import_bn_save(save).unwrap();
+    w
+}
+
+/// The filter also ends the effects of a BN save that are only a mood or only
+/// a line of the status screen. Both stay gone after a load.
+#[test]
+fn blood_filter_ends_the_imported_drugs() {
+    let drugs = ["took_xanax", "took_prozac", "dermatik", "stung", "iodine", "hallu"];
+    let effects: Vec<_> = drugs.iter().map(|&id| (id, 1800)).collect();
+    let save = imported(&["bio_power_storage", "bio_blood_filter"], &effects, json!([]));
+    let listed = |w: &World| -> BTreeSet<String> {
+        let dormant = w.dormant_effects().map(|e| e.id.to_owned());
+        let moods = w.training().unwrap().morale_sources().into_iter();
+        dormant
+            .chain(moods.filter_map(|m| match m.subject {
+                MoraleSubject::Effect(id) => Some(id),
+                _ => None,
+            }))
+            .collect()
+    };
+    let mut w = import(&save);
+    let before = listed(&w);
+    for id in ["took_xanax", "dermatik", "stung", "iodine", "hallu"] {
+        assert!(before.contains(id), "{id} {before:?}");
+    }
+    w.filter_blood().unwrap();
+    assert_eq!(listed(&w), BTreeSet::new());
+    let mut w = resume(import(&save), &w);
+    wait(&mut w, 60);
+    assert_eq!(listed(&resume(import(&save), &w)), BTreeSet::new());
+    let mut bad = saved(&import(&save));
+    bad["bionics"]["filtered"] = json!(true);
+    assert!(refused(import(&save), bad), "no time has passed");
+}
+
+/// A BN save made during a spasm keeps all ten turns of the knockdown.
+#[test]
+fn an_imported_knockdown_keeps_ten_turns() {
+    let save = imported(&["bio_power_storage", "bio_spasm"], &[("downed", 10)], json!([]));
+    let make = || {
+        let mut w = import(&save);
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        save.apply_combat_conditions(&mut w).unwrap();
+        w
+    };
+    let w = make();
+    assert_eq!(w.combat_conditions()[&CombatCondition::Downed], 1_000);
+    resume(make(), &w);
+}
+
+/// A draw that takes all water of a small body is free and keeps its old
+/// record, so BN lets the body be drained again.
+#[test]
+fn a_full_draw_is_free() {
+    let make = || {
+        let mut w = game(&["bio_water_extractor"], 100_000);
+        w.enable_lifecycle(81).unwrap();
+        w.spawn_monster(Point { x: 1, y: 0 }, "mon_squirrel").unwrap();
+        w
+    };
+    let mut w = make();
+    let blade = w
+        .give_starting_item(data().item_kind("katana").unwrap())
+        .unwrap();
+    w.wield_starting_item(blade).unwrap();
+    let bottle = carry(&mut w, "bottle_plastic");
+    for _ in 0..200 {
+        if w.monsters().is_empty() {
+            break;
+        }
+        let at = w.monsters()[0].position;
+        let step = if at.x > w.player().x {
+            Direction::East
+        } else {
+            Direction::West
+        };
+        w.apply(Action::Step(step));
+    }
+    let body = w.corpses().next().expect("a dead squirrel").clone();
+    while w.player().x < body.position.x {
+        w.apply(Action::Step(Direction::East));
+    }
+    let power = w.bionic_power_j();
+    assert_eq!(w.extract_water(body.slot).unwrap(), 1);
+    assert_eq!(w.bionic_power_j(), power);
+    assert_eq!(w.corpses().next().unwrap().water_left, None);
+    assert_eq!(w.extract_water(body.slot).unwrap(), 1);
+    assert_eq!(w.contents(bottle).unwrap().charges, 2);
+    resume(make(), &w);
+}
+
+/// `bio_grossfood` makes the taste of food worse, here that of fungicide.
+#[test]
+fn a_gross_taste_lowers_the_mood_more() {
+    let morale = |ids: &[&str]| {
+        let mut w = blank(Setup::default());
+        w.enable_thermoregulation().unwrap();
+        w.enable_lifecycle(81).unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_fungal_monsters().unwrap();
+        w.enable_fungal_infections().unwrap();
+        let profile = CharacterProfile::valley(w.survivor().unwrap(), 0);
+        w.enable_training(&profile).unwrap();
+        w.enable_surgery(ids, 0, 8).unwrap();
+        let powder = carry(&mut w, "fungicide");
+        w.fungicide_taste_preview(powder).unwrap().morale
+    };
+    assert!(morale(&["bio_grossfood"]) < morale(&[]));
+}
+
+/// With `bio_sleep_shutdown` the damage of scratching does not wake the
+/// sleeper, who otherwise wakes at the first scratch.
+#[test]
+fn a_shut_down_sleeper_sleeps_through_blows() {
+    let slept = |ids: &[&str]| {
+        let mut w = game(ids, 0);
+        // Stay up, so that rest does not end the sleep.
+        wait(&mut w, 16 * 3600);
+        dose(&mut w, "formication", 20_000, Some("torso"));
+        let (start, hp) = (w.elapsed_moves(), w.hp());
+        w.sleep(15_000 * SECOND).unwrap();
+        (w.elapsed_moves() - start, w.hp() < hp)
+    };
+    let (plain, _) = slept(&[]);
+    let (deaf, hurt) = slept(&["bio_sleep_shutdown"]);
+    assert!(hurt && plain < deaf, "{plain} {deaf}");
+    assert_eq!(deaf, 15_000 * u64::from(SECOND));
 }

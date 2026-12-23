@@ -96,7 +96,8 @@ fn anesthesia(difficulty: u8, removal: bool) -> u32 {
 
 impl Operations {
     pub(super) fn installed_ever(&self, mut module: impl FnMut(&str) -> bool) -> bool {
-        self.history.iter().any(|r| !r.removal && module(&r.id))
+        // A module that was removed was installed, also one from the start.
+        self.history.iter().any(|r| module(&r.id))
     }
 
     pub(super) fn new(world: &World, intelligence: u8) -> Result<Self> {

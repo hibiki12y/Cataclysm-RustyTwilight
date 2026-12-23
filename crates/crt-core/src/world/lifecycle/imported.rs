@@ -101,8 +101,6 @@ fn health(def: &MonsterDefinition, level: u8) -> u16 {
     (f64::from(def.hp) * 0.7) as u16 / (u16::from(level) + 1)
 }
 
-/// How much later a body rises that fire has fed on, and how many quarter
-/// liters it has, as BN counts them.
 /// The water record of an imported body: what BN wrote down, or the smaller
 /// amount of a butchered one.
 fn water_of(state: &CorpseState, def: &MonsterDefinition) -> Option<u16> {
@@ -112,6 +110,8 @@ fn water_of(state: &CorpseState, def: &MonsterDefinition) -> Option<u16> {
         .or_else(|| (ml != def.volume_ml).then(|| whole_water(ml)))
 }
 
+/// How much later a body rises that fire has fed on, and how many quarter
+/// liters it has, as BN counts them.
 fn singed(state: &CorpseState, def: &MonsterDefinition) -> (u64, u64) {
     let ml = state.share(def.volume_ml);
     let hours = f64::from(state.burnt) / (ml as f64 / 250.).max(1.);

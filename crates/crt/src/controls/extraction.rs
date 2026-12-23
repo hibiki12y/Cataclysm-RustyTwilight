@@ -142,7 +142,7 @@ mod tests {
     use crate::{mission::PowerOptions, mission::Start, view::View};
     use crt_core::{Catalog, MapLibrary};
     use serde_json::json;
-    use std::sync::OnceLock;
+    use std::{fs, sync::OnceLock};
     use unicode_width::UnicodeWidthStr;
 
     fn data() -> &'static (Catalog, MapLibrary) {
@@ -239,5 +239,74 @@ mod tests {
         );
         assert_eq!(game.mission.world.elapsed_moves(), 0);
         assert_eq!(game.mission.world.bionic_power_j(), 100_000);
+    }
+
+    /// A dead dog under an imported survivor with the extractor, 100 kJ and
+    /// an empty bottle.
+    fn morgue() -> Session<'static> {
+        let (data, maps) = data();
+        let dir = std::env::temp_dir().join(format!("crt-extraction-{}", std::process::id()));
+        fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+        let dog = json!([{"typeid":"corpse","corpse":"mon_dog","bday":302400 - 3600,
+            "active":true,"damaged":4000,"item_tags":["PULPED"]}]);
+        let ground = json!([{"version":30,"coordinates":[0,0,0],
+            "terrain":[["t_floor",144]],"items":[5, 5, dog]}]);
+        let module = |id: &str| json!({"id": id, "powered": false, "charge": 0});
+        let source = json!({"turn":302400,"player":{"id":1,"name":"Implants",
+            "abs_pos":[5,5,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+            "power_level":"100 kJ","my_bionics":[
+                module("bio_power_storage"), module("bio_power_storage"),
+                module("bio_water_extractor")],
+            "worn":[{"typeid":"backpack"}],"inv":[{"typeid":"bottle_plastic"}]}});
+        let region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[]});
+        fs::write(dir.join("maps/0.0.0/0.0.0.map"), ground.to_string()).unwrap();
+        for (file, value) in [
+            ("test.sav", source),
+            ("o.0.0", region),
+            ("master.gsav", json!({"active_missions":[]})),
+        ] {
+            fs::write(dir.join(file), format!("# version 30\n{value}")).unwrap();
+        }
+        let save = crt_core::BnSave::load_world(&dir.join("test.sav"), data);
+        fs::remove_dir_all(dir).unwrap();
+        let save = save.unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            powers: PowerOptions {
+                implants: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // As the program does it, so that a save keeps the imported files.
+        let mut mission = start.prepare(data, Some(maps)).unwrap();
+        let setup = crate::compat::Options::default()
+            .setup(data, None, Some(save.clone()))
+            .unwrap();
+        crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        Session::new(mission)
+    }
+
+    /// Water drawn from the implant menu is part of the saved report. The
+    /// game loads again and still shows it.
+    #[test]
+    fn a_save_after_a_draw_of_water_loads() {
+        let (data, maps) = data();
+        let mut game = morgue();
+        let world = &game.mission.world;
+        let row = world
+            .installed_bionics()
+            .position(|(b, _)| b.id == ID)
+            .unwrap();
+        game.replay(&format!("0b{}.", row + 1)).unwrap();
+        assert!(game.mission.world.bionic_power_j() < 100_000);
+        check(&game, &[("깨끗한 물 +", "Clean water +")]);
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        let loaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(bytes, crate::checkpoint::encode(data, &loaded).unwrap());
+        check(&loaded, &[("깨끗한 물 +", "Clean water +")]);
     }
 }

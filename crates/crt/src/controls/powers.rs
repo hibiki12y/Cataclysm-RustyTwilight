@@ -254,8 +254,10 @@ impl PowersReport {
                         && (self.moves == 0 || self.units == 2)
                         && world.mutation_powers().next().is_some()
                 }
+                // Unit 3 is a draw of water, which counts its charges as hits.
                 Implants => {
-                    plain
+                    self.healed == 0
+                        && (self.hits > 0) == (self.units == 3)
                         && self.complete
                         && self.units <= 3
                         && (self.moves == 0 || self.units >= 2)

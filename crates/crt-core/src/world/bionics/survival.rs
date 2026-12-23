@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// BN `bio_water_extractor`: one charge of water for this much of a corpse.
 const CHARGE_ML: u64 = 500;
 /// What `bio_blood_filter` removes, with BN's `meth` at the end.
-const FILTERED: [&str; 25] = [
+pub(in crate::world) const FILTERED: [&str; 25] = [
     "adrenaline",
     "fungus",
     "dermatik",
@@ -157,6 +157,12 @@ impl World<'_> {
         self.survival_implants() && self.bionic_active("bio_leukocyte")
     }
 
+    /// Whether the blood filter took this effect of a BN save away. Such an
+    /// effect never comes back, because play cannot start it.
+    pub(in crate::world) fn filtered_out(&self, id: &str) -> bool {
+        self.bionics.as_ref().is_some_and(|b| b.filtered) && FILTERED.contains(&id)
+    }
+
     pub fn implant_sign(&self) -> Option<ImplantSign> {
         self.bionics.as_ref()?.sign
     }
@@ -185,6 +191,13 @@ impl World<'_> {
             for id in FILTERED {
                 next.end_effect(id, None)?;
             }
+        }
+        // A drug of a BN save can be a mood or a listed effect only.
+        if let Some(training) = &mut next.training {
+            training.purge_drugs(&FILTERED);
+        }
+        if let Some(bionics) = &mut next.bionics {
+            bionics.filtered = true;
         }
         next.clear_filtered_poison();
         if next.fungal_infections_enabled() {

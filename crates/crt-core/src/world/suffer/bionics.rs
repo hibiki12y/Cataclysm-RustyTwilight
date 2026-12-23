@@ -4,7 +4,7 @@
 
 use super::{stream, Suffering};
 use crate::world::{bionics::SignKind, gates, tactics::CombatCondition, World, MOVES_PER_TURN};
-use crate::{random::Random, Dose, InjuryKind};
+use crate::{random::Random, Dose};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 /// The scrubber and the leukocyte breeder follow the calendar.
@@ -148,7 +148,8 @@ pub(super) const SCRATCH: Suffering = rule(
         for (part, level) in itching {
             if rolls.below(limit) < level {
                 w.suffer_delay = w.suffer_delay.saturating_add(150);
-                w.receive_damage(part, 1, InjuryKind::Bash);
+                // BN `apply_damage`: past armor, and half a point of pain is none.
+                w.effect_hurt(part, 1, false);
                 w.show_sign(SignKind::Scratching, second);
             }
         }
@@ -168,7 +169,7 @@ impl World<'_> {
     }
 
     fn hurt_by_implant(&mut self, amount: i64) {
-        if self.injuries().is_some() {
+        if self.injuries().is_some() && !self.has_mutation("NOPAIN") {
             self.spell_pain(-amount);
         }
     }
