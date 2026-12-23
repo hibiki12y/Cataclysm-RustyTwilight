@@ -306,6 +306,7 @@ fn minutes_of_friendship_are_typed_in_the_list() {
         table.press(Input::Backspace, &mut copy);
         table.done(text(bad), &mut copy);
         table.refused(enter(), &mut copy, Refused::NotNow);
+        shows(&copy, &[("이 값은 받을 수 없습니다", "not accepted")]);
     }
     let pay = |minutes: &str, table: &mut Table| {
         let mut s = reload(&s);
