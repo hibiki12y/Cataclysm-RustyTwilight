@@ -207,9 +207,7 @@ impl World<'_> {
         let shown = ((signed as f32 * factor).round() as i64).max(i64::from(floor));
         let bonus = values.bonus("SPEED", shown as f64);
         let bonus = bonus.clamp(-SPEED_LIMIT, SPEED_LIMIT) as i64;
-        signed
-            .saturating_add(bonus)
-            .clamp(0, i64::from(u32::MAX)) as u32
+        signed.saturating_add(bonus).clamp(0, i64::from(u32::MAX)) as u32
     }
 
     /// armor_enchantment_adjust: it changes the damage before the armor. A

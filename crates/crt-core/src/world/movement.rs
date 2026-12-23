@@ -217,12 +217,12 @@ impl World<'_> {
         let terms = |loaded: u32| {
             #[allow(clippy::let_and_return)] // The lua feature adds a step.
             let speed = loaded
-            .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
-            .saturating_add_signed(self.native_bonus(|e| e.speed))
-            .saturating_add_signed(self.current_bonuses().speed)
-            .saturating_sub(self.combat_speed_penalty())
-            .saturating_sub(u32::from(self.web_speed_penalty()))
-            .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
+                .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
+                .saturating_add_signed(self.native_bonus(|e| e.speed))
+                .saturating_add_signed(self.current_bonuses().speed)
+                .saturating_sub(self.combat_speed_penalty())
+                .saturating_sub(u32::from(self.web_speed_penalty()))
+                .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
             #[cfg(feature = "lua")]
             let speed = speed
                 .saturating_add(u32::from(self.rpg_bonus(4)))
