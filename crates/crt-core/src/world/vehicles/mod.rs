@@ -388,7 +388,9 @@ impl World<'_> {
     pub(super) fn vehicle_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
-            vehicle.working(data).any(|(_, def)| def.flags.contains(flag))
+            vehicle
+                .working(data)
+                .any(|(_, def)| def.flags.contains(flag))
         })
     }
 

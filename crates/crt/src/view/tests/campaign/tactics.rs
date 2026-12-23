@@ -1416,7 +1416,13 @@ fn a_human_body_asks_before_the_knife() {
             let meat = |it: &crt_core::ItemInstance| w.item_id(it.kind) == "human_flesh";
             assert!(w.instances().any(|it| meat(&it)));
             // The work tells its own result and writes no report.
-            assert!(s.mission.campaign.as_ref().unwrap().tactics_report.is_none());
+            assert!(s
+                .mission
+                .campaign
+                .as_ref()
+                .unwrap()
+                .tactics_report
+                .is_none());
             let mut replay = Session::new(initial);
             replay.replay(s.commands()).unwrap();
             assert_eq!(state(&s.mission.world), state(&replay.mission.world));

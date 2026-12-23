@@ -10,11 +10,11 @@ use cuts::{possible_moves, raw_moves, share, Method, Tired, STAMINA};
 
 use super::{yields::Hands, Corpse, World};
 use crate::{
-    gates, Part, Point,
+    gates,
     world::work::{
         Activity, Choice, Finish, Flow, Job, Order, Pace, Plan, Target, Words, Work, Worker,
     },
-    MonsterDefinition,
+    MonsterDefinition, Part, Point,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -137,9 +137,7 @@ impl World<'_> {
     /// The body that an order or a record names.
     fn ordered_body(&self, order: &Order) -> Option<&Corpse> {
         let (slot, died, _) = named(order)?;
-        self.reachable_body(slot)
-            .ok()
-            .filter(|c| c.died_at == died)
+        self.reachable_body(slot).ok().filter(|c| c.died_at == died)
     }
 
     fn species(&self, body: &Corpse) -> Option<&MonsterDefinition> {
@@ -228,10 +226,10 @@ impl World<'_> {
             })
         };
         let rack = self.workshop().any(|p| {
-            self.map.at(p).is_some_and(|c| {
-                c.furniture
-                    .is_some_and(|f| f.flags.contains("BUTCHER_EQ"))
-            }) || self.vehicle_mount_flag(p, "BUTCHER_EQ")
+            self.map
+                .at(p)
+                .is_some_and(|c| c.furniture.is_some_and(|f| f.flags.contains("BUTCHER_EQ")))
+                || self.vehicle_mount_flag(p, "BUTCHER_EQ")
         }) || self.item_flag_in_reach("BUTCHER_RACK");
         let rope = self.item_flag_in_reach("BUTCHERY_ROPE");
         if !rack && !(rope && terrain_or_furniture("TREE")) {
@@ -268,14 +266,12 @@ impl World<'_> {
         let carved = &body.carved;
         let quartered = words("이미 4등분한 시체입니다.", "This is already quartered.");
         match method {
-            Method::Dress if !data.has_part(def, Part::Offal) => Err(words(
-                "장기가 없는 시체입니다.",
-                "This body has no organs.",
-            )),
-            Method::Skin if !data.has_part(def, Part::Skin) => Err(words(
-                "가죽이 없는 시체입니다.",
-                "This body has no skin.",
-            )),
+            Method::Dress if !data.has_part(def, Part::Offal) => {
+                Err(words("장기가 없는 시체입니다.", "This body has no organs."))
+            }
+            Method::Skin if !data.has_part(def, Part::Skin) => {
+                Err(words("가죽이 없는 시체입니다.", "This body has no skin."))
+            }
             Method::Dress if carved.is_dressed() => Err(words(
                 "이미 손질한 시체입니다.",
                 "This corpse is already field dressed.",
@@ -328,10 +324,7 @@ impl World<'_> {
                 "You don't have a butchering tool.",
             ));
         }
-        if self
-            .training()
-            .is_some_and(|t| t.effective_morale() < -50)
-        {
+        if self.training().is_some_and(|t| t.effective_morale() < -50) {
             return Err(words(
                 "이 일을 할 기분이 아닙니다.",
                 "Your morale is too low for this.",
@@ -386,7 +379,11 @@ impl World<'_> {
     #[allow(dead_code)] // The activity import is a later package.
     pub(in crate::world) fn butchery_order(&self, slot: usize) -> Result<Order> {
         let died = self.reachable_body(slot)?.died_at;
-        let mark = if self.dreads_butchering(slot) { "!" } else { "" };
+        let mark = if self.dreads_butchering(slot) {
+            "!"
+        } else {
+            ""
+        };
         Ok(Order {
             worker: Worker::Survivor,
             target: Target::Corpse(slot),
@@ -530,7 +527,10 @@ impl World<'_> {
                 "서둘러 해체하고 나머지는 버렸습니다.",
                 "You make a few quick cuts and leave the rest for scavengers.",
             ),
-            Method::Full => words("시체를 모두 해체했습니다.", "You finish butchering the corpse."),
+            Method::Full => words(
+                "시체를 모두 해체했습니다.",
+                "You finish butchering the corpse.",
+            ),
             Method::Dress => {
                 let clean = hands.care(&mut rolls) >= 0;
                 let now = self.elapsed_moves;
@@ -565,7 +565,12 @@ impl World<'_> {
                 data.item_definition(id)
                     .map_or_else(|| id.clone(), |d| d.name.clone())
             };
-            let list = taken.failed.iter().map(names).collect::<Vec<_>>().join(", ");
+            let list = taken
+                .failed
+                .iter()
+                .map(names)
+                .collect::<Vec<_>>()
+                .join(", ");
             said.push(words(
                 &format!("건지지 못한 부위: {list}"),
                 &format!("You fail to harvest: {list}"),

@@ -126,9 +126,7 @@ impl World<'_> {
         // BN takes every implant that is not switched off.
         let implants: Vec<&str> = if self.butchery_methods_enabled() {
             self.installed_bionics()
-                .filter(|(b, _)| {
-                    !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id)
-                })
+                .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
                 .filter_map(|(b, _)| b.fake_item.as_deref())
                 .collect()
         } else {

@@ -1,9 +1,10 @@
 //! BN's butchery amounts, the damage of a body, blood and gibs, the mood of
 //! cutting up a person and the dose of an irradiated blow.
 use crt_core::{
+    character::CharacterProfile,
+    crafting::RecipeCatalog,
     work::{Target, WorkEnd, Worker},
-    character::CharacterProfile, crafting::RecipeCatalog, Action, Calendar, Catalog, Corpse,
-    Direction, FieldKind, MapSpec, Point, Survivor, Wave, World,
+    Action, Calendar, Catalog, Corpse, Direction, FieldKind, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};

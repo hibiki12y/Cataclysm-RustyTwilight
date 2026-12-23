@@ -205,9 +205,7 @@ impl Carved {
         self.dressed
             .map_or(true, |d| (died_at..=now).contains(&d.at))
             && self.quarters.map_or(true, |q| {
-                (1..=4).contains(&q.left)
-                    && q.flayed <= q.left
-                    && (q.flayed == 0 || !self.skinned)
+                (1..=4).contains(&q.left) && q.flayed <= q.left && (q.flayed == 0 || !self.skinned)
             })
     }
 }

@@ -64,7 +64,9 @@ fn entries(game: &Session) -> Vec<Entry> {
             };
             let Some(plain) = of(false) else { continue };
             let mut deliberate = of(true);
-            let kept = deliberate.as_ref().is_some_and(|o| paused(game, o).is_some());
+            let kept = deliberate
+                .as_ref()
+                .is_some_and(|o| paused(game, o).is_some());
             let shown = match deliberate.take() {
                 Some(other) if kept => other,
                 other => {
@@ -124,7 +126,10 @@ fn about(method: &str, language: Language) -> &'static str {
     let (ko, en) = match method {
         "butcher_quick" => ("일부만 챙기고 버립니다.", "Takes some and leaves the rest."),
         "butcher_full" => ("모든 것을 챙깁니다.", "Takes everything."),
-        "field_dress" => ("내장을 꺼내 부패를 늦춥니다.", "Removes organs to slow the rot."),
+        "field_dress" => (
+            "내장을 꺼내 부패를 늦춥니다.",
+            "Removes organs to slow the rot.",
+        ),
         "skin_body" => ("가죽만 벗깁니다.", "Takes only the skin."),
         "quarter_body" => ("네 조각으로 나눕니다.", "Cuts it into four parts."),
         _ => ("되살아나지 못하게 토막 냅니다.", "Hacks it apart."),
@@ -182,11 +187,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
                 parts.extend(plan.note.as_ref().map(said));
                 parts.join(" · ")
             }
-            Err(why) if asks => format!(
-                "{} Y {}",
-                said(why),
-                tr("그래도 해체", "Do it anyway")
-            ),
+            Err(why) if asks => format!("{} Y {}", said(why), tr("그래도 해체", "Do it anyway")),
             Err(why) => said(why),
         };
         list.rows.push(row);
@@ -231,7 +232,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         WorkEnd::Finished | WorkEnd::Spent => {}
         WorkEnd::Disturbed => {
             tone = Tone::Warn;
-            said.push(Words::new("작업이 중단되었습니다.", "Your work is interrupted."));
+            said.push(Words::new(
+                "작업이 중단되었습니다.",
+                "Your work is interrupted.",
+            ));
         }
         WorkEnd::Stopped(why) => {
             tone = Tone::Warn;
@@ -242,7 +246,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 said.push(why);
             } else {
                 world.cancel_work();
-                said.push(Words::new("시체가 없습니다.", "There's no corpse to butcher!"));
+                said.push(Words::new(
+                    "시체가 없습니다.",
+                    "There's no corpse to butcher!",
+                ));
             }
         }
     }

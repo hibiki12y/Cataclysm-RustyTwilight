@@ -2,8 +2,8 @@
 //! command records the final tab and row without the user's scrolling.
 
 use super::{panels::SELECT, Mode, Session};
-use crate::view::butchery;
 use crate::mission::{Mission, Phase};
+use crate::view::butchery;
 use anyhow::{ensure, Context, Result};
 use crt_core::{Corpse, ItemInstance, Monster, World};
 use serde::{Deserialize, Serialize};

@@ -90,7 +90,10 @@ fn with_body(hands: &Hands, tools: &[&str], species: &str) -> (World<'static>, u
 }
 
 fn body(w: &World<'_>, slot: usize) -> Corpse {
-    w.corpses().find(|c| c.slot == slot).expect("a body").clone()
+    w.corpses()
+        .find(|c| c.slot == slot)
+        .expect("a body")
+        .clone()
 }
 
 /// The offer of a job for a body, the plain one.
@@ -234,7 +237,10 @@ fn full_butchery_needs_a_hook_and_a_table() {
     assert!(why(tree, &[knife, "rope_30"]).starts_with("You need a table"));
     let far = ["        T", "         ", "         "];
     assert!(why(far, &[knife, "rope_30"]).starts_with("You have a rope"));
-    assert_eq!(full(tree, &[knife, "rope_30", "leather_tarp"]), Some(270_000));
+    assert_eq!(
+        full(tree, &[knife, "rope_30", "leather_tarp"]),
+        Some(270_000)
+    );
     let rack = ["r t      ", "         ", "         "];
     assert_eq!(full(rack, &[knife]), Some(270_000));
     assert_eq!(
@@ -426,7 +432,11 @@ fn forged_cuts_and_work_are_refused() {
             "carved",
             json!({"skinned": true, "quarters": {"left": 2, "flayed": 1}}),
         ),
-        (&skinned, "carved", json!({"dressed": null, "skinned": true})),
+        (
+            &skinned,
+            "carved",
+            json!({"dressed": null, "skinned": true}),
+        ),
         (
             &skinned,
             "carved",

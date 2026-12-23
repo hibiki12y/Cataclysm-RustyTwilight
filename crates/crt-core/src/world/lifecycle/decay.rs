@@ -68,7 +68,8 @@ impl Corpse {
     fn age(&mut self, moves: u64, rate: u16) {
         let (each, parts) = self.grain();
         if let Some(age) = &mut self.age_seconds {
-            let scaled = u128::from(self.rot_remainder) + u128::from(moves) * u128::from(rate) * each;
+            let scaled =
+                u128::from(self.rot_remainder) + u128::from(moves) * u128::from(rate) * each;
             *age += (scaled / (SCALE * parts)) as u64;
             self.rot_remainder = (scaled % (SCALE * parts)) as u32;
         }
