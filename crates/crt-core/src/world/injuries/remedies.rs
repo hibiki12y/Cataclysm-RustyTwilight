@@ -630,7 +630,11 @@ impl<'a> World<'a> {
     /// The numbers that a resumed game of these rules must find again.
     pub(in crate::world) fn record_treatment_rules(&self, hash: &mut Fingerprint) -> Result<()> {
         let data = self.map.catalog();
-        hash.record(&("BN treatment", data.dressing_rules()))?;
+        // Data that keeps BN's numbers adds nothing, so a game without any
+        // of these things keeps the fingerprint of its item rules.
+        if *data.dressing_rules() != DressingRules::default() {
+            hash.record(&("BN treatment", data.dressing_rules()))?;
+        }
         for def in data.item_definitions() {
             if let Some(splint) = def.splint {
                 hash.record(&("splint", &def.id, splint))?;
