@@ -3,7 +3,7 @@
 //! process, native module, dynamic loader or coroutine access.
 pub(crate) mod events;
 use super::ModInfo;
-use crate::{fingerprint::Fingerprint, Catalog};
+use crate::{fingerprint::Fingerprint, world::STATS, Catalog};
 use anyhow::{ensure, Context, Result};
 use mlua::{
     ChunkMode, Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, UserData,
@@ -299,7 +299,7 @@ impl LuaRuntime {
         &self.startup_log
     }
     pub fn speed_bonus(&self, dexterity: u8) -> Result<i16> {
-        ensure!((1..=20).contains(&dexterity), "invalid survivor dexterity");
+        ensure!(STATS.contains(&dexterity), "invalid survivor dexterity");
         let mut total = 0_i16;
         for program in self
             .programs

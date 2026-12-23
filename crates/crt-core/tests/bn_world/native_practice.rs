@@ -158,7 +158,7 @@ fn native_practice_rejects_impossible_results_before_publishing_the_world() {
         ("practice/end", json!("Dark")),
         ("practice/exercise", json!(u32::MAX)),
         ("practice/periods/0/units", json!(0)),
-        ("practice/periods/0/intelligence", json!(21)),
+        ("practice/periods/0/intelligence", json!(101)),
         ("practice/periods/0/turns", json!(2)),
         ("practice/skill", json!(1)),
         ("xp", json!(4885)),

@@ -740,7 +740,7 @@ impl World<'_> {
     pub(super) fn resize_mutation_health(&mut self) {
         let e = self.mutation_modifiers();
         let rules = self.map.catalog().injury_rules();
-        let strength = self.survivor.expect("survivor").strength;
+        let strength = self.body_strength().expect("survivor");
         let injuries = self
             .injuries
             .as_mut()
@@ -764,6 +764,14 @@ impl World<'_> {
             self.running = false;
             self.stopped_running = true;
         }
+    }
+
+    /// The strength that sets the health of every body part. Temporary
+    /// effects and implants do not count.
+    pub(super) fn body_strength(&self) -> Option<u8> {
+        let modifier = self.mutation_modifiers().strength;
+        self.survivor
+            .map(|s| modifier.apply(s.strength, self.stat_limit(40)))
     }
 
     /// Starvation, dehydration and overdoses target the torso directly.
@@ -1024,8 +1032,9 @@ impl Injuries {
 }
 
 impl crate::MutationModifiers {
+    /// The strength already contains the change by these mutations.
     fn part_limit(self, rules: &InjuryRules, part: BodyPart, strength: u8) -> u16 {
-        let hp = rules.max_hp(part, self.strength.apply(strength));
+        let hp = rules.max_hp(part, strength);
         ((f32::from(hp) + f32::from(self.hp_adjustment))
             * (1. + self.hp_modifier + self.hp_modifier_secondary))
             .clamp(1., f32::from(u16::MAX)) as u16

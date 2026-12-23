@@ -605,7 +605,11 @@ impl World<'_> {
                 65
             }
             Outcome::Hit | Outcome::Killed | Outcome::Missed => 75,
-            Outcome::Shouted => 65 + 2 * self.survivor.map_or(8, |p| p.strength),
+            Outcome::Shouted => self
+                .survivor
+                .map_or(8, |p| p.strength)
+                .saturating_mul(2)
+                .saturating_add(65),
             Outcome::Fired => self
                 .weapon_instance()
                 .and_then(|id| self.fitted_gun_stats(id))

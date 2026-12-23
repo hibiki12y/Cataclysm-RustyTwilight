@@ -126,7 +126,7 @@ impl World<'_> {
         let moves = if slip {
             400
         } else {
-            400 - 10 * u32::from(dex) + (2 + u32::from(cost)) * 25
+            400_u32.saturating_sub(10 * u32::from(dex)) + (2 + u32::from(cost)) * 25
         };
         if !slip && self.mobility_enabled() {
             trial.move_with_effort(landing, moves);

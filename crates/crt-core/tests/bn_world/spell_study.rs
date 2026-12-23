@@ -233,3 +233,27 @@ fn reading_rechecks_the_catalog_when_reopening_a_checkpoint() {
 
 #[path = "spell_practice.rs"]
 mod spell_practice;
+
+/// BN sets the cost of a spell once, when the survivor starts to read. A cost
+/// that only an intelligence of 40 explains resumes in a new campaign, even if
+/// the survivor has 8 now. A campaign before that range refuses it.
+#[test]
+fn a_reading_started_with_a_high_intelligence_resumes() {
+    let files = books(json!([]), json!([]));
+    let mut row = reading(200_000, 17);
+    row["moves_total"] = json!(216_000);
+    edit_native(&files, "test.sav", |s| s["player"]["activity"] = row);
+    let save = read(&files).unwrap();
+    assert!(!omitted(&save));
+    let mut world = opening(&save).unwrap();
+    world.enable_spellbook_classes().unwrap();
+    world.enable_native_spell_study(&save).unwrap();
+    assert_eq!(world.pending_spell_study().unwrap().required, 216_000);
+
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.208.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let mut world = opening(&old).unwrap();
+    world.enable_spellbook_classes().unwrap();
+    assert!(world.enable_native_spell_study(&old).is_err());
+}

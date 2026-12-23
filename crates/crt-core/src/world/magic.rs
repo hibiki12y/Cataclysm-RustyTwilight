@@ -169,7 +169,7 @@ impl<'a> World<'a> {
                 && self.combat_enabled()
                 && self.elapsed_moves == 0
                 && self.hp > 0
-                && (1..=20).contains(&intelligence),
+                && self.stat_range().contains(&intelligence),
             "magic requires a new combat survivor"
         );
         let data = self.map.catalog();

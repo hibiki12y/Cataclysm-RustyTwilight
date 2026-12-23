@@ -4,7 +4,7 @@
 mod native;
 mod spells;
 use super::{EventState, MissionDefinition, Phase, Step, World};
-use crate::{character::Training, MOVES_PER_TURN};
+use crate::{character::Training, world::STATS, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 pub(super) use spells::SpellTraining;
@@ -260,7 +260,7 @@ impl SkillLesson {
                 && valid_level
                 && work.speed > 0
                 && work.speed <= 100_000
-                && (1..=20).contains(&work.intelligence)
+                && STATS.contains(&work.intelligence)
                 && work.melee <= 10
                 && (!work.after_private || self.mission.is_none())
                 && (!(work.after_report || work.after_private) || self.last_session.is_none())

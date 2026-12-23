@@ -359,7 +359,7 @@ impl World<'_> {
         let cost = if simple || vault {
             300
         } else {
-            400 - u32::from(s.dexterity) * 10
+            400_u32.saturating_sub(u32::from(s.dexterity) * 10)
         };
         self.move_with_effort(target, cost);
         Ok(())

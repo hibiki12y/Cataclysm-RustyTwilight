@@ -9,6 +9,7 @@ use crate::{
     world::{
         community::{Community, State},
         magic::{experience_for_level, experience_limit, spell_level},
+        STATS,
     },
     Catalog,
 };
@@ -63,7 +64,7 @@ pub(in crate::world::community::events) struct SpellTraining {
 impl SpellCourse {
     pub(super) fn duration(&self) -> Option<u32> {
         self.expert()?;
-        ((1..=20).contains(&self.intelligence) && self.proficiency <= 10).then(|| {
+        (STATS.contains(&self.intelligence) && self.proficiency <= 10).then(|| {
             TeacherSpell::duration(
                 self.difficulty,
                 self.intelligence,
@@ -94,7 +95,7 @@ impl SpellCourse {
             return false;
         };
         data.spell_teachers_enabled()
-            && (1..=20).contains(&self.intelligence)
+            && STATS.contains(&self.intelligence)
             && self.proficiency <= 10
             && self.student.map_or(true, |level| level <= spell.level_cap)
             && spell
@@ -239,7 +240,7 @@ impl SpellTraining {
         let id = course.spell.as_str();
         let spell = data.spell(id).context("missing lesson spell")?;
         ensure!(
-            (1..=20).contains(&result.intelligence),
+            STATS.contains(&result.intelligence),
             "invalid spell intelligence"
         );
         if let Some(before) = result.previous {

@@ -1,0 +1,253 @@
+//! Survivors of BN with abilities beyond the ones a new character can have.
+//! BN limits strength, dexterity, intelligence and perception to 20 only while
+//! a character is created. A debug menu or an event can raise them later.
+use super::private_training as training;
+use super::style_training::bytes;
+use super::*;
+use crt_core::{Action, BodyPart, Direction::East, Outcome, Survivor};
+
+const NAMES: [&str; 4] = ["str_max", "dex_max", "int_max", "per_max"];
+
+fn set(files: &Files, stats: [i64; 4]) {
+    edit_native(files, "test.sav", |s| {
+        for (name, value) in NAMES.into_iter().zip(stats) {
+            s["player"][name] = json!(value);
+        }
+    });
+}
+
+fn stats(save: &BnSave) -> [u8; 4] {
+    let s = &save.profile().stats;
+    [s.strength, s.dexterity, s.intelligence, s.perception]
+}
+
+/// The BN directory does not exist any more when the campaign starts.
+fn stored(save: &BnSave) -> BnSave {
+    let copy: BnSave = serde_json::from_slice(&serde_json::to_vec(save).unwrap()).unwrap();
+    copy.validate().unwrap();
+    copy
+}
+
+fn older(save: &BnSave, release: &str) -> BnSave {
+    let mut raw = serde_json::to_value(save).unwrap();
+    rewind(&mut raw, release);
+    serde_json::from_value(raw).unwrap()
+}
+
+/// A survivor beside a chain-link fence, with a loaded pistol in the pack.
+fn yard(stats: [i64; 4]) -> BnSave {
+    let files = Files::new();
+    set(&files, stats);
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["weapon"] = json!({"typeid":"glock_19","contents":{"items":[
+            {"typeid":"glockmag","contents":{"items":[{"typeid":"9mm","charges":15}]}}]}});
+    });
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_floor",66],"t_chainfence",["t_floor",77]]}]));
+    stored(&files.load().unwrap())
+}
+
+fn outside(save: &BnSave) -> World<'static> {
+    let mut w = start(save);
+    w.enable_settlement(save.calendar()).unwrap();
+    w.enable_senses(save.calendar()).unwrap();
+    w.enable_mobility(0).unwrap();
+    w
+}
+
+fn resume(mut fresh: World<'static>, w: &World<'_>) -> World<'static> {
+    let saved = bytes(w);
+    fresh
+        .restore_snapshot(&serde_json::from_slice(&saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&fresh), saved);
+    fresh
+}
+
+/// Import four different abilities above 20 and count what they change: the
+/// load, the health of the torso and the sight. Save after half of the turns
+/// and compare the rest of the game with one that never stopped.
+#[test]
+fn abilities_above_twenty_keep_their_value_through_a_save() {
+    let save = yard([30, 45, 28, 35]);
+    assert_eq!(stats(&save), [30, 45, 28, 35]);
+    let mut w = outside(&save);
+    let s = w.survivor().unwrap();
+    assert_eq!((s.strength, s.dexterity), (30, 45));
+    assert_eq!(s.weight_capacity_mg(), 133_000_000);
+    assert_eq!(w.injuries().unwrap().part(BodyPart::Torso).max_hp, 150);
+    assert_eq!(w.perception(), 35);
+    let training = serde_json::to_value(w.training().unwrap()).unwrap();
+    assert_eq!(training["stats"]["intelligence"], 28);
+
+    let at = w.player();
+    assert_eq!(w.apply(Action::Shout), Outcome::Shouted);
+    assert_eq!(w.sound_at(at), 65 + 2 * 30);
+    w.advance_time(700).unwrap();
+    let mut other = resume(outside(&save), &w);
+    for game in [&mut w, &mut other] {
+        let target = Point {
+            x: at.x,
+            y: at.y + 4,
+        };
+        assert_eq!(game.apply(Action::Shoot(target)), Outcome::Fired);
+        game.climb(East).unwrap();
+        assert_eq!(game.player().x, at.x + 2);
+        game.advance_time(700).unwrap();
+        assert_eq!(game.survivor().unwrap().strength, 30);
+    }
+    assert_eq!(bytes(&other), bytes(&w));
+    resume(outside(&save), &w);
+}
+
+/// Every ability accepts the whole common range. A value outside it stops the
+/// import with a message that names the range instead of a changed survivor.
+#[test]
+fn the_common_limit_applies_to_every_ability() {
+    let files = Files::new();
+    for i in 0..4 {
+        for value in [1_i64, 20, 21, 100] {
+            let mut all = [8; 4];
+            all[i] = value;
+            set(&files, all);
+            let save = stored(&files.load().unwrap());
+            assert_eq!(i64::from(stats(&save)[i]), value);
+            let w = start(&save);
+            assert!(w.hp() > 0);
+            resume(start(&save), &w);
+        }
+        for value in [-1_i64, 0, 101, 300] {
+            let mut all = [8; 4];
+            all[i] = value;
+            set(&files, all);
+            assert!(files.load().is_err(), "{} {value}", NAMES[i]);
+        }
+        let mut all = [8; 4];
+        all[i] = 101;
+        set(&files, all);
+        let error = format!("{:#}", files.load().unwrap_err());
+        assert!(error.contains("1..=100"), "{error}");
+    }
+}
+
+/// A strong, quick and sharp survivor at the very limit can still shout,
+/// shoot and climb. These costs subtract dexterity and strength.
+#[test]
+fn costs_never_drop_below_zero_at_the_limit() {
+    let save = yard([100; 4]);
+    let mut w = outside(&save);
+    let at = w.player();
+    assert_eq!(w.apply(Action::Shout), Outcome::Shouted);
+    assert_eq!(w.sound_at(at), 255);
+    let target = Point {
+        x: at.x,
+        y: at.y + 4,
+    };
+    assert!(w.shot_preview(target).unwrap().range > 0);
+    assert_eq!(w.apply(Action::Shoot(target)), Outcome::Fired);
+    let before = w.elapsed_moves();
+    w.climb(East).unwrap();
+    assert!((1..=400).contains(&(w.elapsed_moves() - before)));
+    resume(outside(&save), &w);
+
+    // Without the settlement rules the fence uses the general climbing cost.
+    let mut w = start(&save);
+    w.enable_mobility(0).unwrap();
+    w.climb(East).unwrap();
+    assert_eq!(w.player().x, at.x + 2);
+}
+
+/// Pay for a class, stop before it begins and learn with an intelligence of
+/// 35. The class records that number, so a save after it must load as well.
+#[test]
+fn a_lesson_in_progress_keeps_a_high_intelligence() {
+    let lesson = |intelligence| {
+        let save = training::teacher_with("TALK_REFUGEE_Uyen_1", 1800, 0, |player| {
+            player["int_max"] = json!(intelligence);
+        });
+        let mut w = training::start_class(&save);
+        w.interact_npc(1, training::study()).unwrap();
+        let mut w = training::reload(&w, &save);
+        let before = w.elapsed_moves();
+        w.interact_npc(1, NpcAction::ResumeLesson).unwrap();
+        assert_eq!(w.skill("speech"), 1);
+        let w = training::reload(&w, &save);
+        (w.elapsed_moves() - before, bytes(&w))
+    };
+    let (genius, saved) = lesson(35);
+    let (average, _) = lesson(8);
+    assert!(genius < average, "{genius} >= {average}");
+    assert!(String::from_utf8(saved)
+        .unwrap()
+        .contains(r#""intelligence":35"#));
+}
+
+/// A mutation raises 18 to 22. Games before the common limit cut the total
+/// off at 20 and must repeat that. A new campaign keeps the whole number.
+#[test]
+fn an_earlier_campaign_still_cuts_the_total_off() {
+    let files = Files::new();
+    set(&files, [18; 4]);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["traits"] = json!(["PER_UP_3", "INT_UP_3", "DEX_UP_3", "STR_UP_3"]);
+    });
+    let new = files.load().unwrap();
+    for (save, total) in [
+        (older(&new, "0.206.0"), 20),
+        (older(&new, "0.208.0"), 20),
+        (stored(&new), 22),
+    ] {
+        let mutated = || {
+            let mut w = start(&save);
+            w.enable_mutation_progression().unwrap();
+            w
+        };
+        let mut w = mutated();
+        assert_eq!(w.perception(), total);
+        assert_eq!(w.survivor().unwrap().strength, 18);
+        assert_eq!(w.injuries().unwrap().part(BodyPart::Torso).max_hp, 126);
+        w.advance_time(500).unwrap();
+        let mut other = resume(mutated(), &w);
+        other.advance_time(500).unwrap();
+        assert_eq!(other.perception(), total);
+    }
+}
+
+/// An import of an earlier release never held an ability above 20. An edited
+/// one is refused both as a file and as the survivor of a world.
+#[test]
+fn an_earlier_import_refuses_an_ability_above_twenty() {
+    let new = yard([8, 21, 8, 8]);
+    for release in ["0.206.0", "0.207.0", "0.208.0"] {
+        let old = older(&new, release);
+        assert!(old.validate().is_err(), "{release}");
+        let mut w = older(&yard([8; 4]), release).build_nearby(data()).unwrap();
+        assert!(w.import_survivor(&old).is_err(), "{release}");
+        assert!(w.survivor().is_none());
+        let last = older(&yard([20; 4]), release);
+        last.validate().unwrap();
+        start(&last);
+    }
+}
+
+/// Only an import can bring more than 20. The survivor of a new game and the
+/// choices of character creation keep the range of BN in the current wave.
+#[test]
+fn a_new_character_still_stops_at_twenty() {
+    let save = Files::new().load().unwrap();
+    let mut w = save.build_nearby(data()).unwrap();
+    for (value, allowed) in [(0, false), (1, true), (20, true), (21, false)] {
+        for strong in [false, true] {
+            let mut s = Survivor::new(data());
+            *(if strong {
+                &mut s.strength
+            } else {
+                &mut s.dexterity
+            }) = value;
+            assert_eq!(s.validate(data()).is_ok(), allowed, "{value}");
+            assert_eq!(w.set_survivor(s).is_ok(), allowed, "{value}");
+        }
+    }
+}

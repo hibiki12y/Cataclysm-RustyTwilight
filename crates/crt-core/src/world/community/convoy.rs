@@ -467,7 +467,7 @@ impl World<'_> {
             return Ok(());
         };
         ensure!(
-            (1..=20).contains(&scan.dexterity)
+            self.stat_range().contains(&scan.dexterity)
                 && scan.firstaid <= 10
                 && valid(scan.card, CARD)
                 && ![scene.body, log.kit].contains(&scan.card)

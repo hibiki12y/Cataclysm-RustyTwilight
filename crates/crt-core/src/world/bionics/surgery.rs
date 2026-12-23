@@ -415,7 +415,7 @@ impl<'a> World<'a> {
         let intel = self.operations().expect("enabled").intelligence;
         let int =
             (i32::from(intel) + self.spell_bonus(|r| r.intelligence) + self.implant_stat("INT"))
-                .clamp(1, 20) as u16;
+                .clamp(1, self.stat_limit(20).into()) as u16;
         let medical = self.has_mutation("PROF_MED");
         let autodoc = self.has_mutation("PROF_AUTODOC");
         let [primary, secondary, minor] = if manual {

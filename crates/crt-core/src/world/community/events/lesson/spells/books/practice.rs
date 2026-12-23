@@ -5,7 +5,10 @@ use super::World;
 use crate::{
     character::Training,
     random::Random,
-    world::magic::{experience_for_level, experience_modifier, spell_level},
+    world::{
+        magic::{experience_for_level, experience_modifier, spell_level},
+        STATS,
+    },
     Spell, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -121,7 +124,7 @@ impl Practice {
 
     fn tick(&mut self, units: u32, intelligence: u8) -> Result<()> {
         ensure!(
-            !self.done() && (1..=20).contains(&intelligence),
+            !self.done() && STATS.contains(&intelligence),
             "invalid practice tick"
         );
         match &mut self.goal {

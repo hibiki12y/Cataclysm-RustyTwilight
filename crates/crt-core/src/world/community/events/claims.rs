@@ -6,7 +6,7 @@ use super::super::{
 use super::{
     EventState, Fingerprint, Goal, MissionOpinion, Npc, Objective, Phase, Quest, QuestStatus, World,
 };
-use crate::random::Random;
+use crate::{random::Random, world::STATS};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -218,8 +218,8 @@ impl EventState {
             || !trial.goals.contains(&def.native_goal)
             || input.kills < q.kills
             || input.kills > def.kills
-            || !(1..=20).contains(&input.intelligence)
-            || !(1..=20).contains(&input.perception)
+            || !STATS.contains(&input.intelligence)
+            || !STATS.contains(&input.perception)
             || self.past_claim(n.id, q).is_some()
         {
             return None;

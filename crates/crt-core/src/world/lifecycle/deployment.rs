@@ -7,7 +7,7 @@ use crate::{
     character::RobotItemState,
     fingerprint::Fingerprint,
     random::Random,
-    world::{items::snapshot::Ids, mounts::Allegiance},
+    world::{items::snapshot::Ids, mounts::Allegiance, STATS},
     Catalog, Direction, ItemDefinition, MonsterDefinition, Outcome, Point, SpawnKind,
 };
 use anyhow::{ensure, Context, Result};
@@ -171,7 +171,7 @@ impl Birth {
             .context("missing robot item")?;
         let (rule, def) = robot(data, item).context("unknown robot deployment")?;
         ensure!(
-            (1..=20).contains(&self.intelligence)
+            STATS.contains(&self.intelligence)
                 && u64::from(self.skill) <= 10 * rule.skills.len() as u64
                 && self
                     .state
