@@ -2,7 +2,7 @@
 //! `construction` holds them. A half wall and spikes in a pit are next to the
 //! survivor, a grave that CRT cannot build is in the cellar.
 use super::*;
-use crt_core::{overmap::Vertical, Reclaimed, TrapOutcome};
+use crt_core::{overmap::Vertical, Action, Reclaimed, TrapOutcome};
 use std::collections::BTreeMap;
 
 const HOME: &str = "maps/-1.-1.0/-1.-1.0.map";
@@ -71,6 +71,8 @@ fn sites(extra: Option<Value>) -> Files {
     let text = fs::read_to_string(files.0.join("test.sav")).unwrap();
     let mut player: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
     player["active_monsters"] = json!([]);
+    // Noon, for the work needs light.
+    player["turn"] = json!(43_200);
     files.write("test.sav", player);
     files
 }
@@ -295,6 +297,61 @@ fn a_site_cannot_be_disarmed_or_built_over() {
         .unwrap_err();
     assert_eq!(error.to_string(), "unfinished construction here");
     assert_eq!(saved(&w), before);
+}
+
+/// Taking the floor apart under a site would lose its materials too.
+#[test]
+fn a_site_cannot_be_taken_apart() {
+    let save = imported();
+    let w = begin(&save);
+    let recipes = crt_core::crafting::RecipeCatalog::default();
+    let id = &w.takedowns().next().expect("a take-apart plan").id;
+    let error = w
+        .construction_preview(WALL, id, &skills(9), &recipes)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "unfinished construction here");
+}
+
+/// BN asks for light before it offers to go on or to cancel. Wait for the
+/// night, then try both: each is refused and changes nothing.
+#[test]
+fn a_site_needs_light_to_go_on_or_to_cancel() {
+    let save = imported();
+    let mut w = begin(&save);
+    for _ in 0..86_400 {
+        if !w.can_see_fine_details() {
+            break;
+        }
+        w.apply(Action::Wait);
+    }
+    assert!(!w.can_see_fine_details() && w.hp() > 0);
+    let before = saved(&w);
+    let dark = "too dark for construction";
+    let error = w.resume_site(WALL, &skills(2), 100).unwrap_err();
+    assert_eq!(error.to_string(), dark);
+    assert_eq!(w.cancel_site(WALL).unwrap_err().to_string(), dark);
+    assert_eq!(saved(&w), before);
+}
+
+/// An item on the site does not stop the work. As for every construction, BN
+/// moves it aside when the wall is done, and none is lost.
+#[test]
+fn a_finished_site_moves_the_items_on_it_aside() {
+    let save = imported();
+    let mut w = begin(&save);
+    let board = data().item_kind("2x4").unwrap();
+    let id = w.give_starting_item(board).unwrap();
+    w.apply(Action::Drop {
+        id,
+        count: 1,
+        position: WALL,
+    });
+    assert_eq!(lying(&w, WALL), stock(&[("2x4", 1)]));
+    while !w.resume_site(WALL, &skills(2), 60_000).unwrap().completed {}
+    assert!(lying(&w, WALL).is_empty());
+    let at = w.instance(id).unwrap().position;
+    assert!(at.is_some() && at != Some(WALL));
+    reload(&save, &w);
 }
 
 /// Without the skill BN lets the worker work for one turn and keeps that
@@ -540,7 +597,8 @@ fn wall_on(terrain: &str, trap: Option<&str>, plan: &str, counter: u32, skill: u
         parts("pointy_stick", 2)
     ])));
     edit(&files, HOME, |map| {
-        map["terrain"] = json!([["t_floor", 64], terrain, ["t_floor", 79]]);
+        // The survivor stands under the open sky, which lights the work.
+        map["terrain"] = json!([["t_floor", 64], terrain, "t_dirt", ["t_floor", 78]]);
         map["traps"] = match trap {
             Some(trap) => json!([[4, 5, trap]]),
             None => json!([]),

@@ -154,7 +154,34 @@ impl<'a> World<'a> {
         );
         self.work_square(p)?;
         ensure!(!self.is_riding(), "dismount first");
+        self.check_site_light(site)?;
         Ok(site)
+    }
+
+    /// BN `iexamine::trap` asks for light before it offers to go on or to
+    /// cancel. An unknown plan is not `dark_craftable` there.
+    fn check_site_light(&self, site: &SavedSite) -> Result<()> {
+        if !self.in_wave(super::gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            return Ok(());
+        }
+        let data = self.map.catalog();
+        let id = site.plan.as_deref();
+        let dark = self.site_plan(site).is_some_and(|p| p.rules.dark_craftable)
+            || id
+                .and_then(|id| data.takedown(id))
+                .is_some_and(|p| p.dark_craftable);
+        ensure!(
+            dark || self.can_see_fine_details(),
+            "too dark for construction"
+        );
+        Ok(())
+    }
+
+    /// Items stop the work only before the rules that move them away at the
+    /// end, as BN `complete_construction` does. A crop always stops it.
+    fn site_free(&self, p: Point) -> bool {
+        let moves_items = self.in_wave(super::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
+        (moves_items || self.items_at(p).is_empty()) && self.crop_at(p).is_none()
     }
 
     /// Whether work can go on now. The error is the reason for the panel. Too
@@ -165,10 +192,7 @@ impl<'a> World<'a> {
             self.site_plan(site).is_some(),
             "unsupported unfinished construction"
         );
-        ensure!(
-            self.items_at(p).is_empty() && self.crop_at(p).is_none(),
-            "site occupied"
-        );
+        ensure!(self.site_free(p), "site occupied");
         Ok(())
     }
 
@@ -227,11 +251,7 @@ impl<'a> World<'a> {
         self.advance_activity(time.min(budget))?;
         let moves = (self.elapsed_moves - start) as u32;
         left = left.saturating_sub(u64::from(moves) * rate);
-        let completed = self.hp > 0
-            && left == 0
-            && self.work_site_clear(p)
-            && self.items_at(p).is_empty()
-            && self.crop_at(p).is_none();
+        let completed = self.hp > 0 && left == 0 && self.work_site_clear(p) && self.site_free(p);
         let mut leftovers = 0;
         if completed {
             let cell = self.map.at(p).context("outside the map")?;

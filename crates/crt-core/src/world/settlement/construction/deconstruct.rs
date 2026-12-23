@@ -160,6 +160,7 @@ impl<'a> World<'a> {
         recipes: &RecipeCatalog,
     ) -> Result<()> {
         let cell = self.work_square(p)?;
+        ensure!(self.build_site(p).is_none(), "unfinished construction here");
         if !self.takedown_fits(cell, plan) {
             return Err(TakedownBlock::NotPossible.into());
         }
