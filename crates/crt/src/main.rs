@@ -3278,6 +3278,10 @@ fn report(game: &Mission) -> serde_json::Value {
                                 "down_moves":m.down_until().saturating_sub(now),
                                 "rally":m.rally_destination(now)
                             });
+                            if let Some(until) = m.retreat_until() {
+                                actor["combat_status"]["retreat_moves"] =
+                                    until.saturating_sub(now).into();
+                            }
                         }
                     }
                 }

@@ -1,6 +1,6 @@
 //! Local pursuit. Monsters cannot use the player's pathfinder, which can open doors.
 
-mod gait;
+pub(super) mod gait;
 mod residents;
 mod targets;
 mod vehicles;
@@ -8,7 +8,7 @@ mod vehicles;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use super::{tactics::NamedTurn, World, Zombie, MOVES_PER_TURN};
+use super::{gates, tactics::NamedTurn, World, Zombie, MOVES_PER_TURN};
 use crate::{BodyPart, Direction, MonsterAttitude, Point, ZombieStats};
 
 const MEMORY: u64 = 5 * MOVES_PER_TURN as u64;
@@ -64,6 +64,9 @@ impl World<'_> {
             });
             remaining -= slice;
             let now = end - u64::from(remaining);
+            for actor in &mut self.zombies {
+                actor.expire_retreat(now);
+            }
             // In an older campaign all deaths used the end of the action.
             // New births, corpses and drops belong to the tick of the hit.
             if timed_deaths {
@@ -169,6 +172,16 @@ impl World<'_> {
                 let until = self.zombies[index].disabled_until();
                 if until > eligible {
                     self.zombies[index].credit = 0;
+                    // A creature keeps earning while it is out, which
+                    // pays off what it owes.
+                    if self.in_wave(gates::COMBAT_MONSTER_GAIT) {
+                        let out = until.min(now) - eligible;
+                        self.zombies[index].earn_moves(out * u64::from(speed));
+                        self.zombies[index].credit = 0;
+                        if until >= now && now % SCALE == 0 && speed > 0 {
+                            self.stunned_step(index, now);
+                        }
+                    }
                 }
                 if until < now {
                     self.zombies[index].earn_moves((now - eligible.max(until)) * u64::from(speed));
@@ -215,6 +228,9 @@ impl World<'_> {
 
     pub(super) fn act(&mut self, mut index: usize, now: u64) {
         let slot = self.zombies[index].spawn_index;
+        let gait = self.in_wave(gates::COMBAT_MONSTER_GAIT);
+        // Doors opened by this monster in this act.
+        let mut opened = 0;
         while self
             .zombies
             .get(index)
@@ -375,7 +391,11 @@ impl World<'_> {
                 })
             {
                 zombie.last_seen = None;
-                zombie.credit = 0;
+                if gait && attitude == MonsterAttitude::Ignore {
+                    self.idle_step(index, now);
+                } else {
+                    zombie.credit = 0;
+                }
                 return;
             }
             if let Some(target) = clue {
@@ -387,7 +407,11 @@ impl World<'_> {
                 .or_else(|| rally.map(|p| (p, now)))
             else {
                 zombie.last_seen = None;
-                zombie.credit = 0;
+                if gait {
+                    self.idle_step(index, now);
+                } else {
+                    zombie.credit = 0;
+                }
                 return;
             };
 
@@ -408,7 +432,7 @@ impl World<'_> {
                 }
                 continue;
             }
-            if attitude == MonsterAttitude::Flee {
+            if attitude == MonsterAttitude::Flee && !gait {
                 let Some((next, cost)) = self.flee_step(&self.zombies[index], target) else {
                     self.zombies[index].credit = 0;
                     return;
@@ -419,7 +443,7 @@ impl World<'_> {
                 }
                 actor.position = next;
                 self.on_monster_trap(index, now);
-            } else if distance == 1 {
+            } else if distance == 1 && attitude != MonsterAttitude::Flee {
                 if attitude == MonsterAttitude::Follow
                     || zombie.stats.melee_dice == 0
                     || (zombie.stats.melee_dice_sides == 0 && !typed_attack)
@@ -436,7 +460,14 @@ impl World<'_> {
                 } else {
                     self.take_hit(stats);
                 }
+                self.start_retreat(slot, now);
                 if self.hp == 0 {
+                    return;
+                }
+            } else if gait {
+                let flee = attitude == MonsterAttitude::Flee;
+                let seen = clue == Some(self.player) && !flee;
+                if !self.gait_act(index, target, seen, flee, now, &mut opened) {
                     return;
                 }
             } else {

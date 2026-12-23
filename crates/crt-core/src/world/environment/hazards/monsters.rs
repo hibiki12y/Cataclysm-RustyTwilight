@@ -45,7 +45,8 @@ impl World<'_> {
         };
         // BN serializes MF_AVOID_* as PATH_AVOID_*. Keep older campaigns'
         // movement rules and also honor individual flags on new companions.
-        let companion = self.native_pet_push_enabled() && actor.friendly_animal();
+        let gait = self.in_wave(crate::world::gates::COMBAT_MONSTER_GAIT);
+        let companion = gait || self.native_pet_push_enabled() && actor.friendly_animal();
         let flag = |id: &str| def.flags.contains(id) || companion && actor.has_monster_flag(id);
         let complex = flag("AVOID_DANGER_2") || companion && flag("PATH_AVOID_DANGER_2");
         let simple = complex || flag("AVOID_DANGER_1") || companion && flag("PATH_AVOID_DANGER_1");

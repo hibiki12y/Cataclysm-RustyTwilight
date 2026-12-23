@@ -72,6 +72,10 @@ macro_rules! slots {
 
 slots! {
     attacks: super::tactics::AttackStates,
+    retreat: super::chase::gait::Retreat,
+    shoved: super::chase::gait::Shoved,
+    buried: super::chase::gait::Buried,
+    route: super::chase::gait::Route,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }

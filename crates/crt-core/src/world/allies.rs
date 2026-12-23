@@ -116,8 +116,7 @@ impl World<'_> {
                 if !self.zombies[index].spend(cost) {
                     return false;
                 }
-                self.zombies[index].position = next;
-                self.on_monster_trap(index, now);
+                self.arrive_monster(index, next, now);
                 return true;
             }
         }

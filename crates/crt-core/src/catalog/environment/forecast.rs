@@ -195,6 +195,9 @@ pub(super) struct Condition {
     storm: StormEffects,
     #[serde(skip)]
     storm_fault: Option<String>,
+    /// `sun_intensity` none: the weather lets no sunlight through.
+    #[serde(skip)]
+    sunless: bool,
 }
 impl Condition {
     pub(super) fn read(mut row: Value) -> Result<Self> {
@@ -222,8 +225,10 @@ impl Condition {
             Ok(storm) => (storm, None),
             Err(fault) => (StormEffects::default(), Some(format!("{fault:#}"))),
         };
+        let sunless = row["sun_intensity"] == "none";
         Ok(Self {
             precipitation,
+            sunless,
             storm,
             storm_fault,
             ..serde_json::from_value(row)?
@@ -285,6 +290,13 @@ impl StormSky<'_> {
 
 /// Gear that keeps snow off, or its wearer from hearing thunder.
 const STORM_GEAR: [&str; 4] = ["DEAF", "RAINPROOF", "RAIN_PROTECT", "WATERPROOF"];
+
+impl super::Climate {
+    /// Whether the weather `id` lets no sunlight through.
+    pub(crate) fn sunless(&self, id: &str) -> bool {
+        self.types.get(id).is_some_and(|c| c.sunless)
+    }
+}
 
 impl Catalog {
     pub(crate) fn storm_sky(&self, calendar: Calendar, seed: u64) -> StormSky<'_> {

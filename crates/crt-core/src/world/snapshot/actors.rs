@@ -122,6 +122,7 @@ impl Actor {
         tactics: bool,
         advanced: bool,
         effects: bool,
+        gait: bool,
     ) -> Result<Monster<'a>> {
         let data = initial.map.catalog();
         let index = initial
@@ -160,10 +161,14 @@ impl Actor {
             .at(self.position)
             .context("monster outside zone")?;
         ensure!(
-            initial.map.standing_cost(self.position).is_some()
-                && source
-                    .definition
-                    .map_or(true, |def| def.allows_water_depth(cell)),
+            if gait {
+                initial.map.perch(self.position)
+            } else {
+                initial.map.standing_cost(self.position).is_some()
+                    && source
+                        .definition
+                        .map_or(true, |def| def.allows_water_depth(cell))
+            },
             "invalid monster position"
         );
         ensure!(
@@ -179,7 +184,9 @@ impl Actor {
         );
         // One step cannot cost more than a maximum-cost diagonal. Credit
         // always falls below the cost of the next action after a live turn.
-        let max_credit = u64::from(u16::MAX) * 71 * u64::from(MOVES_PER_TURN);
+        // A swimming step of the new rules is not halved.
+        let factor = if gait { 100 } else { 71 };
+        let max_credit = u64::from(u16::MAX) * factor * u64::from(MOVES_PER_TURN);
         ensure!(self.credit <= max_credit, "invalid monster move credit");
         if let Some((point, until)) = self.last_seen {
             ensure!(
@@ -338,6 +345,7 @@ impl Area {
                 world.monster_tactics_enabled(),
                 world.advanced_tactics_enabled(),
                 world.combat_effects_enabled(),
+                world.in_wave(super::super::gates::COMBAT_MONSTER_GAIT),
             )?;
             #[cfg(feature = "lua")]
             {

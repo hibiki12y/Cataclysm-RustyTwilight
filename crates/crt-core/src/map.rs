@@ -489,7 +489,7 @@ impl<'a> Map<'a> {
         true
     }
 
-    fn door_transition(&self, mut cell: Cell<'a>, open: bool) -> Option<Cell<'a>> {
+    pub(crate) fn door_transition(&self, mut cell: Cell<'a>, open: bool) -> Option<Cell<'a>> {
         let target = if open {
             cell.terrain.open.as_deref()
         } else if cell.furniture.is_none() {

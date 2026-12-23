@@ -316,6 +316,13 @@ impl<'s, 'a> Seen<'s, 'a> {
             .chain(charges)
             .chain(path)
             .filter(|mark| self.known(mark.at))
+            // The survivor hears a step in a square that they cannot see.
+            .chain(world.footfalls().map(|at| Mark {
+                at,
+                shape: Shape::Dot { size: 6 },
+                tone: Tone::Warn,
+                glyph: Some('?'),
+            }))
             .chain(aim.map(|at| frame(at, Tone::Danger, None)))
             .collect()
     }

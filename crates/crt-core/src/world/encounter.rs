@@ -103,6 +103,10 @@ impl Monster<'_> {
         {
             return MonsterAttitude::Friend;
         }
+        // A monster that has just attacked keeps away. A friend stays a friend.
+        if self.retreat_until().is_some() && !self.bn_friendly() {
+            return MonsterAttitude::Flee;
+        }
         // Permanent hostile summons must not inherit a neutral base faction.
         if self.summon_until() == Some(u64::MAX) {
             return MonsterAttitude::Attack;
@@ -230,6 +234,27 @@ impl<'a> World<'a> {
         ridden: bool,
     ) -> Result<usize> {
         self.spawn_defined(position, combat_definition(self.map.catalog(), id)?, ridden)
+    }
+
+    /// A monster of a BN save. Its own flags decide where it may be, so
+    /// `apply` gives it the saved state before the square is tested.
+    pub(super) fn spawn_saved_monster(
+        &mut self,
+        position: Point,
+        id: &str,
+        ridden: bool,
+        apply: impl FnOnce(&mut Monster<'a>) -> Result<()>,
+    ) -> Result<usize> {
+        let def = combat_definition(self.map.catalog(), id)?;
+        let mut rolls = self.drop_rolls;
+        let seed = rolls.next();
+        let data = self.map.catalog();
+        let mut actor = Monster::spawned(self.next_monster_slot(), position, def, data, seed)?;
+        apply(&mut actor)?;
+        let footing = self.map.perch(position);
+        let index = self.insert_monster_at(actor, ridden, footing)?;
+        self.drop_rolls = rolls;
+        Ok(index)
     }
 
     fn spawn_defined(

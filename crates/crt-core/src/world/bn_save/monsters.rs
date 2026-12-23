@@ -8,6 +8,7 @@ mod pursuit;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::world::death::{burn_moves, MAX_FIRE};
 use crate::world::monster_guns::GunClock;
+use crate::world::{chase::gait::ImportedGait, gates};
 use crate::{attitude::Mood, Catalog, Monster, Point, SpecialAttack, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,7 @@ fn no_wait(seconds: &u32) -> bool {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct RawMonster {
+    underwater: bool,
     pub(super) unique_name: String,
     training_level: u16,
     #[serde(deserialize_with = "flags::read")]
@@ -119,6 +121,8 @@ pub(in crate::world) struct NativeMonster {
     /// Keep the original balance separate from the changing actor timer.
     #[serde(default, skip_serializing_if = "no_debt")]
     pub(in crate::world) move_debt: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) gait: Option<ImportedGait>,
     pub(in crate::world) mood: Mood,
     /// Anger towards a mount's faction can differ from anger towards the rider.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -373,7 +377,9 @@ impl RawMonster {
         } else {
             &[]
         };
-        let move_debt = if balance < 0 && (friendly != 0 || !guns.is_empty()) {
+        // New imports are always read with the newest rules.
+        let gait = crate::Wave::CURRENT.reaches(gates::COMBAT_MONSTER_GAIT);
+        let move_debt = if balance < 0 && (gait || friendly != 0 || !guns.is_empty()) {
             balance.unsigned_abs()
         } else {
             if balance < 0 {
@@ -388,6 +394,11 @@ impl RawMonster {
                 .warnings
                 .insert("Fractions below a hundredth of a monster move were omitted.".into());
         }
+        let movement = gait.then(|| {
+            ImportedGait::read(&self.effects, self.underwater, |text| {
+                inventory.warnings.insert(text.into());
+            })
+        });
         let mut evolution = MonsterEvolution {
             effect_pet: false,
             upgrades: self.upgrades.unwrap_or(def.life.upgrade.is_some()),
@@ -472,6 +483,7 @@ impl RawMonster {
             speed: self.speed,
             credit,
             move_debt,
+            gait: movement,
             archived: false,
             docile: false,
             stay: false,
@@ -538,6 +550,8 @@ impl RawMonster {
                 return Ok(());
             }
             match id {
+                // Read above, with the rows that are in their last turn.
+                "run" | "pushed" if gait && !permanent => {}
                 "targeted" if !guns.is_empty() => {
                     ensure!(
                         bp == "num_bp" && !permanent && intensity == 1 && targeted == 0,
@@ -1347,8 +1361,14 @@ impl NativeMonster {
         actor.timers.friendly_until = self
             .temporary_friendship
             .map(|n| u64::from(n) * u64::from(MOVES_PER_TURN));
+        if let Some(movement) = self.gait {
+            movement.apply(actor, def.flags.contains("CAN_DIG") || actor.has_monster_flag("CAN_DIG"));
+        }
         if !self.guns.is_empty()
-            || (self.move_debt > 0 && !self.mood.friendly && self.temporary_friendship.is_none())
+            || (self.move_debt > 0
+                && self.gait.is_none()
+                && !self.mood.friendly
+                && self.temporary_friendship.is_none())
         {
             let guns = data.monster_guns()?.for_kind(&def.id);
             ensure!(

@@ -4,6 +4,7 @@
 
 mod creatures;
 mod field;
+mod footfalls;
 mod hearing;
 mod passages;
 mod passive;
@@ -59,6 +60,9 @@ struct Trace {
     memory: BTreeMap<u32, char>,
     trail: BTreeMap<u32, u64>,
     sounds: Vec<Noise>,
+    /// Steps and doors of monsters that the survivor heard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<footfalls::Footfall>,
 }
 
 #[derive(Clone, Debug)]
@@ -508,7 +512,8 @@ impl World<'_> {
     }
 
     pub fn sound_at(&self, p: Point) -> u8 {
-        self.senses
+        let sound = self
+            .senses
             .as_ref()
             .and_then(|s| s.heard(p, self.elapsed_moves))
             .map_or(0, |(v, _)| {
@@ -517,7 +522,13 @@ impl World<'_> {
                 } else {
                     v
                 }
-            })
+            });
+        // A footfall already went through the survivor's ears.
+        if p == self.player {
+            sound.max(self.loudest_footfall())
+        } else {
+            sound
+        }
     }
 
     fn scaled_scent(&self, raw: u8) -> u8 {
