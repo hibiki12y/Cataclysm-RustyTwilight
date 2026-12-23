@@ -30,10 +30,7 @@ fn harm(w: &mut World) -> u32 {
     let health = |w: &World| -> u32 {
         let parts = BodyPart::MAIN;
         let injuries = w.injuries().unwrap();
-        parts
-            .iter()
-            .map(|&p| u32::from(injuries.part(p).hp))
-            .sum()
+        parts.iter().map(|&p| u32::from(injuries.part(p).hp)).sum()
     };
     let before = health(w);
     w.land_from_ledge(2).unwrap();

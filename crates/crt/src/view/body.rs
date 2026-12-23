@@ -43,9 +43,10 @@ fn graze_reason(language: Language, error: &str) -> &'static str {
     let (ko, en) = match error {
         "You're too full to graze." => ("너무 배불러 먹을 수 없습니다.", "You are too full."),
         "This grass is too short to graze." => ("풀이 너무 짧습니다.", "The grass is too short."),
-        "This grass is dead and too mangled for you to graze." => {
-            ("풀이 죽고 짓뭉개졌습니다.", "The grass is dead and mangled.")
-        }
+        "This grass is dead and too mangled for you to graze." => (
+            "풀이 죽고 짓뭉개졌습니다.",
+            "The grass is dead and mangled.",
+        ),
         "This grass is tainted with paint and thus inedible." => {
             ("페인트가 묻어 먹을 수 없습니다.", "Paint taints the grass.")
         }

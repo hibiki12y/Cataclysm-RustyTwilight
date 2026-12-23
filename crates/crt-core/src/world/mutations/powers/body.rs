@@ -33,12 +33,7 @@ const PLAIN_SLEEP: u32 = 10 * 3600 * MOVES_PER_TURN;
 const SONAR_RANGE: u16 = 5;
 /// BN `falling_damage_multiplier` of every pair of wings.
 const WING_FALL: f64 = 0.75;
-const WINGS: [&str; 4] = [
-    "WINGS_INSECT",
-    "WINGS_BIRD",
-    "WINGS_BAT",
-    "WINGS_BUTTERFLY",
-];
+const WINGS: [&str; 4] = ["WINGS_INSECT", "WINGS_BIRD", "WINGS_BAT", "WINGS_BUTTERFLY"];
 
 /// A power that is switched on and off, or a shell that changes its form.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -300,11 +295,7 @@ impl<'a> World<'a> {
         );
         // Only a settlement keeps changed ground in a save.
         ensure!(self.settlement_enabled(), "the ground here cannot change");
-        let ground = self
-            .map
-            .at(self.player)
-            .context("outside the map")?
-            .terrain;
+        let ground = self.map.at(self.player).context("outside the map")?.terrain;
         let meal = match ground.id.as_str() {
             "t_underbrush" | "t_shrub" => Meal::Underbrush,
             "t_grass" | "t_grass_long" | "t_grass_tall" if grazer => Meal::Grass,
@@ -480,9 +471,9 @@ impl<'a> World<'a> {
 
     /// BN `is_hibernating`.
     pub fn is_hibernating(&self) -> bool {
-        self.needs().is_some_and(|n| {
-            n.sleeping && n.stored_kcal * 2 > n.healthy_kcal && n.thirst <= 240
-        }) && self.body_power_on(BodyPower::Hibernate)
+        self.needs()
+            .is_some_and(|n| n.sleeping && n.stored_kcal * 2 > n.healthy_kcal && n.thirst <= 240)
+            && self.body_power_on(BodyPower::Hibernate)
     }
 
     /// Hunger and thirst advance much more slowly in hibernation.
