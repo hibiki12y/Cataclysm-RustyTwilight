@@ -40,14 +40,14 @@ fn line() -> Vec<Choice> {
 
 /// The `examine_action` of a square and the furniture or terrain that has it.
 /// As BN, furniture with an action hides the terrain.
-fn examined<'a>(cell: Cell<'a>) -> (&'a Definition, bool) {
+fn examined(cell: Cell<'_>) -> (&Definition, bool) {
     match cell.furniture.filter(|f| f.site.examine.is_some()) {
         Some(furniture) => (furniture, true),
         None => (cell.terrain, false),
     }
 }
 
-fn action<'a>(cell: Cell<'a>) -> &'a str {
+fn action(cell: Cell<'_>) -> &str {
     examined(cell).0.site.examine.as_deref().unwrap_or("")
 }
 

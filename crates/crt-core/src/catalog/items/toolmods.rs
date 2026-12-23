@@ -154,9 +154,11 @@ impl ItemDefinition {
         };
         let ups = part.flags.contains("USE_UPS")
             && (self.flags.contains("IS_UPS") || self.flags.contains("USE_UPS"));
-        !ups && matches!(self.kind.as_str(), "TOOL" | "TOOL_ARMOR")
-            && !(self.flags.contains("NO_RELOAD") && !slot.adaptor.is_empty())
-            && !slot.acceptable_ammo.is_disjoint(&self.tool_ammo)
+        if ups || !matches!(self.kind.as_str(), "TOOL" | "TOOL_ARMOR") {
+            return false;
+        }
+        let reloads = slot.adaptor.is_empty() || !self.flags.contains("NO_RELOAD");
+        reloads && !slot.acceptable_ammo.is_disjoint(&self.tool_ammo)
     }
 
     /// The magazines and the reservoir of this tool type with `parts` fitted.

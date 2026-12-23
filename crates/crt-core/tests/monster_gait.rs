@@ -20,13 +20,16 @@ fn data() -> &'static Catalog {
             all.extend_from_slice(flags);
             let mut row = json!({"type":"MONSTER","id":id,"hp":100,"speed":100,"aggression":100,
                 "morale":100,"vision_day":20,"vision_night":20,"melee_dice":1,"melee_dice_sides":1,
+                "default_faction":"pack",
                 "flags":all});
             for (key, value) in extra.as_object().unwrap() {
                 row[key] = value.clone();
             }
             row
         };
+        // Monsters of no faction would fight each other for their mood.
         let mut rows = vec![
+            json!({"type":"MONSTER_FACTION","name":"pack","friendly":"pack"}),
             json!({"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".",
                 "flags":["TRANSPARENT"],"digging_results":{"result_ter":"t_pit"}}),
             json!({"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
@@ -71,6 +74,8 @@ fn data() -> &'static Catalog {
             "move_cost_mod":0,"required_str":-1,"symbol":"g","close":"f_gate"}));
         rows.push(json!({"type":"mutation","id":"GOODHEARING","name":"good hearing",
             "points":1,"hearing_modifier":1.5}));
+        rows.push(json!({"type":"effect_type","id":"deaf","name":["dull","ringing","deaf"],
+            "max_intensity":3,"int_dur_factor":"100 s","max_duration":"24 h"}));
         rows.push(json!({"type":"MONSTER","id":"sleeper","hp":100,"speed":100,"aggression":0,
             "morale":100,"melee_dice":1,"melee_dice_sides":1,"flags":[]}));
         Catalog::from_json(&Value::from(rows).to_string()).unwrap()
@@ -289,6 +294,33 @@ fn footsteps_mark_an_unseen_walker() {
     w.emit_sound(p(0, 0), 200).unwrap();
     w.advance_time(100).unwrap();
     assert_eq!(w.footfalls().count(), 0);
+}
+
+/// BN's `is_deaf` counts the deaf effect as well as gear, and a weaker one
+/// takes its share of every sound. The walker of the last test makes a step of
+/// the same loudness for a healthy, a half deaf and a deaf survivor.
+#[test]
+fn deafness_quiets_the_footsteps() {
+    let heard = |seconds: u32| {
+        let mut w = bare(&["...|...."], p(0, 0), Some(Wave::CURRENT));
+        // The states of the survivor rest on the rules of needs and illness.
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.spawn_monster(p(6, 0), "loud").unwrap();
+        w.emit_sound(p(0, 0), 200).unwrap();
+        if seconds > 0 {
+            w.deafen(seconds).unwrap();
+        }
+        w.advance_time(100).unwrap();
+        assert_eq!(at(&w, 0), p(5, 0));
+        let saved = save(&w);
+        let step = saved.pointer("/senses/zones/valley/steps/0/heard");
+        step.map(|n| n.as_u64().unwrap())
+    };
+    let (whole, dull) = (heard(0).unwrap(), heard(200).unwrap());
+    assert!(dull < whole, "{dull} {whole}");
+    assert_eq!(heard(500), None);
 }
 
 /// A monster with nothing to do stumbles one second in ten. Over 300 seconds

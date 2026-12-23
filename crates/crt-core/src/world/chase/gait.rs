@@ -1320,6 +1320,7 @@ mod tests {
             connections: [0; 6],
             offsets: Default::default(),
             sky: [((0, 0), [row; 12])].into(),
+            sites: Default::default(),
         }));
         assert!(m.open_above(Point { x: 2, y: 1 }));
         assert!(!m.open_above(Point { x: 3, y: 1 }));

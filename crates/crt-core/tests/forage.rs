@@ -455,7 +455,7 @@ fn fertilizer_advances_a_crop_once() {
     assert_eq!(to(&mut w, seedling), CropStage::Seedling);
     let own = plain.crop_at(THERE).unwrap().planted_at + 296_229 * 100;
     assert_eq!(to(&mut plain, own), CropStage::Seed);
-    assert!(saved(&plain).to_string().find("fertilizer\":\"").is_none());
+    assert!(!saved(&plain).to_string().contains("fertilizer\":\""));
     restore(&w, farm().0);
 }
 

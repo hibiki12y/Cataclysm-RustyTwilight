@@ -36,7 +36,7 @@ impl World<'_> {
         volume: u8,
         now: u64,
     ) {
-        if self.senses.is_none() || self.asleep() || self.deafened_by_gear() {
+        if self.senses.is_none() || self.asleep() || self.cannot_hear() {
             return;
         }
         let volume = volume.saturating_sub(
@@ -46,7 +46,7 @@ impl World<'_> {
                 .map_or(0, |w| w.sound_attenuation),
         );
         let threshold = THRESHOLD[usize::from(self.elevation() < 0)];
-        let modifier = self.mutation_modifiers().hearing_modifier;
+        let modifier = self.hearing_ability();
         // Every square on the way takes at least 3.
         let at_most =
             u32::from(volume).saturating_sub(3 * u32::from(distance(source, self.player)));
