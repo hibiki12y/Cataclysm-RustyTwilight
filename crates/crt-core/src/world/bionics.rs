@@ -639,7 +639,10 @@ impl<'a> World<'a> {
             "changed implant capabilities"
         );
         if let Some(d) = &saved.devices {
-            d.validate(self.map.catalog(), saved)?;
+            // The wave is not saved. It comes from the game.
+            let mut ruled = saved.clone();
+            ruled.wave = initial.wave;
+            d.validate(self.map.catalog(), &ruled)?;
             if self.elapsed_moves == 0 {
                 ensure!(
                     initial

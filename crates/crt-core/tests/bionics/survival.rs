@@ -92,9 +92,12 @@ fn game(ids: &[&str], power: u64) -> World<'static> {
     ids.insert(0, "bio_power_storage");
     start(Setup::default(), &ids, power)
 }
+/// Load the saved text, so that nothing that is not saved comes along.
 fn resume(mut fresh: World<'static>, source: &World) -> World<'static> {
     fresh
-        .restore_snapshot(&source.snapshot().unwrap(), |_| unreachable!())
+        .restore_snapshot(&serde_json::from_value(saved(source)).unwrap(), |_| {
+            unreachable!()
+        })
         .unwrap();
     assert_eq!(saved(&fresh), saved(source));
     fresh
