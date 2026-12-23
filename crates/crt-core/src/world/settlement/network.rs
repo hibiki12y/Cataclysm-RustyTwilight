@@ -905,12 +905,9 @@ impl World<'_> {
         let modern = self.in_wave(gates::B_ACTIVE_TILES);
         let mut changed = false;
         let mut time = start;
-        loop {
-            // Chargers count elapsed minutes. Under the active tile rule
-            // everything else follows the minutes of the calendar.
-            let Some(elapsed) = (time / minute_moves + 1).checked_mul(minute_moves) else {
-                break;
-            };
+        // Chargers count elapsed minutes. Under the active tile rule
+        // everything else follows the minutes of the calendar.
+        while let Some(elapsed) = (time / minute_moves + 1).checked_mul(minute_moves) {
             let boundary = modern.then(|| calendar.next_tick(time, 60)).flatten();
             time = boundary.map_or(elapsed, |b| b.min(elapsed));
             if time > end {
