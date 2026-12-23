@@ -521,6 +521,29 @@ fn a_grab_action_strikes_after_the_hold() {
     assert_eq!(learned(&old, "dodge"), 0);
 }
 
+/// GRAB_DRAG takes hold and strikes once. While it still holds, BN takes no
+/// new hold, so only the drag attack itself is logged.
+#[test]
+fn a_held_survivor_gets_no_second_blow() {
+    let base = world(Setup {
+        monster: "mon_zombie_grappler",
+        ..Setup::default()
+    });
+    let mut w = (0..500)
+        .map(|seed| {
+            let mut w = base.clone();
+            w.seed_combat(seed);
+            w.use_special(0, SpecialAttack::GrabDrag, 0);
+            w
+        })
+        .find(|w| w.grabbed() && w.hp > 0)
+        .unwrap();
+    assert_eq!(w.combat_report().unwrap().attacks.len(), 2);
+    w.clear_action_feedback();
+    w.use_special(0, SpecialAttack::GrabDrag, 1);
+    assert!(w.combat_report().unwrap().attacks.len() <= 1);
+}
+
 /// bio_cqb leaves only the lesson of a failed dodge.
 #[test]
 fn cqb_keeps_only_the_failed_dodge() {
@@ -607,7 +630,7 @@ fn residents_teach_and_are_taught() {
         w.seed_combat(seed);
         w.enable_combat().unwrap();
         w.enable_lifecycle(42).unwrap();
-        w.enable_community(&rules).unwrap();
+        w.enable_community(rules).unwrap();
         let id = w.spawn_npc(&owner, FOE).unwrap();
         w.populate_residents(None, 42).unwrap();
         w.enable_training(&CharacterProfile::valley(survivor, 0))

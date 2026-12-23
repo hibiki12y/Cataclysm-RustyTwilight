@@ -524,7 +524,9 @@ impl World<'_> {
         // BN grab_drag strikes after the hold and before it drags. A counter
         // to that blow can end the attack.
         let mut index = index;
-        if kind == GrabDrag && self.combat_practice_enabled() {
+        // One that already holds does not take hold again, so no blow follows.
+        let fresh = self.zombies[index].timers.holding_until <= now;
+        if kind == GrabDrag && fresh && self.combat_practice_enabled() {
             self.blow_after_grab(slot, now);
             let held = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index);
             let Some(found) = held.ok().filter(|&i| {
