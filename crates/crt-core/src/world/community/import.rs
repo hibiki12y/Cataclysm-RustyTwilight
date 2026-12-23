@@ -140,7 +140,10 @@ impl World<'_> {
                 .get(&row.class)
                 .context("unknown BN NPC class")?
                 .clone();
-            class.shop = None;
+            // Earlier imports sold only the goods of the save.
+            if !save.in_wave(super::super::gates::NPC_TRADE_RESTOCK) {
+                class.shop = None;
+            }
             let instructor = row
                 .state
                 .as_ref()
@@ -251,6 +254,9 @@ impl World<'_> {
                 job.accepted_at = Some(0);
                 job.deadline = remaining.map(|t| u64::from(t) * u64::from(MOVES_PER_TURN));
             }
+            // Last, because the duty and the health decide who gets goods.
+            let due = self.npc(id).and_then(|n| n.profile()?.restock);
+            self.resume_shop(id, due);
         }
         Ok(())
     }

@@ -553,6 +553,40 @@ impl Catalog {
     }
 }
 
+impl Catalog {
+    /// BN's `Item_group::create_single`, which fills shops: one item or none,
+    /// whatever `count` says. A collection ends at its first hit.
+    pub(crate) fn draw_one(&self, group: &str, rng: &mut Random) -> Option<String> {
+        self.item_groups.one(self.item_groups.0.get(group)?, rng, 0)
+    }
+}
+
+impl ItemGroups {
+    fn one(&self, group: &Group, rng: &mut Random, depth: u32) -> Option<String> {
+        if depth >= 64 || group.entries.is_empty() {
+            return None;
+        }
+        let entry = if group.collection {
+            group.entries.iter().find(|entry| {
+                entry.probability >= 100 || rng.below(100) < u64::from(entry.probability)
+            })?
+        } else {
+            let mut ticket = rng.below(group.total);
+            group.entries.iter().find(|entry| {
+                let weight = u64::from(entry.probability);
+                let hit = ticket < weight;
+                ticket = ticket.saturating_sub(weight);
+                hit
+            })?
+        };
+        match &entry.target {
+            Target::Item(name) => (name != "null").then(|| name.clone()),
+            Target::Group(name) => self.one(self.0.get(name)?, rng, depth + 1),
+            Target::Inline(inner) => self.one(inner, rng, depth + 1),
+        }
+    }
+}
+
 impl TryFrom<Value> for ItemSource {
     type Error = anyhow::Error;
 

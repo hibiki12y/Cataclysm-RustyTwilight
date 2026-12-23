@@ -105,6 +105,7 @@ const FEATURES: &[features::Feature] = &[
     save::WEBS,
     bile::BILE,
     body::PROFILE,
+    restock::RESTOCK,
     talk::TALK,
     #[cfg(feature = "lua")]
     save::PROGRESS,
@@ -210,6 +211,8 @@ struct Features {
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restock: Option<restock::Restock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     talk: Option<talk::Talk>,
     #[cfg(test)]
@@ -590,6 +593,10 @@ impl World<'_> {
                 *n = n.saturating_add(count.min(u32::from(u16::MAX)) as u16);
             }
         }
+        let needs = Needs::new(rolls.next());
+        let shop_seed = self
+            .in_wave(super::gates::NPC_TRADE_RESTOCK)
+            .then(|| rolls.next());
         let npc = Npc {
             #[cfg(feature = "lua")]
             rpg: None,
@@ -606,7 +613,7 @@ impl World<'_> {
             hostile,
             field_role: None,
             duty: Duty::Guard,
-            needs: Needs::new(rolls.next()),
+            needs,
             quest: rule.mission.clone().map(Quest::offered),
             other_quests: Vec::new(),
             native_contact: None,
@@ -630,6 +637,9 @@ impl World<'_> {
             .npcs
             .push(npc);
         self.enter_resident_web(id);
+        if let Some(seed) = shop_seed {
+            self.open_shop(id, seed);
+        }
         Ok(id)
     }
 
