@@ -204,6 +204,16 @@ fn a_missing_part_moves_nothing() {
     assert_eq!(world.items_at(at(10, 1)).len(), 1);
 }
 
+/// A town where residents can carry things: their items are stored items,
+/// which need the vehicle rules.
+fn town() -> World<'static> {
+    let mut world = initial();
+    let cars = checkout::data().vehicle_catalog().unwrap();
+    world.enable_vehicles(cars, Calendar::default()).unwrap();
+    world.enable_community(&people()).unwrap();
+    world
+}
+
 fn people() -> CommunityCatalog {
     CommunityCatalog::from_json(
         &json!([
@@ -220,9 +230,7 @@ fn people() -> CommunityCatalog {
 /// no record of the job. How: a fetch by hand, a round trip, then tidy.
 #[test]
 fn what_a_resident_fetched_survives_a_save_and_goes_back() {
-    let mut world = initial();
-    world.enable_community(&people()).unwrap();
-    let mut world = dress(world);
+    let mut world = dress(town());
     zone(&mut world, "LOOT_WORKSHOP_TOOLS", 10, 1);
     zone(&mut world, "LOOT_UNSORTED", 4, 1);
     let hammer = put(&mut world, "hammer", 10, 1);
@@ -249,6 +257,22 @@ fn what_a_resident_fetched_survives_a_save_and_goes_back() {
     assert_eq!(world.bring(worker, &haul).unwrap(), Some(hammer));
     assert_eq!(world.fetched_by(id), [hammer]);
     assert!(matches!(world.supply(&errand), Supply::Ready));
+    // The bag was only there for the room. Its place in no start gear would
+    // not load.
+    let gear = world.npc_mut(id).gear.as_mut().unwrap();
+    gear.worn.retain(|&item| item != bag);
+    world.items.cargo.remove(&bag);
+    let saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    let mut fresh = town();
+    fresh.set_manual_pickup(true);
+    fresh
+        .restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
+            unreachable!()
+        })
+        .unwrap();
+    let mut world = fresh;
+    assert_eq!(serde_json::to_value(world.snapshot().unwrap()).unwrap(), saved);
+    assert_eq!(world.fetched_by(id), [hammer]);
     assert!(world.take_fetched(id, hammer));
     assert!(world.fetched_by(id).is_empty());
 }
