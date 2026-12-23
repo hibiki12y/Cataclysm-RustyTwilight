@@ -317,6 +317,8 @@ fn native_undersize_and_fit_survive_import_and_can_be_adjusted() {
         "inv":[{"typeid":"jacket_leather","item_tags":["FIT","resized_small"]},{"typeid":"hoodie","item_tags":["OVERSIZE","FIT"]}]}});
     let save = BnSave::parse(&format!("# version 30\n{raw}"), catalog).unwrap();
     let mut start = fresh(catalog, "t_floor");
+    // The workshop takes the rules of its wave, so the wave comes first.
+    start.enable_wave(save.wave().unwrap()).unwrap();
     start.enable_repair_outcomes(388).unwrap();
     start.enable_tailoring_adjustments().unwrap();
     start.enable_garment_sizing().unwrap();
