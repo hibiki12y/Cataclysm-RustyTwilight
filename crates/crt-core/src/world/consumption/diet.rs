@@ -173,8 +173,8 @@ fn nutr(kcal: i32) -> i32 {
 pub(super) fn taste(dish: &Dish<'_>, eater: &Eater<'_>, eaten: usize) -> Taste {
     let has = eater.has;
     let mut fun = dish.details.fun as f32;
-    let liked = dish.flag("LUPINE") && has("THRESH_LUPINE")
-        || dish.flag("FELINE") && has("THRESH_FELINE");
+    let liked =
+        dish.flag("LUPINE") && has("THRESH_LUPINE") || dish.flag("FELINE") && has("THRESH_FELINE");
     if liked && fun < 0.0 {
         fun = -fun / 2.0;
     }
@@ -295,8 +295,7 @@ pub(super) fn warnings(dish: &Dish<'_>, eater: &Eater<'_>, room: Room) -> Vec<Me
             MealWarning::NotRotten,
         ),
         (
-            kcal > 0 && kcal > room.kcal
-                || quench > 0 && room.thirst < quench && !has("NO_THIRST"),
+            kcal > 0 && kcal > room.kcal || quench > 0 && room.thirst < quench && !has("NO_THIRST"),
             MealWarning::Full,
         ),
     ]
@@ -509,7 +508,10 @@ mod tests {
                 .map(|&rot| health_loss(kcal, rot))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(rows(95, &[1.001, 1.1, 1.25, 1.5, 3.0]), [-1, -2, -5, -10, -10]);
+        assert_eq!(
+            rows(95, &[1.001, 1.1, 1.25, 1.5, 3.0]),
+            [-1, -2, -5, -10, -10]
+        );
         assert_eq!(rows(402, &[1.001, 1.25, 1.5]), [-4, -23, -46]);
     }
 
@@ -525,9 +527,7 @@ mod tests {
     /// Mouth traits change the 250 moves of a meal as `Character::eat` does.
     #[test]
     fn mouths_change_the_time_of_a_meal() {
-        let moves = |traits: &[&str], drink| {
-            meal_moves(&|id| traits.contains(&id), drink, 250)
-        };
+        let moves = |traits: &[&str], drink| meal_moves(&|id| traits.contains(&id), drink, 250);
         assert_eq!(moves(&[], false), 250);
         assert_eq!(moves(&["SHARKTEETH"], false), 83);
         assert_eq!(moves(&["GOURMAND"], false), 150);

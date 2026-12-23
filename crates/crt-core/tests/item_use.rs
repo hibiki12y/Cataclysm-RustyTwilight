@@ -3,7 +3,10 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{Action::{Consume, ConsumeAnyway}, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave, World};
+use crt_core::{
+    Action::{Consume, ConsumeAnyway},
+    Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave, World,
+};
 use serde_json::{json, Value};
 
 const HERE: Point = Point { x: 0, y: 0 };

@@ -45,7 +45,10 @@ fn fresh_milk_drinks_one_serving_and_only_releases_a_work_tie() {
         let at = other.player().neighbor(South).unwrap();
         let id = other.place_single_by_id(at, "milk_raw").unwrap();
         let milk = other.instance(id).unwrap().kind;
-        assert_eq!(other.apply(Action::ConsumeAnyway(id)), Outcome::Consumed(milk));
+        assert_eq!(
+            other.apply(Action::ConsumeAnyway(id)),
+            Outcome::Consumed(milk)
+        );
         let report = w.finish_milking(MilkUse::Drink).unwrap();
         assert_eq!(report.produced, 1);
         assert_eq!(report.elapsed_moves, other.elapsed_moves());

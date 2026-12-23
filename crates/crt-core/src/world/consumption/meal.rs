@@ -4,15 +4,11 @@
 
 use std::collections::BTreeSet;
 
-
 use super::{
     diet::{self, Cold, Dish, Eater, MealRefusal, MealWarning, Room, Taste},
     gates, Serving, World,
 };
-use crate::{
-    character::MoraleGain, FoodStats, FoodStorage, Freshness, Item,
-    Needs,
-};
+use crate::{character::MoraleGain, FoodStats, FoodStorage, Freshness, Item, Needs};
 
 /// What one serving would do. A client shows it, and asks before it eats if
 /// there are warnings.
@@ -53,8 +49,7 @@ impl World<'_> {
         self.in_wave(gates::SM_DIET)
             && !self.fungicide(kind)
             && !self.antifungal(kind)
-            && (self.map.catalog().food_stats(kind).is_some()
-                || self.wild_food(kind).is_some())
+            && (self.map.catalog().food_stats(kind).is_some() || self.wild_food(kind).is_some())
     }
 
     /// BN refuses an INEDIBLE item only if it is for animals that the eater
@@ -273,9 +268,8 @@ impl World<'_> {
             let mut taste = diet::taste(dish, eater, eaten);
             let shown = taste;
             let cost = u64::from(taste.fun.min(0).unsigned_abs()) * 1000;
-            let pays = cost > 0
-                && self.bionic_active("bio_taste_blocker")
-                && self.bionic_power_j() > cost;
+            let pays =
+                cost > 0 && self.bionic_active("bio_taste_blocker") && self.bionic_power_j() > cost;
             if pays {
                 taste.fun = 0;
             }
@@ -363,6 +357,4 @@ impl World<'_> {
             morale,
         })
     }
-
-
 }

@@ -146,35 +146,38 @@ const WILL_EAT: &[Check] = &[
 ];
 
 /// Before the nutrition, like BN's use action and `apply_med_effects`.
-const BEFORE: &[Effect] = &[Effect {
-    gate: None,
-    attempt: None,
-    apply: |world, serving| {
-        let Some(medicine) = world.medicine(serving.kind) else {
-            return;
-        };
-        let needs = world.needs.as_mut().expect("needs enabled");
-        let treated = needs.take_medicine(medicine);
-        if !world.has_mutation("NOPAIN") {
-            for _ in 0..treated {
-                let pain = 8 + world.injury_rolls.below(17);
-                world.spell_pain(-(pain as i64));
+const BEFORE: &[Effect] = &[
+    Effect {
+        gate: None,
+        attempt: None,
+        apply: |world, serving| {
+            let Some(medicine) = world.medicine(serving.kind) else {
+                return;
+            };
+            let needs = world.needs.as_mut().expect("needs enabled");
+            let treated = needs.take_medicine(medicine);
+            if !world.has_mutation("NOPAIN") {
+                for _ in 0..treated {
+                    let pain = 8 + world.injury_rolls.below(17);
+                    world.spell_pain(-(pain as i64));
+                }
             }
-        }
+        },
+        preview: Some(|world, serving, needs| {
+            if let Some(medicine) = world.medicine(serving.kind) {
+                needs.take_medicine(medicine);
+            }
+        }),
+        moves: None,
     },
-    preview: Some(|world, serving, needs| {
-        if let Some(medicine) = world.medicine(serving.kind) {
-            needs.take_medicine(medicine);
-        }
-    }),
-    moves: None,
-}, Effect {
-    gate: Some(gates::SM_DIET),
-    attempt: None,
-    apply: |world, serving| world.apply_rot(serving),
-    preview: Some(|world, serving, needs| world.preview_rot(serving, needs)),
-    moves: Some(|world, kind, moves| world.diet_moves(kind, moves)),
-}];
+    Effect {
+        gate: Some(gates::SM_DIET),
+        attempt: None,
+        apply: |world, serving| world.apply_rot(serving),
+        preview: Some(|world, serving, needs| world.preview_rot(serving, needs)),
+        moves: Some(|world, kind, moves| world.diet_moves(kind, moves)),
+    },
+];
 
 /// After the nutrition.
 const AFTER: &[Effect] = &[
@@ -308,8 +311,8 @@ impl World<'_> {
         if self.bypasses_stomach(serving.kind) {
             Self::med_effects(needs, serving.stats);
         } else {
-            let no_bloat = self.has_item_flag(serving.kind, "NO_BLOAT")
-                || self.diet_no_bloat(serving, needs);
+            let no_bloat =
+                self.has_item_flag(serving.kind, "NO_BLOAT") || self.diet_no_bloat(serving, needs);
             needs.absorb(serving.stats, no_bloat);
         }
     }

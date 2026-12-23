@@ -257,7 +257,10 @@ fn native_inventory_marks_a_preserving_seal_in_both_languages() {
     game.replay(";;/apple.").unwrap();
     shows(&game, &[("부패", "Rotten"), ("썩음", "Rotten")]);
     game.key('!').unwrap();
-    shows(&game, &[("썩어서 악취가 납니다.", "It is rotten and smells awful.")]);
+    shows(
+        &game,
+        &[("썩어서 악취가 납니다.", "It is rotten and smells awful.")],
+    );
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
 

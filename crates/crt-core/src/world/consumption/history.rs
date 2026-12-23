@@ -139,7 +139,10 @@ impl Subsystem for History {
     }
 
     fn validate_missing(_world: &World<'_>, initial: &World<'_>) -> Result<()> {
-        ensure!(initial.features.diet.is_none(), "the food record is missing");
+        ensure!(
+            initial.features.diet.is_none(),
+            "the food record is missing"
+        );
         Ok(())
     }
 }

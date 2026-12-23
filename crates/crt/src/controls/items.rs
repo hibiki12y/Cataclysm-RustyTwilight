@@ -96,7 +96,11 @@ impl ItemMenu {
         if !mode.item_list() {
             return *self == Self::default();
         }
-        let prompts = [self.deploying, self.confirm_meal, self.maintenance.is_some()];
+        let prompts = [
+            self.deploying,
+            self.confirm_meal,
+            self.maintenance.is_some(),
+        ];
         prompts.into_iter().filter(|&open| open).count() <= 1
             && (!prompts.contains(&true)
                 || (!self.gun_mods

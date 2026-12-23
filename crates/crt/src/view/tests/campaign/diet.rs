@@ -27,10 +27,7 @@ fn a_meal_with_warnings_waits_for_enter() {
             "이미 배가 불러서 남는 양은 버려집니다.",
             "You are full. The excess will be wasted.",
         ),
-        (
-            "그래도 먹을까요?  Enter 먹기",
-            "Eat it anyway?  Enter eat",
-        ),
+        ("그래도 먹을까요?  Enter 먹기", "Eat it anyway?  Enter eat"),
     ];
     shows(&game, &question);
     let mut game = reload(&game);
@@ -41,7 +38,11 @@ fn a_meal_with_warnings_waits_for_enter() {
     game.key('!').unwrap();
     game.key('.').unwrap();
     assert!(game.mission.world.elapsed_moves() > before);
-    assert!(game.commands().ends_with(&format!(",{id}!.")), "{}", game.commands());
+    assert!(
+        game.commands().ends_with(&format!(",{id}!.")),
+        "{}",
+        game.commands()
+    );
     shows(&game, &[("먹음  사과", "Ate  apple")]);
     let mut replayed = campaign(None);
     replayed.replay(game.commands()).unwrap();
@@ -61,12 +62,10 @@ fn a_meal_with_warnings_waits_for_enter() {
 #[test]
 fn food_rows_show_the_mood_and_recent_meals() {
     let mut game = campaign(None);
-    game.replay("aeddva,/canteen..;/canteen.!.~2;/canteen.").unwrap();
+    game.replay("aeddva,/canteen..;/canteen.!.~2;/canteen.")
+        .unwrap();
     shows(
         &game,
-        &[
-            ("2일간 1번 먹음", "eaten 1x in 2 days"),
-            ("사기", "Morale"),
-        ],
+        &[("2일간 1번 먹음", "eaten 1x in 2 days"), ("사기", "Morale")],
     );
 }

@@ -144,7 +144,12 @@ fn warnings(w: &mut World<'_>, id: &str) -> Vec<MealWarning> {
 /// food. The table has the traits that change the value.
 #[test]
 fn taste_follows_traits_and_recent_meals() {
-    type Row = (&'static [&'static str], &'static [&'static str], &'static str, [(i32, i32); 3]);
+    type Row = (
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static str,
+        [(i32, i32); 3],
+    );
     let rows: [Row; 10] = [
         (&[], &[], "apple", [(3, 9), (1, 3), (0, 0)]),
         (&[], &[], "raspberries", [(4, 12), (2, 6), (0, 0)]),
@@ -153,9 +158,19 @@ fn taste_follows_traits_and_recent_meals() {
         (&[], &[], "meat", [(-10, -60); 3]),
         (&[], &[], "mutant_meat", [(-15, -90); 3]),
         (&["GOURMAND"], &[], "apple", [(4, 27), (1, 9), (0, 0)]),
-        (&["GOURMAND"], &[], "pizza_meat", [(15, 90), (12, 72), (9, 54)]),
+        (
+            &["GOURMAND"],
+            &[],
+            "pizza_meat",
+            [(15, 90), (12, 72), (9, 54)],
+        ),
         (&["GOURMAND"], &[], "meat", [(-5, -10); 3]),
-        (&["THRESH_LUPINE"], &[], "dogfood", [(7, 22), (5, 16), (3, 10)]),
+        (
+            &["THRESH_LUPINE"],
+            &[],
+            "dogfood",
+            [(7, 22), (5, 16), (3, 10)],
+        ),
     ];
     for (traits, bionics, food, expected) in rows {
         let mut w = game(traits, bionics, 0).1;
@@ -381,7 +396,11 @@ fn human_flesh_goes_by_the_traits() {
     ] {
         let mut w = game(traits, &[], 0).1;
         let listed = warnings(&mut w, "human_cooked");
-        assert_eq!(listed.contains(&MealWarning::HumanFlesh), warned, "{traits:?}");
+        assert_eq!(
+            listed.contains(&MealWarning::HumanFlesh),
+            warned,
+            "{traits:?}"
+        );
         meal(&mut w, "human_cooked");
         assert_eq!(points(&w, "morale_cannibal"), first, "{traits:?}");
         meal(&mut w, "human_cooked");
@@ -475,7 +494,10 @@ fn rot_eaters_keep_their_health() {
     let preview = w.meal_preview(item).unwrap();
     // BN's "not rotten enough" warning comes for rotten food.
     assert_eq!(preview.warnings, [MealWarning::NotRotten]);
-    assert_eq!((preview.kcal, preview.health, preview.poison_seconds), (95, 0, None));
+    assert_eq!(
+        (preview.kcal, preview.health, preview.poison_seconds),
+        (95, 0, None)
+    );
     eat(&mut w, item);
     assert_eq!(w.needs().unwrap().sickness_seconds, 0);
     assert_eq!(points(&w, "morale_food_good"), Some(3));
@@ -488,13 +510,19 @@ fn rot_eaters_keep_their_health() {
 
     let (_, mut w, item) = rotten(&["SAPROVORE"], &[], "apple", 1.5);
     let preview = w.meal_preview(item).unwrap();
-    assert_eq!((preview.kcal, preview.health, preview.warnings.len()), (47, 0, 0));
+    assert_eq!(
+        (preview.kcal, preview.health, preview.warnings.len()),
+        (47, 0, 0)
+    );
     eat(&mut w, item);
     assert_eq!(points(&w, "morale_food_good"), Some(3));
 
     let (_, w, item) = rotten(&[], &["bio_digestion"], "apple", 1.5);
     let preview = w.meal_preview(item).unwrap();
-    assert_eq!((preview.kcal, preview.health, preview.poison_seconds), (71, 0, None));
+    assert_eq!(
+        (preview.kcal, preview.health, preview.poison_seconds),
+        (71, 0, None)
+    );
     assert_eq!((preview.taste.fun, preview.warnings.len()), (-10, 0));
 
     let (_, w, item) = rotten(&["POISRESIST"], &[], "apple", 1.5);
@@ -515,7 +543,11 @@ fn mouths_change_the_time_of_a_meal() {
         let mut w = game(traits, &[], 0).1;
         let apple = give(&mut w, "apple");
         let medicine = give(&mut w, "antibiotics");
-        assert_eq!(w.consume_cost(apple), Some(w.elapsed_cost(moves)), "{traits:?}");
+        assert_eq!(
+            w.consume_cost(apple),
+            Some(w.elapsed_cost(moves)),
+            "{traits:?}"
+        );
         let before = w.elapsed_moves();
         eat(&mut w, apple);
         assert_eq!(w.elapsed_moves() - before, u64::from(w.elapsed_cost(moves)));
@@ -639,7 +671,11 @@ fn a_bn_record_loads_with_its_oddities() {
         let save = parse(&player(empty)).unwrap();
         assert!(state(&imported(&save))["features"]["diet"].is_null());
     }
-    for bad in [json!({}), json!([1]), json!([{"time":"x","type_id":"apple"}])] {
+    for bad in [
+        json!({}),
+        json!([1]),
+        json!([{"time":"x","type_id":"apple"}]),
+    ] {
         assert!(parse(&player(bad.clone())).is_err(), "{bad}");
     }
 }

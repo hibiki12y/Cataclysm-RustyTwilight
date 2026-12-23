@@ -797,7 +797,10 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
             .unwrap()
             .id;
         let soda = w.contents(can).unwrap();
-        assert_eq!(w.apply(Action::ConsumeAnyway(can)), Outcome::Consumed(soda.kind));
+        assert_eq!(
+            w.apply(Action::ConsumeAnyway(can)),
+            Outcome::Consumed(soda.kind)
+        );
         assert_eq!(
             w.item_id(w.instance(can).unwrap().kind),
             if native {

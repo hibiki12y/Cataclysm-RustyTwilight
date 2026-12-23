@@ -489,7 +489,10 @@ pub(super) fn refusal_words(refusal: MealRefusal) -> (&'static str, &'static str
             "먹을 수 있는 음식이 아닙니다.",
             "That does not look edible to you.",
         ),
-        MealRefusal::UnderWater => ("물속에서는 먹을 수 없습니다.", "You cannot eat under water."),
+        MealRefusal::UnderWater => (
+            "물속에서는 먹을 수 없습니다.",
+            "You cannot eat under water.",
+        ),
         MealRefusal::WrongForm => (
             "그대로는 먹을 수 없습니다.",
             "Not edible in its current form.",
@@ -513,4 +516,3 @@ pub(super) fn refusal_words(refusal: MealRefusal) -> (&'static str, &'static str
         ),
     }
 }
-

@@ -1045,7 +1045,8 @@ impl Language {
                     && !game.menu.deploying
                     && !game.menu.confirm_meal
                     && !cannot_coast
-                    && !empty_transfer {
+                    && !empty_transfer
+                {
                     commands.push(('.', label));
                 }
             }
