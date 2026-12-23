@@ -410,6 +410,14 @@ impl<'a> Session<'a> {
         );
         self.commands = commands.to_owned();
         self.committed = committed;
+        // A haul may have ended at any change of pace before the save, and
+        // the game does not tell which. Keep all of those changes.
+        let hauls = crt_core::gates::UI_ADVANCED_INVENTORY;
+        self.haul_ended = if self.mission.world.in_wave(hauls) {
+            committed
+        } else {
+            0
+        };
         Ok(())
     }
 
@@ -433,7 +441,9 @@ impl<'a> Session<'a> {
         // Older action-only files are limited to 1 MiB and must be compared
         // verbatim on upgrade. Trim longer live histories in blocks.
         if self.commands.len() > 1024 * 1024 {
-            self.commands.drain(..history_offset(&self.commands));
+            let trimmed = history_offset(&self.commands);
+            self.commands.drain(..trimmed);
+            self.haul_ended = self.haul_ended.saturating_sub(trimmed);
         }
         self.committed = self.commands.len();
         self.report = None;
@@ -1137,6 +1147,7 @@ impl<'a> Session<'a> {
                 self.legacy_pickup = None;
                 self.commands.clear();
                 self.committed = 0;
+                self.haul_ended = 0;
                 self.report = None;
                 self.announced = None;
                 self.history = Default::default();

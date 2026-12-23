@@ -521,6 +521,72 @@ mod tests {
         check_frames(&game, |_| vec!["(0)"]);
     }
 
+    /// A loaded magazine shows its rounds in the bag and in a hold, so that it
+    /// stays apart from an empty one of the same type. Check: load one by way
+    /// of a pistol, then read the list before and after both go into a cart.
+    #[test]
+    fn loaded_and_empty_magazines_stay_apart_in_a_hold() {
+        let (mut game, ids, _) = with_cart(&["glock_19", "glockmag", "9mm", "glockmag"]);
+        let world = &mut game.mission.world;
+        world.wield_starting_item(ids[0]).unwrap();
+        world.apply(crt_core::Action::Reload);
+        world.apply(crt_core::Action::Unload);
+        let mags = [ids[1], ids[3]];
+        let rounds = |world: &World| {
+            let mut rounds = mags.map(|id| world.magazine_load(id).map_or(0, |m| m.1));
+            rounds.sort_unstable();
+            rounds
+        };
+        assert_eq!(rounds(world), [0, 15]);
+        game.open_panel(PANEL.id).unwrap();
+        check_frames(&game, |_| vec!["(0)", "(15)"]);
+        let mut table = Table::new(&game);
+        for id in mags {
+            send(&mut table, choose(row(id), 'v'), &mut game);
+            assert!(game.mission.world.cargo_item(id).is_some());
+        }
+        assert_eq!(rounds(&game.mission.world), [0, 15]);
+        check_frames(&game, |_| vec!["(0)", "(15)"]);
+    }
+
+    /// A haul that running ended, then a save and a load: the next pace change
+    /// keeps the one that ended the haul in the history. A restart forgets the
+    /// mark, so three changes shorten to one again.
+    #[test]
+    fn a_loaded_game_keeps_the_end_of_a_haul_in_its_history() {
+        let start = || game(CampaignRules::default(), &["rock"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        send(&mut table, choose(row(ids[0]), '.'), &mut game);
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        let pace = || json!({"cmd": "press", "key": {"char": "!"}});
+        send(&mut table, pace(), &mut game);
+        game.open_panel(PANEL.id).unwrap();
+        let bag = place_row(&game.mission.world, Place::Bag);
+        send(&mut table, choose(bag, 'h'), &mut game);
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        for _ in 0..2 {
+            send(&mut table, pace(), &mut game);
+        }
+        assert!(!game.mission.world.hauling());
+        let mut loaded = reload(&game);
+        let mut loaded_table = Table::new(&loaded);
+        send(&mut loaded_table, pace(), &mut loaded);
+        send(&mut table, pace(), &mut game);
+        assert_eq!(loaded.commands(), game.commands());
+        let (mut copy, _) = start();
+        copy.replay(loaded.commands()).unwrap();
+        assert!(!copy.mission.world.hauling(), "{}", loaded.commands());
+
+        // Behind the history that the haul left, the mark would still lie.
+        game.key('r').unwrap();
+        for _ in 0..3 {
+            send(&mut table, pace(), &mut game);
+        }
+        assert_eq!(game.commands(), "!");
+    }
+
     /// Walk, run and walk again while hauling: running ended the haul, so the
     /// history keeps all three and a replay ends in the same game.
     #[test]
