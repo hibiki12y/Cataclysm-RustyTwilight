@@ -3473,6 +3473,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 if let Some(radii) = game.world.pulse_radii(it.kind) {
                     instance["pulse_radii"] = json!(radii);
                 }
+                if let Some(payload) = game.world.payload(it.kind) {
+                    instance["payload"] = json!(payload);
+                }
                 if let Some(damage) = game.world.wreck_damage(it.id) {
                     instance["wreck_damage"] = damage.into();
                 }
