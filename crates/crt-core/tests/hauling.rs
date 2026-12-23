@@ -247,17 +247,21 @@ fn a_haul_survives_a_save() {
 fn a_change_of_map_takes_the_pile_along() {
     let data = things();
     let time = Calendar::new(0, 12, 14).unwrap();
-    let mut w = floor(&data, '.', HERE);
-    w.seed_combat(42);
-    w.set_survivor(Survivor::new(&data)).unwrap();
-    w.enable_injuries().unwrap();
-    w.enable_needs().unwrap();
-    w.enable_environment(time, 42).unwrap();
-    w.enable_food_temperature().unwrap();
-    w.enable_wave(Wave::CURRENT).unwrap();
-    // One placement, so the three pears are one batch with one rot clock.
-    w.set_manual_pickup(true);
-    w.place_item_by_id(NEXT, "pear", 3).unwrap();
+    let start = || {
+        let mut w = floor(&data, '.', HERE);
+        w.seed_combat(42);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(time, 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        // One placement, so the three pears are one batch with one rot clock.
+        w.set_manual_pickup(true);
+        w.place_item_by_id(NEXT, "pear", 3).unwrap();
+        w
+    };
+    let mut w = start();
     step(&mut w);
     w.toggle_haul().unwrap();
     let mut twin = w.clone();
@@ -280,7 +284,11 @@ fn a_change_of_map_takes_the_pile_along() {
     assert!(ages[0].is_some_and(|age| age < 45), "{ages:?}");
     assert!(w.hauling());
     assert_eq!(w.haul_report().unwrap().moved, 3);
-    w.snapshot().unwrap();
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| Ok(floor(&data, '.', THIRD)))
+        .unwrap();
+    assert_eq!(save(&copy), save(&w));
+    assert!(copy.hauling());
 }
 
 /// An earlier campaign has no hauling, and a step leaves the pile behind.

@@ -75,6 +75,9 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
         }
         news.extend(events(session));
     }
+    if passed || fresh {
+        news.extend(super::transfer::haul_news(&game.world));
+    }
     if (passed || fresh) && game.world.hp() == 0 {
         news.extend(both(Tone::Danger, |view| {
             Some(view.language.text("당신은 죽었습니다.", "You died.").into())

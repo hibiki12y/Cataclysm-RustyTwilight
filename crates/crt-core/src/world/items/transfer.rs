@@ -177,6 +177,52 @@ impl World<'_> {
         ids
     }
 
+    /// [`World::place_items`] in groups of items that look the same, each
+    /// ascending and in the order of their first ids.
+    pub fn place_groups(&self, place: TransferPlace) -> Vec<Vec<u64>> {
+        let mut groups: Vec<Vec<u64>> = Vec::new();
+        for id in self.place_items(place) {
+            match groups.iter_mut().find(|group| self.alike(group[0], id)) {
+                Some(group) => group.push(id),
+                None => groups.push(vec![id]),
+            }
+        }
+        groups
+    }
+
+    /// Whether nothing tells two items apart but their ids.
+    fn alike(&self, a: u64, b: u64) -> bool {
+        let batch = |id| {
+            let cargo = self.items.cargo.get(&id).copied();
+            cargo.or_else(|| self.items.batch(id).map(|(_, batch)| batch))
+        };
+        let (Some(x), Some(y)) = (batch(a), batch(b)) else {
+            return false;
+        };
+        let plain = |id: u64| {
+            !self.items.provenance.contains_key(&id)
+                && !self.items.alterations.contains_key(&id)
+                && !self.items.robot_items.contains_key(&id)
+                && !self.items.ammo.installed.contains_key(&id)
+                && !self.items.ammo.mods.contains_key(&id)
+                && self.conjured_seconds(id).is_none()
+                && !self.fuse_burning(id)
+        };
+        let filled = |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges));
+        x.kind == y.kind
+            && self.item_units(a) == self.item_units(b)
+            && x.damage == y.damage
+            && x.born_at == y.born_at
+            && x.rot_delta == y.rot_delta
+            && x.stored_charges == y.stored_charges
+            && filled(x.contents) == filled(y.contents)
+            && x.gas_mask.is_none()
+            && y.gas_mask.is_none()
+            && self.items.native.same(a, b)
+            && plain(a)
+            && plain(b)
+    }
+
     /// An item on a map, in the bag or in a hold.
     pub(in crate::world) fn stored_item(&self, id: u64) -> Option<ItemInstance> {
         self.instance(id).or_else(|| self.cargo_item(id))
