@@ -153,6 +153,7 @@ pub use crate::world::AttackSupport;
 pub use crate::world::AttackText;
 pub use crate::world::BatteryState;
 pub use crate::world::Binding;
+pub use crate::world::BlastToll;
 pub use crate::world::Blueprint;
 pub use crate::world::BlueprintLayout;
 pub use crate::world::BnSave;

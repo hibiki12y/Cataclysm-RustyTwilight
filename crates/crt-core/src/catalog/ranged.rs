@@ -10,9 +10,11 @@ mod modes;
 mod modifications;
 mod payloads;
 mod pulses;
+mod traits;
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};
 pub use pulses::{PulseRadii, PulseTool};
+pub(crate) use traits::{BlastTraits, Burst, Cookoff};
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -535,6 +535,9 @@ impl View {
         if let Some(flames) = self.flame_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(flames);
         }
+        if let Some(toll) = self.toll_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(toll);
+        }
         if let Some(impact) = self.impact_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(impact);
         }

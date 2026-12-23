@@ -104,6 +104,7 @@ pub use mutations::{
 pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use protection::{CoverPart, SplitArmor};
+pub(crate) use ranged::Burst;
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,

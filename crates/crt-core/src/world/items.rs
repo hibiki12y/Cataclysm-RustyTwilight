@@ -5,6 +5,8 @@ mod ammunition;
 mod armor;
 mod auto_pickup;
 mod batteries;
+#[cfg(test)]
+mod blast_tests;
 mod cash;
 mod clothing_mods;
 mod combat_tools;
@@ -1438,5 +1440,192 @@ impl World<'_> {
         if self.can_drop_at(self.player) {
             self.place_carried(id, 1, self.player);
         }
+    }
+}
+
+/// Loose rounds or a liquid inside an item, without an item id of their own.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) struct Load {
+    pub(in crate::world) kind: Item,
+    pub(in crate::world) count: u16,
+    /// Birth and temperature change of food in a vessel. A liquid that
+    /// spills stays as old as it was.
+    pub(in crate::world) age: Option<(i128, i128)>,
+}
+
+/// What a blast finds inside an item. Rounds that a gun or tool holds itself
+/// are not contents.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::world) struct Held {
+    /// The installed magazine and the rounds in it.
+    pub(in crate::world) magazine: Option<(Item, Option<Load>)>,
+    /// The rounds of a loose magazine.
+    pub(in crate::world) rounds: Option<Load>,
+    pub(in crate::world) liquid: Option<Load>,
+}
+
+impl World<'_> {
+    /// The ids on one square of the active floor, in placement order.
+    pub(in crate::world) fn blast_item_ids(&self, p: Point) -> Vec<u64> {
+        if self.items_at(p).is_empty() {
+            return Vec::new();
+        }
+        self.instances()
+            .filter(|it| it.position == Some(p))
+            .map(|it| it.id)
+            .collect()
+    }
+
+    /// Damage and its limit in BN thousandths. A reinforced garment is below
+    /// zero.
+    pub(in crate::world) fn blast_wear(&self, id: u64) -> (i64, i64) {
+        let Some((_, batch)) = self.items.batch(id) else {
+            return (0, 0);
+        };
+        if self.garment_reinforced(id) {
+            return (-1000, 4000);
+        }
+        // Consumable gun mods already count in thousandths.
+        let mod_wear = self.map.catalog().gun_mod_stats(batch.kind);
+        if let Some(part) = mod_wear.and_then(|p| p.wear) {
+            return (i64::from(batch.damage), i64::from(part.max_damage));
+        }
+        let step = i64::from(self.wear_step(batch.kind));
+        let limit = match self.wreck_limit(batch.kind) {
+            Some(limit) => i64::from(limit),
+            None => self
+                .item_definition(batch.kind)
+                .map_or(0, |d| i64::from(d.max_damage) * 1000),
+        };
+        (i64::from(batch.damage) * (1000 / step.max(1)), limit)
+    }
+
+    pub(in crate::world) fn blast_held(&self, id: u64) -> Held {
+        let Some((_, batch)) = self.items.batch(id) else {
+            return Held::default();
+        };
+        let storage = &self.items.ammo;
+        let load = |holder: u64| {
+            storage.loads.get(&holder).map(|l| Load {
+                kind: l.ammo,
+                count: l.rounds,
+                age: None,
+            })
+        };
+        let magazine = storage
+            .installed
+            .get(&id)
+            .map(|mag| (mag.batch.kind, load(mag.id)));
+        let rounds = self
+            .map
+            .catalog()
+            .magazine_stats(batch.kind)
+            .and_then(|_| load(id));
+        let liquid = batch.contents.map(|c| {
+            // A factory seal pauses the clock of what it holds.
+            let sealed = self.tracks_seals()
+                && self.item_definition(batch.kind).is_some_and(|d| {
+                    d.preserves
+                        && d.unseals_into
+                            .as_deref()
+                            .is_some_and(|n| self.map.catalog().item_kind(n).is_some())
+                });
+            let paused = if sealed {
+                i128::from(self.elapsed_moves)
+            } else {
+                0
+            };
+            let ages = self.needs.is_some() && self.map.catalog().food_stats(c.kind).is_some();
+            Load {
+                kind: c.kind,
+                count: c.charges,
+                age: ages.then_some((batch.born_at + paused, batch.rot_delta)),
+            }
+        });
+        Held {
+            magazine,
+            rounds,
+            liquid,
+        }
+    }
+
+    /// Lay rounds or a liquid on a square in packs of the catalog size.
+    pub(in crate::world) fn lay_load(&mut self, at: Point, load: Load) {
+        let Some(def) = self.item_definition(load.kind) else {
+            return;
+        };
+        let size = def.default_charges.max(1);
+        if load.count == 0 {
+            return;
+        }
+        if def.liquid {
+            // A full stack of one kind loses the rest, as in a blast.
+            let born = load.age.map(|(born, _)| born);
+            let Ok(ids) = self.place_loose_liquid(at, load.kind, load.count, born) else {
+                return;
+            };
+            if let Some((born, delta)) = load.age {
+                for (_, batch) in self.items.batches.range_mut(ids) {
+                    (batch.born_at, batch.rot_delta) = (born, delta);
+                }
+            }
+            return;
+        }
+        let packs = load.count.div_ceil(size);
+        let Ok(first) = self.insert_items(load.kind, packs, Some(at)) else {
+            return;
+        };
+        let last = first + u64::from(packs - 1);
+        if load.count % size > 0 {
+            self.items.isolate(last);
+            self.items.portions.insert(last, load.count % size);
+        }
+    }
+
+    /// BN `map::smash_items` and `bash_items`: what a destroyed item held
+    /// stays on the square. With `all` false, irremovable parts go with it.
+    pub(in crate::world) fn drop_blast_contents(&mut self, id: u64, at: Point, all: bool) {
+        let held = self.blast_held(id);
+        let stays = |w: &Self, kind: Item| {
+            all || !w
+                .item_definition(kind)
+                .is_some_and(|d| d.flags.contains("IRREMOVABLE") || d.flags.contains("NO_UNLOAD"))
+        };
+        if let Some((kind, _)) = held.magazine {
+            if stays(self, kind) {
+                if let Some(mut mag) = self.items.ammo.installed.remove(&id) {
+                    mag.batch.position = Some(at);
+                    self.items.batches.insert(mag.id, mag.batch);
+                    self.items.add_ground(at, kind, 1);
+                }
+            }
+        }
+        let mods: Vec<_> = self.gun_mods(id).collect();
+        for (part, kind) in mods {
+            if !stays(self, kind) {
+                continue;
+            }
+            let Some(list) = self.items.ammo.mods.get_mut(&id) else {
+                continue;
+            };
+            let Some(i) = list.iter().position(|m| m.id == part) else {
+                continue;
+            };
+            let mut removed = list.remove(i);
+            if list.is_empty() {
+                self.items.ammo.mods.remove(&id);
+            }
+            removed.batch.position = Some(at);
+            self.items.batches.insert(removed.id, removed.batch);
+            self.items.add_ground(at, kind, 1);
+        }
+        if let Some(rounds) = held.rounds.filter(|l| stays(self, l.kind)) {
+            self.items.ammo.loads.remove(&id);
+            self.lay_load(at, rounds);
+        }
+        if let Some(liquid) = held.liquid.filter(|l| stays(self, l.kind)) {
+            self.lay_load(at, liquid);
+        }
+        self.invalidate_visibility();
     }
 }

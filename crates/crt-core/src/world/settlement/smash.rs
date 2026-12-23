@@ -20,6 +20,7 @@ use super::{index, overhead::Overhead, World};
 use crate::{
     overmap::{LevelCoord, Vertical},
     random::Random,
+    world::ranged::BlastQueue,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
     Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, InjuryKind, Point, MOVES_PER_TURN,
 };
@@ -50,6 +51,9 @@ enum Blow {
     Force(u16),
     /// A blast, which only has to reach the lowest resistance.
     Pressure(u16),
+    /// One pass of a blast, at a place between the lowest and the highest
+    /// resistance that its distance gives (BN `map::bash_ter_furn`).
+    Wave { force: u16, factor: f64 },
 }
 
 /// One square of one visited floor.
@@ -68,7 +72,7 @@ enum Victim {
 
 /// Drawn while tiles fall and dealt when they have come to rest, because a
 /// death can roll dice and break tiles of its own.
-struct Hurt {
+pub(in crate::world) struct Hurt {
     zone: String,
     victim: Victim,
     damage: u16,
@@ -184,15 +188,46 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Break at most one layer of any tile of the active floor. The caller
+    /// deals the falls with [`World::deal_in`].
+    pub(in crate::world) fn batter(
+        &mut self,
+        p: Point,
+        force: u16,
+        factor: f64,
+        rolls: &mut Random,
+    ) -> Vec<Hurt> {
+        // A tile without a result simply stands.
+        self.smash(p, Blow::Wave { force, factor }, rolls)
+            .map_or_else(|_| Vec::new(), |w| w.hurts)
+    }
+
+    /// The falls of a blast. A monster that dies of them joins the queue of
+    /// this blast, and a passenger leaves the seat.
+    pub(in crate::world) fn deal_in(&mut self, hurts: Vec<Hurt>, blasts: &mut BlastQueue) {
+        for hurt in hurts {
+            match hurt.victim {
+                Victim::Monster(slot) if hurt.zone == self.active_zone() && hurt.damage > 0 => {
+                    if let Some(i) = self.monster_index(slot) {
+                        self.hit_in(i, u32::from(hurt.damage), KillCredit::Other, blasts);
+                    }
+                }
+                _ => self.deal(vec![hurt]),
+            }
+        }
+        self.release_dead_riders();
+    }
+
     /// Break one tile of the active floor. The dice come in the order
     /// resistance, debris, collapse.
     fn smash(&mut self, p: Point, blow: Blow, rolls: &mut Random) -> Result<Wreck> {
-        let pressure = matches!(blow, Blow::Pressure(_));
+        let pressure = matches!(blow, Blow::Pressure(_) | Blow::Wave { .. });
         let (cell, bash) = self.bash_result(p, pressure)?;
         let [low, high] = self.resistance(p, bash);
         let broken = match blow {
             Blow::Force(n) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
             Blow::Pressure(n) => n >= low,
+            Blow::Wave { force, factor } => force >= low + (factor * f64::from(high - low)) as u16,
         };
         if !broken {
             return Ok(Wreck::default());

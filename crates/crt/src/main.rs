@@ -3152,6 +3152,9 @@ fn report(game: &Mission) -> serde_json::Value {
             if !world.flame_deaths().is_empty() {
                 result["flame_deaths"] = json!(world.flame_deaths());
             }
+            if let Some(toll) = world.blast_toll() {
+                result["blast_toll"] = json!(toll);
+            }
             result["equipment"]["worn"] = world
                 .worn_armor_ids()
                 .map(serde_json::Value::from)

@@ -684,6 +684,7 @@ impl View {
             let news = self
                 .gun_warning(game, cols)
                 .or_else(|| self.flame_line(game, cols))
+                .or_else(|| self.toll_line(game, cols))
                 .or_else(|| self.temporary_ally(game, cols))
                 .or_else(|| self.action_line(session, cols));
             // Pursuers stay on this row for many steps. Leave them beside it.

@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests;
 use super::{damage::Blow, Vehicle, VehicleCatalog, VehiclePart, World};
+use crate::world::ranged::{Contact, Frame};
 use crate::{
     fingerprint::Fingerprint, Catalog, DamageType, ExplosionStats, Point, VehicleTrap, WheelHit,
 };
@@ -245,16 +246,24 @@ impl World<'_> {
         let driven = self.boarded_vehicle().expect("driver").id;
         // Only the final pose is parked in the world. Translate each moving
         // mount back to the instant its tire crossed this particular tile.
-        let at_contact = |p: Point| -> Option<Point> {
-            let shift = |n: u16, hit: u16, end: u16| {
-                u16::try_from(i32::from(n) + i32::from(hit) - i32::from(end)).ok()
-            };
-            let at = Point {
-                x: shift(p.x, center.x, tire.x)?,
-                y: shift(p.y, center.y, tire.y)?,
-            };
-            self.map.at(at).map(|_| at)
+        let contact = Contact {
+            vehicle: driven,
+            center,
+            tire,
         };
+        let at_contact = |p: Point| contact.place(p).filter(|&q| self.map.at(q).is_some());
+        if self.blast_damage_enabled() {
+            // The common blast damages parts and residents itself.
+            let frame = Frame {
+                rider: at_contact(self.player),
+                contact: Some(contact),
+            };
+            self.blast_framed(center, stats, self.elapsed_moves, frame);
+            self.release_dead_riders();
+            self.reconcile_vehicle_power();
+            self.refresh_vehicle_sight();
+            return;
+        }
         let mut impacts = BTreeMap::new();
         for other in self
             .vehicles()
