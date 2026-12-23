@@ -23,7 +23,7 @@ fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'st
     if let Some(wave) = wave {
         initial.enable_wave(wave).unwrap();
         initial
-            .set_survivor(crate::Survivor::new(&data().data))
+            .set_survivor(crate::Survivor::new(data().data))
             .unwrap();
         initial.enable_injuries().unwrap();
         initial.enable_combat().unwrap();
