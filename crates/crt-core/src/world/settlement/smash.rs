@@ -24,6 +24,8 @@ use crate::{
 pub(super) const WAVE: u16 = 2;
 /// BN `map::destroy` gives up when tiles keep turning into one another.
 const LAYERS: usize = 26;
+/// BN `OVERMAP_DEPTH`. The rock below the deepest floor has no end.
+const DEPTH: i8 = 10;
 
 /// What hits a tile.
 #[derive(Clone, Copy)]
@@ -267,7 +269,7 @@ impl<'a> World<'a> {
             .floor_beside(zone, Vertical::Down)
             .and_then(|id| self.zone_map(&id)?.resident(p));
         let id = match below {
-            _ if z <= -10 => "t_rock_floor",
+            _ if z <= 1 - DEPTH => "t_rock_floor",
             None if z > 0 => "t_flat_roof",
             None => "t_rock_floor_no_roof",
             Some(c) => match c.terrain.roof.as_deref() {
@@ -586,7 +588,11 @@ impl<'a> World<'a> {
             return;
         };
         let open = cell.terrain.flags.contains("NO_FLOOR") && cell.furniture.is_none();
-        if open || self.level_of(&upper.zone) == 0 || self.held(&upper, lower) {
+        if open || self.level_of(&upper.zone) == 0 {
+            return;
+        }
+        let (landing, storeys) = self.footing_below(lower);
+        if self.held(&upper, &landing) {
             return;
         }
         let falling = self
@@ -594,7 +600,7 @@ impl<'a> World<'a> {
             .iter()
             .position(|m| m.position == upper.at);
         if let Some(i) = falling {
-            hurts.extend(self.drop_monster(i, &upper, lower, rolls));
+            hurts.extend(self.drop_monster(i, &upper, (&landing, storeys), rolls));
         }
         self.clear_away(
             &upper,
@@ -603,13 +609,40 @@ impl<'a> World<'a> {
                 furniture: None,
             },
         );
-        self.drop_ground((&upper.zone, upper.at), (&lower.zone, lower.at));
+        let (from, to) = ((&*upper.zone, upper.at), (&*landing.zone, landing.at));
+        self.drop_ground(from, to);
+        self.drop_bodies(from, to);
+    }
+
+    /// The first floor on the way down from a hole over this square, and how
+    /// many storeys that is, as in BN `map::drop_items`.
+    fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
+        let (mut spot, mut storeys) = (lower.clone(), 1);
+        while self.level_of(&spot.zone) != 0
+            && self
+                .cell_at(&spot)
+                .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
+        {
+            let Some(zone) = self.floor_beside(&spot.zone, Vertical::Down) else {
+                break;
+            };
+            spot.zone = zone;
+            storeys += 1;
+        }
+        (spot, storeys)
+    }
+
+    /// The last move that a floor was active.
+    fn clock(&self, zone: &str) -> u64 {
+        let parked = self.zones.parked.get(zone);
+        parked.map_or(self.elapsed_moves, |z| z.paused_at)
     }
 
     /// Whether something keeps its floor: a stairway, the survivor or the
     /// place where the survivor left, people, their camp and vehicles, and
-    /// creatures that cannot land below. The tile opens once they are gone.
-    fn held(&self, upper: &Spot, lower: &Spot) -> bool {
+    /// creatures and bodies that cannot go below. The tile opens once they
+    /// are gone.
+    fn held(&self, upper: &Spot, landing: &Spot) -> bool {
         let (zone, at) = (upper.zone.as_str(), upper.at);
         let parked = self.zones.parked.get(zone);
         self.cell_at(upper).is_some_and(stairs)
@@ -617,15 +650,18 @@ impl<'a> World<'a> {
             || self.npc_in_zone(zone, at).is_some()
             || self.vehicle_in_zone(zone, at).is_some()
             || self.camps().any(|c| c.zone == zone && c.position == at)
+            || !self.bodies_can_fall(zone, at)
             || self
                 .actors(zone)
                 .iter()
-                .any(|m| m.position == at && !(parked.is_some() && self.can_drop(m, zone, lower)))
+                .any(|m| m.position == at && !(parked.is_some() && self.can_drop(m, zone, landing)))
     }
 
     /// A creature that falls moves to the other map like one on the stairs.
-    /// Mission creatures and those about to follow the survivor stay.
-    fn can_drop(&self, m: &Monster<'_>, zone: &str, lower: &Spot) -> bool {
+    /// Mission creatures and those about to follow the survivor stay. So does
+    /// one that has lived on after the floor below came to a halt, because
+    /// its timers would lie in the future there.
+    fn can_drop(&self, m: &Monster<'_>, zone: &str, landing: &Spot) -> bool {
         self.advanced_tactics_enabled()
             && self.lifecycle.is_some()
             && !self.has_pursuits()
@@ -635,17 +671,19 @@ impl<'a> World<'a> {
                 .into_iter()
                 .any(|flag| m.has_monster_flag(flag))
             && self.zone_map(zone).is_some_and(|z| z.assignment.is_none())
-            && self.can_enter_passage(&lower.zone, lower.at, m)
+            && self.can_enter_passage(&landing.zone, landing.at, m)
+            && self.clock(zone) <= self.clock(&landing.zone)
     }
 
-    /// BN `monster::impact` after one storey.
+    /// BN `monster::impact` after a fall.
     fn drop_monster(
         &mut self,
         i: usize,
         upper: &Spot,
-        lower: &Spot,
+        (lower, storeys): (&Spot, u32),
         rolls: &mut Random,
     ) -> Option<Hurt> {
+        let now = self.clock(&lower.zone);
         let parked = self.zones.parked.get_mut(&upper.zone)?;
         let mut actor = Arc::make_mut(parked).monsters.remove(i);
         let defense = self.monster_defenses(&actor);
@@ -654,13 +692,15 @@ impl<'a> World<'a> {
             .map_or(0, |d| d.resistance(DamageType::Bash));
         let scale = fall_scale(defense.as_ref().map(|d| d.size_penalty));
         let turns = rolls.below(u64::from(3 * scale / 10 + 2));
+        let prior = actor.spawn_index;
         self.lifecycle
             .as_mut()?
             .migrate(&upper.zone, &lower.zone, &mut actor);
+        self.follow_sampled_body((&upper.zone, prior), (&lower.zone, actor.spawn_index));
         actor.position = lower.at;
         actor.credit = 0;
         let down = &mut actor.timers.down_until;
-        *down = (*down).max(self.elapsed_moves + turns * u64::from(MOVES_PER_TURN));
+        *down = (*down).max(now + turns * u64::from(MOVES_PER_TURN));
         let slot = actor.spawn_index;
         let floor = if lower.zone == self.active_zone() {
             &mut self.zombies
@@ -671,7 +711,7 @@ impl<'a> World<'a> {
         Some(Hurt {
             zone: lower.zone.clone(),
             victim: Victim::Monster(slot),
-            damage: (6 * scale).saturating_sub(armor / 2) as u16,
+            damage: (6 * scale * storeys).saturating_sub(armor / 2) as u16,
         })
     }
 
@@ -777,127 +817,4 @@ impl<'a> World<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{path::Path, sync::OnceLock};
-
-    use super::*;
-    use crate::{map::NativeFloor, Calendar, Catalog, Map, Wave};
-
-    const TARGET: Point = Point { x: 2, y: 1 };
-
-    fn checkout() -> &'static Catalog {
-        static DATA: OnceLock<Catalog> = OnceLock::new();
-        DATA.get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-            Catalog::load(&root).unwrap()
-        })
-    }
-
-    fn yard(target: &str, wave: Wave) -> World<'static> {
-        let data = checkout();
-        let tile = |id: &str| Cell {
-            terrain: data.terrain(id).unwrap(),
-            furniture: None,
-        };
-        let mut cells = vec![tile("t_dirt"); 12 * 12];
-        cells[12 + 2] = tile(target);
-        let map = Map::from_cells(data, 12, 12, cells);
-        let mut w = World::new(map, Point { x: 5, y: 5 }).unwrap();
-        w.enable_wave(wave).unwrap();
-        w.enable_settlement(Calendar::default()).unwrap();
-        w
-    }
-
-    fn found(w: &World<'_>) -> String {
-        w.map.at(TARGET).unwrap().terrain.id.clone()
-    }
-
-    /// Every wall of BN whose result is `t_null` leaves ground under a body
-    /// as well as under a blast, and both ways end on the same tile. Before
-    /// wave 2 only the blast could do it, and it still can.
-    #[test]
-    fn walls_without_a_result_leave_ground_for_every_caller() {
-        let old = Wave::of_release("0.208.0").unwrap();
-        let mut walls = 0;
-        for terrain in checkout().terrains() {
-            let Some(bash) = &terrain.site.bash else {
-                continue;
-            };
-            let wall = terrain.flags.contains("WALL") && terrain.cost == 0;
-            if !wall || bash.terrain.as_deref() != Some("t_null") {
-                continue;
-            }
-            walls += 1;
-            for wave in [old, Wave::CURRENT] {
-                let mut hit = yard(&terrain.id, wave);
-                let result = hit.bash_with_force(TARGET, u16::MAX);
-                assert_eq!(result.is_ok(), wave == Wave::CURRENT, "{}", terrain.id);
-                let mut blast = yard(&terrain.id, wave);
-                blast.breach_cover(TARGET, u16::MAX, &mut Random(7));
-                assert_eq!(found(&blast), "t_rock_floor_no_roof", "{}", terrain.id);
-                if wave == Wave::CURRENT {
-                    assert_eq!(found(&hit), found(&blast));
-                }
-            }
-        }
-        assert!(walls > 20, "{walls}");
-    }
-
-    /// The ground left by a wall depends on the floor below: nothing under
-    /// the deepest one, the roof the lower tile brings along, or dirt.
-    #[test]
-    fn a_broken_wall_shows_the_roof_of_the_floor_below() {
-        for (z, below, expected) in [
-            (-10, None, "t_rock_floor"),
-            (0, None, "t_rock_floor_no_roof"),
-            (3, None, "t_flat_roof"),
-            (1, Some("t_wall"), "t_flat_roof"),
-            (1, Some("t_dirt"), "t_dirt"),
-            (-3, Some("t_dirt"), "t_rock_floor_no_roof"),
-        ] {
-            let mut w = yard("t_brick_wall", Wave::CURRENT);
-            let origin = [0, 0, z];
-            w.map.native = Some(Arc::new(native(origin)));
-            w.map.set_elevation(z as i8);
-            if let Some(id) = below {
-                let mut lower = yard(id, Wave::CURRENT).map;
-                lower.native = Some(Arc::new(native([0, 0, z - 1])));
-                lower.set_elevation(z as i8 - 1);
-                let home = World::new(lower, Point { x: 5, y: 5 }).unwrap();
-                w.enter_zone("cellar", Some(home)).unwrap();
-                w.enter_zone("valley", None).unwrap();
-            }
-            assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
-            assert_eq!(found(&w), expected, "{z} {below:?}");
-        }
-    }
-
-    fn native(origin: [i32; 3]) -> NativeFloor {
-        NativeFloor {
-            origin,
-            saved: 1,
-            connections: [0; 6],
-            offsets: Default::default(),
-            sky: [((0, 0), [0; 12])].into(),
-        }
-    }
-
-    /// An imported map remembers which squares had a ceiling. Breaking a
-    /// support opens its square, loading the change opens it again, and
-    /// building a wall there restores what the import said.
-    #[test]
-    fn an_imported_ceiling_opens_with_its_support() {
-        let mut w = yard("t_wall", Wave::CURRENT);
-        w.map.native = Some(Arc::new(native([0, 0, 0])));
-        let mut fresh = w.map.clone();
-        let wall = w.map.at(TARGET).unwrap();
-        assert!(!w.map.admits_daylight(TARGET));
-        assert!(w.bash_with_force(TARGET, u16::MAX).unwrap());
-        assert!(w.map.admits_daylight(TARGET));
-        w.restore_site("valley", &mut fresh, 0).unwrap();
-        assert!(fresh.admits_daylight(TARGET));
-        assert!(!fresh.admits_daylight(Point { x: 3, y: 1 }));
-        w.edit_site(TARGET, wall);
-        assert!(!w.map.admits_daylight(TARGET));
-    }
-}
+mod tests;

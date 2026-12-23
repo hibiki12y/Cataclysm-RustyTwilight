@@ -57,6 +57,8 @@ fn rules(held: u16) -> Catalog {
             {"type":"GENERIC","id":"splinter","weight":"1 g","volume":"5 ml"},
             {"type":"GENERIC","id":"anvil","weight":"100 g","volume":"100 ml"},
             {"type":"MONSTER","id":"walker","hp":200,"speed":100,"vision_day":10,"vision_night":10,"aggression":100,"morale":100,"melee_skill":0,"melee_dice":0,"melee_dice_sides":0,"flags":["SEES"]},
+            {"type":"MONSTER","id":"riser","copy-from":"walker","hp":1,"speed":1,"material":"flesh","weight":"80 kg","flags":["SEES","REVIVES"]},
+            {"type":"MONSTER","id":"chick","copy-from":"riser","flags":["SEES","FLIES"]},
             {"type":"MONSTER","id":"bird","copy-from":"walker","flags":["SEES","FLIES"]}
         ])
         .to_string(),
@@ -152,8 +154,12 @@ fn in_ground_floor(rows: [&'static str; 3]) -> World<'static> {
 /// The same game with other dice for whatever the survivor breaks.
 fn reseeded(state: &Value, seed: u64, fresh: World<'static>) -> World<'static> {
     let mut state = state.clone();
-    state["settlement"]["rolls"] = json!(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    state["settlement"]["rolls"] = json!(seed_dice(seed));
     load(&state, fresh, |_| unreachable!())
+}
+
+fn seed_dice(seed: u64) -> u64 {
+    seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 /// A floor beside a broken wall falls with one chance in
@@ -366,6 +372,171 @@ fn a_creature_falls_with_its_floor() {
         let tile = if falls { "t_open_air" } else { "t_flat_roof" };
         assert_eq!(terrain(&w, UPPER, WALL), tile);
     }
+}
+
+/// An upper floor with a zombie on the tile above the wall, and the survivor
+/// next to it.
+fn haunted(id: &str) -> World<'static> {
+    let mut w = match id {
+        UPPER => place(data(), ["=====", "=====", "====="], p(0, 1)),
+        _ => return tower(id),
+    };
+    w.spawn_monster(WALL, "riser").unwrap();
+    w
+}
+
+/// Strike the zombie down where it stands.
+fn slay(w: &mut World<'_>) {
+    while !w.monsters().is_empty() {
+        w.apply(Action::Step(Direction::East));
+    }
+    assert_eq!(w.corpses().next().unwrap().position, WALL);
+}
+
+/// Wait on the floor where the body lies until it rises. The zombie has to
+/// stand on a real floor, and saves before and after must load.
+fn rises(mut w: World<'static>) {
+    let new = || in_ground_floor(EMPTY);
+    resume(&w, new(), haunted);
+    for _ in 0..7 {
+        w.advance_time(360_000).unwrap();
+    }
+    assert_eq!(w.corpses().count(), 0);
+    let zombie = &w.monsters()[0];
+    assert!(w.map().standing_cost(zombie.position).is_some());
+    resume(&w, new(), haunted);
+}
+
+/// A body is a thing that lies on its floor, so it falls with it. It comes
+/// back to life on the ground and not in the air above the hole.
+#[test]
+fn a_body_falls_with_its_floor() {
+    let mut w = in_ground_floor(EMPTY);
+    w.enter_zone(GROUND, Some(haunted(GROUND))).unwrap();
+    w.enter_zone(UPPER, Some(haunted(UPPER))).unwrap();
+    slay(&mut w);
+    let died = w.corpses().next().unwrap().clone();
+    w.enter_zone(GROUND, None).unwrap();
+    assert_eq!(w.corpses().count(), 0);
+    let mut early = resume(&w, in_ground_floor(EMPTY), haunted);
+    for w in [&mut w, &mut early] {
+        assert!(w.bash_at(WALL).unwrap());
+        let body = w.corpses().next().unwrap();
+        assert_eq!(body.position, WALL);
+        assert_eq!(
+            (&body.monster, body.died_at, body.revive_at),
+            (&died.monster, died.died_at, died.revive_at)
+        );
+        assert_eq!(terrain(w, UPPER, WALL), "t_open_air");
+    }
+    assert_eq!(saved(&early), saved(&w));
+    let mut above = w.clone();
+    above.enter_zone(UPPER, None).unwrap();
+    assert_eq!(above.corpses().count(), 0);
+    rises(w);
+}
+
+/// The floor of a zombie stays while the survivor is up there with it. Once
+/// the zombie is dead the tile opens, and the body lands on a floor whose
+/// clock stopped before the death.
+#[test]
+fn a_body_falls_to_a_floor_left_before_the_death() {
+    let mut w = in_ground_floor(EMPTY);
+    w.enter_zone(GROUND, Some(haunted(GROUND))).unwrap();
+    assert!(w.bash_at(WALL).unwrap());
+    w.enter_zone(UPPER, Some(haunted(UPPER))).unwrap();
+    assert_eq!(terrain(&w, UPPER, WALL), "t_flat_roof");
+    while !w.monsters().is_empty() {
+        w.apply(Action::Step(Direction::East));
+    }
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    assert_eq!(terrain(&w, UPPER, WALL), "t_open_air");
+    assert_eq!(w.corpses().count(), 0);
+    let mut w = resume(&w, in_ground_floor(EMPTY), haunted);
+    w.enter_zone(GROUND, None).unwrap();
+    assert_eq!(w.corpses().next().unwrap().position, WALL);
+    rises(w);
+}
+
+/// A flying creature keeps the top tile closed while the one below it opens.
+/// Once it is dead, nothing is left between the top and the ground, and that
+/// is where its body and the anvil beside it have to land.
+#[test]
+fn things_fall_through_an_open_floor() {
+    fn floors(id: &str) -> World<'static> {
+        let mut w = match id {
+            TOP => place(data(), ["=====", "=====", "====="], p(0, 1)),
+            _ => return tower(id),
+        };
+        w.spawn_monster(WALL, "chick").unwrap();
+        w
+    }
+    let mut w = in_ground_floor(EMPTY);
+    for id in [GROUND, UPPER, TOP] {
+        w.enter_zone(id, Some(floors(id))).unwrap();
+    }
+    w.place_item_by_id(WALL, "anvil", 1).unwrap();
+    w.enter_zone(UPPER, None).unwrap();
+    w.enter_zone(GROUND, None).unwrap();
+    assert!(w.bash_at(WALL).unwrap());
+    assert_eq!(terrain(&w, UPPER, WALL), "t_open_air");
+    assert_eq!(terrain(&w, TOP, WALL), "t_flat_roof");
+    w.enter_zone(TOP, None).unwrap();
+    while !w.monsters().is_empty() {
+        w.apply(Action::Step(Direction::East));
+    }
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    assert_eq!(terrain(&w, TOP, WALL), "t_open_air");
+    let mut w = resume(&w, in_ground_floor(EMPTY), floors);
+    w.enter_zone(UPPER, None).unwrap();
+    assert_eq!((amount(&w, WALL, "anvil"), w.corpses().count()), (0, 0));
+    w.enter_zone(GROUND, None).unwrap();
+    assert_eq!(amount(&w, WALL, "anvil"), 1);
+    assert_eq!(w.corpses().next().unwrap().position, WALL);
+}
+
+/// A floor that falls on a floor nobody is on can leave a creature there.
+/// Its time on the ground counts from when that floor stood still, however
+/// long the survivor has been away.
+#[test]
+fn a_creature_falls_to_a_floor_left_long_ago() {
+    fn floors(id: &str) -> World<'static> {
+        match id {
+            GROUND => place(data(), [".....", ".WW..", "....."], p(0, 1)),
+            UPPER => place(data(), ["=====", "=Wff=", "====="], p(4, 0)),
+            TOP => {
+                let mut w = place(data(), ["=====", "=====", "====="], p(4, 0));
+                for x in 2..=3 {
+                    w.spawn_monster(p(x, 1), "walker").unwrap();
+                }
+                w
+            }
+            _ => tower(id),
+        }
+    }
+    let mut start = in_ground_floor(EMPTY);
+    for id in [GROUND, UPPER, TOP] {
+        start.enter_zone(id, Some(floors(id))).unwrap();
+    }
+    start.enter_zone(UPPER, None).unwrap();
+    start.enter_zone(GROUND, None).unwrap();
+    start.advance_time(100_000).unwrap();
+    let state = saved(&start);
+    let mut landed = 0;
+    for seed in 1..=1000 {
+        let mut state = state.clone();
+        state["settlement"]["rolls"] = json!(seed_dice(seed));
+        let mut w = load(&state, in_ground_floor(EMPTY), floors);
+        assert!(w.bash_at(WALL).unwrap());
+        let mut up = w.clone();
+        up.enter_zone(UPPER, None).unwrap();
+        if up.monsters().is_empty() {
+            continue;
+        }
+        landed += 1;
+        resume(&w, in_ground_floor(EMPTY), floors);
+    }
+    assert!(landed > 0);
 }
 
 /// Furniture beside a door can keep it shut, and a floor on firm ground is

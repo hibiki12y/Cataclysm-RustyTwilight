@@ -150,6 +150,21 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The body that the sample came from has a new number on another map.
+    pub(in crate::world) fn follow_sampled_body(
+        &mut self,
+        (from, prior): (&str, usize),
+        (to, slot): (&str, usize),
+    ) {
+        let Some(c) = &mut self.community else {
+            return;
+        };
+        let sampled = c.state.hospital.as_mut();
+        if let Some(p) = sampled.filter(|p| p.origin == from && p.slot == prior) {
+            (p.origin, p.slot) = (to.to_owned(), slot);
+        }
+    }
+
     pub(super) fn hospital_drive(&self) -> Option<u64> {
         let d = self.hospital_progress()?.download.as_ref()?;
         (d.file == DATA && self.trader_item(d.drive) == Some("usb_drive")).then_some(d.drive)

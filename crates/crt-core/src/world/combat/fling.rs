@@ -191,6 +191,9 @@ impl World<'_> {
                     };
                     index = alive;
                     self.noise(p, 95, self.elapsed_moves);
+                    // Somebody from the storey above can land there first.
+                    // The next step then hits the newcomer.
+                    taken = self.in_wave(2) && self.zombies.iter().any(|z| z.position == p);
                 }
                 through = !self.vehicle_obstacle(p) && self.map.standing_cost(p).is_some();
                 speed -= force;

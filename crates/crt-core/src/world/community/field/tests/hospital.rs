@@ -22,6 +22,13 @@ fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'st
     let (mut initial, mut route) = setup(JOB, None);
     if let Some(wave) = wave {
         initial.enable_wave(wave).unwrap();
+        initial
+            .set_survivor(crate::Survivor::new(&data().data))
+            .unwrap();
+        initial.enable_injuries().unwrap();
+        initial.enable_combat().unwrap();
+        initial.enable_monster_tactics().unwrap();
+        initial.enable_advanced_tactics().unwrap();
     }
     let b = route.remove(0);
     let mut w = initial.clone();
@@ -156,6 +163,32 @@ fn hospital_blood_outlives_a_change_of_its_body() {
         .restore_snapshot(&serde_json::from_value(edit).unwrap(), |_| b.fresh(0))
         .unwrap_err();
     assert_eq!(e.root_cause().to_string(), "invalid hospital evidence");
+}
+
+/// The floor under the sampled body can fall, and the body with it. On the
+/// other map it has a new number, and the sample still has to name it.
+#[test]
+fn hospital_blood_follows_its_body_to_another_floor() {
+    let (mut w, initial, b, ..) = hospital(Some(Wave::CURRENT));
+    let sample = |w: &World<'_>| {
+        let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let sample = &saved["community"]["hospital"];
+        (
+            sample["origin"].as_str().unwrap().to_owned(),
+            sample["slot"].as_u64().unwrap() as usize,
+        )
+    };
+    let (zone, slot) = sample(&w);
+    let sampled = w.corpses().find(|c| c.slot == slot).unwrap().clone();
+    let landing = Point { x: 0, y: 0 };
+    w.drop_bodies((&zone, sampled.position), ("valley", landing));
+    assert!(w.corpses().all(|c| c.position != sampled.position));
+    let (zone, slot) = sample(&w);
+    assert_eq!(zone, "valley");
+    let mut w = restore(&w, &b, &initial);
+    w.enter_zone("valley", None).unwrap();
+    let body = w.corpses().find(|c| c.slot == slot).unwrap();
+    assert_eq!((body.position, body.died_at), (landing, sampled.died_at));
 }
 
 /// Failure to present the exact kit and drive is atomic. The saved

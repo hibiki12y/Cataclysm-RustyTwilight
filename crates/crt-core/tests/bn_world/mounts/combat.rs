@@ -4,7 +4,10 @@ use super::*;
 use crt_core::{Combatant, HitResult, SpecialAttack};
 
 fn legacy(s: &BnSave) -> World<'static> {
-    let mut w = fear::game(s);
+    with_pets(fear::game(s))
+}
+
+fn with_pets(mut w: World<'static>) -> World<'static> {
     w.enable_native_pet_orders().unwrap();
     w.enable_native_pet_bags().unwrap();
     w.enable_native_pet_storage().unwrap();
@@ -16,7 +19,11 @@ fn legacy(s: &BnSave) -> World<'static> {
 }
 
 pub(super) fn game(s: &BnSave) -> World<'static> {
-    let mut w = legacy(s);
+    complete(fear::game(s))
+}
+
+pub(super) fn complete(w: World<'static>) -> World<'static> {
+    let mut w = with_pets(w);
     w.enable_native_mounted_combat().unwrap();
     w
 }

@@ -98,6 +98,14 @@ impl World<'_> {
             let (home, original, born) =
                 super::migration::origin(&z.visitors, id, slot, z.born(slot));
             let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
+            // Since wave 2 a body can fall to a map that the survivor left,
+            // or had not even seen, before the death.
+            let falls = self.in_wave(2);
+            let now = if falls && z.changed.get(&slot).is_some_and(|f| f.dead) {
+                self.elapsed_moves
+            } else {
+                now
+            };
             ensure!(
                 (born >= z.arrived
                     || actor.mission_pet.is_none()
@@ -259,7 +267,7 @@ impl World<'_> {
                     c.slot == slot
                         && c.monster == actor.kind.id()
                         && initial.map.at(c.position).is_some()
-                        && c.died_at >= z.arrived.max(born)
+                        && c.died_at >= if falls { born } else { z.arrived.max(born) }
                         && c.died_at <= now
                         && def.map_or(true, |d| d.can_leave_corpse(s.corpse_rules())),
                     "invalid corpse"

@@ -5,7 +5,10 @@ mod pursuit;
 pub use hordes::HordeSighting;
 pub(super) use hordes::Hordes;
 
-use super::{ensure, Context, Deserialize, Lifecycle, Monster, Result, Serialize, World};
+use super::{
+    ensure, Context, Deserialize, Lifecycle, Monster, Population, Result, Serialize, World,
+};
+use crate::Point;
 pub(super) use pursuit::Pursuit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,8 +39,18 @@ impl Lifecycle {
     /// Called after both endpoints are clear. The living actor, all prior
     /// transformations and previous revival counts move as one.
     pub(in crate::world) fn migrate(&mut self, from: &str, to: &str, actor: &mut Monster<'_>) {
+        let slot = self.rehome(from, to, actor.spawn_index);
+        debug_assert!(self.zones[to]
+            .changed
+            .get(&slot)
+            .map_or(true, |fate| !fate.dead && fate.remains.is_none()));
+        actor.spawn_index = slot;
+        actor.clear_pursuit();
+    }
+
+    /// Move the record of a creature or a body, and return its new slot.
+    fn rehome(&mut self, from: &str, to: &str, prior: usize) -> usize {
         let source = self.zones.get_mut(from).expect("source population");
-        let prior = actor.spawn_index;
         let home = source.visitors.remove(&prior).unwrap_or_else(|| Origin {
             zone: from.into(),
             slot: prior,
@@ -55,11 +68,63 @@ impl Lifecycle {
             slot
         };
         if let Some(fate) = history {
-            debug_assert!(!fate.dead && fate.remains.is_none());
             target.changed.insert(next, fate);
         }
-        actor.spawn_index = next;
-        actor.clear_pursuit();
+        next
+    }
+}
+
+impl Population {
+    fn bodies_at(&self, at: Point) -> impl Iterator<Item = usize> + '_ {
+        let bodies = self.changed.values().filter_map(|f| f.remains.as_ref());
+        bodies.filter(move |c| c.position == at).map(|c| c.slot)
+    }
+}
+
+impl World<'_> {
+    /// Whether a save can find the origin of every body on this square again
+    /// after it has fallen to another map. The targets, gifts and guards of
+    /// a job stay on record where they died, and so does a parent whose
+    /// offspring is counted from its body.
+    pub(in crate::world) fn bodies_can_fall(&self, zone: &str, at: Point) -> bool {
+        let Some(life) = &self.lifecycle else {
+            return true;
+        };
+        let source = &life.zones[zone];
+        source.bodies_at(at).all(|slot| {
+            let (home, original, _) = origin(&source.visitors, zone, slot, 0);
+            let ordinary = || original < VISITOR || life.zones[home].birthday(original).is_some();
+            let wanted = || {
+                let job = self.zone_map(home).and_then(|m| m.assignment.as_ref());
+                job.is_some_and(|job| job.targets.contains(&original))
+            };
+            self.advanced_tactics_enabled()
+                && !source.is_parent(slot)
+                && (home == hordes::ORIGIN || ordinary() && !wanted())
+        })
+    }
+
+    /// The bodies on a square fall with the other things that lie there.
+    pub(in crate::world) fn drop_bodies(
+        &mut self,
+        (from, at): (&str, Point),
+        (to, landing): (&str, Point),
+    ) {
+        let Some(life) = &mut self.lifecycle else {
+            return;
+        };
+        let mut moved = Vec::new();
+        for prior in life.zones[from].bodies_at(at).collect::<Vec<_>>() {
+            let slot = life.rehome(from, to, prior);
+            let target = life.zones.get_mut(to).expect("destination population");
+            let fate = target.changed.get_mut(&slot).expect("moved body");
+            let body = fate.remains.as_mut().expect("moved body");
+            (body.slot, body.position) = (slot, landing);
+            moved.push((prior, slot));
+        }
+        for (prior, slot) in moved {
+            self.follow_sampled_body((from, prior), (to, slot));
+        }
     }
 }
 

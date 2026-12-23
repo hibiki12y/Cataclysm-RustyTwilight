@@ -287,6 +287,8 @@ impl<'a> World<'a> {
                 .map
                 .at(at)
                 .is_some_and(|c| c.move_cost().is_some() && def.allows_water_depth(c))
+            // From wave 2 on the floor below a body can be gone.
+            && (!self.in_wave(2) || self.map.standing_cost(at).is_some())
     }
 
     /// Apply a cause to a whole body on this map. A pulped body, a species
