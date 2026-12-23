@@ -420,6 +420,33 @@ fn native_fields_and_storage_are_live_after_reload() {
     assert_eq!(continued.grid(), resumed.grid());
 }
 
+/// BN writes the damage of a fire into an item as `burnt`. Import it from the
+/// ground, save and reload. An import of release 0.209.0 cannot hold it.
+#[test]
+fn a_burnt_item_keeps_its_damage_through_a_save() {
+    let f = Files::new();
+    let mut input = map();
+    input[0]["items"] = json!([6, 5, [{"typeid":"2x4","burnt":3}]]);
+    f.map(&input);
+    let save = f.load().unwrap();
+    let mut w = in_atmosphere(&save);
+    let id = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "2x4")
+        .unwrap()
+        .id;
+    assert_eq!(w.burnt(id), 3);
+    let snapshot = w.snapshot().unwrap();
+    w.restore_snapshot(&snapshot, |_| unreachable!()).unwrap();
+    assert_eq!(w.burnt(id), 3);
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let refused = serde_json::from_value::<BnSave>(raw)
+        .map_err(anyhow::Error::from)
+        .and_then(|old| old.validate().map(|()| old));
+    assert!(refused.is_err());
+}
+
 /// Native sparks can predate the start of decay. Import the old numeric id
 /// without the spell or hazard rules and resume while the age is negative.
 #[test]

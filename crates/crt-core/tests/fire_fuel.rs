@@ -495,3 +495,27 @@ fn a_fire_age_outside_the_range_is_refused() {
     let mut fresh = new(&[(HERE, '.')]);
     assert!(fresh.restore_snapshot(&snapshot, |_| unreachable!()).is_err());
 }
+
+/// A bottle that burns lets its water out. The water stays on the tile and
+/// keeps its amount.
+#[test]
+fn a_burnt_bottle_spills_its_liquid() {
+    let filled = || {
+        let mut world = new(&[(HERE, 'b')]);
+        world.place_item_by_id(HERE, "bottle_plastic", 1).unwrap();
+        let bottle = world.instances().next().unwrap().id;
+        let water = data().item_kind("water_clean").unwrap();
+        world.place_liquid(bottle, water, 2).unwrap();
+        (world, bottle)
+    };
+    let (mut world, bottle) = filled();
+    world.add_field(HERE, Fire, 2).unwrap();
+    let mut seconds = 0;
+    while world.instance(bottle).is_some() {
+        pass(&mut world, 1);
+        seconds += 1;
+        assert!(seconds < 100);
+    }
+    assert_eq!(held(&world, HERE, "water_clean"), 2);
+    reload(&world, filled().0);
+}
