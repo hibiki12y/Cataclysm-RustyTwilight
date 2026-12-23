@@ -457,7 +457,14 @@ impl MissionState {
                         report.target == game.world.player()
                             && game.campaign.as_ref().is_some_and(|c| c.building.is_some())
                     } else {
+                        // A telepad under a site that was taken down can
+                        // throw the survivor away from it.
                         nearby(report.target)
+                            || report.reclaimed.is_some()
+                                && game.world.trap_event().is_some_and(|e| {
+                                    e.position == report.target
+                                        && e.effect == Some(crt_core::TrapEffect::Teleported)
+                                })
                     })
                     && match report.winch {
                         Some(result) => {

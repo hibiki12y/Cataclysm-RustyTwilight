@@ -12,6 +12,11 @@ use std::{
 const WALL: Point = Point { x: 64, y: 65 };
 
 fn yard() -> Session<'static> {
+    yard_with("tr_unfinished_construction", "constr_wall_half")
+}
+
+/// `trap` lies under the half wall and `plan` is its construction.
+fn yard_with(trap: &str, plan: &str) -> Session<'static> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
@@ -32,9 +37,9 @@ fn yard() -> Session<'static> {
     let sticks = vec![json!({"typeid":"pointy_stick"}); 4];
     let map = json!([{"version":30,"coordinates":[-1,-1,0],
     "terrain":[["t_floor",76],"t_pit",["t_floor",67]],
-    "traps":[[4,5,"tr_unfinished_construction"]],
+    "traps":[[4,5,trap]],
     "partial_constructions":[
-        4,5,0,5_000_000,"constr_wall_half",boards,
+        4,5,0,5_000_000,plan,boards,
         4,6,0,2_500_000,"constr_pit_spiked",sticks
     ]}]);
     let path = dir.join("kai.sav");
@@ -182,5 +187,41 @@ fn a_paused_job_and_a_site_keep_their_own_commands() {
     game.replay("|8>").unwrap();
     assert!(game.commands().ends_with("|8>"), "{}", game.commands());
     replays(&game);
+    resumed(&game);
+}
+
+/// A plan that CRT cannot build shows the reason and offers only taking down.
+#[test]
+fn a_site_without_a_plan_tells_the_reason() {
+    let mut game = yard_with("tr_unfinished_construction", "constr_grave");
+    game.replay("|4").unwrap();
+    shows(
+        &game,
+        &[
+            ("- 철거   50%", "- take down   50%"),
+            (
+                "이어서 지을 수 없는 시설입니다. 철거만 됩니다.",
+                "Cannot be finished yet. Only taking down works.",
+            ),
+        ],
+    );
+}
+
+/// BN tries the trap under a site. A telepad that misfires throws the
+/// survivor away from the square, and that report must still save and load.
+#[test]
+fn a_telepad_under_a_site_can_throw_the_survivor_away() {
+    let mut game = yard_with("tr_telepad", "constr_wall_half");
+    let start = game.mission.world.player();
+    game.replay("|4--").unwrap();
+    let world = &game.mission.world;
+    assert_eq!(
+        world.trap_event().unwrap().effect,
+        Some(crt_core::TrapEffect::Teleported)
+    );
+    let player = world.player();
+    assert!(player.x.abs_diff(start.x).max(player.y.abs_diff(start.y)) > 1);
+    let mut game = resumed(&game);
+    game.key('.').unwrap();
     resumed(&game);
 }

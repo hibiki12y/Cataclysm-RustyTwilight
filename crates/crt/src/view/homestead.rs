@@ -167,21 +167,27 @@ impl View {
         let lang = self.language;
         let site = world.build_site(at)?;
         if session.homestead.confirm {
-            // A trap of the terrain, the pit, is tried on the way.
-            let falls = world.map().at(at).is_some_and(|c| c.terrain.trap.is_some());
-            return Some(if falls {
-                lang.text(
+            // A trap under the site is tried on the way. BN does not say so;
+            // only a trap that the survivor knows is named here. CRT has no
+            // fall from a ledge.
+            let trap = world
+                .known_trap(at)
+                .filter(|t| (t.difficulty > 0 || t.avoidance > 0) && t.action != "ledge");
+            let (korean, english) = match trap.map(|t| t.action.as_str()) {
+                Some("pit" | "pit_spikes" | "pit_glass" | "sinkhole") => (
                     "- 한 번 더: 철거 (구덩이에 떨어집니다)",
                     "- again: take down (you will fall in)",
-                )
-                .into()
-            } else {
-                lang.text(
+                ),
+                Some(_) => (
+                    "- 한 번 더: 철거 (함정이 작동할 수 있습니다)",
+                    "- again: take down (may set off the trap)",
+                ),
+                None => (
                     "- 한 번 더: 철거   다른 키: 유지",
                     "- again: take down   other key: keep",
-                )
-                .into()
-            });
+                ),
+            };
+            return Some(lang.text(korean, english).into());
         }
         let ready = world.check_build_site(at).is_ok();
         let mut text = String::from(if ready {
