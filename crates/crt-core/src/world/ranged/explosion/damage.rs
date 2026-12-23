@@ -464,16 +464,19 @@ impl World<'_> {
         let dead = match creature {
             Creature::Monster(slot) => {
                 let index = index.expect("found above");
-                let outcome = if matches!(
-                    source,
-                    Source::Survivor | Source::Item(KillCredit::Survivor)
-                ) {
-                    self.damage_monster(index, &mut hit, queue)
-                } else {
-                    let damage = hit.impact_damage();
-                    hit.cap_damage(self.zombies[index].hp);
-                    self.hit_in(index, damage, KillCredit::Other, queue)
-                };
+                let by = self.blast_culprit(source);
+                let outcome = self.land_harm(index, by, |world| {
+                    if matches!(
+                        source,
+                        Source::Survivor | Source::Item(KillCredit::Survivor)
+                    ) {
+                        world.damage_monster(index, &mut hit, queue)
+                    } else {
+                        let damage = hit.impact_damage();
+                        hit.cap_damage(world.zombies[index].hp);
+                        world.hit_in(index, damage, KillCredit::Other, queue)
+                    }
+                });
                 if outcome == Outcome::Blocked {
                     return;
                 }
