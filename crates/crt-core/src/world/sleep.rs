@@ -100,7 +100,8 @@ pub(crate) struct Rest {
     cause: Option<Drowse>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     slept: bool,
-    /// Do not ask again, until the survivor falls asleep (BN `sleep_query`).
+    /// Do not ask again (BN `sleep_query`). An attempt that falls asleep or
+    /// is interrupted ends it; one that only runs out of time keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     quiet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -649,7 +650,6 @@ impl World<'_> {
         n.sleep.slept = true;
         n.sleep.ended = None;
         n.sleep.attempt = None;
-        n.sleep.quiet = false;
         n.live.end = end;
         n.live.fresh = true;
         n.live.pain = pain;
@@ -752,6 +752,8 @@ impl World<'_> {
             None
         };
         if let Some(why) = why {
+            // BN cancels the activity, which forgets the answer.
+            self.needs.as_mut().expect("needs").sleep.quiet = false;
             self.end_sleep(why);
             return true;
         }
@@ -763,6 +765,9 @@ impl World<'_> {
             let refused = self.effect_refuses("sleep");
             let n = self.needs.as_mut().expect("needs");
             n.sleep.next_try = Some(second + RETRY);
+            // BN forgets the answer when the roll succeeds, also when an
+            // effect then refuses the sleep.
+            n.sleep.quiet &= !asleep;
             if asleep && refused {
                 self.end_sleep(Wake::Refused);
                 return true;
@@ -772,7 +777,6 @@ impl World<'_> {
                 n.sleeping = true;
                 n.sleep.slept = true;
                 n.sleep.attempt = None;
-                n.sleep.quiet = false;
                 n.live.end = night.min(attempt.until);
                 n.live.fresh = true;
                 return false;
@@ -1201,6 +1205,47 @@ mod tests {
         n.sleep.force(Drowse::Nap);
         n.sleep.ended = Some(Wake::Refused);
         w.check_sleep_state().unwrap();
+    }
+
+    /// The answer "do not ask again" lasts as BN's `sleep_query` does. An
+    /// attempt that an interruption ends, or whose roll succeeds, forgets it.
+    /// Sleep that nobody chose keeps it. Each case starts with the answer
+    /// given and looks at it afterwards.
+    #[test]
+    fn an_interrupted_attempt_asks_again() {
+        let data = catalog();
+        let quiet = |w: &World<'_>| w.needs().unwrap().sleep.quiet;
+        let attempting = |w: &mut World<'_>| {
+            w.needs.as_mut().unwrap().sleep.quiet = true;
+            w.set_attempt(360_000);
+            w.needs.as_mut().unwrap().live.trying = true;
+        };
+        let fresh = || {
+            let mut w = lying(&data, &[]);
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w
+        };
+        for why in [Wake::Hurt, Wake::Pain] {
+            let mut w = fresh();
+            attempting(&mut w);
+            match why {
+                Wake::Hurt => w.damage_taken = 1,
+                _ => w.spell_pain(-10),
+            }
+            assert!(w.attempt_step(true));
+            assert_eq!(w.needs().unwrap().sleep.ended, Some(why));
+            assert!(!quiet(&w), "{why:?}");
+        }
+        let mut w = fresh();
+        attempting(&mut w);
+        w.needs.as_mut().unwrap().fatigue = 1000;
+        assert!(!w.attempt_step(true));
+        assert!(w.needs().unwrap().sleeping && !quiet(&w));
+        let mut w = fresh();
+        w.needs.as_mut().unwrap().sleep.quiet = true;
+        w.sleep_for(901).unwrap();
+        assert!(quiet(&w));
     }
 
     /// BN gives no dodge to a survivor who tries to sleep or sleeps. The test
