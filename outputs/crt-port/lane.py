@@ -5,6 +5,7 @@ open                  create or refresh the checkout of the task and say what is
 check [ARGS]          cargo check; without ARGS the whole workspace. Fastest while you write: check -p crt-core
 test [SELECTION]      run-tests.py, for example: test -p crt-core --test reach, or: test -p crt-core --lib world::rules
 clippy [ARGS]         clippy with warnings as errors
+clippy-old            all findings of clippy 1.75 in one list. It fails for none of them; verify does
 client [ARGS]         build the client; it is then $CARGO_TARGET_DIR/debug/crt inside "sh". With --release: release/crt
 sh SCRIPT             any other command in the checkout, for example a script that plays the client
 ready [SEL [, SEL]..] the last check of a package on its clean commit: fmt, gates, clippy and all tests of both crates. Give a selection
@@ -35,7 +36,7 @@ CLIENT = "cataclysm-rusty-twilight"
 WAIT = float(os.environ.get("CRT_LANE_WAIT", 250))
 SHOW = 7600  # bytes of a log in one answer
 GENERATIONS = 2
-BUILDS = {"check", "test", "clippy", "client", "sh", "ready", "verify", "full", "bn"}
+BUILDS = {"check", "test", "clippy", "clippy-old", "client", "sh", "ready", "verify", "full", "bn"}
 
 
 # --- small tools ---
@@ -364,6 +365,9 @@ def chains(command, args):
         return [[step("test", *tests(*args))]]
     if command == "clippy":
         return [[step("clippy", "cargo", "clippy", "--locked", *(args or everything), *([] if "--" in args else warnings))]]
+    if command == "clippy-old":
+        # As errors, those of crt-core would hide the ones of its tests and of the client, and each of them would cost a train one more verify.
+        return [[step("clippy-old", *clippy, "--", "--cap-lints", "warn", target="target-clippy-old", tools="old")]]
     if command == "client":
         release = "--release" in args
         given = [w for w in args if w != "--release"] or ["--features", "lua,bn-sqlite" if release else "graphics,lua"]
