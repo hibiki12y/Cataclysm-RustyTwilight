@@ -486,8 +486,8 @@ impl View {
             )
         } else {
             tr(
-                " ↑↓ 선택   / 검색   F1 행동   P 저장   Esc 닫기",
-                " ↑↓ select   / filter   F1 menu   P save   Esc close",
+                " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 닫기",
+                " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc close",
             )
         }
         .into()

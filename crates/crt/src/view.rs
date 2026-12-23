@@ -705,6 +705,17 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn action_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        if let Some(rising) = self.rising_line(game) {
+            // It can be why a work stopped. Name both if the row has room.
+            let mut line = format!("  {rising}");
+            let work = self.tactics_feedback(game, usize::from(cols).saturating_sub(2));
+            if let Some(work) = work.map(|text| format!("  {text}")) {
+                if line.width() + work.width() <= usize::from(cols) {
+                    line.push_str(&work);
+                }
+            }
+            return Some(self.paint(DANGER, fit_name(&line, usize::from(cols))));
+        }
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(format!("  {feedback}"));
         }
@@ -1987,8 +1998,8 @@ impl View {
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(
-                        " M 지역 지도   I 소지품   [;] 상세 정보",
-                        " M overmap   I inventory   [;] Item details",
+                        " M 지역 지도   I 소지품   [;] 상세 정보   [\\] 기록",
+                        " M overmap   I inventory   [;] Item details   [\\] Log",
                     )
                     .into(),
                 );
@@ -2008,10 +2019,11 @@ impl View {
                 );
             } else if game.phase.finished() && game.world.injuries().is_some() {
                 lines.push(format!(
-                    " {}  {} s   {}",
+                    " {}  {} s   {}   {}",
                     tr("소요 시간", "Elapsed"),
                     seconds(game.world.elapsed_moves()),
-                    tr("[;] 소지품 상세", "[;] Item details")
+                    tr("[;] 소지품 상세", "[;] Item details"),
+                    tr("[\\] 기록", "[\\] Log")
                 ));
                 lines.push(
                     if game.world.combat_enabled() {

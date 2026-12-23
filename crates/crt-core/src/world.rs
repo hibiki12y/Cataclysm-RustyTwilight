@@ -80,7 +80,9 @@ pub use items::{
     GunModOdds, Item, ItemInstance, ItemUse, LiquidStack, RangedWeaponState, UseDenial, UseReport,
     WaterPurification, WeaponCondition,
 };
-pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
+pub use lifecycle::{
+    ButcheryReport, Corpse, DeployedRobot, HordeSighting, Rising, RobotDeployment,
+};
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub use loot_zones::{
     Blueprint, BlueprintLayout, LootCatalog, LootItem, LootZone, ZoneGroup, ZoneOptions,
@@ -459,6 +461,8 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// See [`World::rising`].
+    rising: Option<lifecycle::Rising>,
     /// See [`World::faded_items`].
     faded: Vec<(u64, Item)>,
 }
@@ -562,6 +566,7 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            rising: None,
             faded: Vec::new(),
         })
     }
@@ -760,6 +765,7 @@ impl<'a> World<'a> {
         }
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
         self.damage_taken = 0;

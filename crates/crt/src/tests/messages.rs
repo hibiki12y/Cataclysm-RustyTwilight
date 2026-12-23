@@ -1,6 +1,6 @@
 //! Messages are written down by play and read through the commands and the
 //! data that every client uses.
-use crt_core::{Direction, FieldKind, SpecialAttack, Survivor};
+use crt_core::{BodyPart, Direction, FieldKind, InjuryKind, SpecialAttack, Survivor};
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
@@ -250,6 +250,8 @@ fn a_client_reads_the_history_as_data() {
     let command: Command = serde_json::from_value(button["pick"].clone()).unwrap();
     assert!(matches!(command, Command::Choose { action: 'e', .. }));
     table.done(command, &mut game);
+    table.done(Command::Text { text: "y".into() }, &mut game);
+    table.press(Input::Enter, &mut game);
     let rows = data(&game)["list"]["rows"].clone();
     assert!(rows.as_array().map_or(true, Vec::is_empty), "{rows}");
 }
@@ -417,6 +419,98 @@ fn a_death_without_time_is_written_down() {
     assert!(all.iter().any(|(text, _)| *text == wound), "{all:?}");
 }
 
+/// Bleeding costs health without a blow. The log must call it by that name
+/// and give the loss once, not also in the line of the wait.
+#[test]
+fn bleeding_is_named_and_counted_once() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let part = |game: &Session| {
+        let injuries = game.mission.world.injuries().unwrap();
+        injuries.parts().any(|(_, part)| part.bleeding > 0)
+    };
+    for limb in [
+        BodyPart::LegL,
+        BodyPart::LegR,
+        BodyPart::ArmL,
+        BodyPart::ArmR,
+    ] {
+        if !part(&game) {
+            let world = &mut game.mission.world;
+            world.injure_with(limb, 20, InjuryKind::Cut).unwrap();
+        }
+    }
+    // The cuts themselves are not the loss that the wait is about.
+    game.mission.world.clear_action_feedback();
+    assert!(part(&game), "no cut bleeds");
+    let mut turns = 0;
+    while game.mission.world.damage_taken() == 0 {
+        table.type_keys(".", &mut game);
+        turns += 1;
+        assert!(turns < 200, "the cut does not cost health");
+    }
+    let hp = game.mission.world.damage_taken();
+    for (language, word, other) in [
+        (Language::Ko, "출혈", "피격"),
+        (Language::En, "Bleeding", "You"),
+    ] {
+        let all = texts(&game, language);
+        assert_eq!(all[0].0, format!("{word} -{hp} HP"), "{all:?}");
+        assert!(all.iter().all(|(text, _)| !text.contains(other)), "{all:?}");
+    }
+}
+
+/// The newest line of a dead survivor's log tells of the death. Stand in a
+/// fire until it kills, then read the list, which stays open to the dead.
+#[test]
+fn a_death_is_the_last_message() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let at = game.mission.world.player();
+    game.mission
+        .world
+        .add_field(at, FieldKind::Fire, 3)
+        .unwrap();
+    let mut turns = 0;
+    while game.mission.world.hp() > 0 {
+        table.type_keys(".", &mut game);
+        turns += 1;
+        assert!(turns < 2000, "the fire does not kill");
+    }
+    assert_eq!(texts(&game, Language::En)[0], ("You died.".into(), 1));
+    assert_eq!(texts(&game, Language::Ko)[0].0, "당신은 죽었습니다.");
+    for (frame, hint) in frames(&game).iter().zip(["기록", "기록", "Log", "Log"]) {
+        assert!(frame.contains(&format!("[\\] {hint}")), "{frame}");
+    }
+    table.type_keys("\\", &mut game);
+    assert!(frames(&game)[3].contains("You died."));
+    assert_same(&game, &reload(&game), "dead");
+}
+
+/// PageDown, PageUp, Home and End move the cursor of a long list far. They
+/// only move it: nothing is recorded and no time passes.
+#[test]
+fn page_keys_cross_a_long_list() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    for i in 0..40 {
+        game.history.add(0, note(&format!("News {i}!")));
+    }
+    table.type_keys("\\", &mut game);
+    let before = game.commands().to_owned();
+    for (key, row) in [
+        (Input::End, 1),
+        (Input::PageUp, 11),
+        (Input::Home, 40),
+        (Input::PageDown, 30),
+    ] {
+        table.press(key, &mut game);
+        assert_eq!(crate::view::panels::selected(&game), Some(row), "{key:?}");
+    }
+    assert_eq!(game.commands(), before);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
 /// Erasing is a recorded action without time. A replay of the same keys ends
 /// with the same save. There is nothing to erase twice.
 #[test]
@@ -428,10 +522,30 @@ fn erasing_is_recorded_and_replayed() {
     let now = game.mission.world.elapsed_moves();
     table.done(Command::Back {}, &mut game);
     table.done(open(), &mut game);
+    // Only a confirmed question erases, and the list asks each time.
+    let kept = texts(&game, Language::En);
+    let played = game.commands().to_owned();
+    for answer in ["", "n"] {
+        table.done(erase(), &mut game);
+        table.done(
+            Command::Text {
+                text: answer.into(),
+            },
+            &mut game,
+        );
+        table.press(Input::Enter, &mut game);
+        assert_eq!(
+            (texts(&game, Language::En), game.commands()),
+            (kept.clone(), &*played)
+        );
+    }
     table.done(erase(), &mut game);
+    table.done(Command::Text { text: "y".into() }, &mut game);
+    table.press(Input::Enter, &mut game);
     assert!(texts(&game, Language::En).is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), now);
-    assert!(game.commands().ends_with("{messages:0:e}"));
+    // The answer is kept as the bytes of its letter.
+    assert!(game.commands().ends_with("{messages:0:erase=79}"));
     let empty = ["비었습니다", "비었습니다", "is empty", "is empty"];
     for (frame, text) in frames(&game).iter().zip(empty) {
         assert!(frame.contains(text), "{frame}");

@@ -415,6 +415,20 @@ impl Injuries {
     }
 }
 
+/// What ends a stretch of time before all of it has passed.
+enum Until<'f, W> {
+    Done,
+    /// As [`Until::Done`], but the news that an action told before it paid
+    /// its time stays.
+    Paid,
+    /// As [`Until::Done`], after the landing in a new zone.
+    Landed,
+    /// Work stops when the survivor is disturbed or this turns false.
+    Idle(&'f dyn Fn(&W) -> bool),
+    /// A wait stops at the first attack, blast or rising body.
+    News,
+}
+
 impl World<'_> {
     /// Only opt in at creation. Re-enabling must never restore a damaged part.
     pub fn enable_injuries(&mut self) -> Result<()> {
@@ -787,12 +801,24 @@ impl World<'_> {
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, None, false, false).map(drop)
+        self.advance_interval(moves, Until::Done).map(drop)
     }
 
     /// Let the time of an action pass and keep what it has already told.
     pub(super) fn advance_after(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, None, false, true).map(drop)
+        self.advance_interval(moves, Until::Paid).map(drop)
+    }
+
+    /// Let up to `moves` pass for a survivor who waits. From wave 2 on the
+    /// wait ends in the second of the first attack or blast, or in which a
+    /// body rises in sight, also when the time until then had no monster.
+    pub fn advance_wait(&mut self, moves: u32) -> Result<()> {
+        let until = if self.in_wave(2) {
+            Until::News
+        } else {
+            Until::Done
+        };
+        self.advance_interval(moves, until).map(drop)
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
@@ -806,28 +832,28 @@ impl World<'_> {
         moves: u32,
         available: impl Fn(&Self) -> bool,
     ) -> Result<bool> {
-        self.advance_interval(moves, Some(&available), false, false)
+        self.advance_interval(moves, Until::Idle(&available))
     }
 
     /// After entering a new zone, pay the crossing and resolve the actual
     /// landing. Keep the damage report, even if a mine kills the survivor.
     pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, None, true, false).map(drop)
+        self.advance_interval(moves, Until::Landed).map(drop)
     }
 
-    fn advance_interval(
-        &mut self,
-        mut moves: u32,
-        working: Option<&dyn Fn(&Self) -> bool>,
-        landing: bool,
-        keep_feedback: bool,
-    ) -> Result<bool> {
+    fn advance_interval(&mut self, mut moves: u32, until: Until<'_, Self>) -> Result<bool> {
+        let working = match until {
+            Until::Idle(available) => Some(available),
+            _ => None,
+        };
+        let landing = matches!(until, Until::Landed);
+        let explosives = self.active_explosives().len();
         ensure!(self.hp > 0, "the survivor is dead");
         // A free mounted stair crossing still enters the landing square.
         if moves == 0 && !(landing && self.native_mount_stairs_enabled() && self.is_riding()) {
             return Ok(true);
         }
-        if !keep_feedback {
+        if !matches!(until, Until::Paid) {
             self.clear_action_feedback();
         }
         let load = self.load();
@@ -897,6 +923,14 @@ impl World<'_> {
             if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
             {
                 return Ok(false);
+            }
+            if matches!(until, Until::News)
+                && (self.damage_taken > 0
+                    || self.rising.is_some()
+                    || self.combat_report().is_some()
+                    || self.active_explosives().len() != explosives)
+            {
+                break;
             }
         }
         Ok(self.hp > 0)

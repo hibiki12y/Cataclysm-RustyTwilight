@@ -42,6 +42,8 @@ struct Feedback {
     wear: Option<(u64, String, bool)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rust: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rising: Option<super::lifecycle::Rising>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     faded: Vec<(u64, String)>,
     healed: u16,
@@ -382,6 +384,7 @@ impl<'a> World<'a> {
                     .collect(),
                 own_pickups: self.own_pickups.clone(),
                 rust: self.last_rust.clone(),
+                rising: self.rising,
                 faded: self
                     .faded
                     .iter()
@@ -824,6 +827,10 @@ impl<'a> World<'a> {
         self.stopped_running = f.stopped_running;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
+        ensure!(
+            f.collapse.is_none() || self.in_wave(2),
+            "a collapse needs the rules of wave 2"
+        );
         self.collapse = f.collapse;
         self.blocked_damage = f.blocked_damage;
         self.last_target = f
@@ -852,6 +859,11 @@ impl<'a> World<'a> {
             "invalid salt water damage record"
         );
         self.last_rust.clone_from(&f.rust);
+        ensure!(
+            f.rising.is_none() || self.in_wave(2),
+            "a rising body needs the rules of wave 2"
+        );
+        self.rising = f.rising;
         let now = s.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
         ensure!(
             (f.faded.is_empty() || self.in_wave(1))

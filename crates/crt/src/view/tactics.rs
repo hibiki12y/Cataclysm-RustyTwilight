@@ -6,7 +6,7 @@ use crate::{
     controls::{Session, TacticsAction, TacticsMenu, TacticsPage},
     mission::Mission,
 };
-use crt_core::SpecialAttack;
+use crt_core::{Combatant, SpecialAttack};
 use unicode_width::UnicodeWidthStr;
 
 /// Reserve space for each condition before paging the choices. A category
@@ -181,7 +181,8 @@ impl View {
                 Pulp => tr("시체 파괴", "Corpse pulped"),
                 Butcher if report.complete => tr("도축 완료", "Butchered"),
                 Study if report.complete => tr("유파 습득", "Style learned"),
-                Butcher | Study => tr("작업 중단", "Interrupted"),
+                Butcher => tr("도축 작업 중단", "Interrupted butchering"),
+                Study => tr("유파 익히기 작업 중단", "Interrupted study"),
                 Style => w
                     .martial_style()
                     .map_or(tr("유파 해제", "No style"), |s| s.id.as_str()),
@@ -471,7 +472,9 @@ impl View {
                     });
                     choices.push(format!(
                         "({},{}) {state}{age}   {}",
-                        c.position.x, c.position.y, c.monster
+                        c.position.x,
+                        c.position.y,
+                        self.actor(game, &Combatant::Monster(c.monster.clone()))
                     ));
                 }
                 let best = game.recipes().and_then(|r| {

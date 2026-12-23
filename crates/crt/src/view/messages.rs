@@ -64,20 +64,30 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
     if passed {
         // Only the line of the outcome names lost health on its own.
         let lost = unexplained(game);
-        if lost > 0 && (!fresh || session.report.is_some() || game.last.is_none()) {
+        let apart = !fresh || session.report.is_some() || game.last.is_none();
+        if lost > 0 && (apart || itemized(game)) {
             news.extend(both(Tone::Danger, |view| {
-                let who = view.language.text("피격", "You");
+                let who = if bleeding(game) {
+                    view.language.text("출혈", "Bleeding")
+                } else {
+                    view.language.text("피격", "You")
+                };
                 Some(format!("{who} -{lost} HP"))
             }));
         }
         news.extend(events(session));
+    }
+    if (passed || fresh) && game.world.hp() == 0 {
+        news.extend(both(Tone::Danger, |view| {
+            Some(view.language.text("당신은 죽었습니다.", "You died.").into())
+        }));
     }
     news
 }
 
 fn outcome_tone(game: &Mission, passed: bool) -> Tone {
     match game.last {
-        Some(_) if passed && unexplained(game) > 0 => Tone::Danger,
+        Some(_) if passed && unexplained(game) > 0 && !itemized(game) => Tone::Danger,
         Some((Outcome::Hit | Outcome::Killed | Outcome::Bandaged, _)) => Tone::Good,
         Some((Outcome::Misfire | Outcome::GunModFailed(_), _)) => Tone::Danger,
         _ => Tone::Plain,
@@ -108,6 +118,19 @@ fn dealt(attack: &AttackReport) -> u16 {
 fn unexplained(game: &Mission) -> u16 {
     let blows: u16 = blows(game).map(dealt).sum();
     game.world.damage_taken().saturating_sub(blows)
+}
+
+/// The loss that no blow accounts for comes from a wound that bleeds.
+fn bleeding(game: &Mission) -> bool {
+    let injuries = game.world.injuries();
+    game.world.environmental_harm().is_none()
+        && injuries.is_some_and(|i| i.parts().any(|(_, part)| part.bleeding > 0))
+}
+
+/// Whether the log names the lost health apart, blow by blow or as bleeding.
+/// The line of the action must not count it a second time then.
+fn itemized(game: &Mission) -> bool {
+    blows(game).next().is_some() || unexplained(game) > 0 && bleeding(game)
 }
 
 /// The reports of crafts, conversations, vehicles and other work.
@@ -153,6 +176,9 @@ fn events(session: &Session) -> Vec<Message> {
         both(Tone::Danger, |view| {
             view.collapse_news(game).get(i).map(|&text| text.to_owned())
         })
+    }));
+    news.extend(both(Tone::Warn, |view| {
+        view.rising_line(game).map(str::to_owned)
     }));
     news.extend(both(Tone::Warn, |view| view.special_attack(game)));
     news.extend(blows(game).filter_map(|attack| {
@@ -228,25 +254,22 @@ impl View {
             return None;
         }
         let mut text = self.message(session, WIDE);
-        let mut without = |end: String| {
-            if text.ends_with(&end) {
-                text.truncate(text.len() - end.len());
-            }
-        };
         if cost < LONG {
-            without(format!("  {} s", seconds(cost)));
-            if unexplained(game) == 0 || !passed {
-                without(format!(
-                    "  {} {}",
-                    tr("막음", "Block"),
-                    game.world.blocked_damage()
-                ));
-                without(format!(
-                    "  {} -{} HP",
-                    tr("피격", "You"),
-                    game.world.damage_taken()
-                ));
+            let time = format!("  {} s", seconds(cost));
+            if text.ends_with(&time) {
+                text.truncate(text.len() - time.len());
             }
+        }
+        // Blows and bleeding have lines of their own. A short action without
+        // new wounds only repeats those that the screen still shows.
+        let stale = cost < LONG && (unexplained(game) == 0 || !passed);
+        let block = format!("  {} {}", tr("막음", "Block"), game.world.blocked_damage());
+        let hit = format!("  {} -{} HP", tr("피격", "You"), game.world.damage_taken());
+        if stale || passed && blows(game).next().is_some() {
+            text = text.replacen(&block, "", 1);
+        }
+        if stale || passed && itemized(game) {
+            text = text.replacen(&hit, "", 1);
         }
         let quiet = match outcome {
             Outcome::Moved => tr("이동", "Moved"),

@@ -1,6 +1,6 @@
 //! News of events that waited for their moment, such as the police robots.
 
-use crt_core::{TimedEventNotice, MOVES_PER_TURN};
+use crt_core::{Rising, TimedEventNotice, MOVES_PER_TURN};
 
 use super::{fit_name, View, DANGER};
 use crate::mission::Mission;
@@ -39,6 +39,21 @@ impl View {
             text.push_str(&format!("  -{taken} HP"));
         }
         Some(self.paint(DANGER, fit_name(&text, cols.into())))
+    }
+
+    /// Tell of a body that rose in sight during the last action, as BN does.
+    pub(super) fn rising_line(&self, game: &Mission) -> Option<&'static str> {
+        let tr = |ko, en| self.language.text(ko, en);
+        Some(match game.world.rising()? {
+            Rising::Corpse => tr(
+                "근처의 시체가 일어나 다가옵니다!",
+                "A nearby corpse rises and moves towards you!",
+            ),
+            Rising::Robot => tr(
+                "근처의 로봇이 스스로 수리하고 일어섭니다!",
+                "A nearby robot has repaired itself and stands up!",
+            ),
+        })
     }
 
     /// Tell of what a waiting event did during the last action.

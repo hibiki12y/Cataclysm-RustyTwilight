@@ -101,6 +101,10 @@ fn input(key: Keycode, modifiers: Mod) -> Option<Input> {
         Keycode::RETURN | Keycode::KP_ENTER => Input::Enter,
         Keycode::ESCAPE => Input::Esc,
         Keycode::BACKSPACE => Input::Backspace,
+        Keycode::PAGEUP => Input::PageUp,
+        Keycode::PAGEDOWN => Input::PageDown,
+        Keycode::HOME => Input::Home,
+        Keycode::END => Input::End,
         _ => Input::Char(key_char(key, modifiers)?),
     })
 }
