@@ -18,7 +18,7 @@ BN_GIB = 4          # one BN test process; these scripts start one for each job
 BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 # GiB of each kind before there are SAMPLES peaks of it (measured in wave 2 and in seeded lanes)
 FIRST = {"check": 1.5, "check-ws": 3.8, "suite": 4.5, "crate": 5.5, "client": 4.6, "release": 4.5, "ws": 6.8, "clippy": 4.3, "cmake": 8, "bn": 6.8}
-YOUNG = 90  # seconds in which a command counts with its whole booking
+YOUNG = 90  # seconds in which a command still has its peak before it
 OTHER, WIDE_WS = 5, 9.8  # everything else; the tests of the workspace with more than 16 jobs
 # GiB, GiB, GiB, jobs; command_limit: seconds after which a command is ended, because one that hangs keeps its share
 LIMITS = {"reserve": 30, "shed": 22, "shed_all": 15, "cpus": 64, "command_limit": 2 * 3600, "meminfo": "/proc/meminfo"}
@@ -200,8 +200,10 @@ def share(cfg, kind, jobs, prio, since):
     used = sum(j["jobs"] for j in now)
     jobs = jobs or (16 if prio == 0 else 8 if used < cfg["cpus"] / 2 else 4)
     # What a running command will still take is its booking without what it uses now: MemAvailable already lacks the latter.
-    # A build has its peak early, and the peaks of long runs do not come together: later half of the rest is enough.
-    rest = lambda j: max(0, j["book"] - j["use"]) * (1 if time.time() - j["at"] < YOUNG else 0.5)
+    # The peaks do not come together. Measured with 8 to 14 commands: in 2 minutes all of them together grow by at most 10 GiB in 95 of
+    # 100 cases, half of what their bookings leave open. A build has its peak early, so a long run counts little. With less than 0.8 for
+    # the young ones, many starts at once took too much of the reserve (test_owner_takes_memory).
+    rest = lambda j: max(0, j["book"] - j["use"]) * (0.8 if time.time() - j["at"] < YOUNG else 0.25)
     spare = available_gib(cfg) - sum(map(rest, now)) - promised_gib(room) - cfg["reserve"]
     if kind == "bn":
         jobs = max(1, min(jobs, int(spare // BN_GIB)))

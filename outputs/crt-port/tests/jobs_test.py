@@ -90,9 +90,9 @@ class Pool(unittest.TestCase):
         self.assertEqual([ask("suite"), ask("ws", 0), ask("bn")], [(8, 4.5), (16, 6.8), (8, 32)])
         jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": time.time(), "kind": "ws", "book": 10, "jobs": 40, "prio": 1, "use": 4})
         self.assertEqual(ask("suite"), (4, 4.5))
-        self.show(40.4)  # 40.4 - 6 still owed - 4.5 = 29.9
+        self.show(39.2)  # 39.2 - 0.8 * 6 still owed - 4.5 = 29.9
         self.assertIsNone(ask("suite"))
-        self.show(40.6)
+        self.show(39.4)
         self.assertIsNotNone(ask("suite"))
         (self.room / "promised").write_text(f"{time.time()} 7\n{time.time() - 70} 7\n")  # a command of the version before
         self.assertIsNone(ask("suite"))
@@ -156,12 +156,12 @@ class Pool(unittest.TestCase):
         jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": 1, "kind": "x", "book": 3, "jobs": 4, "prio": 1, "use": 3})
         self.assertIsNone(ask(), "the first one can start when ours ends")
 
-    def test_a_long_run_gives_half_of_its_booking_back(self):
-        """A run that uses little for minutes must not keep the memory of its peak from all others. A young one counts in full, for its peak is still to come."""
+    def test_a_long_run_gives_most_of_its_booking_back(self):
+        """A run that uses little for minutes must not keep the memory of its peak from all others. A young one counts more, for its peak is still to come."""
         (self.room / f"wait-{time.time():.3f}-1-{os.getpid()}").touch()
         ask = lambda age: (jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": time.time() - age, "kind": "bn", "book": 8, "jobs": 1, "prio": 1, "use": 0}),
                            jobs.share(jobs.config(), "suite", None, 1, 9))[1]
-        self.show(40)
+        self.show(38)  # 8 are left; the suite needs 4.5, and 6.4 or 2 are owed
         self.assertIsNone(ask(5))
         self.assertIsNotNone(ask(300))
 
