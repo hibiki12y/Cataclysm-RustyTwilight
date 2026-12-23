@@ -855,7 +855,7 @@ fn gun_faulty_follows_the_silent_flag() {
 /// A save cannot give a fitted part the fine adjustment of a gun.
 #[test]
 fn gun_fitted_part_cannot_be_accurized() {
-    let gun = json!({"typeid":"m4a1","contents":{"items":[{"typeid":"crossbow_lever"}]}});
+    let gun = json!({"typeid":"m4a1","contents":{"items":[{"typeid":"red_dot_sight"}]}});
     let raw = native("m4a1", json!([]));
     let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
     row["player"]["weapon"] = gun;
