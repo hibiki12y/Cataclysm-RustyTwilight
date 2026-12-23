@@ -250,6 +250,7 @@ impl Slot {
             "modes",
             "shot",
             "explosion",
+            "drop",
         ] {
             if let Some(value) = record.get(key) {
                 slot[key] = value.clone();
@@ -407,7 +408,8 @@ impl Items {
                         },
                         effects: {
                             let mut effects = super::FiringEffects::from_tags(&slot.effects);
-                            effects.flight.leaves_item = data.get("drop").is_some();
+                            effects.flight.leaves_item =
+                                data["drop"].as_str().is_some_and(|id| id != "null");
                             effects
                         },
                         ammo_type: ammo_type.to_owned(),

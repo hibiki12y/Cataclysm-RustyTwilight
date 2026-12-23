@@ -71,10 +71,11 @@ impl Cover {
 impl Breakage {
     /// `bash` is the object after inheritance.
     pub(super) fn read(bash: &Value) -> Self {
+        // BN writes a quantity, such as "90 dB".
         let level = |key: &str| {
-            bash[key]
-                .as_u64()
-                .map(|n| u8::try_from(n).unwrap_or(u8::MAX))
+            let text = bash[key].as_str()?.trim();
+            let n: u32 = text.strip_suffix("dB")?.trim().parse().ok()?;
+            Some(u8::try_from(n).unwrap_or(u8::MAX))
         };
         Self {
             bash: Bash::read(bash),
