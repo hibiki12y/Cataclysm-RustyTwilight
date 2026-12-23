@@ -78,6 +78,10 @@ pub(super) const WALK: Feature = Feature {
     ..Feature::NONE
 };
 
+fn overdue(q: &Quest, now: u64) -> bool {
+    q.status == QuestStatus::Active && q.deadline.is_some_and(|end| now > end)
+}
+
 impl World<'_> {
     fn hostile_sees_player(&self, npc: &Npc) -> bool {
         let at = npc.position;
@@ -289,28 +293,49 @@ impl World<'_> {
         let now = self.elapsed_moves;
         let Community { state, data, .. } = self.community.as_ref().expect("enabled");
         let n = &state.npcs[id as usize - 1];
-        let overdue =
-            |q: &Quest| q.status == QuestStatus::Active && q.deadline.is_some_and(|end| now > end);
         // Check the whole book before applying failures. A lethal
         // timeout also fails other active jobs, even earlier slots.
         if state.events.is_some()
             && n.alive()
             && n.quests()
-                .any(|q| overdue(q) && data.missions()[&q.id].events.lethal_failure)
+                .any(|q| overdue(q, now) && data.missions()[&q.id].events.lethal_failure)
         {
             self.hurt_npc(id, u16::MAX);
         }
+        self.fail_jobs(id, now);
+    }
+
+    /// Fail the jobs that ran out, and every running job of a dead resident.
+    fn fail_jobs(&mut self, id: u32, now: u64) {
         let n = self.npc_mut(id);
         let dead = !n.alive();
         let mut failures = 0;
         for q in n.quests_mut() {
-            if overdue(q) || (dead && q.status == QuestStatus::Active) {
+            if overdue(q, now) || (dead && q.status == QuestStatus::Active) {
                 q.status = QuestStatus::Failed;
                 failures += 1;
             }
         }
         for _ in 0..failures {
             self.earn_trust(id, -3);
+        }
+    }
+
+    /// End what a dead or hostile resident cannot keep: the conversation and,
+    /// for the dead, the running jobs. A save with either of them is refused.
+    /// The clock calls this last, and so do the actions that can end without
+    /// it, such as the collapse that also kills the survivor.
+    pub(in crate::world) fn settle_residents(&mut self) {
+        let now = self.elapsed_moves;
+        for id in 1..=self.npcs().count() as u32 {
+            let npc = self.resident(id);
+            let dead = !npc.alive();
+            if dead || npc.hostile {
+                self.drop_mission_talk(id);
+            }
+            if dead {
+                self.fail_jobs(id, now);
+            }
         }
     }
 

@@ -147,6 +147,8 @@ impl<'a> World<'a> {
         );
         let success = self.bash_with_force(p, force)?;
         if self.hp == 0 {
+            // No time passes for the dead, so nothing else settles the others.
+            self.settle_residents();
             return Ok(success);
         }
         self.noise(p, 95, self.elapsed_moves);

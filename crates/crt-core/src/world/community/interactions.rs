@@ -364,6 +364,8 @@ impl World<'_> {
         }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         report.credit = next.npc(id).expect("registered").credit;
+        // A free reply can kill, and then no time has passed.
+        next.settle_residents();
         *self = next;
         Ok(report)
     }

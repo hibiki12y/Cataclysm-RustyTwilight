@@ -43,6 +43,8 @@ struct Setup<'a> {
     car: bool,
     /// The survivor can feel drugs and illnesses.
     body: bool,
+    /// A paper floor at [`SUPPORT`] that brings the floors around it down.
+    support: bool,
 }
 
 impl Setup<'_> {
@@ -54,6 +56,7 @@ impl Setup<'_> {
             speech: 0,
             car: false,
             body: false,
+            support: false,
         }
     }
 
@@ -63,8 +66,13 @@ impl Setup<'_> {
         } else {
             (2, "t_floor")
         };
-        let rows = vec![".........."; rows];
-        let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":ground})).unwrap();
+        let mut rows = vec![".........."; rows];
+        if self.support {
+            rows[1] = ".P........";
+        }
+        let terrain = json!({"P":"t_floor_paper"});
+        let spec = json!({"rows":rows,"fill_ter":ground,"terrain":terrain});
+        let spec: MapSpec = serde_json::from_value(spec).unwrap();
         World::new(spec.build(data()).unwrap(), p(0)).unwrap()
     }
 
@@ -83,6 +91,9 @@ impl Setup<'_> {
         w.enable_martial_arts(0, &[]).unwrap();
         let noon = Calendar::new(0, 12, 30).unwrap();
         w.enable_senses(noon).unwrap();
+        if self.support {
+            w.enable_settlement(noon).unwrap();
+        }
         if self.body {
             w.enable_needs().unwrap();
             w.enable_disease_progression().unwrap();
@@ -1458,5 +1469,52 @@ fn an_attacker_has_the_last_word() {
         assert_eq!(step.parting.as_deref(), words);
         assert!(step.ended && w.conversation(ID).is_none());
         assert!(setup.resume(&w).npc(ID).unwrap().hostile);
+    }
+}
+
+const SUPPORT: Point = Point { x: 1, y: 1 };
+
+/// One collapse can kill the survivor and the resident at once. The clock does
+/// not run then, but the finished game must still hold no open conversation
+/// and no running job of a dead resident, or its save is refused. How: a talk
+/// with an accepted job, both left at one point of health, and the floor
+/// broken with many dice until both die, beside a case where only the
+/// resident dies. Each game is saved and loaded.
+#[test]
+fn a_collapse_that_kills_both_ends_the_talk_and_the_job() {
+    let rules = camp(json!([topic(json!([{"text":"Bye.","topic":"TALK_DONE"}]))]));
+    let mut setup = Setup::new(&rules, "guide");
+    setup.support = true;
+    let mut w = setup.start();
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut w);
+    let mut hurt = state(&w);
+    hurt["community"]["npcs"][0]["hp"] = json!(1);
+    let mut both = hurt.clone();
+    // The one health value is the head or the torso on a scale of 100.
+    let max = |part| both["injuries"]["parts"][part]["max_hp"].as_u64().unwrap();
+    both["hp"] = json!(100_u64.div_ceil(max(0).max(max(1))));
+    // The head and the torso, the two parts that the survivor dies of.
+    for part in [0, 1] {
+        both["injuries"]["parts"][part]["hp"] = json!(1);
+    }
+    for (start, dies) in [(both, true), (hurt, false)] {
+        let mut seen = false;
+        for seed in 1..=400_u64 {
+            let mut start = start.clone();
+            start["settlement"]["rolls"] = json!(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut w = setup.load(&start).unwrap();
+            assert!(w.bash_at(SUPPORT).unwrap());
+            let npc = w.npc(ID).unwrap();
+            if npc.alive() || (w.hp() == 0) != dies {
+                continue;
+            }
+            seen = true;
+            assert!(w.conversation(ID).is_none());
+            assert_eq!(npc.quest.as_ref().unwrap().status, QuestStatus::Failed);
+            setup.resume(&w);
+            break;
+        }
+        assert!(seen, "no dice kill the resident, survivor dies: {dies}");
     }
 }
