@@ -2,7 +2,11 @@
 use std::{path::Path, sync::OnceLock};
 
 use super::*;
-use crate::{map::NativeFloor, Calendar, Catalog, Direction, Map, Survivor, Wave};
+use crate::{
+    character::{CorpseState, NativeItemState, StartingItem},
+    map::NativeFloor,
+    Calendar, Catalog, Direction, Map, Survivor, Wave,
+};
 
 const TARGET: Point = Point { x: 2, y: 1 };
 
@@ -285,5 +289,50 @@ fn the_body_of_a_parent_keeps_its_floor() {
         assert_eq!(w.corpses().any(|c| c.position == TARGET), falls, "{kind}");
         let tile = w.zone_map("above").unwrap().at(TARGET).unwrap();
         assert_eq!(tile.terrain.id == "t_open_air", falls, "{kind}");
+    }
+}
+
+/// A BN save can leave a body on a floor above the survivor. Its record stays
+/// on that map, so the floor under it must not open: the body would hang in
+/// the air. The tile opens in the same scene without the body.
+#[test]
+fn a_body_from_a_bn_save_keeps_its_floor() {
+    let floor = |target: &str, z: i32| {
+        let mut w = yard(target, Wave::CURRENT);
+        w.map.native = Some(Arc::new(native([0, 0, z])));
+        w.map.set_elevation(z as i8);
+        w
+    };
+    for body in [true, false] {
+        let mut above = floor("t_flat_roof", 1);
+        above.set_survivor(Survivor::new(checkout())).unwrap();
+        above.enable_injuries().unwrap();
+        above.enable_combat().unwrap();
+        above.enable_monster_tactics().unwrap();
+        above.enable_advanced_tactics().unwrap();
+        if body {
+            let state = NativeItemState {
+                corpse: Some(CorpseState {
+                    monster: "mon_zombie".into(),
+                    age: 3600,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let item = StartingItem {
+                id: "corpse".into(),
+                count: 1,
+                native: Some(state),
+                ..Default::default()
+            };
+            above.place_bn_stack(TARGET, &[item]).unwrap();
+        }
+        above.enable_lifecycle(5).unwrap();
+        assert_eq!(above.corpses().any(|c| c.position == TARGET), body);
+        let below = World::new(floor("t_brick_wall", 0).map, Point { x: 5, y: 5 }).unwrap();
+        above.enter_zone("below", Some(below)).unwrap();
+        assert!(above.bash_with_force(TARGET, u16::MAX).unwrap());
+        let tile = above.zone_map("valley").unwrap().at(TARGET).unwrap();
+        assert_eq!(tile.terrain.id == "t_open_air", !body);
     }
 }
