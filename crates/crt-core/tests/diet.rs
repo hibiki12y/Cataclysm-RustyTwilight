@@ -840,3 +840,27 @@ fn a_picky_trait_limits_the_materials() {
     assert!(picky_game(&broken, Wave::CURRENT).is_err());
     picky_game(&broken, Wave::of_release("0.209.0").unwrap()).unwrap();
 }
+
+/// The preview says when recent meals took away a good taste, so that the
+/// client can tell it from a food that never had one.
+#[test]
+fn a_boring_meal_is_told_from_a_tasteless_one() {
+    for (food, boring) in [("apple", true), ("salt", false)] {
+        let mut w = plain();
+        meal(&mut w, food);
+        meal(&mut w, food);
+        let item = give(&mut w, food);
+        assert_eq!(w.meal_preview(item).unwrap().boring, boring, "{food}");
+    }
+}
+
+/// Play adds rows to an imported record, so the longest import that is
+/// accepted still loads after the next meal.
+#[test]
+fn a_full_imported_record_loads_after_a_meal() {
+    let rows = vec![row("apple", 432_000); 100_000];
+    let start = imported(&parse(&player(json!(rows))).unwrap());
+    let mut w = hungry(&start, &start);
+    meal(&mut w, "apple");
+    resume(&start, &w);
+}
