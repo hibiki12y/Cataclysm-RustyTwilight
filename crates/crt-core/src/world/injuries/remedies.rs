@@ -99,6 +99,11 @@ impl PartHealth {
     /// `Character::reduce_healing_effect`: six hours for each five damage,
     /// first from the bandage, which protects the disinfection below it.
     pub(super) fn spoil(&mut self, damage: u16, rules: &DressingRules, rolls: &mut Random) {
+        // Without a dressing there is nothing to draw for, and the stream of
+        // a game without medicine stays as it was.
+        if !self.bandaged && self.disinfected_seconds == 0 {
+            return;
+        }
         let mut remove = u32::from(rounded(rolls, u64::from(damage), 5));
         if remove > 0 && self.bandaged {
             let old = rules.intensity(false, self.bandage_seconds);
