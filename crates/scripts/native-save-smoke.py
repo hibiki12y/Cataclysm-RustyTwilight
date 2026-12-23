@@ -62,6 +62,24 @@ FLAMES = {
 BURSTS = ("death_blasts", "death_armor", "death_chain", "death_beam", "death_fire")
 BILE = ("boomer", "huge", "boomer_goggles", "huge_goggles")
 MAGIC = ("spells", "spell_rules")
+# The BN test casts without a spell book. For CRT these stages teach the spell
+# whose effect the next stage shows, with the keys that cast it. The shaman's
+# and the trap spells have no range and flamebreath needs a component, so the
+# script compares only their results. The Rust tests in spell_rules.rs cast them.
+SPELLS = {
+    "grasp_before": ("druid_veggrasp", "0s;.", "grasp_hit"),
+    "roots_before": ("druid_rootstrike", "0s;.", "roots_hit"),
+    "blast_before": ("acid_bomb", "0slll.", "blast_after"),
+    "cone_before": ("cone_cold", "0slll.", "cone_after"),
+    "line_before": ("lightning_bolt", "0slll.", "line_after"),
+    "hostile_before": ("druid_veggrasp", "0s;;.", "hostile_after"),
+    "everyone_before": ("gravity_well", "0s;;.", "everyone_after"),
+    "others_before": ("jolt", "0s;;.", "others_after"),
+    "mend_before": ("druidic_healing", "0s;.", "mend_allies"),
+    "mend_allies": ("light_healing", "0s;.", "mend_all"),
+    "conjure_before": ("vicious_tentacle", "0s.", "conjure_held"),
+    "conjure_held": ("stonefist", "0s.", "conjure_bag"),
+}
 DEATH_SPAWNS = ("worm", "rats", "sealed", "split", "ally", "truce", "glob", "nymphs")
 STAGES = {
     **{
@@ -4222,8 +4240,36 @@ def conjured(slot):
     }
 
 
+def created(report):
+    """The seconds left of each item that a spell made in CRT."""
+    creations = report["powers"]["magic"]["arcana"]["creations"]
+    items = {it["instance"]: it["id"] for it in report["item_instances"]}
+    return {items[row["instance"]]: row["effect"]["seconds"] for row in creations}
+
+
+def teach(path, spell):
+    """Give the survivor of a copied save one spell and the wits to cast it.
+
+    Intelligence raises the damage, but not the reach or the time. The spells
+    of the druid keep the average intelligence of the BN test, so that their
+    damage compares.
+    """
+    head, text = path.read_text(encoding="utf-8").split("\n", 1)
+    save = json.loads(text)
+    player = save["player"]
+    check(head.startswith("#") and not spellbook(player), f"{path} knows a spell")
+    if not spell.startswith("druid_"):
+        player["int_max"] = player["int_cur"] = 20
+    player["magic"].update(mana=2200, spellbook=[dict(id=spell, xp=0)])
+    player["skills"]["spellcraft"].update(level=10, highestlevel=10)
+    path.write_text(f"{head}\n{json.dumps(save)}", encoding="utf-8")
+
+
 def native_spell_rules(stage, report, source, cells, slot):
-    """Compare what a spell did to its targets, the ground and the hands."""
+    """Compare what a spell did to its targets, the ground and the hands.
+
+    Return the turns that BN has left for each binding and conjured item.
+    """
     native_burst(stage, report, source, cells, slot)
     ox, oy, z = report["bn_import"]["world"]["origin"]
     player = source["player"]
@@ -4256,6 +4302,86 @@ def native_spell_rules(stage, report, source, cells, slot):
         <= {"entangled", "root_impale", "corroding", "zapped", "stunned", "pet"},
         f"{stage} lost {effects} in silence",
     )
+    return lasting | {
+        name: effect["duration"]
+        for m in source["active_monsters"]
+        for name in ("entangled", "root_impale")
+        if (effect := bn_effect(m, name))
+    }
+
+
+def continue_casts(play, initial, expected, folder, say):
+    """Cast in CRT what the BN test cast and compare who and what it reached."""
+
+    def health(report):
+        found = {m["id"]: m["hp"] for m in report["monsters"]}
+        return found | {"player": sum(wounds(report).values())}
+
+    def wounds(report):
+        return {name: part["hp"] for name, part in report["injuries"]["parts"].items()}
+
+    def strengths(slot, report):
+        return {key: field[0] for key, field in saved_fields(slot, report).items()}
+
+    def held(report):
+        (row,) = report["powers"]["magic"]["affected"]
+        (effect,) = row["effects"]
+        return effect["seconds"]
+
+    for stage, (spell, keys, after) in SPELLS.items():
+        # Even a master can fail. Then the same keys try again.
+        for tries in range(1, 7):
+            result = play("cast", ["--load", stage], keys * tries)
+            if result["powers"]["report"]["complete"]:
+                break
+        else:
+            raise RuntimeError(f"{spell} failed {tries} times")
+        before, native = initial[stage], initial[after]
+        rule = stage.split("_")[0]
+        if rule in ("grasp", "roots"):
+            later = play("later", ["--load", "cast"], "." * 10)
+            (target,) = before["monsters"]
+            (hurt,), (rested,) = result["monsters"], later["monsters"]
+            # The limits of the BN test, which are 90% to 110% behind armor.
+            least, most = {"grasp": (7, 8), "roots": (0, 3)}[rule]
+            binding = {"grasp": "entangled", "roots": "root_impale"}[rule]
+            ok = (
+                least <= target["hp"] - hurt["hp"] <= most
+                and rested["hp"] == hurt["hp"]
+                # The cast itself takes up to two of the turns that BN has left.
+                and 0 <= expected[after][binding] - held(result) <= 2
+                and held(result) - held(later)
+                == expected[after][binding] - expected[f"{rule}_later"][binding]
+            )
+        elif rule in ("blast", "cone", "line"):
+            ok = strengths(folder / "cast", result) == strengths(folder / after, native)
+        elif rule == "mend":
+            # The dog may bite the zombie in the meantime, but nothing heals it.
+            now, then = health(result), health(native)
+            ok = (
+                now["mon_dog"] == then["mon_dog"]
+                and now["mon_zombie"] <= then["mon_zombie"]
+            )
+        elif rule == "conjure":
+            weapon = result["equipment"]["weapon"]
+            made = expected[after].items() - expected[stage].items()
+            ok = weapon == "tentacle_whip" and created(result) == dict(made)
+        else:
+            hit = [
+                {name for name, hp in health(before).items() if now.get(name, 0) < hp}
+                for now in (health(result), health(native))
+            ]
+            # The dog may also bite the zombie, so count the hits of the spell.
+            struck = len(hit[1] - {"player"})
+            ok = hit[0] == hit[1] and result["powers"]["report"]["hits"] == struck
+        check(ok, f"{spell} did not do in CRT what {after} shows in BN")
+        resumed = play("reopened", ["--load", "cast"], "")
+        check(
+            (folder / "reopened").read_bytes() == (folder / "cast").read_bytes()
+            and resumed["monsters"] == result["monsters"],
+            f"{spell} changed on reload",
+        )
+    say(f"Verified {len(SPELLS)} spells against BN")
 
 
 def continue_spell_rules(play, initial, say):
@@ -6661,6 +6787,8 @@ def compare(case, args, folder, say):
             before = hashes(source)
             people, cells = copy_world(source, copied, case)
             (avatar,) = copied.glob("*.sav")
+            if case == "spell_rules" and stage in SPELLS:
+                teach(avatar, SPELLS[stage][0])
             source_save = unpack(avatar.read_bytes())
             player = source_save["player"]
             closed = hashes(copied)
@@ -6748,7 +6876,9 @@ def compare(case, args, folder, say):
             elif case == "field_kinds":
                 native_field_kinds(stage, report, source_save, cells, folder / stage)
             elif case == "spell_rules":
-                native_spell_rules(stage, report, source_save, cells, folder / stage)
+                expected[stage] = native_spell_rules(
+                    stage, report, source_save, cells, folder / stage
+                )
             elif case == "death_fields":
                 native_death_fields(stage, report, source_save, cells, folder / stage)
             elif case == "death_spawns":
@@ -6892,6 +7022,7 @@ def compare(case, args, folder, say):
     if case == "field_kinds":
         continue_field_kinds(play, initial, folder, say)
     if case == "spell_rules":
+        continue_casts(play, initial, expected, folder, say)
         continue_spell_rules(play, initial, say)
     if case == "death_fields":
         continue_death_fields(play, initial, folder, say)

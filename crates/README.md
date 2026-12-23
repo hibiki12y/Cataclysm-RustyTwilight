@@ -521,6 +521,7 @@ cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_s
 [시전](crt-core/src/world/magic/progression.rs)은 실패 시 경험치 일부를, 성공 시 주문에 맞는 경험치를 줍니다. 채혈 비용은 지불 가능한 가장 건강한 부위에서 차감합니다.
 [조준](crt-core/src/world/magic/targeting.rs)은 투사체가 통과할 수 없는 칸 직전의 지점을 구하고 폭발, 직선, 부채꼴 범위를 나눕니다.
 웨이브 1의 [주문 규칙](crt-core/src/world/magic/rites.rs)은 대상(`self`, `ally`, `hostile`, `ground`)을 칸마다 정하고 `min_accuracy`로 명중, 스침과 빗나감을 가립니다. 반려동물은 `ally`를 허용하는 주문에만 맞거나 치유됩니다. WONDER 주문은 목록에서 무작위로 추가 주문을 뽑습니다.
+[BN 원본 저장 대조](scripts/native-save-smoke.py)의 `spell_rules` 39단계는 시전 전후의 상처, 필드와 소환한 물품의 남은 시간을 비교합니다. 원본을 지운 뒤 주문 12번을 CRT에서 다시 시전해 피해, 벽에서 멈추는 범위, 반려동물이 맞는지를 BN의 결과와 맞춥니다.
 이전 캠페인은 기존 교재와 시전 규칙을 유지합니다.
 
 ## 접이식 자전거 조립하기
