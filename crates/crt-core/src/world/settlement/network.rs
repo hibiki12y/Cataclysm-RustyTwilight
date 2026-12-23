@@ -720,12 +720,12 @@ impl World<'_> {
             let mut rows = self.circuits(time);
             let mut switches = vec![];
             // Every panel of this boundary shares one sum.
-            let sunlight = (boundary == Some(time) && calendar.seconds(time) % 600 == 0)
-                .then(|| {
-                    let to = calendar.seconds(time) as i64;
-                    self.sunlight_between(to - 600, to)
-                })
-                .unwrap_or(0.0);
+            let sunlight = if boundary == Some(time) && calendar.seconds(time) % 600 == 0 {
+                let to = calendar.seconds(time) as i64;
+                self.sunlight_between(to - 600, to)
+            } else {
+                0.0
+            };
             for c in rows.values_mut() {
                 let settlement = self.settlement.as_mut().expect("native settlement");
                 if !modern {
