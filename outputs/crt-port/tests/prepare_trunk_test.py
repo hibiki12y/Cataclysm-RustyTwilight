@@ -100,15 +100,20 @@ class Prepared(unittest.TestCase):
         self.edit(f"{CORE}/world.rs", "\npub use exports::*;\n", """
 pub use exports::*;
 pub use crate::catalog::ItemDefinition as ItemAlias;
-pub use self::needs::{self as needs_alias, Needs as NeedsAlias};
+pub use self::community::{self as community_alias};
+pub use self::needs::Needs as NeedsAlias;
 pub use super::map::Map as MapAlias;
 pub use std::fmt::Debug as DebugAlias;
 pub use Needs as SecondAlias;
 """)
-        self.edit(f"{CORE}/lib.rs", "\npub use exports::*;\n", "\npub use exports::*;\npub use crate::world::Needs as Needs2;\n")
+        self.edit(f"{CORE}/lib.rs", "\npub use exports::*;\n", """
+pub use exports::*;
+pub use crate::world::Needs as Needs2;
+pub use world::{community_alias, DebugAlias, ItemAlias, MapAlias, NeedsAlias, SecondAlias};
+""")
         self.prepare()
         rows = self.read(f"{CORE}/world/exports.rs").splitlines()
-        for row in ("crate::catalog::ItemDefinition as ItemAlias", "super::needs as needs_alias", "super::needs::Needs as NeedsAlias", "super::super::map::Map as MapAlias"):
+        for row in ("crate::catalog::ItemDefinition as ItemAlias", "super::community as community_alias", "super::needs::Needs as NeedsAlias", "super::super::map::Map as MapAlias"):
             self.assertIn(f"pub use {row};", rows)
         self.assertIn("pub use crate::world::Needs as Needs2;\n", self.read(f"{CORE}/exports.rs"))
         self.assertIn("\npub use std::fmt::Debug as DebugAlias;\npub use Needs as SecondAlias;\n", self.read(f"{CORE}/world.rs"))
