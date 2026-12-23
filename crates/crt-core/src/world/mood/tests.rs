@@ -986,3 +986,20 @@ fn the_maker_of_a_noise_is_saved_and_checked() {
     let forged = serde_json::from_str(&forged).unwrap();
     assert!(load(fresh(&w, noon()), forged).is_err());
 }
+
+/// BN's `batch_turns` runs for those that lived through the absence. A zombie
+/// that revives on the return has its half health, with no healing for the
+/// hours that it lay dead.
+#[test]
+fn a_revived_healer_does_not_heal_the_absence() {
+    let mut w = noon();
+    let zombie = put(&mut w, at(20, 8), "mon_zombie_radiation_2");
+    let most = w.zombies[zombie].stats.hp;
+    strike(&mut w, zombie, 100_000);
+    assert!(w.zombies.is_empty());
+    w.enter_zone("out", Some(noon())).unwrap();
+    w.advance_time(24 * 3600 * 100).unwrap();
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!(w.zombies.len(), 1, "it revives");
+    assert!(w.zombies[0].hp <= most.div_ceil(2), "{}", w.zombies[0].hp);
+}
