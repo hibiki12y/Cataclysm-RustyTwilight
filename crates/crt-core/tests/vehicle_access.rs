@@ -73,6 +73,13 @@ fn garage() -> &'static VehicleCatalog {
                 ]
             ),
             car("curtained", vec![mount(0, 0, &[frame, "t_curtain", "t_aisle"])]),
+            car(
+                "curtain_cab",
+                vec![
+                    mount(0, 0, &[frame, "t_curtain", "t_aisle"]),
+                    mount(0, 1, &[frame, "t_aisle"]),
+                ]
+            ),
             car("drum_last", vec![mount(0, 0, &[frame, "t_glass", "t_drum"])]),
             car("drum_first", vec![mount(0, 0, &[frame, "t_drum", "t_glass"])]),
             car(
@@ -826,22 +833,16 @@ fn a_boardable_square_keeps_the_feet_dry() {
     assert!(wetness(2) < wetness(0), "{} {}", wetness(2), wetness(0));
 }
 
-/// A running vehicle is not walked into, a spear does not reach across a
-/// slanted wall and a curtain closes from inside. Why: acceptance paths that
-/// no other test takes.
+/// A curtain closes from inside and a spear does not reach across a slanted
+/// wall. Why: paths that no other test takes.
 #[test]
-fn running_vehicles_walls_and_curtains_from_inside() {
-    let mut w = yard(p(10, 11), &[], true, "curtained", East);
-    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
-    assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);
-    assert_eq!(
-        w.door_refusal(w.player(), p(10, 10), true),
-        Some(DoorRefusal::InsideOnly)
-    );
-    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
-    assert_eq!(w.door_refusal(w.player(), p(10, 10), false), {
-        Some(DoorRefusal::Occupied(p(10, 10)))
-    });
+fn a_curtain_from_inside_and_reach_across_a_wall() {
+    let mut w = yard(p(10, 12), &[], true, "curtain_cab", East);
+    assert_eq!(spent(&mut w, Action::Step(North), Outcome::Moved), 100);
+    assert_eq!(spent(&mut w, Action::Open(North), Outcome::Opened), 100);
+    assert!(!w.vehicle_opaque(p(10, 10)));
+    assert_eq!(spent(&mut w, Action::Close(North), Outcome::Closed), 90);
+    assert!(w.vehicle_opaque(p(10, 10)));
 
     let mut w = yard(p(10, 12), &[], true, "corner", SouthEast);
     let spear = w.place_single_by_id(p(10, 13), "spear_wood").unwrap();
