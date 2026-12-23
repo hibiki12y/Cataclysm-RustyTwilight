@@ -718,6 +718,23 @@ fn an_earlier_campaign_does_not_change() {
     );
 }
 
+/// Acceptance 6: a game without nested items binds the same item data as
+/// before there were any. The number was taken with the code of the trunk at
+/// eaf01f50cc, which had no nesting, for this same 0.209.0 game.
+#[test]
+fn an_earlier_campaign_keeps_its_rules_number() {
+    let data = catalog();
+    let mut w = world_of(&data, Wave::of_release("0.209.0").unwrap());
+    wear(&mut w);
+    carry(&mut w, "bag_canvas");
+    carry(&mut w, "hammer");
+    let bottle = put(&mut w, EAST, "bottle_plastic");
+    let water = data.item_kind("water_clean").unwrap();
+    w.place_liquid(bottle, water, 1).unwrap();
+    w.apply(Pickup(bottle));
+    assert_eq!(save(&w)["item_rules"], json!(13_145_959_737_179_252_793_u64));
+}
+
 /// Acceptance 5: a container with solids is never used up as material or
 /// counted as a component. A vessel with liquid is consumed by kind as before.
 #[test]
