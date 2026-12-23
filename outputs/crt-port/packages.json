@@ -709,7 +709,7 @@
    "reserve": 30,
    "shed": 22,
    "shed_all": 15,
-   "cpus": 64,
+   "cpus": 96,
    "width_min": 8,
    "width_max": 24,
    "train_min": 4,
