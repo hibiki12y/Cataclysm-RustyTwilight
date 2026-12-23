@@ -1,7 +1,7 @@
 //! The same world clock drives exposure, weather, power, sight and saves.
 
 use crt_core::{
-    Action, Calendar, Catalog, Direction,
+    Action, Calendar, Catalog, Direction, EnvironmentalHarm, FieldKind,
     FieldKind::{Fire, NuclearGas, Smoke, ToxicGas},
     MapSpec, Outcome, Point, Survivor, World,
 };
@@ -219,6 +219,48 @@ fn lava_burns_and_interrupts_a_long_wait() {
     w.advance_time(90 * MINUTE).unwrap();
     assert_eq!(w.hp(), 0);
     assert_eq!(w.elapsed_moves(), 900);
+}
+
+/// The loss of health alone does not tell what caused it. Stand in each gas
+/// until it hurts and ask for the cause. Then stand in clean air until the
+/// illness hurts, when no gas is left to blame. The next action forgets it.
+#[test]
+fn damage_without_an_attacker_has_a_cause() {
+    use EnvironmentalHarm::{Poison, Radiation, Smoke};
+    let data = fixture(15, false);
+    let hurt = |w: &mut World<'_>| {
+        for _ in 0..600 {
+            w.advance_time(100).unwrap();
+            if w.damage_taken() > 0 {
+                return w.environmental_harm();
+            }
+            assert_eq!(w.environmental_harm(), None);
+        }
+        panic!("no damage");
+    };
+    for (field, level, harm) in [
+        (FieldKind::Smoke, 3, Smoke),
+        (FieldKind::ToxicGas, 3, Poison),
+        (FieldKind::NuclearGas, 3, Radiation),
+    ] {
+        let mut w = game(&data, "i", 1);
+        w.add_field(p(0), field, level).unwrap();
+        assert_eq!(hurt(&mut w), Some(harm), "{field:?}");
+    }
+    for (sick, harm) in [
+        ("smoke", Smoke),
+        ("poison", Poison),
+        ("radiation", Radiation),
+    ] {
+        let mut w = game(&data, "i", 1);
+        let mut state = save(&w);
+        state["environment"]["exposure"][sick] = json!(200);
+        w.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(hurt(&mut w), Some(harm), "{sick}");
+        w.advance_time(100).unwrap();
+        assert_eq!((w.damage_taken(), w.environmental_harm()), (0, None));
+    }
 }
 
 /// Radiation and field age use the global clock, including partial seconds.
