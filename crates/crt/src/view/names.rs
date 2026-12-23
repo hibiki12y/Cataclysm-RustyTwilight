@@ -148,11 +148,28 @@ impl View {
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
+        if let Some(adjective) = self.burnt(world, id) {
+            item.name.insert_str(0, adjective);
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');
         }
         item
+    }
+
+    /// BN `item::tname`: what fire has done to an item, before its name.
+    fn burnt(&self, world: &World, id: u64) -> Option<&'static str> {
+        let burnt = world.burnt(id);
+        if burnt == 0 {
+            return None;
+        }
+        let volume = world.instance(id).map_or(0, |it| world.dimensions(it).1);
+        Some(if volume >= 1000 && u64::from(burnt) * 125 >= volume {
+            self.language.text("심하게 탄 ", "badly burnt ")
+        } else {
+            self.language.text("탄 ", "burnt ")
+        })
     }
 
     /// The note on an item, to stand behind its name.

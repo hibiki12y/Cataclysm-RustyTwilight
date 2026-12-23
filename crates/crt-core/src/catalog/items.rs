@@ -338,6 +338,8 @@ impl ItemDefinition {
 
 #[derive(Debug, Default)]
 pub(super) struct ItemCatalog {
+    /// Bound by `Catalog::burn_hash`, outside the item checksums.
+    pub(super) burns: burn::Burns,
     /// Members that could not be read, for [`Catalog::tolerated_rows`].
     pub(super) tolerated: Vec<String>,
     pub(super) rotting_materials: BTreeSet<String>,
@@ -617,6 +619,7 @@ pub(super) struct Sources {
     pub(super) materials: weapon::Materials,
     /// Query-only food values: materials, vitamins and tastes.
     pub(super) nutrition: food::Nutrition,
+    pub(super) burns: burn::Sources,
     concrete: BTreeMap<String, Box<Loaded>>,
     templates: BTreeMap<String, Box<Loaded>>,
     deferred: Vec<Source>,
@@ -789,6 +792,7 @@ impl Sources {
             ..ItemCatalog::default()
         };
         let materials = self.materials.resolve()?;
+        catalog.burns = self.burns.resolve();
         catalog.rotting_materials = materials
             .iter()
             .filter(|(_, mat)| mat.rotting)

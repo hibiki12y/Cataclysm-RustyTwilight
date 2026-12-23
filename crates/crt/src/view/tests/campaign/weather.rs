@@ -123,6 +123,12 @@ fn a_wait_stops_when_a_vent_reaches_the_survivor() {
 fn fire_and_smoke_are_visible_in_the_site_menu() {
     let mut game = climate();
     game.replay("|3l.~1|3").unwrap();
+    // A fire makes no smoke, so put some on the chosen square.
+    let world = &mut game.mission.world;
+    let target = world.player().neighbor(Direction::SouthEast).unwrap();
+    world
+        .add_field(target, crt_core::FieldKind::Smoke, 1)
+        .unwrap();
     screens(&game, |lang, screen| {
         for label in [
             lang.text("L 점화", "L light fire"),
