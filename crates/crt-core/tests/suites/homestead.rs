@@ -5,6 +5,8 @@
 mod community;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../forage.rs"]
+mod forage;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_refrigeration.rs"]
