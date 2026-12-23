@@ -249,10 +249,7 @@ impl Actors {
                 // sleeps wakes up.
                 if matches!(
                     id,
-                    "sleep_deprived"
-                        | "recently_coughed"
-                        | "alarm_clock"
-                        | "slept_through_alarm"
+                    "sleep_deprived" | "recently_coughed" | "alarm_clock" | "slept_through_alarm"
                 ) {
                     return Ok(());
                 }
