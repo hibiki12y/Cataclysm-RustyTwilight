@@ -315,6 +315,10 @@ impl World<'_> {
                 && self.needs.is_none(),
             "survival needs require a new, live survivor"
         );
+        // The diet rules read the traits. A broken one has no limit.
+        if self.in_wave(super::gates::SM_DIET) {
+            self.map.catalog().check_mutation_traits()?;
+        }
         let mut needs = Needs::new(self.combat.0);
         if self.in_wave(2) {
             // An import replaces these values by its own.
