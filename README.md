@@ -102,6 +102,10 @@ The first save is inside `cs_public_art_piece`. The second is at a crossroads at
 The last command takes you back through the city. Use `@g` to escape a grab on the return to the valley's eastern gate at `[119,58]`.
 **R** restarts the campaign and clears all visits. Omit `--sector`, `--encounter`, `--route` and `--demo` in campaigns.
 
+## Manage zones
+
+Press **)** on the map, or pick **Zone manager** in the **F1** list, to see the loot and work zones of BN. Press **Enter** on a **new zone** row and choose two corners to make one. **E** names it, **T** changes its kind, **O** its options and **L** the layout of a blueprint. **A** turns it on or off, **U/D** move it in the list and **X** deletes it. **/** searches names and kind ids such as `LOOT_FOOD`. Zones are saved, but no automatic job sorts items into them yet. Only campaigns that started with the new rules have the manager.
+
 ## Check the time and wait
 
 Campaigns start on day 16 of spring at 08:00 by default. Press **~** to see the time, season, sunrise, sunset, moon phase and light level.
