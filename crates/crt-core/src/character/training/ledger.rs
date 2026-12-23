@@ -22,6 +22,14 @@ const BAD_TEMPER: &str = "morale_perm_badtemper";
 /// The two traits that also scale every other entry.
 const TEMPERS: [(&str, &str, i32); 2] =
     [("OPTIMISTIC", OPTIMIST, 9), ("BADTEMPER", BAD_TEMPER, -9)];
+/// BN renews these entries every minute while the survivor has a trait, so a
+/// save gives them only one minute. An import keeps the saved strength.
+const RENEWED: [(&str, &[&str]); 4] = [
+    ("morale_perm_hoarder", &["HOARDER"]),
+    ("morale_perm_nomad", &["NOMAD", "NOMAD2", "NOMAD3"]),
+    ("morale_perm_noface", &["PROF_FOODP"]),
+    ("morale_perm_fpmode_on", &["PROF_FOODP"]),
+];
 /// Effects without a mood of their own that change the whole level.
 const PROZAC: &str = "took_prozac";
 const PROZAC_REACTION: &str = "took_prozac_bad";
@@ -29,7 +37,15 @@ const DAMAGED_SOUL: &str = "damaged_soul";
 
 const ROWS: usize = 4096;
 const POINTS: i32 = 100_000;
-const HOUR: i32 = 3600;
+/// The strongest entry that a game adds. No cause in BN gives more.
+const GAINED: i32 = 1000;
+const MINUTE: i32 = 60;
+const HOUR: i32 = 60 * MINUTE;
+/// When the taste of fungicide and the play with a pet end and start to fade.
+const DOSE_CLOCK: (i32, i32) = (12 * HOUR, 6 * HOUR);
+const PLAY_CLOCK: (i32, i32) = (5 * HOUR, 25 * MINUTE);
+/// Ten years. It keeps every sum of two clocks within the numbers.
+const LONGEST: i32 = 10 * 365 * 24 * HOUR;
 
 /// What an entry is about, next to its type.
 #[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
@@ -120,8 +136,24 @@ pub(crate) struct Ledger {
     drugs: Vec<Drug>,
 }
 
-/// logarithmic_range: 1 at the start of the decay and 0 at its end.
+/// What a saved game may have done to the ledger of its start.
+pub(crate) struct MoodRules<'a> {
+    pub data: &'a Catalog,
+    /// Calendar minutes and turns since the start.
+    pub minutes: u64,
+    pub turns: u64,
+    pub moved: bool,
+    /// Whether this game has the taste of fungicide and the play with pets.
+    pub fungicide: bool,
+    pub pet_play: bool,
+}
+
+/// logarithmic_range: 1 at the start of the decay and 0 from its end on. The
+/// old clock of an entry can lie behind the end after a gain that shortens it.
 pub(super) fn fade(after: i32, span: i32) -> f64 {
+    if after >= span {
+        return 0.0;
+    }
     let progress = f64::from(after) / f64::from(span);
     let logistic = |t: f64| 1.0 / (1.0 + (-t).exp());
     (logistic(4.0 - 8.0 * progress) - logistic(-4.0)) / (logistic(4.0) - logistic(-4.0))
@@ -140,7 +172,7 @@ fn limit(bonus: i32, max: i32, capped: bool) -> i32 {
     if bonus.abs() > max.abs() && (max != 0 || capped) {
         max
     } else {
-        bonus.clamp(-POINTS, POINTS)
+        bonus
     }
 }
 
@@ -174,26 +206,75 @@ impl Entry {
         TEMPERS.iter().any(|(_, kind, _)| self.kind == *kind)
     }
 
+    /// A row that a BN save or a game with a ledger can hold. The clock of a
+    /// follower runs in turns, so an age need not be a whole minute.
     fn valid(&self) -> bool {
-        // Only a fungicide dose sets this row. Its limit is 90 points.
-        let dose = self.kind != FOOD_BAD
-            || !self.about(FUNGICIDE)
-            || self.bonus.abs() <= 90
-                && !self.permanent()
-                && self.duration % 60 == 0
-                && self.decay_start % 60 == 0;
-        dose && valid_id(&self.kind)
+        let known = if self.dose() {
+            // No clock of a dose is longer than that of a new one.
+            (-90..=90).contains(&self.bonus)
+                && (1..=DOSE_CLOCK.0).contains(&self.duration)
+                && self.decay_start <= DOSE_CLOCK.1
+        } else if self.kind == PET_PLAY {
+            (3..=10).contains(&self.bonus) && self.subject.is_none()
+        } else {
+            (-POINTS..=POINTS).contains(&self.bonus)
+        };
+        known
+            && valid_id(&self.kind)
             && match &self.subject {
                 MoraleSubject::None => true,
                 MoraleSubject::Item(id) => valid_id(id),
                 // The effect itself holds this entry.
                 MoraleSubject::Effect(_) => false,
             }
-            && self.bonus.abs() <= POINTS
-            && self.duration >= 0
+            && (0..=LONGEST).contains(&self.duration)
+            && (-LONGEST..=LONGEST).contains(&self.decay_start)
             && self.age >= 0
-            && self.age % 60 == 0
             && !self.expired()
+    }
+
+    /// Whether the entry can have started during the game. `old` is the row
+    /// that it replaced.
+    fn earned(&self, old: Option<&Self>, rules: &MoodRules<'_>) -> bool {
+        // `valid` knows the strength of the first two.
+        if self.dose() {
+            // Every dose restarts the clock, unless it reduces a good entry.
+            let fresh = self.bonus < 0 && (self.duration, self.decay_start) == DOSE_CLOCK;
+            rules.fungicide && (fresh || old.is_some_and(|e| e.bonus > 0))
+        } else if self.kind == PET_PLAY {
+            // The longer one of the old and the new clock stays.
+            let (end, start) = old.map_or((0, 0), |e| (e.duration, e.decay_start));
+            rules.pet_play
+                && (PLAY_CLOCK.0..=PLAY_CLOCK.0.max(end)).contains(&self.duration)
+                && (PLAY_CLOCK.1..=PLAY_CLOCK.1.max(start)).contains(&self.decay_start)
+        } else if self.temper() {
+            // The next action drops it again without the trait.
+            let given =
+                |(_, kind, bonus): &(&str, &str, i32)| self.kind == *kind && self.bonus == *bonus;
+            self.subject.is_none()
+                && self.permanent()
+                && self.decay_start == 0
+                && TEMPERS.iter().any(given)
+        } else {
+            let known = rules.data.morale_type(&self.kind);
+            known.is_some_and(|t| !t.permanent)
+                && !self.permanent()
+                && !self.renewed()
+                && match &self.subject {
+                    MoraleSubject::Item(id) => rules.data.has_item(id),
+                    _ => true,
+                }
+                && self.bonus.abs() <= old.map_or(0, |e| e.bonus.abs()).max(GAINED)
+        }
+    }
+
+    /// The taste of fungicide.
+    fn dose(&self) -> bool {
+        self.kind == FOOD_BAD && self.about(FUNGICIDE)
+    }
+
+    fn renewed(&self) -> bool {
+        RENEWED.iter().any(|(kind, _)| self.kind == *kind)
     }
 
     fn about(&self, item: &str) -> bool {
@@ -216,7 +297,8 @@ impl Entry {
         } else {
             f64::from(old).hypot(f64::from(gain.bonus)) as i32 * self.bonus.signum()
         };
-        self.bonus = limit(sum, gain.max, gain.capped);
+        let most = self.bonus.abs().max(GAINED);
+        self.bonus = limit(sum, gain.max, gain.capped).clamp(-most, most);
         self.age = 0;
     }
 }
@@ -305,7 +387,7 @@ impl Ledger {
                     i32::deserialize(n).with_context(|| format!("invalid BN morale {key}"))
                 })
             };
-            let entry = Entry {
+            let mut entry = Entry {
                 kind: kind.to_owned(),
                 subject,
                 bonus: number("bonus", 0)?,
@@ -320,6 +402,12 @@ impl Ledger {
                         || data.morale_type(kind).is_some_and(|t| t.permanent)),
                 "invalid BN morale entry {kind}"
             );
+            let held = |(kind, traits): &(&str, &[&str])| {
+                entry.kind == *kind && traits.iter().any(|id| has(id))
+            };
+            if RENEWED.iter().any(held) {
+                (entry.duration, entry.decay_start) = (0, 0);
+            }
             result.entries.push(entry);
         }
         for (id, _, _) in TEMPERS {
@@ -474,14 +562,14 @@ impl Ledger {
         temper
     }
 
-    /// Whether this ledger can follow from `initial` after so much time. All
+    /// Whether this ledger can follow from `initial` under these rules. All
     /// old entries age together. They may lag behind the clock, because time
     /// also passes for a survivor who has died.
-    fn follows(&self, initial: &Self, minutes: u64, moved: bool) -> bool {
-        if !moved {
+    fn follows(&self, initial: &Self, rules: &MoodRules<'_>) -> bool {
+        if !rules.moved {
             return self == initial;
         }
-        let spent = seconds(minutes);
+        let spent = seconds(rules.minutes);
         let old = |e: &Entry| {
             initial
                 .entries
@@ -493,7 +581,7 @@ impl Ledger {
             let lag = e.age.checked_sub(start.age)?;
             let same = (e.bonus, e.duration, e.decay_start)
                 == (start.bonus, start.duration, start.decay_start);
-            (same && (0..=spent).contains(&lag)).then_some(lag)
+            (same && (0..=spent).contains(&lag) && lag % MINUTE == 0).then_some(lag)
         };
         let aged = self.entries.iter().filter_map(lag).max();
         // Nothing but its own decay ends these entries.
@@ -501,11 +589,11 @@ impl Ledger {
             if e.permanent() {
                 return !e.temper();
             }
-            (e.kind == PET_PLAY || e.kind == FOOD_BAD && e.about(FUNGICIDE) && e.bonus < 0)
+            (e.kind == PET_PLAY || e.dose() && e.bonus < 0)
                 && i64::from(e.age) + i64::from(spent) < i64::from(e.duration)
         };
         self.entries.iter().all(|e| {
-            let new = (!e.permanent() || e.temper()) && e.age <= spent;
+            let new = e.age <= spent && e.age % MINUTE == 0 && e.earned(old(e), rules);
             new || lag(e).is_some_and(|n| Some(n) == aged)
         }) && initial.entries.iter().filter(|e| bound(e)).all(|start| {
             let mut rows = self.entries.iter();
@@ -665,16 +753,11 @@ impl Training {
         }
     }
 
-    /// The answer is nothing for a game without a ledger.
-    pub(super) fn ledger_follows(&self, initial: &Self, minutes: u64, moved: bool) -> Option<bool> {
+    /// The answer is nothing for a game without a ledger. The effects have
+    /// their own clock, which counts turns.
+    pub(crate) fn mood_follows(&self, initial: &Self, rules: &MoodRules<'_>) -> Option<bool> {
         let (now, start) = (self.ledger.as_ref()?, initial.ledger.as_ref()?);
-        Some(now.follows(start, minutes, moved))
-    }
-
-    /// The effects have their own clock, which counts turns.
-    pub(super) fn mood_effects_follow(&self, initial: &Self, elapsed: u64) -> Option<bool> {
-        let (now, start) = (self.ledger.as_ref()?, initial.ledger.as_ref()?);
-        Some(now.drugs_follow(start, elapsed / u64::from(crate::MOVES_PER_TURN)))
+        Some(now.follows(start, rules) && now.drugs_follow(start, rules.turns))
     }
 
     pub(super) fn ledger_pet_play(&self) -> Option<u16> {
@@ -689,8 +772,8 @@ impl Training {
             subject: MoraleSubject::None,
             bonus: bonus.into(),
             max: 10,
-            lasts: 5 * HOUR,
-            fades: 25 * 60,
+            lasts: PLAY_CLOCK.0,
+            fades: PLAY_CLOCK.1,
             capped: false,
         });
     }
@@ -702,8 +785,8 @@ impl Training {
             subject: MoraleSubject::Item(FUNGICIDE.to_owned()),
             bonus: -i32::from(penalty),
             max: -i32::from(cap),
-            lasts: 12 * HOUR,
-            fades: 6 * HOUR,
+            lasts: DOSE_CLOCK.0,
+            fades: DOSE_CLOCK.1,
             capped: false,
         });
     }
@@ -711,18 +794,22 @@ impl Training {
 
 impl MoraleGain<'_> {
     /// Refuse what BN reports as an error, and values no save could hold.
+    /// Fungicide, pets and traits set their entries themselves.
     pub(crate) fn check(&self, data: &Catalog) -> Result<()> {
         let kind = data
             .morale_type(self.kind)
             .with_context(|| format!("unknown morale type {}", self.kind))?;
-        let days = 365 * 24 * HOUR;
+        let reserved = self.kind == PET_PLAY
+            || RENEWED.iter().any(|(renewed, _)| self.kind == *renewed)
+            || self.kind == FOOD_BAD
+                && matches!(&self.subject, MoraleSubject::Item(id) if id == FUNGICIDE);
         ensure!(
-            self.bonus.abs() <= POINTS
-                && self.max.abs() <= POINTS
-                && (0..=days).contains(&self.lasts)
-                && (0..=days).contains(&self.fades)
-                && self.lasts > 0
+            (-GAINED..=GAINED).contains(&self.bonus)
+                && (-GAINED..=GAINED).contains(&self.max)
+                && (1..=LONGEST).contains(&self.lasts)
+                && (0..=LONGEST).contains(&self.fades)
                 && !kind.permanent
+                && !reserved
                 && match &self.subject {
                     MoraleSubject::None => true,
                     MoraleSubject::Item(id) => data.has_item(id),

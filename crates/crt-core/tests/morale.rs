@@ -99,7 +99,7 @@ fn mood_warnings(save: &BnSave) -> usize {
 
 fn gain(kind: &str, bonus: i32, max: i32, lasts: i32, fades: i32) -> MoraleGain<'_> {
     let subject = if kind == "morale_food_bad" {
-        MoraleSubject::Item("fungicide".into())
+        MoraleSubject::Item("cookies".into())
     } else {
         MoraleSubject::None
     };
@@ -229,6 +229,7 @@ fn repeated_entries_stack_like_in_bn() {
     let start = imported(json!([]));
     let mut w = start.clone();
     let (six, three) = (6 * HOUR, 3 * HOUR);
+    wait(&mut w, 1);
     for (kind, bonus, max, lasts, fades) in [
         ("morale_food_hot", 20, 40, six, three),
         ("morale_honey", 20, 100, 2 * HOUR, HOUR),
@@ -298,9 +299,19 @@ fn repeated_entries_stack_like_in_bn() {
         assert_eq!(level(&w), expected);
         w = resume(&start, &w);
     }
-    // Unknown, endless and permanent entries are refused.
+    // Unknown, endless, excessive and permanent entries are refused, and so
+    // are those that only a trait, a pet or a dose of fungicide may set.
     let before = state(&w);
+    let powder = MoraleGain {
+        subject: MoraleSubject::Item("fungicide".into()),
+        ..gain("morale_food_bad", -15, -90, HOUR, HOUR)
+    };
     for bad in [
+        powder,
+        gain("morale_play_with_pet", 5, 10, HOUR, HOUR),
+        gain("morale_perm_hoarder", -5, -5, 60, 60),
+        gain("morale_chat", 1001, 0, HOUR, HOUR),
+        gain("morale_chat", i32::MIN, 0, HOUR, HOUR),
         gain("morale_nothing", 5, 5, HOUR, HOUR),
         gain("morale_chat", 5, 5, 0, 0),
         gain("morale_perm_fancy", 9, 9, HOUR, HOUR),
@@ -308,6 +319,129 @@ fn repeated_entries_stack_like_in_bn() {
         assert!(w.add_morale(&bad).is_err());
     }
     assert_eq!(state(&w), before);
+}
+
+/// A gain can shorten the clock of an entry to less than its age. BN then
+/// counts the old points as 0. The cases are the mood swings of
+/// Character::suffer, and its small penalty after a large one.
+#[test]
+fn an_entry_beyond_its_new_end_counts_for_nothing() {
+    let (six, three) = (6 * HOUR, 3 * HOUR);
+    let swing = |bonus: i32| gain("morale_moodswing", bonus, bonus * 5, six, three);
+    let bad = "morale_feeling_bad";
+    let capped = MoraleGain {
+        capped: true,
+        ..gain(bad, -5, -25, 600, 180)
+    };
+    for (first, minutes, second, expected) in [
+        (swing(100), 300, swing(-100), (-100, 3600, -7200)),
+        (swing(-100), 300, swing(100), (100, 3600, -7200)),
+        (
+            gain(bad, -100, -100, 3000, 3000),
+            40,
+            capped,
+            (-5, 600, 180),
+        ),
+    ] {
+        let start = imported(json!([]));
+        let mut w = start.clone();
+        wait(&mut w, 1);
+        w.add_morale(&first).unwrap();
+        wait(&mut w, minutes);
+        w.add_morale(&second).unwrap();
+        let row = &state(&w)["training"]["ledger"]["entries"][0];
+        let n = |key: &str| row[key].as_i64().unwrap();
+        assert_eq!((n("bonus"), n("duration"), n("decay_start")), expected);
+        resume(&start, &w);
+    }
+}
+
+/// A snapshot from before the first move must equal the start, so nothing
+/// can be added until time has passed. The refusal changes nothing.
+#[test]
+fn a_game_that_has_not_begun_takes_no_entry() {
+    let start = imported(json!([]));
+    let mut w = start.clone();
+    let chat = gain("morale_chat", 8, 10, HOUR, HOUR);
+    assert!(w.add_morale(&chat).is_err());
+    resume(&start, &w);
+    wait(&mut w, 1);
+    w.add_morale(&chat).unwrap();
+    assert_eq!(level(&resume(&start, &w)), 8);
+}
+
+/// npc::batch_turns lets the mood of a follower age in turns, and the player
+/// can take over that follower. Such an age is valid and goes on from there.
+#[test]
+fn the_mood_of_a_former_follower_keeps_its_seconds() {
+    let aged = |mut row: Value, age: i32| {
+        row["age"] = json!(age);
+        row
+    };
+    let save = parse(&player(json!([
+        aged(row("morale_chat", 8, 12000, 150), 37),
+        aged(row("morale_play_with_pet", 5, 18000, 1500), 61),
+        aged(
+            about("morale_food_bad", "fungicide", -15, 43200, 21600),
+            21599
+        ),
+        aged(row("morale_vomited", -20, 5363, 2663), 5243),
+    ])))
+    .unwrap();
+    assert_eq!(mood_warnings(&save), 0, "{:?}", save.warnings());
+    let start = game(&save);
+    let mut w = start.clone();
+    wait(&mut w, 1);
+    assert_eq!(points(&w, "morale_vomited"), Some(0));
+    wait(&mut w, 1);
+    assert_eq!(points(&w, "morale_vomited"), None);
+    // 157 seconds are past the start of the decay, and BN drops the fraction.
+    assert_eq!(points(&w, "morale_chat"), Some(7));
+    let saved = state(&w);
+    let ages: Vec<_> = saved["training"]["ledger"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["age"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ages, [157, 181, 21719]);
+    resume(&start, &w);
+    // The clock of the game moves in whole minutes.
+    let mut bad = saved;
+    for row in bad["training"]["ledger"]["entries"].as_array_mut().unwrap() {
+        row["age"] = json!(row["age"].as_i64().unwrap() - 1);
+    }
+    assert!(load(&start, &bad).is_err());
+}
+
+/// BN saves four entries with a clock of one minute and renews them while the
+/// trait is there. They keep their strength. Without the trait they end.
+#[test]
+fn entries_that_a_trait_renews_stay() {
+    for (kind, id, bonus) in [
+        ("morale_perm_hoarder", "HOARDER", -30),
+        ("morale_perm_nomad", "NOMAD", -20),
+        ("morale_perm_noface", "PROF_FOODP", -20),
+        ("morale_perm_fpmode_on", "PROF_FOODP", 10),
+    ] {
+        let mut raw = player(json!([row(kind, bonus, 60, 60)]));
+        let mut w = game(&parse(&raw).unwrap());
+        assert_eq!(points(&w, kind), Some(bonus));
+        wait(&mut w, 1);
+        assert_eq!(points(&w, kind), None);
+
+        raw["player"]["traits"] = json!([id]);
+        let save = parse(&raw).unwrap();
+        assert_eq!(mood_warnings(&save), 0, "{:?}", save.warnings());
+        let start = game(&save);
+        let mut w = start.clone();
+        wait(&mut w, 300);
+        assert_eq!((points(&w, kind), level(&w)), (Some(bonus), bonus as i16));
+        w = resume(&start, &w);
+        let mut bad = state(&w);
+        bad["training"]["ledger"] = json!({});
+        assert!(load(&start, &bad).is_err());
+    }
 }
 
 /// Both tempers scale every entry before the sums, and they are entries
@@ -519,7 +653,10 @@ fn incomplete_rows_follow_the_bn_reader() {
         ("duration", json!(0)),
         ("duration", json!(-60)),
         ("age", json!(12000)),
-        ("age", json!(61)),
+        ("age", json!(-1)),
+        ("duration", json!(i32::MAX)),
+        ("decay_start", json!(i32::MIN)),
+        ("decay_start", json!(i32::MAX)),
         ("subtype", json!({"subtype_type":"by_moon"})),
         ("type", Value::Null),
     ] {
@@ -577,6 +714,84 @@ fn edited_ledgers_are_refused() {
     let mut early = state(&start);
     early["training"]["ledger"]["entries"][0]["bonus"] = json!(11);
     assert!(load(&start, &early).is_err());
+    resume(&start, &w);
+}
+
+/// After the first move a snapshot can hold entries that the import did not
+/// have. Each must be one that the game could have added: a known type and
+/// item, a possible strength, and the rule that causes it.
+#[test]
+fn invented_entries_are_refused() {
+    let start = imported(json!([]));
+    let mut w = start.clone();
+    wait(&mut w, 1);
+    let empty = state(&w);
+    let entry = |kind: &str, item: Option<&str>, bonus: i32, lasts: i32, fades: i32| {
+        let mut row = json!({"kind":kind,"bonus":bonus,"duration":lasts,
+            "decay_start":fades,"age":0});
+        if let Some(id) = item {
+            row["subject"] = json!({"item":id});
+        }
+        row
+    };
+    let with = |row: Value| {
+        let mut state = empty.clone();
+        state["training"]["ledger"] = json!({"entries":[row]});
+        state
+    };
+    let powder = Some("fungicide");
+    let dose = entry("morale_food_bad", powder, -15, 43200, 21600);
+    let play = entry("morale_play_with_pet", None, 5, 18000, 1500);
+    for row in [
+        entry("no_such_type", None, 10, 7200, 3600),
+        entry("morale_chat", None, 1001, 7200, 3600),
+        entry("morale_chat", None, -1001, 7200, 3600),
+        entry("morale_chat", None, 8, 7200, i32::MIN),
+        entry("morale_chat", None, 8, 0, 0),
+        entry("morale_food_good", Some("no_such_item"), 8, 7200, 3600),
+        entry("morale_perm_fancy", None, 10, 7200, 3600),
+        entry("morale_perm_hoarder", None, 10, 60, 60),
+        entry("morale_perm_optimist", None, 90_000, 0, 0),
+        entry("morale_perm_optimist", None, 9, 7200, 3600),
+        entry("morale_perm_badtemper", None, 9, 0, 0),
+        entry("morale_play_with_pet", None, 100_000, 18000, 1500),
+        // This game has neither rule.
+        dose.clone(),
+        play,
+    ] {
+        assert!(load(&start, &with(row.clone())).is_err(), "{row}");
+    }
+    load(&start, &with(entry("morale_chat", None, 8, 7200, 3600))).unwrap();
+
+    // With the rule a dose of the right size and time is possible.
+    let start = patient(&parse(&player(json!([]))).unwrap());
+    let mut w = start.clone();
+    wait(&mut w, 1);
+    let with = |row: Value| {
+        let mut state = state(&w);
+        state["training"]["ledger"] = json!({"entries":[row]});
+        state
+    };
+    load(&start, &with(dose)).unwrap();
+    for (bonus, lasts, fades) in [(-91, 43200, 21600), (15, 43200, 21600), (-15, 60, 0)] {
+        let row = entry("morale_food_bad", powder, bonus, lasts, fades);
+        assert!(load(&start, &with(row.clone())).is_err(), "{row}");
+    }
+
+    // The stacking capture of BN holds a dose with a good strength and an
+    // earlier end. A new dose reduces it and keeps the rest of its clock.
+    let mut raw = player(json!([about(
+        "morale_food_bad",
+        "fungicide",
+        60,
+        9000,
+        5400
+    )]));
+    raw["player"]["inv"] = json!([{"typeid":"fungicide","charges":4}]);
+    let start = patient(&parse(&raw).unwrap());
+    let mut w = start.clone();
+    take_powder(&mut w);
+    assert_eq!(points(&w, "morale_food_bad"), Some(45));
     resume(&start, &w);
 }
 

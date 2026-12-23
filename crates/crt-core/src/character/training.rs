@@ -3,7 +3,7 @@
 mod ledger;
 mod play;
 mod taste;
-pub(crate) use ledger::Ledger;
+pub(crate) use ledger::{Ledger, MoodRules};
 pub use ledger::{MoraleGain, MoraleSource, MoraleSubject};
 pub(crate) use play::PetPlayMorale;
 pub(crate) use taste::FungicideMorale;

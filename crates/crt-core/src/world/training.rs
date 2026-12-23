@@ -1,6 +1,6 @@
 //! Connect paid actions and the world clock to character progression.
 use super::{Outcome, World, MOVES_PER_TURN};
-use crate::character::{CharacterProfile, Ledger, MoraleGain, Training};
+use crate::character::{CharacterProfile, Ledger, MoodRules, MoraleGain, Training};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -82,12 +82,47 @@ impl World<'_> {
     }
 
     /// Character::add_morale. Games before wave 2 have no ledger, so the
-    /// entry is checked but changes nothing.
+    /// entry is checked but changes nothing. A snapshot from before the first
+    /// move must equal the start of the game, so an entry needs a later time.
     pub fn add_morale(&mut self, gain: &MoraleGain<'_>) -> Result<()> {
         gain.check(self.map.catalog())?;
         if let Some(training) = &mut self.training {
+            ensure!(
+                self.elapsed_moves > 0 || !training.has_ledger(),
+                "a mood entry needs a game that has begun"
+            );
             training.add_morale(gain);
         }
+        Ok(())
+    }
+
+    /// Whether the mood of a saved game can follow from the start of this one.
+    pub(super) fn check_mood(
+        &self,
+        saved: &Training,
+        initial: &Training,
+        elapsed: u64,
+    ) -> Result<()> {
+        let rules = MoodRules {
+            data: self.map.catalog(),
+            minutes: self.taste_minutes(elapsed),
+            turns: elapsed / u64::from(MOVES_PER_TURN),
+            moved: elapsed > 0,
+            fungicide: self.fungal_infections_enabled(),
+            pet_play: self.native_pet_play_enabled(),
+        };
+        if let Some(valid) = saved.mood_follows(initial, &rules) {
+            ensure!(valid, "invalid mood entries");
+            return Ok(());
+        }
+        ensure!(
+            saved.valid_pet_play(initial, rules.minutes, rules.pet_play, elapsed),
+            "invalid pet play morale"
+        );
+        ensure!(
+            saved.valid_taste(initial, rules.minutes, rules.fungicide, rules.moved),
+            "invalid fungicide morale"
+        );
         Ok(())
     }
 

@@ -70,9 +70,6 @@ impl Training {
         enabled: bool,
         moved: bool,
     ) -> bool {
-        if let Some(valid) = self.ledger_follows(initial, minutes, moved) {
-            return valid;
-        }
         let expected = initial.fungicide_morale.and_then(|t| t.advance(minutes));
         self.fungicide_morale == expected
             || (enabled

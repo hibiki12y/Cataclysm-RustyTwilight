@@ -261,9 +261,10 @@ fn powder_memory(minutes: u32) -> Value {
 }
 
 /// Import a powder dose from nine hours ago, then consume another one.
-/// The previous seven points contribute to a new sixteen-point penalty.
+/// The previous seven points contribute to a new sixteen-point penalty. The
+/// dose of a former follower can have any age in seconds, but no other clock.
 #[test]
-fn fungal_morale_reapplies_the_net_penalty_and_checks_native_minutes() {
+fn fungal_morale_reapplies_the_net_penalty_and_checks_the_native_clock() {
     let start = game(&powder_memory(540));
     let mut w = start.clone();
     assert_eq!(w.training().unwrap().effective_morale(), -7);
@@ -279,12 +280,16 @@ fn fungal_morale_reapplies_the_net_penalty_and_checks_native_minutes() {
         ("duration", json!(0)),
         ("decay_start", json!(21601)),
         ("age", json!(43200)),
-        ("age", json!(1)),
+        ("age", json!(-1)),
     ] {
         let mut bad = powder_memory(540);
         bad["player"]["morale"][1][key] = value;
         assert!(BnSave::parse(&encoded(bad), data()).is_err(), "{key}");
     }
+    let mut follower = powder_memory(0);
+    follower["player"]["morale"][1]["age"] = json!(1);
+    let w = game(&follower);
+    assert_eq!(w.training().unwrap().effective_morale(), -15);
     let mut duplicate = powder_memory(0);
     let row = duplicate["player"]["morale"][1].clone();
     duplicate["player"]["morale"]

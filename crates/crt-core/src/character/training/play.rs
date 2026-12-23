@@ -61,9 +61,6 @@ impl Training {
         enabled: bool,
         elapsed: u64,
     ) -> bool {
-        if let Some(valid) = self.mood_effects_follow(initial, elapsed) {
-            return valid;
-        }
         self.pet_play_morale == initial.pet_play_morale.and_then(|p| p.advance(minutes))
             || enabled
                 && elapsed > 0
