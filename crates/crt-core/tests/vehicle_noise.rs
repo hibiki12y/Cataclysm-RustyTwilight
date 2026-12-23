@@ -552,7 +552,7 @@ fn a_damaged_engine_backfires_the_same_after_a_save() {
         for cycle in 0..200 {
             let throttle = if cycle % 2 == 0 { 1 } else { -1 };
             let drives = [Some(Drive { steer: 0, throttle }), Some(Brake)];
-            let waits = std::iter::repeat_n(None, (400 / piece) as usize);
+            let waits = std::iter::repeat(None).take((400 / piece) as usize);
             for action in drives.into_iter().chain(waits) {
                 let at = w.elapsed_moves();
                 match action {
