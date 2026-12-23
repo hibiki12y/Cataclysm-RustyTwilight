@@ -497,7 +497,7 @@ impl World<'_> {
         self.items
             .batches()
             .filter(|(_, b)| b.position.map_or(true, |p| self.can_access_items(p)))
-            .map(|(first, b)| (first, (b.units() > 1).then(|| first + 1)))
+            .map(|(first, b)| (first, (b.units() > 1).then_some(first + 1)))
             .collect()
     }
 }
