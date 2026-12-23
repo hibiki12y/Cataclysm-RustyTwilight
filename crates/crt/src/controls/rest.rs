@@ -475,6 +475,28 @@ mod tests {
         assert_eq!(wounds(w), bitten + 1);
     }
 
+    /// A wasp hates the bee beside it and neither cares about the survivor.
+    /// Their fight is in sight, and the minute of waiting passes in full.
+    #[test]
+    fn a_fight_between_monsters_ends_no_wait() {
+        let mut game = open(start(10_000));
+        game.key('a').unwrap();
+        let w = &mut game.mission.world;
+        let me = w.player();
+        let west = |squares| Point {
+            x: me.x - squares,
+            ..me
+        };
+        w.spawn_monster(west(4), "mon_wasp").unwrap();
+        w.spawn_monster(west(5), "mon_bee").unwrap();
+        let (then, hp) = (w.elapsed_moves(), w.monsters().last().unwrap().hp);
+        game.replay("~1").unwrap();
+        let w = &game.mission.world;
+        assert_eq!(w.elapsed_moves() - then, u64::from(60 * MOVES_PER_TURN));
+        let bee = w.monsters().iter().find(|m| m.kind.id() == "mon_bee");
+        assert!(bee.map_or(0, |m| m.hp) < hp);
+    }
+
     /// Stand in the west doorway of the shelter. A zombie six squares away
     /// that was there before is no news, so the wait goes on until it comes
     /// close, and ends before the first blow. A new zombie is news at once,
