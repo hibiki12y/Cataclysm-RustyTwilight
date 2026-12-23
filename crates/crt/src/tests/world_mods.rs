@@ -317,9 +317,9 @@ fn refusals_come_in_both_languages() {
     let conflict = world(&json!(["bn", "No_Fungi", "dangerous_fungi"]));
     let damaged = world(&json!({"bn": true}));
     let mut scripted = world(&json!(["bn", "speedydex"]));
-    scripted.0.lua = Some(names(&["gunchair"]));
+    scripted.0.lua = Some(names(&["gunchair", "change_hairstyle"]));
     let outside: &[&str] = if cfg!(feature = "lua") {
-        &["gunchair", "--mods", "--lua-mods"]
+        &["gunchair, change_hairstyle", "--mods", "--lua-mods"]
     } else {
         &["--lua-mods", "--features lua"]
     };
@@ -332,7 +332,10 @@ fn refusals_come_in_both_languages() {
         (&conflict.0, &["No_Fungi", "dangerous_fungi", "--mods"]),
         (&damaged.0, &["mods.json", "--mods"]),
         (&scripted.0, outside),
-        (&explicit(&["gone_mod"]), &["gone_mod", "--mods-dir"]),
+        (
+            &explicit(&["gone_mod", "novitamins", "lost_mod"]),
+            &["gone_mod, lost_mod", "--mods-dir"],
+        ),
         (
             &explicit(&["No_Fungi", "dangerous_fungi"]),
             &["No_Fungi", "dangerous_fungi"],

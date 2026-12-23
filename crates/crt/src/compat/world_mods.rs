@@ -16,13 +16,6 @@ use super::notice::Notice;
 pub(super) const CORE: &str = "bn";
 const LIMIT: u64 = 1024 * 1024;
 
-/// Why the list of a world gives no plan.
-pub(super) enum Unusable {
-    /// All mods of the list that are not installed.
-    Missing(Vec<String>),
-    Misfit(Misfit),
-}
-
 pub(super) struct WorldMods {
     /// In the order of the file, after BN's replacements and without repeats.
     ids: Vec<String>,
@@ -88,17 +81,8 @@ impl WorldMods {
     }
 
     /// Existing worlds may use mods that BN hides from a new game.
-    pub fn resolve(&self, index: &ModIndex) -> Result<ModPlan, Unusable> {
-        let order = self.order(index);
-        let missing = order
-            .iter()
-            .filter(|id| !index.entries().contains_key(**id))
-            .map(|id| (*id).to_owned())
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            return Err(Unusable::Missing(missing));
-        }
-        index.resolve_existing(&order).map_err(Unusable::Misfit)
+    pub fn resolve(&self, index: &ModIndex) -> Result<ModPlan, Misfit> {
+        index.resolve_existing(&self.order(index))
     }
 
     /// What to say about a plan made from this list.

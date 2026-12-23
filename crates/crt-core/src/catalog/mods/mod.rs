@@ -14,14 +14,14 @@ pub(crate) use lua::events::{
 pub use lua::events::{LuaConversation, LuaMenu, RpgProgress, SkillDisplay};
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
-pub use misfit::Misfit;
+pub use misfit::{Misfit, MissingMod};
 
 use super::{collect_files, read_data_file};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
 };
 
@@ -124,23 +124,46 @@ impl ModIndex {
     pub fn resolve_existing(&self, ids: &[&str]) -> Result<ModPlan, Misfit> {
         self.plan(ids, true)
     }
+    /// Every mod that the list or a dependency names and the directory lacks.
+    fn missing(&self, ids: &[&str]) -> Vec<MissingMod> {
+        let mut found = vec![];
+        let mut seen = BTreeSet::new();
+        let mut queue: VecDeque<_> = ids.iter().map(|id| (*id, None)).collect();
+        while let Some((id, needed_by)) = queue.pop_front() {
+            if !seen.insert(id) {
+                continue;
+            }
+            match self.entries.get(id) {
+                Some(info) => {
+                    queue.extend(info.dependencies.iter().map(|d| (d.as_str(), Some(id))));
+                }
+                None => found.push(MissingMod {
+                    id: id.to_owned(),
+                    needed_by: needed_by.map(str::to_owned),
+                }),
+            }
+        }
+        found
+    }
     fn plan(&self, ids: &[&str], allow_obsolete: bool) -> Result<ModPlan, Misfit> {
+        let missing = self.missing(ids);
+        if !missing.is_empty() {
+            return Err(Misfit::Missing(missing));
+        }
         let mut ordered = vec![];
-        // A mod, whether its dependencies are done, and the mod that needs it.
+        // A mod and whether its dependencies are done.
         let mut stack: Vec<_> = ids
             .iter()
             .rev()
-            .map(|id| ((*id).to_owned(), false, None))
+            .map(|id| ((*id).to_owned(), false))
             .collect();
         let mut active = BTreeSet::new();
         let mut done = BTreeSet::new();
-        while let Some((id, finish, needed_by)) = stack.pop() {
+        while let Some((id, finish)) = stack.pop() {
             if done.contains(&id) {
                 continue;
             }
-            let Some(info) = self.entries.get(&id) else {
-                return Err(Misfit::Missing { id, needed_by });
-            };
+            let info = &self.entries[&id];
             if info.obsolete && !allow_obsolete {
                 return Err(Misfit::Obsolete { id });
             }
@@ -152,13 +175,8 @@ impl ModIndex {
                 if !active.insert(id.clone()) {
                     return Err(Misfit::Cycle { id });
                 }
-                stack.push((id.clone(), true, needed_by));
-                stack.extend(
-                    info.dependencies
-                        .iter()
-                        .rev()
-                        .map(|name| (name.clone(), false, Some(id.clone()))),
-                );
+                stack.push((id, true));
+                stack.extend(info.dependencies.iter().rev().map(|d| (d.clone(), false)));
             }
         }
         if ordered.iter().filter(|m| m.core).count() != 1

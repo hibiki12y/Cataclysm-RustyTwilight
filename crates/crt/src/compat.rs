@@ -21,7 +21,7 @@ use serde_json::json;
 use crate::{checkpoint::Checkpoint, mission::Mission, print_ids, view::Language};
 use notice::{silent_scripts, Notice, Origin, Searched};
 pub(crate) use warnings::import_warning;
-use world_mods::{Unusable, WorldMods};
+use world_mods::WorldMods;
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -110,16 +110,20 @@ pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>> {
 fn check_approval(plan: &ModPlan, approved: &[String], language: Language) -> Result<()> {
     let outside = approved
         .iter()
-        .find(|id| !plan.ids().any(|active| active == *id));
-    outside.map_or(Ok(()), |id| {
-        Err(Notice {
-            ko: format!(
-                "--lua-mods의 모드는 불러올 모드에 있어야 합니다. --mods로 {id}을(를) 고르세요"
-            ),
-            en: format!("--lua-mods must be part of the active mod plan. Select {id} with --mods"),
-        }
-        .refusal(language))
-    })
+        .filter(|id| !plan.ids().any(|active| active == *id))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if outside.is_empty() {
+        return Ok(());
+    }
+    Err(Notice {
+        ko: format!(
+            "--lua-mods의 모드는 불러올 모드에 있어야 합니다. --mods로 {outside}을(를) 고르세요"
+        ),
+        en: format!("--lua-mods must be part of the active mod plan. Select {outside} with --mods"),
+    }
+    .refusal(language))
 }
 
 impl Options {
@@ -163,7 +167,7 @@ impl Options {
             }
             .map_err(|e| {
                 let searched = self.searched(&directory, Origin::Chosen);
-                searched.explain(&Unusable::Misfit(e)).refusal(language)
+                searched.explain(&e).refusal(language)
             })?;
             let info = index.entries().get(id).context("missing mod metadata")?;
             let report = json!({
@@ -287,7 +291,7 @@ impl Options {
                 Origin::Chosen
             };
             let searched = self.searched(&directory, origin);
-            searched.explain(&Unusable::Misfit(e)).refusal(language)
+            searched.explain(&e).refusal(language)
         })?;
         if let Some(selection) = selection {
             if !plan.ids().eq(selection.ids.iter().map(String::as_str)) {

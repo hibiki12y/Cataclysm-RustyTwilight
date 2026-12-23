@@ -272,7 +272,8 @@ fn a_save_without_its_mod_directory_says_how_to_resume() {
         String::from_utf8(out.stderr).unwrap()
     };
     let english = refused(&[&["--lang", "en"], &resume[..]].concat());
-    assert!(english.contains("mod base is not installed"), "{english}");
+    let both = "mods base, addon are not installed";
+    assert!(english.contains(both), "{english}");
     assert!(
         english.contains("name the same directory again"),
         "{english}"
@@ -282,6 +283,7 @@ fn a_save_without_its_mod_directory_says_how_to_resume() {
         assert!(text.contains("--mods-dir"), "{text}");
         assert!(!text.contains("dependency"), "{text}");
     }
+    assert!(korean.contains("모드 base, addon이(가)"), "{korean}");
     assert!(
         korean.contains("같은 디렉터리를 다시 지정하세요"),
         "{korean}"

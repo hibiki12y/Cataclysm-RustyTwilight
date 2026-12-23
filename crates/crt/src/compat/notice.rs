@@ -2,9 +2,9 @@
 use std::path::Path;
 
 use anyhow::anyhow;
-use crt_core::mods::{Misfit, ModPlan};
+use crt_core::mods::{Misfit, MissingMod, ModPlan};
 
-use super::world_mods::{Unusable, CORE};
+use super::world_mods::CORE;
 use crate::view::Language;
 
 /// A line about the mods, in both languages.
@@ -115,6 +115,38 @@ impl Searched<'_> {
         advice
     }
 
+    /// Name every missing mod at once, first those that the list itself names.
+    fn missing(self, mods: &[MissingMod]) -> Notice {
+        let listed = mods.iter().filter(|m| m.needed_by.is_none());
+        let listed = listed.map(|m| m.id.as_str()).collect::<Vec<_>>();
+        let list = listed.join(", ");
+        let named = match listed.len() {
+            0 => None,
+            _ if self.origin == Origin::World => Some(Notice {
+                ko: format!("BN 월드가 쓰는 모드가 설치되어 있지 않습니다: {list}"),
+                en: format!("the BN world uses mods that are not installed: {list}"),
+            }),
+            n => Some(Notice {
+                ko: format!("모드 {list}이(가) 설치되어 있지 않습니다"),
+                en: match n {
+                    1 => format!("mod {list} is not installed"),
+                    _ => format!("mods {list} are not installed"),
+                },
+            }),
+        };
+        let needed = mods.iter().filter_map(|m| {
+            let (id, by) = (&m.id, m.needed_by.as_ref()?);
+            Some(Notice {
+                ko: format!("모드 {by}에 필요한 {id}이(가) 설치되어 있지 않습니다"),
+                en: format!("mod {by} needs {id}, which is not installed"),
+            })
+        });
+        let parts = named.into_iter().chain(needed);
+        parts
+            .reduce(|all, next| all.then(&next))
+            .expect("a missing mod")
+    }
+
     /// The directory itself cannot be read, for example because its core does
     /// not find its data.
     pub fn unreadable(self) -> Notice {
@@ -131,27 +163,11 @@ impl Searched<'_> {
     }
 
     /// Explain why a list of mods cannot be used and what to do about it.
-    pub fn explain(self, problem: &Unusable) -> Notice {
-        let misfit = match problem {
-            Unusable::Missing(ids) => {
-                let list = ids.join(", ");
-                return Notice {
-                    ko: format!("BN 월드가 쓰는 모드가 설치되어 있지 않습니다: {list}"),
-                    en: format!("the BN world uses mods that are not installed: {list}"),
-                }
-                .then(&self.advice());
-            }
-            Unusable::Misfit(misfit) => misfit,
-        };
+    pub fn explain(self, misfit: &Misfit) -> Notice {
         let ko = match misfit {
-            Misfit::Missing {
-                id,
-                needed_by: None,
-            } => format!("모드 {id}이(가) 설치되어 있지 않습니다"),
-            Misfit::Missing {
-                id,
-                needed_by: Some(by),
-            } => format!("모드 {by}에 필요한 {id}이(가) 설치되어 있지 않습니다"),
+            Misfit::Missing(mods) => {
+                return self.missing(mods).then(&self.advice());
+            }
             Misfit::Obsolete { id } => {
                 format!("모드 {id}은(는) 새 게임에서 숨긴 모드입니다")
             }
@@ -166,7 +182,6 @@ impl Searched<'_> {
             en: misfit.to_string(),
         };
         match (misfit, self.origin) {
-            (Misfit::Missing { .. }, _) => reason.then(&self.advice()),
             (Misfit::Obsolete { .. }, _) => reason.then(&Notice::new(
                 "쓰려면 --include-obsolete를 추가하세요",
                 "Add --include-obsolete to use it",
