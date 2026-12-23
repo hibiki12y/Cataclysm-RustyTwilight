@@ -22,6 +22,22 @@ fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
         })
 }
 
+/// List each name once, with the number of times it came up.
+fn tally(names: &[String]) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for name in names {
+        match counts.iter_mut().find(|(seen, _)| *seen == name.as_str()) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((name, 1)),
+        }
+    }
+    let rows = counts.into_iter().map(|(name, count)| match count {
+        1 => name.to_owned(),
+        _ => format!("{name} ×{count}"),
+    });
+    rows.collect::<Vec<_>>().join(", ")
+}
+
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
@@ -121,7 +137,7 @@ impl View {
             };
             return Some(fit_name(&format!("{hint}  {}", study.spell), width));
         }
-        let r = game.campaign.as_ref()?.powers_report?;
+        let r = game.campaign.as_ref()?.powers_report.as_ref()?;
         let text = match r.action {
             Spells if !r.complete => tr("집중 실패", "Lost concentration").into(),
             Books if r.experience.is_some() && r.complete => {
@@ -174,6 +190,10 @@ impl View {
             }
             Fuel if r.fuel_j.is_some() => format!("{} +{} J", tr("충전", "Charged"), r.fuel_j?),
             Fuel | Grid => format!("{} +{} kJ", tr("충전", "Charged"), r.units),
+            // The name of the drawn spell says more than two zeros.
+            Spells if !r.drawn.is_empty() && r.hits == 0 && r.units == 0 && r.healed == 0 => {
+                String::new()
+            }
             Spells if r.healed != 0 => format!("{} +{} HP", tr("치유", "Healed"), r.healed),
             Spells => format!(
                 "{} {}  {} {}",
@@ -196,10 +216,17 @@ impl View {
         if let Some(n) = r.experience {
             message.push_str(&format!("  +{n} XP"))
         }
-        Some(fit_name(
-            &format!("{message}  {}s", seconds(r.moves)),
-            width,
-        ))
+        message.push_str(&format!("  {}s", seconds(r.moves)));
+        if !r.drawn.is_empty() {
+            // A long name gives way to the numbers behind it.
+            let numbers = message.trim_start();
+            let room = width.saturating_sub(numbers.width() + 2);
+            let names = tally(&r.drawn);
+            let label = format!("{} {names}", tr("추첨", "Drew"));
+            let label = if label.width() > room { names } else { label };
+            message = format!("{}  {numbers}", fit_name(&label, room));
+        }
+        Some(fit_name(&message, width))
     }
 
     pub(super) fn powers_panel(&self, s: &Session, cols: u16, rows: u16) -> Vec<String> {

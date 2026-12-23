@@ -2713,7 +2713,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 "installed": w.installed_bionics().map(|(b,n)|json!({
                     "id":b.id,"count":n,"active":w.bionic_active(&b.id)
                 })).collect::<Vec<_>>(),
-                "report": game.campaign.as_ref().and_then(|c| c.powers_report)
+                "report": game.campaign.as_ref().and_then(|c| c.powers_report.as_ref())
             });
             if w.mutation_powers_enabled() {
                 result["powers"]["abilities"] = json!(w

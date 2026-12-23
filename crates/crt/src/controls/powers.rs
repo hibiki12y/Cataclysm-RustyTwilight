@@ -72,7 +72,7 @@ impl PowersPage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PowersReport {
     pub action: PowersPage,
@@ -87,6 +87,9 @@ pub struct PowersReport {
     pub self_damage: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fuel_j: Option<u64>,
+    /// The spells that a random list cast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawn: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -209,7 +212,16 @@ impl DeviceMenu {
     }
 }
 impl PowersReport {
-    pub(crate) fn valid(self, world: &World) -> bool {
+    fn drawn_from(&self, list: &crt_core::Spell) -> bool {
+        list.effect == Some(crt_core::SpellEffect::Wonder)
+            && list.rules.as_ref().is_some_and(|rules| {
+                self.drawn
+                    .iter()
+                    .all(|id| rules.followups().any(|(entry, _)| entry == id))
+            })
+    }
+
+    pub(crate) fn valid(&self, world: &World) -> bool {
         use PowersPage::*;
         let plain = self.hits == 0 && self.healed == 0;
         world.mutations_enabled()
@@ -223,6 +235,10 @@ impl PowersReport {
                     && self.action == Spells
                     && self.complete
                     && self.self_damage != Some(0)))
+            && (self.drawn.is_empty()
+                || (self.action == Spells
+                    && self.complete
+                    && world.known_spells().any(|(s, _)| self.drawn_from(s))))
             && match self.fuel_j {
                 Some(n) => self.action == Fuel && world.surgery_enabled() && n > 0,
                 None => self.action != Fuel || !world.surgery_enabled(),
@@ -478,6 +494,7 @@ impl PowersMenu {
             experience: None,
             self_damage: None,
             fuel_j: None,
+            drawn: Vec::new(),
         };
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
@@ -628,6 +645,7 @@ impl PowersMenu {
                     .sum();
                 report.hits = result.hits.len();
                 report.healed = result.healed;
+                report.drawn = result.drawn;
             }
         }
         command.push('.');
@@ -689,6 +707,7 @@ impl Session<'_> {
                     experience: None,
                     self_damage: None,
                     fuel_j: None,
+                    drawn: Vec::new(),
                     healed: 0,
                 });
                 self.legacy_pickup = None;

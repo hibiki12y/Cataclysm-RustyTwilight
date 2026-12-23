@@ -116,7 +116,7 @@ impl MissionState {
             cat_report: game.cat_report(),
             vehicle_report: game.vehicle_report().copied(),
             tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
-            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
+            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report.clone()),
             work_report: game.work_report().cloned(),
             message: session.report.clone(),
             notice: session.announced.clone(),
@@ -410,9 +410,9 @@ impl MissionState {
                 .context("no community campaign")?
                 .community_report = Some(report.clone());
         }
-        if let Some(report) = self.powers_report {
+        if let Some(report) = &self.powers_report {
             ensure!(report.valid(&game.world), "invalid ability report");
-            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report);
+            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report.clone());
         }
         if let Some(report) = self.tactics_report {
             ensure!(report.valid(&game.world), "invalid tactics report");
