@@ -682,8 +682,13 @@ fn an_unknown_part_is_refused_and_does_not_panic() {
     let text = String::from_utf8(bytes(&w))
         .unwrap()
         .replacen("\"t_roof\"", "\"t_nope\"", 1);
-    let error = restore(&serde_json::from_str(&text).unwrap()).err().unwrap();
-    assert!(format!("{error:#}").contains("unknown vehicle part"), "{error:#}");
+    let error = restore(&serde_json::from_str(&text).unwrap())
+        .err()
+        .unwrap();
+    assert!(
+        format!("{error:#}").contains("unknown vehicle part"),
+        "{error:#}"
+    );
 }
 
 /// The broken door that let the survivor onto a drum cannot be taken off.
@@ -764,9 +769,10 @@ fn a_saved_rider_on_a_vehicle_is_refused() {
     let mut saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
     let load = |saved: &Value| {
         let mut fresh = start();
-        fresh.restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
-            unreachable!()
-        })
+        fresh.restore_snapshot(
+            &serde_json::from_value(saved.clone()).unwrap(),
+            |_| unreachable!(),
+        )
     };
     load(&saved).unwrap();
     let origin = serde_json::to_value(p(at.x, at.y + 2)).unwrap();

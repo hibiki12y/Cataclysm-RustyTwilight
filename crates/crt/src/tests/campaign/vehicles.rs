@@ -310,12 +310,19 @@ fn at_a_trunk(rules: CampaignRules, turn: u32) -> Session<'static> {
 /// The same trunk in a long wall of boards, so that the only way south is
 /// through both leaves.
 fn at_a_walled_trunk() -> Session<'static> {
-    let mount = |id: &str, x: i32, y: i32| json!({"id":id,"base":{"typeid":"frame"},"mount_dx":x,"mount_dy":y});
+    let mount = |id: &str, item: &str, x: i32, y: i32| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
     let parts: Vec<Value> = (-5..=5)
         .flat_map(|x| [0, 1].map(|y| (x, y)))
         .flat_map(|(x, y)| {
-            let top = if x == 0 { "door_trunk" } else { "board_vertical" };
-            [mount("xlframe_vertical_2", x, y), mount(top, x, y)]
+            let (top, item) = if x == 0 {
+                ("door_trunk", "frame")
+            } else {
+                ("board_vertical", "sheet_metal")
+            };
+            [
+                mount("xlframe_vertical_2", "xlframe", x, y),
+                mount(top, item, x, y),
+            ]
         })
         .collect();
     parked_vehicles(
