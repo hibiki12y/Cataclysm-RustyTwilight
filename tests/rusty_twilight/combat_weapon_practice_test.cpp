@@ -188,6 +188,8 @@ auto weapon_stage(const native_saves& saves, const blow& b) -> void {
         g->cleanup_dead();
     }
     g->cleanup_dead();
+    // A killed monster drops loot, and CRT refuses to import some of it.
+    get_map().i_clear(p);
     saves.capture(b.stage);
     if (auto* const left = g->critter_at<monster>(p)) { g->remove_zombie(*left); }
 }
