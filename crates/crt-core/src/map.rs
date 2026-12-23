@@ -6,6 +6,7 @@ mod snapshot;
 
 pub(crate) use snapshot::MapDelta;
 
+pub(crate) use route::Deck;
 pub use route::Route;
 
 use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};

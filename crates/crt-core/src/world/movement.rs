@@ -268,6 +268,8 @@ impl World<'_> {
         if self.boarded_vehicle().is_some() || self.mutation_powered("SHELL2") {
             return None;
         }
+        let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+        let decks = self.vehicle_decks(crate::world::vehicles::Walker::Player);
         let find = |water: &[Point]| {
             self.map.route_with(
                 self.player,
@@ -277,13 +279,16 @@ impl World<'_> {
                 avoid
                     .into_iter()
                     .chain(water.iter().copied())
-                    .chain(self.occupied_mounts())
+                    .chain(self.occupied_mounts().filter(|_| !doors))
                     .chain(
                         self.known_traps()
                             .filter(|(_, t)| !t.benign && t.action != "none")
-                            .map(|(p, _)| p),
+                            .map(|(p, _)| p)
+                            // No trap goes off under somebody in a vehicle.
+                            .filter(|&p| !(doors && self.vehicle_mount_flag(p, "BOARDABLE"))),
                     ),
                 |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
+                (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
         };
         // A chase or a wet clothing penalty can exhaust the breath
@@ -330,6 +335,7 @@ impl World<'_> {
                         self.map.standing_cost(p).is_none() || self.deep(p)
                     })
                 }
+                || doors && route.squares.iter().any(|&p| self.vehicle_at(p).is_some())
                 || self.injuries.as_ref().is_some_and(Injuries::has_effects))
         {
             let mut trial = self.navigation_copy();

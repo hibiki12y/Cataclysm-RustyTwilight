@@ -216,8 +216,7 @@ impl World<'_> {
                 )
                 .any(|p| {
                     self.map.at(p).is_some_and(|cell| {
-                        let passable =
-                            cell.move_cost().is_some() && !self.vehicle_mount_flag(p, "OBSTACLE");
+                        let passable = cell.move_cost().is_some() && !self.vehicle_obstacle(p);
                         super::super::has_flag(cell, "MOUNTABLE")
                             && (passable || self.low_obstacle(p))
                             || passable && self.vehicle_mount_flag(p, "MOUNTABLE")

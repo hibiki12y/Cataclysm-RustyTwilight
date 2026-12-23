@@ -519,6 +519,18 @@ impl World<'_> {
                 .at(p)
                 .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
     }
+    /// Where a resident can walk, which includes a parked vehicle. Nobody is
+    /// put there: that is [`Self::npc_square_free`].
+    fn npc_can_enter(&self, p: Point) -> bool {
+        p != self.player
+            && self.foothold(p).is_some()
+            && self.npc_at(p).is_none()
+            && !self.zombies.iter().any(|z| z.position == p)
+            && self
+                .map
+                .at(p)
+                .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
+    }
     fn near_free(&self, at: Point, radius: u16) -> Option<Point> {
         (at.y.saturating_sub(radius)..=at.y.saturating_add(radius))
             .flat_map(|y| {

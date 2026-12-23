@@ -220,7 +220,7 @@ impl World<'_> {
             .npcs()
             .filter(|n| n.alive() && n.zone == self.active_zone() && touches(n.position, center))
             .filter(|n| {
-                !(self.is_vehicle_passenger(n.id)
+                !(self.npc_in_vehicle(n.id)
                     && self.vehicle_mount_flag(n.position, "NOFIELDS"))
             })
             .map(|n| n.id)
@@ -241,7 +241,7 @@ impl World<'_> {
 
     /// Only a sealed cabin keeps fields and bile out. A roof does not.
     fn sealed_seat(&self) -> bool {
-        self.boarded_vehicle().is_some() && self.vehicle_mount_flag(self.player, "NOFIELDS")
+        self.in_vehicle() && self.vehicle_mount_flag(self.player, "NOFIELDS")
     }
 
     fn splashed_part(&self, rolls: &mut Random) -> BodyPart {

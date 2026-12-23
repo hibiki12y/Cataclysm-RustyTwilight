@@ -48,13 +48,15 @@ impl World<'_> {
         for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
             let lit = v.lights_on && fleet.state.supplied(v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
+            sight.opaque.extend(
+                (0..v.parts.len())
+                    .filter(|&i| v.hides(&fleet.data, i))
+                    .filter_map(|i| v.position(v.parts[i].offset)),
+            );
             for (part, def) in v.working(&fleet.data) {
                 let Some(at) = v.position(part.offset) else {
                     continue;
                 };
-                if def.flags.contains("OPAQUE") {
-                    sight.opaque.insert(at);
-                }
                 if lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT")) {
                     sight.lamps.push(Lamp {
                         at,
@@ -91,27 +93,12 @@ impl World<'_> {
 }
 
 impl World<'_> {
-    /// vehicle::refresh_insides checks the four neighboring mounts in
-    /// vehicle coordinates. A broken roof or side leaves the seat exposed.
+    /// In a vehicle and under cover on all sides.
     pub(in crate::world) fn inside_vehicle(&self) -> bool {
-        let Some(v) = self.boarded_vehicle() else {
-            return false;
-        };
-        let data = &self.fleet.as_ref().expect("boarded").data;
-        let Some([x, y]) = v.working(data).find_map(|(p, d)| {
-            (d.flags.contains("ROOF") && v.position(p.offset) == Some(self.player))
-                .then_some(p.offset)
-        }) else {
-            return false;
-        };
-        [[1, 0], [-1, 0], [0, 1], [0, -1]]
-            .into_iter()
-            .all(|[dx, dy]| {
-                v.working(data).any(|(p, d)| {
-                    i32::from(p.offset[0]) == i32::from(x) + dx
-                        && i32::from(p.offset[1]) == i32::from(y) + dy
-                        && (d.flags.contains("ROOF") || d.flags.contains("OBSTACLE"))
-                })
-            })
+        self.in_vehicle()
+            && self
+                .boarded_vehicle()
+                .or_else(|| self.vehicle_at(self.player))
+                .is_some_and(|v| self.vehicle_cover(v, self.player))
     }
 }

@@ -1,6 +1,8 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod access;
+pub use access::DoorRefusal;
+pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
 mod assembly;
 mod autodrive;
@@ -359,20 +361,16 @@ impl World<'_> {
     /// BN map::move_cost_internal gives only unobstructed vehicle aisles a cost of two.
     pub(super) fn vehicle_aisle(&self, v: &Vehicle, p: Point) -> bool {
         let data = &self.fleet.as_ref().expect("active vehicle").data;
-        let mut aisle = false;
-        for (_, def) in v
-            .working(data)
-            .filter(|(part, _)| v.position(part.offset) == Some(p))
-        {
-            if def.flags.contains("OBSTACLE") {
-                return false;
-            }
-            aisle |= def.flags.contains("AISLE");
-        }
-        aisle
+        v.mount_at(p)
+            .is_some_and(|offset| v.tread(data, offset) == Some(2))
     }
+    /// A closed door or another part that blocks. An open door does not.
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
-        self.vehicle_mount_flag(p, "OBSTACLE")
+        self.vehicle_at(p).is_some_and(|v| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            v.mount_at(p)
+                .is_some_and(|offset| v.barrier(data, offset).is_some())
+        })
     }
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {

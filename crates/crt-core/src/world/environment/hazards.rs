@@ -251,7 +251,14 @@ impl World<'_> {
         if self.immune_by_trait(kind) {
             return 0;
         }
-        let seated = self.boarded_vehicle().is_some();
+        let seated = self.in_vehicle();
+        // A sealed part keeps every field off whoever is on its mount.
+        if seated
+            && self.in_wave(super::super::gates::VEH_ACCESS_DOORS)
+            && self.vehicle_mount_flag(self.player, "NOFIELDS")
+        {
+            return 0;
+        }
         let blocked = match kind {
             FieldKind::Web if self.web_fields_enabled() => seated,
             Acid => {

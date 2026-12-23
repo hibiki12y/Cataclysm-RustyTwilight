@@ -280,6 +280,15 @@ impl World<'_> {
         amount: u16,
     ) {
         let def = |p: &super::VehiclePart| &data.parts()[&p.part];
+        // A blow at a door motor lands on the strongest closed door of the
+        // mount, a broken one too.
+        let part = if self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
+            && def(&v.parts[part]).flags.contains("DOOR_MOTOR")
+        {
+            v.door_behind_motor(data, part).unwrap_or(part)
+        } else {
+            part
+        };
         let hit = def(&v.parts[part]);
         let offset = v.parts[part].offset;
         let armor = v

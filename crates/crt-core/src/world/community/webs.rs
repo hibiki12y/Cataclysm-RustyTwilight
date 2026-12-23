@@ -56,7 +56,7 @@ impl World<'_> {
         if n.alive()
             && n.zone == self.active_zone()
             && !n.web_walker
-            && !self.is_vehicle_passenger(id)
+            && !self.npc_in_vehicle(id)
         {
             let level = self.tear_web(n.position);
             if level > 0 {

@@ -6,6 +6,7 @@ use crate::{
     world::{
         combat::{combined, Impact, Target},
         death::KillCredit,
+        vehicles::{Walker, OPEN_MOVES},
     },
     AttackReport, BodyPart, Combatant, DamageReport, DamageType, DamageUnit, Direction, Freshness,
     InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
@@ -361,7 +362,9 @@ impl World<'_> {
     /// A monster within reach comes first, then a hostile strikes the player.
     fn strike_neighbor(&mut self, &Actor { id, at, strength }: &Actor) -> Option<Turn> {
         if let Some(index) = self.zombies.iter().position(|z| {
-            distance(z.position, at) == 1 && z.attitude(at) == MonsterAttitude::Attack
+            distance(z.position, at) == 1
+                && z.attitude(at) == MonsterAttitude::Attack
+                && !self.vehicle_wall(at, z.position)
         }) {
             self.npc_mut(id).moves -= MOVES_PER_TURN;
             let damage = strength.saturating_add(2);
@@ -398,7 +401,10 @@ impl World<'_> {
             }
             return Some(Turn::Done);
         }
-        if !self.resident(id).hostile || distance(at, self.player) != 1 {
+        if !self.resident(id).hostile
+            || distance(at, self.player) != 1
+            || self.vehicle_wall(at, self.player)
+        {
             return None;
         }
         self.npc_mut(id).moves -= MOVES_PER_TURN;
@@ -425,6 +431,8 @@ impl World<'_> {
     }
 
     fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
+        let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+        let decks = self.vehicle_decks(Walker::Npc);
         let Some(direction) = self
             .map
             .route_with(
@@ -432,8 +440,9 @@ impl World<'_> {
                 to,
                 self.distance,
                 MOVES_PER_TURN,
-                self.occupied_mounts(),
+                self.occupied_mounts().filter(|_| !doors),
                 |cost, _| cost,
+                (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .and_then(|route| route.steps.first().copied())
         else {
@@ -444,7 +453,7 @@ impl World<'_> {
         self.step_npc(id, from, step);
     }
 
-    fn step_npc(&mut self, id: u32, from: Point, step: Point) {
+    pub(in crate::world) fn step_npc(&mut self, id: u32, from: Point, step: Point) {
         // npc::move_to pays for the attempt even on success. An idle NPC
         // does not call Character::wait_effects, and adjacent melee bypasses
         // move_to entirely.
@@ -455,15 +464,24 @@ impl World<'_> {
             self.struggle_resident_web(id, strength);
             return;
         }
-        if step == self.player
+        // BN asks the wall of a slanted vehicle before it looks at who is
+        // behind it.
+        if self.vehicle_wall(from, step)
+            || step == self.player
             || self.npc_at(step).is_some()
             || self.zombies.iter().any(|z| z.position == step)
         {
             self.npc_mut(id).moves = 0;
             return;
         }
-        if let Some(cost) = self.map.step_cost(from, step, self.distance) {
-            if !self.npc_square_free(step) {
+        let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+        let cost = if doors {
+            self.walk_cost(from, step)
+        } else {
+            self.map.step_cost(from, step, self.distance)
+        };
+        if let Some(cost) = cost {
+            if !self.npc_can_enter(step) {
                 self.npc_mut(id).moves = 0;
                 return;
             }
@@ -472,6 +490,12 @@ impl World<'_> {
                 n.moves -= cost;
                 n.position = step;
                 self.enter_resident_web(id);
+            }
+        } else if doors && self.vehicle_at(step).is_some() {
+            if self.move_door(from, step, true, Walker::Npc) {
+                self.npc_mut(id).moves -= OPEN_MOVES;
+            } else {
+                self.npc_mut(id).moves = 0;
             }
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
@@ -508,12 +532,17 @@ impl World<'_> {
             }
             for q in neighbors {
                 if distance(q, base) > FORAGE_RADIUS
+                    // Another square can still lead there.
+                    || self.vehicle_wall(p, q)
                     || !seen.insert(q)
                     || q == self.player
                     || self.npc_at(q).is_some()
-                    || self.vehicle_at(q).is_some()
                     || self.zombies.iter().any(|z| z.position == q)
-                    || !self.map.can_walk_or_open(q)
+                    || if self.vehicle_at(q).is_some() {
+                        self.foothold(q).is_none() && !self.npc_can_open(q)
+                    } else {
+                        !self.map.can_walk_or_open(q)
+                    }
                     || self
                         .map
                         .at(q)

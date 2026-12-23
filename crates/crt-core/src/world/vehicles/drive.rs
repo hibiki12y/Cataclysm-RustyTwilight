@@ -143,6 +143,12 @@ impl World<'_> {
                     "cannot operate a boat on deep water"
                 );
                 next.player = v.seat(&data).context("no working driver's seat")?;
+                ensure!(
+                    !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
+                        || self.npc_at(next.player).is_none()
+                            && !self.zombies.iter().any(|z| z.position == next.player),
+                    "someone is in the driver's seat"
+                );
                 next.running = false;
                 if let Some(mobility) = &mut next.mobility {
                     mobility.posture = crate::Posture::Standing;
@@ -168,6 +174,7 @@ impl World<'_> {
                         && v.source(&data, 2).is_some(),
                     "engine unavailable"
                 );
+                self.ensure_nobody_stands_in(&v)?;
                 v.engine_on = true;
             }
             Stop => {
@@ -180,6 +187,7 @@ impl World<'_> {
             }
             Drive { steer, throttle } => {
                 ensure!(aboard == Some(id) && v.engine_on, "start the engine first");
+                self.ensure_nobody_stands_in(&v)?;
                 turns = next.drive(&mut v, &data, Some((steer, throttle)), &mut report, route)?;
             }
             ToggleCooling(kind) => {
@@ -499,6 +507,22 @@ impl World<'_> {
 
     /// The move cost of a square on this map that nobody stands in, or `None`
     /// if the vehicle would hit something there.
+    /// Nobody can walk into a vehicle whose engine runs. Whoever stands in
+    /// it must leave before it starts, else it would collide with him.
+    fn ensure_nobody_stands_in(&self, v: &Vehicle) -> Result<()> {
+        let inside = |p: Point| v.occupies(p);
+        ensure!(
+            !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
+                || !self.zombies.iter().any(|z| inside(z.position))
+                    && !self.npcs().any(|n| n.alive()
+                        && n.zone == v.zone
+                        && inside(n.position)
+                        && !self.is_vehicle_passenger(n.id)),
+            "someone is standing in the vehicle"
+        );
+        Ok(())
+    }
+
     pub(super) fn open_square(&self, v: &Vehicle, at: Point) -> Option<u16> {
         let taken = self
             .npc_at(at)

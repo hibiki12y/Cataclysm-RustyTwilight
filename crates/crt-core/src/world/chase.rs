@@ -495,7 +495,10 @@ impl World<'_> {
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
-        if self.npc_at(to).is_some() || self.vehicle_at(to).is_some() {
+        if self.npc_at(to).is_some()
+            || self.vehicle_at(to).is_some()
+            || self.vehicle_wall(from, to)
+        {
             return None;
         }
         let cost = self.map.step_cost(from, to, self.distance)?;

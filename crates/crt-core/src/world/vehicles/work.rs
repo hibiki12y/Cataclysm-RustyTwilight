@@ -217,6 +217,7 @@ impl World<'_> {
                 v.parts[i].hp = def.durability;
             }
         }
+        self.ensure_nobody_is_shut_in(self.vehicle(id).expect("checked"), &v)?;
         next.consume_requirements(recipes, &requirements, 1)?;
         *next.vehicle_mut(id) = v;
         next.refresh_vehicle_sight();
@@ -228,5 +229,27 @@ impl World<'_> {
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         *self = next;
         Ok(report)
+    }
+
+    /// Work on a vehicle must leave whoever stands in it a way to be there.
+    fn ensure_nobody_is_shut_in(&self, before: &Vehicle, after: &Vehicle) -> Result<()> {
+        if !self.in_wave(super::super::gates::VEH_ACCESS_DOORS) {
+            return Ok(());
+        }
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        let free = |v: &Vehicle, at| {
+            v.mount_at(at)
+                .map_or(true, |offset| v.tread(data, offset).is_some())
+        };
+        let shut = std::iter::once(self.player)
+            .chain(
+                self.npcs()
+                    .filter(|n| n.alive() && n.zone == before.zone)
+                    .map(|n| n.position),
+            )
+            .chain(self.zombies.iter().map(|z| z.position))
+            .any(|at| before.occupies(at) && free(before, at) && !free(after, at));
+        ensure!(!shut, "someone is standing there");
+        Ok(())
     }
 }

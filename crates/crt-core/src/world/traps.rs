@@ -447,7 +447,7 @@ impl<'a> World<'a> {
     }
 
     fn resolve_player_trap(&mut self) {
-        if !self.traps.as_ref().is_some_and(|s| !s.preview) || self.boarded_vehicle().is_some() {
+        if !self.traps.as_ref().is_some_and(|s| !s.preview) || self.in_vehicle() {
             return;
         }
         let p = self.player;

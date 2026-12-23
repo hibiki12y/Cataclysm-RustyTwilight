@@ -26,9 +26,26 @@ impl World<'_> {
             })
             .collect();
         let mut assignments = std::collections::BTreeMap::new();
-        for n in self.npcs().filter(|n| {
+        let rides = |n: &&crate::community::Npc| {
             n.alive() && !n.hostile && n.webbed == 0 && n.zone == v.zone && n.duty == Duty::Follow
-        }) {
+        };
+        // A follower who has walked onto a spare seat keeps it. Nobody else
+        // sits down on a seat where somebody stands.
+        for n in self.npcs().filter(rides) {
+            if let Some(&(offset, _)) = seats.iter().find(|(_, at)| *at == n.position) {
+                assignments.insert(n.id, offset);
+                seats.retain(|(other, _)| *other != offset);
+            }
+        }
+        seats.retain(|&(_, at)| {
+            self.npc_at(at).is_none() && !self.zombies.iter().any(|z| z.position == at)
+        });
+        for n in self
+            .npcs()
+            .filter(rides)
+            .filter(|n| !assignments.contains_key(&n.id))
+            .collect::<Vec<_>>()
+        {
             if seats.is_empty() {
                 break;
             }
