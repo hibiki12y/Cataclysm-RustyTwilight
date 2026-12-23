@@ -498,7 +498,10 @@ fn native_items_conjured_inside_others_are_left_out() {
                 .flat_map(|&id| w.nested(id))
                 .map(|it| w.item_id(it.kind))
                 .collect();
-            assert!(inside.is_empty() || inside == ["sheath", "rock"], "{inside:?}");
+            assert!(
+                inside.is_empty() || inside == ["sheath", "rock"],
+                "{inside:?}"
+            );
             let mut names: Vec<_> = ids
                 .into_iter()
                 .map(|id| w.item_id(w.cargo_item(id).unwrap().kind).to_owned())

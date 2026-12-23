@@ -43,7 +43,10 @@ fn separated(save: &BnSave) -> bool {
 
 /// The kind of an item anywhere: on its own or inside another one.
 fn kind<'a>(w: &'a World, id: u64) -> &'a str {
-    let found = w.instance(id).or_else(|| w.cargo_item(id)).map(|it| it.kind);
+    let found = w
+        .instance(id)
+        .or_else(|| w.cargo_item(id))
+        .map(|it| it.kind);
     let found = found.or_else(|| {
         let mut inside = (1..1000).flat_map(|root| w.nested(root));
         inside.find(|n| n.id == id).map(|n| n.kind)
@@ -53,7 +56,10 @@ fn kind<'a>(w: &'a World, id: u64) -> &'a str {
 
 /// The direct contents of `id` in their order.
 fn children(w: &World, id: u64) -> Vec<u64> {
-    w.nested(id).filter(|n| n.depth == 1).map(|n| n.id).collect()
+    w.nested(id)
+        .filter(|n| n.depth == 1)
+        .map(|n| n.id)
+        .collect()
 }
 
 fn names(w: &World, ids: &[u64]) -> Vec<String> {
@@ -131,7 +137,10 @@ fn nested_contents_stay_inside_everywhere() {
 fn nested_contents_keep_their_order_in_both_forms() {
     let list = json!([{"typeid":"hammer"},json!({"typeid":"rock"}),{"typeid":"hammer"},json!({"typeid":"rock"})]);
     let world = |contents: Value| {
-        let save = source(json!([{"typeid":"box_small","contents":contents}]), filler());
+        let save = source(
+            json!([{"typeid":"box_small","contents":contents}]),
+            filler(),
+        );
         layered(&save)
     };
     let w = world(json!({ "items": list }));
@@ -145,7 +154,10 @@ fn nested_contents_keep_their_order_in_both_forms() {
 #[test]
 fn nested_contents_keep_an_overfull_bottle() {
     let hammers = json!([{"typeid":"hammer"},{"typeid":"hammer"},{"typeid":"hammer"}]);
-    let save = source(json!([holding("bottle_plastic", hammers), {"typeid":"rock"}]), filler());
+    let save = source(
+        json!([holding("bottle_plastic", hammers), {"typeid":"rock"}]),
+        filler(),
+    );
     assert!(!separated(&save));
     let mut w = resume(&save, &layered(&save));
     let bottle = one(&w, "bottle_plastic");
@@ -224,11 +236,14 @@ fn nested_contents_cells_power_their_tool() {
     for (own, expected) in [(40, (39, 100)), (0, (0, 99))] {
         let save = source(
             json!([
-                holding("water_purifier", json!([if own > 0 {
-                    cell("light_battery_cell", own)
-                } else {
-                    json!({"typeid":"light_battery_cell"})
-                }])),
+                holding(
+                    "water_purifier",
+                    json!([if own > 0 {
+                        cell("light_battery_cell", own)
+                    } else {
+                        json!({"typeid":"light_battery_cell"})
+                    }])
+                ),
                 cell("light_battery_cell", 100),
                 water
             ]),
@@ -273,9 +288,15 @@ fn nested_contents_cells_power_their_tool() {
     w.use_item(lamp, slot).unwrap();
     assert!(w.tool_running(lamp));
     let w = resume(&save, &w);
-    assert!(children(&w, lamp).is_empty(), "the cell moved into the lamp");
+    assert!(
+        children(&w, lamp).is_empty(),
+        "the cell moved into the lamp"
+    );
     assert!(w.instance(inner).is_none());
-    assert_eq!(w.battery(one(&w, "light_battery_cell")).unwrap().charges, 100);
+    assert_eq!(
+        w.battery(one(&w, "light_battery_cell")).unwrap().charges,
+        100
+    );
 
     let boxed = holding("box_small", json!([cell("light_battery_cell", 40)]));
     let save = source(json!([{"typeid":"water_purifier"}, boxed, water]), filler());
@@ -317,7 +338,13 @@ fn nested_contents_cells_serve_every_powered_rule() {
     };
     let recipes = data().recipe_catalog().unwrap();
     let used = w.consume_requirements(&recipes, &needs, 1).unwrap();
-    assert_eq!(used.tools.iter().map(|t| (t.id, t.count)).collect::<Vec<_>>(), [(iron, 5)]);
+    assert_eq!(
+        used.tools
+            .iter()
+            .map(|t| (t.id, t.count))
+            .collect::<Vec<_>>(),
+        [(iron, 5)]
+    );
     assert_eq!(w.battery(iron).unwrap().charges, 2);
     assert!(w.consume_requirements(&recipes, &needs, 1).is_err());
     let mut next = start();
@@ -391,7 +418,12 @@ fn nested_contents_separate_what_cannot_stay() {
             vec![],
             "bottle_plastic",
         ),
-        ("sheath", json!([counted("water_clean", 1)]), vec![], "bottle_plastic"),
+        (
+            "sheath",
+            json!([counted("water_clean", 1)]),
+            vec![],
+            "bottle_plastic",
+        ),
         ("rock", json!([{"typeid":"hammer"}]), vec![], "hammer"),
         (
             "backpack",
@@ -414,7 +446,8 @@ fn nested_contents_separate_what_cannot_stay() {
 /// record with it, also after a save in the middle.
 #[test]
 fn nested_contents_conjured_end_inside() {
-    let blade = json!({"typeid":"knife_combat","item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"3"}});
+    let blade =
+        json!({"typeid":"knife_combat","item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"3"}});
     let save = source(json!([holding("sheath", json!([blade]))]), filler());
     let mut w = layered(&save);
     let sheath = one(&w, "sheath");
@@ -462,7 +495,12 @@ fn nested_contents_of_an_earlier_campaign_stay_apart() {
     let w = resume(&old, &layered(&old));
     let bag = one(&w, "bag_canvas");
     assert!(w.nested(bag).next().is_none());
-    for (offset, kind) in [(1, "hammer"), (2, "box_small"), (5, "bag_plastic"), (6, "rock")] {
+    for (offset, kind) in [
+        (1, "hammer"),
+        (2, "box_small"),
+        (5, "bag_plastic"),
+        (6, "rock"),
+    ] {
         assert_eq!(one(&w, kind), bag + offset, "{kind}");
     }
     assert!(!state(&w).to_string().contains("\"contents\":[{"));
@@ -483,6 +521,8 @@ fn nested_contents_stop_at_level_24() {
     assert_eq!(outer.len(), 1);
     assert_eq!(w.nested(outer[0]).count(), 23);
     let files = Files::new();
-    edit_native(&files, "test.sav", |s| s["player"]["inv"] = json!([chain(25)]));
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["inv"] = json!([chain(25)])
+    });
     assert!(files.load().is_err());
 }
