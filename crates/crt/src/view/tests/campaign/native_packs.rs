@@ -188,7 +188,7 @@ fn an_incomplete_cabin_does_not_promise_a_cat_or_a_cage() {
 fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
     let mut s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::Backpack);
     s.replay("\"a.").unwrap();
-    carry_cat_home(s, 3, 26);
+    carry_cat_home(s, 7, 26);
 }
 
 /// The real BN mission already owns the cage and a pending submap spawn.
