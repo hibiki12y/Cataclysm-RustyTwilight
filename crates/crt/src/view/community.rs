@@ -1,5 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
+use unicode_width::UnicodeWidthStr;
+
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHint, Session};
 use crate::mission::Mission;
@@ -108,7 +110,6 @@ impl Language {
     }
 
     pub(super) fn native_mission_goal(self, hint: &NativeMissionHint<'_>, width: usize) -> String {
-        use unicode_width::UnicodeWidthStr;
         let location = |site: &str| match hint.destination() {
             Some([x, y, z]) => format!("{site} OMT ({x},{y}) Z{z:+}  "),
             None => String::new(),
@@ -373,6 +374,31 @@ impl Language {
                 .into(),
         }
     }
+}
+
+/// Write `words` behind `title` on as many lines as they need, but on `limit`
+/// at most. The last line then ends with the number of words that are missing.
+fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String> {
+    let mut lines = vec![title.to_owned()];
+    for (i, word) in words.iter().enumerate() {
+        let last = lines.len() >= limit;
+        let row = lines.last_mut().expect("the title");
+        let left = words.len() - i;
+        let more = if last && left > 1 {
+            format!(" +{}", left - 1).width()
+        } else {
+            0
+        };
+        if row.width() + 1 + word.width() + more <= width {
+            row.push_str(&format!(" {word}"));
+        } else if last {
+            row.push_str(&format!(" +{left}"));
+            break;
+        } else {
+            lines.push(format!("  {word}"));
+        }
+    }
+    lines
 }
 
 impl View {
@@ -1583,15 +1609,13 @@ impl View {
             .map(|it| format!("#{}", it.id))
             .collect();
         if !refused.is_empty() {
-            lines.push(self.paint(
-                DIM,
-                line(&format!(
-                    "{}: {}",
-                    tr("고유 정보가 있어 못 팖", "Not sold, own label or data"),
-                    refused.join(" ")
-                )),
-            ));
-            reserved += 1;
+            let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
+            // Leave three rows for the goods themselves.
+            let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
+            for text in wrap(title, &refused, width, limit) {
+                lines.push(self.paint(DIM, line(&text)));
+                reserved += 1;
+            }
         }
         let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
@@ -1964,5 +1988,32 @@ impl View {
             close,
         ]);
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trader can refuse hundreds of items. No line may be wider than the
+    /// screen, and shown and missing words must add up for every limit.
+    #[test]
+    fn a_wrapped_list_counts_what_is_missing() {
+        let words: Vec<_> = (1..=120).map(|n| format!("#{n}")).collect();
+        for (limit, width) in [(1, 20), (2, 33), (3, 52), (100, 20)] {
+            let lines = wrap("title:", &words, width, limit);
+            assert!(lines.len() <= limit);
+            assert!(lines.iter().all(|row| row.width() <= width), "{lines:?}");
+            let text = lines.join(" ");
+            let shown = text.split_whitespace().filter(|w| w.starts_with('#'));
+            let missing = text.split_once('+').map_or(0, |(_, n)| n.parse().unwrap());
+            assert_eq!(shown.count() + missing, words.len(), "{lines:?}");
+            assert_eq!(missing == 0, limit == 100);
+        }
+        let two = &words[..2];
+        assert_eq!(wrap("t:", two, 8, 1), ["t: #1 #2"]);
+        assert_eq!(wrap("t:", two, 8, 2), ["t: #1 #2"]);
+        assert_eq!(wrap("t:", two, 7, 2), ["t: #1", "  #2"]);
+        assert_eq!(wrap("t:", two, 7, 1), ["t: +2"]);
     }
 }

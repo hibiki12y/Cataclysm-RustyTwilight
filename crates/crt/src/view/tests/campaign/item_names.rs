@@ -107,6 +107,30 @@ fn the_map_shows_the_label_of_the_gun_in_the_hands() {
     shows(&s, &[("Bea 0/", "Bea 0/")]);
 }
 
+/// The trader refuses more items than one line can name. A small screen must
+/// still show the number of each, and the goods below them.
+#[test]
+fn a_long_list_of_refused_items_is_complete() {
+    let mut s = hammers_and("refused", |save| {
+        let more = (0..14)
+            .map(|n| json!({"typeid":"knife_butcher","item_vars":{"item_label":n.to_string()}}));
+        save["player"]["inv"].as_array_mut().unwrap().extend(more);
+    });
+    let w = &mut s.mission.world;
+    let east = w.player().neighbor(crt_core::Direction::East).unwrap();
+    w.spawn_npc("NPC_homeless_broker", east).unwrap();
+    let knives: Vec<_> = (0..14).map(|nth| id_of(&s, "knife_butcher", nth)).collect();
+    let plain = id_of(&s, "hammer", 1);
+    s.replay("\"s").unwrap();
+    screens(&s, |_, screen| {
+        let named: Vec<_> = screen.split_whitespace().collect();
+        for id in &knives {
+            assert!(named.contains(&&*format!("#{id}")), "#{id} {screen}");
+        }
+        assert!(screen.contains(&format!("#{plain} ×1  hammer")), "{screen}");
+    });
+}
+
 /// A label can hold signs that turn the direction of writing. One of them
 /// would reverse the rest of the row on a terminal, so no screen may hold it.
 #[test]
