@@ -190,3 +190,42 @@ fn a_full_or_legacy_bag_never_offers_a_new_deposit() {
         assert_eq!(s.mission.world.elapsed_moves(), 0);
     }
 }
+
+/// A pet bag takes a filled sack with its whole volume and weight, 1900 ml
+/// and 1654 g, names how many items are in it and drops it with all of them.
+#[test]
+fn a_filled_sack_goes_into_the_pet_bag_whole() {
+    let mut s = pen_with("filled-sack", Start::default(), |save| {
+        save["active_monsters"].as_array_mut().unwrap().truncate(1);
+        save["active_monsters"][0]["storage_item"] = json!({"typeid":"fanny"});
+        save["player"]["inv"] = json!([]);
+    });
+    let w = &mut s.mission.world;
+    let south = w.player().neighbor(crt_core::Direction::South).unwrap();
+    let sack = super::super::item_names::filled_sack(w, south);
+    w.apply(crt_core::Action::Pickup(sack));
+    assert_eq!(w.instance(sack).unwrap().position, None);
+    let inside: Vec<_> = w.nested(sack).map(|n| (n.id, n.parent)).collect();
+    let pet = &w.monsters()[0];
+    let empty = w.pet_bag(pet).unwrap();
+    w.interact_pet_bag(
+        crt_core::Direction::East,
+        PetBagAction::Store(sack),
+    )
+    .unwrap();
+    let full = w.pet_bag(&w.monsters()[0]).unwrap();
+    assert_eq!(full.volume_ml - empty.volume_ml, 1900);
+    assert_eq!(full.weight_mg - empty.weight_mg, 1_654_000);
+    s.replay("_6at").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("내용물 4개", "4 items")),
+            "{screen}"
+        );
+    });
+    s.replay("\u{1b}_6ad.").unwrap();
+    let w = &s.mission.world;
+    assert_eq!(w.instance(sack).unwrap().position, Some(w.player()));
+    let after: Vec<_> = w.nested(sack).map(|n| (n.id, n.parent)).collect();
+    assert_eq!(after, inside);
+}

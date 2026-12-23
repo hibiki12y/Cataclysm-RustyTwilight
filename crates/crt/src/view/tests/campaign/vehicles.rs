@@ -543,3 +543,26 @@ fn edit_bicycle(value: &mut serde_json::Value, wreck: bool) {
         _ => {}
     }
 }
+
+/// The list of a vehicle says behind the name how many items a loaded sack
+/// holds, on every level: hammer, zipper bag, screwdriver and bottle.
+#[test]
+fn a_loaded_sack_shows_how_much_it_holds() {
+    let mut initial = garage("bicycle", 0);
+    initial.world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let sack = super::item_names::filled_sack(&mut initial.world, Point { x: 10, y: 9 });
+    let mut game = Session::new(initial);
+    game.replay("$o.").unwrap();
+    assert!(game.mission.world.cargo_item(sack).is_some());
+    game.replay("$t").unwrap();
+    screens(&game, |lang, screen| {
+        let row = screen
+            .lines()
+            .find(|row| row.contains(&format!("#{sack}  bag_canvas")));
+        let row = row.unwrap_or_else(|| panic!("{screen}"));
+        assert!(
+            row.contains(lang.text("내용물 4개", "4 items")),
+            "{screen}"
+        );
+    });
+}

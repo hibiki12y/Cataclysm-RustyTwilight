@@ -320,6 +320,39 @@ fn convoy_minimum_duration_and_missing_kit() {
     assert_eq!(serde_json::to_vec(&w.snapshot().unwrap()).unwrap(), before);
 }
 
+/// A recorded card that lies in a box is misplaced and not destroyed. The
+/// recording stays with it over a reload, so no new copy is offered, and the
+/// card can be used again when it is taken out.
+#[test]
+fn a_recorded_card_in_a_box_keeps_its_recording() {
+    let (mut initial, route) = setup(42, 0);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    let mut w = initial.clone();
+    accept(&mut w);
+    approach_scene(&mut w, &route);
+    w.interact_field().unwrap();
+    let status = w.convoy_status().unwrap();
+    let card = status.card.unwrap();
+    let remaining = status.remaining;
+    let beside = w
+        .player()
+        .neighbor(crate::Direction::East)
+        .expect("free square");
+    let small = w.place_single_by_id(beside, "box_small").unwrap();
+    w.put_in(card, small).unwrap();
+    let mut w = restore(&w, &route[0], &initial);
+    let misplaced = w.convoy_status().unwrap();
+    assert_eq!(
+        (misplaced.card, misplaced.remaining),
+        (Some(card), remaining)
+    );
+    assert!(!misplaced.cards.contains(&card));
+    w.take_out(card).unwrap();
+    assert!(w.convoy_status().unwrap().cards.contains(&card));
+    w.interact_field().unwrap();
+    assert!(w.convoy_status().unwrap().remaining < remaining);
+}
+
 pub(super) fn resume_trip(
     w: &World<'_>,
     route: &[Area],
