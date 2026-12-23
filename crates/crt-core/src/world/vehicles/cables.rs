@@ -349,7 +349,16 @@ impl World<'_> {
                     && self.tow_spool(self.item_id(it.kind)).is_some()
             })
             .collect::<Vec<_>>();
-        if spools.is_empty() || v.parts.len() >= MAX_PARTS {
+        // A healthy hook part without a line, as a BN import brings it, is a
+        // line already. Vehicle work takes it off.
+        let free = |v: &Vehicle| {
+            v.parts.len() < MAX_PARTS
+                && !v
+                    .parts
+                    .iter()
+                    .any(|p| p.hp > 0 && !p.systems.tow_hook && self.tow_spool(&p.part).is_some())
+        };
+        if spools.is_empty() || !free(v) {
             return result;
         }
         let taken = |id| self.vehicle_tows().iter().any(|t| t.involves(id));
@@ -358,7 +367,7 @@ impl World<'_> {
                 && b.zone == v.zone
                 && b.speed == 0
                 && b.folded_item.is_none()
-                && b.parts.len() < MAX_PARTS
+                && free(b)
                 && !taken(b.id)
         }) {
             let reach = u32::from(towing::SNAP - 1);
@@ -386,7 +395,11 @@ impl World<'_> {
     /// Change the lines of the copy `self` and return the moves it takes.
     fn tow_action(&mut self, id: u32, option: &CableOption) -> Result<u32> {
         if option.disconnect {
-            self.retrieve_cargo(option.item)?;
+            // BN removes a part without room for it: what cannot be carried
+            // stays on the ground.
+            let zone = self.active_zone().to_owned();
+            self.drop_stored_items(&zone, self.player, std::iter::once(option.item));
+            let _ = self.pickup(option.item);
             self.tows_mut().retain(|t| t.item != option.item);
             for end in [id, option.other] {
                 self.vehicle_mut(end).unhook();
@@ -410,9 +423,11 @@ impl World<'_> {
         for (end, mount) in [(id, pair.local), (option.other, pair.remote)] {
             let v = self.vehicle_mut(end);
             // A broken hook of the same kind would share the new one's slot.
-            while let Some(stub) = v.parts.iter().position(|p| {
-                p.systems.tow_hook && p.hp == 0 && p.offset == mount && p.part == option.cable
-            }) {
+            while let Some(stub) = v
+                .parts
+                .iter()
+                .position(|p| p.hp == 0 && p.offset == mount && p.part == option.cable)
+            {
                 v.release_mount(stub)?;
                 v.parts.remove(stub);
             }

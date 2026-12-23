@@ -226,6 +226,49 @@ fn mass_of_both_vehicles_limits_the_speed() {
     assert_eq!(w.vehicle(1).unwrap().speed, 2);
 }
 
+/// Power cables may form a ring, and a drive of the tower drops its own and
+/// then those of the vehicle that the line drags away: three here for three
+/// vehicles.
+#[test]
+fn a_tied_drive_drops_the_cables_of_both_ends() {
+    let mut w = game(64, p(12, 11), &[], true);
+    spawn(&mut w, "car", p(22, 10));
+    spawn(&mut w, "bicycle", p(11, 10));
+    spawn(&mut w, "bicycle", p(12, 12));
+    for _ in 0..3 {
+        w.give_starting_item(data().item_kind("jumper_cable_heavy").unwrap())
+            .unwrap();
+    }
+    cable(&mut w);
+    let power = |w: &mut World<'_>, from, to| {
+        let option = w
+            .vehicle_cable_options(from)
+            .into_iter()
+            .find(|o| !o.tow && !o.disconnect && o.other == to)
+            .unwrap();
+        w.vehicle_cable_action(from, option).unwrap();
+    };
+    power(&mut w, 2, 3);
+    for _ in 0..6 {
+        w.apply(crt_core::Action::Step(East));
+    }
+    power(&mut w, 1, 2);
+    power(&mut w, 1, 3);
+    attach(&mut w, 1, 2);
+    start(&mut w, 1);
+    let report = w
+        .vehicle_action(
+            1,
+            Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(report.produced.len(), 3);
+    assert_eq!(w.vehicle_tows().len(), 1);
+}
+
 fn walled() -> World<'static> {
     game(64, p(20, 8), &[p(12, 10)], true)
 }
@@ -281,6 +324,161 @@ fn breaking_a_hook_drops_the_one_cable() {
     resume(&w, open);
 }
 
+/// A trailer on its own weighs more than three tonnes. Foot pedals give less
+/// than one watt a kilogram of both, so BN does not move at all.
+#[test]
+fn a_tower_without_any_acceleration_does_not_start() {
+    let mut w = game(64, p(11, 9), &[], true);
+    spawn(&mut w, "bicycle", p(12, 10));
+    spawn(&mut w, "truck_trailer", p(4, 10));
+    cable(&mut w);
+    attach(&mut w, 1, 2);
+    start(&mut w, 1);
+    for throttle in [1, -1] {
+        let saved = state(&w);
+        let error = w
+            .vehicle_action(1, Drive { steer: 0, throttle })
+            .unwrap_err();
+        assert!(error.to_string().contains("too heavy"), "{error}");
+        assert_eq!(state(&w), saved);
+    }
+}
+
+/// BN turns a towed vehicle through its own steering. A trailer has none, so
+/// it keeps its heading although the car pulls from another row.
+#[test]
+fn a_towed_vehicle_without_steering_rolls_straight() {
+    let mut w = game(64, p(22, 17), &[], true);
+    spawn(&mut w, "car", p(24, 19));
+    spawn(&mut w, "truck_trailer", p(12, 12));
+    cable(&mut w);
+    attach(&mut w, 1, 2);
+    start(&mut w, 1);
+    let before = w.vehicle(2).unwrap().clone();
+    for turn in 0..8 {
+        drive(&mut w, 1, i8::from(turn == 0));
+    }
+    let after = w.vehicle(2).unwrap();
+    assert_eq!(after.facing, before.facing);
+    assert_ne!(after.origin, before.origin);
+    assert_eq!(after.origin.y, before.origin.y);
+}
+
+/// Put foot pedals on the first `count` mounts of the car, each with `hp`.
+/// The pedals on the seat come first.
+fn add_pedals(saved: &mut Value, hp: &[u64]) {
+    let parts = saved["vehicles"]["vehicles"][0]["parts"]
+        .as_array_mut()
+        .unwrap();
+    let mut mounts = vec![json!([0, 0])];
+    for part in parts.iter() {
+        if !mounts.contains(&part["offset"]) {
+            mounts.push(part["offset"].clone());
+        }
+    }
+    let pedals = parts
+        .iter()
+        .find(|part| part["part"] == "engine_inline4")
+        .unwrap()
+        .clone();
+    // The car loses its own engine.
+    for part in parts.iter_mut() {
+        if part["part"] == "engine_inline4" {
+            part["hp"] = json!(0);
+        }
+    }
+    for (mount, &hp) in mounts.into_iter().zip(hp) {
+        let mut new = pedals.clone();
+        new["part"] = json!("foot_pedals");
+        new["offset"] = mount;
+        new["hp"] = json!(hp);
+        parts.push(new);
+    }
+}
+
+/// The given world with the saved state, edited by hand.
+fn edited(mut fresh: World<'static>, saved: Value) -> World<'static> {
+    fresh
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    fresh
+}
+
+/// BN runs the car alternator only beside a working engine, and the mass of
+/// the car counts, not only that of the bicycle behind it. With its engine
+/// broken and one set of pedals the car keeps all 1600 W: enough to start,
+/// too little for more than one square a turn.
+#[test]
+fn a_dead_alternator_costs_nothing_and_the_tower_has_weight() {
+    let w = convoy();
+    let mut saved = state(&w);
+    add_pedals(&mut saved, &[50]);
+    let mut w = edited(open(), saved);
+    cable(&mut w);
+    attach(&mut w, 1, 2);
+    start(&mut w, 1);
+    assert!(w.vehicle_tow_struggles(1));
+    drive(&mut w, 1, 1);
+    drive(&mut w, 1, 1);
+    assert_eq!(w.vehicle(1).unwrap().speed, 1);
+}
+
+fn peopled() -> World<'static> {
+    let mut w = open();
+    let people = crt_core::community::CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"friend","name_suffix":"friend","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    w.enable_community(&people).unwrap();
+    w
+}
+
+/// Whether the car with these pedals struggles once the player is aboard, with
+/// or without a follower in another seat.
+fn struggles_with(hp: &[u64], follower: bool) -> bool {
+    let mut w = peopled();
+    spawn(&mut w, "car", p(12, 10));
+    spawn(&mut w, "bicycle", p(7, 10));
+    cable(&mut w);
+    if follower {
+        let npc = w.spawn_npc("friend", p(11, 8)).unwrap();
+        w.interact_npc(npc, crt_core::community::NpcAction::Follow)
+            .unwrap();
+    }
+    let mut saved = state(&w);
+    add_pedals(&mut saved, hp);
+    let mut w = edited(peopled(), saved);
+    attach(&mut w, 1, 2);
+    start(&mut w, 1);
+    w.vehicle_tow_struggles(1)
+}
+
+/// BN adds the weight of every seated passenger. The test takes pedals health
+/// off until the car only just pulls with the player alone. One point is worth
+/// less than a follower weighs, so a follower then makes it struggle.
+#[test]
+fn a_seated_follower_counts_as_mass() {
+    let mut hp = vec![50; 12];
+    assert!(!struggles_with(&hp, false), "too few pedals");
+    loop {
+        let mut less = hp.clone();
+        let Some(one) = less.iter_mut().rev().find(|hp| **hp > 1) else {
+            panic!("pedals never struggle");
+        };
+        *one -= 1;
+        if struggles_with(&less, false) {
+            break;
+        }
+        hp = less;
+    }
+    assert!(struggles_with(&hp, true));
+}
+
 /// A convoy whose survivor can wear a pack to carry the heavy cable.
 fn packer() -> World<'static> {
     let mut w = open();
@@ -314,17 +512,38 @@ fn detaching_returns_the_cable() {
     resume(&w, packer);
 }
 
+/// BN removes a part even when the survivor cannot carry it. The cable then
+/// lies on the ground.
+#[test]
+fn detaching_without_room_leaves_the_cable_on_the_ground() {
+    let mut w = convoy();
+    let item = cable(&mut w);
+    attach(&mut w, 1, 2);
+    let option = tow_option(&w, 1, 2).unwrap();
+    let report = w.vehicle_cable_action(1, option).unwrap();
+    assert_eq!(report.produced, [item]);
+    assert_eq!(w.instance(item).unwrap().position, Some(w.player()));
+    assert!(w.vehicle_tows().is_empty());
+    resume(&w, open);
+}
+
 /// A vehicle has one line at most, so it cannot be tied twice and no chain
-/// or ring can form.
+/// or ring can form. The player stands beside all three vehicles, and every
+/// pair is offered before the first line is tied.
 #[test]
 fn a_tied_vehicle_takes_no_second_line() {
-    let mut w = convoy();
-    spawn(&mut w, "bicycle", p(12, 7));
+    let mut w = game(64, p(9, 8), &[], true);
+    spawn(&mut w, "car", p(12, 10));
+    spawn(&mut w, "bicycle", p(7, 9));
+    spawn(&mut w, "bicycle", p(10, 7));
     cable(&mut w);
     cable(&mut w);
-    assert!(tow_option(&w, 1, 3).is_some());
+    let pairs = [(1, 3), (2, 1), (2, 3), (3, 1), (3, 2)];
+    for (from, to) in pairs {
+        assert!(tow_option(&w, from, to).is_some(), "{from} {to}");
+    }
     attach(&mut w, 1, 2);
-    for (from, to) in [(1, 3), (2, 1), (2, 3), (3, 1), (3, 2)] {
+    for (from, to) in pairs {
         assert!(
             tow_option(&w, from, to).map_or(true, |o| o.disconnect),
             "{from} {to}"
@@ -336,55 +555,86 @@ fn road(walls: &'static [Point]) -> World<'static> {
     game(120, p(113, 59), walls, true)
 }
 
-/// The vehicle at x 117 faces the eastern seam with `behind` following it.
-fn at_the_seam(ahead: &str, behind: &str, blocked: bool) -> (World<'static>, Frontier) {
+/// The vehicle at x 117 faces the eastern seam with `behind` following it in
+/// row `lane`.
+fn at_the_seam(ahead: &str, behind: &str, lane: u16, blocked: bool) -> (World<'static>, Frontier) {
     let plan = Frontier::new(42);
     let mut w = road(&[]);
     let mut dest = square(24, p(15, 15), &[]);
     let region = crt_core::overmap::RegionCoord::new(1, 0);
     let entry = plan.entry(region, dest.map(), East).unwrap();
     if blocked {
-        // Only the follower reaches the entrance column.
-        dest = square(24, p(15, 15), &[p(1, entry.y)]);
+        // A wall in the entrance column, in the lane of the follower.
+        dest = square(24, p(15, 15), &[p(1, entry.y + lane - 60)]);
     }
     w.enter_zone("frontier/1/0", Some(dest)).unwrap();
     w.enter_zone("valley", None).unwrap();
     spawn(&mut w, ahead, p(117, 60));
-    spawn(&mut w, behind, p(112, 60));
+    spawn(&mut w, behind, p(112, lane));
     (w, plan)
 }
 
 /// Both vehicles of a line arrive in the next region with the same distance
-/// between them, or both stay because one of them cannot.
+/// between them, or both stay because one of them cannot. The bicycle rolls in
+/// row 64, which the car does not cover, so the wall there stops it alone: the
+/// car without a line crosses.
 #[test]
 fn a_crossing_takes_both_vehicles_or_neither() {
-    for blocked in [false, true] {
-        let (mut w, plan) = at_the_seam("car", "bicycle", blocked);
-        cable(&mut w);
-        attach(&mut w, 1, 2);
+    for (blocked, tied) in [(false, true), (true, true), (true, false)] {
+        let (mut w, plan) = at_the_seam("car", "bicycle", 64, blocked);
+        if tied {
+            cable(&mut w);
+            attach(&mut w, 1, 2);
+        }
         start(&mut w, 1);
-        let apart = gap(&w);
+        let apart = tied.then(|| gap(&w));
         let saved = state(&w);
         let result = plan.drive_vehicle(&mut w, maps(), 0, 1);
-        if blocked {
+        if blocked && tied {
             let error = format!("{:#}", result.unwrap_err());
             assert!(error.contains("blocked vehicle entrance"), "{error}");
             assert_eq!(state(&w), saved);
         } else {
             result.unwrap();
             assert_eq!(w.active_zone(), "frontier/1/0");
-            assert!(w.vehicles().all(|v| v.zone == "frontier/1/0"));
-            assert_eq!(gap(&w), apart);
-            assert_eq!(w.vehicle_tows().len(), 1);
-            resume(&w, || road(&[]));
+            if tied {
+                assert!(w.vehicles().all(|v| v.zone == "frontier/1/0"));
+                assert_eq!(Some(gap(&w)), apart);
+                assert_eq!(w.vehicle_tows().len(), 1);
+                resume(&w, || road(&[]));
+            }
         }
     }
+}
+
+/// The origin of a vehicle need not lie under a part. With the rear and middle
+/// of the towed bicycle gone, its origin is west of its last mount, and the
+/// crossing must still put it on the new map.
+#[test]
+fn a_towed_origin_behind_every_mount_crosses_too() {
+    let (w, plan) = at_the_seam("car", "bicycle", 60, false);
+    let mut saved = state(&w);
+    saved["vehicles"]["vehicles"][1]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|part| part["offset"][0] == 1);
+    let mut w = road(&[]);
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| {
+        Ok(square(24, p(15, 15), &[]))
+    })
+    .unwrap();
+    cable(&mut w);
+    attach(&mut w, 1, 2);
+    start(&mut w, 1);
+    plan.drive_vehicle(&mut w, maps(), 0, 1).unwrap();
+    assert_eq!(w.active_zone(), "frontier/1/0");
+    resume(&w, || road(&[]));
 }
 
 /// The towed vehicle cannot drive off the map alone while its tower stays.
 #[test]
 fn a_towed_vehicle_does_not_leave_its_tower() {
-    let (mut w, plan) = at_the_seam("car", "bicycle", false);
+    let (mut w, plan) = at_the_seam("car", "bicycle", 60, false);
     cable(&mut w);
     attach(&mut w, 2, 1);
     start(&mut w, 1);

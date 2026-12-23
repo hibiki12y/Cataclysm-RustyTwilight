@@ -215,6 +215,7 @@ impl World<'_> {
         let extent = std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|part| v.position(part.offset)))
             .chain(towed_mounts.iter().copied())
+            .chain(towed.as_ref().map(|towed| towed.origin))
             .map(|p| along(p).abs_diff(along(gate)))
             .max()
             .context("no mounts")?;
@@ -252,6 +253,10 @@ impl World<'_> {
                     x: shifted(towed.origin.x, next.origin.x, v.origin.x)?,
                     y: shifted(towed.origin.y, next.origin.y, v.origin.y)?,
                 };
+                ensure!(
+                    map.at(moved.origin).is_some(),
+                    "towed vehicle origin outside region"
+                );
                 moved.zone.clone_from(&id);
                 Ok(moved)
             })

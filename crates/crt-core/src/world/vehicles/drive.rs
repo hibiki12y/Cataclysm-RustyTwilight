@@ -319,7 +319,7 @@ impl World<'_> {
         } else {
             (v.speed + throttle).clamp(-limit.min(2), limit)
         };
-        let speed = self.tow_limited_speed(v.id, v.speed, speed);
+        let speed = self.tow_limited_speed(v.id, v.speed, speed)?;
         ensure!(speed != 0 || v.speed != 0, "no movement requested");
         v.speed = speed;
         if speed == 0 {

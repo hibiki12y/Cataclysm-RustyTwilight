@@ -84,13 +84,15 @@ fn pull_end(hook: i16, min: i16, max: i16) -> Pull {
     }
 }
 
+/// The integer watts per kilogram of both vehicles, as BN takes them.
+fn power_ratio(watts: u64, mass_mg: u64) -> i64 {
+    i64::try_from(u128::from(watts) * 1_000_000 / u128::from(mass_mg.max(1))).unwrap_or(i64::MAX)
+}
+
 /// BN `thrust` refuses a tower that moves forward with less than 89 cm/s of
-/// acceleration per turn. BN takes the integer watts per kilogram of both
-/// vehicles first.
+/// acceleration per turn.
 fn struggles(watts: u64, mass_mg: u64) -> bool {
-    let ratio = i64::try_from(u128::from(watts) * 1_000_000 / u128::from(mass_mg.max(1)))
-        .unwrap_or(i64::MAX);
-    ratio.saturating_mul(10_000) / TARGET_CMPS < 89
+    power_ratio(watts, mass_mg).saturating_mul(10_000) / TARGET_CMPS < 89
 }
 
 /// The one of the eight directions that is nearest to the given offset.
@@ -169,19 +171,27 @@ impl World<'_> {
     fn tow_power(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
         let mut power = 0_i64;
         let mut decaying = 0_i64;
+        let fueled = |def: &super::PartDefinition| {
+            def.fuels.iter().any(|fuel| match fuel.as_str() {
+                "muscle" => true,
+                "battery" => v.battery_j > 0,
+                _ => v.fuel(fuel) > 0,
+            })
+        };
         for (part, def) in v.working(data) {
-            if def.flags.contains("ALTERNATOR") && def.power < 0 {
+            // BN `is_alternator_on`: only beside an engine that can run.
+            if def.flags.contains("ALTERNATOR")
+                && def.power < 0
+                && v.working(data).any(|(engine, d)| {
+                    engine.offset == part.offset && d.flags.contains("ENGINE") && fueled(d)
+                })
+            {
                 power += i64::from(def.power);
             }
             if !def.flags.contains("ENGINE") || def.power <= 0 {
                 continue;
             }
-            let fueled = def.fuels.iter().any(|fuel| match fuel.as_str() {
-                "muscle" => true,
-                "battery" => v.battery_j > 0,
-                _ => v.fuel(fuel) > 0,
-            });
-            if !fueled {
+            if !fueled(def) {
                 continue;
             }
             let mut watts = i64::from(def.power);
@@ -244,40 +254,65 @@ impl World<'_> {
         mass
     }
 
-    /// Whether the vehicle pulls too much to gain speed.
-    pub fn vehicle_tow_struggles(&self, id: u32) -> bool {
-        let (Some(v), Some(towed), Some(fleet)) = (
-            self.vehicle(id),
-            self.towed_by_vehicle(id),
-            self.fleet.as_ref(),
-        ) else {
-            return false;
+    /// The body and gear of the people aboard, as BN `calc_mass_center` adds
+    /// the weight of the passenger of each seat.
+    fn aboard_mass_mg(&self) -> u64 {
+        // Without the rules of mounts nobody has a height. BN's default.
+        let body = |cm: u64| cm * cm * 2500;
+        let cm = if self.mounts.is_some() {
+            self.rider_size().1
+        } else {
+            175
         };
-        let data = &fleet.data;
+        let mut mass = body(cm).saturating_add(self.load().weight_mg);
+        let seated = self.fleet.iter().flat_map(|f| f.state.passengers.keys());
+        for npc in self.npcs().filter(|n| seated.clone().any(|&id| id == n.id)) {
+            let gear = npc.gear.iter().flat_map(|g| g.ids());
+            mass = gear
+                .filter_map(|id| self.cargo_dimensions(id))
+                .fold(mass.saturating_add(body(175)), |sum, (weight, _)| {
+                    sum.saturating_add(weight)
+                });
+        }
+        mass
+    }
+
+    /// The power of a tower and the mass of both vehicles of its line.
+    fn tow_load(&self, id: u32) -> Option<(u64, u64)> {
+        let v = self.vehicle(id)?;
+        let towed = self.towed_by_vehicle(id)?;
+        let data = &self.fleet.as_ref()?.data;
         let mut mass = self
             .vehicle_mass_mg(v, data)
             .saturating_add(self.vehicle_mass_mg(towed, data));
         if self.boarded_vehicle().is_some_and(|aboard| aboard.id == id) {
-            // BN counts the body and load of a passenger.
-            // Without the rules of mounts nobody has a height. BN's default.
-            let cm = if self.mounts.is_some() {
-                self.rider_size().1
-            } else {
-                175
-            };
-            mass = mass.saturating_add((cm * cm * 2500).saturating_add(self.load().weight_mg));
+            mass = mass.saturating_add(self.aboard_mass_mg());
         }
-        struggles(self.tow_power(v, data), mass)
+        Some((self.tow_power(v, data), mass))
     }
 
-    /// The speed after the throttle. A struggling tower does not speed up
-    /// while it rolls forward. It can still brake, unlike in BN.
-    pub(super) fn tow_limited_speed(&self, id: u32, old: i8, wanted: i8) -> i8 {
-        if old > 0 && wanted > old && self.vehicle_tow_struggles(id) {
-            old
-        } else {
-            wanted
+    /// Whether the vehicle pulls too much to gain speed.
+    pub fn vehicle_tow_struggles(&self, id: u32) -> bool {
+        self.tow_load(id)
+            .is_some_and(|(watts, mass)| struggles(watts, mass))
+    }
+
+    /// The speed after the throttle. With less than one watt per kilogram BN
+    /// gives no acceleration at all. A struggling tower does not speed up while
+    /// it rolls forward. Both can still brake, unlike in BN.
+    pub(super) fn tow_limited_speed(&self, id: u32, old: i8, wanted: i8) -> Result<i8> {
+        let Some((watts, mass)) = self.tow_load(id) else {
+            return Ok(wanted);
+        };
+        let faster = wanted.unsigned_abs() > old.unsigned_abs();
+        if faster && power_ratio(watts, mass) == 0 {
+            anyhow::ensure!(old != 0, "too heavy for its engine(s) to pull");
+            return Ok(old);
         }
+        if old > 0 && faster && struggles(watts, mass) {
+            return Ok(old);
+        }
+        Ok(wanted)
     }
 
     /// Whether the towed vehicle can go from one pose to the other.
@@ -331,6 +366,20 @@ impl World<'_> {
             self.map.at(next.origin)?;
             self.tow_path_open(&towed, &next).then_some(next)
         };
+        // BN `selfdrive` cannot turn a vehicle without working steering, which
+        // then rolls straight on.
+        let steers = self.fleet.as_ref().is_some_and(|fleet| {
+            towed
+                .working(&fleet.data)
+                .any(|(_, d)| d.flags.contains("STEERABLE"))
+        });
+        let turn = |to| {
+            if steers {
+                turn_towards(facing, to)
+            } else {
+                facing
+            }
+        };
         let next = match end {
             // Dragged sideways without a turn of the wheels.
             Pull::Side => {
@@ -345,11 +394,11 @@ impl World<'_> {
                 moved(facing, heading(x, y))
             }
             Pull::Front => {
-                let turned = turn_towards(facing, nearest(dx, dy));
+                let turned = turn(nearest(dx, dy));
                 moved(turned, turned).or_else(|| moved(facing, facing))
             }
             Pull::Back => {
-                let turned = turn_towards(facing, nearest(-dx, -dy));
+                let turned = turn(nearest(-dx, -dy));
                 moved(turned, (turned + 4) % 8).or_else(|| moved(facing, (facing + 4) % 8))
             }
         };
