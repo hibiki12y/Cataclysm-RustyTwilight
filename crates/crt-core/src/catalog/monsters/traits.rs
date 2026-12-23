@@ -238,7 +238,10 @@ impl MonsterTraits {
         materials.flesh = names.contains("flesh");
         materials.veggy = names.contains("veggy");
         if let Some(repro) = row.get("reproduction") {
-            species(repro, "baby_monster", &mut self.young.baby)?;
+            // The breeding reader names a row that is left out here.
+            if repro.get("baby_monster").map_or(true, Value::is_string) {
+                species(repro, "baby_monster", &mut self.young.baby)?;
+            }
         }
         if let Some(seasons) = row.get("baby_flags") {
             self.young.seasons = strings(seasons).map(str::to_owned).collect();

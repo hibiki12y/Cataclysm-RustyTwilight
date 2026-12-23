@@ -1191,6 +1191,10 @@ impl Sources {
         tolerated.append(&mut items.tolerated);
         tolerated.append(&mut benches.tolerated);
         let mut monsters = self.monsters.resolve(&self.factions)?;
+        // A child repeats what its parent left out.
+        let rows = monsters.definitions.values().chain(monsters.later.values());
+        let unread: BTreeSet<_> = rows.flat_map(|m| &m.life.breeding.left_out).collect();
+        tolerated.extend(unread.into_iter().cloned());
         for monster in monsters.definitions.values_mut() {
             monster
                 .tactics
