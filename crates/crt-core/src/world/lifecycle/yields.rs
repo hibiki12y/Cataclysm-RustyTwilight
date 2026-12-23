@@ -120,8 +120,8 @@ impl World<'_> {
             .is_some_and(|s| s.yield_rules.is_some())
     }
 
-    /// The best BUTCHER quality in reach. None with claws alone, and an error
-    /// without any.
+    /// The best BUTCHER quality in reach. None with claws alone or, with BN's
+    /// methods, a switched-off implant alone, and an error without any.
     pub fn butcher_level(&self, recipes: &RecipeCatalog) -> Result<Option<i16>> {
         // BN takes every implant that is not switched off.
         let implants: Vec<&str> = if self.butchery_methods_enabled() {
@@ -140,8 +140,16 @@ impl World<'_> {
             // Extended claws and blades are never physical items.
             .chain(self.implant_weapon().map(|item| self.item_id(item)));
         let best = tools.filter_map(|id| recipes.quality(id, "BUTCHER")).max();
+        // BN starts the work with any installed implant, on or off.
+        let folded = || {
+            self.butchery_methods_enabled()
+                && self.installed_bionics().any(|(b, _)| {
+                    let item = b.fake_item.as_deref();
+                    item.is_some_and(|id| recipes.quality(id, "BUTCHER").is_some())
+                })
+        };
         ensure!(
-            best.is_some() || self.mutation_modifiers().butchering_quality > 0,
+            best.is_some() || self.mutation_modifiers().butchering_quality > 0 || folded(),
             "a butcher tool is needed"
         );
         Ok(best)
