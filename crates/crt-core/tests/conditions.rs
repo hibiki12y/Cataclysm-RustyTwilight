@@ -562,5 +562,3 @@ fn scent_leads_a_blind_monster() {
     }
     assert!(hurt(&w) > 0, "{:?}", w.monsters()[0].position);
 }
-
-

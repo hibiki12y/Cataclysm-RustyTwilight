@@ -641,12 +641,15 @@ impl World<'_> {
         let m = &self.zombies[index];
         let distance = gap(m.position, self.player);
         let aim_mount = self.targets_mount(index, now);
-        let Some((kind, cost)) = self.ready_special(index, now, distance).filter(|&(kind, _)| {
-            kind != SpecialAttack::Leap
-                && (!aim_mount
-                    || kind.companion_projectile()
-                    || matches!(kind, SpecialAttack::Acid | SpecialAttack::Boomer))
-        }) else {
+        let Some((kind, cost)) = self
+            .ready_special(index, now, distance)
+            .filter(|&(kind, _)| {
+                kind != SpecialAttack::Leap
+                    && (!aim_mount
+                        || kind.companion_projectile()
+                        || matches!(kind, SpecialAttack::Acid | SpecialAttack::Boomer))
+            })
+        else {
             return false;
         };
         let m = &self.zombies[index];
@@ -980,7 +983,8 @@ mod world_tests {
             w.enable_traps(seed).unwrap();
             w.spawn_monster(Point { x: 9, y: 0 }, "mon_dog").unwrap();
             if slimed {
-                w.afflict_monster(0, MonsterCondition::Slimed, 60, 0).unwrap();
+                w.afflict_monster(0, MonsterCondition::Slimed, 60, 0)
+                    .unwrap();
             }
             w.zombies[0].position = Point { x: 4, y: 0 };
             w.on_monster_trap(0, 0);
@@ -988,7 +992,10 @@ mod world_tests {
         };
         let plain: Vec<_> = (0..64).map(|seed| step(seed, false)).collect();
         assert!(plain.iter().any(|&hp| hp != plain[0]), "{plain:?}");
-        assert_eq!((0..64).map(|seed| step(seed, true)).collect::<Vec<_>>(), plain);
+        assert_eq!(
+            (0..64).map(|seed| step(seed, true)).collect::<Vec<_>>(),
+            plain
+        );
     }
 
     /// A tie is no stun: a technique without stun or fall leaves the grip of
