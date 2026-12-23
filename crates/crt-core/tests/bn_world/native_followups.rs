@@ -1,5 +1,6 @@
 //! BN reserves the saved follow_up after report and only starts it on acceptance.
 use super::*;
+use crt_core::{Action, Outcome};
 const BLOOD: &str = "MISSION_GET_ZOMBIE_BLOOD_ANAL";
 
 fn report() -> NpcAction {
@@ -592,4 +593,82 @@ fn native_provision_never_loses_overflow_on_restricted_terrain() {
             }
         }
     }
+}
+
+/// A data drive keeps its imported files when it was an ingredient of a job
+/// that is then abandoned: it comes back under a new number. BN gives the
+/// same object back, files inside. How: the doctor's drive with a software
+/// file and a blood analysis goes into a job twice, with a save in the middle,
+/// and after each return the file is still read and handed in.
+#[test]
+fn native_followups_abandoned_work_returns_the_files_of_a_drive() {
+    let f = doctor();
+    edit_native(&f, "test.sav", |s| {
+        let skill = json!({"level":10});
+        s["player"]["skills"] = json!({"computer":skill,"electronics":skill});
+        s["player"]["worn"] = json!([{"typeid":"duffelbag"}]);
+        let inv = s["player"]["inv"].as_array_mut().unwrap();
+        // The files sit in a laptop, which BN's control_laptop takes apart.
+        inv[0]["typeid"] = json!("laptop");
+        inv.extend([
+            json!({"typeid":"soldering_iron","charges":100}),
+            json!({"typeid":"solder_wire","charges":100}),
+            json!({"typeid":"control_laptop","charges":100}),
+            json!({"typeid":"screwdriver"}),
+            json!({"typeid":"receiver"}),
+            json!({"typeid":"receiver"}),
+            json!({"typeid":"e_scrap"}),
+            json!({"typeid":"e_scrap"}),
+            json!({"typeid":"antenna"}),
+        ]);
+    });
+    let s = f.load().unwrap();
+    drop(f);
+    let begin = || {
+        let mut w = event_start(&s);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w
+    };
+    let reload = |w: &World| {
+        let mut other = begin();
+        let state = w.snapshot().unwrap();
+        other
+            .restore_snapshot(&state, |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(other.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(state).unwrap()
+        );
+        other
+    };
+    let abandon = |w: World<'static>| {
+        let old = w.native_mission_files()[0];
+        let (uid, id, file) = (old.0, old.1, old.2.to_owned());
+        let mut w = w;
+        let recipes = data().recipe_catalog().unwrap();
+        w.craft_for(recipes, "control_laptop", 1, 100).unwrap();
+        assert!(w.instance(id).is_none() && w.native_mission_files().is_empty());
+        let mut w = reload(&w);
+        w.cancel_craft().unwrap().unwrap();
+        let mut w = reload(&w);
+        // The job puts what comes back on the floor.
+        let back = w
+            .instances()
+            .find(|i| w.item_id(i.kind) == "laptop" && i.position.is_some());
+        let back = back.unwrap().id;
+        assert!(matches!(w.apply(Action::Pickup(back)), Outcome::PickedUp(_)));
+        let w = reload(&w);
+        let found = w.native_mission_files();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].0, found[0].2), (uid, file.as_str()));
+        assert_ne!(found[0].1, id);
+        w
+    };
+    let mut w = abandon(begin());
+    assert_eq!(w.interact_npc(1, report()).unwrap().credit, 80000);
+    w.interact_npc_quest(1, 1, NpcAction::Accept).unwrap();
+    let mut w = abandon(w);
+    assert_eq!(w.interact_npc_quest(1, 1, report()).unwrap().credit, 330000);
+    let w = reload(&w);
+    assert!(w.native_mission_files().is_empty());
 }

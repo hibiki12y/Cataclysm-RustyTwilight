@@ -35,6 +35,8 @@ pub(in crate::world) struct Inventory {
     craft: Option<crate::crafting::CraftActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workshop: Option<super::crafting::Workshop>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    moved_media: BTreeMap<u64, u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -435,6 +437,7 @@ impl World<'_> {
             shield_side: self.shield_side(),
             craft: self.items.craft.clone(),
             workshop: self.items.workshop.clone(),
+            moved_media: self.items.moved_media.clone(),
         }
     }
 
@@ -885,6 +888,17 @@ impl World<'_> {
             last_id: saved.last_id,
             ..Default::default()
         };
+        for (&id, &origin) in &saved.moved_media {
+            ensure!(
+                self.in_wave(2)
+                    && origin > 0
+                    && origin < id
+                    && id <= saved.last_id
+                    && !saved.moved_media.contains_key(&origin),
+                "invalid moved item records"
+            );
+            self.carry_records(id, origin);
+        }
         for rec in &saved.carried {
             ensure!(
                 rec.object.position.is_none(),

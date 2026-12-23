@@ -27,6 +27,10 @@ pub(super) struct OwnState {
     gun_condition: Option<GunCondition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fire_mode: Option<String>,
+    /// The imported files of a data drive or laptop, and what a mission log
+    /// says about them, stay under this id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    medium: Option<u64>,
 }
 
 impl OwnState {
@@ -43,6 +47,10 @@ impl OwnState {
                 && *self != Self::default()
                 && (!def.count_by_charges || !def.liquid && *self == only_native),
             "unexpected state of an ingredient"
+        );
+        ensure!(
+            self.medium.map_or(true, |id| id > 0),
+            "invalid medium of an ingredient"
         );
         if let Some(state) = &self.native {
             ensure!(
@@ -97,6 +105,7 @@ impl World<'_> {
             relic_turn: batch.relic_turn,
             gun_condition: self.items.ammo.condition.get(&id).copied(),
             fire_mode: self.items.ammo.modes.get(&id).cloned(),
+            medium: self.recorded_medium(id),
         };
         (state != OwnState::default()).then(|| Box::new(state))
     }
@@ -123,6 +132,35 @@ impl World<'_> {
             }
             if let Some(mode) = &state.fire_mode {
                 self.items.ammo.modes.insert(id, mode.clone());
+            }
+            if let Some(origin) = state.medium {
+                self.carry_records(id, origin);
+            }
+        }
+    }
+
+    /// The id under which imported files and mission logs know this item.
+    pub(in crate::world) fn medium(&self, id: u64) -> u64 {
+        self.items.moved_media.get(&id).copied().unwrap_or(id)
+    }
+
+    fn recorded_medium(&self, id: u64) -> Option<u64> {
+        let origin = self.medium(id);
+        let files = self.items.analysis_files.as_ref();
+        (self.items.native_tags.contains_key(&origin)
+            || files.is_some_and(|f| f.contains_key(&origin)))
+        .then_some(origin)
+    }
+
+    /// Give a new id the imported files of the medium it was before.
+    pub(in crate::world::items) fn carry_records(&mut self, id: u64, origin: u64) {
+        self.items.moved_media.insert(id, origin);
+        if let Some(tags) = self.items.native_tags.get(&origin).cloned() {
+            self.items.native_tags.insert(id, tags);
+        }
+        if let Some(files) = &mut self.items.analysis_files {
+            if let Some(&data) = files.get(&origin) {
+                files.insert(id, data);
             }
         }
     }

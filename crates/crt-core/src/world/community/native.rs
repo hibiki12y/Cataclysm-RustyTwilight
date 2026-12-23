@@ -228,7 +228,9 @@ impl World<'_> {
             .community
             .iter()
             .flat_map(|c| c.state.native_actions.values().flatten())
-            .filter(|a| matches!(a.event, Event::Analysis(drive) if drive == id))
+            .filter(|a| {
+                matches!(a.event, Event::Analysis(drive) if self.medium(drive) == self.medium(id))
+            })
             .count();
         used < usize::from(count)
     }
@@ -497,7 +499,7 @@ impl World<'_> {
                             .as_ref()
                             .and_then(|f| f.get(id))
                             .context("unknown BN analysis medium")?;
-                        let used = analyses.entry(*id).or_insert(0usize);
+                        let used = analyses.entry(self.medium(*id)).or_insert(0usize);
                         *used += 1;
                         q.status == QuestStatus::Completed
                             && *used <= usize::from(count)
