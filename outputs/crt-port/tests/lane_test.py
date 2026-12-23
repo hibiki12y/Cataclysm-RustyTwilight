@@ -285,6 +285,22 @@ class Lanes(unittest.TestCase):
             self.assertIn("RELEASES", after(rules, '("0.210.0", 3)', '("0.210.0", 3), ("0.211.0", 4)', package))
         self.assertIn("old.json", after(checkout / "crates/crt-core/tests/fixtures/old.json", "{}", "[]"))
 
+        def added(**files):
+            for name, text in files.items():
+                path = checkout / (f"tests/rusty_twilight/{name}.cpp" if text else f"crates/scripts/native_cases/{name}.py")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            sh("git", "add", "-A", cwd=checkout)
+            sh("git", "commit", "-qm", "try", cwd=checkout)
+            found = lane.guard(checkout, base)[0]
+            sh("git", "reset", "-q", "--hard", base, cwd=checkout)
+            return " ".join(found)
+        capture = 'TEST_CASE( "x", "[.][crt_native_eggs]" ) {}'
+        self.assertIn("native_cases/eggs.py", added(egg_test=capture))
+        self.assertIn("crt_native_eggs", added(eggs=""))
+        self.assertEqual(added(egg_test=capture, eggs=""), "")
+        self.assertEqual(added(egg_test=capture.replace("crt_native_", "")), "")
+
     def test_the_guard_on_the_real_trunk(self):
         """The guard must know the forms that the real code uses, and stay quiet about what is there. Take the sources of crt-port/trunk, change them as a package would and ask the guard."""
         archive = subprocess.run(["git", "-C", str(HERE.parents[2]), "archive", "crt-port/trunk", "crates"], capture_output=True)
@@ -314,11 +330,11 @@ class Lanes(unittest.TestCase):
 
         def added(file, old, new, package=True):
             text = (core / file).read_text()
-            self.assertIn(old, text, file)
+            self.assertTrue(old in text, f"{file} has no {old!r}")
             (core / file).write_text(text.replace(old, new, 1))
             return found(package)
 
-        rows = 'const PLAYED: &[(&str, u16)] = &[("pkill1", 2), '
+        rows = 'const PLAYED: &[(&str, u16)] = &['
         slot = "slots! {\n"
         impl = "struct New;\nimpl Slot for New {\n    fn wave(&self) -> u16 {\n        VALUE\n    }\n}\n" + slot
         rule = "struct R {\n    wave: u16,\n}\nfn new_rule(w: &World<'_>) -> bool {\n    ASK\n}\n"
@@ -377,7 +393,7 @@ class Lanes(unittest.TestCase):
 
 class Roles(unittest.TestCase):
     """The texts are filled in and obeyed at night without a second look, so a wrong name in them would stop every agent of a role."""
-    NAMES = "id ids title role attempt token lane x result finish brief gpt package measured findings previous base branch gate wave trunk repo root".split()
+    NAMES = "id ids title role attempt token lane x result finish brief gpt package measured findings previous base branch gate wave handed trunk repo root".split()
     EXTRA = {"build": "acceptance tests unplanned_files deviations left_out brief_findings", "review": "accept problems gpt", "confirm": "confirmed refuted",
              "train": "merged rejected conflicts", "play": "passed not_run failures", "capture": "captures", "settle": "changed open"}
     SAME = {"fix": "build", "second": "review"}
