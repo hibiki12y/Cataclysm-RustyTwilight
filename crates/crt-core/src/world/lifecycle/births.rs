@@ -1063,6 +1063,25 @@ mod tests {
         assert!(load(old, bad).is_err());
     }
 
+    /// A wait with no monster on the map takes hours in one stretch. From
+    /// wave 2 on it ends in the second in which a body rises in sight.
+    /// Earlier rules let all of the time pass.
+    #[test]
+    fn a_wait_ends_when_a_body_rises() {
+        let earlier = Wave::of_release("0.208.0").unwrap();
+        for (wave, waited) in [(Wave::CURRENT, REVIVAL), (earlier, u64::from(10 * HOUR))] {
+            let mut w = yard("man", Some(wave));
+            w.spawn_monster(at(6), "ghoul").unwrap();
+            assert!(w.kill_monster(1));
+            assert!(w.kill_monster(0));
+            w.advance_wait(10 * HOUR).unwrap();
+            assert_eq!(w.elapsed_moves(), waited, "{wave:?}");
+            assert_eq!(w.monsters().len(), 1);
+            let seen = (wave == Wave::CURRENT).then_some(super::super::Rising::Corpse);
+            assert_eq!(w.rising(), seen);
+        }
+    }
+
     /// Take one body through a change of species, a second one that restarts
     /// the wait, an ordinary revival and a call. Save after every step. The
     /// record must name each cause, and going on from a save must not differ.

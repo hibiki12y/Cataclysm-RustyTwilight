@@ -35,11 +35,12 @@ fn batch_menu_and_work_site_survive_a_file_rewrite() {
     let moved = crt.replay(&["--load", SAVE, "--replay", "d+", "--save", SAVE]);
     assert_eq!(moved["current_craft"], partial["current_craft"]);
     let finished = crt.replay(&["--load", SAVE, "--replay", "+a+>", "--save", SAVE]);
-    // Thirteen sticks weigh 22.1 kg and fill 16.25 l. Hands can hold 5 kg
-    // and 10 l at full speed, and a quarter of it remains at 1000 kg or 1000 l.
-    let load = (1. - 0.75 * 17.1 / 995.) * (1. - 0.75 * 6.25 / 990.);
+    // Thirteen sticks weigh 22.1 kg and fill 16.25 l, more than hands can
+    // hold at full speed (5 kg and 10 l). BN's
+    // workbench_crafting_speed_multiplier (src/crafting.cpp), run by itself
+    // on these numbers, gives 0.9824367: 63,515.5 moves instead of 62,400.
     let left = finished["craft_report"]["moves"].as_f64().unwrap();
-    assert!((left - (62_400. / load - 60_000.)).abs() < 10., "{left}");
+    assert!((left - (63_515.5 - 60_000.)).abs() < 10., "{left}");
     assert_eq!(finished["training"]["skills"]["fabrication"], 1);
     assert!(finished["current_craft"].is_null());
     let items = finished["craft_report"]["produced"].as_array().unwrap();

@@ -22,7 +22,7 @@ mod options;
 mod progress;
 mod underwater;
 mod vitamins;
-use super::{loot_zones::LootZones, World};
+use super::{loot_zones::LootZones, Ability, World};
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
     BodyPart, Calendar, Catalog,
@@ -50,6 +50,9 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) wave: Option<super::rules::Wave>,
+    /// BN `calendar_start`. Imports before 0.209.0 did not keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cataclysm: Option<i64>,
     #[serde(default, skip_serializing_if = "LootZones::is_empty")]
     loot_zones: LootZones,
     turn: u32,
@@ -188,10 +191,11 @@ struct Player {
     speed: Option<u16>,
     name: String,
     abs_pos: Option<[i32; 3]>,
-    str_max: u8,
-    dex_max: u8,
-    int_max: u8,
-    per_max: u8,
+    // Wider than an ability, so that a value out of range is refused by name.
+    str_max: i64,
+    dex_max: i64,
+    int_max: i64,
+    per_max: i64,
     profession: Option<String>,
     scenario: Option<String>,
     male: Option<bool>,
@@ -311,24 +315,14 @@ impl BnSave {
                 && !player.name.chars().any(char::is_control),
             "invalid BN player name"
         );
+        let ability =
+            |ability, value| super::survivor::check_ability(ability, value, &super::STATS);
         let stats = Attributes {
-            strength: player.str_max,
-            dexterity: player.dex_max,
-            intelligence: player.int_max,
-            perception: player.per_max,
+            strength: ability(Ability::Strength, player.str_max)?,
+            dexterity: ability(Ability::Dexterity, player.dex_max)?,
+            intelligence: ability(Ability::Intelligence, player.int_max)?,
+            perception: ability(Ability::Perception, player.per_max)?,
         };
-        ensure!(
-            [
-                stats.strength,
-                stats.dexterity,
-                stats.intelligence,
-                stats.perception
-            ]
-            .iter()
-            .all(|n| super::STATS.contains(n)),
-            "BN attributes must be in {:?}",
-            super::STATS
-        );
         let mut warnings = BTreeSet::from([
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
@@ -490,6 +484,7 @@ impl BnSave {
         Ok(Self {
             version,
             wave: Some(wave),
+            cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
             loot_zones: LootZones::default(),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
@@ -1084,6 +1079,7 @@ impl World<'_> {
         save.validate()?;
         let mut next = self.clone();
         next.adopt_wave(save)?;
+        next.cataclysm = save.cataclysm;
         next.import_loot_zones(&save.loot_zones);
         next.base_speed = save.base_speed;
         if save.includes_native_pet_feeding() {

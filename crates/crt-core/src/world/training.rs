@@ -1,5 +1,5 @@
 //! Connect paid actions and the world clock to character progression.
-use super::{Outcome, World, MOVES_PER_TURN};
+use super::{ailments::SavedAilments, Outcome, World, MOVES_PER_TURN};
 use crate::character::{CharacterProfile, Ledger, MoodRules, MoraleGain, Training};
 use anyhow::{ensure, Context, Result};
 
@@ -102,6 +102,7 @@ impl World<'_> {
         saved: &Training,
         initial: &Training,
         elapsed: u64,
+        ailments: Option<&SavedAilments>,
     ) -> Result<()> {
         let rules = MoodRules {
             data: self.map.catalog(),
@@ -110,6 +111,7 @@ impl World<'_> {
             moved: elapsed > 0,
             fungicide: self.fungal_infections_enabled(),
             pet_play: self.native_pet_play_enabled(),
+            doses: ailments.map(|saved| saved.doses().collect()),
         };
         if let Some(valid) = saved.mood_follows(initial, &rules) {
             ensure!(valid, "invalid mood entries");

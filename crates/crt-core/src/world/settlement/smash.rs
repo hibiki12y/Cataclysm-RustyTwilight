@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 
 use super::{index, overhead::Overhead, World};
 use crate::{
@@ -29,6 +30,18 @@ pub(super) const WAVE: u16 = 2;
 const LAYERS: usize = 26;
 /// BN `OVERMAP_DEPTH`. The rock below the deepest floor has no end.
 const DEPTH: i8 = 10;
+
+/// What came down during the last action.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Collapse {
+    /// The debris came down on the survivor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buried: bool,
+    /// It hit a vehicle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vehicle: bool,
+}
 
 /// What hits a tile.
 #[derive(Clone, Copy)]
@@ -125,6 +138,8 @@ impl<'a> World<'a> {
     /// placement and the permanent tile update commit together.
     pub fn bash_at(&mut self, p: Point) -> Result<bool> {
         self.work_square(p)?;
+        // What falls on the survivor must stay in the news of this action.
+        self.clear_action_feedback();
         let force = self.strength().saturating_add(
             self.weapon_instance()
                 .and_then(|id| self.weapon_condition(id))
@@ -135,7 +150,7 @@ impl<'a> World<'a> {
             return Ok(success);
         }
         self.noise(p, 95, self.elapsed_moves);
-        self.work(self.elapsed_cost(self.attack_cost()))?;
+        self.work_on(self.elapsed_cost(self.attack_cost()))?;
         Ok(success)
     }
 
@@ -477,6 +492,7 @@ impl<'a> World<'a> {
             return;
         };
         let Razed { lost, below } = self.raze(&spot, rolls);
+        self.collapsed();
         self.crush(&spot, rolls, hurts);
         self.cover_with_rubble(&spot);
         let gone = !self.cell_at(&spot).is_some_and(|c| supports(c.terrain));
@@ -629,8 +645,9 @@ impl<'a> World<'a> {
                 damage,
             });
         };
+        let buried = active && spot.at == self.player && !self.inside_vehicle();
         if active && spot.at == self.player {
-            if !self.inside_vehicle() {
+            if buried {
                 hurt(Victim::Survivor, rolls.below(41) as u16);
             }
         } else if let Some(n) = self.npc_in_zone(&spot.zone, spot.at) {
@@ -647,9 +664,23 @@ impl<'a> World<'a> {
             let damage = (rolls.below(26) as u32).saturating_sub(armor);
             hurt(Victim::Monster(m.spawn_index), damage as u16);
         }
-        if active && self.vehicle_at(spot.at).is_some() {
+        let vehicle = active && self.vehicle_at(spot.at).is_some();
+        if vehicle {
             hurt(Victim::Vehicle(spot.at), 100 + rolls.below(901) as u16);
         }
+        let news = self.collapsed();
+        news.buried |= buried;
+        news.vehicle |= vehicle;
+    }
+
+    /// The news of a collapse in this action.
+    fn collapsed(&mut self) -> &mut Collapse {
+        self.collapse.get_or_insert_with(Default::default)
+    }
+
+    /// What the last action brought down.
+    pub fn last_collapse(&self) -> Option<Collapse> {
+        self.collapse
     }
 
     fn actors(&self, zone: &str) -> &[Monster<'a>] {
@@ -775,6 +806,7 @@ impl<'a> World<'a> {
         let now = self.clock(&lower.zone);
         let parked = self.zones.parked.get_mut(&upper.zone)?;
         let mut actor = Arc::make_mut(parked).monsters.remove(i);
+        self.collapsed();
         let defense = self.monster_defenses(&actor);
         let armor = defense
             .as_ref()

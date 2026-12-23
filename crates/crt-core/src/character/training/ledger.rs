@@ -146,6 +146,9 @@ pub(crate) struct MoodRules<'a> {
     /// Whether this game has the taste of fungicide and the play with pets.
     pub fungicide: bool,
     pub pet_play: bool,
+    /// The timed effects that play started or changed, each with the time of
+    /// a dose. Nothing when play left the effects of the start alone.
+    pub doses: Option<Vec<(&'a str, u32)>>,
 }
 
 /// logarithmic_range: 1 at the start of the decay and 0 from its end on. The
@@ -567,7 +570,8 @@ impl Ledger {
     /// also passes for a survivor who has died.
     fn follows(&self, initial: &Self, rules: &MoodRules<'_>) -> bool {
         if !rules.moved {
-            return self == initial;
+            // A dose takes no time. `drugs_follow` judges the effects.
+            return self.entries == initial.entries;
         }
         let spent = seconds(rules.minutes);
         let old = |e: &Entry| {
@@ -601,18 +605,31 @@ impl Ledger {
         })
     }
 
-    fn drugs_follow(&self, initial: &Self, turns: u64) -> bool {
-        let turns = u32::try_from(turns).unwrap_or(u32::MAX);
+    /// Each effect has aged from the start or comes from a dose in play.
+    /// Only play ends one before its time.
+    fn drugs_follow(&self, initial: &Self, rules: &MoodRules<'_>) -> bool {
+        let turns = u32::try_from(rules.turns).unwrap_or(u32::MAX);
         let start = |d: &Drug| initial.drugs.iter().find(|old| old.effect == d.effect);
-        self.drugs.iter().all(|d| {
+        let aged = |d: &Drug| {
             start(d).is_some_and(|old| {
                 let spent = old.seconds.checked_sub(d.seconds);
                 spent.is_some_and(|n| n <= turns && old.after(n).as_ref() == Some(d))
             })
-        }) && initial
-            .drugs
-            .iter()
-            .all(|old| old.seconds <= turns || self.drugs.iter().any(|d| d.effect == old.effect))
+        };
+        let dosed = |d: &Drug| {
+            let mut doses = rules.doses.iter().flatten();
+            d.mood.is_some()
+                && d.mood.as_ref() == rules.data.effect_mood(&d.effect)
+                && doses.any(|&(id, seconds)| id == d.effect && d.seconds <= seconds)
+        };
+        let ended =
+            |old: &Drug| rules.doses.is_some() && rules.data.effect_rule(&old.effect).is_some();
+        self.drugs.iter().all(|d| aged(d) || dosed(d))
+            && initial.drugs.iter().all(|old| {
+                old.seconds <= turns
+                    || ended(old)
+                    || self.drugs.iter().any(|d| d.effect == old.effect)
+            })
     }
 }
 
@@ -657,6 +674,31 @@ impl Training {
             for (id, present) in Ledger::TEMPERS.into_iter().zip(has) {
                 ledger.set_temper(id, present);
             }
+        }
+    }
+
+    /// Take the seconds and the intensity that are left of an effect with a
+    /// mood, or nothing once play has ended it.
+    pub(crate) fn follow_drug(
+        &mut self,
+        effect: &str,
+        mood: &EffectMood,
+        left: Option<(u32, u16)>,
+    ) {
+        let Some(ledger) = &mut self.ledger else {
+            return;
+        };
+        let index = ledger.drugs.iter().position(|d| d.effect == effect);
+        let drug = left.map(|(seconds, intensity)| Drug {
+            effect: effect.to_owned(),
+            seconds,
+            intensity,
+            mood: Some(mood.clone()),
+        });
+        match (index, drug) {
+            (Some(i), Some(drug)) => ledger.drugs[i] = drug,
+            (Some(i), None) => drop(ledger.drugs.remove(i)),
+            (None, drug) => ledger.drugs.extend(drug),
         }
     }
 
@@ -757,7 +799,7 @@ impl Training {
     /// their own clock, which counts turns.
     pub(crate) fn mood_follows(&self, initial: &Self, rules: &MoodRules<'_>) -> Option<bool> {
         let (now, start) = (self.ledger.as_ref()?, initial.ledger.as_ref()?);
-        Some(now.follows(start, rules) && now.drugs_follow(start, rules.turns))
+        Some(now.follows(start, rules) && now.drugs_follow(start, rules))
     }
 
     pub(super) fn ledger_pet_play(&self) -> Option<u16> {

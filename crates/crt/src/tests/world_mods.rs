@@ -584,3 +584,39 @@ fn an_earlier_import_ignores_a_list_beside_it() {
     folder.write("mods.json", r#"["bn", "pride_flags"]"#);
     assert!(alone == play());
 }
+
+/// An ability that no survivor can have stops the import. The refusal must be
+/// in the language of the player and name the ability, the value and the
+/// range, also for a value that no byte can hold. Read such a save and
+/// translate the error.
+#[test]
+fn an_impossible_ability_is_refused_in_the_players_language() {
+    let folder = Folder::new();
+    let path = folder.0.join("test.sav");
+    for (field, value, ko, en) in [
+        ("str_max", 0, "힘", "strength"),
+        ("dex_max", -1, "민첩", "dexterity"),
+        ("int_max", 101, "지능", "intelligence"),
+        ("per_max", 300, "지각", "perception"),
+    ] {
+        let mut player = json!({"name":"Kai","str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+            "stamina":8000});
+        player[field] = json!(value);
+        let save = json!({"turn":43200,"player":player});
+        fs::write(&path, format!("# version 30\n{save}")).unwrap();
+        for (language, expected) in [
+            (
+                Language::Ko,
+                format!("{ko}은 1부터 100까지여야 합니다. 주어진 값: {value}"),
+            ),
+            (
+                Language::En,
+                format!("{en} must be from 1 to 100, not {value}"),
+            ),
+        ] {
+            let refused = crt_core::BnSave::load(&path, catalog()).unwrap_err();
+            let shown = format!("{:#}", compat::translate(refused, language));
+            assert_eq!(shown, format!("{}: {expected}", path.display()));
+        }
+    }
+}

@@ -275,7 +275,8 @@ fn escape_pulp_and_butcher_use_the_selected_body() {
         s.replay("@c").unwrap();
         screens(&s, |lang, screen| {
             assert!(
-                screen.contains(lang.text("시체", "Corpses")) && screen.contains("mon_zombie"),
+                screen.contains(lang.text("시체", "Corpses"))
+                    && screen.contains(lang.text("좀비", "Zombie")),
                 "{screen}"
             )
         });
@@ -926,7 +927,8 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     });
     session.replay("e3").unwrap();
     screens(&session, |lang, screen| {
-        assert!(screen.contains("badpoison ×1  5.00s"), "{screen}");
+        let poisoned = lang.text("심한 중독 ×1  5.00s", "Badly Poisoned ×1  5.00s");
+        assert!(screen.contains(poisoned), "{screen}");
         assert!(
             screen.contains(lang.text("내성 적용", "Resisted")),
             "{screen}"
@@ -946,7 +948,8 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     });
     session.replay("e13").unwrap();
     screens(&session, |lang, screen| {
-        assert!(screen.contains("teargas ×1  5.00s"), "{screen}");
+        let gas = lang.text("최루 가스 ×1  5.00s", "Tear gas ×1  5.00s");
+        assert!(screen.contains(gas), "{screen}");
         assert!(
             screen.contains(lang.text("발생 가능 기침", "Possible Cough")),
             "{screen}"
@@ -1003,7 +1006,7 @@ fn effects_from_play_are_listed_in_a_new_campaign() {
     shows(
         &session,
         &[
-            ("paralyzepoison ×4  70.00s", "paralyzepoison ×4  70.00s"),
+            ("둔해짐 ×4  70.00s", "Slowed ×4  70.00s"),
             ("민첩-1", "DEX-1"),
             ("속도-20", "Speed-20"),
             ("전신", "Whole body"),
@@ -1013,14 +1016,15 @@ fn effects_from_play_are_listed_in_a_new_campaign() {
     shows(
         &session,
         &[
-            ("pkill1 ×1  40.00s", "pkill1 ×1  40.00s"),
+            ("진통제 ×1  40.00s", "Painkillers ×1  40.00s"),
             ("발생 가능 진통", "Possible Pain relief"),
         ],
     );
     session.mission.world.advance_time(7_100).unwrap();
     assert_eq!(session.mission.world.native_modifiers().count(), 0);
-    screens(&session, |_, screen| {
-        assert!(!screen.contains("pkill1"), "{screen}");
+    screens(&session, |lang, screen| {
+        let gone = lang.text("진통제", "Painkillers");
+        assert!(!screen.contains(gone), "{screen}");
     });
 }
 
@@ -1167,6 +1171,14 @@ fn standoff(resident: &str) -> Mission<'static> {
     game
 }
 
+/// The English lines that the last action gives the message log.
+fn blow_lines(s: &Session) -> Vec<String> {
+    let news = crate::view::messages::news(s, true, false);
+    news.iter()
+        .map(|message| message.text(Language::En).to_owned())
+        .collect()
+}
+
 /// Strike a bandit with a real key press. The map line and both pages of the
 /// log name the resident, and the log says that such a blow needs no roll.
 #[test]
@@ -1180,6 +1192,14 @@ fn a_fight_with_a_resident_names_both_sides() {
             break;
         }
     }
+    // The message log names the bandit for its own blow too.
+    let blows = blow_lines(&s);
+    assert!(
+        blows
+            .iter()
+            .any(|line| line.ends_with(&format!("HP  {name}"))),
+        "{blows:?}"
+    );
     screens(&s, |lang, screen| {
         let line = format!("{}  {name}", lang.text("명중", "Hit"));
         assert!(screen.contains(&line), "{line} missing in {screen}");
@@ -1197,9 +1217,10 @@ fn a_fight_with_a_resident_names_both_sides() {
     }
 }
 
-/// A turret fires out of the dark end of the hall. The log shows only the
-/// wound. Take the mark off the same shot, and the log gives the name, gun and
-/// place as before. Give it a car as its target, and the log names the car.
+/// A turret fires out of the dark end of the hall. The combat page and the
+/// message log call it an unseen attacker. Take the mark off the same shot, and
+/// both give its name, and the page the gun and place too. Give it a car as its
+/// target, and the log names the car.
 #[test]
 fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
     let mut game = standoff("survivor_camper");
@@ -1259,6 +1280,60 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
             assert!(page.contains(text), "{text} missing in {page}");
         }
     }
+    // The log follows the same rule, also while another turret of the kind
+    // stands beside the survivor in plain sight.
+    let told = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut save = saved.clone();
+        edit(&mut save["combat"]["report"]["attacks"][0]);
+        let mut game = standoff("survivor_camper");
+        place(&mut game.world);
+        game.world
+            .restore_snapshot(&serde_json::from_value(save).unwrap(), |_| unreachable!())
+            .unwrap();
+        game.world
+            .spawn_monster(Point { x: 12, y: 8 }, "mon_turret_light")
+            .unwrap();
+        blow_lines(&Session::new(game))
+    };
+    let lines = told(&|_| {});
+    assert!(
+        lines.iter().any(|l| l.ends_with("Unseen attacker")),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("light turret")),
+        "{lines:?}"
+    );
+    let lines = told(&show);
+    assert!(
+        lines.iter().any(|l| l.ends_with("HP  light turret")),
+        "{lines:?}"
+    );
+    // The same holds for the line of a special attack. Say that a zombie in
+    // the dark bit, while another zombie stands in sight.
+    let special = |unseen: bool| {
+        let mut game = standoff("survivor_camper");
+        place(&mut game.world);
+        let mut save = saved.clone();
+        save["tactics"]["last"] = "bite".into();
+        save["tactics"]["last_attacker"] = "mon_zombie".into();
+        let blow = &mut save["combat"]["report"]["attacks"][0];
+        blow["attacker"] = serde_json::json!({"monster":"mon_zombie"});
+        blow["unseen_attacker"] = unseen.into();
+        blow.as_object_mut().unwrap().remove("trajectory");
+        game.world
+            .restore_snapshot(&serde_json::from_value(save).unwrap(), |_| unreachable!())
+            .unwrap();
+        game.world
+            .spawn_monster(Point { x: 12, y: 8 }, "mon_zombie")
+            .unwrap();
+        blow_lines(&Session::new(game))
+    };
+    let named = |lines: &[String]| lines.iter().any(|l| l.starts_with("Bite  "));
+    let lines = special(false);
+    assert!(named(&lines), "{lines:?}");
+    let lines = special(true);
+    assert!(!named(&lines), "{lines:?}");
     for (lang, page) in open(&|_| {}) {
         let line = lang.text("보이지 않는 공격자 → 생존자", "Unseen attacker → You");
         for text in [line, &damage.to_string()] {

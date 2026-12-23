@@ -41,6 +41,15 @@ impl NativeStates {
         self.0.insert(id, Arc::new(state));
     }
 
+    /// Shorten the fuse of a lit item. Nothing changes without one.
+    fn burn(&mut self, id: u64, left: u16) {
+        if let Some(state) = self.0.get_mut(&id) {
+            if state.fuse.is_some_and(|fuse| left < fuse) {
+                Arc::make_mut(state).fuse = Some(left);
+            }
+        }
+    }
+
     pub(super) fn remove(&mut self, id: u64) {
         self.0.remove(&id);
     }
@@ -77,7 +86,9 @@ fn row_ended(row: &StartingItem, item: &str, turn: u64) -> bool {
 
 /// Whether this row or something inside it was lit with this fuse.
 fn row_burns(row: &StartingItem, fuse: u16) -> bool {
-    row.native.as_ref().is_some_and(|s| s.fuse == Some(fuse))
+    row.native
+        .as_ref()
+        .is_some_and(|s| s.fuse.is_some_and(|n| n >= fuse))
         || row.contents.iter().any(|it| row_burns(it, fuse))
 }
 
@@ -106,6 +117,10 @@ impl World<'_> {
     }
 
     /// Every item that BN had lit, with the turns left in the save.
+    pub(in crate::world) fn burn_fuse(&mut self, id: u64, left: u16) {
+        self.items.native.burn(id, left);
+    }
+
     pub(in crate::world) fn lit_items(&self) -> impl Iterator<Item = (u64, u16)> + '_ {
         let states = self.items.native.0.iter();
         states.filter_map(|(&id, state)| Some((id, state.fuse?)))

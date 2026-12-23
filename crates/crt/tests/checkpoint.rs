@@ -18,6 +18,8 @@ mod crafting;
 mod direct;
 #[path = "checkpoint/flames.rs"]
 mod flames;
+#[path = "checkpoint/guides.rs"]
+mod guides;
 #[path = "checkpoint/homestead.rs"]
 mod homestead;
 #[path = "checkpoint/levels.rs"]

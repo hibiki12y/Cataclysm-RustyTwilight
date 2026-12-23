@@ -11,6 +11,7 @@ mod console;
 mod containers;
 mod crafting;
 mod diary;
+mod effects;
 mod encounter;
 mod events;
 mod flames;
@@ -122,6 +123,17 @@ impl Language {
             BodyPart::LegR => self.text("오른다리", "R leg"),
         }
     }
+}
+
+/// The parts of a report on the notice line.
+struct ReportWords {
+    text: String,
+    ink: u8,
+    faded: String,
+    wound: String,
+    guard: String,
+    /// Columns for `text`.
+    room: usize,
 }
 
 pub struct View {
@@ -671,7 +683,7 @@ impl View {
                 .gun_warning(game, cols)
                 .or_else(|| self.flame_line(game, cols))
                 .or_else(|| self.temporary_ally(game, cols))
-                .or_else(|| self.action_line(game, cols));
+                .or_else(|| self.action_line(session, cols));
             // Pursuers stay on this row for many steps. Leave them beside it.
             match (news, self.owned_ground(game, cols)) {
                 (Some(news), Some(owner))
@@ -706,9 +718,24 @@ impl View {
 
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
-    fn action_line(&self, game: &Mission, cols: u16) -> Option<String> {
+    fn action_line(&self, session: &Session, cols: u16) -> Option<String> {
+        let game = &session.mission;
+        if let Some(rising) = self.rising_line(game) {
+            // It can be why a work stopped. Name both if the row has room.
+            let mut line = format!("  {rising}");
+            let work = self.tactics_feedback(game, usize::from(cols).saturating_sub(2));
+            if let Some(work) = work.map(|text| format!("  {text}")) {
+                if line.width() + work.width() <= usize::from(cols) {
+                    line.push_str(&work);
+                }
+            }
+            return Some(self.paint(DANGER, fit_name(&line, usize::from(cols))));
+        }
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(format!("  {feedback}"));
+        }
+        if let Some(line) = self.collapse_line(game, cols) {
+            return Some(line);
         }
         if let Some(feedback) = self.vehicle_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(self.paint(WATER, format!("  {feedback}")));
@@ -786,7 +813,7 @@ impl View {
         {
             // News of the action comes first. A storm is noted behind this line.
             return (!game.phase.finished())
-                .then(|| self.timed_event_line(game, cols))
+                .then(|| self.timed_event_line(session, cols))
                 .flatten();
         }
         let mut names = String::new();
@@ -892,12 +919,11 @@ impl View {
         }
     }
 
-    fn message(&self, session: &Session, cols: u16) -> String {
+    /// The hit that the survivor took and the damage that was blocked.
+    fn hurt(&self, game: &Mission) -> (String, String) {
         let tr = |ko, en| self.language.text(ko, en);
-        let game = &session.mission;
-        let longer_weapon = tr("사거리가 긴 무기를 드세요.", "Wield a longer weapon.");
         let taken = game.world.damage_taken();
-        let mut wound = if taken > 0 {
+        let wound = if taken > 0 {
             format!("  {} -{taken} HP", tr("피격", "You"))
         } else {
             String::new()
@@ -908,6 +934,60 @@ impl View {
         } else {
             String::new()
         };
+        (wound, guard)
+    }
+
+    /// The words of a report beside its additions, and the columns that are
+    /// left for them. None without a report.
+    fn report_words(&self, session: &Session, cols: u16) -> Option<ReportWords> {
+        let report = session.report.as_ref()?;
+        let game = &session.mission;
+        let since = session.action_start() / u64::from(MOVES_PER_TURN);
+        let faded = self.faded(game, since).unwrap_or_default();
+        let (mut wound, guard) = self.hurt(game);
+        let text = plain(&report.line(self.language));
+        let room = usize::from(cols).saturating_sub(1 + faded.width());
+        let taken = game.world.damage_taken();
+        if taken > 0 && text.width() + wound.width() + guard.width() > room {
+            wound = format!("  @-{taken}");
+        }
+        Some(ReportWords {
+            room: room.saturating_sub(wound.width() + guard.width()),
+            ink: report.tone().ink(),
+            text,
+            faded,
+            wound,
+            guard,
+        })
+    }
+
+    /// What of a long report does not fit on the notice line of a list. The
+    /// list shows it above its rows, so the result of an action is whole.
+    fn report_rest(&self, session: &Session, cols: u16) -> Vec<String> {
+        let world = &session.mission.world;
+        if session.notice.is_some() || !world.active_explosives().is_empty() {
+            return Vec::new();
+        }
+        let Some(words) = self.report_words(session, cols) else {
+            return Vec::new();
+        };
+        if words.text.width() <= words.room {
+            return Vec::new();
+        }
+        let head = panels::wrap(&words.text, words.room).swap_remove(0);
+        let rest = words.text[head.len()..].trim_start();
+        let width = usize::from(cols.saturating_sub(2));
+        let mut lines = panels::wrap(rest, width);
+        lines.truncate(3);
+        lines
+    }
+
+    fn message(&self, session: &Session, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let longer_weapon = tr("사거리가 긴 무기를 드세요.", "Wield a longer weapon.");
+        let taken = game.world.damage_taken();
+        let (mut wound, guard) = self.hurt(game);
         let wounds = |hit: &str| {
             let mut result = String::new();
             if !hit.is_empty() {
@@ -1041,17 +1121,24 @@ impl View {
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
         let faded = self.faded(game, since).unwrap_or_default();
         // Like an outcome: a danger comes first. Vanished items and wounds are added.
-        if let Some(report) = &session.report {
-            let text = plain(&report.line(self.language));
-            let room = usize::from(cols).saturating_sub(1 + faded.width());
-            if taken > 0 && text.width() + wound.width() + guard.width() > room {
-                wound = format!("  @-{taken}");
-            }
-            let text = fit_name(&text, room.saturating_sub(wound.width() + guard.width()));
-            let text = self.paint(report.tone().ink(), text);
-            let faded = Some(faded).filter(|text| !text.is_empty());
+        if let Some(words) = self.report_words(session, cols) {
+            // A list shows the rest of a long text in the lines below.
+            let text = if session.mode == Mode::Panel && words.text.width() > words.room {
+                panels::wrap(&words.text, words.room).swap_remove(0)
+            } else {
+                fit_name(&words.text, words.room)
+            };
+            let text = self.paint(words.ink, text);
+            let faded = Some(words.faded).filter(|text| !text.is_empty());
             let faded = faded.map_or_else(String::new, |text| self.paint(AMBER, text));
-            return format!("{text}{faded}{}", wounds(&wound));
+            let mut hit = String::new();
+            if !words.wound.is_empty() {
+                hit.push_str(&self.paint(DANGER, &words.wound));
+            }
+            if !words.guard.is_empty() {
+                hit.push_str(&self.paint(WATER, &words.guard));
+            }
+            return format!("{text}{faded}{hit}");
         }
         if session.mode == Mode::Move
             && !game.phase.finished()
@@ -1516,26 +1603,26 @@ impl View {
             .saturating_sub(height / 2)
             .min(map.height() - height);
         // Use the same visibility test for the map and the nearest enemy readout.
+        // With senses, the readout also covers what the survivor sees beyond the
+        // drawn map, as the news of the last action does. Without them sight
+        // has no range, and only what is drawn counts as in view.
+        let listed = |p: Point| {
+            game.world.senses_enabled()
+                || (left..left + width).contains(&p.x) && (top..top + height).contains(&p.y)
+        };
         let visible: Vec<_> = game
             .world
             .monsters()
             .iter()
             .filter(|z| {
-                z.position != player
-                    && (left..left + width).contains(&z.position.x)
-                    && (top..top + height).contains(&z.position.y)
-                    && game.world.can_see(z.position)
+                z.position != player && listed(z.position) && game.world.can_see(z.position)
             })
             .collect();
         let foes: Vec<_> = game
             .world
             .npcs()
             .filter(|n| n.alive() && n.hostile && n.zone == game.world.active_zone())
-            .filter(|n| {
-                (left..left + width).contains(&n.position.x)
-                    && (top..top + height).contains(&n.position.y)
-                    && game.world.can_see(n.position)
-            })
+            .filter(|n| listed(n.position) && game.world.can_see(n.position))
             .collect();
         let panel = match (sight, &game.valley) {
             (Some(sight), _) => self.aim_sidebar(game, sight),
@@ -1926,8 +2013,8 @@ impl View {
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(
-                        " M 지역 지도   I 소지품   [;] 상세 정보",
-                        " M overmap   I inventory   [;] Item details",
+                        " M 지역 지도   I 소지품   [;] 상세 정보   [\\] 기록",
+                        " M overmap   I inventory   [;] Item details   [\\] Log",
                     )
                     .into(),
                 );
@@ -1947,10 +2034,11 @@ impl View {
                 );
             } else if game.phase.finished() && game.world.injuries().is_some() {
                 lines.push(format!(
-                    " {}  {} s   {}",
+                    " {}  {} s   {}   {}",
                     tr("소요 시간", "Elapsed"),
                     seconds(game.world.elapsed_moves()),
-                    tr("[;] 소지품 상세", "[;] Item details")
+                    tr("[;] 소지품 상세", "[;] Item details"),
+                    tr("[\\] 기록", "[\\] Log")
                 ));
                 lines.push(
                     if game.world.combat_enabled() {

@@ -35,6 +35,12 @@ impl View {
         if let Some(damage) = world.wreck_damage(it.id) {
             return format!("{} {damage}", self.language.text("손상", "wear"));
         }
+        // A burning charge has no uses left to count, only its time.
+        if world.fuse_burning(it.id) {
+            if let Some(blast) = world.charge_stats(it.id) {
+                return format!("{}s", blast.fuse);
+            }
+        }
         if world.caged_cat(it.id).is_some() {
             return self.language.text("고양이 1마리", "1 cat").into();
         }

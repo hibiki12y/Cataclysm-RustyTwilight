@@ -102,9 +102,9 @@ impl Inventory<'_> {
         } else if row.active && (def.flags.contains("BOMB") || data.timed_blast(row.kind).is_some())
         {
             self.warnings.insert(format!(
-                "A lit {} will not go off, because this game has no rule for its \
+                "The {} will not go off, because this game has no rule for its \
                  gas, fire or flash. Its remaining fuse was dropped.",
-                row.id
+                row.def.name
             ));
         } else if row.active && def.use_actions.contains("CABLE_ATTACH") {
             self.warnings

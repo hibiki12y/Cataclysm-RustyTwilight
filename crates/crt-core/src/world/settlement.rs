@@ -40,6 +40,7 @@ pub use activities::BuildActivity;
 pub use construction::BuildReport;
 pub use crops::{Crop, CropStage};
 pub use grid::GridPower;
+pub use smash::Collapse;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
@@ -533,6 +534,14 @@ impl<'a> World<'a> {
         self.reset_aim();
         self.running = false;
         self.advance_time(moves)
+    }
+
+    /// Like [`Self::work`] for work whose result is already in the news of
+    /// this action.
+    pub(super) fn work_on(&mut self, moves: u32) -> Result<()> {
+        self.reset_aim();
+        self.running = false;
+        self.advance_after(moves)
     }
 
     /// Resolve liquid sources in the same order as BN map::water_from.

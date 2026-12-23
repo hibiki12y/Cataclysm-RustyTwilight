@@ -2,7 +2,7 @@
 //! tests/rusty_twilight/sm_morale_ledger_test.cpp.
 use crt_core::{
     character::{CharacterProfile, MoraleGain, MoraleSource, MoraleSubject},
-    Action, BnSave, Catalog, MapSpec, Outcome, Point, Survivor, Wave, World,
+    Action, BnSave, Catalog, Dose, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -531,6 +531,35 @@ fn drunkenness_holds_its_entry_until_it_wears_off() {
     changed["actors"]["ledger"]["drugs"][0]["mood"]["base"] = json!(90_000);
     let changed: BnSave = serde_json::from_value(changed).unwrap();
     assert!(bare().import_bn_save(&changed).is_err());
+}
+
+/// Play can end a drug or give one. Its entry in the mood goes and comes with
+/// it, and the game saved then opens again. A forged clock is still refused.
+#[test]
+fn the_entry_of_a_drug_follows_play() {
+    let mut raw = player(json!([]));
+    effect(&mut raw, "drunk", 15000, 3);
+    let start = game(&parse(&raw).unwrap());
+    let mut w = start.clone();
+    wait(&mut w, 1);
+    assert!(points(&w, "morale_drunk").is_some());
+    assert!(w.end_effect("drunk", None).unwrap());
+    assert_eq!((points(&w, "morale_drunk"), level(&w)), (None, 0));
+    w = resume(&start, &w);
+    let dose = Dose {
+        id: "meth",
+        seconds: 600,
+        ..Dose::default()
+    };
+    w.take_dose(dose).unwrap();
+    assert!(points(&w, "morale_high").is_some());
+    w = resume(&start, &w);
+    let mut longer = state(&w);
+    longer["training"]["ledger"]["drugs"][0]["seconds"] = json!(1_000_000);
+    assert!(load(&start, &longer).is_err());
+    wait(&mut w, 11);
+    assert_eq!(points(&w, "morale_high"), None);
+    resume(&start, &w);
 }
 
 /// Prozac keeps a quarter of a bad mood. Its reaction leaves a quarter of a

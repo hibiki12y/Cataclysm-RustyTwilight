@@ -69,8 +69,9 @@ pub struct VehicleReport {
 impl World<'_> {
     /// A closing metal door damages the contacted mount through the same
     /// path as a collision, including battery limits and stopping the engine.
+    /// The answer is whether a vehicle stands there.
     pub(in crate::world) fn gate_impact(&mut self, at: Point, damage: u16) -> bool {
-        let Some(mut vehicle) = self.vehicle_at(at).cloned() else {
+        let Some(vehicle) = self.vehicle_at(at) else {
             return false;
         };
         let index = vehicle
@@ -78,14 +79,8 @@ impl World<'_> {
             .iter()
             .position(|p| vehicle.position(p.offset) == Some(at))
             .expect("occupied mount");
-        let data = self.fleet.as_ref().expect("occupied garage").data.clone();
-        self.crash_vehicle(&mut vehicle, &data, index, damage);
         let id = vehicle.id;
-        *self.vehicle_mut(id) = vehicle;
-        self.reconcile_vehicle_power();
-        self.refresh_vehicle_sight();
-        self.refresh_senses();
-        self.settle_broken_parts();
+        self.crash_mount(id, index, damage);
         true
     }
 

@@ -116,6 +116,7 @@ const HELP: &str =
                    and press A to deploy. Choose a free adjacent square. Drones
                    place themselves. Robots take compatible loose ammo even if
                    they turn hostile. Blocked placements cost nothing.
+                   Press ) for the zone manager: loot and work zones.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.

@@ -52,6 +52,8 @@ pub struct ItemUse<'a> {
     pub label: &'a str,
     /// Why it cannot be used now.
     pub denial: Option<UseDenial>,
+    /// BN can turn the result back into this item, but no use here can.
+    pub one_way: bool,
 }
 
 /// BN's reasons to refuse, and those that only CRT has.
@@ -126,6 +128,37 @@ impl<'a> World<'a> {
         }
     }
 
+    fn one_way(&self, from: Item, action: &UseAction) -> bool {
+        let UseRule::Transform(rule) = &action.rule else {
+            return false;
+        };
+        let Some(to) = self.transform_target(from, rule) else {
+            return false;
+        };
+        let data = self.map.catalog();
+        if !data.transforms_into(self.item_id(to), self.item_id(from)) {
+            return false;
+        }
+        // Follow the uses that are offered, as far as they lead.
+        let mut reached = vec![to];
+        let mut at = 0;
+        while let Some(&kind) = reached.get(at) {
+            at += 1;
+            for (_, action) in self.uses_of(kind).into_iter().flatten() {
+                let UseRule::Transform(rule) = &action.rule else {
+                    continue;
+                };
+                let next = self.use_rule(action).and(self.transform_target(kind, rule));
+                match next {
+                    Some(next) if next == from => return false,
+                    Some(next) if !reached.contains(&next) => reached.push(next),
+                    _ => {}
+                }
+            }
+        }
+        true
+    }
+
     /// Every use that CRT knows of the carried items, in the order of their
     /// ids. One that is impossible now says why.
     pub fn item_uses(&self) -> Vec<ItemUse<'a>> {
@@ -144,6 +177,7 @@ impl<'a> World<'a> {
                         action,
                         label: action.label.as_deref().unwrap_or(rule.label),
                         denial: self.attempt(item, action)?.err(),
+                        one_way: self.one_way(batch.kind, action),
                     })
                 })
             })

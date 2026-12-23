@@ -61,6 +61,44 @@ fn tells(game: &Session) -> bool {
     told[0]
 }
 
+/// The panel beside the map names no monster.
+fn panel_is_empty(game: &Session) -> bool {
+    let empty = |lang: Language| {
+        let none = lang.text("보이는 몬스터 없음", "No monsters in view");
+        [(MIN_COLS, MIN_ROWS), (80, 24)]
+            .map(|(cols, rows)| sized_frame(game, lang, cols, rows).contains(none))
+    };
+    [empty(Language::Ko), empty(Language::En)].contains(&[true, true])
+}
+
+/// The eyebot of seed 42 can come down far away but in sight, beyond the
+/// squares that the map draws. The panel must still name it then: the news
+/// and the panel use the same view. Search until one lands that far.
+#[test]
+fn the_panel_names_an_eyebot_beyond_the_drawn_map() {
+    let mut game = start(CampaignRules::default());
+    for _ in 0..40 {
+        let world = &mut game.mission.world;
+        world.schedule_event(TimedEventKind::Wanted, 1800).unwrap();
+        while game.mission.world.event_queued(TimedEventKind::Wanted) {
+            game.key('.').unwrap();
+        }
+        let world = &game.mission.world;
+        let here = world.player();
+        let mut seen = world
+            .monsters()
+            .iter()
+            .filter(|m| world.can_see(m.position));
+        // The map of the widest of these screens reaches 12 squares to a side.
+        let far = seen.clone().all(|m| m.position.x.abs_diff(here.x) > 12);
+        if seen.next().is_some() && far {
+            assert!(!panel_is_empty(&game));
+            return;
+        }
+    }
+    panic!("no eyebot came down beyond the drawn map");
+}
+
 /// Wait through one search after another until an eyebot comes down in view.
 /// Save in the middle of each search and right after it: the resumed game
 /// must get the same robot, not a second one, and tell the same news. The
@@ -92,6 +130,41 @@ fn an_eyebot_in_view_is_told_in_both_languages() {
         }
     }
     assert!(told);
+    game.key('.').unwrap();
+    assert!(!tells(&game));
+}
+
+/// Lists report in their own words and leave no plain outcome. Work through
+/// a list until an eyebot comes down in view. The row under the map and the
+/// message log must still tell of it, and the next action takes it away.
+#[test]
+fn an_action_with_its_own_report_still_tells_of_the_eyebot() {
+    let mut game = start(CampaignRules::default());
+    let logged = |game: &Session| {
+        let rows = game.history.rows();
+        rows.filter(|(_, entry)| entry.message.text(Language::En).trim() == NEWS.1)
+            .count()
+    };
+    let mut told = false;
+    for _ in 0..40 {
+        let world = &mut game.mission.world;
+        world.schedule_event(TimedEventKind::Wanted, 1800).unwrap();
+        for _ in 0..100 {
+            if !game.mission.world.event_queued(TimedEventKind::Wanted) {
+                break;
+            }
+            game.replay("{test-list:0:e}").unwrap();
+            assert_eq!(game.mission.last, None);
+        }
+        assert!(!game.mission.world.event_queued(TimedEventKind::Wanted));
+        if game.mission.world.timed_event_report().is_some() {
+            told = true;
+            break;
+        }
+    }
+    assert!(told);
+    assert!(tells(&game));
+    assert_eq!(logged(&game), 1);
     game.key('.').unwrap();
     assert!(!tells(&game));
 }

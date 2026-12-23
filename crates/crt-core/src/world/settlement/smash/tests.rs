@@ -2,7 +2,11 @@
 use std::{path::Path, sync::OnceLock};
 
 use super::*;
-use crate::{map::NativeFloor, Calendar, Catalog, Direction, Map, Survivor, Wave};
+use crate::{
+    character::{CorpseState, NativeItemState, StartingItem},
+    map::NativeFloor,
+    Calendar, Catalog, Direction, Map, Survivor, Wave,
+};
 
 const TARGET: Point = Point { x: 2, y: 1 };
 
@@ -221,6 +225,55 @@ fn a_falling_floor_hurts_a_resident() {
     assert!(hurt > 0);
 }
 
+/// A blow of the survivor spends its time after the roof has come down. The
+/// news of the collapse and the lost health must still be there afterwards,
+/// after a load, and also when the blow kills and no time passes. Stand
+/// under the floor beside a wall and strike it with many dice.
+#[test]
+fn a_falling_floor_is_news_of_the_blow() {
+    let strong = |rolls| {
+        let mut w = room(rolls);
+        w.survivor.as_mut().unwrap().strength = 100;
+        w
+    };
+    let struck = |rolls, hp: Option<u16>| {
+        let mut w = strong(rolls);
+        w.player = BESIDE;
+        if let Some(hp) = hp {
+            w.hp = hp;
+        }
+        // Harm of an earlier action is no news of this one.
+        w.damage_taken = 7;
+        let whole = w.hp;
+        let broke = w.bash_at(TARGET).unwrap();
+        (w, whole, broke)
+    };
+    let (mut hurt, mut killed) = (0, 0);
+    for rolls in 1..=300 {
+        let (w, whole, broke) = struck(rolls, None);
+        if !broke {
+            continue;
+        }
+        let buried = w.map.at(BESIDE).unwrap().furniture.is_some();
+        assert_eq!(w.last_collapse().is_some_and(|c| c.buried), buried);
+        assert_eq!(w.damage_taken(), whole - w.hp);
+        assert!(w.elapsed_moves() > 0);
+        if w.damage_taken() == 0 {
+            continue;
+        }
+        hurt += 1;
+        reload(&w, strong(rolls));
+        let (dead, ..) = struck(rolls, Some(1));
+        if dead.hp == 0 {
+            assert_eq!(dead.elapsed_moves(), 0);
+            assert_eq!(dead.damage_taken(), 1);
+            assert!(dead.last_collapse().is_some_and(|c| c.buried));
+            killed += 1;
+        }
+    }
+    assert!(hurt > 0 && killed > 0, "{hurt} {killed}");
+}
+
 /// The part of a vehicle that stands under a falling floor takes the damage,
 /// and the others stay as they were.
 #[test]
@@ -241,6 +294,8 @@ fn a_falling_floor_dents_the_vehicle_below() {
         }
         let dent = before.parts != after.parts;
         assert_eq!(dent, fell);
+        // The news of the blow names the hit on the vehicle.
+        assert_eq!(w.last_collapse().is_some_and(|c| c.vehicle), fell);
         dented += u32::from(dent);
         if dent {
             reload(&w, room(rolls));
@@ -285,5 +340,50 @@ fn the_body_of_a_parent_keeps_its_floor() {
         assert_eq!(w.corpses().any(|c| c.position == TARGET), falls, "{kind}");
         let tile = w.zone_map("above").unwrap().at(TARGET).unwrap();
         assert_eq!(tile.terrain.id == "t_open_air", falls, "{kind}");
+    }
+}
+
+/// A BN save can leave a body on a floor above the survivor. Its record stays
+/// on that map, so the floor under it must not open: the body would hang in
+/// the air. The tile opens in the same scene without the body.
+#[test]
+fn a_body_from_a_bn_save_keeps_its_floor() {
+    let floor = |target: &str, z: i32| {
+        let mut w = yard(target, Wave::CURRENT);
+        w.map.native = Some(Arc::new(native([0, 0, z])));
+        w.map.set_elevation(z as i8);
+        w
+    };
+    for body in [true, false] {
+        let mut above = floor("t_flat_roof", 1);
+        above.set_survivor(Survivor::new(checkout())).unwrap();
+        above.enable_injuries().unwrap();
+        above.enable_combat().unwrap();
+        above.enable_monster_tactics().unwrap();
+        above.enable_advanced_tactics().unwrap();
+        if body {
+            let state = NativeItemState {
+                corpse: Some(CorpseState {
+                    monster: "mon_zombie".into(),
+                    age: 3600,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let item = StartingItem {
+                id: "corpse".into(),
+                count: 1,
+                native: Some(state),
+                ..Default::default()
+            };
+            above.place_bn_stack(TARGET, &[item]).unwrap();
+        }
+        above.enable_lifecycle(5).unwrap();
+        assert_eq!(above.corpses().any(|c| c.position == TARGET), body);
+        let below = World::new(floor("t_brick_wall", 0).map, Point { x: 5, y: 5 }).unwrap();
+        above.enter_zone("below", Some(below)).unwrap();
+        assert!(above.bash_with_force(TARGET, u16::MAX).unwrap());
+        let tile = above.zone_map("valley").unwrap().at(TARGET).unwrap();
+        assert_eq!(tile.terrain.id == "t_open_air", !body);
     }
 }

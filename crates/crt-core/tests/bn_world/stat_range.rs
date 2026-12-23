@@ -4,7 +4,7 @@
 use super::private_training as training;
 use super::style_training::bytes;
 use super::*;
-use crt_core::{Action, BodyPart, Direction::East, Outcome, Survivor};
+use crt_core::{AbilityOutOfRange, Action, BodyPart, Direction::East, Outcome, Survivor};
 
 const NAMES: [&str; 4] = ["str_max", "dex_max", "int_max", "per_max"];
 
@@ -102,8 +102,9 @@ fn abilities_above_twenty_keep_their_value_through_a_save() {
     resume(outside(&save), &w);
 }
 
-/// Every ability accepts the whole common range. A value outside it stops the
-/// import with a message that names the range instead of a changed survivor.
+/// Every ability accepts the whole common range. A value outside it, also one
+/// that no byte can hold, stops the import with a refusal that names the
+/// ability, the value and the range instead of a changed survivor.
 #[test]
 fn the_common_limit_applies_to_every_ability() {
     let files = Files::new();
@@ -122,13 +123,16 @@ fn the_common_limit_applies_to_every_ability() {
             let mut all = [8; 4];
             all[i] = value;
             set(&files, all);
-            assert!(files.load().is_err(), "{} {value}", NAMES[i]);
+            let error = files.load().unwrap_err();
+            let refused = error.downcast_ref::<AbilityOutOfRange>().unwrap();
+            assert_eq!(refused.value, value);
+            assert_eq!((refused.min, refused.max), (1, 100));
+            let name = ["strength", "dexterity", "intelligence", "perception"][i];
+            assert_eq!(
+                refused.to_string(),
+                format!("{name} must be from 1 to 100, not {value}")
+            );
         }
-        let mut all = [8; 4];
-        all[i] = 101;
-        set(&files, all);
-        let error = format!("{:#}", files.load().unwrap_err());
-        assert!(error.contains("1..=100"), "{error}");
     }
 }
 

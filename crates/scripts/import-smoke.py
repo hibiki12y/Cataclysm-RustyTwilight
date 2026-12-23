@@ -148,8 +148,8 @@ CASES = {
     "hatch": ("|6o", ".d", ["--seed", "8"]),
     "effects": (".", ".", ["--seed", "9"]),
     "illness": ("];2", "!;3![", ["--seed", "42"]),
-    "modifiers": ("]@e3", "@..[@e", ["--seed", "42"]),
-    "symptoms": (".@e", "@.", ["--seed", "36"]),
+    "modifiers": ("]@e3", "@..[.@e", ["--seed", "42"]),
+    "symptoms": (".@e", "@..", ["--seed", "36"]),
     "mask": (";1a......#", "#.#", ["--seed", "42"]),
     "fungus": (".;2", "!;3!", ["--seed", "42"]),
     "parasites": (".;2", "!;3!", ["--seed", "42"]),
@@ -2968,7 +2968,7 @@ def check_world(binary, data, directory, source, log=print):
             and late["paralyzepoison"]["speed"] == -30
             and not late["paralyzepoison"]["resisted"]
             and late["adrenaline_comedown"]["remaining_moves"]
-            == 6300 - continued["elapsed_moves"]
+            == 6400 - continued["elapsed_moves"]
         ):
             raise RuntimeError("antitoxin expiry or adrenaline comedown changed")
     if name == "symptoms":
@@ -2982,7 +2982,7 @@ def check_world(binary, data, directory, source, log=print):
             and before["last_harmful_cough"] == 0
             and after["last_harmful_cough"] == 2
             and continued["needs"]["infestation"]["last_cough_turn"] == 2
-            and continued["elapsed_moves"] == 280
+            and continued["elapsed_moves"] == 380
             and continued["survivor"]["stamina"] < initial["survivor"]["stamina"]
             and "rolls" not in before
             and "rolls" not in after

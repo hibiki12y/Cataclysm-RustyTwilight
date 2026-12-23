@@ -15,7 +15,7 @@ use super::{
 use crate::{
     client::Command,
     controls::{
-        panels::{action_letter, SELECT},
+        panels::{action_letter, NO_ROW, SELECT},
         MapCursor, Mode, PanelDef, PanelMenu, Session,
     },
     mission::Mission,
@@ -36,6 +36,9 @@ pub(crate) struct ListPanel {
     pub edit: Option<EditView>,
     /// Squares that the player chose or knows, such as those of a zone.
     pub marks: Vec<Mark>,
+    /// Stands in place of the rows when the filter leaves none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -47,6 +50,9 @@ pub(crate) struct PanelRow {
     pub selected: bool,
     /// Move the cursor here. On the chosen row it confirms like Enter.
     pub command: Command,
+    /// Words that the filter finds although no row shows them, such as ids.
+    #[serde(skip)]
+    pub terms: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -67,6 +73,7 @@ impl ListPanel {
             actions: Vec::new(),
             edit: None,
             marks: Vec::new(),
+            empty: None,
         }
     }
 
@@ -92,6 +99,7 @@ impl PanelRow {
             enabled: true,
             selected: false,
             command: Command::Stop {},
+            terms: Vec::new(),
         }
     }
 }
@@ -108,19 +116,41 @@ fn matches(def: &PanelDef, game: &Session, menu: &PanelMenu) -> Option<BTreeSet<
         .flat_map(|language| {
             let rows = (def.content)(game, menu, language).rows;
             rows.into_iter().filter(|row| {
-                let mut texts = row.cells.iter().chain([&row.detail]);
+                let shown = row.cells.iter().chain([&row.detail]);
+                let mut texts = shown.chain(&row.terms);
                 texts.any(|text| text.to_lowercase().contains(&wanted))
             })
         });
     Some(found.map(|row| row.id).collect())
 }
 
-/// The rows of a list that the filter leaves.
+/// The rows of a list that the filter leaves. The list sees the row under
+/// the cursor, or 0 when there is none, so its actions and marks fit it.
 fn content(game: &Session, language: Language) -> Option<ListPanel> {
     let (menu, def) = (game.panel()?, game.open_list()?);
-    let mut list = (def.content)(game, menu, language);
-    if let Some(found) = matches(def, game, menu) {
-        list.rows.retain(|row| found.contains(&row.id));
+    // The rows below a text field help to type. The filter must not hide them.
+    if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
+        return Some((def.content)(game, menu, language));
+    }
+    let found = matches(def, game, menu);
+    let filtered = |menu: &PanelMenu| {
+        let mut list = (def.content)(game, menu, language);
+        if let Some(found) = &found {
+            list.rows.retain(|row| found.contains(&row.id));
+        }
+        list
+    };
+    let mut list = filtered(menu);
+    let kept = menu
+        .row
+        .filter(|&id| id == NO_ROW || list.rows.iter().any(|row| row.id == id));
+    let row = kept.or(list.rows.first().map(|row| row.id)).unwrap_or(0);
+    if menu.row != Some(row) {
+        let menu = PanelMenu {
+            row: Some(row),
+            ..menu.clone()
+        };
+        list = filtered(&menu);
     }
     Some(list)
 }
@@ -132,10 +162,14 @@ pub(crate) fn visible(game: &Session) -> Vec<u64> {
         .unwrap_or_default()
 }
 
-/// The chosen row, or the first one when that is gone.
+/// The chosen row, or the first one when that is gone. None after an action
+/// that took its own row away.
 pub(crate) fn selected(game: &Session) -> Option<u64> {
     let ids = visible(game);
     let row = game.panel()?.row;
+    if row == Some(NO_ROW) {
+        return None;
+    }
     row.filter(|id| ids.contains(id)).or(ids.first().copied())
 }
 
@@ -166,6 +200,10 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         }
     }
     list.filter.clone_from(&menu.filter);
+    if list.rows.is_empty() && !list.filter.is_empty() {
+        let text = language.text("찾은 항목이 없습니다.", "Nothing found.");
+        list.empty = Some(text.into());
+    }
     list.edit = menu.edit.as_ref().map(|edit| EditView {
         label: language.text(&edit.label[0], &edit.label[1]).to_owned(),
         text: edit.text.clone(),
@@ -214,7 +252,7 @@ fn cursor_marks(cursor: MapCursor) -> Vec<Mark> {
 }
 
 /// Break a text into lines of at most `width` columns, at spaces if possible.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for ch in text.chars() {
         let line = lines.last_mut().expect("at least one line");
@@ -305,6 +343,14 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     };
     let indent = |text: String| format!(" {text}");
     let chosen = list.rows.iter().position(|row| row.selected);
+    let sizes = columns(&list.rows, width.saturating_sub(4));
+    // A chosen row that is cut is written out again, so that similar names
+    // can be told apart.
+    let full = chosen.map(|i| &list.rows[i].cells).filter(|cells| {
+        let mut both = cells.iter().zip(&sizes);
+        both.any(|(cell, &size)| cell.width() > size)
+    });
+    let full = full.map_or(Vec::new(), |cells| wrap(&cells.join(" · "), width));
     let mut detail = chosen.map_or(Vec::new(), |i| wrap(&list.rows[i].detail, width));
     detail.retain(|line| !line.is_empty());
     detail.truncate(3);
@@ -318,7 +364,11 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             .map(|text| line(indent(text), Some(MINT)))
             .collect()
     } else {
-        let hints = list.actions.iter().map(|item| match item.key {
+        // A refused row cannot be confirmed. Its detail says why.
+        let refused = chosen.is_some_and(|i| !list.rows[i].enabled);
+        let offered = list.actions.iter();
+        let offered = offered.filter(|item| !(refused && item.key == Some('.')));
+        let hints = offered.map(|item| match item.key {
             Some('.') => format!("Enter {}", item.label),
             Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
             None => item.label.clone(),
@@ -343,13 +393,12 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             .collect()
     };
     let room = usize::from(rows)
-        .saturating_sub(1 + detail.len() + below.len())
+        .saturating_sub(1 + full.len() + detail.len() + below.len())
         .max(1);
     let start = chosen
         .unwrap_or(0)
         .saturating_sub(room / 2)
         .min(list.rows.len().saturating_sub(room));
-    let sizes = columns(&list.rows, width.saturating_sub(4));
     let entry = |row: &PanelRow| {
         let mut text = String::from(if row.selected { "  > " } else { "    " });
         for (cell, &size) in row.cells.iter().zip(&sizes) {
@@ -372,8 +421,15 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         }
     };
     let entries = list.rows.iter().skip(start).take(room).map(entry);
+    let empty = list.empty.iter();
+    let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
     std::iter::once(text_row(heading(list, width)))
+        .chain(empty)
         .chain(entries)
+        .chain(
+            full.into_iter()
+                .map(|d| text_row(line(indent(d), Some(PALE)))),
+        )
         .chain(
             detail
                 .into_iter()
@@ -409,8 +465,16 @@ impl View {
                 pick: None,
             }]);
         };
+        let news = self.report_rest(game, cols).into_iter().map(|text| Row {
+            line: line(format!(" {text}"), None),
+            selected: false,
+            pick: None,
+        });
+        let mut shown: Vec<_> = news.collect();
         // Three lines above and one line of keys below belong to the screen.
-        Some(rows(&list, cols, height.saturating_sub(4)))
+        let room = height.saturating_sub(4 + shown.len() as u16);
+        shown.extend(rows(&list, cols, room));
+        Some(shown)
     }
 
     pub(super) fn list_keys(&self, game: &Session) -> String {
@@ -422,8 +486,8 @@ impl View {
             )
         } else {
             tr(
-                " ↑↓ 선택   / 검색   F1 행동   P 저장   Esc 닫기",
-                " ↑↓ select   / filter   F1 menu   P save   Esc close",
+                " ↑↓ PgUp/Dn  / 검색   F1 행동   P 저장   Esc 닫기",
+                " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc close",
             )
         }
         .into()
@@ -454,13 +518,43 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en).to_owned();
         [
             tr(
-                " 방향키·클릭 커서 이동   Enter 선택   Esc 취소",
-                " Arrows or click move   Enter choose   Esc cancel",
+                " 방향키 커서 이동   Enter 선택   Esc 취소",
+                " Arrows move   Enter choose   Esc cancel",
             ),
             tr(
                 " 고르는 동안 시간은 멈춥니다.   P 저장   Q 종료",
                 " Time is paused while you choose.   P save   Q quit",
             ),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two names that differ only at the end look the same once they are cut.
+    /// The chosen row is then written out under the list. A row that fits is
+    /// not repeated.
+    #[test]
+    fn a_cut_row_is_written_out_in_full() {
+        let text = |name: &str| {
+            let mut list = ListPanel::new("sample", "Sample");
+            let mut row = PanelRow::new(1, ["A creature with a long name", name]);
+            row.selected = true;
+            list.rows.push(row);
+            let shown = rows(&list, 56, 17);
+            shown
+                .iter()
+                .map(|row| plain(&row.line))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let long = "Attach leash: #4 short rope of hemp";
+        let cut = text(long);
+        assert!(cut.contains('…'), "{cut}");
+        let joined = cut.replace("\n ", " ");
+        assert!(joined.contains(long), "{cut}");
+        assert_eq!(text("Play").matches("Play").count(), 1);
     }
 }

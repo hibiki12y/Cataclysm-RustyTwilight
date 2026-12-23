@@ -412,6 +412,27 @@ fn conditions_follow_the_state_of_the_game() {
     assert!(texts(&w).contains(&"skill".to_owned()));
 }
 
+/// What: the condition days_since_cataclysm asks for the time since the start
+/// of the cataclysm, not since the first spring. Why: a scenario can start the
+/// two apart. How: the same talk on the same day, once with a cataclysm that
+/// began at midnight and once with one that began a day earlier.
+#[test]
+fn a_reply_waits_for_days_since_the_cataclysm() {
+    let rules = camp(json!([topic(json!([
+        {"text":"now","topic":"TALK_NONE","condition":{"days_since_cataclysm":0}},
+        {"text":"day","topic":"TALK_NONE","condition":{"days_since_cataclysm":1}},
+        {"text":"stay","topic":"TALK_GUIDE"}
+    ]))]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    assert_eq!(texts(&w), ["now", "stay"]);
+    let mut w = setup.start();
+    w.set_cataclysm_start(-24 * 60 * 60).unwrap();
+    open(&mut w);
+    assert_eq!(texts(&w), ["now", "day", "stay"]);
+}
+
 /// Records with one id share a topic. A matched switch hides the later ones,
 /// a default does not count as a match, and identical locked replies merge.
 #[test]
@@ -634,7 +655,9 @@ fn a_mission_runs_through_its_topics() {
                  "effect":"clear_mission","mission_opinion":{"trust":4,"value":3},
                  "opinion":{"fear":-1,"anger":-1}},
                 {"text":"Payment?","topic":"TALK_MISSION_REWARD","effect":"mission_reward",
-                 "condition":"mission_has_generic_rewards"}]}),
+                 "condition":"mission_has_generic_rewards"},
+                {"text":"Sell it first.","topic":"TALK_MISSION_SUCCESS",
+                 "effect":{"u_sell_item":"rock","cost":0}}]}),
             json!({"type":"talk_topic","id":"TALK_MISSION_REWARD","dynamic_line":"Here you go!",
                 "responses":[{"text":"Thank you.","topic":"TALK_NONE","effect":"clear_mission"}]}),
             topic(
@@ -670,6 +693,19 @@ fn a_mission_runs_through_its_topics() {
     let reported = setup.resume(&w);
     assert_eq!(talk(&reported).line, "A fine rock.");
     assert_eq!(status(&reported), QuestStatus::Active);
+
+    // The goods are taken when the job closes. Without them both closing
+    // replies name what is missing instead of failing.
+    let mut empty = setup.resume(&reported);
+    say(&mut empty, "Sell it first.");
+    let missing = Some(TalkLock::Items {
+        item: "rock".into(),
+        count: 1,
+    });
+    for text in ["Payment?", "No payment."] {
+        assert_eq!(lock(&empty, text), missing, "{text}");
+        assert_eq!(lock(&reported, text), None, "{text}");
+    }
 
     let mut paid = setup.resume(&reported);
     let report = say(&mut paid, "Payment?");

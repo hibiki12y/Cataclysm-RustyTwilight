@@ -368,7 +368,7 @@ impl Scene<'_, '_> {
                 now > *amount
             }
             Condition::Allies(least) => w.npcs().filter(|n| w.is_ally(n)).count() >= *least,
-            Condition::Days(least) => w.date().is_some_and(|now| now.days >= *least),
+            Condition::Days(least) => w.days_since_cataclysm().is_some_and(|days| days >= *least),
             Condition::Season(season) => w.date().is_some_and(|now| {
                 let name = match now.season {
                     Season::Spring => "spring",

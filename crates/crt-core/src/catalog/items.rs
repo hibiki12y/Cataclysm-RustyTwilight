@@ -326,6 +326,8 @@ impl ItemDefinition {
 
 #[derive(Debug, Default)]
 pub(super) struct ItemCatalog {
+    /// Members that could not be read, for [`Catalog::tolerated_rows`].
+    pub(super) tolerated: Vec<String>,
     pub(super) rotting_materials: BTreeSet<String>,
     pub(super) food: BTreeMap<Item, super::FoodStats>,
     pub(super) ranged: ranged::Items,
@@ -587,6 +589,7 @@ pub(super) struct Sources {
     templates: BTreeMap<String, Box<Loaded>>,
     deferred: Vec<Source>,
     file: Option<Arc<Path>>,
+    tolerated: Vec<String>,
 }
 
 fn money(value: &Value) -> Option<i64> {
@@ -684,7 +687,7 @@ impl Sources {
             bail!("{location}: duplicate {kind} {id}");
         }
         loaded
-            .apply(Members::new(&record), &id, kind)
+            .apply(Members::new(&record), &id, kind, &mut self.tolerated)
             .with_context(|| format!("{location}: {kind} {id}"))?;
         // BN uses the live robot action even when an older entry in
         // obsoletion repeats its id without ALLOWS_REMOTE_USE. Preserve
@@ -749,7 +752,10 @@ impl Sources {
                 );
             }
         }
-        let mut catalog = ItemCatalog::default();
+        let mut catalog = ItemCatalog {
+            tolerated: std::mem::take(&mut self.tolerated),
+            ..ItemCatalog::default()
+        };
         let materials = self.materials.resolve()?;
         catalog.rotting_materials = materials
             .iter()
@@ -1097,7 +1103,13 @@ impl Loaded {
             .unwrap_or(&self.definition.flags)
     }
 
-    fn apply(&mut self, record: Members, id: &str, kind: &str) -> Result<()> {
+    fn apply(
+        &mut self,
+        record: Members,
+        id: &str,
+        kind: &str,
+        tolerated: &mut Vec<String>,
+    ) -> Result<()> {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
@@ -1353,13 +1365,21 @@ impl Loaded {
             }
             for (key, target) in [
                 ("charges_per_use", &mut def.charges_per_use),
-                ("turns_per_charge", &mut def.turns_per_charge),
                 ("max_charges", &mut def.tool_capacity),
                 ("initial_charges", &mut def.tool_initial),
             ] {
                 if let Some(n) = assigned(&record, key, i64::from(*target), Value::as_i64)? {
                     *target = u32::try_from(n).with_context(|| format!("invalid {key}"))?;
                 }
+            }
+            // Releases before wave 2 did not read this member, so a mod is
+            // not refused for it. The item keeps what it inherited.
+            let turns = i64::from(def.turns_per_charge);
+            match assigned(&record, "turns_per_charge", turns, Value::as_i64)
+                .and_then(|n| n.map(u32::try_from).transpose().map_err(Into::into))
+            {
+                Ok(n) => def.turns_per_charge = n.unwrap_or(def.turns_per_charge),
+                Err(e) => tolerated.push(format!("{id}: turns_per_charge: {e:#}")),
             }
         }
         if let Some(stackable) = record.get("stackable") {

@@ -43,6 +43,15 @@ const DAY: u64 = 24 * HOUR;
 const MAX_STAGES: usize = 32;
 const REVIVAL: u64 = 6 * HOUR;
 
+/// What got up in the sight of the survivor. From wave 2 on the game tells of
+/// it, and a wait ends there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rising {
+    Corpse,
+    Robot,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Corpse {
@@ -357,11 +366,30 @@ impl Population {
                 continue;
             }
             fate.raise(world, slot, pos, def, &births::REANIMATION);
+            world.note_rising(pos, def);
         }
     }
 }
 
 impl World<'_> {
+    /// The body that rose where the survivor could see it, during the last
+    /// action.
+    pub fn rising(&self) -> Option<Rising> {
+        self.rising
+    }
+
+    /// A sleeper sees nothing.
+    fn note_rising(&mut self, at: Point, def: &MonsterDefinition) {
+        let asleep = self.needs.as_ref().is_some_and(|n| n.sleeping);
+        if self.in_wave(2) && !asleep && self.can_see(at) {
+            self.rising = Some(if def.species.contains("ROBOT") {
+                Rising::Robot
+            } else {
+                Rising::Corpse
+            });
+        }
+    }
+
     pub fn enable_lifecycle(&mut self, seed: u64) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0

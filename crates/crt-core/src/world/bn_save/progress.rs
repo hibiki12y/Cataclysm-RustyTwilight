@@ -261,7 +261,7 @@ impl Progress {
             }
         }
         if let Some(book) = input.magic {
-            let limit = crate::world::magic::maximum_mana(player.int_max);
+            let limit = crate::world::magic::maximum_mana(u8::try_from(player.int_max)?);
             if data.spell_progression() {
                 if book.mana > limit {
                     warnings.insert("Mana limited to the CRT maximum.".into());

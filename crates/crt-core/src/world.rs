@@ -344,6 +344,10 @@ pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
     wave: Option<rules::Wave>,
+    /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
+    /// midnight of the first day of play. The import and the scenario set it
+    /// while the world is built, so no snapshot holds it.
+    cataclysm: Option<i64>,
     loot_zones: loot_zones::LootZones,
     features: features::Features,
     community: Option<community::Community>,
@@ -414,6 +418,7 @@ pub struct World<'a> {
     last_treated: Option<BodyPart>,
     kills: u32,
     damage_taken: u16,
+    collapse: Option<settlement::Collapse>,
     blocked_damage: u16,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
@@ -436,6 +441,8 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// See [`World::rising`].
+    rising: Option<lifecycle::Rising>,
     /// See [`World::faded_items`].
     faded: Vec<(u64, Item)>,
 }
@@ -450,6 +457,7 @@ impl<'a> World<'a> {
             map,
             zones: zones::Zones::default(),
             wave: None,
+            cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
             community: None,
@@ -518,6 +526,7 @@ impl<'a> World<'a> {
             last_treated: None,
             kills: 0,
             damage_taken: 0,
+            collapse: None,
             blocked_damage: 0,
             last_hit: None,
             damage_dealt: 0,
@@ -539,6 +548,7 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            rising: None,
             faded: Vec::new(),
         })
     }
@@ -738,9 +748,11 @@ impl<'a> World<'a> {
         }
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
         self.damage_taken = 0;
+        self.collapse = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
         self.last_hit = None;

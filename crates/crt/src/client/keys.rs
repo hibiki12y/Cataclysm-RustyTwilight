@@ -2,7 +2,14 @@
 //! key has the same meaning in the terminal and in the SDL window.
 
 use super::{Command, Input};
-use crate::controls::{Mode, Session, VehicleInput};
+use crate::{
+    controls::{panels::SELECT, Mode, Session, VehicleInput},
+    view::panels,
+};
+
+/// Rows that PageUp and PageDown move in a list. The smallest screen shows
+/// more than this.
+const PAGE: usize = 10;
 
 /// The key that leaves a prompt without closing the screen around it.
 pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
@@ -43,8 +50,33 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         Input::Enter => confirms(game).then_some('.')?,
         Input::Backspace => erases(game).then_some('\u{8}')?,
         Input::Up | Input::Down | Input::Left | Input::Right => arrow(key, game)?,
+        Input::PageUp | Input::PageDown | Input::Home | Input::End => return jump(key, game),
     };
     Some(Command::Key { key })
+}
+
+/// Move the cursor of a list far. Like a click on a row, this only selects it.
+/// Without a chosen row it starts at the first one.
+fn jump(key: Input, game: &Session) -> Option<Command> {
+    let menu = game.panel()?;
+    if menu.edit.is_some() || menu.cursor.is_some() {
+        return None;
+    }
+    let ids = panels::visible(game);
+    let last = ids.len().checked_sub(1)?;
+    let selected = panels::selected(game);
+    let at = ids.iter().position(|&id| Some(id) == selected);
+    let to = match (key, at) {
+        (Input::End, _) => last,
+        (Input::PageUp, Some(at)) => at.saturating_sub(PAGE),
+        (Input::PageDown, Some(at)) => (at + PAGE).min(last),
+        _ => 0,
+    };
+    Some(Command::Choose {
+        panel: menu.id.clone(),
+        row: ids[to],
+        action: SELECT,
+    })
 }
 
 /// Enter chooses something in a list or prompt. On the map it does nothing,

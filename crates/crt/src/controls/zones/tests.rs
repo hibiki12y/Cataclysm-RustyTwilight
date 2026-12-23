@@ -292,6 +292,67 @@ fn a_kind_cannot_be_edited_before_it_has_squares() {
     assert_eq!(zones(&game), ["off|Loot: Food|Loot: Food"]);
 }
 
+/// The hint line and F1 offer only what works on the chosen row: a new zone
+/// has its squares only, and options and layout need a kind that has them.
+/// Move the cursor over both kinds of row and read the offered keys.
+#[test]
+fn only_working_keys_are_offered() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let keys = |game: &Session| -> String {
+        let actions = list(game).actions.into_iter();
+        actions.filter_map(|item| item.key).collect()
+    };
+    assert_eq!(keys(&game), ".");
+    add(&mut table, &mut game, "LOOT_FOOD");
+    assert_eq!(keys(&game), ".etaudx");
+    add(&mut table, &mut game, "LOOT_CUSTOM");
+    assert_eq!(keys(&game), ".etoaudx");
+    let bench = add(&mut table, &mut game, "CONSTRUCTION_BLUEPRINT");
+    assert_eq!(keys(&game), ".etolaudx");
+    let kind = template(&game, "LOOT_GUNS");
+    table.done(act(kind, ' '), &mut game);
+    assert_eq!(keys(&game), ".");
+    // A command for another row than the chosen one still works.
+    table.done(act(bench, 'l'), &mut game);
+    // A deleted zone leaves no chosen row, so no key is offered until the
+    // cursor moves. The keys that move far work from there too.
+    table.done(act(bench, 'x'), &mut game);
+    assert_eq!(keys(&game), "");
+    table.press(Input::Home, &mut game);
+    assert_eq!(keys(&game), ".etaudx");
+}
+
+/// A filter without a match says so and offers no key of a zone. The ids
+/// that the kind field takes are found too, on new and on existing zones.
+#[test]
+fn the_filter_takes_ids_and_says_when_nothing_matches() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    add(&mut table, &mut game, "LOOT_FOOD");
+    table.press(Input::Char('/'), &mut game);
+    enter(&mut table, &mut game, "LOOT_FOOD");
+    assert_eq!(list(&game).rows.len(), 2);
+    assert_eq!(list(&game).empty, None);
+    table.press(Input::Char('/'), &mut game);
+    enter(&mut table, &mut game, "zzz");
+    let found = list(&game);
+    assert!(found.rows.is_empty() && found.actions.is_empty() && tints(&game).is_empty());
+    for (frame, words) in frames(&game).iter().zip([
+        "찾은 항목이 없습니다.",
+        "찾은 항목이 없습니다.",
+        "Nothing found.",
+        "Nothing found.",
+    ]) {
+        assert!(
+            frame.contains(words) && !frame.contains("Enter "),
+            "{frame}"
+        );
+    }
+}
+
 /// The zones of another group come from a BN save. The player must not learn
 /// about them: neither the rows nor the marks nor any text names one, and no
 /// command reaches it.

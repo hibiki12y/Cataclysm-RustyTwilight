@@ -94,6 +94,66 @@ class UpgradeHistory(unittest.TestCase):
         manifest = (self.root / "manifest").read_text()
         self.assertEqual(manifest, 'version = "0.100.0"\n# late fix\n')
 
+    def wave(self):
+        """Fork a branch `wave` that bumps the version before the release is ready.
+
+        The branch `released` stays on 0.100.0 and gets one more fix, which the wave merges
+        after its bump. The commit before the bump was therefore never released.
+        """
+        self.git("reset", "--quiet", "--hard", "HEAD~1")
+        self.git("branch", "--quiet", "-M", "released")
+        self.git("checkout", "--quiet", "-b", "wave")
+        self.release("0.101.0", "bump")
+        self.git("checkout", "--quiet", "released")
+        self.release("0.100.0", "fix of the release")
+        self.git("checkout", "--quiet", "wave")
+        # The manifests conflict: the merge keeps the new version.
+        self.git("merge", "--quiet", "--no-ff", "-X", "ours", "released")
+        self.release("0.101.0", "work of the wave")
+
+    def built(self, *args):
+        """The note of the release that the script builds."""
+        self.assertEqual(self.options(str(self.root / "crt"), *args), [])
+        version, note = (self.root / "manifest").read_text().splitlines()
+        self.assertEqual(version, 'version = "0.100.0"')
+        return note
+
+    def test_builds_a_release_that_was_merged_after_the_bump(self):
+        """On a wave branch the release is the merged fix, not the commit before the bump."""
+        self.wave()
+        self.assertEqual(self.built(), "# fix of the release")
+
+    def test_builds_the_release_for_a_pull_request(self):
+        """The workflow checks out a merge of the pull request and names the head of the wave.
+
+        The base has a commit that the wave does not know yet. The saves of the release that
+        the wave contains are compared, whatever is checked out.
+        """
+        self.wave()
+        self.git("checkout", "--quiet", "released")
+        self.release("0.100.0", "later work on the base")
+        self.git("checkout", "--quiet", "--detach")
+        self.git("merge", "--quiet", "--no-ff", "-X", "theirs", "wave")
+        self.assertEqual(self.built("wave"), "# fix of the release")
+
+    def test_builds_the_release_after_the_wave_was_merged(self):
+        """Once the main line has merged the wave, its last commit before that is the release.
+
+        It is the same after further commits, and after a fast-forward merge without a merge
+        commit of its own.
+        """
+        self.wave()
+        self.git("checkout", "--quiet", "released")
+        self.git("checkout", "--quiet", "-b", "fast")
+        self.git("merge", "--quiet", "--ff-only", "wave")
+        self.assertEqual(self.built(), "# fix of the release")
+        self.git("checkout", "--quiet", "released")
+        self.release("0.100.0", "last fix of the release")
+        self.git("merge", "--quiet", "--no-ff", "-X", "theirs", "wave")
+        self.assertEqual(self.built(), "# last fix of the release")
+        self.release("0.101.0", "fix after the merge")
+        self.assertEqual(self.built(), "# last fix of the release")
+
     def test_passes_the_number_of_jobs(self):
         """Every spelling of --jobs, before or after the client and commit, reaches the smoke test."""
         crt = str(self.root / "crt")

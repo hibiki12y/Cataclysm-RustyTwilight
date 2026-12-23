@@ -44,6 +44,9 @@ pub(crate) struct Benches {
     pub ground: Workbench,
     furniture: BTreeMap<String, Workbench>,
     parts: BTreeMap<String, Workbench>,
+    /// Benches that could not be read. Fingerprints of jobs leave them out.
+    #[serde(skip)]
+    pub tolerated: Vec<String>,
 }
 
 impl Benches {
@@ -81,8 +84,11 @@ impl Loader {
         insert(&mut self.parts, text)
     }
 
-    pub fn finish(self) -> Result<Benches> {
-        let furniture = resolve(&self.furniture).context("furniture workbench")?;
+    /// Releases before wave 2 ignored workbenches, so a bench that cannot be
+    /// read is left out instead of refusing the campaign of a mod.
+    pub fn finish(self) -> Benches {
+        let mut tolerated = Vec::new();
+        let furniture = resolve(&self.furniture, "furniture", &mut tolerated);
         // BN takes both of these from invisible furniture. A small data pack
         // without them still has hands and a floor.
         let or = |id: &str, multiplier: f32, mass_mg: u64, volume_ml: u64| {
@@ -92,12 +98,13 @@ impl Loader {
                 volume_ml,
             })
         };
-        Ok(Benches {
+        Benches {
             hands: or("f_fake_bench_hands", 1., 5_000_000, 10_000),
             ground: or("f_ground_crafting_spot", 0.7, MOST_MASS_MG, MOST_VOLUME_ML),
-            parts: resolve(&self.parts).context("vehicle workbench")?,
+            parts: resolve(&self.parts, "vehicle", &mut tolerated),
             furniture,
-        })
+            tolerated,
+        }
     }
 }
 
@@ -121,26 +128,36 @@ fn insert(rows: &mut BTreeMap<String, Row>, text: &str) -> Result<()> {
 
 /// BN uses `delete` only for sets of flags, so an overturned table that
 /// copies a table still counts as a bench.
-fn resolve(rows: &BTreeMap<String, Row>) -> Result<BTreeMap<String, Workbench>> {
+fn resolve(
+    rows: &BTreeMap<String, Row>,
+    kind: &str,
+    tolerated: &mut Vec<String>,
+) -> BTreeMap<String, Workbench> {
     let mut benches = BTreeMap::new();
     for (id, row) in rows.iter().filter(|(_, row)| row.template.is_none()) {
-        let (mut current, mut seen) = (row, BTreeSet::from([id.as_str()]));
-        while current.workbench.is_none() {
-            let Some((name, parent)) = current
-                .parent
-                .as_deref()
-                .and_then(|name| rows.get_key_value(name))
-            else {
-                break;
-            };
-            ensure!(seen.insert(name), "copy-from cycle at {name}");
-            current = parent;
-        }
-        if let Some(value) = &current.workbench {
-            benches.insert(id.clone(), read(value).with_context(|| id.clone())?);
+        match inherited(rows, id, row) {
+            Ok(Some(bench)) => _ = benches.insert(id.clone(), bench),
+            Ok(None) => {}
+            Err(e) => tolerated.push(format!("{kind} workbench {id}: {e:#}")),
         }
     }
-    Ok(benches)
+    benches
+}
+
+fn inherited(rows: &BTreeMap<String, Row>, id: &str, row: &Row) -> Result<Option<Workbench>> {
+    let (mut current, mut seen) = (row, BTreeSet::from([id]));
+    while current.workbench.is_none() {
+        let Some((name, parent)) = current
+            .parent
+            .as_deref()
+            .and_then(|name| rows.get_key_value(name))
+        else {
+            break;
+        };
+        ensure!(seen.insert(name), "copy-from cycle at {name}");
+        current = parent;
+    }
+    current.workbench.as_ref().map(read).transpose()
 }
 
 fn read(value: &Value) -> Result<Workbench> {
@@ -179,7 +196,7 @@ mod tests {
                 r#"{"id":"bench","workbench":{"multiplier":1.2,"mass":"500 kg","volume":"200L"}}"#,
             )
             .unwrap();
-        let benches = loader.finish().unwrap();
+        let benches = loader.finish();
         let bench = benches.furniture("bench").unwrap();
         for (kg, liters, expected) in [
             (0, 0, 1.2),
@@ -199,7 +216,7 @@ mod tests {
 
     /// Copies take the bench of their parent, a mod can replace one entry,
     /// and an entry that names itself keeps what it had before. Bad numbers
-    /// and copies in a circle stop the load.
+    /// and copies in a circle give no bench and are reported.
     #[test]
     fn copies_and_mods_keep_or_replace_the_bench() {
         let mut loader = Loader::default();
@@ -212,7 +229,7 @@ mod tests {
         ] {
             loader.add_part(row).unwrap();
         }
-        let benches = loader.finish().unwrap();
+        let benches = loader.finish();
         assert_eq!(benches.part("copy").unwrap().multiplier, 1.1);
         assert_eq!(benches.part("next").unwrap().multiplier, 2.);
         assert_eq!(benches.part("next").unwrap().speed(u64::MAX, 0), 0.5);
@@ -231,7 +248,9 @@ mod tests {
             for row in rows {
                 loader.add_furniture(row).unwrap();
             }
-            assert!(loader.finish().is_err(), "{rows:?}");
+            let benches = loader.finish();
+            assert!(!benches.tolerated.is_empty(), "{rows:?}");
+            assert!(benches.furniture("a").is_none(), "{rows:?}");
         }
     }
 }

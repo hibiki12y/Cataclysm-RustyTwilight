@@ -6,8 +6,8 @@
 //! nothing explodes.
 //!
 //! A fuse burns in the survivor's hands and on the floor the survivor is on.
-//! Anywhere else [`NativeItemState::fuse`] keeps the time, and the deadline
-//! is set as soon as the item gets here.
+//! Anywhere else [`NativeItemState::fuse`] keeps the time that is left, and
+//! the deadline is set as soon as the item gets here.
 //!
 //! [`NativeItemState::fuse`]: crate::character::NativeItemState::fuse
 use super::{ActiveExplosive, RangedState};
@@ -43,7 +43,7 @@ impl World<'_> {
     }
 
     /// Whether this item is a charge whose deadline is set.
-    pub(in crate::world) fn fuse_burning(&self, id: u64) -> bool {
+    pub fn fuse_burning(&self, id: u64) -> bool {
         self.active_explosives()
             .iter()
             .any(|bomb| bomb.item == Some(id))
@@ -68,6 +68,9 @@ impl World<'_> {
         bombs.retain_mut(|bomb| {
             let place = self.explosive_place(bomb);
             bomb.position = place.unwrap_or(bomb.position);
+            if place.is_none() {
+                self.keep_fuse(bomb);
+            }
             place.is_some()
         });
         self.ranged_state().explosives = bombs;
@@ -87,10 +90,25 @@ impl World<'_> {
         }
     }
 
+    /// The charge left this floor. Keep what is left of its fuse on the item,
+    /// which still exists unless something destroyed it.
+    fn keep_fuse(&mut self, bomb: &ActiveExplosive) {
+        let left = bomb.detonate_at.saturating_sub(self.elapsed_moves);
+        let seconds = left.div_ceil(u64::from(MOVES_PER_TURN));
+        // It was due this very moment when it left: it waits one second.
+        let seconds = u16::try_from(seconds.max(1)).unwrap_or(u16::MAX);
+        if let Some(id) = bomb.item {
+            self.burn_fuse(id, seconds);
+        }
+    }
+
     /// The fuse has run out. Use up the item, so that one charge explodes
     /// once, and report the place it has now.
     pub(super) fn spend_lit_item(&mut self, bomb: ActiveExplosive) -> Option<ActiveExplosive> {
-        let position = self.explosive_place(&bomb)?;
+        let Some(position) = self.explosive_place(&bomb) else {
+            self.keep_fuse(&bomb);
+            return None;
+        };
         if let Some(id) = bomb.item {
             self.dismiss_item(id);
         }
@@ -130,7 +148,8 @@ impl World<'_> {
     }
 
     /// Only the import lights an item, so every fuse must be in the world as
-    /// it was imported. Each one on this floor also needs its deadline.
+    /// it was imported, or be what is left of one. Each one on this floor also
+    /// needs its deadline.
     pub(in crate::world) fn validate_fuses(&self, initial: &World<'_>) -> Result<()> {
         for (id, fuse) in self.lit_items() {
             let here = self.ranged_enabled() && self.instance(id).is_some();
@@ -144,11 +163,11 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Whether this world, as it was imported, held an item with this fuse
-    /// that became the item `id` of the world `later`, or that is gone there.
+    /// Whether this world, as it was imported, held an item with at least
+    /// this fuse that became the item `id` of the world `later`, or that is gone there.
     /// What a creature carries has no id before it leaves the creature.
     fn had_fuse(&self, id: Option<u64>, fuse: u16, later: &World<'_>) -> bool {
-        let mut lit = self.lit_items().filter(|&(_, n)| n == fuse);
+        let mut lit = self.lit_items().filter(|&(_, n)| n >= fuse);
         match id {
             Some(id) if self.imported_id(id) => lit.any(|(it, _)| it == id),
             Some(_) => self.creature_fuse(fuse),
@@ -273,5 +292,35 @@ mod tests {
         w.dismiss_item(gone);
         assert_eq!(resume(&w), [(Some(kept), 300)]);
         assert_eq!(w.active_explosives().len(), 2);
+    }
+
+    /// The floor under the sticks collapses while they burn. They wait on the
+    /// floor below, which is not active, with the time that was left. A
+    /// checkpoint keeps it, and they go off after that time once they are
+    /// back where the survivor is.
+    #[test]
+    fn a_fuse_on_another_floor_keeps_only_its_remaining_time() {
+        let data = catalog();
+        let there = Point { x: 2, y: 0 };
+        let floor_below = || World::new(sticks(&data).0.map, Point { x: 4, y: 0 }).unwrap();
+        let (mut w, [first, second]) = sticks(&data);
+        w.enter_zone("below", Some(floor_below())).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        w.advance_time(200).unwrap();
+        w.drop_ground(("valley", there), ("below", there));
+        w.advance_time(500).unwrap();
+        assert!(w.active_explosives().is_empty());
+        for id in [first, second] {
+            assert_eq!(w.item_state(id).unwrap().fuse, Some(1));
+        }
+        let saved = w.snapshot().unwrap();
+        let mut next = sticks(&data).0;
+        next.restore_snapshot(&saved, |_| Ok(floor_below()))
+            .unwrap();
+        next.drop_ground(("below", there), ("valley", there));
+        next.advance_time(99).unwrap();
+        assert!(next.instance(first).is_some());
+        next.advance_time(1).unwrap();
+        assert!(next.instance(first).is_none() && next.instance(second).is_none());
     }
 }

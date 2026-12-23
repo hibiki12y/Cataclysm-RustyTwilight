@@ -106,6 +106,10 @@ pub(crate) enum Input {
     Enter,
     Esc,
     Backspace,
+    PageUp,
+    PageDown,
+    Home,
+    End,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1204,6 +1208,10 @@ pub(crate) mod tests {
             Input::Enter,
             Input::Esc,
             Input::Backspace,
+            Input::PageUp,
+            Input::PageDown,
+            Input::Home,
+            Input::End,
         ]
         .map(|key| Command::Press { key })
         .into();
