@@ -303,6 +303,7 @@ impl World<'_> {
         let topics = &c.data.0.tuition;
         let free = events.allies.contains(&id) || n.faction == "your_followers";
         let chat = template.chat.as_str();
+        let blocked_until = blocked_until.max(n.refuses_lessons_until());
         let (route, trial, blocked) =
             if free && (n.duty == Duty::Follow || chat == "TALK_FRIEND") && topics.ally_request {
                 (

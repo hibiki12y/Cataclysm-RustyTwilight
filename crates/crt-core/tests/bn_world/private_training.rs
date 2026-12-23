@@ -5,6 +5,10 @@ use super::*;
 use crt_core::community::{TrainingBlock, TrainingRoute};
 
 fn teacher(topic: &str, credit: i32, trust: i32) -> BnSave {
+    teacher_files(topic, credit, trust).load().unwrap()
+}
+
+fn teacher_files(topic: &str, credit: i32, trust: i32) -> Files {
     let files = source();
     edit_native(&files, "o.-1.-1", |row| {
         let n = &mut row["npcs"][0];
@@ -17,7 +21,7 @@ fn teacher(topic: &str, credit: i32, trust: i32) -> BnSave {
             n["attitude"] = json!(3);
         }
     });
-    files.load().unwrap()
+    files
 }
 
 fn start_class(save: &BnSave) -> World<'static> {
@@ -241,5 +245,57 @@ fn private_training_foodperson_remembers_the_first_answer() {
             );
             reject(&mut w, style());
         }
+    }
+}
+
+/// An ally who refuses a lesson refuses it for an hour, no matter whether the
+/// player asked in a talk or with the order for it. The other way to ask must
+/// not open while the refusal lasts, also after loading, and both open later.
+#[test]
+fn private_training_refusal_counts_for_every_way_to_ask() {
+    const ASK: &str = "Can you teach me anything?";
+    let say = |w: &mut World<'_>, text: &str| {
+        let view = w.conversation(1).unwrap();
+        let reply = view.replies.iter().position(|r| r.text == text);
+        let reply = reply.unwrap_or_else(|| panic!("no {text:?} in {view:#?}"));
+        let reply = NpcAction::Reply(reply);
+        w.interact_npc(1, reply).unwrap();
+        w.conversation(1).unwrap().topic
+    };
+    let refused =
+        |w: &World<'_>| w.private_training(1).unwrap().blocked == Some(TrainingBlock::Cooldown);
+    let files = teacher_files("TALK_FRIEND", -340, -30);
+    // A job would be the first thing to talk about.
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["active_missions"] = json!([]);
+    });
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["chatbin"] = json!({"first_topic":"TALK_FRIEND"});
+    });
+    edit_native(&files, "master.gsav", |master| {
+        master["active_missions"] = json!([]);
+    });
+    let save = files.load().unwrap();
+    for talk in [false, true] {
+        let mut w = start_class(&save);
+        if talk {
+            w.interact_npc(1, NpcAction::Open).unwrap();
+            assert_eq!(say(&mut w, ASK), "TALK_TRAIN_PERSUADE");
+            assert_eq!(say(&mut w, "Come on, we're friends."), "TALK_DENY_PERSONAL");
+        } else {
+            w.interact_npc(1, NpcAction::AskTraining).unwrap();
+        }
+        let mut w = reload(&w, &save);
+        assert!(refused(&w));
+        reject(&mut w, NpcAction::AskTraining);
+        w.interact_npc(1, NpcAction::Leave).ok();
+        w.interact_npc(1, NpcAction::Open).unwrap();
+        assert_eq!(say(&mut w, ASK), "TALK_DENY_TRAIN");
+        w.interact_npc(1, NpcAction::Leave).unwrap();
+        w.advance_time(360_000).unwrap();
+        let mut w = reload(&w, &save);
+        assert!(!refused(&w));
+        w.interact_npc(1, NpcAction::Open).unwrap();
+        assert_eq!(say(&mut w, ASK), "TALK_TRAIN_PERSUADE");
     }
 }

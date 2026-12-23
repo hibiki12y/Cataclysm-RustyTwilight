@@ -35,6 +35,10 @@ use variables::Values;
 pub(super) const WAVE: u16 = 2;
 /// Going round in circles forgets the oldest topics.
 const DEEPEST: usize = 64;
+/// BN has this effect for every way to ask for lessons. CRT's own request
+/// keeps its end in the account of the teacher.
+const REFUSED_LESSON: &str = "asked_to_train";
+
 type Effects = BTreeMap<String, Option<u64>>;
 
 /// What talking left behind in one resident.
@@ -1108,6 +1112,13 @@ impl Npc {
     pub(super) fn talk_opinion(&self) -> TalkOpinion {
         let talk = self.features.talk.as_ref();
         talk.map_or_else(TalkOpinion::default, |talk| talk.opinion)
+    }
+
+    /// The moment until which a conversation put off all lessons.
+    pub(super) fn refuses_lessons_until(&self) -> u64 {
+        let talk = self.features.talk.as_ref();
+        let refusal = talk.and_then(|talk| talk.effects.get(REFUSED_LESSON));
+        refusal.map_or(0, |until| until.unwrap_or(u64::MAX))
     }
 }
 

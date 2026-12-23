@@ -445,14 +445,24 @@ impl Scene<'_, '_> {
         };
         let past = self.past(who).and_then(|past| past.effects.get(id));
         let active = past.copied().unwrap_or_else(active);
-        active
-            || match who {
-                Who::Player => w.native_modifier_active(id) || w.has_spell_effect(id),
-                Who::Resident => {
-                    matches!(id, "infection" | "infected")
-                        && self.rewards().is_some_and(|r| r.infection)
-                }
+        active || self.has_outer_effect(who, id)
+    }
+
+    /// Whether another part of the game keeps this effect. A conversation
+    /// cannot end it there.
+    pub(super) fn has_outer_effect(&self, who: Who, id: &str) -> bool {
+        let w = self.world;
+        match who {
+            Who::Player => w.native_modifier_active(id) || w.has_spell_effect(id),
+            Who::Resident if id == super::REFUSED_LESSON => w
+                .training_accounts()
+                .and_then(|accounts| accounts.get(&self.npc.id))
+                .is_some_and(|account| account.blocked_until > w.elapsed_moves),
+            Who::Resident => {
+                matches!(id, "infection" | "infected")
+                    && self.rewards().is_some_and(|r| r.infection)
             }
+        }
     }
 
     fn stat(&self, stat: Stat) -> u8 {

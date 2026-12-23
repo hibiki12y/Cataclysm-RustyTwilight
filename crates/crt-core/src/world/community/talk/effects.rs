@@ -236,6 +236,13 @@ impl World<'_> {
             {
                 Some(TalkLock::Mission(name.clone()))
             }
+            Effect::Cure(who, name)
+                if self
+                    .scene(id)
+                    .is_some_and(|scene| scene.has_outer_effect(*who, name)) =>
+            {
+                Some(TalkLock::Unsupported(name.clone()))
+            }
             Effect::Buy { item, .. }
                 if self
                     .paper(item)
