@@ -42,6 +42,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &uses::PANEL,
     &vehicles::DEVICE_LIST,
     &messages::PANEL,
+    &mobility::actions::PANEL,
     #[cfg(test)]
     &panels::tests::SAMPLE,
     #[cfg(test)]

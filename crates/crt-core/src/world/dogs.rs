@@ -49,6 +49,12 @@ impl Monster<'_> {
     pub fn is_docile(&self) -> bool {
         self.timers.docile
     }
+
+    /// The number that saves use for this creature on its map. It stays the
+    /// same when others die, unlike the place in `World::monsters`.
+    pub fn slot(&self) -> usize {
+        self.spawn_index
+    }
 }
 
 fn whistle(animals: &mut [Monster<'_>]) -> usize {
