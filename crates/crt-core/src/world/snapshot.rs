@@ -676,7 +676,7 @@ impl<'a> World<'a> {
             if let Some(learned) = &s.training {
                 let initial = self.training.as_ref().context("training disabled")?;
                 learned.validate(initial)?;
-                self.check_mood(learned, initial, s.elapsed_moves)?;
+                self.check_mood(learned, initial, s.elapsed_moves, s.ailments.as_ref())?;
                 original.melee = learned.level("melee");
             }
             ensure!(
