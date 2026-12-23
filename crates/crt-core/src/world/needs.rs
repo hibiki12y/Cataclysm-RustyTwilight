@@ -225,6 +225,21 @@ impl Needs {
         }
     }
 
+    /// `roll_remainder` of a resident's own stream.
+    pub(super) fn share(&mut self, value: f32) -> i32 {
+        rounded(&mut self.rolls, value)
+    }
+
+    /// True once in `n` draws of a resident's own stream.
+    pub(super) fn one_in(&mut self, n: u64) -> bool {
+        self.rolls.below(n) == 0
+    }
+
+    /// `x_in_y` with a chance in millionths.
+    pub(super) fn chance(&mut self, ppm: u32) -> bool {
+        self.rolls.below(1_000_000) < u64::from(ppm)
+    }
+
     /// The food poisoning of a rotten meal: `short` to `long` seconds.
     pub(super) fn poison_by_food(&mut self, short: u32, long: u32) {
         let span = u64::from(long.saturating_sub(short)) + 1;
@@ -247,8 +262,15 @@ impl Needs {
         }
     }
 
-    pub(super) fn settle_tick(&mut self, rates: NeedsRates, food: &mut u32, water: &mut u32) {
-        self.sleeping = self.fatigue >= 192;
+    /// Returns whether the tick was sleep.
+    pub(super) fn settle_tick(
+        &mut self,
+        rates: NeedsRates,
+        food: &mut u32,
+        water: &mut u32,
+    ) -> bool {
+        let slept = self.fatigue >= 192;
+        self.sleeping = slept;
         if self.hunger >= 250 {
             let meal = (*food).min(self.hunger as u32).min(500);
             *food -= meal;
@@ -261,6 +283,7 @@ impl Needs {
         }
         self.tick(rates, 0, false, 0, 2.);
         self.sleeping = false;
+        slept
     }
 
     fn tick(

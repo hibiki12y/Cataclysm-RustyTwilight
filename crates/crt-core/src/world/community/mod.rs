@@ -70,6 +70,7 @@ mod sites;
 mod solar_array;
 mod supply;
 mod survival;
+pub use survival::{Deed, ResidentDeed};
 mod talk;
 pub use talk::{TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
 mod teachers;
@@ -115,6 +116,7 @@ const FEATURES: &[features::Feature] = &[
     #[cfg(test)]
     features::tests::DRILL,
     turns::BRAWL,
+    survival::SURVIVAL,
     turns::FORAGE,
     turns::WALK,
 ];
@@ -222,6 +224,8 @@ struct Features {
     grudge: Option<aggression::Grudge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fetched: Option<fetched::Fetched>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    survival: Option<Box<survival::Survival>>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,
@@ -409,6 +413,9 @@ pub(super) struct Community {
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
     medicine: BTreeMap<u64, String>,
+    /// What residents did in the last action, and who is on the way.
+    pub(super) deeds: Vec<ResidentDeed>,
+    errands: BTreeSet<u32>,
     pub(super) state: State,
 }
 
@@ -440,6 +447,13 @@ impl World<'_> {
                 fingerprint.record(&(id, &class.dexterity, &class.teacher))?;
             }
         }
+        if self.in_wave(super::gates::NPC_SURVIVAL) {
+            let catalog = self.map.catalog();
+            let rate = catalog.resident_healing_rate();
+            if rate != 0.0002 || !catalog.resident_food() {
+                fingerprint.record(&("resident recovery", rate, catalog.resident_food()))?;
+            }
+        }
         self.community = Some(Community {
             data: data.clone(),
             teacher_seed: None,
@@ -449,6 +463,8 @@ impl World<'_> {
             origin: None,
             imported_webs: Vec::new(),
             medicine: BTreeMap::new(),
+            deeds: Vec::new(),
+            errands: BTreeSet::new(),
             state: State {
                 rules: fingerprint.finish(),
                 factions,

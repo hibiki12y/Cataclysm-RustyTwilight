@@ -600,6 +600,18 @@ impl Catalog {
     }
 
     /// Every EXTERNAL_OPTION of the core data and the active mods.
+    /// BN `NPC_HEALING_RATE`, HP per second of rest.
+    pub fn resident_healing_rate(&self) -> f32 {
+        let rate = self.options().number("NPC_HEALING_RATE");
+        rate.filter(|n| n.is_finite() && *n >= 0.0)
+            .map_or(0.0002, |n| n as f32)
+    }
+
+    /// False with BN `NO_NPC_FOOD`: residents never want food or drink.
+    pub fn resident_food(&self) -> bool {
+        !self.options().bool("NO_NPC_FOOD").unwrap_or(false)
+    }
+
     pub fn options(&self) -> &GameOptions {
         &self.options
     }

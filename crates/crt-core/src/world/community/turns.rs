@@ -214,6 +214,7 @@ impl World<'_> {
         }
         // A blow without a known part takes the torso.
         let part = report.part.unwrap_or(BodyPart::Torso);
+        self.pain_of_blow(id, &report);
         let lost = report.cap_damage(self.resident(id).part_hp(part));
         self.hurt_part(id, part, lost);
         if self.in_wave(2) {
@@ -227,6 +228,7 @@ impl World<'_> {
     /// Lost health without a report, such as from hunger. New attacks use
     /// [`World::hit_resident`].
     pub(in crate::world) fn hurt_npc(&mut self, id: u32, damage: u16) {
+        self.pain_of_loss(id, damage);
         self.hurt_part(id, BodyPart::Torso, damage);
     }
 
@@ -286,6 +288,9 @@ impl World<'_> {
     }
 
     fn live_on_stores(&mut self, id: u32, start: u64) {
+        if self.in_wave(crate::world::gates::NPC_SURVIVAL) {
+            return self.live(id, start);
+        }
         let period = u64::from(super::super::needs::TICK);
         let ticks = self.elapsed_moves / period - start / period;
         let rates = self.map.catalog().needs_rates();
@@ -483,7 +488,7 @@ impl World<'_> {
         })
     }
 
-    fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
+    pub(super) fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
         let decks = self.vehicle_decks(Walker::Npc);
         let Some(direction) = self
