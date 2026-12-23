@@ -297,7 +297,7 @@ fn the_craft_list_follows_the_reader_of_a_recipe() {
         "BN counts a reader underfoot"
     );
     for _ in 0..3 {
-        s.mission.world.apply(Action::Move(Direction::South));
+        s.mission.world.apply(crt_core::Action::Step(Direction::South));
     }
     assert!(!listed(&s, "3d_printer_basic"));
 }
