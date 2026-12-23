@@ -623,6 +623,9 @@ fn only_reachable_state_loads() {
     assert!(edit(&|s| s["grudges"] = json!({"towards":{}})).is_err());
     assert!(edit(&|s| s["grudges"] = json!({"towards":{"": 1}})).is_err());
     assert!(edit(&|s| s["grudges"] = json!({"towards":{"player": i32::MIN}})).is_ok());
+    // A faction that no species has comes from an import alone.
+    assert!(edit(&|s| s["grudges"] = json!({"towards":{"nobody": 1}})).is_err());
+    assert!(edit(&|s| s["grudges"] = json!({"towards":{"zombie": 1}})).is_ok());
     let old = Wave::of_release("0.209.0").unwrap();
     assert!(load(fresh(&w, field(Some(old), 12)), angry.clone()).is_err());
 }
@@ -964,4 +967,22 @@ fn an_absence_is_settled_on_the_return() {
     stayed.zombies[zombie].hp = 20;
     stayed.advance_time(2000).unwrap();
     assert_eq!(stayed.zombies[zombie].hp, away(20).0);
+}
+
+/// The maker of a noise is saved, and only a faction of a species loads.
+#[test]
+fn the_maker_of_a_noise_is_saved_and_checked() {
+    let mut w = noon();
+    let rabbit = put(&mut w, at(5, 0), "mon_rabbit");
+    let kind = w.zombies[rabbit].kind;
+    w.monster_noise(kind, at(5, 0), 65, 0);
+    let saved = save(&w);
+    let own = &w.kind_definition(rabbit).unwrap().default_faction;
+    let text = saved.to_string();
+    let maker = format!("\"maker\":\"{own}\"");
+    assert!(text.contains(&maker), "{text}");
+    load(fresh(&w, noon()), saved).unwrap();
+    let forged = text.replace(&maker, "\"maker\":\"nobody\"");
+    let forged = serde_json::from_str(&forged).unwrap();
+    assert!(load(fresh(&w, noon()), forged).is_err());
 }

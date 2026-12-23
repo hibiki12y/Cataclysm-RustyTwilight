@@ -164,5 +164,10 @@ mod tests {
         assert_eq!(dark_healing(0, 2), 2);
         assert_eq!([0, 1, 5, 6, 11, 50].map(fire_level), [1, 1, 1, 2, 3, 3]);
         assert_eq!([1, 5, 6, 40].map(acid_level), [1, 1, 2, 5]);
+        // Values that a mod may write stay inside the integers.
+        assert_eq!(step_towards(-1, i32::MAX), 0);
+        assert_eq!(step_towards(i32::MAX, i32::MIN), i32::MAX - 1);
+        assert_eq!(healing(50, [factor(i32::MAX, i32::MAX, 3)].into_iter()), u16::MAX);
+        assert_eq!(healing(50, [factor(i32::MIN, i32::MIN, 3)].into_iter()), 0);
     }
 }
