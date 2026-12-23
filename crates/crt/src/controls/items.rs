@@ -700,7 +700,7 @@ impl Session<'_> {
                 ensure!(
                     world.shield_instance() == Some(id)
                         || world.splints().iter().any(|&(worn, _)| worn == id),
-                    "select the shield or splint you are wearing"
+                    "select the shield you are wearing"
                 );
                 let side = if key == '[' { Side::Left } else { Side::Right };
                 self.act(key, Action::SetShieldSide(id, side));
