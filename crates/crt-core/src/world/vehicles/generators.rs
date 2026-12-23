@@ -640,7 +640,10 @@ mod tests {
         let seed = (0..100).find(|&s| watts("field", s) > 1).unwrap();
         let open = watts("field", seed);
         for (terrain, share) in [("forest", 2), ("forest_water", 2), ("forest_thick", 1)] {
-            assert!(watts(terrain, seed).abs_diff(open / share) <= 1, "{terrain}");
+            assert!(
+                watts(terrain, seed).abs_diff(open / share) <= 1,
+                "{terrain}"
+            );
         }
     }
 

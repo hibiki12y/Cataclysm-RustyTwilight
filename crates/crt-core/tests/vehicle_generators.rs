@@ -523,10 +523,7 @@ fn atomic_lot() -> (Catalog, MapLibrary) {
         {"type":"mapgen","method":"json","om_terrain":"lot","object":{"fill_ter":"floor",
             "rows":rows,"vehicles":{"V":car},"place_vehicles":[placed]}},
     ]);
-    let root = std::env::temp_dir().join(format!(
-        "crt-vehicle-generators-{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(format!("crt-vehicle-generators-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("source.json"), content.to_string()).unwrap();
     let loaded = Catalog::load_with_start_maps(&root).unwrap();

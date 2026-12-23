@@ -308,7 +308,7 @@ pub(super) fn fill_reactors(
         } else {
             battery_charge(room, fuel_pct, rolls)
         };
-        part.fuel = Some(fuel.clone()).filter(|_| charges > 0);
+        part.fuel = (charges > 0).then(|| fuel.clone());
         part.charges = charges;
     }
 }

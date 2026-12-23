@@ -202,12 +202,8 @@ mod tests {
         let mut world = crt_core::World::new(spec.build(data).unwrap(), start).unwrap();
         let calendar = crt_core::Calendar::new(45, 12, 30).unwrap();
         world.enable_wave(crt_core::Wave::CURRENT).unwrap();
-        world
-            .set_survivor(crt_core::Survivor::new(data))
-            .unwrap();
-        world
-            .enable_training(initial.character().unwrap())
-            .unwrap();
+        world.set_survivor(crt_core::Survivor::new(data)).unwrap();
+        world.enable_training(initial.character().unwrap()).unwrap();
         world.enable_needs().unwrap();
         world.enable_environment(calendar, seed).unwrap();
         world.enable_vehicles(&cars, calendar).unwrap();
