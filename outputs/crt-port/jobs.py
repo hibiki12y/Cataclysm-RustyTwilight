@@ -15,8 +15,19 @@ WAIT = 180          # seconds to wait for a share before starting with the least
 # Measured: a test build of one crate takes up to 7 GiB, cargo check of one crate 1 GiB. So a check may use a part of the reserve.
 GROWTH, SETTLE = 7, 60
 CHECK_GROWTH, CHECK_RESERVE = 2, 20
-BN_GIB = 3          # one BN test process; these scripts start one for each job
+BN_GIB = 4          # one BN test process; these scripts start one for each job
 BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
+
+
+def runs_bn():
+    """Does the command start BN test processes, by its own words or in a script that it names?"""
+    def text(word):
+        path = pathlib.Path(word)
+        try:
+            return path.read_text(errors="ignore") if path.is_file() and path.stat().st_size < 1 << 20 else ""
+        except OSError:
+            return ""
+    return any(name in word or name in text(word) for word in sys.argv[1:] for name in BN_SCRIPTS)
 
 
 def available_gib():
@@ -72,7 +83,7 @@ def take():
     room = pathlib.Path(cfg["root"]) / "jobs"
     room.mkdir(parents=True, exist_ok=True)
     start, told = time.time(), False
-    small = is_small_check()
+    small, bn = is_small_check(), runs_bn()
     ticket = room / f"wait-{start:.3f}-{os.getpid()}"
     ticket.touch()
     reserve = min(CHECK_RESERVE, cfg["memory_reserve_gib"]) if small else cfg["memory_reserve_gib"]
@@ -98,10 +109,12 @@ def take():
                 for fd in free[:want]:
                     os.set_inheritable(fd, True)
                 jobs = max(min(len(free), want) * STEP, LEAST)
-                if any(name in word for word in sys.argv[1:] for name in BN_SCRIPTS):
+                growth = CHECK_GROWTH if small else GROWTH
+                if bn:
                     jobs = max(min(jobs, int(spare // BN_GIB)), 1)
+                    growth = max(growth, jobs * BN_GIB)
                 ticket.unlink(missing_ok=True)
-                promised_gib(room, add=CHECK_GROWTH if small else GROWTH)
+                promised_gib(room, add=growth)
                 break
             for fd in free:
                 os.close(fd)
