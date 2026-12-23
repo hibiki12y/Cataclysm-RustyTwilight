@@ -7,11 +7,15 @@ use crt_core::{
 };
 
 use super::super::{
+    fit_name,
     marks::{Mark, Shape, Tone},
     panels::{ListPanel, PanelRow},
     seconds, Language, View,
 };
 use crate::{controls::Session, messages::Message};
+
+/// Columns of the name of a tool in a detail.
+const TOOL_NAME: usize = 40;
 
 /// World moves as seconds below a minute, then as whole seconds rounded up.
 fn time(moves: u32) -> String {
@@ -69,7 +73,8 @@ impl Language {
                 marks.push(mark);
             }
         };
-        if let Some((work, line)) = &paused {
+        if let Some((work, paused)) = &paused {
+            let line = &paused.line;
             let near = work.zone == world.active_zone();
             let place = if near {
                 self.work_place(game, &line.order.target)
@@ -80,7 +85,7 @@ impl Language {
                 mark(*p, Shape::Frame, Tone::Warn);
             }
             let cells = [self.work_title(line), place, format!("{}%", percent(work))];
-            let mut row = PanelRow::new(line.row(), cells);
+            let mut row = PanelRow::new(paused.row, cells);
             let left = world.work_time(work).unwrap_or(work.remaining());
             let left = format!("{} {}", tr("남은 시간", "time left"), time(left));
             let mut detail = Vec::new();
@@ -88,11 +93,12 @@ impl Language {
                 Err(words) => detail.extend([self.said(words).to_owned(), left]),
                 Ok(_) => {
                     detail.push(left);
-                    if near {
-                        detail.extend(self.work_tool(game, line));
-                    }
+                    detail.extend(self.work_amount(&line.ask));
                     if line.job.interruption == Interruption::Restart {
                         detail.push(self.restart_warning().into());
+                    }
+                    if near {
+                        detail.extend(self.work_tool(game, line));
                     }
                 }
             }
@@ -123,12 +129,24 @@ impl Language {
                     } else {
                         format!("{} {state}", tr("시간", "time"))
                     }];
-                    detail.extend(self.work_tool(game, offer));
-                    if plan.moves > 0 {
-                        if offer.job.interruption == Interruption::Restart {
-                            detail.push(self.restart_warning().into());
-                        }
-                        if paused.is_some() {
+                    // What the job gives or costs comes before the warnings.
+                    detail.extend(self.work_amount(&offer.ask));
+                    detail.extend(plan.note.as_ref().map(|note| self.said(note).to_owned()));
+                    if plan.moves > 0 && offer.job.interruption == Interruption::Restart {
+                        detail.push(self.restart_warning().into());
+                    }
+                    if let Some((_, paused)) = &paused {
+                        // The engine never gives back work that cannot resume,
+                        // however fast the other one is done.
+                        if paused.line.job.interruption == Interruption::Restart {
+                            detail.push(
+                                tr(
+                                    "시작하면 쉬던 작업은 사라집니다.",
+                                    "Starting this loses the paused work.",
+                                )
+                                .into(),
+                            );
+                        } else if plan.moves > 0 {
                             detail.push(
                                 tr(
                                     "도중에 멈추면 쉬던 작업은 사라집니다.",
@@ -138,10 +156,7 @@ impl Language {
                             );
                         }
                     }
-                    if let Ask::Amount { most } = offer.ask {
-                        detail.push(format!("{} 1-{most}", tr("수량", "amount")));
-                    }
-                    detail.extend(plan.note.as_ref().map(|note| self.said(note).to_owned()));
+                    detail.extend(self.work_tool(game, offer));
                     if let Target::Square(p) = offer.order.target {
                         if p != world.player() {
                             mark(p, Shape::Dot { size: 6 }, Tone::Good);
@@ -205,7 +220,16 @@ impl Language {
 
     fn work_tool(self, game: &Session, offer: &Offer) -> Option<String> {
         let (name, _) = self.work_item(game, offer.order.tool?)?;
+        // An imported item can have a very long label.
+        let name = fit_name(&name, TOOL_NAME);
         Some(format!("{} {name}", self.text("도구", "tool")))
+    }
+
+    fn work_amount(self, ask: &Ask) -> Option<String> {
+        match ask {
+            Ask::Amount { most } => Some(format!("{} 1-{most}", self.text("수량", "amount"))),
+            _ => None,
+        }
     }
 
     /// Where the target is, for a target on the floor of the survivor.

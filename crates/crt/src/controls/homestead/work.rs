@@ -22,14 +22,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     id: "work",
     key: Some('\''),
     label: ("주변 작업", "Nearby work"),
-    available: |game| {
-        let world = &game.mission.world;
-        world.in_wave(gates::W_WORKSITE_MENU)
-            && world.jobs_enabled()
-            && !game.mission.phase.finished()
-            && world.survivor().is_some()
-            && !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
-    },
+    available: |game| open_to(game, game.mission.world.jobs_enabled()),
     open: |_| Step::Free,
     content: |game, _, language| language.work_list(game),
     choose,
@@ -38,6 +31,19 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 /// Ten minutes, the most that one press of M spends. A command cannot be
 /// stopped by a key, so this stands in for BN's pause key.
 const SHORT: u32 = 600 * MOVES_PER_TURN;
+
+/// Whether the list can open, in a game that has jobs or has none.
+fn open_to(game: &Session, jobs: bool) -> bool {
+    let world = &game.mission.world;
+    jobs && world.in_wave(gates::W_WORKSITE_MENU)
+        && !game.mission.phase.finished()
+        && world.survivor().is_some()
+        && !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
+}
+
+/// Sets the row of paused work of another floor apart from the same work
+/// offered here. [`Offer::row`] stays below it, and JSON still reads the sum.
+const ELSEWHERE: u64 = 1 << 50;
 /// How far from its target a job can change the ground. A felled tree reaches
 /// this far.
 const REACH: u16 = 4;
@@ -55,13 +61,30 @@ pub(crate) fn begin(game: &mut Session, job: &str, order: Order, budget: u32) ->
     })
 }
 
+/// The paused work as a line of the list.
+pub(crate) struct Paused {
+    pub row: u64,
+    /// Its order has the tool that the work goes on with.
+    pub line: Offer,
+    /// The tool of the record is not offered any more, and another one is.
+    other_tool: bool,
+}
+
 /// Go on with the paused work and keep the answer that it has.
-fn go_on(game: &mut Session, budget: u32) -> Result<Step> {
-    let work = game.mission.world.current_work();
-    let work = work.context("no work in progress")?;
-    let job = Job::named(&work.job).context("unknown job")?;
-    let target = work.order.target.clone();
-    run(game, job, &target, |world| world.continue_work(budget))
+/// `continue_work` also keeps the tool, so a new tool or a missing answer has
+/// to go through `start_work`, which resumes the same work with them.
+fn go_on(game: &mut Session, paused: &Paused, answer: Answer, budget: u32) -> Result<Step> {
+    let Offer { job, order, .. } = &paused.line;
+    if paused.other_tool || answer != Answer::None {
+        let order = Order {
+            answer,
+            ..order.clone()
+        };
+        return begin(game, job.id, order, budget);
+    }
+    run(game, job, &order.target, |world| {
+        world.continue_work(budget)
+    })
 }
 
 fn ground<'a>(world: &'a World, p: Point) -> Option<(&'a str, Option<&'a str>)> {
@@ -81,8 +104,10 @@ fn run(
     let before = &game.mission.world;
     let mut next = before.clone();
     let report = act(&mut next)?;
-    // Only a change may be recorded.
+    // Only a change may be recorded. A job can hurt or kill without taking
+    // any time.
     if report.moves == 0
+        && next.hp() == before.hp()
         && report.end != WorkEnd::Finished
         && next.current_work() == before.current_work()
     {
@@ -118,7 +143,7 @@ fn run(
 impl Session<'_> {
     /// The paused work as a line of the list, with the reason when it cannot
     /// go on. `offers` are those of the menu.
-    pub(crate) fn paused_work(&self, work: &Work, offers: &[Offer]) -> Option<Offer> {
+    pub(crate) fn paused_work(&self, work: &Work, offers: &[Offer]) -> Option<Paused> {
         let listed = offers.iter().map(|offer| offer.job);
         let job = Job::named(&work.job).or_else(|| {
             let mut listed = listed;
@@ -140,25 +165,41 @@ impl Session<'_> {
                 "You are away from this work.",
             )
         };
+        let mut row = line.row();
+        let mut other_tool = false;
         if work.zone != self.mission.world.active_zone() {
             line.plan = Err(away());
-            return Some(line);
-        }
-        let row = line.row();
-        let same = offers
-            .iter()
-            .filter(|offer| work.continues(offer.job.id, &offer.order))
-            .min_by_key(|offer| offer.row() != row);
-        match same {
-            Some(offer) => {
-                line.label.clone_from(&offer.label);
-                if let Err(words) = &offer.plan {
-                    line.plan = Err(words.clone());
+            row |= ELSEWHERE;
+        } else {
+            // The offer with the same tool, unless only another one can do it.
+            let same = offers
+                .iter()
+                .filter(|offer| work.continues(offer.job.id, &offer.order))
+                .min_by_key(|offer| (offer.plan.is_err(), offer.row() != row));
+            match same {
+                Some(offer) => {
+                    line.label.clone_from(&offer.label);
+                    if let Err(words) = &offer.plan {
+                        line.plan = Err(words.clone());
+                    }
+                    // A BN save may lack the answer. Ask for it now.
+                    if work.order.answer == Answer::None {
+                        line.ask = offer.ask.clone();
+                    }
+                    let tool = offer.order.tool;
+                    if work.order.tool.is_some() && tool.is_some() && tool != work.order.tool {
+                        line.order.tool = tool;
+                        other_tool = true;
+                    }
                 }
+                None => line.plan = Err(away()),
             }
-            None => line.plan = Err(away()),
         }
-        Some(line)
+        Some(Paused {
+            row,
+            line,
+            other_tool,
+        })
     }
 }
 
@@ -178,14 +219,25 @@ fn decide(
 ) -> Result<Step> {
     ensure!(row != 0, "choose a work first");
     let paused = work.and_then(|work| game.paused_work(work, &offers));
-    if let Some(paused) = paused.filter(|paused| paused.row() == row) {
+    if let Some(paused) = paused.filter(|paused| paused.row == row) {
         return match deed {
-            Deed::Act('.') => go_on(game, u32::MAX),
-            Deed::Act('m') => go_on(game, SHORT),
+            Deed::Act(key @ ('.' | 'm')) => {
+                let short = *key == 'm';
+                if let Some(step) = question(&paused.line.ask, short) {
+                    return Ok(step);
+                }
+                let budget = if short { SHORT } else { u32::MAX };
+                go_on(game, &paused, Answer::None, budget)
+            }
+            Deed::Text { field, text } => {
+                let (answer, short) = answer(&paused.line.ask, field, text)?;
+                let budget = if short { SHORT } else { u32::MAX };
+                go_on(game, &paused, answer, budget)
+            }
             Deed::Act('x') => {
                 let world = &mut game.mission.world;
                 world.cancel_work().context("no work in progress")?;
-                let (ko, en) = paused.job.name;
+                let (ko, en) = paused.line.job.name;
                 game.tell(Message::new(
                     crate::view::marks::Tone::Plain,
                     &format!("작업을 포기했습니다: {ko}"),
@@ -296,7 +348,7 @@ mod tests {
             Language,
         },
     };
-    use crt_core::{work::Interruption, Direction, FieldKind, Wave};
+    use crt_core::{work::Interruption, BodyPart, Direction, FieldKind, Wave};
     use unicode_width::UnicodeWidthStr;
 
     /// A job in no table, so that these tests need no rule of the core.
@@ -724,17 +776,181 @@ mod tests {
         assert_eq!(list.rows[0].cells[2], "99%");
     }
 
+    /// What: paused work whose tool is not offered any more goes on with the
+    /// tool that is, and asks for an answer that it lacks. Why: the engine
+    /// keeps tool and answer in `continue_work`, so the player could only give
+    /// the work up. How: hand-made offers. `start_work` does not know this job,
+    /// and `continue_work` finds no work in this world, so the error says which
+    /// call was made.
+    #[test]
+    fn paused_work_takes_a_new_tool_and_a_missing_answer() {
+        let mut game = game();
+        let mut old = offer(&SAMPLE, Target::Here, 1000);
+        old.order.tool = Some(1);
+        let work = paused(&game, &old);
+        let row = old.row();
+        let mut new = old.clone();
+        new.order.tool = Some(2);
+        let said = |game: &mut Session, offers: &[Offer], deed: &Deed| {
+            decide(game, offers.to_vec(), Some(&work), row, deed).map_err(|error| error.to_string())
+        };
+        for key in ['.', 'm'] {
+            let act = Deed::Act(key);
+            let same = said(&mut game, &[new.clone(), old.clone()], &act);
+            assert_eq!(same, Err("no work in progress".into()));
+            let other = said(&mut game, &[new.clone()], &act);
+            assert_eq!(other, Err("unknown job".into()));
+        }
+        // The old tool is still here, but only the other one can do it.
+        let mut blunt = old.clone();
+        blunt.plan = Err(words("날이 무딥니다.", "It is blunt."));
+        let other = said(&mut game, &[blunt, new], &Deed::Act('.'));
+        assert_eq!(other, Err("unknown job".into()));
+
+        let mut asked = old.clone();
+        asked.ask = Ask::Amount { most: 3 };
+        let step = said(&mut game, &[asked.clone()], &Deed::Act('m'));
+        assert!(matches!(
+            step,
+            Ok(Step::Text {
+                field: "amount-short",
+                ..
+            })
+        ));
+        let typed = |text: &str| Deed::Text {
+            field: "amount".into(),
+            text: text.into(),
+        };
+        let too_much = said(&mut game, &[asked.clone()], &typed("4"));
+        assert_eq!(too_much, Err("no such amount".into()));
+        let answered = said(&mut game, &[asked.clone()], &typed("2"));
+        assert_eq!(answered, Err("unknown job".into()));
+        let list = Language::En.work_rows(&game, vec![asked], Some(&work));
+        assert!(list.rows[0].detail.contains("amount 1-3"));
+    }
+
+    /// What: work paused on another floor and the same work offered here are
+    /// two rows, and each can be chosen. Why: with one id the local line could
+    /// not be chosen and the cursor could not pass it. How: the same offer as
+    /// the record, which is of another floor.
+    #[test]
+    fn paused_work_of_another_floor_has_a_row_of_its_own() {
+        let mut game = game();
+        let tree = offer(&SAMPLE, Target::Here, 1000);
+        let mut work = paused(&game, &tree);
+        work.zone = "elsewhere".into();
+        let list = Language::En.work_rows(&game, vec![tree.clone()], Some(&work));
+        let ids: Vec<_> = list.rows.iter().map(|row| row.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[1], tree.row());
+        assert_ne!(ids[0], tree.row());
+        // Every JSON client reads it without loss.
+        assert!(ids[0] < 1 << 53);
+        for (row, key, error) in [
+            (ids[1], '.', "unknown job"),
+            (ids[1], 'x', "no such action"),
+            (ids[0], '.', "no work in progress"),
+            (ids[0], 'x', "no work in progress"),
+        ] {
+            let offers = vec![tree.clone()];
+            let step = decide(&mut game, offers, Some(&work), row, &Deed::Act(key));
+            assert_eq!(step.unwrap_err().to_string(), error, "{row} {key}");
+        }
+    }
+
+    /// What: work that hurts or kills without taking any time is kept. Why: a
+    /// refusal would undo the death, as often as the player likes. How: acts
+    /// that injure the survivor and report no moves.
+    #[test]
+    fn a_death_that_takes_no_time_is_not_undone() {
+        for damage in [1, u16::MAX] {
+            let mut game = game();
+            let target = Target::Here;
+            let hp = game.mission.world.hp();
+            let step = run(&mut game, &SAMPLE, &target, |world| {
+                world.injure(BodyPart::Torso, damage)?;
+                Ok(report(0, WorkEnd::Disturbed))
+            });
+            assert_eq!(step.unwrap(), Step::Changed);
+            assert!(game.mission.world.hp() < hp);
+            assert_eq!(game.mission.world.hp() == 0, damage == u16::MAX);
+        }
+    }
+
+    /// What: paused work that cannot resume is said to be lost by any other
+    /// line, also by one that is done at once. Why: the engine never gives it
+    /// back. How: a paused job with `Restart` and two other lines.
+    #[test]
+    fn a_job_that_cannot_resume_is_lost_by_any_other_work() {
+        let game = game();
+        let fragile = offer(&FRAGILE, Target::Square(east(&game)), 1000);
+        let work = paused(&game, &fragile);
+        let others = vec![
+            offer(&SAMPLE, Target::Here, 0),
+            offer(&SAMPLE, Target::Corpse(0), 500),
+            fragile,
+        ];
+        let list = Language::En.work_rows(&game, others, Some(&work));
+        assert_eq!(list.rows.len(), 3);
+        for row in &list.rows[1..] {
+            let lost = "Starting this loses the paused work.";
+            assert!(row.detail.contains(lost), "{}", row.detail);
+        }
+    }
+
+    /// What: a detail with all its parts is shown whole. Why: the note of the
+    /// job, its price or its danger, was cut off behind the warnings. How: a
+    /// job that cannot resume, with a tool, an amount and a long note, while
+    /// such a job is paused, in both languages and at both sizes.
+    #[test]
+    fn a_full_detail_is_not_cut() {
+        let game = game();
+        let item = game.mission.world.instances().next().unwrap().id;
+        let paused_line = offer(&FRAGILE, Target::Square(east(&game)), 1000);
+        let work = paused(&game, &paused_line);
+        let mut full = offer(&FRAGILE, Target::Here, 156_000);
+        full.order.tool = Some(item);
+        full.ask = Ask::Amount { most: 12 };
+        let note = words(
+            "지금 실력으로는 불을 붙이는 데 약 5분 걸립니다. 설치하지 않은 화로가 있어 불이 번질 수 있습니다.",
+            "At your skill level, it will take around 5 minutes to light a fire. \
+             The brazier here is not set up. The fire can spread.",
+        );
+        full.plan = Ok(Plan {
+            moves: 156_000,
+            note: Some(note.clone()),
+        });
+        for language in [Language::Ko, Language::En] {
+            let list = language.work_rows(&game, vec![full.clone()], Some(&work));
+            let detail = &list.rows[1].detail;
+            let note = language.text(&note.ko, &note.en);
+            let warning = language.text("쉬던 작업", "paused work");
+            assert!(detail.find(note).unwrap() < detail.find(warning).unwrap());
+            for (cols, height) in [(56, 21), (80, 24)] {
+                let frame = packed(&painted(&list, 1, cols, height));
+                assert!(frame.contains(&packed(detail)), "{detail}: {frame}");
+            }
+        }
+    }
+
     /// What: the key `'` opens this list, and a campaign from before the wave
     /// has neither key, line, nor record. Why: released saves and campaigns
     /// replay unchanged. How: 0.208.0 and a campaign from before the waves.
     #[test]
     fn an_older_campaign_has_no_list_of_work() {
         assert_eq!(bound_to('\'').map(|list| list.id), Some("work"));
-        let released = CampaignRules::Wave(Wave::of_release("0.208.0").unwrap());
-        for rules in [released, CampaignRules::Levels] {
+        assert!(open_to(&game(), true));
+        let released = |version| CampaignRules::Wave(Wave::of_release(version).unwrap());
+        for rules in [
+            released("0.209.0"),
+            released("0.208.0"),
+            CampaignRules::Levels,
+        ] {
             let mut game = campaign(rules, None);
             let untouched = encode(&game);
             assert!(!(PANEL.available)(&game));
+            // The wave closes it, not only the lack of a job.
+            assert!(!open_to(&game, true));
             assert!(game.open_panel("work").is_err());
             assert!(game.lists().all(|list| list.id != "work"));
             assert!(game.replay("{work:1:.}").is_err());

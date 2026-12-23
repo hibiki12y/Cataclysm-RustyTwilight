@@ -349,6 +349,8 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     let chosen = list.rows.iter().position(|row| row.selected);
     let sizes = columns(&list.rows, width.saturating_sub(4));
     let mut detail = chosen.map_or(Vec::new(), |i| wrap(&list.rows[i].detail, width));
+    // The detail of a work has its price, its note and up to two warnings.
+    let most = if list.id == "work" { 5 } else { 3 };
     // A break between parts of a detail leaves some of the spaces behind.
     detail
         .iter_mut()
@@ -358,7 +360,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     // can be told apart, unless the lines of its detail show all that is cut.
     let full = chosen.filter(|&i| {
         let row = &list.rows[i];
-        let shown = detail.len() <= 3;
+        let shown = detail.len() <= most;
         let mut both = row.cells.iter().zip(&sizes);
         both.any(|(cell, &size)| cell.width() > size && !(shown && row.detail.contains(cell)))
     });
@@ -369,7 +371,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             width,
         )
     });
-    detail.truncate(3);
+    detail.truncate(most);
     let below: Vec<_> = if let Some(edit) = &list.edit {
         // The end of a long text is where the player types.
         let text = wrap(&format!("{}_", edit.text), width);
