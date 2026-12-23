@@ -94,7 +94,11 @@ impl World<'_> {
                     .unwrap_or(u32::from(def.default_charges.max(1)));
                 let fit = u128::from(room.free_ml) * u128::from(def.stack_size)
                     / (def.volume_ml.max(1) as u128);
-                let n = u128::from(charges).min(fit) as u32;
+                let mut n = u128::from(charges).min(fit) as u32;
+                // Without ranged combat a save refuses a pile above one box.
+                if !self.ranged_enabled() {
+                    n = n.min(u32::from(def.default_charges));
+                }
                 if n == 0 {
                     continue;
                 }

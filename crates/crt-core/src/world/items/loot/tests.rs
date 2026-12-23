@@ -440,6 +440,22 @@ fn count_and_weight_limits() {
     assert_eq!(fill(&["wheel"; 20], room(BIG)).1.len(), 20);
 }
 
+/// A game without ranged combat refuses to load a pile of rounds above one
+/// box, so its cargo gets at most a box. Stow 200 rounds there.
+#[test]
+fn rounds_without_ranged_combat_stay_within_one_box() {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(12);12],"fill_ter":"t_floor"}))
+            .unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), Point { x: 1, y: 1 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let mut rng = Random(1);
+    let mut piece = data().cargo_item("9mm", &mut rng).unwrap();
+    piece.charges = Some(200);
+    let ids = stow(&mut w, piece, (0, 0), &mut room(BIG), &mut rng);
+    assert_eq!(describe(&w, ids[0]).charges.unwrap_or(50), 50);
+}
+
 /// A sheath with a knife is two objects in CRT. Both enter 1,000 ml, only the
 /// knife enters 999 ml, and a package whose own volume does not fit is not
 /// made at all, as BN refuses it whole.
