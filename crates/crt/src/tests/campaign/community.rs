@@ -487,11 +487,18 @@ fn hostile_target_uses_one_permanent_resident_id() {
 }
 
 fn field_assignment(id: &str) -> Session<'static> {
+    field_assignment_in(crate::mission::CampaignRules::pinned(), id)
+}
+
+fn field_assignment_in(
+    campaign_rules: crate::mission::CampaignRules,
+    id: &str,
+) -> Session<'static> {
     let (data, maps) = checkout();
     let mut s = Session::new(
         Start {
             campaign: true,
-            campaign_rules: crate::mission::CampaignRules::pinned(),
+            campaign_rules,
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             quest_id: Some(id),
@@ -780,7 +787,14 @@ fn office_tower_retrieve_accounts_and_report_back() {
 /// real foreman. Reloading the prompt must neither grant nor duplicate paper.
 #[test]
 fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
-    let mut run = field_assignment("MISSION_FREE_MERCHANTS_EVAC_3");
+    let old = crate::mission::CampaignRules::pinned();
+    for rules in [old, crate::mission::CampaignRules::default()] {
+        prospectus_in(rules, rules == old);
+    }
+}
+
+fn prospectus_in(rules: crate::mission::CampaignRules, old: bool) {
+    let mut run = field_assignment_in(rules, "MISSION_FREE_MERCHANTS_EVAC_3");
     let target = run.mission.world.ranch().unwrap().foreman;
     walk(&mut run, Some(target));
     run.replay("\"i").unwrap();
@@ -811,6 +825,12 @@ fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
         "commune_prospectus"
     );
     assert!(!w.quest_contact(target));
+    if old {
+        let before = w.elapsed_moves();
+        assert!(run.replay("\"i.").is_err());
+        assert_eq!(run.mission.world.elapsed_moves(), before);
+        return;
+    }
     // With the paper issued the foreman is nobody's contact any more, so the
     // dot starts an ordinary conversation. It hands out no second paper.
     let papers = |w: &crt_core::World<'_>| {

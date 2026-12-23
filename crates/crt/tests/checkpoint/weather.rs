@@ -103,17 +103,24 @@ fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
         assert_eq!(damage, crt.replay(&["--load", SAVE, "--replay", ""]));
         let escaped = crt.replay(&["--load", SAVE, "--replay", "ra~1#", "--save", SAVE]);
         assert_eq!(escaped["hp"], 100);
-        // A fire of level three lights the floor beside it, as in BN. The
-        // wait stops when the flames reach the new square.
-        let (moves, there) = if id == "fd_fire" {
-            (300, json!({"fd_fire":1}))
-        } else {
-            (6100, json!({}))
-        };
-        assert_eq!(escaped["elapsed_moves"], moves);
-        assert_eq!(escaped["fields"], there);
+        assert_eq!(escaped["elapsed_moves"], 6100);
+        assert_eq!(escaped["fields"], json!({}));
         assert_eq!(escaped, crt.replay(&[&start[..], &["a~1#"]].concat()));
     }
+}
+
+/// A fire of level three lights the floor beside it, as in BN. The wait of a
+/// survivor who stepped aside stops when the flames reach the new square,
+/// also after a save on the way.
+#[test]
+fn flames_follow_a_survivor_who_steps_aside() {
+    let crt = Sandbox::new("");
+    let start = ["--campaign", "--hazard", "fd_fire:3", "--replay"];
+    crt.replay(&[&start[..], &["", "--save", SAVE]].concat());
+    let reached = crt.replay(&["--load", SAVE, "--replay", "a~1#"]);
+    assert_eq!(reached["elapsed_moves"], 300);
+    assert_eq!(reached["fields"], json!({"fd_fire":1}));
+    assert_eq!(reached, crt.replay(&[&start[..], &["a~1#"]].concat()));
 }
 
 /// A level-three fire used to burn only the torso. Reopen a genuine
@@ -341,14 +348,27 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
     assert_eq!(instance(&boiled, 58)["contents"]["id"], "water_clean");
     assert_eq!(instance(&boiled, 58)["contents"]["charges"], 2);
     let out = crt.replay(&["--load", SAVE, "--replay", "e.|3", "--save", SAVE]);
-    // As in BN, the fire has made no smoke, so dousing it leaves nothing.
-    assert_eq!(out["homestead"]["fields"], json!({}));
+    assert_eq!(out["homestead"]["fields"], json!({"fd_smoke":3}));
     assert_eq!(instance(&out, 14)["contents"]["charges"], 5);
     assert_eq!(out, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         out,
         crt.replay(&["--campaign", "--replay", "|3l.+/water_clean.*2.|3e.|3"])
     );
+}
+
+/// As in BN, a fire that made no smoke leaves none when it is put out. An
+/// earlier campaign keeps its smoke. How: light the
+/// brazier, boil water on it and douse it.
+#[test]
+fn a_doused_fire_leaves_smoke_only_in_earlier_campaigns() {
+    for (crt, left) in [
+        (Sandbox::pinned(""), json!({"fd_smoke":3})),
+        (Sandbox::new(""), json!({})),
+    ] {
+        let out = crt.replay(&["--campaign", "--replay", "|3l.+/water_clean.*2.|3e.|3"]);
+        assert_eq!(out["homestead"]["fields"], left);
+    }
 }
 
 /// In winter the survivor wears the first pair of boots. Check both feet

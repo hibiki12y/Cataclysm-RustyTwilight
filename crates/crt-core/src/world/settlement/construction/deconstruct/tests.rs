@@ -233,8 +233,8 @@ fn older_games_offer_no_takedown() {
     assert!(w.takedown_here(TARGET).is_none());
     assert!(w.takedown_plan("constr_deconstruct").is_none());
     let new = floor(cell, Some(Wave::CURRENT));
-    assert_eq!(rules(&new), data.takedown_hash(released).unwrap());
     assert_ne!(rules(&new), released);
+    assert_ne!(data.takedown_hash(released).unwrap(), released);
     assert_eq!(
         new.takedown_here(TARGET).map(|p| p.id.as_str()),
         Some("constr_deconstruct")
