@@ -62,8 +62,10 @@ pub(super) const ROW: System = System {
 };
 
 /// The end of a towed vehicle that faces its hook, after BN
-/// `set_tow_directions`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// `set_tow_directions`. It is fixed when the line is tied, so later work on
+/// the frame does not change it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Pull {
     Front,
     Side,
@@ -149,7 +151,7 @@ impl Vehicle {
         }
     }
 
-    fn pulled_by(&self) -> Option<Pull> {
+    pub(super) fn pulled_by(&self) -> Option<Pull> {
         let (index, _) = self.tow_hook()?;
         let xs = || self.parts.iter().map(|p| p.offset[0]);
         Some(pull_end(
@@ -157,6 +159,24 @@ impl Vehicle {
             xs().min()?,
             xs().max()?,
         ))
+    }
+}
+
+impl Vehicle {
+    /// Whether BN `steering_effectiveness` lets `selfdrive` turn the vehicle.
+    /// Steerable and tracked parts steer. A lone animal hitch without its
+    /// animal does not, and CRT has no harnessed animals.
+    fn tow_steers(&self, data: &VehicleCatalog) -> bool {
+        let steering: Vec<_> = self
+            .parts
+            .iter()
+            .map(|p| (p.hp > 0, &data.parts()[&p.part]))
+            .filter(|(working, d)| {
+                d.flags.contains("TRACKED") || *working && d.flags.contains("STEERABLE")
+            })
+            .collect();
+        let lone_hitch = matches!(&steering[..], [(_, d)] if d.fuels.iter().any(|f| f == "animal"));
+        !lone_hitch && steering.iter().any(|&(working, _)| working)
     }
 }
 
@@ -346,11 +366,11 @@ impl World<'_> {
 
     /// One square of BN `do_towing_move` for the towed vehicle. It stays where
     /// it is if something is in the way.
-    fn tow_step(&mut self, id: u32, toward: Point) -> bool {
+    fn tow_step(&mut self, id: u32, toward: Point, end: Pull) -> bool {
         let Some(towed) = self.vehicle(id).cloned() else {
             return false;
         };
-        let (Some((_, hook)), Some(end)) = (towed.tow_hook(), towed.pulled_by()) else {
+        let Some((_, hook)) = towed.tow_hook() else {
             return false;
         };
         let dx = i32::from(toward.x) - i32::from(hook.x);
@@ -368,11 +388,10 @@ impl World<'_> {
         };
         // BN `selfdrive` cannot turn a vehicle without working steering, which
         // then rolls straight on.
-        let steers = self.fleet.as_ref().is_some_and(|fleet| {
-            towed
-                .working(&fleet.data)
-                .any(|(_, d)| d.flags.contains("STEERABLE"))
-        });
+        let steers = self
+            .fleet
+            .as_ref()
+            .is_some_and(|fleet| towed.tow_steers(&fleet.data));
         let turn = |to| {
             if steers {
                 turn_towards(facing, to)
@@ -426,7 +445,7 @@ fn pull(world: &mut World<'_>, v: &mut Vehicle, ride: &mut Ride<'_>, step: Step)
     let Some(line) = world.vehicle_tows().iter().find(|t| t.tower == v.id) else {
         return Ok(());
     };
-    let (towed, item) = (line.towed, line.item);
+    let (towed, item, end) = (line.towed, line.item, line.pull);
     let Some((_, hook)) = v.tow_hook() else {
         return Ok(());
     };
@@ -444,7 +463,7 @@ fn pull(world: &mut World<'_>, v: &mut Vehicle, ride: &mut Ride<'_>, step: Step)
                 .produced
                 .extend(world.shed_vehicle_cables(towed));
             for _ in 0..if distance >= SPRINT { 2 } else { 1 } {
-                if !world.tow_step(towed, hook) {
+                if !world.tow_step(towed, hook, end) {
                     break;
                 }
             }

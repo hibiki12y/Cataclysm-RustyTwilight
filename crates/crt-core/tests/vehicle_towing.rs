@@ -692,3 +692,92 @@ fn restore_refuses_a_broken_tow_line() {
         );
     }
 }
+
+/// Drive the tower of line 1 to 2 for eight turns and return the towed vehicle
+/// before and after.
+fn dragged(w: &mut World<'_>) -> (Vehicle, Vehicle) {
+    start(w, 1);
+    let before = w.vehicle(2).unwrap().clone();
+    for turn in 0..8 {
+        drive(w, 1, i8::from(turn == 0));
+    }
+    (before, w.vehicle(2).unwrap().clone())
+}
+
+/// BN counts tracks as steering parts. An APC has no STEERABLE part, only
+/// treads, and still turns towards a car that pulls from another row.
+#[test]
+fn a_towed_tracked_vehicle_turns_towards_its_tower() {
+    let mut w = game(64, p(22, 17), &[], true);
+    spawn(&mut w, "car", p(24, 19));
+    spawn(&mut w, "apc", p(12, 12));
+    cable(&mut w);
+    attach(&mut w, 1, 2);
+    let (before, after) = dragged(&mut w);
+    // Without steering it would stay in its row, as the trailer above.
+    assert_ne!(after.origin.y, before.origin.y);
+}
+
+/// BN does not turn a vehicle whose only steering part is an animal hitch with
+/// no animal in it, be it a cart handle or a yoke. The trailer, which has no
+/// steering of its own, gets one of them in the save.
+#[test]
+fn a_lone_animal_hitch_does_not_steer_a_towed_vehicle() {
+    for hitch in ["cart_handle", "yoke_harness"] {
+        let fresh = || game(64, p(22, 17), &[], true);
+        let mut w = fresh();
+        spawn(&mut w, "car", p(24, 19));
+        spawn(&mut w, "truck_trailer", p(12, 12));
+        let mut saved = state(&w);
+        let parts = saved["vehicles"]["vehicles"][1]["parts"]
+            .as_array_mut()
+            .unwrap();
+        let mut new = parts[0].clone();
+        new["part"] = json!(hitch);
+        new["hp"] = json!(10);
+        parts.push(new);
+        let mut w = edited(fresh(), saved);
+        cable(&mut w);
+        attach(&mut w, 1, 2);
+        let (before, after) = dragged(&mut w);
+        assert_ne!(after.origin, before.origin, "{hitch}");
+        assert_eq!(after.facing, before.facing, "{hitch}");
+        assert_eq!(after.origin.y, before.origin.y, "{hitch}");
+    }
+}
+
+/// BN fixes the pulled end when the line is tied. The hook of the bicycle is in
+/// its middle third, so it is dragged sideways. Three frames added ahead put the
+/// hook in the rear third; it must still be dragged without turning its back to
+/// the car, also after a save.
+#[test]
+fn the_pulled_end_is_kept_from_the_tying() {
+    let mut w = game(64, p(14, 8), &[], true);
+    spawn(&mut w, "car", p(16, 10));
+    spawn(&mut w, "bicycle", p(7, 10));
+    cable(&mut w);
+    attach(&mut w, 1, 2);
+    let mut saved = state(&w);
+    assert_eq!(saved["vehicles"]["cables"]["tows"][0]["pull"], "side");
+    let parts = saved["vehicles"]["vehicles"][1]["parts"]
+        .as_array_mut()
+        .unwrap();
+    let front = parts
+        .iter()
+        .max_by_key(|part| part["offset"][0].as_i64())
+        .unwrap()
+        .clone();
+    for ahead in 1..=3 {
+        let mut frame = front.clone();
+        frame["part"] = json!("frame_vertical_2");
+        frame["offset"][0] = json!(front["offset"][0].as_i64().unwrap() + ahead);
+        frame["hp"] = json!(10);
+        frame.as_object_mut().unwrap().remove("systems");
+        parts.push(frame);
+    }
+    let mut w = edited(open(), saved);
+    let (before, after) = dragged(&mut w);
+    assert_ne!(after.origin, before.origin);
+    assert_eq!(after.facing, before.facing);
+    resume(&w, open);
+}

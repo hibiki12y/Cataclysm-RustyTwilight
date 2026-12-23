@@ -1,6 +1,6 @@
 //! Each POWER_TRANSFER part in BN has a matching remote endpoint. CRT
 //! keeps a single physical spool in the cargo registry for the pair.
-use super::{towing, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS, MAX_VEHICLES};
+use super::{towing, towing::Pull, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS, MAX_VEHICLES};
 use crate::{
     catalog::duration, fingerprint::Fingerprint, world::gates, Outcome, Point, MOVES_PER_TURN,
 };
@@ -33,6 +33,8 @@ pub struct TowLine {
     pub towed: u32,
     pub item: u64,
     pub cable: String,
+    /// The end of the towed vehicle that its hook was on when it was tied.
+    pub(super) pull: Pull,
 }
 
 impl TowLine {
@@ -435,11 +437,16 @@ impl World<'_> {
             hook.systems.tow_hook = true;
             v.parts.push(hook);
         }
+        let pull = self
+            .vehicle(option.other)
+            .and_then(Vehicle::pulled_by)
+            .context("missing tow hook")?;
         self.tows_mut().push(TowLine {
             tower: id,
             towed: option.other,
             item: option.item,
             cable: option.cable.clone(),
+            pull,
         });
         // BN's set_cable_active charges 15 moves for each end.
         Ok(30)
