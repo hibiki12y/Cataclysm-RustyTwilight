@@ -108,7 +108,7 @@ fn bare(data: &Catalog) -> World<'_> {
 }
 
 /// A survivor with the rules of `wave`, who has pockets after wearing a coat.
-fn world_of<'a>(data: &'a Catalog, wave: Wave) -> World<'a> {
+fn world_of(data: &Catalog, wave: Wave) -> World<'_> {
     let mut w = bare(data);
     w.set_survivor(Survivor::new(data)).unwrap();
     w.enable_wave(wave).unwrap();
