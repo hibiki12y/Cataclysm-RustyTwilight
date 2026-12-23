@@ -444,3 +444,28 @@ fn an_imported_boat_stays_moored_on_deep_water() {
         .to_string()
         .contains("obstructed mount"));
 }
+
+/// A resident's dodge starts from the dexterity that BN saved (dex_max), not
+/// from the class. It is kept within a byte, and BN's 8 stands in for a save
+/// that has none. The imported game saves and opens again.
+#[test]
+fn a_native_resident_keeps_their_saved_dexterity() {
+    for (saved, kept) in [(Some(14), 14), (Some(-3), 0), (Some(100_000), 255), (None, 8)] {
+        let files = source(vehicle(), true, true);
+        let path = files.0.join("o.-1.-1");
+        let mut overmap: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if let Some(dexterity) = saved {
+            overmap["npcs"][0]["dex_max"] = json!(dexterity);
+        }
+        files.write("o.-1.-1", overmap);
+        let save = files.load().unwrap();
+        let mut w = start(&save);
+        let encoded = serde_json::to_value(&save).unwrap().to_string();
+        assert!(encoded.contains(&format!("\"dexterity\":{kept}")), "{saved:?}");
+        let state = w.snapshot().unwrap();
+        w = start(&save);
+        w.restore_snapshot(&state, |_| unreachable!()).unwrap();
+        assert_eq!(snapshot(&w), serde_json::to_value(state).unwrap());
+    }
+}
