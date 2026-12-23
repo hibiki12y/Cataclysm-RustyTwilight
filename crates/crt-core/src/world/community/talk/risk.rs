@@ -5,7 +5,7 @@ use super::{effects::Effect, topics::Outcome, topics::Reply, Scene, DONE};
 /// Effects after which BN asks "You'll be helpless!  Proceed?".
 const HELPLESS: [&str; 3] = ["player_weapon_away", "player_weapon_drop", "start_mugging"];
 
-/// What a reply can lead to. Hostile wins when both apply.
+/// What a reply can lead to. Between its outcomes hostile wins.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Risk {
     pub hostile: bool,
@@ -21,13 +21,15 @@ fn of_outcome(out: &Outcome, anger: i64, limit: i64) -> Risk {
         matches!(effect, Effect::Hostile)
             && !(i > 0 && matches!(out.effects[i - 1], Effect::First(DONE)))
     });
-    let hostile = fights || anger.saturating_add(out.opinion.anger.into()) >= limit;
+    let angered = anger.saturating_add(out.opinion.anger.into()) >= limit;
     let helpless = out.effects.iter().any(
         |effect| matches!(effect, Effect::Unsupported(name) if HELPLESS.contains(&name.as_str())),
     );
+    // BN asks by the anger first, then by the highest consequence of the
+    // effects, and helpless ranks above hostile (dialogue.h).
     Risk {
-        hostile,
-        helpless: helpless && !hostile,
+        hostile: angered || fights && !helpless,
+        helpless: helpless && !angered,
     }
 }
 
@@ -119,21 +121,24 @@ mod tests {
         assert_eq!(of_outcome(&out(Vec::new(), 1), 19, 20), HOSTILE);
     }
 
-    /// Weapon and mugging effects make the player helpless in BN. A fight
-    /// wins over that question.
+    /// Weapon and mugging effects make the player helpless in BN. In one
+    /// outcome that wins over the effect `hostile`, but not over the anger.
     #[test]
-    fn helpless_effects_warn_unless_there_is_a_fight() {
-        for name in HELPLESS {
+    fn helpless_effects_rank_above_the_hostile_effect() {
+        let expected = Risk {
+            hostile: false,
+            helpless: true,
+        };
+        for name in ["player_weapon_away", "player_weapon_drop", "start_mugging"] {
             let effects = vec![Effect::Unsupported(name.into())];
             let helpless = out(effects.clone(), 0);
-            let expected = Risk {
-                hostile: false,
-                helpless: true,
-            };
             assert_eq!(of_outcome(&helpless, 0, 20), expected, "{name}");
-            let mut both = effects;
+            let mut both = effects.clone();
             both.push(Effect::Hostile);
-            assert_eq!(of_outcome(&out(both, 0), 0, 20), HOSTILE, "{name}");
+            assert_eq!(of_outcome(&out(both, 0), 0, 20), expected, "{name}");
+            assert_eq!(of_outcome(&out(effects, 20), 0, 20), HOSTILE, "{name}");
+            let fails = reply(helpless, out(vec![Effect::Hostile], 0));
+            assert_eq!(of_reply(&fails, Some(50), 0, 20), HOSTILE, "{name}");
         }
         assert_eq!(of_outcome(&out(Vec::new(), 0), 0, 20), NONE);
     }

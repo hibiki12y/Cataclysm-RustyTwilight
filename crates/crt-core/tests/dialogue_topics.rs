@@ -1538,6 +1538,54 @@ fn replies_stand_in_the_order_of_bn() {
     }
 }
 
+/// BN finds a listed item as a vessel as well as its contents, and keeps the
+/// declared order for the goods of the resident too. The resident gets goods
+/// by buying them. A campaign of 0.209.0 does neither.
+#[test]
+fn filled_vessels_and_goods_of_the_resident_are_listed() {
+    let sell = |item: &str| {
+        json!({"text":format!("sell {item}"),"topic":"TALK_GUIDE",
+               "effect":{"u_sell_item":item,"count":1,"cost":0}})
+    };
+    let rules = camp(json!([
+        topic(json!([sell("knife_combat"), sell("jerky"), {"text":"show","topic":"TALK_SHOW"}])),
+        {"type":"talk_topic","id":"TALK_SHOW","dynamic_line":"Well?",
+         "repeat_responses":[
+             {"is_npc":true,"for_item":["knife_combat","jerky"],
+              "response":{"text":"Theirs: <topic_item>","topic":"TALK_DONE"}},
+             {"for_item":["jar_glass"],
+              "response":{"text":"Jar: <topic_item>","topic":"TALK_DONE"}}],
+         "responses":[{"text":"Bye.","topic":"TALK_DONE"}]}
+    ]));
+    let name = |id: &str| data().item_definition(id).unwrap().name.clone();
+    let theirs = |id| format!("Theirs: {}", name(id));
+    let new = Setup::new(&rules, "guide");
+    for (setup, is_new) in [(new, true), (earlier(new), false)] {
+        let mut w = setup.start();
+        give(&mut w, "knife_combat");
+        give(&mut w, "jerky");
+        assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+        let jar = w.place_single_by_id(p(0), "jar_glass").unwrap();
+        let water = data().item_kind("water_clean").unwrap();
+        w.place_liquid(jar, water, 1).unwrap();
+        w.apply(Action::Step(Direction::North));
+        assert_eq!(w.instance(jar).unwrap().position, None);
+        open(&mut w);
+        say(&mut w, "sell knife_combat");
+        say(&mut w, "sell jerky");
+        say(&mut w, "show");
+        let mut expected = if is_new {
+            vec![format!("Jar: {}", name("jar_glass")), theirs("jerky")]
+        } else {
+            vec![theirs("knife_combat")]
+        };
+        expected.push(if is_new { theirs("knife_combat") } else { theirs("jerky") });
+        expected.push("Bye.".to_owned());
+        assert_eq!(texts(&w), expected);
+        setup.resume(&w);
+    }
+}
+
 /// The chance of a trial by the numbers of BN: difficulty 30, plus 16 of the
 /// player (intelligence and perception 8, no speech), less half of the 18 or
 /// 19 that this resident rolled, is 37. Trust 3 counts twice and value 2 once

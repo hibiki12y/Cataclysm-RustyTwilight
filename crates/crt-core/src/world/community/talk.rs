@@ -879,28 +879,42 @@ impl<'w, 'd> Scene<'w, 'd> {
     /// each carried item of a category. Every one goes in front of the list.
     /// Earlier campaigns merge and sort them.
     fn repeated(&self, repeat: &topics::Repeat) -> Vec<String> {
+        let w = self.world;
+        let new = w.in_wave(gates::NPC_DIALOGUE_UI);
         if repeat.theirs {
+            if new {
+                let stock = &self.npc.stock;
+                let listed = repeat.items.iter();
+                return listed
+                    .filter(|id| stock.contains_key(*id))
+                    .cloned()
+                    .collect();
+            }
             let goods = self.npc.stock.keys();
             return goods
                 .filter(|&id| repeat.items.contains(id))
                 .cloned()
                 .collect();
         }
-        let w = self.world;
         let carried = w.instances().filter(|it| it.position.is_none());
         let goods = carried.map(|it| {
-            let kind = w.contents(it.id).map_or(it.kind, |inside| inside.kind);
+            let outer = w.item_id(it.kind);
+            let inside = w.contents(it.id).map(|inside| w.item_id(inside.kind));
             let food = repeat.categories.contains("food") && w.food_for_npc(it.id).is_some();
-            (w.item_id(kind), food)
+            (outer, inside.unwrap_or(outer), food)
         });
-        if w.in_wave(gates::NPC_DIALOGUE_UI) {
+        if new {
+            // BN finds a listed item as a vessel and as its contents.
             let goods: Vec<_> = goods.collect();
             let listed = repeat.items.iter();
-            let listed = listed.filter(|id| goods.iter().any(|(have, _)| have == id));
-            let kinds = goods.iter().filter(|(_, food)| *food).map(|(id, _)| *id);
+            let listed = listed.filter(|&id| {
+                let found = |&(outer, kind, _): &(&str, &str, bool)| outer == id || kind == id;
+                goods.iter().any(found)
+            });
+            let kinds = goods.iter().filter(|good| good.2).map(|good| good.1);
             return listed.cloned().chain(kinds.map(str::to_owned)).collect();
         }
-        let goods = goods.filter_map(|(id, food)| {
+        let goods = goods.filter_map(|(_, id, food)| {
             (food || repeat.items.iter().any(|item| item == id)).then_some(id)
         });
         let goods: BTreeSet<&str> = goods.collect();
