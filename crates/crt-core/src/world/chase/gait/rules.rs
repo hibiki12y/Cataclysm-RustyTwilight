@@ -22,14 +22,16 @@ impl Gait {
     /// `flag` answers for the individual.
     pub(in crate::world) fn new(flag: impl Fn(&str) -> bool, size: i16, underground: bool) -> Self {
         let swims = flag("SWIMS");
+        let submerges = (flag("NO_BREATHE") || swims || flag("AQUATIC")) && !flag("ELECTRONIC");
         Self {
             flies: flag("FLIES"),
             digs: flag("DIGS"),
             can_dig: flag("CAN_DIG"),
             swims,
-            submerges: (flag("NO_BREATHE") || swims || flag("AQUATIC")) && !flag("ELECTRONIC"),
+            submerges,
             climbs: flag("CLIMBS"),
-            underground,
+            // BN's is_underwater is true only for one that can submerge.
+            underground: underground && submerges,
             size,
         }
     }
@@ -210,6 +212,17 @@ pub(super) fn choose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A digger that only can dig is underground for BN only if it can
+    /// submerge. An electronic one, such as the molebot, never can.
+    #[test]
+    fn an_electronic_monster_is_never_underground() {
+        let gait =
+            |flags: &[&str]| Gait::new(|f| flags.contains(&f), 0, true);
+        assert!(gait(&["CAN_DIG", "NO_BREATHE"]).digging());
+        assert!(!gait(&["CAN_DIG", "NO_BREATHE", "ELECTRONIC"]).digging());
+        assert!(!gait(&["CAN_DIG"]).digging());
+    }
 
     /// The candidates of BN's squares_closer_to decide which way a monster
     /// goes round. Check the three shapes of an offset against math/line.cpp.

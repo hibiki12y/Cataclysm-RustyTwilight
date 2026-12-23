@@ -61,10 +61,14 @@ impl World<'_> {
         } else {
             0
         };
-        // Pushes and crossings of an idle step charge any monster.
+        let gait = self.gait_debt_limit(m);
         let can_owe = push
-            || self.in_wave(super::gates::COMBAT_MONSTER_GAIT)
-            || debt <= initial.max(gun_cost).saturating_add(daze);
+            || debt
+                <= initial
+                    .max(gun_cost)
+                    .saturating_add(daze)
+                    .max(gait.own)
+                    .saturating_add(gait.pushed);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

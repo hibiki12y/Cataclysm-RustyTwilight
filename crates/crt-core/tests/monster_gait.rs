@@ -48,7 +48,7 @@ fn data() -> &'static Catalog {
             monster("flier", &["FLIES", "LOUDMOVES"], json!({})),
             monster("opener", &["CAN_OPEN_DOORS"], json!({"speed":60})),
             monster("digger", &["DIGS"], json!({})),
-            monster("mole", &["CAN_DIG"], json!({})),
+            monster("mole", &["CAN_DIG", "NO_BREATHE"], json!({})),
             monster("biter", &["HIT_AND_RUN"], json!({})),
             monster("pusher", &["PUSH_MON"], json!({"melee_dice":10,"melee_dice_sides":10})),
             monster("post", &[], json!({"speed":0,"melee_dice":1,"melee_dice_sides":1})),

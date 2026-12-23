@@ -489,7 +489,9 @@ fn impossible_effects_are_refused() {
         zombie["timers"]["pet_push_debt"] = json!(debt);
         refused(HUGE, wrong);
     }
-    // A dead zombie explains none, although it is a recorded death.
+    // A dead zombie explains none, although it is a recorded death. A zombie of
+    // BN can push, so it may owe for that: 100 moves of a step, 200 of the push
+    // and 100 more as the victim of another, but not a hundredth above them.
     let zombie = Scene {
         source: "mon_zombie",
         ..HUGE
@@ -498,7 +500,7 @@ fn impossible_effects_are_refused() {
     let neighbor = &mut wrong["zones"][0]["monsters"][1];
     neighbor["credit"] = json!(0);
     neighbor["timers"] = timers;
-    neighbor["timers"]["pet_push_debt"] = json!(1);
+    neighbor["timers"]["pet_push_debt"] = json!(400 * 100 + 1);
     refused(zombie, wrong);
     let old = Scene {
         wave: false,

@@ -87,6 +87,13 @@ fn stability(actor: &Monster<'_>, size: i16, stunned: bool, rolls: &mut Random) 
     total
 }
 
+/// Bounds of a saved move balance, in hundredths of a move.
+#[derive(Default)]
+pub(in crate::world) struct GaitDebt {
+    pub(in crate::world) own: u64,
+    pub(in crate::world) pushed: u64,
+}
+
 impl<'a> World<'a> {
     fn gait_definition(&self, actor: &Monster<'_>) -> Option<&'a MonsterDefinition> {
         self.monster_definition(actor.kind)
@@ -258,7 +265,6 @@ impl<'a> World<'a> {
         &self,
         index: usize,
         p: Point,
-        d: (i32, i32),
         routed: bool,
         now: u64,
     ) -> Choice {
@@ -282,7 +288,6 @@ impl<'a> World<'a> {
             return Choice::Door;
         }
         let passable = self.gait_cost(actor, actor.position, p, now).is_some();
-        let _ = d;
         if !passable && !routed {
             return match self.monster_bash_force(index, p) {
                 Some((force, min, max)) if bash_rating(force, min, max) > 0 => {
@@ -329,7 +334,7 @@ impl<'a> World<'a> {
             .filter_map(|step| {
                 let p = offset(origin, step)?;
                 self.map.at(p)?;
-                Some((step, self.candidate(index, p, d, routed, now)))
+                Some((step, self.candidate(index, p, routed, now)))
             })
             .collect();
         let mut rolls = self.gait_rolls(index, now, salt::CHOICE + 16 * free);
@@ -624,11 +629,11 @@ impl<'a> World<'a> {
         let pusher_slot = pusher.spawn_index;
         let victim_slot = other.spawn_index;
         let mut rolls = self.gait_rolls(index, now, salt::SHOVE + 16 * u64::from(depth));
-        let defend = stability(other, self.size_of(other), other.stunned_until() >= now, &mut rolls);
+        let defend = stability(other, self.size_of(other), other.stunned_until() >= now.max(1), &mut rolls);
         let attack = stability(
             pusher,
             self.size_of(pusher),
-            pusher.stunned_until() >= now && pusher.stunned_until() > 0,
+            pusher.stunned_until() >= now.max(1),
             &mut rolls,
         ) + boost;
         if defend > attack {
@@ -729,6 +734,41 @@ impl<'a> World<'a> {
         true
     }
 
+    /// The most a monster may owe for the movement rules, in hundredths of a
+    /// move: for its own push or crossing, and on top of that as the victim of
+    /// a push. A push costs a step and at most 200 moves or 50 times the cost
+    /// of the square. An immobile monster is never charged.
+    pub(in crate::world) fn gait_debt_limit(&self, m: &Monster<'_>) -> GaitDebt {
+        if !self.in_wave(gates::COMBAT_MONSTER_GAIT) || self.gait_flag(m, "IMMOBILE") {
+            return GaitDebt::default();
+        }
+        let beside = (-1..=1)
+            .flat_map(|y| (-1..=1).map(move |x| (x, y)))
+            .filter_map(|step| offset(m.position, step))
+            .filter_map(|p| self.map.at(p)?.move_cost())
+            .max()
+            .unwrap_or(0)
+            .max(2);
+        let square = u64::from(beside) * 50;
+        let scale = u64::from(MOVES_PER_TURN);
+        let own = if self.gait_flag(m, "PUSH_MON") {
+            square + square.max(200)
+        } else if self.gait_flag(m, "CLIMBS") || self.gait_flag(m, "FLIES") {
+            150
+        } else {
+            0
+        };
+        let pushed = self
+            .map
+            .catalog()
+            .monster_definitions()
+            .any(|d| d.flags.contains("PUSH_MON"));
+        GaitDebt {
+            own: own * scale,
+            pushed: if pushed { square * scale } else { 0 },
+        }
+    }
+
     fn knock_down(&mut self, index: usize, now: u64, turns: u32) {
         let actor = &mut self.zombies[index];
         actor.timers.down_until = actor
@@ -786,7 +826,7 @@ impl<'a> World<'a> {
         let Some(cell) = self.map.at(self.zombies[index].position) else {
             return;
         };
-        if before.can_dig && !dived && cell.terrain.diggable {
+        if before.can_dig && before.submerges && !dived && cell.terrain.diggable {
             self.zombies[index].timers.state.buried = Some(Box::new(Buried {}));
         }
         self.raise_mound(index, now);
