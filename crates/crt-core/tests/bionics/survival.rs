@@ -355,11 +355,19 @@ fn scratching() {
     let (mut w, _) = first_event(make);
     assert_eq!(w.implant_sign().unwrap().kind, SignKind::Scratching);
     assert!(w.hp() < make().hp());
-    // Many scratches: BN's pain of one point of damage is half of it, so none.
-    wait(&mut w, 25_000);
+    // BN's pain of one point of damage is half of it, so none. Look at the
+    // second of each scratch, before pain can wear off.
     let torso = |w: &World| w.injuries().unwrap().part(BodyPart::Torso).hp;
-    assert!(torso(&make()) - torso(&w) >= 5);
-    assert_eq!(w.injuries().unwrap().pain(), 0);
+    let mut scratches = 1;
+    for _ in 0..25_000 {
+        let before = torso(&w);
+        wait(&mut w, 1);
+        if torso(&w) < before {
+            scratches += 1;
+            assert_eq!(w.injuries().unwrap().pain(), 0, "scratch {scratches}");
+        }
+    }
+    assert!(scratches >= 6, "{scratches}");
 }
 
 /// A tripping implant distorts the sight for 600 seconds.
