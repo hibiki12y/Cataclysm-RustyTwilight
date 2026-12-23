@@ -6,16 +6,13 @@
 //! positions of that area. A further kind of record adds one field to both
 //! structs and its checks to [`Extras::validate`]. A field stays out of the
 //! save while it is empty.
-use super::{offset, Abs, BnSave};
+use super::{crops::Planted, offset, valid_id, Abs, BnSave, Budget, ImportLimit};
+use crate::world::{gates, SaveFault};
 use crate::Point;
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-
-/// Limit for the extras of all areas together, counted as JSON text. Item
-/// state can take half of a checkpoint, and this adds an eighth.
-const MAX_BYTES: usize = 4 << 20;
 
 /// The named texts that BN code and mods attach to the furniture or to the
 /// terrain of a square: the work of a multicooker, a label, a paint colour.
@@ -43,6 +40,9 @@ pub(super) struct Extras {
     furniture_vars: TileVars,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     terrain_vars: TileVars,
+    /// The seeds under the plants of this area.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) crops: Vec<(Point, Planted)>,
 }
 
 fn order(p: Point) -> (u16, u16) {
@@ -50,17 +50,17 @@ fn order(p: Point) -> (u16, u16) {
 }
 
 /// Every square comes once and after the squares to the north and west.
-fn ordered(list: &TileVars) -> bool {
+fn ordered<T>(list: &[(Point, T)]) -> bool {
     list.windows(2)
         .all(|pair| order(pair[0].0) < order(pair[1].0))
 }
 
 fn read_vars(at: Point, rows: Vec<Value>, list: &mut TileVars) -> Result<()> {
-    ensure!(rows.len() % 2 == 0, "truncated BN tile variables");
+    ensure!(rows.len() % 2 == 0, SaveFault::TileVarsTruncated);
     let mut rows = rows.into_iter();
     while let (Some(place), Some(vars)) = (rows.next(), rows.next()) {
-        let [x, y] = serde_json::from_value(place).context("invalid BN tile variable position")?;
-        let vars = serde_json::from_value(vars).context("invalid BN tile variables")?;
+        let [x, y] = serde_json::from_value(place).map_err(SaveFault::TileVarPosition)?;
+        let vars = serde_json::from_value(vars).map_err(SaveFault::TileVarValue)?;
         list.push((offset(at, x, y)?, vars));
     }
     Ok(())
@@ -77,14 +77,20 @@ impl Extras {
         read_vars(at, rows.terrain_vars, &mut self.terrain_vars)
     }
 
+    pub(super) fn add_crops(&mut self, crops: Vec<(Point, Planted)>) {
+        self.crops.extend(crops);
+    }
+
     /// Call this after the last submap. None when no square has a record.
     pub(super) fn finish(mut self) -> Result<Option<Self>> {
         for list in [&mut self.furniture_vars, &mut self.terrain_vars] {
             list.sort_by_key(|row| order(row.0));
-            ensure!(ordered(list), "duplicate BN tile variables");
+            ensure!(ordered(list), SaveFault::TileVarsTwice);
             // A look at a square creates an empty set in BN.
             list.retain(|(_, vars)| !vars.is_empty());
         }
+        self.crops.sort_by_key(|row| order(row.0));
+        ensure!(ordered(&self.crops), "invalid or duplicate BN crop");
         Ok((self != Self::default()).then_some(self))
     }
 
@@ -93,9 +99,17 @@ impl Extras {
         for list in [&self.furniture_vars, &self.terrain_vars] {
             ensure!(
                 ordered(list) && list.iter().all(|(p, vars)| saved(*p) && !vars.is_empty()),
-                "invalid or duplicate BN tile variables"
+                SaveFault::TileVarsMisplaced
             );
         }
+        ensure!(
+            ordered(&self.crops)
+                && self
+                    .crops
+                    .iter()
+                    .all(|(p, crop)| saved(*p) && valid_id(crop.seed())),
+            "invalid or duplicate BN crop"
+        );
         Ok(())
     }
 }
@@ -106,12 +120,14 @@ impl BnSave {
     }
 
     pub(in crate::world::bn_save) fn validate_extras(&self) -> Result<()> {
-        let mut left = MAX_BYTES;
+        let mut left = Budget::new(ImportLimit::TileText);
         for extras in self.extras() {
             ensure!(self.in_wave(2), "BN extras need the rules of wave 2");
-            left = left
-                .checked_sub(serde_json::to_string(extras)?.len())
-                .context("BN tile variables are too long")?;
+            ensure!(
+                extras.crops.is_empty() || self.in_wave(gates::B_PLANTED_CROPS),
+                "BN crops need newer rules"
+            );
+            left.take(serde_json::to_string(extras)?.len())?;
         }
         Ok(())
     }

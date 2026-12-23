@@ -78,7 +78,7 @@ pub(super) struct Pickup {
     pub own: bool,
     pub symbol: char,
     pub name: ItemName,
-    pub count: u16,
+    pub count: u32,
 }
 
 impl View {
@@ -95,18 +95,18 @@ impl View {
             let mut left = count;
             named.retain(|it| {
                 let name = self.instance_name(game, *it);
-                if it.kind != kind || it.count > left || name == plain {
+                if it.kind != kind || u32::from(it.count) > left || name == plain {
                     return true;
                 }
-                left -= it.count;
+                left -= u32::from(it.count);
                 match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
-                    Some(same) => same.count += it.count,
+                    Some(same) => same.count += u32::from(it.count),
                     None => all.push(Pickup {
                         kind,
                         own: true,
                         symbol,
                         name,
-                        count: it.count,
+                        count: u32::from(it.count),
                     }),
                 }
                 false
@@ -132,6 +132,16 @@ impl View {
             Some(it) => self.instance_name(game, it),
             None => ItemName::plain(self.item(game, kind).1),
         }
+    }
+
+    /// The name below a list and in the lists of a vehicle. They give the id
+    /// of a type, but a lit explosive has its name there as in the pack.
+    pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
+        if game.world.fuse_burning(it.id) {
+            return self.instance_name(game, it).to_string();
+        }
+        let id = game.world.item_id(it.kind);
+        self.own_name(&game.world, it.id, id).to_string()
     }
 
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {

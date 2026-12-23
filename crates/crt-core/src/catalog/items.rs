@@ -188,6 +188,9 @@ pub struct ItemDefinition {
     pub(crate) robot_use: Option<Box<Result<RobotUse, String>>>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
+    /// An armed canister: it gives off a field until its countdown ends.
+    #[serde(skip)]
+    pub(crate) canister: bool,
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
@@ -221,6 +224,9 @@ pub struct ItemDefinition {
     pub(crate) gun_durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) max_damage: u32,
+    /// The item has BN faults that it can get.
+    #[serde(skip)]
+    pub(crate) faults: BTreeSet<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     /// An inherited fd_milk spill turns a pour into a field on ordinary ground.
@@ -234,6 +240,10 @@ pub struct ItemDefinition {
     pub materials: BTreeSet<String>,
     #[serde(skip)]
     pub seed: Option<super::Seed>,
+    /// BN reads `seed_data` for items of every type. Outside food the slot
+    /// only makes a plant of an imported world, and nobody can sow it.
+    #[serde(skip)]
+    pub(crate) ammo_seed: Option<super::Seed>,
     #[serde(skip)]
     pub warmth: i16,
     #[serde(skip)]
@@ -550,6 +560,12 @@ impl Catalog {
 
     pub fn definition_for_item(&self, item: Item) -> Option<&ItemDefinition> {
         self.items.definitions.get(item)
+    }
+
+    /// The seed slot of an item under a plant, whatever type the item has.
+    pub(crate) fn planted_seed(&self, id: &str) -> Option<(&ItemDefinition, &super::Seed)> {
+        let def = self.item_definition(id)?;
+        Some((def, def.seed.as_ref().or(def.ammo_seed.as_ref())?))
     }
 }
 
@@ -1290,6 +1306,7 @@ impl Loaded {
         if let Some(value) = record.get("rigid") {
             self.rigid = Some(value.as_bool().context("invalid rigid")?);
         }
+        tags(&record, "faults", &mut def.faults)?;
         if let Some(material) = record.get("material") {
             self.materials = string_set(material).context("invalid material")?;
         }
@@ -1372,6 +1389,9 @@ impl Loaded {
                 .map(|(_, n)| n.max(0) as u16)
                 .max()
                 .unwrap_or_default();
+        }
+        if record.get("emits").is_some() && record.get("countdown_action").is_some() {
+            def.canister = true;
         }
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.
@@ -1496,6 +1516,13 @@ impl Loaded {
             }
             if let Some(seed) = record.get("seed_data") {
                 def.seed = Some(super::Seed::read(seed)?);
+            }
+        } else if let Some(seed) = record.get("seed_data") {
+            // A mod may give only the members that differ from its parent.
+            // A slot that CRT cannot read keeps the inherited seed instead of
+            // failing the load.
+            if let Ok(seed) = super::Seed::read_over(seed, def.ammo_seed.as_ref()) {
+                def.ammo_seed = Some(seed);
             }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;

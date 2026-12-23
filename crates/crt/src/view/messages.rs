@@ -184,6 +184,11 @@ fn events(session: &Session) -> Vec<Message> {
         view.rising_line(game).map(str::to_owned)
     }));
     news.extend(both(Tone::Warn, |view| view.special_attack(game)));
+    // The blast comes before the blows that it deals.
+    let blast = world
+        .ranged_report()
+        .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
+    news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     news.extend(blows(game).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
             Tone::Danger
@@ -233,10 +238,6 @@ fn events(session: &Session) -> Vec<Message> {
             Some(format!("{text}  {}", view.item(game, item.kind).1))
         })
     }));
-    let blast = world
-        .ranged_report()
-        .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
-    news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     news.extend(both(Tone::Danger, |view| {
         view.timed_event_line(session, WIDE)
     }));

@@ -409,3 +409,27 @@ fn convoy_camp_survives_early_visits_and_does_not_restock() {
             .is_err());
     }
 }
+
+/// The convoy is placed by the zone itself and is also noted by its nested map. With the new
+/// rule the notes must not place the three wrecks a second time, nor join them into one.
+#[test]
+fn convoy_vehicles_are_not_placed_again_from_their_notes() {
+    let (mut w, route) = setup(42, 0);
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    accept(&mut w);
+    enter(&mut w, &route, 0);
+    let noted = w
+        .annotated_map()
+        .unwrap()
+        .annotations()
+        .filter(|a| {
+            matches!(&a.note, crate::annotations::Note::Vehicle(v)
+                if v.source == crate::annotations::VehicleSource::Nested)
+        })
+        .count();
+    assert_eq!(noted, 3);
+    let zone = w.active_zone().to_owned();
+    let here: Vec<_> = w.vehicles().filter(|v| v.zone == zone).collect();
+    assert_eq!(here.len(), 3);
+    assert!(here.iter().all(|v| !v.is_wreck()));
+}

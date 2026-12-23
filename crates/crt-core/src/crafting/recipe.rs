@@ -31,6 +31,10 @@ pub struct Recipe {
     pub book_learn: BTreeMap<String, i16>,
     pub never_learn: bool,
     pub requirements: Requirements,
+    /// Levels that taking the product apart asks for to teach the recipe.
+    /// Not serialized: saves hold fingerprints of the serialized recipe.
+    #[serde(skip)]
+    pub decomp_learn: Levels,
 }
 
 #[derive(Default, Deserialize)]
@@ -53,6 +57,7 @@ struct Raw {
     autolearn: Option<Value>,
     book_learn: Vec<Vec<Value>>,
     never_learn: bool,
+    decomp_learn: Option<Value>,
 }
 
 fn ident(value: &Value) -> Result<&str> {
@@ -80,6 +85,13 @@ pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
     let mut parent = parent.clone();
     for field in ["tools", "qualities", "components", "id_suffix"] {
         parent.as_object_mut().expect("recipe").remove(field);
+    }
+    // BN copies the resolved map, so an integer keeps the skill of the parent.
+    if let (Some(skill), Some(level)) = (
+        parent["skill_used"].as_str().map(str::to_owned),
+        parent["decomp_learn"].as_u64(),
+    ) {
+        parent["decomp_learn"] = serde_json::json!([[skill, level]]);
     }
     optional::fill_missing(&parent, child)
 }
@@ -140,8 +152,23 @@ impl Recipe {
                 .map(|v| serde_json::from_value(v.clone()))
                 .transpose()?
                 .unwrap_or(-1);
+            ensure!(
+                level <= 10 && (level <= 0 || r.skill_used.is_some()),
+                "invalid book level"
+            );
             book_learn.entry(name.to_owned()).or_insert(level);
         }
+        let decomp_learn = match r.decomp_learn {
+            None => Levels::new(),
+            Some(Value::Array(pairs)) => levels(pairs)?,
+            Some(level) => {
+                let skill = r
+                    .skill_used
+                    .clone()
+                    .context("decomp_learn without skill_used")?;
+                levels(vec![Value::String(skill), level])?
+            }
+        };
         let mut byproducts = BTreeMap::<String, u32>::new();
         for pair in r.byproducts {
             let name = ident(pair.first().context("missing byproduct id")?)?;
@@ -182,6 +209,7 @@ impl Recipe {
             book_learn,
             never_learn: r.never_learn,
             requirements,
+            decomp_learn,
         })
     }
 
@@ -194,6 +222,15 @@ impl Recipe {
                 .as_ref()
                 .map_or(true, |id| meets(id, self.difficulty))
             && self.required_skills.iter().all(|(id, &n)| meets(id, n))
+    }
+
+    /// Whether the current levels have taught the recipe on their own.
+    pub fn grown_into(&self, level: impl Fn(&str) -> u8) -> bool {
+        !self.never_learn
+            && self
+                .autolearn
+                .as_ref()
+                .is_some_and(|needed| needed.iter().all(|(id, &n)| level(id) >= n))
     }
 
     /// Raw fabrication moves at normal speed without assistants. The BN

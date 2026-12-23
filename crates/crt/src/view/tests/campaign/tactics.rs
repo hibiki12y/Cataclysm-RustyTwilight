@@ -1463,3 +1463,40 @@ fn blindness_alone_is_not_named_twice() {
     shows(&session, &[("실명 91.00s", "Blind 91.00s")]);
     shows(&session, &[("E 상태 효과 1", "E Effects 1")]);
 }
+
+/// One effect on several body parts gives several rows. Each row must name its
+/// part, so that the player does not have to choose every row to find it.
+/// Import a poison on both arms and read the rows in both languages.
+#[test]
+fn an_effect_row_names_its_body_part() {
+    let (data, maps) = populated_catalog();
+    let mut player = serde_json::json!({"name":"Explorer", "str_max":8, "dex_max":8,
+        "int_max":8, "per_max":8, "stamina":8000});
+    for part in ["4", "5"] {
+        player["effects"]["poison"][part] = serde_json::json!(
+            {"bp":part.parse::<u8>().unwrap(),"eff_type":"poison","duration":5,"intensity":1});
+    }
+    let raw = serde_json::json!({"turn":43200,"player":player});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut session = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    session.replay("@e").unwrap();
+    screens(&session, |lang, screen| {
+        for part in [("왼팔", "L arm"), ("오른팔", "R arm")] {
+            let row = format!(
+                "{} ×1  {}  5.00s",
+                lang.text("중독", "Poisoned"),
+                lang.text(part.0, part.1)
+            );
+            assert!(screen.contains(&row), "{row}\n{screen}");
+        }
+    });
+}

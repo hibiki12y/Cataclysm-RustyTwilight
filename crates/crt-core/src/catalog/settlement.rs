@@ -20,32 +20,50 @@ pub struct Seed {
 
 impl Seed {
     pub(super) fn read(v: &Value) -> Result<Self> {
-        let growth = duration(&v["grow"])
-            .filter(|&n| n > 0)
-            .context("invalid seed growth")?;
-        let fruit_div = v
-            .get("fruit_div")
-            .map_or(Some(1), Value::as_u64)
-            .and_then(|n| u16::try_from(n).ok())
-            .filter(|&n| n > 0)
-            .context("invalid fruit divisor")?;
-        Ok(Self {
-            fruit: v["fruit"]
+        Self::read_over(v, None)
+    }
+
+    /// BN assigns each member of `seed_data` on the inherited slot, so a
+    /// member that `v` leaves out comes from `base`.
+    pub(super) fn read_over(v: &Value, base: Option<&Self>) -> Result<Self> {
+        let grow_seconds = match (v.get("grow"), base) {
+            (None, Some(base)) => base.grow_seconds,
+            _ => duration(&v["grow"])
+                .filter(|&n| n > 0)
+                .context("invalid seed growth")? as u64,
+        };
+        let fruit_div = match v.get("fruit_div") {
+            None => base.map_or(1, |base| base.fruit_div),
+            Some(n) => n
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|&n| n > 0)
+                .context("invalid fruit divisor")?,
+        };
+        let fruit = match (v.get("fruit"), base) {
+            (None, Some(base)) => base.fruit.clone(),
+            _ => v["fruit"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .context("missing fruit")?
                 .to_owned(),
-            grow_seconds: growth as u64,
+        };
+        Ok(Self {
+            fruit,
+            grow_seconds,
             required_flag: v["required_terrain_flag"]
                 .as_str()
+                .or_else(|| base.map(|base| base.required_flag.as_str()))
                 .unwrap_or("PLANTABLE")
                 .to_owned(),
-            byproducts: v
-                .get("byproducts")
-                .map(|rows| serde_json::from_value(rows.clone()))
-                .transpose()?
-                .unwrap_or_default(),
-            spawn_seeds: v["spawn_seeds"].as_bool().unwrap_or(true),
+            byproducts: match v.get("byproducts") {
+                Some(rows) => serde_json::from_value(rows.clone())?,
+                None => base.map(|base| base.byproducts.clone()).unwrap_or_default(),
+            },
+            spawn_seeds: v["spawn_seeds"]
+                .as_bool()
+                .or_else(|| base.map(|base| base.spawn_seeds))
+                .unwrap_or(true),
             fruit_div,
         })
     }
@@ -127,6 +145,10 @@ pub struct Bash {
     pub(crate) blocked: [Option<u16>; 2],
     #[serde(skip)]
     pub(crate) supported: [Option<u16>; 2],
+    /// The drop group as written. `debris` keeps only the entries of a list, and mapgen needs
+    /// named groups and charges too.
+    #[serde(skip)]
+    pub(crate) items: Option<Value>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -182,6 +204,7 @@ impl Bash {
             below: v["bash_below"].as_bool().unwrap_or(false),
             blocked: ["str_min_blocked", "str_max_blocked"].map(force),
             supported: ["str_min_supported", "str_max_supported"].map(force),
+            items: v.get("items").cloned(),
         })
     }
 }
@@ -196,6 +219,7 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    plant_data: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -212,6 +236,33 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// BN `plant_data`. Bound by `Catalog::plant_hash`, separately from the
+    /// site rules.
+    #[serde(skip)]
+    pub(crate) plant: Option<Plant>,
+}
+
+/// What BN's `plant_data` says about the next growth step of a plant.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Plant {
+    /// `None` for `f_null`.
+    pub next: Option<String>,
+    /// A growth or harvest multiplier other than 1.0, which CRT cannot play.
+    pub scaled: bool,
+}
+
+impl Plant {
+    fn read(v: &Value) -> Self {
+        Self {
+            next: v["transform"]
+                .as_str()
+                .filter(|&id| id != "f_null")
+                .map(str::to_owned),
+            scaled: ["growth_multiplier", "harvest_multiplier"]
+                .iter()
+                .any(|&key| v.get(key).is_some_and(|n| n.as_f64() != Some(1.))),
+        }
+    }
 }
 
 impl SiteRules {
@@ -251,6 +302,9 @@ impl SiteRules {
         }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
+        }
+        if let Some(plant) = &s.plant_data {
+            self.plant = Some(Plant::read(plant));
         }
     }
 }
@@ -380,6 +434,40 @@ impl Catalog {
                 if let Some(b) = &entry.site.bash {
                     hash.record(&(name, b.below, b.blocked, b.supported))?;
                 }
+            }
+        }
+        Ok(hash.finish())
+    }
+
+    /// Extend the site rules by the drops that a wall under a mapgen vehicle leaves.
+    pub(crate) fn clearing_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("clearing", site))?;
+        for table in [&self.terrain, &self.furniture] {
+            for (name, entry) in &table.entries {
+                if let Some(items) = entry.site.bash.as_ref().and_then(|b| b.items.as_ref()) {
+                    hash.record(&(name, items))?;
+                }
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
+impl Catalog {
+    /// Extend the site rules by the growth chains of plant furniture and the
+    /// seeds that are not food. Older games neither use nor record them.
+    pub(crate) fn plant_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("plant", site))?;
+        for (name, entry) in &self.furniture.entries {
+            if let Some(plant) = &entry.site.plant {
+                hash.record(&(name, &plant.next, plant.scaled))?;
+            }
+        }
+        for def in self.item_definitions() {
+            if let Some(seed) = &def.ammo_seed {
+                hash.record(&(&def.id, seed))?;
             }
         }
         Ok(hash.finish())

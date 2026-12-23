@@ -564,6 +564,20 @@ impl World<'_> {
         }
     }
 
+    /// BN's bash takes a web off the square before anything else breaks.
+    pub(in crate::world) fn remove_web(&mut self, p: Point) {
+        let i = index(&self.map, p);
+        if let Some(e) = &mut self.environment {
+            if let Some(row) = e.here.cells.get_mut(&i) {
+                row.remove(&FieldKind::Web);
+                if row.is_empty() {
+                    e.here.cells.remove(&i);
+                }
+                self.invalidate_visibility();
+            }
+        }
+    }
+
     pub(in crate::world) fn reduce_fire(&mut self, p: Point) {
         let i = index(&self.map, p);
         let cells = &mut self.environment.as_mut().expect("enabled").here.cells;

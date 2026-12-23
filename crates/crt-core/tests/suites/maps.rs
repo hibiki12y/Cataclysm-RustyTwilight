@@ -53,5 +53,7 @@ mod storm;
 mod timed_events;
 #[path = "../trap_maps.rs"]
 mod trap_maps;
+#[path = "../vehicle_symbols.rs"]
+mod vehicle_symbols;
 #[path = "../water_sources.rs"]
 mod water_sources;

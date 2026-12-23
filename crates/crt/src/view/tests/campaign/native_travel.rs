@@ -7,6 +7,15 @@ fn border(name: &str, riding: bool) -> Session<'static> {
 }
 
 fn border_with_passenger(name: &str, riding: bool, passenger: bool) -> Session<'static> {
+    border_carrying(name, riding, passenger, json!([]))
+}
+
+fn border_carrying(
+    name: &str,
+    riding: bool,
+    passenger: bool,
+    items: serde_json::Value,
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
     let path = dir.join("traveler.sav");
@@ -16,6 +25,10 @@ fn border_with_passenger(name: &str, riding: bool, passenger: bool) -> Session<'
         "id":1,"name":"Explorer","abs_pos":[-61,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000
     }});
+    if items != json!([]) {
+        survivor["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        survivor["player"]["inv"] = items;
+    }
     if passenger {
         survivor["player"]["in_vehicle"] = json!(true);
         survivor["player"]["controlling_vehicle"] = json!(false);
@@ -153,4 +166,17 @@ fn native_boarding_passenger_has_exit_instead_of_driving_prompts() {
     s.replay("b").unwrap();
     assert!(s.mission.world.boarded_vehicle().is_none());
     assert!(!s.mission.world.passenger_only());
+}
+
+/// A burning fuse keeps the survivor in this area too. Walk to the border
+/// with a lit stick: the step over it is refused and the row says why.
+#[test]
+fn a_border_step_says_that_a_fuse_holds_the_survivor() {
+    let lit = json!([{"typeid":"dynamite_act","active":true,"charges":600}]);
+    let mut s = border_carrying("fuse", false, false, lit);
+    s.replay("g>").unwrap();
+    let edge = s.mission.world.player();
+    assert!(s.key('d').is_err());
+    assert_eq!(s.mission.world.player(), edge);
+    shows(&s, &[("폭발 전에는", "until the blast")]);
 }

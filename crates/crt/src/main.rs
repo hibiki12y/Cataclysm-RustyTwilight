@@ -473,13 +473,12 @@ fn replay_file(path: &Path) -> Result<String> {
         .with_context(|| format!("cannot open replay {}", path.display()))?;
     ensure!(file.metadata()?.is_file(), "expected a regular replay file");
     let mut text = String::new();
-    file.take(checkpoint::MAX_BYTES + 1)
+    // A replay holds only actions, so it stays much smaller than a checkpoint.
+    const MAX_REPLAY: u64 = 32 * 1024 * 1024;
+    file.take(MAX_REPLAY + 1)
         .read_to_string(&mut text)
         .with_context(|| format!("cannot read UTF-8 replay {}", path.display()))?;
-    ensure!(
-        text.len() as u64 <= checkpoint::MAX_BYTES,
-        "replay file too large"
-    );
+    ensure!(text.len() as u64 <= MAX_REPLAY, "replay file too large");
     if text.starts_with('\u{feff}') {
         text.remove(0);
     }
@@ -2040,6 +2039,15 @@ fn run() -> Result<()> {
                         state["crafting"]["matches"] = serde_json::json!(rows.len());
                         state["crafting"]["recipe"] =
                             serde_json::json!(rows.get(session.crafting.index).map(|r| &r.id));
+                        let mission = &session.mission;
+                        if mission.world.recipe_learning() {
+                            let guide = rows
+                                .get(session.crafting.index)
+                                .filter(|r| !mission.knows_recipe(&r.id))
+                                .zip(mission.recipes())
+                                .and_then(|(r, all)| mission.world.recipe_guide(all, &r.id));
+                            state["crafting"]["book"] = serde_json::to_value(guide)?;
+                        }
                     }
                     if session.mode == Mode::Character {
                         state["character_page"] = (session.character_page + 1).into();

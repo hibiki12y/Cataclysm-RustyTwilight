@@ -2,7 +2,7 @@
 
 use crt_core::{
     crafting::RecipeCatalog, Action, Calendar, Catalog, CropStage, Direction, MapSpec, Outcome,
-    Point, World,
+    Point, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
@@ -342,4 +342,34 @@ fn real_bn_carpentry_and_horticulture_share_the_ordinary_inventory() {
     assert!(out
         .iter()
         .any(|&id| w.instance(id).unwrap().kind == data.item_kind("carrot").unwrap()));
+}
+
+/// What: a marloss plant of a campaign before planted crops is still
+/// harvested, and a new campaign refuses it.
+/// Why: CRT has no harvest of its own for it, and a released campaign must
+/// replay as it did.
+/// How: sow one with the BN data, wait until it is ripe and harvest it.
+#[test]
+fn only_new_campaigns_refuse_the_marloss_harvest() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let data = Catalog::load(&path).unwrap();
+    for wave in [None, Wave::of_release("0.209.0"), Some(Wave::CURRENT)] {
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"})).unwrap();
+        let mut w = World::new(map.build(&data).unwrap(), p(0)).unwrap();
+        if let Some(wave) = wave {
+            w.enable_wave(wave).unwrap();
+        }
+        w.enable_settlement(Calendar::default()).unwrap();
+        let seed = w
+            .give_starting_item(data.item_kind("marloss_seed").unwrap())
+            .unwrap();
+        w.till(p(1)).unwrap();
+        w.sow(p(1), seed).unwrap();
+        w.advance_time(30 * 24 * HOUR).unwrap();
+        assert_eq!(w.crop_at(p(1)).unwrap().stage, CropStage::Harvest);
+        let out = w.harvest(p(1), 0);
+        assert_eq!(out.is_err(), wave == Some(Wave::CURRENT), "{wave:?}");
+        assert_eq!(w.crop_at(p(1)).is_some(), out.is_err());
+    }
 }

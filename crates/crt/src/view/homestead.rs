@@ -148,8 +148,11 @@ impl View {
         };
         let p = report.target;
         let task = lang.work_name(report.input);
-        let time = seconds(report.moves);
-        let mut text = format!("{task}  {result}   {},{}   {time}s", p.x, p.y);
+        let mut text = format!("{task}  {result}   {},{}", p.x, p.y);
+        // A strike whose debris kills the survivor ends before its time passes.
+        if report.moves > 0 {
+            text.push_str(&format!("   {}s", seconds(report.moves)));
+        }
         if report.harvested > 0 {
             text.push_str(&format!("   +{}", report.harvested));
         }

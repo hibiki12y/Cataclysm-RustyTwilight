@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    WRECK,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -32,6 +33,9 @@ const SYSTEMS: &[System] = &[
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleSystems {
+    /// Mapgen joined several vehicles into this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) wreck: bool,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -106,6 +110,20 @@ pub(super) struct System {
     /// Why part `usize` cannot be taken off, for example because it is full.
     pub detach: fn(&Vehicle, usize) -> Result<()>,
 }
+
+/// Only mapgen sets the flag, on the vehicle that absorbed others.
+const WRECK: System = System {
+    name: "wreck",
+    wave: crate::world::gates::W_MAPGEN_VEHICLES,
+    check: Some(|case| {
+        ensure!(
+            !case.vehicle.systems.wreck || case.vehicle.prototype != "none",
+            "an assembled vehicle is no wreck"
+        );
+        Ok(())
+    }),
+    ..System::NONE
+};
 
 /// What the hooks of a drive share. During a drive the world still has the
 /// vehicle where it set off: `settle_drive` puts the moving copy in place
