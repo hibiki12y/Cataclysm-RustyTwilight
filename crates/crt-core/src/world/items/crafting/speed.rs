@@ -182,7 +182,7 @@ impl World<'_> {
 
     /// character_funcs::fine_detail_vision_mod: one is perfect, eleven is
     /// blind, and work slows down above four.
-    fn fine_vision(&self) -> f32 {
+    pub(in crate::world) fn fine_vision(&self) -> f32 {
         let sight = self.sight();
         // Slime people have enough eyes around the bile.
         let blind = if self.has_mutation("PER_SLIME_OK") {

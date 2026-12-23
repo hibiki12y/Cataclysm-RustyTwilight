@@ -3,6 +3,7 @@
 
 mod achievements;
 mod activity;
+pub(crate) use activity::{Need, PaceRule, Stat};
 mod addiction;
 mod bionics;
 mod body;
@@ -274,6 +275,7 @@ pub struct Catalog {
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
+    activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     terrain: Definitions,
@@ -613,6 +615,16 @@ impl Catalog {
     /// Number of terrain and furniture templates in the default region.
     pub fn regional_template_count(&self) -> usize {
         self.region.len()
+    }
+
+    /// What BN's data says of an activity. None for an unknown one and for
+    /// a catalog without a data directory.
+    pub(crate) fn activity_rule(&self, id: &str) -> Option<&activity::ActivityRule> {
+        if self.activities.get().is_none() {
+            let rules = self.optional("activity", activity::Activities::load_layers);
+            let _ = self.activities.set(rules.ok()?);
+        }
+        self.activities.get()?.get(id)
     }
 
     pub(crate) fn benches(&self) -> &workbench::Benches {
@@ -1154,6 +1166,7 @@ impl Sources {
             recipes: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
+            activities: Default::default(),
             loot: Default::default(),
             monster_guns: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,

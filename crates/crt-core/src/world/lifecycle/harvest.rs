@@ -11,7 +11,7 @@ pub struct ButcheryReport {
 }
 
 impl World<'_> {
-    fn reachable_body(&self, slot: usize) -> Result<&Corpse> {
+    pub(in crate::world) fn reachable_body(&self, slot: usize) -> Result<&Corpse> {
         self.corpses()
             .find(|c| {
                 c.slot == slot

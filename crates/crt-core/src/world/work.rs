@@ -16,29 +16,32 @@
 //! Git merges the three table files by keeping the lines of both branches. A
 //! row is one line, and all other code belongs in another file.
 //!
-//! The calls refuse until the engine is written, whatever the tables hold. Add
-//! fields to these types only with a default, because the entries of many
+//! The work of the survivor is one record in the save. `engine` moves the
+//! clock: a step ends at each 100 moves of work, at each second of the world
+//! and when the time of the command is over. A wound, new pain, a new enemy in
+//! view or one that is near ends the command ([`Interruption`]).
+//!
+//! For the pace of a BN activity write
+//! `pace: |world, work| world.activity_pace("ACT_DIG", work.order.worker)`.
+//! Add fields to these types only with a default, because the entries of many
 //! rules end in `..Job::PLAIN`, `..Plan::default()` or `..Finish::default()`.
 
 mod burrow;
 mod communion;
 mod devices;
-mod engine;
+pub(super) mod engine;
 mod helpers;
 mod pace;
 mod table;
 #[cfg(test)]
 mod tests;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{settlement::examine, worksite, World};
-use crate::{fingerprint::Fingerprint, random::Random, Point};
-
-/// Whether the engine exists. Until then a row changes nothing in play.
-const ENGINE: bool = false;
+use crate::{fingerprint::Fingerprint, gates, random::Random, Point};
 
 /// Every table, in the order of the menu.
 const TABLES: &[&[&Job]] = &[worksite::JOBS, examine::JOBS, table::JOBS];
@@ -81,7 +84,8 @@ pub struct Job {
     /// That is not once per turn of world time: at another [`Job::pace`] than
     /// 100 it runs more or less often. A rule that BN times by the clock, like
     /// the noise of a pickaxe once a minute, must count by its pace. Fuel,
-    /// charges, noise and effort of the work itself belong here.
+    /// charges, noise and effort of the work itself belong here. A last part
+    /// below 100 has no turn, so [`Job::finish`] settles what is left of it.
     pub turn: fn(&mut World<'_>, &mut Work) -> Result<Flow>,
     /// The effect, after the last move of the work.
     pub finish: fn(&mut World<'_>, &mut Work) -> Result<Finish>,
@@ -128,7 +132,10 @@ impl Job {
 }
 
 fn all() -> impl Iterator<Item = &'static Job> {
-    TABLES.iter().copied().flatten().copied()
+    let rows = TABLES.iter().copied().flatten().copied();
+    #[cfg(test)]
+    let rows = rows.chain(engine::tests::samples().iter().copied());
+    rows
 }
 
 /// An activity of BN that is a job here. Only the job knows what the fields of
@@ -199,9 +206,10 @@ pub enum Tool {
 pub enum Interruption {
     /// It stops and keeps the time that is left.
     Resume,
-    /// It stops and is lost, as with `no_resume` in BN.
+    /// It stops and is lost as soon as time passes without it, as with
+    /// `no_resume` in BN. To continue at once is BN's answer NO.
     Restart,
-    /// It goes on, as without `interruptable` in BN.
+    /// It goes on.
     Ignore,
 }
 
@@ -267,7 +275,8 @@ pub struct Order {
     /// [`Choice::pick`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pick: String,
-    /// The physical id of the item that matched [`Job::tools`].
+    /// The physical id of the item that matched [`Job::tools`]. None also
+    /// when an implant gives the needed quality.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<u64>,
     #[serde(default, skip_serializing_if = "no_answer")]
@@ -332,18 +341,32 @@ pub struct Work {
     /// [`Job::check`] of its own.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub notes: Value,
+    /// Hundredths of a move of work that are done beyond `worked`.
+    #[serde(default, skip_serializing_if = "no_part")]
+    part: u8,
+    /// The pace of the 100 moves of work that a pause divided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beat: Option<Beat>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Beat {
+    /// The clock when the work paused. The pace is stale after it.
+    at: u64,
+    rate: u32,
+}
+
+fn no_part(part: &u8) -> bool {
+    *part == 0
 }
 
 impl Work {
     /// A record at the start of the job. For one from a BN save, set `worked`
     /// and `notes` afterwards.
     ///
-    /// The same order at the same moment gets the same dice. That is harmless
-    /// for a job that takes time, but one that is done at once and rolls, like
-    /// a slot machine, would repeat its luck. This function cannot count, so it
-    /// is a task of f-site-work: the engine keeps a saved count of such jobs
-    /// and mixes it into [`Work::rolls`] before [`Job::start`], in games that
-    /// have jobs only.
+    /// The same order at the same moment gets the same dice, so the engine
+    /// mixes a saved count into those of a job without duration.
     pub fn new(world: &World<'_>, job: &Job, order: Order, plan: &Plan) -> Self {
         let mut hash = Fingerprint::new();
         hash.record(&(job.id, &order, world.elapsed_moves, world.combat))
@@ -357,7 +380,34 @@ impl Work {
             started: world.elapsed_moves,
             rolls: Random(hash.finish()),
             notes: Value::Null,
+            part: 0,
+            beat: None,
         }
+    }
+
+    /// The record of a BN activity with `total` and `left` moves, as BN saves
+    /// them: they can be negative, and `left` can exceed `total`. None if BN
+    /// would give the activity up, with nothing left. Set [`Work::notes`]
+    /// afterwards and go on with [`World::resume_work`].
+    pub fn imported(
+        world: &World<'_>,
+        job: &Job,
+        order: Order,
+        total: i64,
+        left: i64,
+    ) -> Option<Self> {
+        let left = u32::try_from(left.min(u32::MAX.into()))
+            .ok()
+            .filter(|&n| n > 0)?;
+        let total = u32::try_from(total.clamp(0, u32::MAX.into())).ok()?;
+        let total = total.max(left);
+        let plan = Plan {
+            moves: total,
+            note: None,
+        };
+        let mut work = Self::new(world, job, order, &plan);
+        work.worked = total - left;
+        Some(work)
     }
 
     pub fn remaining(&self) -> u32 {
@@ -434,58 +484,79 @@ impl Words {
     }
 }
 
-fn closed<T>() -> Result<T> {
-    bail!("this game has no jobs yet")
+/// The English text, for logs. A client downcasts an error to [`Words`] to
+/// show the language of the player.
+impl std::fmt::Display for Words {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.en)
+    }
 }
+
+impl std::error::Error for Words {}
 
 impl World<'_> {
     /// Whether this game has any job. The menu asks it before it opens.
     pub fn jobs_enabled(&self) -> bool {
-        ENGINE && all().any(|job| self.in_wave(job.wave))
+        self.in_wave(gates::F_SITE_WORK) && all().any(|job| self.in_wave(job.wave))
     }
 
     /// Every line for one target, also the impossible ones with their reason.
-    pub fn work_offers(&self, _worker: Worker, _target: &Target) -> Vec<Offer> {
-        Vec::new()
+    pub fn work_offers(&self, worker: Worker, target: &Target) -> Vec<Offer> {
+        self.offers(worker, target)
     }
 
     /// The menu of the survivor: every target in reach, in a fixed order.
     pub fn nearby_offers(&self) -> Vec<Offer> {
-        Vec::new()
+        self.offers_nearby()
     }
 
     /// The job of the survivor that is in progress or paused.
     pub fn current_work(&self) -> Option<&Work> {
-        None
+        self.features.work.as_ref()?.work.as_ref()
+    }
+
+    /// World moves that `work` still takes at the present pace, for a menu.
+    /// None for an unknown job.
+    pub fn work_time(&self, work: &Work) -> Option<u32> {
+        self.time_of(work)
+    }
+
+    /// The pace of a BN activity for [`Job::pace`]: its `complex_moves` with
+    /// the speed, light, skills, stats, tools and morale of the worker, or 100
+    /// at any speed without them.
+    pub fn activity_pace(&self, activity: &str, worker: Worker) -> Pace {
+        self.bn_pace(activity, worker)
     }
 
     /// Work for at most `budget` world moves. An order that the current work
-    /// [`Work::continues`] resumes it, another one replaces it. A refusal
-    /// changes nothing.
-    pub fn start_work(&mut self, _job: &str, _order: Order, _budget: u32) -> Result<WorkReport> {
-        closed()
+    /// [`Work::continues`] resumes it, another one replaces it. Paused work
+    /// that is not [`Interruption::Restart`] comes back when the other one is
+    /// finished in the same command. A refusal changes nothing.
+    pub fn start_work(&mut self, job: &str, order: Order, budget: u32) -> Result<WorkReport> {
+        self.start_job(job, order, budget)
     }
 
     /// Go on with the current work.
-    pub fn continue_work(&mut self, _budget: u32) -> Result<WorkReport> {
-        closed()
+    pub fn continue_work(&mut self, budget: u32) -> Result<WorkReport> {
+        self.continue_job(budget)
     }
 
     /// Go on with work that a queue or an import kept. It becomes the current
     /// one without another [`Job::start`].
-    pub fn resume_work(&mut self, _work: Work, _budget: u32) -> Result<WorkReport> {
-        closed()
+    pub fn resume_work(&mut self, work: Work, budget: u32) -> Result<WorkReport> {
+        self.resume_job(work, budget)
     }
 
     /// Give up the current work. The caller may keep it for later.
     pub fn cancel_work(&mut self) -> Option<Work> {
-        None
+        self.take_work()
     }
 
     /// Work for at most `budget` world moves and leave the clock alone. For a
-    /// resident, whose time the caller counts. After [`WorkEnd::Finished`] the
+    /// resident, whose time the caller counts: [`WorkReport::moves`] is the
+    /// part of the budget that was used. After [`WorkEnd::Finished`] the
     /// record is of no more use.
-    pub fn carry_on(&mut self, _work: &mut Work, _budget: u32) -> Result<WorkReport> {
-        closed()
+    pub fn carry_on(&mut self, work: &mut Work, budget: u32) -> Result<WorkReport> {
+        self.carry_job(work, budget)
     }
 }
