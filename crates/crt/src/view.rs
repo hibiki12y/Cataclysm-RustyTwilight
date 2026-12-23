@@ -6,7 +6,7 @@ mod butchery;
 mod campaign;
 mod character;
 mod combat;
-mod community;
+pub(crate) mod community;
 mod console;
 mod containers;
 mod crafting;

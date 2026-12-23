@@ -1,10 +1,202 @@
 //! Dialogue browsing is free. Keep a cursor and the chosen response in the
 //! menu, and reconstruct all text from the live quest and last mission report.
+//! The list `talk` holds a whole conversation by the topics of BN.
 
-use super::{CommunityInput, CommunityMenu, Mission, Npc};
+use super::{CommunityInput, CommunityMenu, Mission, Mode, Npc};
+use crate::controls::{
+    panels::{After, Deed, PanelDef, Step},
+    Session,
+};
 use crate::mission::CampaignRules;
-use crt_core::community::{MissionDefinition, MissionTopic, QuestStatus};
+use crate::view::community::topics::{self, Outcome};
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::community::{MissionDefinition, MissionTopic, NpcAction, QuestStatus, TalkMenu};
+use crt_core::gates;
 use serde::{Deserialize, Serialize};
+
+pub(crate) const TALK: PanelDef = PanelDef {
+    id: "talk",
+    key: None,
+    label: ("대화", "Talk"),
+    available,
+    open: |_| Step::Free,
+    content: topics::content,
+    choose,
+};
+
+/// The rules and the situation that allow a talk of the topics of BN.
+fn may_talk(game: &Mission) -> bool {
+    let world = &game.world;
+    #[cfg(feature = "lua")]
+    if world.has_lua_dialogue() {
+        return false;
+    }
+    world.in_wave(gates::NPC_DIALOGUE_UI)
+        && world.community_enabled()
+        && !game.phase.finished()
+        // Opening a talk takes a turn, and a vehicle in motion moves on.
+        && !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
+}
+
+/// Asked for every frame, so it must not read the conversation.
+fn available(game: &Session) -> bool {
+    let world = &game.mission.world;
+    may_talk(&game.mission)
+        && (world.talking_to().is_some() || topics::partners(world).next().is_some())
+}
+
+fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    let &Deed::Act(key) = deed else {
+        bail!("no such action");
+    };
+    if row == 0 {
+        ensure!(key == 'x', "no such action");
+        let world = &mut game.mission.world;
+        let id = world.talking_to().context("nobody is talking")?;
+        world.interact_npc(id, NpcAction::Leave)?;
+        return Ok(Step::Then(After::Map));
+    }
+    if let Ok(id) = u32::try_from(row) {
+        ensure!(key == '.', "no such action");
+        let world = &mut game.mission.world;
+        ensure!(
+            world.talking_to() != Some(id),
+            "this resident already talks with you"
+        );
+        world.interact_npc(id, NpcAction::Open)?;
+        return Ok(after(game, id, false));
+    }
+    ensure!(matches!(key, '.' | 'y'), "no such action");
+    let world = &game.mission.world;
+    let id = world.talking_to().context("nobody is talking")?;
+    let view = world.conversation(id).context("nobody is talking")?;
+    let ids = topics::reply_ids(id, &view);
+    let index = ids.iter().position(|&r| r == row);
+    let index = index.context("this reply is gone")?;
+    let reply = &view.replies[index];
+    ensure!(reply.locked.is_none(), "this reply is locked");
+    let trial = reply.trial;
+    let name = world.npc(id).map_or(String::new(), |npc| npc.name.clone());
+    let topic = view.topic.clone();
+
+    let report = game
+        .mission
+        .world
+        .interact_npc(id, NpcAction::Reply(index))?;
+    let step = report.talk.clone().unwrap_or_default();
+    let world = &game.mission.world;
+    let hostile = world.npc(id).is_some_and(|npc| npc.hostile);
+    let open = world.talking_to() == Some(id);
+    // BN gives a lesson as the payment of the mission that the talk is about.
+    let quest = (topic == "TALK_MISSION_SUCCESS")
+        .then(|| world.talk_mission(id))
+        .flatten();
+    let train = step.menu == Some(TalkMenu::Train);
+    // Every way to a lesson screen needs a teacher whose skills can be seen.
+    let teaches = |npc: &Npc| CommunityMenu::default().can_browse_skills(world, npc);
+    let nothing = train && !world.npc(id).is_some_and(teaches);
+    let message = topics::result(
+        &Outcome {
+            name: &name,
+            trial,
+            hostile,
+            interrupted: !step.ended && !open && !hostile,
+            nothing_to_learn: nothing,
+        },
+        &report,
+    );
+    if let Some(message) = message {
+        game.tell(message);
+    }
+    Ok(match step.menu {
+        Some(TalkMenu::Trade) => Step::Then(After::Trade(id)),
+        Some(TalkMenu::Train) => Step::Then(After::Lessons { id, quest }),
+        None => after(game, id, open),
+    })
+}
+
+/// The list stays while the talk goes on.
+fn after(game: &Session, id: u32, open: bool) -> Step {
+    if open || game.mission.world.talking_to() == Some(id) {
+        Step::Changed
+    } else {
+        Step::Then(After::Map)
+    }
+}
+
+impl Session<'_> {
+    /// Whether the open list has pages and a text to read on. It is asked for
+    /// every key, so it does not build the list.
+    pub(crate) fn paged_list(&self) -> bool {
+        self.panel().is_some_and(|menu| menu.id == TALK.id)
+            && self.mission.world.talking_to().is_some()
+    }
+
+    /// The screen that follows the talk. Without it the map stays.
+    pub(in crate::controls) fn show_after(&mut self, after: After) {
+        let (id, quest) = match after {
+            After::Map => return,
+            After::Trade(id) => (id, None),
+            After::Lessons { id, quest } => (id, quest),
+        };
+        let world = &self.mission.world;
+        let found = CommunityMenu::neighbors(world).enumerate();
+        let Some((index, npc)) = found.into_iter().find(|(_, npc)| npc.id == id) else {
+            return;
+        };
+        let mut menu = CommunityMenu {
+            npc: index,
+            ..Default::default()
+        };
+        if matches!(after, After::Trade(_)) {
+            menu.input = CommunityInput::Buy;
+        } else {
+            menu.quest_index = quest.unwrap_or(0);
+            if quest.is_some() && menu.can_train(world, npc) {
+                menu.input = CommunityInput::Train;
+            } else {
+                menu.quest_index = 0;
+                if let Some(offer) = menu.private_offer(world, npc) {
+                    menu.input = CommunityInput::training_menu(offer);
+                } else if menu.can_browse_skills(world, npc) {
+                    menu.input = CommunityInput::Teach;
+                } else {
+                    return;
+                }
+            }
+        }
+        self.mode = Mode::Community;
+        self.community = menu;
+    }
+}
+
+impl CommunityMenu {
+    /// Whether `.` on the talk page starts a talk of the topics of BN. Quest
+    /// contacts and Dave keep their own page there.
+    pub(crate) fn can_converse(&self, game: &Mission, npc: &Npc) -> bool {
+        let world = &game.world;
+        #[cfg(feature = "lua")]
+        if self.lua.is_some() {
+            return false;
+        }
+        may_talk(game)
+            && !self.field
+            && self.input == CommunityInput::Talk
+            && world.npc_in_reach(npc)
+            && !world.quest_contact(npc.id)
+            && world.dave_dialogue(npc.id).is_none()
+    }
+}
+
+impl Session<'_> {
+    /// Open the talk with a resident from their page.
+    pub(super) fn start_talk(&mut self, id: u32) -> Result<()> {
+        if self.mission.world.talking_to() == Some(id) {
+            return self.open_panel(TALK.id);
+        }
+        self.begin(TALK.id, id.into(), Deed::Act('.'))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

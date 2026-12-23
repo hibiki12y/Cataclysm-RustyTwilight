@@ -5,6 +5,7 @@ use super::*;
 
 pub(crate) const PANELS: &[&PanelDef] = &[
     // One entry on each line.
+    &community::TALK,
     &uses::PANEL,
     &vehicles::DEVICE_LIST,
     &messages::PANEL,

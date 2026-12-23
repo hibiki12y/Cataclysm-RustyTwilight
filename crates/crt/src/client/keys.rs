@@ -136,6 +136,9 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         Mode::Panel => match key {
             Input::Up => return Some('k'),
             Input::Down => return Some('j'),
+            // A list with pages turns them.
+            Input::Left if game.paged_list() => return Some('['),
+            Input::Right if game.paged_list() => return Some(']'),
             _ => return None,
         },
         _ => ('w', 'a', 's', 'd'),

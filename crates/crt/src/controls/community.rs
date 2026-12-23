@@ -16,6 +16,7 @@ use crt_core::{
     Direction, Freshness, World,
 };
 use dialogue::Reading;
+pub(crate) use dialogue::TALK;
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -892,6 +893,9 @@ impl Session<'_> {
             }
             '.' => {
                 let id = npc.id;
+                if menu.can_converse(&self.mission, npc) {
+                    return self.start_talk(id);
+                }
                 let continuing_dave =
                     matches!(menu.input, Dave(DaveReply::Ask | DaveReply::Invite));
                 let asking = menu.input == AskTraining;

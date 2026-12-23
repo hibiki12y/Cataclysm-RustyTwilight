@@ -96,6 +96,29 @@ pub(crate) enum Step {
     Area {
         from: Point,
     },
+    /// The state changed, and the list gives way to another screen. It is
+    /// recorded like `Changed`.
+    Then(After),
+}
+
+impl Step {
+    /// The state of the game changed, so the choice goes into the history.
+    fn changed(&self) -> bool {
+        matches!(self, Self::Changed | Self::Then(_))
+    }
+}
+
+/// The screen that follows a list which closes after a choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum After {
+    Map,
+    /// The trade screen with this resident.
+    Trade(u32),
+    /// The lessons of this resident, as the payment of this mission.
+    Lessons {
+        id: u32,
+        quest: Option<usize>,
+    },
 }
 
 /// The state of the open list. It is saved like the other menus.
@@ -114,7 +137,17 @@ pub struct PanelMenu {
     /// The map stays visible while this is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<MapCursor>,
+    /// How often `>` was pressed to read on in the text of a list.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub read: u16,
 }
+
+fn is_zero(read: &u16) -> bool {
+    *read == 0
+}
+
+/// More presses than any text of the data can use.
+const READ_LIMIT: u16 = 999;
 
 /// An open text field. Every letter is text here, also Q, P, R, '.' and '/'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +230,7 @@ impl PanelMenu {
     /// What can be checked in a save before the game is restored.
     pub(crate) fn valid(&self) -> bool {
         registered(&self.id).is_some()
+            && self.read <= READ_LIMIT
             && plain_text(&self.filter, FILTER_LIMIT)
             && self.edit.as_ref().map_or(true, |edit| {
                 self.cursor.is_none()
@@ -270,7 +304,7 @@ impl Session<'_> {
         let def = self.listed(id)?;
         let step = (def.open)(self);
         ensure!(
-            !matches!(step, Step::Changed | Step::Close),
+            !step.changed() && step != Step::Close,
             "a list cannot act when it opens"
         );
         self.check(&step)?;
@@ -305,7 +339,7 @@ impl Session<'_> {
                 self.mission.world.map().at(*from).is_some(),
                 "the cursor starts outside the map"
             ),
-            Step::Changed | Step::Free | Step::Close => {}
+            Step::Changed | Step::Then(_) | Step::Free | Step::Close => {}
         }
         Ok(())
     }
@@ -318,8 +352,12 @@ impl Session<'_> {
             area,
             anchor: None,
         };
+        // The line on screen is another one now.
+        if step == Step::Changed {
+            self.panel.read = 0;
+        }
         match step {
-            Step::Changed | Step::Free => {}
+            Step::Changed | Step::Free | Step::Then(_) => {}
             Step::Close => self.cancel(),
             Step::Text {
                 field,
@@ -361,8 +399,12 @@ impl Session<'_> {
             ..menu.clone()
         };
         let list = (def.content)(self, &named, Language::default());
+        // An action for the whole list does not depend on the chosen row.
+        let row = if list.whole.contains(&action) { 0 } else { row };
+        let danger = list.rows.iter().any(|r| r.id == row && r.danger);
+        ensure!(!(danger && action == '.'), "confirm this reply with Y");
         ensure!(
-            list.actions.iter().any(|item| item.key == Some(action)),
+            danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(action)),
             "no such action in this list"
         );
         if !self.shown(panel, row)?.1 {
@@ -395,10 +437,46 @@ impl Session<'_> {
         let (def, enabled) = self.shown(panel, row)?;
         ensure!(enabled, "this row cannot be chosen now");
         let step = self.perform(def, row, deed)?;
+        self.settle_step(panel, row, step);
+        Ok(())
+    }
+
+    /// Open a list and settle one choice in it, from a screen that is not a
+    /// list. A row need not be shown, only the deed must be allowed.
+    pub(super) fn begin(&mut self, panel: &str, row: u64, deed: Deed) -> Result<()> {
+        let def = self.listed(panel)?;
+        let before = (self.mode, self.community.clone(), self.panel.clone());
+        self.cancel();
+        self.mode = Mode::Panel;
+        self.panel = PanelMenu {
+            id: def.id.into(),
+            ..Default::default()
+        };
+        match self.perform(def, row, deed) {
+            Ok(step) => {
+                self.settle_step(panel, row, step);
+                Ok(())
+            }
+            Err(error) => {
+                (self.mode, self.community, self.panel) = before;
+                Err(error)
+            }
+        }
+    }
+
+    /// What the list does after a choice that was performed.
+    fn settle_step(&mut self, panel: &str, row: u64, step: Step) {
         let finished = self.panel().is_none();
+        if let Step::Then(after) = step {
+            if !finished && !self.mission.phase.finished() {
+                self.cancel();
+                self.show_after(after);
+            }
+            return;
+        }
         if finished || step == Step::Changed && self.listed(panel).is_err() {
             self.cancel();
-            return Ok(());
+            return;
         }
         let chosen = Some(row).filter(|&row| row != 0);
         // A text or a square for the whole list must not reach an older row.
@@ -413,7 +491,6 @@ impl Session<'_> {
         if changed && self.panel.row.is_some_and(gone) {
             self.panel.row = Some(NO_ROW);
         }
-        Ok(())
     }
 
     /// The part that live play and a replay share.
@@ -438,7 +515,7 @@ impl Session<'_> {
             self.check(&step)?;
             Ok(step)
         });
-        if !matches!(step, Ok(Step::Changed)) {
+        if !step.as_ref().is_ok_and(Step::changed) {
             (self.mission, self.report, self.notice) = before;
             return step;
         }
@@ -462,7 +539,7 @@ impl Session<'_> {
             self.mission.phase = crate::mission::Phase::Dead;
             self.cancel();
         }
-        Ok(Step::Changed)
+        step
     }
 
     /// Repeat one recorded choice. No list is open afterwards, as after any
@@ -473,7 +550,7 @@ impl Session<'_> {
         let def = self.listed(&record.panel)?;
         self.cancel();
         let step = self.perform(def, record.row, record.deed)?;
-        ensure!(step == Step::Changed, "the recorded choice changed nothing");
+        ensure!(step.changed(), "the recorded choice changed nothing");
         Ok(())
     }
 
@@ -507,6 +584,18 @@ impl Session<'_> {
                     }
                 });
                 self.panel.row = ids.get(next).copied();
+            }
+            '[' | ']' => {
+                let row = data::page_row(self, key == ']').context("this list has no pages")?;
+                self.panel.row = Some(row);
+            }
+            '<' | '>' => {
+                let last = data::last_read(self).context("this list has no text")?;
+                self.panel.read = if key == '>' {
+                    self.panel.read.min(last).saturating_add(1).min(last)
+                } else {
+                    self.panel.read.min(last).saturating_sub(1)
+                };
             }
             key if action_letter(key) => {
                 let row = data::selected(self).unwrap_or(0);

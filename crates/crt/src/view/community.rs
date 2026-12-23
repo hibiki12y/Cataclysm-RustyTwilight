@@ -1,7 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 mod orders;
-mod topics;
+pub(crate) mod topics;
 mod trade;
 
 use super::{
@@ -1986,6 +1986,8 @@ impl View {
             } else {
                 None
             };
+            let talk = || tr(". 대화하기", ". Talk");
+            let prompt = prompt.or_else(|| menu.can_converse(&session.mission, npc).then(talk));
             if let Some(hint) = prompt {
                 lines.push(line(hint));
             }
