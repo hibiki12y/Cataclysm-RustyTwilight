@@ -1,0 +1,104 @@
+"""What an EMP leaves of a robot."""
+
+from native_shared.common import check
+from native_shared.items import carried, crt_ground, floor_items
+
+STAGES = (
+    "emp_ready",
+    "emp_destroyed",
+    "loose",
+    "magazines",
+    "empty",
+    "sealed",
+    "tools",
+)
+GFX = True
+
+
+def native_salvage(stage, report, source, cells):
+    """Compare physical wrecks, loose rounds, nested loads and unloaded tools."""
+    expected = []
+    for it, dx, dy in floor_items(source, cells):
+        name = it["typeid"]
+        damage = it.get("damaged", 0) if name.startswith("broken_") else None
+        ammo, rounds = None, it.get("charges")
+        if contents := it.get("contents", {}).get("items"):
+            (load,) = contents
+            ammo, rounds = load["typeid"], load["charges"]
+        expected.append((name, dx, dy, damage, ammo, rounds))
+    x, y = report["player"]
+    actual = [
+        (
+            it["id"],
+            it["position"][0] - x,
+            it["position"][1] - y,
+            it.get("wreck_damage"),
+            it.get("ammo"),
+            it.get("rounds"),
+        )
+        for it in report["item_instances"]
+        if it["position"] is not None
+    ]
+    check(
+        sorted(expected, key=str) == sorted(actual, key=str)
+        and report["inventory"] == carried(source)
+        and not any(
+            "robot" in it for it in report["item_instances"] if "wreck_damage" in it
+        ),
+        f"{stage} changed BN wreck damage, equipment or remaining ammunition",
+    )
+    if stage == "emp_ready":
+        (saved,) = source["active_monsters"]
+        (turret,) = report["monsters"]
+        check(
+            turret["hp"] == saved["hp"] == 15
+            and turret["robot_ammo"] == saved["ammo"] == {"9mmfmj": 17},
+            "wrong pre-blast turret",
+        )
+    else:
+        check(not report["monsters"], f"{stage} revived a destroyed robot")
+
+
+def continue_salvage(play, initial, say):
+    """Check the same physical item after pickup and an EMP split across a save."""
+    for stage, kind, damage in (
+        ("loose", "broken_turret_light", 583),
+        ("sealed", "broken_grenade_hack", 1750),
+        ("empty", "broken_secubot", 0),
+    ):
+        (floor,) = (it for it in initial[stage]["item_instances"] if it["id"] == kind)
+        result = play("picked", ["--load", stage], f",/{kind}..")
+        (carried_item,) = (it for it in result["item_instances"] if it["id"] == kind)
+        check(
+            floor["instance"] == carried_item["instance"]
+            and carried_item["position"] is None
+            and carried_item["wreck_damage"] == damage
+            and result == play("retained", ["--load", "picked"], ""),
+            f"{stage} changed physical wreck during pickup or reload",
+        )
+    start = ["--load", "emp_ready"]
+    armed = play("armed", start, ";2@7...")
+    after = play("after", ["--load", "armed"], ".")
+    (row,) = after["combat_report"]["attacks"][0]["damage"]
+    (wreck,) = (it for it in after["item_instances"] if "wreck_damage" in it)
+    check(
+        len(armed["active_explosives"]) == 1
+        and not after["active_explosives"]
+        and not after["monsters"]
+        and after["kills"] == 1
+        and crt_ground(after) == crt_ground(initial["emp_destroyed"])
+        and row["dealt"] == 15
+        and wreck["wreck_damage"] == min(4000, 2500 * (row["raw"] - 15) // 30)
+        and after == play("direct", start, ";2@7....")
+        and after == play("again", ["--load", "after"], ""),
+        "EMP lost rounds, changed wear, or counted excess damage as HP",
+    )
+    say("Verified wrecks and ammunition after deleting all BN inputs")
+
+
+def verify(stage):
+    native_salvage(stage.name, stage.report, stage.source, stage.cells)
+
+
+def resume(run):
+    continue_salvage(run.play, run.initial, run.say)

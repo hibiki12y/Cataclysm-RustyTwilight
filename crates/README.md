@@ -1407,10 +1407,10 @@ cargo run --quiet --locked -- --load bipod-v100.json --replay '_l'
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/modifiers/test.sav --seed 42 --replay ']@e3' --save poison-v101.json
-cargo run --quiet --locked -- --load poison-v101.json --replay '@..[@e'
+cargo run --quiet --locked -- --load poison-v101.json --replay '@..[.@e'
 ```
 
-처음에는 항독제가 마비독의 속도 감소량을 30에서 18로 줄여 줍니다. 다시 불러온 뒤 목록을 닫고 두 번 기다렸다가 아래층으로 돌아갑니다. 항독제가 끝나고 아드레날린 후유증이 시작되면 속도가 102에서 60으로, 운반 한도가 53kg에서 37kg으로 떨어집니다.
+처음에는 항독제가 마비독의 속도 감소량을 30에서 18로 줄여 줍니다. 다시 불러온 뒤 목록을 닫고 두 번 기다렸다가 아래층으로 돌아가 한 번 더 기다립니다. 효과는 남은 시간이 0이 된 1초에도 작용합니다. 항독제가 끝나고 아드레날린 후유증이 시작되면 속도가 102에서 60으로, 운반 한도가 53kg에서 37kg으로 떨어집니다.
 
 [효과 규칙](crt-core/src/catalog/status.rs)은 시간제 효과 39종의 힘, 민첩, 지각, 지능과 속도 변화를 읽습니다. [경과 계산](crt-core/src/world/bn_save/modifiers.rs)에서 원본 턴과 신체 부위, 남은 시간, 강도, 특성과 다른 효과가 주는 내성을 반영합니다. 목록을 열거나 다른 항목을 가리키는 동안에는 시간이 흐르지 않습니다.
 
@@ -1490,10 +1490,10 @@ cargo run --quiet --locked -- --campaign --quest-id MISSION_REACH_FEMA_CAMP --re
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/symptoms/test.sav --seed 36 --replay '.@e' --save smoke-v106.json
-cargo run --quiet --locked -- --load smoke-v106.json --replay '@.'
+cargo run --quiet --locked -- --load smoke-v106.json --replay '@..'
 ```
 
-다시 불러와 **@** 로 목록을 닫고 **.** 으로 기다립니다. 이 시드에서는 연기가 사라지는 마지막 1초에 기침하고 지구력이 줄어듭니다. 기침 때문에 0.8초가 더 걸려 경과 시간이 2.8초가 됩니다.
+다시 불러와 **@** 로 목록을 닫고 **.** 으로 두 번 기다립니다. 이 시드에서는 첫 번째 대기에서 기침하고 지구력이 줄어듭니다. 기침 때문에 0.8초가 더 걸려 경과 시간이 2.8초가 됩니다. 연기는 남은 시간이 0인 1초에도 작용하고 두 번째 대기에서 사라집니다.
 
 [증상 규칙](crt-core/src/catalog/status/symptoms.rs)은 건강 목표치, 건강, 갈증, 피로, 통증, 부위 피해, 실신, 진통, 기침, 구토와 지구력에 적용됩니다. [시간 처리](crt-core/src/world/symptoms.rs)는 마지막 1초를 보낸 뒤 효과를 만료합니다. 내성, 강도와 발동 주기는 BN에서 저장한 시각을 기준으로 계산합니다. `tactics.possible_symptoms`는 현재 강도와 내성에서 발생할 수 있는 증상입니다. `needs.effect_symptoms`에는 진통제 수치와 실제로 느끼는 통증, 최근 실신·통증·피해·심한 기침이 발생한 경과 초가 표시됩니다.
 
@@ -4147,14 +4147,14 @@ Linux에서 [BN 타일 테스트 환경](../docs/en/dev/building/cmake.md), Pyth
 just crt-check-saves
 ```
 
-[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](../tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
+[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](../tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. 사례마다 [파일](scripts/native_cases/)이 하나씩 있고, `--list`는 BN 없이 사례와 저장 단계의 수를 보여 줍니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
 
 ```sh
 python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case pet_push
 python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case robot_pulses
 ```
 
-[이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 현재 버전으로 올리기 직전의 커밋을 빌드하므로 이전 릴리스에 나중에 들어간 수정도 포함됩니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
+[이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 현재 버전으로 올리기 직전의 커밋을 빌드하므로 이전 릴리스에 나중에 들어간 수정도 포함됩니다. 버전을 올린 브랜치가 그 뒤의 이전 릴리스 커밋을 병합했으면 병합한 것 가운데 가장 새로운 커밋을 빌드합니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
 
 [예제 검사](scripts/import-smoke.py), [원본 월드 검사](scripts/native-save-smoke.py), [터미널 검사](scripts/terminal-smoke.py)와 [승격 검사](scripts/upgrade-smoke.py)는 `--jobs N`(`-j N`)으로 동시에 실행할 사례 수를 정합니다. 기본값은 CPU 수와 16 중 작은 값입니다. 원본 월드 검사는 사용 가능한 메모리 3 GB마다 하나로도 제한합니다. 출력은 항상 사례 순서를 따르고, `--jobs 1`은 사례를 하나씩 차례로 실행합니다. `upgrade-history.sh`와 `just crt-check-saves`도 `--jobs N`을 받아 이 검사들에 넘깁니다.
 

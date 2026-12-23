@@ -835,6 +835,11 @@ def examples(minor):
             ".....",
         )
         yield "old_snow", ["--import-bn-world", "demo/snow_day/test.sav"], "", "~1"
+    if minor == 208:
+        # A v0.208 campaign ends an imported effect as soon as its time runs
+        # out and keeps the plain greeting of an imported resident.
+        yield "old_rush", ["--import-bn-world", "demo/modifiers/test.sav"], "]", ".."
+        yield "old_greeting", ["--import-bn-world", "demo/dog/test.sav"], "", '"m'
     if minor == 205:
         # Reload just before the killing blow. In v0.205 the cleaner bot
         # left a body and did not explode, and a burning zombie arrived
@@ -934,8 +939,12 @@ def mount_cables(world):
     path.write_text(json.dumps([chunk]), encoding="utf-8")
 
 
-def wave_one(case, report):
-    """The values that show whether a campaign follows the rules of wave 1."""
+def wave_rule(case, report):
+    """The values that show whether a campaign follows the rules of a wave."""
+    if case == "old_rush":
+        return sorted(e["id"] for e in report["tactics"]["native_modifiers"])
+    if case == "old_greeting":
+        return report["community"]["conversation"]["greeting"]
     if case == "old_bile":
         return (
             report["kills"],
@@ -960,6 +969,14 @@ WAVE_ONE = {
     "old_gas": (({}, True), ({"fd_relax_gas": 3}, False)),
     "old_snow": (("snowstorm", 0), ("snowstorm", 79)),
 }
+WAVE_TWO = {
+    "old_rush": (
+        ["adrenaline", "paralyzepoison"],
+        ["adrenaline", "antitoxin", "paralyzepoison"],
+    ),
+    "old_greeting": ("I'm just trying to survive.", "Have you found my dog yet?"),
+}
+WAVE_RULES = WAVE_ONE | WAVE_TWO
 
 
 def flushed(line):
@@ -1012,11 +1029,11 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
-    if case in WAVE_ONE:
+    if case in WAVE_RULES:
         fresh = folder / "wave.json"
         updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
-        if wave_one(case, updated) != WAVE_ONE[case][1]:
-            raise RuntimeError(f"a new campaign got {wave_one(case, updated)}")
+        if wave_rule(case, updated) != WAVE_RULES[case][1]:
+            raise RuntimeError(f"a new campaign got {wave_rule(case, updated)}")
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_blast":
         fresh = folder / "blast.json"
@@ -1103,8 +1120,8 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
-    if case in WAVE_ONE and wave_one(case, expected) != WAVE_ONE[case][0]:
-        raise RuntimeError(f"the old campaign got {wave_one(case, expected)}")
+    if case in WAVE_RULES and wave_rule(case, expected) != WAVE_RULES[case][0]:
+        raise RuntimeError(f"the old campaign got {wave_rule(case, expected)}")
     if case == "old_blast":
         (body,) = expected["tactics"]["corpses"]
         if (

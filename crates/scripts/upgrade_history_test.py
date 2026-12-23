@@ -103,6 +103,22 @@ class UpgradeHistory(unittest.TestCase):
         manifest = (self.root / "manifest").read_text()
         self.assertEqual(manifest, 'version = "0.100.0"\n# late fix\n')
 
+    def test_builds_a_release_that_was_merged_after_the_bump(self):
+        """The release got a fix after this branch had already bumped the version, and the
+        branch merged it later. The release is that fix, not the commit before the bump.
+        """
+        self.git("reset", "--quiet", "--hard", "HEAD~1")
+        self.git("branch", "released")
+        self.release("0.101.0", "bump")
+        self.git("checkout", "--quiet", "released")
+        self.release("0.100.0", "fix of the release")
+        self.git("checkout", "--quiet", "-")
+        # The manifests conflict: the merge keeps the new version.
+        self.git("merge", "--quiet", "--no-ff", "-X", "ours", "released")
+        self.assertEqual(self.options(str(self.root / "crt")), [])
+        manifest = (self.root / "manifest").read_text()
+        self.assertEqual(manifest, 'version = "0.100.0"\n# fix of the release\n')
+
     def test_passes_the_number_of_jobs(self):
         """Every spelling of --jobs, before or after the client and commit, reaches the smoke test."""
         crt = str(self.root / "crt")
