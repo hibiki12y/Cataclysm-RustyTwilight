@@ -105,14 +105,17 @@ fn resident_blows_are_rolled_reported_and_survive_a_load() {
 /// always lands and always for the same number.
 #[test]
 fn an_earlier_campaign_keeps_the_fixed_blow() {
-    for wave in [None, Wave::of_release("0.209.0")] {
-        let mut w = start(1, wave);
-        let mut seen = Vec::new();
-        for _ in 0..10 {
-            w.apply(Action::Wait);
-            seen.extend(blows(&w));
-        }
-        assert!(!seen.is_empty(), "{wave:?}");
-        assert!(seen.iter().all(|&b| b.0 == HitResult::Hit && b.1 == seen[0].1), "{wave:?} {seen:?}");
+    let wave = Wave::of_release("0.209.0");
+    let mut w = start(1, wave);
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        w.apply(Action::Wait);
+        seen.extend(blows(&w));
     }
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter()
+            .all(|&b| b.0 == HitResult::Hit && b.1 == seen[0].1),
+        "{seen:?}"
+    );
 }

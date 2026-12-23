@@ -408,7 +408,12 @@ impl View {
                     (AttackSource::Melee, None) if attack.retaliation => {
                         tr("접촉 반격", "Contact retaliation").into()
                     }
-                    (AttackSource::Melee, None) if unrolled(attack) => {
+                    (AttackSource::Melee, None)
+                        if unrolled(attack)
+                            // A resident who judges rolls, also two zeros.
+                            && !(matches!(attack.attacker, Combatant::Resident(_))
+                                && world.resident_judges()) =>
+                    {
                         tr("판정 없이 명중", "Always hits").into()
                     }
                     (AttackSource::Melee, None) => format!(

@@ -160,9 +160,9 @@ impl World<'_> {
         self.in_wave(gates::NPC_COMBAT_THREAT) && self.combat_enabled()
     }
 
-    /// The survivor's own code of earlier releases for a resident beside a foe
-    /// and for a hostile who walks to the survivor must stay off.
-    pub(super) fn resident_judges(&self) -> bool {
+    /// Whether residents judge foes and roll their blows. The plain blow and
+    /// the walk of earlier releases must stay off then.
+    pub fn resident_judges(&self) -> bool {
         self.resident_combat()
     }
 

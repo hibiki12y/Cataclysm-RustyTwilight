@@ -322,7 +322,12 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.source == AttackSource::Melee
         && attack.trajectory.is_none()
         && attack.damage.is_empty()
-            == matches!(attack.result, HitResult::Miss | HitResult::Dodge);
+            == matches!(attack.result, HitResult::Miss | HitResult::Dodge)
+        && match attack.result {
+            HitResult::Miss => attack.attack_roll < attack.dodge_roll.min(0),
+            HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
+            HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
+        };
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
         (Resident(_), Player) if rolled => attack.part.is_some() == struck,

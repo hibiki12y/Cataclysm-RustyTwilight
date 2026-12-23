@@ -12,7 +12,7 @@ use crate::mission::Mission;
 use crt_core::{
     community::{
         Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
-        ResidentEffect, TrainingBlock, TrainingOffer, TrainingRoute,
+        ResidentEffect, ResidentMood, TrainingBlock, TrainingOffer, TrainingRoute,
     },
     BodyPart, Point, World,
 };
@@ -507,6 +507,14 @@ impl View {
             let note = format!("{} {}s", lang.combat_condition(kind), seconds(left));
             notes.push((AMBER, note));
         }
+        notes.extend(world.resident_mood(npc.id).map(|mood| match mood {
+            ResidentMood::Fleeing(left) => (
+                DANGER,
+                format!("{} {left}{}", tr("도주 중", "Fleeing"), tr("초", "s")),
+            ),
+            ResidentMood::AvoidingFire => (AMBER, tr("불을 피하는 중", "Avoiding fire").into()),
+            ResidentMood::Fighting => (AMBER, tr("교전 중", "Fighting").into()),
+        }));
         let parts = npc.profile().and_then(|p| p.parts.as_ref());
         notes.extend(parts.and_then(|p| hurt_note(lang, p)));
         let effects = effects_note(lang, &world.resident_effects(npc.id), width);

@@ -688,3 +688,38 @@ fn office_tower_panel_names_the_accounts_and_the_real_building() {
     });
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
+
+/// A neighbor who judges a foe says so in the talk menu: a zombie or a hulk
+/// stands beside them in a game of this release, one second passes and the
+/// note is read in both languages on both terminal sizes.
+#[test]
+fn a_neighbor_in_danger_says_so_in_the_talk_menu() {
+    use crt_core::community::ResidentMood;
+    for (monster, ko, en) in [
+        ("mon_zombie", "교전 중", "Fighting"),
+        ("mon_zombie_hulk", "도주 중", "Fleeing"),
+    ] {
+        let mut game = neighbors(&["survivor_camper"]);
+        let w = &mut game.mission.world;
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        let at = w.npc(1).unwrap().position;
+        let beside = Point {
+            x: at.x + 1,
+            y: at.y,
+        };
+        w.spawn_monster(beside, monster).unwrap();
+        w.advance_time(100).unwrap();
+        let mood = w.resident_mood(1).expect("judged");
+        assert_eq!(
+            matches!(mood, ResidentMood::Fleeing(_)),
+            en == "Fleeing",
+            "{monster}: {mood:?}"
+        );
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        });
+    }
+}
