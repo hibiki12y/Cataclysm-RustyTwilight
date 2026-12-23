@@ -486,6 +486,7 @@ class Flow(unittest.TestCase):
         offered = lambda: flow.offered(flow.load(), flow.machine())
         self.assertEqual(offered(), {})
         self.assertIsNone(self.take("trunk.1"))
+        self.assertIn("refused by a train", self.call("status")[0])
         self.git.refs["crt-port/release-3"] = self.git.commit("crt-port/release-3")
         self.assertIn("crt-port/release-3", offered())
 
@@ -513,6 +514,89 @@ class Flow(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no review has read", out)
         self.assertEqual(self.finish(train, report("train", commit=self.merge(train, [k]), merged=[k]))[1], 0, "the reviewed commit")
+
+    def released(self, n=3, ids=(), files=()):
+        """A release in its checks, with a branch of its own. The packages are merged."""
+        self.git.refs[f"crt-port/release-{n}"] = self.git.commit("crt-port/trunk")
+        with flow.change() as s:
+            s["release"] = {"n": n, "version": "0.210.0", "branch": f"crt-port/release-{n}", "ids": list(ids), "base": self.base, "round": 0, "state": "checks", "open": []}
+            for k in ids:
+                s["packages"][k] = {"state": "merged", "merged": 1, "release": n, "branch": "", "base": self.base, "commit": s["trunk"], "files": list(files)}
+
+    def test_a_blocked_repair_does_not_hold_the_release(self):
+        """Every way in which a repair ends without a result must let the release go on: blocked, too many reviews and too many partial tries."""
+        self.begin()
+        for way in ("blocked", "rounds", "partial"):
+            with self.subTest(way):
+                self.released()
+                with flow.change() as s:
+                    s["tasks"] = {"release-3-tests": {"role": "check", "part": "tests", "release": 3, "round": 2, "result": {"passed": False, "failures": [], "not_run": []}}}
+                    s["release"]["round"], s["packages"], s["leases"] = 2, {}, {}
+                    k = flow.add_repair(s, "x", [bad("x")], 3)
+                    p = s["packages"][k]
+                    l = {"ids": [k], "role": "fix", "token": "t", "lane": ""}
+                    if way == "blocked":
+                        flow.after_build(s, l, report("fix", status="blocked"))
+                    elif way == "partial":
+                        for _ in range(3):
+                            flow.after_build(s, l, report("fix", status="partial"))
+                    else:
+                        p |= {"state": "review", "round": 4}
+                        flow.after_review(s, l | {"role": "review"}, report("review", accept=False, problems=[bad("y")]))
+                    self.assertEqual(s["release"]["state"], "docs")
+                    self.assertIn(k, s["release"]["open"][0]["what"])
+
+    def test_the_play_is_part_of_the_release(self):
+        """A release is not ready before its packages were played. What nobody could play is in its open points, in status and in the text for the documents."""
+        self.begin()
+        self.start("trunk")
+        a, b = plan.cfg["order"][:2]
+        self.released(ids=[a, b])
+        with flow.change() as s:
+            s["tasks"] = {"play-1-1": {"role": "play", "commit": s["trunk"], "packages": [a]},
+                          "release-3-tests": {"role": "check", "part": "tests", "release": 3, "round": 0, "commit": s["trunk"], "packages": [a, b], "result": {"passed": True, "failures": [], "not_run": []}}}
+            flow.advance_release(s)
+            self.assertEqual(s["release"]["state"], "checks", "the play has not run")
+            s["leases"]["t"] = {"role": "play", "ids": ["play-1-1"], "token": "t"}
+            flow.give_up(s, s["leases"]["t"])
+            self.assertEqual(s["release"]["state"], "docs")
+            self.assertIn("play-1-1: three agents died", s["release"]["open"][0]["what"])
+            text = flow.variables(s, {"role": "docs", "ids": ["release-3-docs"], "tries": 1, "token": "t", "lane": "", "base": self.base, "branch": ""}, False)["findings"]
+        self.assertIn("play-1-1: three agents died", text)
+        self.assertEqual(json.loads(text)["not played, because they change no file of the client"], [b])
+        out = self.call("status")[0]
+        self.assertIn("not played: play-1-1: three agents died", out)
+        self.assertIn("open in 0.210.0 (1): not run: play-1-1", out)
+
+    def test_a_step_of_an_earlier_round_stays_open(self):
+        """A later round repeats only what failed. What another part could not run in an earlier round is still not run."""
+        self.begin()
+        self.released()
+        with flow.change() as s:
+            row = lambda part, round_, passed, *not_run: {"role": "check", "part": part, "release": 3, "round": round_, "result": {"passed": passed, "failures": [] if passed else [bad("x")], "not_run": list(not_run)}}
+            s["tasks"] = {"a": row("saves", 0, True, "native saves"), "b": row("diff-1", 0, False, "old"), "c": row("diff-1", 1, True)}
+            s["release"]["round"] = 1
+            flow.advance_release(s)
+            self.assertEqual([x["what"] for x in s["release"]["open"]], ["not run: native saves"])
+
+    def test_a_known_fault_does_not_slip_into_a_release(self):
+        """A confirmed blocker of a merged package delays the cut until its repair is merged. At the last hour the release is cut anyway and lists it."""
+        plan.cfg["flow"] |= {"last_cut": "2026-12-24T19:30+09:00", "release_min": 1}
+        self.begin()
+        k = plan.cfg["order"][0]
+        when = lambda text: flow.datetime.datetime.fromisoformat(f"2026-12-24T{text}+09:00").timestamp()
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "merged", "merged": 1, "branch": "", "base": self.base, "commit": s["trunk"], "files": []}}
+            flow.found(s, k, [bad("a stored value is refused")], "GPT finding, confirmed")
+        cut = lambda text: flow.cut_due(flow.load(), flow.machine() | {"now": when(text)})
+        self.assertIsNone(cut("10:00"))
+        self.assertEqual(cut("19:31")["ids"], [k])
+        self.released(ids=[k])
+        with flow.change() as s:
+            s["tasks"] = {}
+            flow.advance_release(s)
+            self.assertIn("a stored value is refused", s["release"]["open"][0]["what"])
+            self.assertIn("r-01", s["release"]["open"][0]["what"])
 
     def wait(self, run, *places):
         return json.loads(self.call("wait", run, *places)[0].splitlines()[-1])

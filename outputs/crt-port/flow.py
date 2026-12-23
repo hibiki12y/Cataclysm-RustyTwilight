@@ -296,6 +296,9 @@ def cut_due(s, m):
     ids = sorted(k for k in in_state(s, "merged") if not s["packages"][k].get("release") and not k.startswith("r-"))
     if not ids or s["release"] or s["last_cut"] or (m["now"] < at("last_cut") and len(ids) < limits()["release_min"]):
         return None
+    # The release would take the broken package: wait for its repair. At the last hour it is cut anyway and lists the repair as open.
+    if m["now"] < at("last_cut") and any(p["state"] in WORKING and set(p.get("of", ())) & set(ids) for p in s["packages"].values()):
+        return None
     n = s["wave"]
     return {"release": n, "version": f"0.{207 + n}.0", "branch": f"crt-port/release-{n}", "gates": [plan.gate_name(k) for k in ids], "ids": ids}
 
@@ -543,18 +546,19 @@ def of_release(s, p):
     return bool(now_open(s)) and p.get("onto") == s["release"]["n"]
 
 
-def add_repair(s, title, problems, release=None):
+def add_repair(s, title, problems, release=None, of=()):
     """A repair is a small package without load. It starts from the release that is being checked, or from the trunk."""
     n = 1 + len(repairs(s["packages"]))
     branch = s["release"]["branch"] if release else TRUNK
     k = f"r-{n:02}"
     s["packages"][k] = {"state": "fixing", "branch": f"crt-port/p/{k}", "base": git("rev-parse", branch), "round": 0, "tries": 0, "started": clock(),
-                        "title": title, "findings": problems, "onto": release}
+                        "title": title, "findings": problems, "onto": release,
+                        "of": list(of), "problem": problems[0]["problem"]}
     event("repair", id=k, title=title)
     return k
 
 
-def found(s, k, problems, source):
+def found(s, k, problems, source, of=()):
     """Problems of a package that come from outside its review: confirmed GPT findings, second reviews, play."""
     s["minor"] += [{"package": k, "source": source} | r for r in problems if r["severity"] == "minor"]
     bad = [{"source": source} | r for r in serious(problems)]
@@ -567,7 +571,7 @@ def found(s, k, problems, source):
         p |= {"state": "fixing", "findings": bad}
     else:
         checked = now_open(s) and k in s["release"]["ids"]
-        add_repair(s, f"{k}: {source}", bad, s["release"]["n"] if checked else None)
+        add_repair(s, f"{k}: {source}", bad, s["release"]["n"] if checked else None, of or [k])
 
 
 def after_build(s, l, r):
@@ -764,7 +768,8 @@ def after_task(s, l, r):
         advance_release(s)
     else:
         for k in sorted({x["package"] for x in rows}):
-            found(s, k, [x for x in rows if x["package"] == k], name)
+            found(s, k, [x for x in rows if x["package"] == k], name, [k] if k in s["packages"] else t.get("packages", ()))
+        advance_release(s)  # it waits for the play of its packages
 
 
 def open_release(s, cut, commit):
@@ -789,14 +794,21 @@ def add_checks(s, parts):
                  commit=git("rev-parse", rel["branch"]), packages=ids or rel["ids"], **({"branch": rel["branch"]} if role == "docs" else {}))
 
 
+def plays(s, ids):
+    """The play tasks of trains that played one of these packages, by name."""
+    return {n: t for n, t in s["tasks"].items() if t["role"] == "play" and not t.get("release") and set(t["packages"]) & set(ids)}
+
+
 def advance_release(s):
-    """When all checks of a round and their repairs are over: repeat what failed, at most twice, then write the documents."""
+    """When all checks of a round, their repairs and the play of its packages are over: repeat what failed, at most twice, then write the documents."""
     rel = s["release"]
     if not now_open(s):
         return
-    checks = [t for t in s["tasks"].values() if t.get("release") == rel["n"] and t["round"] == rel["round"]]
+    every = [t for t in s["tasks"].values() if t.get("release") == rel["n"]]
+    checks = [t for t in every if t["round"] == rel["round"]]
+    played = plays(s, rel["ids"]).values()
     fixes = {k: p for k, p in s["packages"].items() if p.get("onto") == rel["n"]}
-    if any("result" not in t for t in checks) or any(p["state"] in WORKING for p in fixes.values()):
+    if any("result" not in t for t in [*checks, *played]) or any(p["state"] in WORKING for p in fixes.values()):
         return
     failed = [t["part"] for t in checks if not t["result"]["passed"]]
     new = [p for p in fixes.values() if p["state"] == "merged" and not p.get("checked")]
@@ -810,8 +822,17 @@ def advance_release(s):
         rel["round"] += 1
         add_checks(s, failed)
         return
-    rel["open"] = [x for t in checks for x in serious(t["result"]["failures"])] + [{"severity": "major", "what": f"repair {k} is {p['state']}: {p['reason']}"} for k, p in fixes.items() if p["state"] in ("parked", "blocked")]
-    rel["open"] += [{"severity": "major", "what": f"not run: {x}"} for t in checks for x in t["result"]["not_run"]]
+    # What a part said last counts: a later round repeats only what failed.
+    last = [t["result"] for t in {t["part"]: t for t in sorted(every, key=lambda t: t["round"])}.values()]
+    rel["open"] = [x for r in last for x in serious(r["failures"])]
+    for k, p in s["packages"].items():
+        if p.get("onto") == rel["n"]:
+            missing = p["state"] != "merged"
+        else:  # a repair of one of its packages that went to the trunk
+            missing = bool(set(p.get("of", ())) & set(rel["ids"])) and not (p.get("commit") and p["state"] in ("merged", "released") and inside(p["commit"], rel["branch"]))
+        if missing:
+            rel["open"].append({"severity": "major", "what": f"repair {k} is {p['state']} and not in this release: {p.get('reason') if p['state'] in ('parked', 'blocked') else p.get('problem', '')}"})
+    rel["open"] += [{"severity": "major", "what": f"not run: {x}"} for r in [*last, *(t["result"] for t in played)] for x in r["not_run"]]
     rel["state"] = "docs"
     add_checks(s, ["docs"])
 
@@ -856,7 +877,7 @@ def variables(s, l, again):
     capture = s["captures"].get(k)
     need_capture = {i: entry(i).get("capture_note") for i in ids} if l["role"] == "capture" else None
     findings = {"train": {"first merge these": l.get("take"), "first cut this release": l.get("cut"), "merge these commits": {i: s["packages"].get(i, {}).get("commit") for i in l["ids"]}} if l["role"] == "train" else "",
-                "docs": {"open points": rel.get("open"), "not checked by GPT": unchecked(s), "merged after the cut, not release-checked": sorted(in_state(s, "merged") - set(rel.get("ids", []))), "minor findings": s["minor"], "checks": {n: x.get("result") for n, x in s["tasks"].items() if x.get("release") == rel.get("n")}}}
+                "docs": {"open points": rel.get("open"), "not checked by GPT": unchecked(s), "merged after the cut, not release-checked": sorted(in_state(s, "merged") - set(rel.get("ids", []))), "not played, because they change no file of the client": sorted(set(rel.get("ids", [])) - {k for x in plays(s, rel.get("ids", [])).values() for k in x["packages"]}), "minor findings": s["minor"], "checks": {n: x.get("result") for n, x in s["tasks"].items() if x.get("release") == rel.get("n")}}}
     said = "An earlier agent was cut off in this task. Continue from its last commit and from the files in the checkout; a command may still run (more).\n" if again else ""
     if l["role"] in ("fix", "review", "second", "confirm", "build") and p.get("report"):
         said += f"Report of the author: {show(p['report'])}"
@@ -1101,7 +1122,15 @@ def status_lines(s, m):
             f"releases ready: {' '.join(r['version'] for r in s['releases']) or 'none'}" + (f"; {rel['version']} in {rel['state']}, round {rel['round']}" if rel else ""),
             f"memory for us {m['room']:.0f} GiB, {m['width']} building lanes allowed, {m['running']} commands run, {m['waiting']} wait; disk {m['disk']:.0f} GiB free",
             f"new packages: {may_start(s, m) or 'may start'}; hard ones without a brief: {'review' if limits().get('opus_build') == 'hard' else 'port'} tracks",
-            f"tracks: {', '.join(tracks(s)) or 'none'}"] + [f"NOBODY TAKES {name}: start a {kind} track (flow.py up)" for name, kind in unserved(s, m).items()] + history()
+            f"tracks: {', '.join(tracks(s)) or 'none'}"] + open_lines(s, m) + [f"NOBODY TAKES {name}: start a {kind} track (flow.py up)" for name, kind in unserved(s, m).items()] + history()
+
+
+def open_lines(s, m):
+    """What was not done, so that nothing disappears without a trace."""
+    lines = [f"open in {r['version']} ({len(r['open'])}): {'; '.join(x['what'][:100] for x in r['open'])}" for r in [*s["releases"], s["release"]] if r and r["open"]]
+    lines += [f"not played: {x}" for t in s["tasks"].values() if t["role"] == "play" and not t.get("release") for x in t.get("result", {}).get("not_run", [])]
+    refused = sorted(set(m["ahead"]) - set(offered(s, m)))
+    return lines + [f"refused by a train, offered again when it or the trunk changes: {' '.join(refused)}"] * bool(refused)
 
 
 def tracks(s):
