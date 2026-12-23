@@ -471,3 +471,75 @@ fn individual_coolers_show_the_selected_switch_and_partial_draw() {
         .cooling_parts
         .is_empty());
 }
+
+/// Mapgen's joined vehicles and assembled ones must have a readable name in the panel, the look
+/// text and a combat line, at both sizes and in both languages. A saved world is edited to hold
+/// the flag, because only mapgen sets it.
+#[test]
+fn a_wreck_and_an_assembled_vehicle_are_named_in_both_languages() {
+    let at = Point { x: 10, y: 10 };
+    let initial = |wreck: bool| {
+        let mut game = empty_garage();
+        let (data, _) = populated_catalog();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows":vec![".".repeat(32);32],"fill_ter":"t_pavement"
+        }))
+        .unwrap();
+        let fresh = || {
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 9, y: 9 }).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), Default::default())
+                .unwrap();
+            w.enable_vehicle_assembly().unwrap();
+            w
+        };
+        let mut w = fresh();
+        w.spawn_vehicle("bicycle", at, Direction::East, 0).unwrap();
+        let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        edit_bicycle(&mut saved, wreck);
+        let mut restored = fresh();
+        restored
+            .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(fresh()))
+            .unwrap();
+        game.world = restored;
+        game
+    };
+    for (wreck, ko, en) in [
+        (true, "잔해", "Wreckage"),
+        (false, "조립 차량", "Custom vehicle"),
+    ] {
+        let mut game = Session::new(initial(wreck));
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let name = language.text(ko, en);
+            assert!(view.inspect(&game.mission, at).contains(name));
+            let id = crt_core::Combatant::Vehicle(1);
+            assert_eq!(view.actor(&game.mission, &id), name);
+        }
+        game.replay("$").unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        });
+    }
+}
+
+fn edit_bicycle(value: &mut serde_json::Value, wreck: bool) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("prototype").is_some_and(|p| p == "bicycle") {
+                if wreck {
+                    map.insert("systems".into(), serde_json::json!({"wreck": true}));
+                } else {
+                    map.insert("prototype".into(), "none".into());
+                }
+            }
+            map.values_mut().for_each(|v| edit_bicycle(v, wreck));
+        }
+        serde_json::Value::Array(list) => list.iter_mut().for_each(|v| edit_bicycle(v, wreck)),
+        _ => {}
+    }
+}
