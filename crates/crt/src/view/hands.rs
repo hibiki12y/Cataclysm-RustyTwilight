@@ -73,7 +73,7 @@ impl View {
 
     /// One coverage and encumbrance for each group of parts. Drop the
     /// heading and then the words for size and fit before any group is cut.
-    fn split_status(
+    pub(super) fn split_status(
         &self,
         id: u64,
         armor: ArmorStats,

@@ -33,5 +33,7 @@ mod layering;
 mod liquids;
 #[path = "../loot.rs"]
 mod loot;
+#[path = "../split_armor.rs"]
+mod split_armor;
 #[path = "../transfer.rs"]
 mod transfer;

@@ -409,4 +409,21 @@ mod tests {
         assert_eq!((read.coverage(torso), read.encumbrance(torso)), (90, 8));
         assert_eq!(read.count(), 1);
     }
+
+    /// What: fit changes each part and the average follows. Why: BN fits the
+    /// portion, and fitting the average 15 would give 7. How: 30 and 1.
+    #[test]
+    fn a_change_of_encumbrance_applies_to_each_part() {
+        let read = Portions::read(&json!([
+            {"covers": "torso", "encumbrance": 30},
+            {"covers": "leg_l", "encumbrance": 1},
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(read.average_encumbrance(), 15);
+        let fitted = read.map_encumbrance(|n| (n / 2).max(n.saturating_sub(10)));
+        assert_eq!(fitted.encumbrance(CoverPart::Body(BodyPart::Torso)), 20);
+        assert_eq!(fitted.encumbrance(CoverPart::Body(BodyPart::LegL)), 0);
+        assert_eq!(fitted.average_encumbrance(), 20);
+    }
 }
