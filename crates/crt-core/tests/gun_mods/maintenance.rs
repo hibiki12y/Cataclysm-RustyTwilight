@@ -855,7 +855,7 @@ fn gun_faulty_follows_the_silent_flag() {
 /// A save cannot give a fitted part the fine adjustment of a gun.
 #[test]
 fn gun_fitted_part_cannot_be_accurized() {
-    let gun = json!({"typeid":"m4a1","contents":{"items":[{"typeid":"red_dot_sight"}]}});
+    let gun = json!({"typeid":"m4a1","contents":{"items":[{"typeid":"crossbow_lever"}]}});
     let raw = native("m4a1", json!([]));
     let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
     row["player"]["weapon"] = gun;
@@ -1038,7 +1038,8 @@ fn gun_rust_on_reinforced_armour_still_saves() {
 }
 
 /// A kit repair that BN botches to destruction is not part of this; a bow or
-/// crossbow that breaks under the ordinary tools drops its bolt first.
+/// crossbow that breaks under the ordinary tools drops its bolt first and
+/// takes its removable lever with it, as BN does.
 #[test]
 fn gun_destroyed_crossbow_spills_its_bolt() {
     let setup = |seed| {
@@ -1046,7 +1047,7 @@ fn gun_destroyed_crossbow_spills_its_bolt() {
         let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
         row["player"]["worn"] = json!([{"typeid":"duffelbag"}]);
         row["player"]["weapon"] = json!({"typeid":"crossbow","damaged":4000,
-            "contents":{"items":[{"typeid":"bolt_wood","charges":1}]}});
+            "contents":{"items":[{"typeid":"bolt_wood","charges":1},{"typeid":"crossbow_lever"}]}});
         row["player"]["inv"] = json!([cell("medium_battery_cell", 0), {"typeid":"misc_repairkit",
             "charges":200}, {"typeid":"splinter","charges":20}]);
         row["player"]["inv"].as_array_mut().unwrap().remove(0);
@@ -1065,16 +1066,24 @@ fn gun_destroyed_crossbow_spills_its_bolt() {
             .filter(|it| it.kind == kind("bolt_wood"))
             .count()
     };
-    let w = (0..500)
+    let (seed, w) = (0..500)
         .find_map(|seed| {
             let mut w = setup(seed);
             let id = w.weapon_instance().unwrap();
             assert_eq!(bolts(&w), 0);
             w.item_work(recipes(), id, ItemWork::Repair).unwrap();
-            w.instance(id).is_none().then_some(w)
+            w.instance(id).is_none().then_some((seed, w))
         })
         .expect("a repair that destroys the crossbow");
     assert_eq!(bolts(&w), 1);
+    assert!(w.instances().all(|it| it.kind != kind("crossbow_lever")));
+    let mut w = w;
+    let snapshot = w.snapshot().unwrap();
+    let mut resumed = setup(seed);
+    resumed
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&mut resumed), saved(&mut w));
 }
 
 /// A campaign of an earlier release with a paused cleaning opens with data
