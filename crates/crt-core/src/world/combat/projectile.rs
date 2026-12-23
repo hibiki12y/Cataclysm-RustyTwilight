@@ -365,7 +365,7 @@ impl World<'_> {
             if stopper != Some(p) && (solid || self.npc_at(p).is_some()) {
                 break;
             }
-            path.landing = p;
+            let before = std::mem::replace(&mut path.landing, p);
             // A deflected friendly shot also stops short of a protected actor.
             if matches!(shot.payload, Payload::Bullet { friendly: true, .. })
                 && self.protected_square(p)
@@ -386,6 +386,11 @@ impl World<'_> {
                 continue;
             };
             if miss >= 1.0 {
+                // A shot that misses a blocking car ends at it all the same.
+                if solid {
+                    path.landing = before;
+                    break;
+                }
                 continue;
             }
             if p == shot.aim
@@ -427,7 +432,7 @@ impl World<'_> {
         if let Some((defender, error)) = contact {
             self.projectile_contact(&shot, report, defender, error, now);
         } else {
-            self.combat_state().record(report);
+            self.record_blow(report);
         }
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);

@@ -111,14 +111,31 @@ impl World<'_> {
 
     /// Whether the survivor cannot make out who attacks from this square.
     /// BN asks g->u.sees( *this ) before monster::melee_attack prints a name.
-    /// Earlier campaigns always name the attacker.
+    /// A sleeper only notices an attacker in the next square, unless clear
+    /// eyelids leave the sight on (Character::recalc_sight_limits). Earlier
+    /// campaigns always name the attacker.
     pub(in crate::world) fn attacker_unseen(&self, from: Point) -> bool {
-        self.in_wave(2) && !self.can_see(from)
+        let shut = || {
+            self.asleep()
+                && self.distance_to(from, self.player) > 1
+                && !self.has_mutation("SEESLEEP")
+        };
+        self.in_wave(2) && (shut() || !self.can_see(from))
     }
 
-    /// Keep the record of a blow that earlier campaigns did not report.
+    /// Whether the survivor sleeps on. The first wound ends the sleep at once
+    /// (Character::on_hurt), so the next attacker of the same turn is seen.
+    pub(in crate::world) fn asleep(&self) -> bool {
+        self.damage_taken == 0 && self.needs.as_ref().is_some_and(|n| n.sleeping)
+    }
+
+    /// Keep the record of an attack. Earlier campaigns have none of an attack
+    /// by or on a resident or a vehicle.
     pub(in crate::world) fn record_blow(&mut self, report: AttackReport) {
-        if self.combat_enabled() && self.in_wave(2) {
+        let newer = [&report.attacker, &report.defender]
+            .iter()
+            .any(|who| matches!(who, Combatant::Resident(_) | Combatant::Vehicle(_)));
+        if self.combat_enabled() && (!newer || self.in_wave(2)) {
             self.combat_state().record(report);
         }
     }
@@ -179,6 +196,11 @@ mod tests {
         Point { x, y }
     }
 
+    /// Campaigns from before the waves and from the release before this one.
+    fn earlier() -> [Option<Wave>; 2] {
+        [None, Some(Wave::of_release("0.208.0").unwrap())]
+    }
+
     fn data() -> &'static (Catalog, CommunityCatalog, VehicleCatalog) {
         static DATA: OnceLock<(Catalog, CommunityCatalog, VehicleCatalog)> = OnceLock::new();
         DATA.get_or_init(|| {
@@ -236,8 +258,13 @@ mod tests {
     }
 
     fn shoot(w: &mut World<'_>, target: Target) -> AttackReport {
+        shoot_nth(w, target, 0)
+    }
+
+    /// A shot after `nth` others of one burst, whose recoil spoils the aim.
+    fn shoot_nth(w: &mut World<'_>, target: Target, nth: u16) -> AttackReport {
         let (gun, round) = gun();
-        w.fire_at(0, target, gun, round, 0, w.elapsed_moves);
+        w.fire_at(0, target, gun, round, nth, w.elapsed_moves);
         w.combat_report().unwrap().attacks.last().unwrap().clone()
     }
 
@@ -337,10 +364,12 @@ mod tests {
     /// the dark, and that mark cannot be added to any other save.
     #[test]
     fn only_a_new_game_marks_a_shooter_in_the_dark() {
+        let [oldest, last] = earlier();
         for (hour, wave, unseen) in [
             (NOON, Some(Wave::CURRENT), false),
             (MIDNIGHT, Some(Wave::CURRENT), true),
-            (MIDNIGHT, None, false),
+            (MIDNIGHT, last, false),
+            (MIDNIGHT, oldest, false),
         ] {
             let mut w = range(hour, wave);
             assert_eq!(w.can_see(at(4, 10)), hour == NOON);
@@ -354,10 +383,170 @@ mod tests {
             let mut forged = saved.clone();
             let attack = &mut forged["combat"]["report"]["attacks"][0];
             attack["unseen_attacker"] = json!(true);
-            assert_eq!(open(forged.clone()).is_ok(), wave.is_some());
+            assert_eq!(open(forged.clone()).is_ok(), wave == Some(Wave::CURRENT));
             let attack = &mut forged["combat"]["report"]["attacks"][0];
             attack["attacker"] = json!("player");
             assert!(open(forged).is_err());
         }
+    }
+
+    /// A turret fires at noon at a survivor who sleeps seven squares away. A
+    /// new game stores it as unseen, an earlier one does not, and neither does
+    /// a game with the survivor awake. Sleep shuts out the distance only: an
+    /// attacker in the next square is noticed, clear eyelids see everything,
+    /// and a wound wakes the survivor for the next attack of the same turn.
+    #[test]
+    fn a_sleeper_does_not_see_a_distant_shooter() {
+        let [oldest, last] = earlier();
+        for (wave, sleeps, unseen) in [
+            (Some(Wave::CURRENT), true, true),
+            (Some(Wave::CURRENT), false, false),
+            (last, true, false),
+            (oldest, true, false),
+        ] {
+            let mut w = range(NOON, wave);
+            w.enable_needs().unwrap();
+            // A turret holds its fire while a resident stands in the way.
+            w.hurt_npc(1, u16::MAX);
+            w.player = at(11, 10);
+            for _ in 0..40 {
+                if sleeps {
+                    w.sleep(100).unwrap();
+                } else {
+                    w.advance_time(100).unwrap();
+                }
+                if w.combat_report().is_some() {
+                    break;
+                }
+            }
+            let shot = &w.combat_report().expect("a shot in forty turns").attacks[0];
+            assert_eq!(shot.attacker, Combatant::Monster(TURRET.into()));
+            assert_eq!(shot.unseen_attacker, unseen, "{wave:?} asleep: {sleeps}");
+        }
+
+        let mut w = range(NOON, Some(Wave::CURRENT));
+        w.enable_needs().unwrap();
+        w.needs.as_mut().unwrap().sleeping = true;
+        let (far, near) = (at(4, 10), at(12, 9));
+        assert!(w.attacker_unseen(far) && !w.attacker_unseen(near));
+        let mut lidless = w.clone();
+        lidless.enable_mutations(&["SEESLEEP"]).unwrap();
+        assert!(!lidless.attacker_unseen(far));
+        w.damage_taken = 1;
+        assert!(!w.attacker_unseen(far));
+    }
+
+    /// A wild burst at a car from the next square. Some shots miss the car but
+    /// still cross the aimed square. They end there and land in front of it,
+    /// like a shot at a wall. They hurt nothing, and the save opens again.
+    #[test]
+    fn a_shot_that_misses_a_blocking_car_does_not_fly_through_it() {
+        let begin = || range(NOON, Some(Wave::CURRENT));
+        let mut start = begin();
+        let mut way = at(4, 10).line_to(at(10, 17));
+        let square = way.find(|&p| start.vehicle_obstacle(p)).unwrap();
+        let car = start.target_at(square).unwrap();
+        let muzzle = crate::Direction::ALL
+            .into_iter()
+            .filter_map(|side| square.neighbor(side))
+            .find(|&p| start.target_at(p).is_none())
+            .unwrap();
+        start.zombies[0].position = muzzle;
+        let mut stopped = 0;
+        for seed in 0..200 {
+            let mut w = start.clone();
+            w.combat_state().rolls = crate::random::Random(seed);
+            let shot = shoot_nth(&mut w, car, 100);
+            let trail = shot.trajectory.unwrap();
+            if shot.result != HitResult::Miss || !trail.path.contains(&square) {
+                continue;
+            }
+            stopped += 1;
+            assert_eq!(trail.path, [square]);
+            assert_eq!(trail.landing, muzzle);
+            assert_eq!(w.vehicles().next(), start.vehicles().next());
+            assert_eq!(save(&load(begin(), save(&w)).unwrap()), save(&w));
+        }
+        assert!(stopped > 0);
+    }
+
+    /// No rule of an earlier campaign aims at a resident or a car. If one
+    /// did, neither a hit nor a miss could leave a report, because the save
+    /// would not open again. The same shots are on record in a new game.
+    #[test]
+    fn an_earlier_campaign_keeps_no_report_of_a_new_target() {
+        let mut way = at(4, 10).line_to(at(10, 17));
+        let car = way.find_map(|p| range(NOON, None).target_at(p)).unwrap();
+        for target in [Target::Resident(1), car] {
+            let fire = |wave| {
+                let mut w = range(NOON, wave);
+                let (gun, round) = gun();
+                for shot in 0..20 {
+                    // Every other one with the recoil of a long burst.
+                    w.fire_at(0, target, gun, round, shot % 2 * 100, 0);
+                }
+                assert_eq!(save(&load(range(NOON, wave), save(&w)).unwrap()), save(&w));
+                w
+            };
+            let w = fire(Some(Wave::CURRENT));
+            let shots = &w.combat_report().unwrap().attacks;
+            for result in [HitResult::Hit, HitResult::Miss] {
+                assert!(shots.iter().any(|a| a.result == result), "{result:?}");
+            }
+            for wave in earlier() {
+                assert_eq!(fire(wave).combat_report(), None);
+            }
+        }
+    }
+
+    /// Each kind of blow that a rule makes with a resident opens from a save.
+    /// The same record with one detail that no rule makes is refused: a car
+    /// that attacks, a blow on a car, or another way to attack.
+    #[test]
+    fn a_save_holds_only_attacks_that_a_rule_makes() {
+        let begin = || range(NOON, Some(Wave::CURRENT));
+        let saved = save(&begin());
+        let open = |attack: &Value| {
+            let mut save = saved.clone();
+            save["combat"]["report"] = json!({"attacks":[attack],"armor":[]});
+            load(begin(), save).map(drop).map_err(|e| e.to_string())
+        };
+        let (resident, car) = (json!({"resident":1}), json!({"vehicle":1}));
+        let monster = json!({ "monster": TURRET });
+        let blow = |attacker: &Value, defender: &Value, part: Value| {
+            json!({
+                "attacker":attacker,"defender":defender,"result":"hit","part":part,
+                "attack_roll":0,"dodge_roll":0,"retaliation":false,"damage":[]
+            })
+        };
+        let you = json!("player");
+        for (attacker, defender, part, forged) in [
+            (&you, &resident, Value::Null, json!("torso")),
+            (&monster, &resident, Value::Null, json!("torso")),
+            (&resident, &monster, Value::Null, json!("torso")),
+            (&resident, &you, json!("torso"), Value::Null),
+        ] {
+            let good = blow(attacker, defender, part);
+            assert_eq!(open(&good), Ok(()));
+            let mut edits = vec![
+                ("attacker", car.clone()),
+                ("defender", car.clone()),
+                ("part", forged),
+                ("result", json!("miss")),
+                ("retaliation", json!(true)),
+                ("source", json!("projectile")),
+            ];
+            if defender == &monster {
+                edits.push(("unseen_attacker", json!(true)));
+            }
+            for (field, value) in edits {
+                let mut bad = good.clone();
+                bad[field] = value;
+                let error = open(&bad).unwrap_err();
+                assert!(error.contains("invalid attack"), "{field} {bad}: {error}");
+            }
+        }
+        let error = open(&blow(&resident, &resident, Value::Null)).unwrap_err();
+        assert!(error.contains("invalid attack"), "{error}");
     }
 }

@@ -369,8 +369,8 @@ impl World<'_> {
             let maximum = self.zombies[index].max_hp();
             let foe = &self.zombies[index];
             // BN says nothing of a fight between others that nobody sees. A
-            // record would also wake the survivor for it.
-            let witnessed = !self.attacker_unseen(at);
+            // record would also wake a sleeper, even one in the next square.
+            let witnessed = !self.asleep() && !self.attacker_unseen(at);
             let mut blow = AttackReport::landed(
                 Combatant::Resident(id),
                 self.combatant(Target::Monster(foe.spawn_index)),

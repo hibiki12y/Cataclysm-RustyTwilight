@@ -18,6 +18,8 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
     DATA.get_or_init(|| {
         let things = json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"MONSTER","id":"dummy","hp":200,"speed":100,"attack_cost":100,"aggression":100,"vision_day":1,
+                "vision_night":1,"flags":["IMMOBILE"]},
             {"type":"MONSTER","id":"raider","hp":200,"speed":100,"attack_cost":100,"aggression":100,"vision_night":9,
                 "melee_skill":4,"melee_dice":2,"melee_dice_sides":3,"flags":["SEES"]}
         ]);
@@ -34,6 +36,11 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             CommunityCatalog::from_json(&people.to_string()).unwrap(),
         )
     })
+}
+
+/// Campaigns from before the waves and from the release before this one.
+fn earlier() -> [Option<Wave>; 2] {
+    [None, Some(Wave::of_release("0.208.0").unwrap())]
 }
 
 /// A corridor with the survivor at its west end. A wave of None is a
@@ -81,9 +88,15 @@ fn without_reports(w: &World<'_>) -> Value {
 /// report, so its save keeps its form.
 #[test]
 fn a_fight_with_a_resident_is_reported_in_new_games_only() {
+    for wave in earlier() {
+        fight_a_resident(wave);
+    }
+}
+
+fn fight_a_resident(before: Option<Wave>) {
     let new = Some(Wave::CURRENT);
-    let (mut w, mut old) = (corridor(new), corridor(None));
-    for (w, wave) in [(&mut w, new), (&mut old, None)] {
+    let (mut w, mut old) = (corridor(new), corridor(before));
+    for (w, wave) in [(&mut w, new), (&mut old, before)] {
         w.spawn_npc("thug", at(1)).unwrap();
         // Weak enough to lose this fight.
         let mut weak = save(w);
@@ -116,7 +129,7 @@ fn a_fight_with_a_resident_is_reported_in_new_games_only() {
             assert_eq!((log.len(), w.damage_taken()), (1, 0));
         }
         w = load(corridor(new), save(&w)).unwrap();
-        old = load(corridor(None), save(&old)).unwrap();
+        old = load(corridor(before), save(&old)).unwrap();
         if end != Outcome::Hit {
             break;
         }
@@ -131,7 +144,8 @@ fn a_fight_with_a_resident_is_reported_in_new_games_only() {
 /// no more health than the monster had.
 #[test]
 fn a_companion_and_a_monster_are_both_named() {
-    for wave in [None, Some(Wave::CURRENT)] {
+    let [oldest, last] = earlier();
+    for (wave, reports) in [(oldest, 0), (last, 0), (Some(Wave::CURRENT), 1)] {
         let mut start = corridor(wave);
         start.spawn_monster(at(2), "raider").unwrap();
         let mut w = start.clone();
@@ -145,7 +159,7 @@ fn a_companion_and_a_monster_are_both_named() {
             .iter()
             .filter(|a| a.attacker == Combatant::Resident(1))
             .collect();
-        assert_eq!(blows.len(), usize::from(wave.is_some()));
+        assert_eq!(blows.len(), reports);
         for blow in blows {
             assert_eq!(blow.defender, Combatant::Monster("raider".into()));
             assert_eq!(blow.damage[0].dealt, lost);
@@ -154,12 +168,45 @@ fn a_companion_and_a_monster_are_both_named() {
     }
 }
 
+/// A friendly resident beats a harmless monster beside a sleeper, or one square
+/// farther away. The survivor sleeps on as in earlier campaigns, and the
+/// morning has no report of it. The same first blow is on record for a
+/// survivor who waits.
+#[test]
+fn a_resident_in_a_fight_does_not_wake_the_survivor() {
+    for x in [1, 2] {
+        let begin = |wave| {
+            let mut w = corridor(wave);
+            w.enable_needs().unwrap();
+            w.spawn_monster(at(x + 1), "dummy").unwrap();
+            w.spawn_npc("cook", at(x)).unwrap();
+            w
+        };
+        let rest = |wave| {
+            let mut w = begin(wave);
+            w.sleep(60 * 100).unwrap();
+            assert_eq!(w.elapsed_moves(), 60 * 100);
+            assert!(w.monsters().first().map_or(0, |m| m.hp) < 200);
+            assert_eq!(attacks(&w), []);
+            without_reports(&w)
+        };
+        let new = rest(Some(Wave::CURRENT));
+        for wave in earlier() {
+            assert_eq!(rest(wave), new);
+        }
+        let mut awake = begin(Some(Wave::CURRENT));
+        awake.advance_time(100).unwrap();
+        assert_eq!(attacks(&awake)[0].attacker, Combatant::Resident(1));
+    }
+}
+
 /// The report of a fight with a monster keeps the saved form of the earlier
 /// releases in both kinds of game, to the letter.
 #[test]
 fn a_report_about_a_monster_keeps_its_saved_form() {
     let mut saves = Vec::new();
-    for wave in [None, Some(Wave::CURRENT)] {
+    let [oldest, last] = earlier();
+    for wave in [oldest, last, Some(Wave::CURRENT)] {
         let mut start = corridor(wave);
         start.spawn_monster(at(1), "raider").unwrap();
         let mut w = start.clone();
@@ -170,6 +217,7 @@ fn a_report_about_a_monster_keeps_its_saved_form() {
         load(start, save(&w)).unwrap();
     }
     assert_eq!(saves[0], saves[1]);
+    assert_eq!(saves[0], saves[2]);
     // The output of the code before residents had reports.
     assert_eq!(
         saves[0],
@@ -204,11 +252,13 @@ fn a_report_with_an_unknown_name_is_refused() {
         let error = load(corridor(new), forged).unwrap_err().to_string();
         assert!(error.contains(reason), "{error}");
     }
-    let mut old = corridor(None);
-    old.spawn_npc("thug", at(1)).unwrap();
-    old.apply(Action::Step(East));
-    let mut forged = save(&old);
-    forged["combat"]["report"] = saved["combat"]["report"].clone();
-    let error = load(corridor(None), forged).unwrap_err().to_string();
-    assert!(error.contains("unknown resident"), "{error}");
+    for wave in earlier() {
+        let mut old = corridor(wave);
+        old.spawn_npc("thug", at(1)).unwrap();
+        old.apply(Action::Step(East));
+        let mut forged = save(&old);
+        forged["combat"]["report"] = saved["combat"]["report"].clone();
+        let error = load(corridor(wave), forged).unwrap_err().to_string();
+        assert!(error.contains("unknown resident"), "{error}");
+    }
 }
