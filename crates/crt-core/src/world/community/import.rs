@@ -255,7 +255,11 @@ impl World<'_> {
                 job.deadline = remaining.map(|t| u64::from(t) * u64::from(MOVES_PER_TURN));
             }
             // Last, because the duty and the health decide who gets goods.
+            // BN gives an ally nothing. A companion of an old save is not in
+            // the ally list yet, so it keeps its goods for a whole delay.
+            let companion = journal.is_some_and(|j| j.legacy_ally(row.id));
             let due = self.npc(id).and_then(|n| n.profile()?.restock);
+            let due = due.or(companion.then_some(u64::MAX));
             self.resume_shop(id, due);
         }
         Ok(())

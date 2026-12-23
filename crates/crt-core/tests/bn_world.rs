@@ -2655,6 +2655,33 @@ fn imported_monster_states_start_at_the_turn_of_the_save() {
     }
 }
 
+/// BN counts a guard of an old save as a companion, and companions get no
+/// goods. The import keeps the saved goods, and with the company known to the
+/// campaign the shop stays as it is after a whole delay.
+#[test]
+fn a_guarding_companion_of_an_old_save_keeps_its_goods() {
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["myclass"] = json!("NC_HUNTER");
+        n["my_fac"] = json!("tacoma_commune");
+        n["faction_api_ver"] = json!(1);
+        n["mission"] = json!(6);
+    });
+    let save = files.load().unwrap();
+    let mut w = start(&save);
+    let goods = [("hammer".to_owned(), 1)].into();
+    assert_eq!(w.npc(1).unwrap().stock, goods);
+    w.enable_mission_events(Some(&save)).unwrap();
+    w.enable_mission_rewards().unwrap();
+    w.enable_mission_payments(42).unwrap();
+    w.enable_mission_standing(42).unwrap();
+    w.enable_scripted_rewards().unwrap();
+    w.enable_companion_rewards(Some(&save)).unwrap();
+    assert_eq!(w.restock_in(1), None);
+    w.advance_time(25_920_000).unwrap();
+    assert_eq!(w.npc(1).unwrap().stock, goods);
+}
+
 /// An imported shopkeeper keeps the shop of the class in games of this
 /// release. A save without a restock time is due at once, as in BN, and the
 /// clock survives a reload. An import of an earlier release still sells only
