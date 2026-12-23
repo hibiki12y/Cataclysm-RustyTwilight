@@ -260,48 +260,80 @@ fn broker(w: &mut World) -> u32 {
         .unwrap()
 }
 
-/// A trader keeps a count per type, so a filled sack is not sold: the price
-/// is absent, the reason is its contents and a sale changes nothing. Emptied,
-/// it is bought for 6 cents, the 10 of BN at 60 percent, and the hammer for
-/// 60. A sack that is not for sale even empty gives no reason, and a label is
-/// named only once the sack is empty.
+/// BN sells a container with everything in it for the sum of their prices
+/// (item::price). A sack of 10 cents with a hammer of 100 goes for 66 at 60
+/// percent, and the trader's stock gains one of each, after a reload too.
 #[test]
-fn a_filled_sack_is_not_sold_and_the_reason_is_given() {
+fn a_filled_sack_is_sold_with_its_contents() {
     let mut w = game();
     let npc = broker(&mut w);
-    let [sack, hammer, zipper, driver] =
-        ["bag_canvas", "hammer", "bag_zipper", "screwdriver"].map(|id| carry(&mut w, id));
+    let [sack, hammer] = ["bag_canvas", "hammer"].map(|id| carry(&mut w, id));
     w.put_in(hammer, sack).unwrap();
-    w.put_in(driver, zipper).unwrap();
-    assert_eq!(w.npc_sell_price(npc, sack), None);
-    assert!(w.npc_refuses_contents(npc, sack));
-    assert!(!w.npc_refuses_contents(npc, zipper));
-    let before = save(&w);
-    assert!(w.interact_npc(npc, NpcAction::Sell(sack)).is_err());
-    assert_eq!(save(&w), before);
+    assert_eq!(w.npc_sell_price(npc, sack), Some(66));
+    assert!(!w.npc_refuses_contents(npc, sack));
     let mut w = reload(&w, fresh(Wave::CURRENT));
-    assert!(w.npc_refuses_contents(npc, sack));
-    let mut labelled = w.clone();
-    labelled.take_out(hammer).unwrap();
-    for w in [&mut w, &mut labelled] {
-        if w.nested(sack).next().is_none() {
-            w.update_item_state(sack, |s| {
+    w.interact_npc(npc, NpcAction::Sell(sack)).unwrap();
+    let stock = &w.npc(npc).unwrap().stock;
+    assert_eq!((stock["bag_canvas"], stock["hammer"]), (1, 1));
+    assert!(w.instance(sack).is_none() && w.nested(sack).next().is_none());
+    reload(&w, fresh(Wave::CURRENT));
+}
+
+/// A stock is a count per type. A sack with something a count cannot hold (a
+/// liquid, a label, a bag that no trader takes) is not sold, the reason is its
+/// contents and a sale changes nothing. A label on the sack is named as such.
+#[test]
+fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
+    let mut w = game();
+    let npc = broker(&mut w);
+    let [sack, hammer, zipper] = ["bag_canvas", "hammer", "bag_zipper"].map(|id| carry(&mut w, id));
+    let bottle = put(&mut w, "bottle_plastic");
+    let water = data().item_kind("water_clean").unwrap();
+    w.place_liquid(bottle, water, 2).unwrap();
+    w.apply(Action::Pickup(bottle));
+    for child in [bottle, zipper, hammer] {
+        let mut w = w.clone();
+        w.put_in(child, sack).unwrap();
+        if child == hammer {
+            w.update_item_state(hammer, |s| {
                 s.vars.insert("item_label".into(), "Ada".into());
             })
             .unwrap();
-            assert!(w.npc_refuses_state(npc, sack));
-            assert!(!w.npc_refuses_contents(npc, sack));
-        } else {
-            assert!(!w.npc_refuses_state(npc, sack));
         }
+        assert_eq!(w.npc_sell_price(npc, sack), None);
+        assert!(w.npc_refuses_contents(npc, sack));
+        assert!(!w.npc_refuses_state(npc, sack));
+        let before = save(&w);
+        assert!(w.interact_npc(npc, NpcAction::Sell(sack)).is_err());
+        assert_eq!(save(&w), before);
     }
-    w.take_out(hammer).unwrap();
+    w.put_in(hammer, sack).unwrap();
+    w.update_item_state(sack, |s| {
+        s.vars.insert("item_label".into(), "Ada".into());
+    })
+    .unwrap();
+    assert!(w.npc_refuses_state(npc, sack));
     assert!(!w.npc_refuses_contents(npc, sack));
-    assert_eq!(w.npc_sell_price(npc, sack), Some(6));
-    assert_eq!(w.npc_sell_price(npc, hammer), Some(60));
-    w.interact_npc(npc, NpcAction::Sell(sack)).unwrap();
-    assert_eq!(w.npc(npc).unwrap().stock["bag_canvas"], 1);
-    assert!(w.instance(hammer).is_some());
+}
+
+/// A vessel is judged without its liquid. A bottle with fresh milk, rotten
+/// milk or water is refused with its contents as the reason, and the empty
+/// bottle is bought.
+#[test]
+fn a_bottle_is_refused_for_its_liquid_whatever_the_liquid_is() {
+    for (liquid, days) in [("milk", 0), ("milk", 3), ("water_clean", 0)] {
+        let mut w = game();
+        let npc = broker(&mut w);
+        let bottle = put(&mut w, "bottle_plastic");
+        let kind = data().item_kind(liquid).unwrap();
+        w.place_liquid(bottle, kind, 1).unwrap();
+        w.apply(Action::Pickup(bottle));
+        w.advance_time(days * 8_640_000).unwrap();
+        assert_eq!(w.npc_sell_price(npc, bottle), None, "{liquid} {days}");
+        assert!(w.npc_refuses_contents(npc, bottle), "{liquid} {days}");
+        let empty = carry(&mut w, "bottle_plastic");
+        assert_eq!(w.npc_sell_price(npc, empty), Some(6));
+    }
 }
 
 /// Before this rule a campaign gives no new reason: the bottle of water of a

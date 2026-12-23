@@ -292,3 +292,26 @@ fn the_sale_list_says_which_items_still_hold_something() {
         );
     });
 }
+
+/// A sack that is sold with its contents is a row of the sale list, and the
+/// row says how many items go with it.
+#[test]
+fn the_sale_row_of_a_filled_sack_says_what_goes_with_it() {
+    let mut s = hammers("sale-row");
+    let w = &mut s.mission.world;
+    let east = w.player().neighbor(crt_core::Direction::East).unwrap();
+    w.spawn_npc("NPC_homeless_broker", east).unwrap();
+    let south = w.player().neighbor(crt_core::Direction::South).unwrap();
+    let sack = w.place_single_by_id(south, "bag_canvas").unwrap();
+    let hammer = w.place_single_by_id(south, "hammer").unwrap();
+    w.put_in(hammer, sack).unwrap();
+    w.apply(crt_core::Action::Pickup(sack));
+    s.replay("\"s").unwrap();
+    screens(&s, |lang, screen| {
+        let row = screen
+            .lines()
+            .find(|row| row.contains(&format!("#{sack} ×1")));
+        let row = row.unwrap_or_else(|| panic!("{screen}"));
+        assert!(row.contains(lang.text("내용물 1개", "1 items")), "{screen}");
+    });
+}

@@ -4,6 +4,7 @@ mod orders;
 mod topics;
 mod trade;
 
+use super::vehicles::nested_mark;
 use super::{
     fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
 };
@@ -1713,8 +1714,8 @@ impl View {
             )));
             reserved += 1;
         }
-        // A stock is a count without room for contents or a label. Say why
-        // these items wait.
+        // A stock is a count without room for a label or for some contents,
+        // such as a liquid. Say why these items wait.
         let reasons = [
             (true, tr("내용물이 있어 못 팖:", "Not sold, has contents:")),
             (
@@ -1759,10 +1760,13 @@ impl View {
                 };
                 let id = row.physical.map_or(String::new(), |n| format!("#{n} "));
                 let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
+                // What a sale takes along with a container.
+                let inside =
+                    (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
                 lines.push(self.paint(
                     color,
                     line(&format!(
-                        "{marker} {}   {price}{id}×{}  {}",
+                        "{marker} {}   {price}{id}×{}  {}{inside}",
                         i + 1,
                         row.quantity,
                         match row.physical {

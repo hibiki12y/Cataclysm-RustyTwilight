@@ -247,22 +247,28 @@ impl World<'_> {
         self.item_state(item).is_some() && self.plain_price(id, item).is_some()
     }
 
-    /// Whether only its contents keep this container from a sale.
+    /// Whether the contents of this container keep it from a sale: from the
+    /// moves gate on only those that a stock cannot count.
     pub fn npc_refuses_contents(&self, id: u32, item: u64) -> bool {
         self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES)
             && self.npc(id).is_some()
             && !self.occupied_carrier(item)
             && self.sellable_when_empty(item)
+            && self.sale_lot(item).is_none()
     }
 
     fn plain_price(&self, id: u32, item: u64) -> Option<u32> {
         if self.occupied_carrier(item) {
             return None;
         }
-        let name = self.trader_item(item)?;
+        let lot = self.sale_lot(item)?;
         let n = self.npc(id)?;
         let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
-        let raw = u64::from(self.trade_base(name)?) * (60 + i32::from(likes) / 2) as u64;
+        // BN item::price adds up the item and everything inside it.
+        let base = lot.iter().try_fold(0_u64, |sum, name| {
+            Some(sum + u64::from(self.trade_base(name)?))
+        })?;
+        let raw = base * (60 + i32::from(likes) / 2) as u64;
         Some((raw / 100).max(1) as u32)
     }
 
@@ -527,15 +533,22 @@ impl World<'_> {
             }
             NpcAction::Sell(item) => {
                 let price = self.npc_sell_price(id, item).context("cannot trade item")?;
-                let name = self.trader_item(item).context("invalid trade")?.to_owned();
-                self.remove_sale(item)?;
+                let lot: Vec<String> = self
+                    .sale_lot(item)
+                    .context("invalid trade")?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                self.remove_lot(item)?;
                 let n = self.npc_mut(id);
-                ensure!(
-                    n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
-                    "shop full"
-                );
-                let count = n.stock.entry(name).or_default();
-                *count = count.checked_add(1).context("shop stack full")?;
+                for name in lot {
+                    ensure!(
+                        n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
+                        "shop full"
+                    );
+                    let count = n.stock.entry(name).or_default();
+                    *count = count.checked_add(1).context("shop stack full")?;
+                }
                 n.earn(price)?;
                 self.record_trade(id, i64::from(price));
             }
