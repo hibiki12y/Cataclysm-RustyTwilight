@@ -41,7 +41,11 @@ fn available(game: &Session) -> bool {
 
 /// The row of the pair `item` into `container`.
 pub(crate) fn pair(item: u64, container: u64) -> Option<u64> {
-    (item < HALF && container < HALF).then(|| item * HALF + container)
+    if item < HALF && container < HALF {
+        Some(item * HALF + container)
+    } else {
+        None
+    }
 }
 
 fn choose_contents(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
