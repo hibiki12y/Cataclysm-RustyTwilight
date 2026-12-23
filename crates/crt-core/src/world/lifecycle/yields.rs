@@ -579,6 +579,28 @@ mod tests {
         w.splatter_death(&slain, excess, false);
     }
 
+    /// Mod data can ask for numbers far beyond BN's. A splash is never
+    /// stronger than a field can be, so adding to a pool cannot overflow, and
+    /// a huge entry of bone stays a number.
+    #[test]
+    fn extreme_amounts_stay_in_range() {
+        let mut splash = Splash::default();
+        splash.put(Some(FieldKind::Blood), Some(AT), 255);
+        assert_eq!(splash.0[&FieldKind::Blood], [(AT, 3)]);
+        let dressed = Condition {
+            dressed: true,
+            ..Condition::default()
+        };
+        let share = full_share(dressed, Part::Bone, i32::MAX, &mut Random(1));
+        assert!(matches!(share, Share::Left(n) if n > i32::MAX / 2));
+        let hands = Hands {
+            survival: 0,
+            quality: Some(i16::MAX),
+            dexterity: 0,
+        };
+        assert!(hands.efficiency() > 98.);
+    }
+
     /// BN's gib loop puts the gib kind also where it tests for blood, so a
     /// blow that does not tear the body leaves blood on its own square only.
     #[test]
