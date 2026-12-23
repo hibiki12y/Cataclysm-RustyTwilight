@@ -19,6 +19,7 @@ use crate::{
 /// BN `get_targeting_npc`: the computer at the controls.
 const COMPUTER_STRENGTH: u8 = 20;
 const COMPUTER_DEXTERITY: u8 = 10;
+/// Only the grading of a hit reads it.
 const COMPUTER_PERCEPTION: u8 = 15;
 const COMPUTER_SKILL: u8 = 10;
 const COMPUTER_GUN_SKILL: u8 = 5;
@@ -135,16 +136,17 @@ impl<'a> World<'a> {
             0
         };
         let dispersion = if computer {
+            // BN `get_weapon_dispersion` for the targeting NPC: its mean
+            // skill of 7.5 leaves `dispersion_from_skill` of 7.5 + 5/8 of
+            // the weapon's own, and the burst penalty is its only recoil.
             let weapon = f64::from(stats.dispersion);
-            let untrained =
-                1.0 - f64::from(COMPUTER_SKILL.min(20) + COMPUTER_GUN_SKILL) / 20.0;
-            let sight = (8.0 - f64::from(COMPUTER_PERCEPTION)) * 2.0;
+            let mean = f64::from(COMPUTER_SKILL + COMPUTER_GUN_SKILL) / 2.0;
             Dispersion {
                 weapon,
                 linear: [
                     f64::from(20 - COMPUTER_DEXTERITY) / 2.0,
                     0.0,
-                    ((30.0 + 5.0 * weapon) * untrained + sight).max(0.0),
+                    3.0 * (10.0 - mean) + weapon * (10.0 - mean) * 1.25 / 5.0,
                     0.0,
                     f64::from(penalty),
                 ],
@@ -354,7 +356,7 @@ impl<'a> World<'a> {
         });
         next.mark_grazed(strikes);
         next.set_down_angry(aimed.filter(|_| angered));
-        next.advance_time(cost).map_err(|_| TurretFault::Blocked)?;
+        next.advance_after(cost).map_err(|_| TurretFault::Blocked)?;
         *self = next;
         Ok(report)
     }
