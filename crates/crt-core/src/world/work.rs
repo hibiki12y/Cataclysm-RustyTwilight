@@ -3,17 +3,21 @@
 //!
 //! To add a job, write a `const` [`Job`] in the file of its rule and one row
 //! in a table: `worksite::JOBS` for a neighbouring square,
-//! `settlement::examine::JOBS` for furniture, `JOBS` here for an item, a
-//! body or the worker alone. The menu, the clock, the save and the resumption
+//! `settlement::examine::JOBS` for furniture, `work::table::JOBS` for an
+//! item, a body or the worker alone. The menu, the clock, the save and the resumption
 //! then know it, and no client file changes.
 //!
 //! A device that goes on by itself, like a kiln, is not a job. A job without
 //! duration lights it, and its own subsystem keeps the time.
 //!
-//! The tables are empty and the calls refuse until the engine is written. Add
+//! Git merges the three table files by keeping the lines of both branches. A
+//! row is one line, and all other code belongs in another file.
+//!
+//! The calls refuse until the engine is written, whatever the tables hold. Add
 //! fields to these types only with a default, because the entries of many
 //! rules end in `..Job::PLAIN`, `..Plan::default()` or `..Finish::default()`.
 
+mod table;
 #[cfg(test)]
 mod tests;
 
@@ -24,11 +28,11 @@ use serde_json::Value;
 use super::{settlement::examine, worksite, World};
 use crate::{fingerprint::Fingerprint, random::Random, Point};
 
-/// Jobs that are not about a neighbouring square. One row per job.
-const JOBS: &[&Job] = &[];
+/// Whether the engine exists. Until then a row changes nothing in play.
+const ENGINE: bool = false;
 
 /// Every table, in the order of the menu.
-const TABLES: &[&[&Job]] = &[worksite::JOBS, examine::JOBS, JOBS];
+const TABLES: &[&[&Job]] = &[worksite::JOBS, examine::JOBS, table::JOBS];
 
 /// One kind of work. Only the functions at the end know its rule. They check
 /// and change the world, and the engine alone moves the clock. An error undoes
@@ -349,7 +353,7 @@ fn closed<T>() -> Result<T> {
 impl World<'_> {
     /// Whether this game has any job. The menu asks it before it opens.
     pub fn jobs_enabled(&self) -> bool {
-        all().any(|job| self.in_wave(job.wave))
+        ENGINE && all().any(|job| self.in_wave(job.wave))
     }
 
     /// Every line for one target, also the impossible ones with their reason.

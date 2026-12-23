@@ -125,7 +125,34 @@ fn one_entry_describes_a_whole_job() {
     assert!(world.map.at(HEAP).unwrap().furniture.is_none());
 }
 
-/// Nothing in play has jobs yet. The calls refuse and the game stays the same.
+/// Many branches add a row at the same time. Git joins them without help only
+/// if it may keep the lines of both and if a row never shares its line, not
+/// even with the brackets.
+#[test]
+fn rows_of_two_branches_merge() {
+    let attributes = include_str!("../../../../../.gitattributes");
+    for (file, source) in [
+        ("work/table.rs", include_str!("table.rs")),
+        ("worksite.rs", include_str!("../worksite.rs")),
+        (
+            "settlement/examine.rs",
+            include_str!("../settlement/examine.rs"),
+        ),
+    ] {
+        let rule = format!("crates/crt-core/src/world/{file} merge=union");
+        assert!(attributes.lines().any(|line| line == rule), "{file}");
+        let (head, rest) = source.split_once("const JOBS: &[&Job] = &[\n").unwrap();
+        assert!(head.contains("\n#[rustfmt::skip]\n"), "{file}");
+        let (rows, _) = rest.split_once("\n];\n").unwrap();
+        for row in rows.lines().map(str::trim) {
+            let whole = row.ends_with(',') && row.matches('&').count() == 1;
+            assert!(whole || row.starts_with("//"), "{file}: {row}");
+        }
+    }
+}
+
+/// Nothing in play has jobs yet, even if a table already has rows. The calls
+/// refuse and the game stays the same. The engine will replace this test.
 #[test]
 fn the_gate_is_closed() {
     let mut world = yard();

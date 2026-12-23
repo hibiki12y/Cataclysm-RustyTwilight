@@ -1,6 +1,11 @@
 //! Jobs that a piece of furniture offers when it is examined.
 //! [`crate::work`] explains the entry.
+//! Git keeps the lines of both branches here, so add nothing but rows and `mod`
+//! lines.
 use crate::work::Job;
 
 /// One row per job, in the order of the menu.
-pub(in crate::world) const JOBS: &[&Job] = &[];
+#[rustfmt::skip]
+pub(in crate::world) const JOBS: &[&Job] = &[
+    // One row per line.
+];
