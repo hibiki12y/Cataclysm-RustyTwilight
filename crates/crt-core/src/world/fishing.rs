@@ -2,8 +2,8 @@
 //! `activity_handlers::fish_do_turn` and `iuse::fish_trap`. BN keeps no stock
 //! of fish, so no water is ever fished out.
 //!
-//! Both are jobs of `worksite`. A rod is cast once for each 100 moves of work,
-//! and a set trap is kept by [`Traps`]. What is caught is a body without a life
+//! Both are jobs of `worksite`. A rod is cast once for each second that its
+//! work takes at the pace of the angler, and a set trap is kept by [`Traps`]. What is caught is a body without a life
 //! of its own ([`CATCH`]).
 
 mod odds;
@@ -15,12 +15,12 @@ use super::{
     items::has_flag,
     lifecycle::{BirthCause, Side},
     work::{
-        Activity, Answer, Ask, Choice, Flow, Interruption, Job, Order, Plan, Resumed, Target, Tool,
-        Words, Work, Worker,
+        Activity, Answer, Ask, Choice, Flow, Interruption, Job, Order, Pace, Plan, Resumed, Target,
+        Tool, Words, Work, Worker,
     },
     World,
 };
-use crate::{gates, Catalog, Item, Map, Outcome, Point, SpawnKind};
+use crate::{gates, Catalog, Item, Map, Outcome, Point, SpawnKind, MOVES_PER_TURN};
 use anyhow::{bail, ensure, Context, Result};
 use odds::Rod;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,8 @@ const GROUP: &str = "GROUP_FISH";
 const BAIT: &str = "fish_bait";
 /// BN's `to_moves(5 hours)`.
 const FISHING_MOVES: u32 = 1_800_000;
+/// No pace of an activity is higher.
+const MOST_PACE: u32 = 100_000;
 
 pub(super) static CATCH: BirthCause = BirthCause {
     name: "catch",
@@ -92,8 +94,14 @@ pub(super) const SET_TRAP: Job = Job {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Notes {
-    /// The grade of the water, looked at once a minute.
+    /// The grade of the water, looked at once a minute of the clock.
     grade: u8,
+    /// The second of the calendar at the last look.
+    seen: u64,
+    /// Casts that were made.
+    casts: u32,
+    /// Moves of work that are not yet a cast.
+    part: u32,
     /// The species that were caught, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fish: Vec<String>,
@@ -208,7 +216,7 @@ impl World<'_> {
     }
 
     /// The squares around `at` and its own, in BN's order.
-    fn around(at: Point) -> impl Iterator<Item = Point> {
+    fn casting_squares(at: Point) -> impl Iterator<Item = Point> {
         (-1_i32..=1)
             .flat_map(|dy| (-1_i32..=1).map(move |dx| (dx, dy)))
             .filter_map(move |(dx, dy)| {
@@ -245,7 +253,8 @@ impl World<'_> {
             if self.is_riding() {
                 return Some(mounted());
             }
-            if self.blinded() {
+            // BN's `is_blind`: bile in the eyes does not stop an angler.
+            if self.eyes_fail() {
                 return Some(Words::new(
                     "앞이 보이지 않아 낚시할 수 없습니다.",
                     "You cannot fish while you are blind.",
@@ -271,7 +280,7 @@ fn rod_choices(world: &World<'_>, worker: Worker, target: &Target) -> Vec<Choice
         if !world.fishing_enabled() || !fishable(world.map(), at) || !world.has_rod(worker) {
             return None;
         }
-        let water: Vec<Point> = World::around(world.angler_at(worker)?)
+        let water: Vec<Point> = World::casting_squares(world.angler_at(worker)?)
             .filter(|&p| fishable(world.map(), p))
             .collect();
         let best = water.iter().find(|&&p| grade_at(world.map(), p) > 0);
@@ -299,19 +308,72 @@ fn rod_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
     world.cannot_fish(work.order.worker, at).map_or(Ok(()), Err)
 }
 
-/// One cast of BN's `fish_do_turn`.
-fn rod_turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
-    let cast = work.worked / 100;
+impl World<'_> {
+    /// The second of the calendar at this time of the world.
+    fn fishing_second(&self, moves: u64) -> u64 {
+        self.senses.as_ref().map_or_else(
+            || moves / u64::from(MOVES_PER_TURN),
+            |senses| senses.calendar.seconds(moves),
+        )
+    }
+
+    fn fishing_notes(&self, work: &Work, water: Point) -> Result<Notes> {
+        Ok(match &work.notes {
+            Value::Null => Notes {
+                grade: grade_at(self.map(), water),
+                seen: self.fishing_second(work.started),
+                casts: 0,
+                part: 0,
+                fish: Vec::new(),
+            },
+            saved => serde_json::from_value(saved.clone())?,
+        })
+    }
+
+    /// One cast of BN's `fish_do_turn`.
+    fn cast_rod(&mut self, work: &mut Work, notes: &mut Notes) -> Result<()> {
+        let worker = work.order.worker;
+        let rod = work.order.tool.context("fishing needs a rod")?;
+        let kind = self
+            .instance(rod)
+            .or_else(|| self.cargo_item(rod))
+            .context("the rod is gone")?
+            .kind;
+        let flag = |flag: &str| {
+            self.item_definition(kind)
+                .is_some_and(|item| item.flags.contains(flag))
+        };
+        let rod = if flag("FISH_POOR") {
+            Rod::Poor
+        } else if flag("FISH_GOOD") {
+            Rod::Good
+        } else {
+            Rod::Plain
+        };
+        notes.casts += 1;
+        let survival = self.angler_survival(worker);
+        if odds::cast(rod, survival, notes.grade, &mut work.rolls) {
+            let species = species(self.map().catalog());
+            ensure!(!species.is_empty(), "no fish in this data");
+            let fish = species[work.rolls.below(species.len() as u64) as usize].to_owned();
+            // The fish is landed where the angler stands.
+            let at = self.angler_at(worker).context("the angler is gone")?;
+            let zone = self.active_zone().to_owned();
+            self.lay_body(&zone, &CATCH, &fish, at, self.elapsed_moves)?;
+            notes.fish.push(fish);
+        }
+        Ok(())
+    }
+}
+
+/// BN calls `fish_do_turn` once in a second of the game, and a second does as
+/// much work as the pace says. So the seconds that these moves of work took are
+/// counted, and each full one is a cast. `last` makes a cast of a started one.
+fn fish_on(world: &mut World<'_>, work: &mut Work, moves: u32, last: bool) -> Result<Flow> {
     let water = square(&work.order.target).context("fishing on a square")?;
-    let worker = work.order.worker;
-    let mut notes: Notes = match &work.notes {
-        Value::Null => Notes {
-            grade: grade_at(world.map(), water),
-            fish: Vec::new(),
-        },
-        saved => serde_json::from_value(saved.clone())?,
-    };
-    if cast % 60 == 0 {
+    let mut notes = world.fishing_notes(work, water)?;
+    let now = world.fishing_second(world.elapsed_moves);
+    if now / 60 != notes.seen / 60 {
         notes.grade = grade_at(world.map(), water);
     }
     if notes.grade == 0 {
@@ -320,45 +382,34 @@ fn rod_turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
             "You realize fishing here at the moment is pointless, and stop.",
         )));
     }
-    let rod = work.order.tool.context("fishing needs a rod")?;
-    let kind = world
-        .instance(rod)
-        .or_else(|| world.cargo_item(rod))
-        .context("the rod is gone")?
-        .kind;
-    let flag = |flag: &str| {
-        world
-            .item_definition(kind)
-            .is_some_and(|item| item.flags.contains(flag))
-    };
-    let rod = if flag("FISH_POOR") {
-        Rod::Poor
-    } else if flag("FISH_GOOD") {
-        Rod::Good
-    } else {
-        Rod::Plain
-    };
-    let survival = world.angler_survival(worker);
-    if odds::cast(rod, survival, notes.grade, &mut work.rolls) {
-        let species = species(world.map().catalog());
-        ensure!(!species.is_empty(), "no fish in this data");
-        let fish = species[work.rolls.below(species.len() as u64) as usize].to_owned();
-        // The fish is landed where the angler stands.
-        let at = world.angler_at(worker).context("the angler is gone")?;
-        let zone = world.active_zone().to_owned();
-        world.lay_body(&zone, &CATCH, &fish, at)?;
-        notes.fish.push(fish);
+    let (Pace::Worker(rate) | Pace::Fixed(rate)) =
+        world.activity_pace("ACT_FISH", work.order.worker);
+    let rate = rate.max(1);
+    let due = notes.part + moves;
+    let casts = due / rate + u32::from(last && due % rate > 0);
+    notes.part = if last { 0 } else { due % rate };
+    for _ in 0..casts {
+        world.cast_rod(work, &mut notes)?;
     }
     // BN practises once for each hour of the clock.
-    if cast % 3600 == 0 && worker == Worker::Survivor {
+    if now / 3600 != notes.seen / 3600 && work.order.worker == Worker::Survivor {
         let amount = 1 + work.rolls.below(3) as u32;
         world.practice("survival", amount, 99);
     }
+    notes.seen = now;
     work.notes = serde_json::to_value(notes)?;
     Ok(Flow::Go)
 }
 
+fn rod_turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
+    fish_on(world, work, 100, false)
+}
+
 fn rod_finish(world: &mut World<'_>, work: &mut Work) -> Result<super::work::Finish> {
+    // The last second of BN can be a part of one.
+    if !work.notes.is_null() {
+        fish_on(world, work, 0, true)?;
+    }
     let mut said = vec![Words::new("낚시를 마쳤습니다.", "You finish fishing.")];
     if !work.notes.is_null() {
         let notes: Notes = serde_json::from_value(work.notes.clone())?;
@@ -390,7 +441,10 @@ fn rod_check(world: &World<'_>, work: &Work) -> Result<()> {
     let species = species(world.map().catalog());
     ensure!(
         (1..=5).contains(&notes.grade)
-            && notes.fish.len() as u64 <= u64::from(work.worked / 100)
+            && notes.casts <= work.worked
+            && notes.fish.len() as u64 <= u64::from(notes.casts)
+            && notes.part < MOST_PACE
+            && notes.seen <= world.fishing_second(world.elapsed_moves)
             && notes.fish.iter().all(|id| species.contains(&id.as_str())),
         "invalid notes of fishing"
     );
@@ -613,7 +667,7 @@ mod tests {
         assert_eq!(count.values().filter(|&&n| n == 2).count(), 37);
         let at = Point { x: 0, y: 0 };
         for &id in count.keys() {
-            world.lay_body("valley", &CATCH, id, at).unwrap();
+            world.lay_body("valley", &CATCH, id, at, 0).unwrap();
         }
         assert_eq!(world.corpses().count(), 40);
         assert_eq!((world.zombies.len(), world.kills), (0, 0));
@@ -626,6 +680,24 @@ mod tests {
             serde_json::to_string(&loaded.snapshot().unwrap()).unwrap(),
             saved
         );
+    }
+
+    /// Why: BN's `is_blind` leaves bile out, so a boomer does not stop an
+    /// angler. How: goo in the eyes, then ask whether the water can be fished.
+    #[test]
+    fn bile_in_the_eyes_does_not_stop_an_angler() {
+        let mut world = shore();
+        let survivor = crate::Survivor::new(world.map.catalog());
+        world.set_survivor(survivor).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_monster_tactics().unwrap();
+        world.enable_advanced_tactics().unwrap();
+        world.enable_combat_effects().unwrap();
+        world.inflict(crate::CombatCondition::Blinded, 0, 60);
+        assert!(world.bile_blinded());
+        let refused = world.cannot_fish(Worker::Survivor, Point { x: 1, y: 0 });
+        assert!(refused.is_none(), "{refused:?}");
     }
 
     /// Why: a BN save can hold ACT_FISH, whose square is `placement` and whose

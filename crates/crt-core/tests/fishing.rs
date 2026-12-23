@@ -3,7 +3,7 @@
 
 use crt_core::{
     character::CharacterProfile,
-    work::{Answer, Offer, Order, Target, WorkEnd, Worker},
+    work::{Answer, Offer, Order, Pace, Target, WorkEnd, Worker},
     Action, Catalog, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
@@ -74,6 +74,7 @@ impl Setup<'_> {
         world.enable_wave(self.rules).unwrap();
         world.enable_training(&profile).unwrap();
         world.enable_lifecycle(11).unwrap();
+        world.enable_corpse_decay().unwrap();
         world.enable_death_effects().unwrap();
         world.enable_death_spawns().unwrap();
         world.enable_death_blasts().unwrap();
@@ -300,6 +301,10 @@ fn a_disturbed_angler_starts_over() {
     let mut w = setup.build();
     w.start_work("fish", start.clone(), 1_700_000).unwrap();
     let so_far = bodies(&w);
+    assert!(
+        !so_far.is_empty(),
+        "this seed catches before the disturbance"
+    );
     assert!(caught.starts_with(&so_far));
     w.advance_time(100).unwrap();
     assert!(w.current_work().is_none());
@@ -308,6 +313,37 @@ fn a_disturbed_angler_starts_over() {
     assert_eq!(report.end, WorkEnd::Spent);
     assert_eq!(w.current_work().unwrap().total, 1_800_000);
     assert!(w.current_work().unwrap().worked <= 200);
+}
+
+/// Why: BN calls `fish_do_turn` once a second and a faster angler does more
+/// work in it, so it casts once a second and not once for 100 moves, and
+/// practises when an hour of the clock is over. How: a survivor who fishes
+/// faster than 100, the casts after some minutes against the seconds of the
+/// world, and the practice before and after the first full hour.
+#[test]
+fn a_rod_is_cast_once_a_second_at_any_pace() {
+    let rows = sea();
+    let setup = Setup {
+        rows: &rows,
+        at: p(60, 60),
+        survival: 10,
+        items: &["fishing_rod_professional"],
+        ..Setup::default()
+    };
+    let mut w = setup.build();
+    let pace = match w.activity_pace("ACT_FISH", Worker::Survivor) {
+        Pace::Worker(rate) | Pace::Fixed(rate) => rate,
+    };
+    assert!(pace > 120, "{pace}");
+    let start = order(&w, "fish", p(59, 59));
+    w.start_work("fish", start, 300_000).unwrap();
+    let casts = |w: &World<'_>| w.current_work().unwrap().notes["casts"].as_u64().unwrap();
+    assert!((2_998..=3_000).contains(&casts(&w)), "{}", casts(&w));
+    // 3000 seconds at this pace are more than 3600 casts of 100 moves.
+    assert_eq!(survival_experience(&w), survival_experience(&setup.build()));
+    w.continue_work(70_000).unwrap();
+    assert!((3_698..=3_700).contains(&casts(&w)), "{}", casts(&w));
+    assert_ne!(survival_experience(&w), survival_experience(&setup.build()));
 }
 
 /// Why: acceptance line 3. A trap catches strictly after three hours, by BN's
@@ -337,6 +373,7 @@ fn a_trap_catches_after_three_hours() {
     assert_eq!(plan.moves, 105);
     assert_eq!(plan.note.unwrap().en, "bait 20/20, about 3 hours");
     let trap = set_trap(&mut w, water, 20);
+    let set_at = w.elapsed_moves();
     assert_eq!(bait_carried(&w), 0);
     assert_eq!(w.instance(trap).unwrap().position, Some(water));
     assert_eq!(w.tool_charges(trap), Some(20));
@@ -355,6 +392,22 @@ fn a_trap_catches_after_three_hours() {
     assert!((2..=4).contains(&caught.len()), "{caught:?}");
     assert!(caught.iter().all(|(_, at, _)| *at == water));
     assert_eq!(w.kills(), 0);
+    // BN's birthday of each fish: at some second of the three hours after the
+    // trap was set, so it has rotted since then, and only once.
+    let ages = |w: &World<'_>| {
+        for body in w.corpses() {
+            assert!((set_at..=set_at + 1_080_000).contains(&body.died_at));
+            assert_eq!(
+                body.age_seconds,
+                Some((w.elapsed_moves() - body.died_at) / 100)
+            );
+        }
+    };
+    ages(&w);
+    let haul = w.elapsed_moves();
+    assert!(caught.iter().any(|(_, _, died_at)| *died_at + 100 < haul));
+    w.advance_time(360_000).unwrap();
+    ages(&w);
     reload(&w, &setup);
 }
 

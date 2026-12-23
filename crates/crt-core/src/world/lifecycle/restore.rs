@@ -170,7 +170,9 @@ impl World<'_> {
                 (home, original),
             )?;
             let data = initial.map.catalog();
-            let mut history = BodyReplay::new(f, born, now)?;
+            // A fish of a trap died before the birth that records it.
+            let risen = if z.body_only(slot) { z.arrived } else { born };
+            let mut history = BodyReplay::new(f, risen, now)?;
             let advanced = self.advanced_tactics_enabled();
             ensure!(
                 f.stages.len() <= MAX_STAGES
@@ -283,7 +285,15 @@ impl World<'_> {
                     c.slot == slot
                         && c.monster == actor.kind.id()
                         && initial.map.at(c.position).is_some()
-                        && c.died_at >= if falls { born } else { z.arrived.max(born) }
+                        && c.died_at
+                            >= if z.body_only(slot) {
+                                // A fish of a trap died before it was hauled.
+                                z.arrived
+                            } else if falls {
+                                born
+                            } else {
+                                z.arrived.max(born)
+                            }
                         && c.died_at <= now
                         && def.map_or(true, |d| d.can_leave_corpse(s.corpse_rules())),
                     "invalid corpse"

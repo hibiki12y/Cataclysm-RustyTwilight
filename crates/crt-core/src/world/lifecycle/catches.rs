@@ -10,14 +10,16 @@ use crate::{fingerprint::Fingerprint, random::Random, Point};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
-    /// Lay the body of a `body_only` cause on any visited map. It gives no
-    /// kill credit. An error changes nothing.
+    /// Lay the body of a `body_only` cause on any visited map. It died at
+    /// `died_at`, held between the arrival on that map and now, and has rotted
+    /// since then. It gives no kill credit. An error changes nothing.
     pub(in crate::world) fn lay_body(
         &mut self,
         zone: &str,
         cause: &BirthCause,
         kind: &str,
         at: Point,
+        died_at: u64,
     ) -> Result<usize> {
         ensure!(cause.body_only, "this cause brings living creatures");
         ensure!(
@@ -27,12 +29,13 @@ impl World<'_> {
         let life = self.lifecycle.as_ref().context("missing lifecycle")?;
         let rules = life.corpse_rules();
         let decays = life.decay_rules.is_some();
-        let count = life
+        let population = life
             .zones
             .get(zone)
-            .context("bodies need a population record")?
-            .births
-            .len();
+            .context("bodies need a population record")?;
+        let count = population.births.len();
+        let now = self.elapsed_moves;
+        let died_at = died_at.max(population.arrived).min(now);
         let slot = SlotRange::Births.start() + count;
         ensure!(SlotRange::of(slot) == SlotRange::Births, "too many births");
         let birth = Birth {
@@ -48,18 +51,23 @@ impl World<'_> {
         let data = self.map.catalog();
         let def = data.monster_definition(kind).context("unknown body")?;
         ensure!(def.can_leave_corpse(rules), "this species leaves no body");
-        let body = Corpse {
+        let mut body = Corpse {
             slot,
             monster: kind.to_owned(),
             position: at,
-            died_at: self.elapsed_moves,
+            died_at,
             revive_at: None,
             pulped: false,
             damage: 0,
             gibbed: false,
-            age_seconds: (decays && data.corpse_shelf_seconds(def) > 0).then_some(0),
+            age_seconds: None,
             rot_remainder: 0,
+            carved: Default::default(),
         };
+        let rots = decays && data.corpse_shelf_seconds(def) > 0;
+        if rots {
+            body.start_rot(now);
+        }
         let population = self
             .lifecycle
             .as_mut()
@@ -70,6 +78,8 @@ impl World<'_> {
             dead: true,
             non_player_deaths: 1,
             remains: Some(body),
+            // The age counts the time until now already.
+            rots_from: now,
             ..Fate::default()
         };
         population.changed.insert(slot, fate);

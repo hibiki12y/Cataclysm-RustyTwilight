@@ -295,7 +295,7 @@ impl World<'_> {
             || self.dazzled()
     }
 
-    pub(super) fn blinded(&self) -> bool {
+    fn blinded(&self) -> bool {
         self.bile_blinded() || self.eyes_fail()
     }
 

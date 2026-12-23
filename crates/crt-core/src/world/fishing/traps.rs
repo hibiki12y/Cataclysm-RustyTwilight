@@ -101,6 +101,7 @@ impl World<'_> {
             self.practice("survival", 10 + rolls.below(16) as u32, 99);
             return;
         }
+        let set_at = trap.due.saturating_sub(WAIT);
         for _ in 0..caught {
             self.practice("survival", 4 + rolls.below(5) as u32, 99);
             let species = super::species(self.map.catalog());
@@ -108,8 +109,12 @@ impl World<'_> {
                 return;
             }
             let kind = species[rolls.below(species.len() as u64) as usize];
+            // BN's birthday of the body: at some second of the three hours
+            // after the trap was set.
+            let second = rolls.below(odds::TRAP_SECONDS + 1);
+            let died_at = set_at + second * u64::from(MOVES_PER_TURN);
             // A game that offers traps has the records that a body needs.
-            let laid = self.lay_body(&trap.zone, &super::CATCH, kind, trap.position);
+            let laid = self.lay_body(&trap.zone, &super::CATCH, kind, trap.position, died_at);
             debug_assert!(laid.is_ok(), "{laid:?}");
         }
     }
