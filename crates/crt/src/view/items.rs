@@ -246,7 +246,14 @@ impl View {
                     if menu.editing { "_" } else { "" }
                 ))
             },
-            rule.clone(),
+            // The ground can belong to somebody even when every item is loose.
+            match selected
+                .and_then(|it| it.position)
+                .and_then(|at| world.land_owner(at))
+            {
+                Some(owner) => self.paint(AMBER, line(&format!("{} {owner}", tr("소유", "Owner")))),
+                None => rule.clone(),
+            },
         ];
         #[cfg(feature = "lua")]
         if let Some((_, q, yes)) = menu.pending_callback(world, session.mode) {

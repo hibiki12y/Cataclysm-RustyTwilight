@@ -608,10 +608,20 @@ impl View {
     fn event_line(&self, session: &Session, cols: u16) -> String {
         let game = &session.mission;
         let report = |cols| {
-            self.gun_warning(game, cols)
+            let news = self
+                .gun_warning(game, cols)
                 .or_else(|| self.flame_line(game, cols))
                 .or_else(|| self.temporary_ally(game, cols))
-                .or_else(|| self.action_line(game, cols))
+                .or_else(|| self.action_line(game, cols));
+            // Pursuers stay on this row for many steps. Leave them beside it.
+            match (news, self.owned_ground(game, cols)) {
+                (Some(news), Some(owner))
+                    if painted_width(&news) + painted_width(&owner) <= usize::from(cols) =>
+                {
+                    Some(news + &owner)
+                }
+                (news, owner) => news.or(owner),
+            }
         };
         let storm = self.storm_news(session).filter(|_| !game.phase.finished());
         let Some([line, note]) = storm else {
@@ -619,6 +629,20 @@ impl View {
         };
         let room = cols.saturating_sub(painted_width(&note) as u16);
         report(room).map_or(line, |text| text + &note)
+    }
+
+    /// Items on the ground of a faction stay there when the survivor steps on
+    /// them. Say whose they are, or the pickup seems to have failed.
+    fn owned_ground(&self, game: &Mission, cols: u16) -> Option<String> {
+        if game.phase.finished() {
+            return None;
+        }
+        let owner = game.world.pickup_barred_by()?;
+        let text = match self.language {
+            Language::Ko => format!("  [,] 줍기   {owner} 소유"),
+            Language::En => format!("  [,] Take   Owner {owner}"),
+        };
+        Some(self.paint(AMBER, fit_name(&text, usize::from(cols))))
     }
 
     /// Wear and pickup are mutually exclusive. Use this row for either
