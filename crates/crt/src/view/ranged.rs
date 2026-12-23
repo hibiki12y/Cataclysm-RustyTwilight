@@ -70,6 +70,43 @@ impl View {
         })
     }
 
+    /// What a bomb does, to name it instead of a plain blast: its flash and
+    /// cloud, or else its electronic pulse.
+    pub(super) fn bomb_label(&self, world: &World, kind: crt_core::Item) -> Option<String> {
+        let Some(payload) = world.payload(kind) else {
+            return self.pulse_label(world, kind).map(str::to_owned);
+        };
+        let flash = payload.flash.map(|_| self.language.text("섬광", "Flash"));
+        let cloud = payload.cloud.map(|c| self.language.field_name(c.kind));
+        let parts: Vec<_> = flash.into_iter().chain(cloud).collect();
+        Some(parts.join(" + "))
+    }
+
+    /// The lines of the throw panel for a flash and a cloud. A cloud or flash
+    /// can reach further than the pressure, whose radius then gets a line.
+    fn payload_hints(&self, world: &World, kind: crt_core::Item, preview: u16) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let Some(tool) = world.payload_tool(kind) else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+        if tool.payload.flash.is_some() {
+            lines.push(tr("실명·기절·청력 손상", "Blinds, stuns, deafens").to_owned());
+        }
+        if let Some(cloud) = tool.payload.cloud {
+            let name = self.language.field_name(cloud.kind);
+            lines.push(if cloud.min == cloud.max {
+                format!("{name} {}", cloud.max)
+            } else {
+                format!("{name} {}-{}", cloud.min, cloud.max)
+            });
+        }
+        if let Some(pressure) = tool.pressure.filter(|p| p.radius < preview) {
+            lines.push(format!("{} {}", tr("폭압", "Blast"), pressure.radius));
+        }
+        lines
+    }
+
     /// A delayed blast is still ticking while another weapon is in use.
     /// Use absolute world time so walking speed cannot distort the warning.
     pub(super) fn explosive_warning(&self, game: &Mission, cols: u16) -> String {
@@ -90,8 +127,8 @@ impl View {
             .map()
             .catalog()
             .item_kind(&next.item_id)
-            .and_then(|kind| self.pulse_label(world, kind))
-            .unwrap_or_else(|| tr("폭발까지", "Blast in"));
+            .and_then(|kind| self.bomb_label(world, kind))
+            .unwrap_or_else(|| tr("폭발까지", "Blast in").to_owned());
         let mut warning = format!(
             " ^ {label} {left}s   {location}   {} {}",
             tr("반경", "Radius"),
@@ -169,8 +206,8 @@ impl View {
                 .map()
                 .catalog()
                 .item_kind(&shot.projectile)
-                .and_then(|kind| self.pulse_label(&game.world, kind))
-                .unwrap_or_else(|| tr("폭발", "Detonation"));
+                .and_then(|kind| self.bomb_label(&game.world, kind))
+                .unwrap_or_else(|| tr("폭발", "Detonation").to_owned());
             let detonation = format!(
                 "  {label} ({},{})   {} {}   {}",
                 shot.impact.x,
@@ -532,6 +569,9 @@ impl View {
                             tr("로봇 일시 우호", "Temporary robot ally")
                         };
                         rows.push(self.paint(AMBER, label(hint)));
+                    }
+                    for hint in self.payload_hints(world, it.kind, blast.radius) {
+                        rows.push(self.paint(AMBER, label(&hint)));
                     }
                     if blast.fragment_range > 0 {
                         rows.push(self.paint(

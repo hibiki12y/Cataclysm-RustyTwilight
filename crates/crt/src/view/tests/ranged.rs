@@ -366,6 +366,64 @@ fn thrown_grenade_warns_until_the_blast_and_replays() {
     assert_eq!(frame(&other, Language::En), frame(&game, Language::En));
 }
 
+/// Carry one of each bomb in a range of this rule wave and aim the throw. The
+/// panel names what the bomb does, at both screen sizes and in both languages;
+/// the warning of a lit bomb and its blast use the same names.
+#[test]
+fn flash_and_gas_bombs_are_named_in_the_throw_panel() {
+    let data = crate::tests::catalog();
+    let bombs = [
+        (
+            "flashbang",
+            &[("실명·기절·청력 손상", "Blinds, stuns, deafens")][..],
+            ("섬광", "Flash"),
+        ),
+        (
+            "gasbomb_makeshift",
+            &[("독가스 1-3", "Toxic gas 1-3")][..],
+            ("독가스", "Toxic gas"),
+        ),
+        (
+            "mininuke",
+            &[("방사성 가스 3", "Nuclear gas 3"), ("폭압 20", "Blast 20")][..],
+            ("방사성 가스", "Nuclear gas"),
+        ),
+    ];
+    for (id, hints, (ko, en)) in bombs {
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec![".".repeat(46); 18], "fill_ter":"t_floor"
+        }))
+        .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 4, y: 6 }).unwrap();
+        world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        let bomb = world
+            .place_single_by_id(Point { x: 5, y: 6 }, id)
+            .unwrap();
+        assert!(matches!(
+            world.apply(crt_core::Action::Pickup(bomb)),
+            Outcome::PickedUp(_)
+        ));
+        let mut mission = encounter(34, false).mission;
+        mission.world = world;
+        let mut game = Session::new(mission);
+        game.replay(&format!(";{bomb}@")).unwrap();
+        check_views(&game, &[("투척 · 일시 정지", "THROW · PAUSED")]);
+        check_views(&game, hints);
+        // The mini nuke is too heavy for this survivor to throw.
+        if id == "mininuke" {
+            continue;
+        }
+        game.key('d').unwrap();
+        game.key('.').unwrap();
+        assert_eq!(game.mission.last.unwrap().0, Outcome::Thrown, "{id}");
+        check_views(&game, &[(ko, en)]);
+    }
+}
+
 /// A deadline reached during paid aim must close the cursor. Both replay and
 /// restart then begin in movement mode, and older runs reject all new keys.
 #[test]

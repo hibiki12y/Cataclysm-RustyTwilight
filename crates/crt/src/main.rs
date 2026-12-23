@@ -1620,6 +1620,9 @@ fn run() -> Result<()> {
                 if let Some(pulse) = data.pulse_tool(item) {
                     fields["pulse"] = serde_json::to_value(pulse)?;
                 }
+                if let Some(payload) = data.payload_tool(item) {
+                    fields["payload"] = serde_json::to_value(payload)?;
+                }
                 fields["throw_damage"] = serde_json::to_value(data.throw_damage(item, 8))?;
                 fields["throw_range"] =
                     serde_json::to_value(data.definition_for_item(item).map(|d| d.throw_range(8)))?;
