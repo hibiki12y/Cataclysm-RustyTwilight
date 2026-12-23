@@ -2,7 +2,7 @@
 //! container has a separate identity, and the empty vessel remains.
 
 use super::{Item, Outcome, World};
-use crate::{FoodStats, Medicine};
+use crate::{world::consumption::Serving, FoodStats};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -102,14 +102,14 @@ impl World<'_> {
         )
     }
 
-    fn fungicide(&self, item: Item) -> bool {
+    pub(in crate::world) fn fungicide(&self, item: Item) -> bool {
         self.fungal_infections_enabled()
             && self
                 .item_definition(item)
                 .is_some_and(|d| d.fungicide.is_some())
     }
 
-    fn antifungal(&self, item: Item) -> bool {
+    pub(in crate::world) fn antifungal(&self, item: Item) -> bool {
         self.hazard_fields_enabled()
             && self
                 .item_definition(item)
@@ -155,12 +155,7 @@ impl World<'_> {
         let (kind, child) = batch
             .contents
             .map_or((batch.kind, None), |l| (l.kind, Some(l)));
-        let mut stats = self.map.catalog().food_stats(kind).copied().or_else(|| {
-            if !for_survivor || !self.disease_progression_enabled() {
-                return None;
-            }
-            self.item_definition(kind)?.medicine.map(|(_, stats)| stats)
-        })?;
+        let mut stats = self.serving_stats(kind, for_survivor)?;
         if for_survivor && stats.parasites > 0 && self.immune_to_food_parasites() {
             stats.parasites = 0;
         }
@@ -204,9 +199,9 @@ impl World<'_> {
     }
 
     pub fn consume_preview(&self, id: u64) -> Outcome {
-        let Some(needs) = self.needs() else {
+        if self.needs().is_none() {
             return Outcome::Blocked;
-        };
+        }
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
@@ -219,44 +214,19 @@ impl World<'_> {
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
-        self.serving_preview(food.kind, food.stats, food.freshness, needs)
+        self.serving_preview(Serving {
+            item: Some(id),
+            kind: food.kind,
+            stats: food.stats,
+            freshness: food.freshness,
+            age_seconds: food.age_seconds,
+            poison: self.contents(id).map_or(0, |s| s.poison),
+        })
     }
 
-    fn serving_preview(
-        &self,
-        kind: Item,
-        stats: FoodStats,
-        freshness: Freshness,
-        needs: &crate::Needs,
-    ) -> Outcome {
-        let medicine = self.medicine(kind);
-        if self.oxygen().is_some()
-            && (self.antifungal(kind)
-                || self.fungicide(kind)
-                || medicine == Some(Medicine::Antiparasitic)
-                || (medicine.is_some() && !self.has_mutation("WATERSLEEP")))
-        {
-            return Outcome::Blocked;
-        }
-        if !self.accepts_mutagen()
-            && self
-                .item_definition(kind)
-                .is_some_and(|def| def.mutagen.is_some())
-        {
-            return Outcome::Blocked;
-        }
-        if freshness == Freshness::Rotten {
-            return Outcome::Spoiled;
-        }
-        if needs.bloated_seconds > 0
-            && (stats.kcal > 0 || stats.quench > 0)
-            && !self
-                .item_definition(kind)
-                .is_some_and(|d| d.flags.contains("NO_BLOAT"))
-        {
-            return Outcome::TooFull;
-        }
-        Outcome::Consumed(kind)
+    fn serving_preview(&self, serving: Serving) -> Outcome {
+        self.refusal(&serving)
+            .unwrap_or(Outcome::Consumed(serving.kind))
     }
 
     /// Immediate, deterministic effects of one serving. The action then rolls
@@ -266,16 +236,22 @@ impl World<'_> {
             return None;
         };
         let mut needs = self.needs()?.clone();
-        let no_bloat = self.item_definition(kind)?.flags.contains("NO_BLOAT");
-        if let Some(medicine) = self.medicine(kind) {
-            needs.take_medicine(medicine);
-        }
-        let stats = self.food(id)?.stats;
+        let food = self.food(id)?;
+        let serving = Serving {
+            item: Some(id),
+            kind,
+            stats: food.stats,
+            freshness: food.freshness,
+            age_seconds: food.age_seconds,
+            poison: self.contents(id).map_or(0, |s| s.poison),
+        };
+        self.preview_before(&serving, &mut needs);
         if self.fungicide(kind) {
-            self.absorb_fungicide(&mut needs, stats);
+            self.absorb_fungicide(&mut needs, food.stats);
         } else {
-            needs.absorb(stats, no_bloat);
+            self.preview_digestion(&serving, &mut needs);
         }
+        self.preview_after(&serving, &mut needs);
         Some(needs)
     }
 
@@ -342,7 +318,10 @@ impl World<'_> {
     }
 
     pub fn consume_cost(&self, id: u64) -> Option<u32> {
-        matches!(self.consume_preview(id), Outcome::Consumed(_)).then(|| self.elapsed_cost(250))
+        let Outcome::Consumed(kind) = self.consume_preview(id) else {
+            return None;
+        };
+        Some(self.elapsed_cost(self.consume_moves(kind)))
     }
 
     pub(in crate::world) fn consume_food(&mut self, id: u64) -> Result<Item, Outcome> {
@@ -351,9 +330,17 @@ impl World<'_> {
             return Err(result);
         };
         let food = self.food(id).expect("checked serving");
-        let poison = self.contents(id).map_or(0, |s| s.poison);
+        let serving = Serving {
+            item: Some(id),
+            kind,
+            stats: food.stats,
+            freshness: food.freshness,
+            age_seconds: food.age_seconds,
+            poison: self.contents(id).map_or(0, |s| s.poison),
+        };
+        self.use_before_eating(&serving)?;
         self.remove_portion(id, food);
-        self.ingest_serving(kind, food.stats, poison);
+        self.swallow(&serving);
         Ok(kind)
     }
 
@@ -364,17 +351,18 @@ impl World<'_> {
         (self.hp > 0
             && stats.drink
             && self.item_definition(kind)?.liquid
-            && self.serving_preview(kind, stats, Freshness::Fresh, self.needs()?)
-                == Outcome::Consumed(kind))
+            && self.needs().is_some()
+            && self.serving_preview(Serving::fresh(kind, stats, 0)) == Outcome::Consumed(kind))
         .then_some(stats)
     }
 
+    /// A serving without an instance, such as milk straight from the animal.
     pub(in crate::world) fn ingest_serving(&mut self, kind: Item, stats: FoodStats, poison: u8) {
-        let no_bloat = self
-            .item_definition(kind)
-            .expect("edible item")
-            .flags
-            .contains("NO_BLOAT");
+        self.swallow(&Serving::fresh(kind, stats, poison));
+    }
+
+    fn swallow(&mut self, serving: &Serving) {
+        let (kind, stats) = (serving.kind, serving.stats);
         if self.fungicide(kind) {
             let mut needs = self.needs().expect("survival").clone();
             self.absorb_fungicide(&mut needs, stats);
@@ -395,28 +383,9 @@ impl World<'_> {
             self.cure_fungus();
             return;
         }
-        if let Some(medicine) = self.medicine(kind) {
-            let treated = self
-                .needs
-                .as_mut()
-                .expect("needs enabled")
-                .take_medicine(medicine);
-            if !self.has_mutation("NOPAIN") {
-                for _ in 0..treated {
-                    let pain = 8 + self.injury_rolls.below(17);
-                    self.spell_pain(-(pain as i64));
-                }
-            }
-        }
-        self.needs.as_mut().expect("needs enabled").ingest(
-            stats,
-            no_bloat,
-            self.map.catalog().needs_rates(),
-        );
-        if poison > 0 {
-            self.consume_water_poison(poison);
-        }
-        self.consume_mutagen(kind);
+        self.effects_before(serving);
+        self.digest(serving);
+        self.effects_after(serving);
     }
 
     /// Cattle fodder is INEDIBLE for humans. Edible pet food can instead

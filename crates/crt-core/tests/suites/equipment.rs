@@ -25,6 +25,8 @@ mod gun_mods;
 mod instances;
 #[path = "../item_definitions.rs"]
 mod item_definitions;
+#[path = "../item_use.rs"]
+mod item_use;
 #[path = "../items.rs"]
 mod items;
 #[path = "../layering.rs"]
