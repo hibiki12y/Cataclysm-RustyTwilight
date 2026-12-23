@@ -69,6 +69,15 @@ for commit in $commits; do
         echo "Unexpected CRT version before the bump to 0.$minor.0" >&2
         exit 1
     }
+    # The release can go on after this history left it for the next version
+    # and be merged back later. Build its newest commit that the tip contains.
+    for later in $(git rev-list --date-order --ancestry-path "$commit..$tip"); do
+        manifest=$(git show "$later:Cargo.toml")
+        if grep -qxF "version = \"0.$previous.0\"" <<<"$manifest"; then
+            commit=$later
+            break
+        fi
+    done
 
     echo "Comparing $version with 0.$previous.0 ($commit)"
     tree=$(mktemp -d)
