@@ -28,6 +28,12 @@ struct Feedback {
     damage_taken: u16,
     blocked_damage: u16,
     damage_dealt: u16,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    collapse: Option<super::settlement::Collapse>,
     last_hit: Option<(BodyPart, u16)>,
     target: Option<Kind>,
     pickups: Vec<(String, u16)>,
@@ -364,6 +370,7 @@ impl<'a> World<'a> {
             ranged: self.saved_ranged(),
             feedback: Feedback {
                 damage_taken: self.damage_taken,
+                collapse: self.collapse,
                 blocked_damage: self.blocked_damage,
                 damage_dealt: self.damage_dealt,
                 last_hit: self.last_hit,
@@ -817,6 +824,7 @@ impl<'a> World<'a> {
         self.stopped_running = f.stopped_running;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
+        self.collapse = f.collapse;
         self.blocked_damage = f.blocked_damage;
         self.last_target = f
             .target

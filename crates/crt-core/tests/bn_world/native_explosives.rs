@@ -201,8 +201,11 @@ fn a_lit_grenade_without_a_blast_is_reported() {
     let save = source(json!(pack), json!([]), &[]);
     let mut w = layered(&save);
     w.advance_time(1_000).unwrap();
+    // The warning names each grenade as the game does, not by its id.
     for id in duds.into_iter().chain(timers) {
-        let told = format!("A lit {id} will not go off");
+        let kind = w.map().catalog().item_kind(id).unwrap();
+        let name = &w.item_definition(kind).unwrap().name;
+        let told = format!("The {name} will not go off");
         assert!(save.warnings().iter().any(|s| s.contains(&told)), "{id}");
         assert_eq!(ids(&w, id).len(), 1, "{id}");
     }

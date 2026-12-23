@@ -33,6 +33,9 @@ fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
 /// `fresh` says the same of the result and the reports.
 pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message> {
     let game = &session.mission;
+    // A death can end an action before its time passes. Nothing comes after
+    // it, so its wounds are still news.
+    let passed = passed || fresh && game.world.hp() == 0;
     let told = session.report.clone();
     // A front end reports a save itself, and no action causes it. The words
     // that a save kept are already in the history.
@@ -138,6 +141,18 @@ fn events(session: &Session) -> Vec<Message> {
             .language
             .text("놀란 탈것에서 낙마", "Thrown by a spooked mount");
         Some(format!("{text}  -{} HP", fall.damage))
+    }));
+    // Both languages have the same number of lines.
+    let fallen = View {
+        language: Language::En,
+        color: false,
+    }
+    .collapse_news(game)
+    .len();
+    news.extend((0..fallen).filter_map(|i| {
+        both(Tone::Danger, |view| {
+            view.collapse_news(game).get(i).map(|&text| text.to_owned())
+        })
     }));
     news.extend(both(Tone::Warn, |view| view.special_attack(game)));
     news.extend(blows(game).filter_map(|attack| {

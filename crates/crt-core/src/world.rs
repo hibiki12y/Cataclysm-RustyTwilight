@@ -103,7 +103,7 @@ pub use parasites::Infestation;
 pub use ranged::{ActiveExplosive, BurstReport, RangedPreview, RangedReport};
 pub use rules::Wave;
 pub use senses::Visibility;
-pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, WirePlan};
+pub use settlement::{BuildActivity, BuildReport, Collapse, Crop, CropStage, GridPower, WirePlan};
 pub use snapshot::WorldSnapshot;
 pub use start_site::StartSite;
 pub(crate) use survivor::STATS;
@@ -436,6 +436,7 @@ pub struct World<'a> {
     last_treated: Option<BodyPart>,
     kills: u32,
     damage_taken: u16,
+    collapse: Option<settlement::Collapse>,
     blocked_damage: u16,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
@@ -539,6 +540,7 @@ impl<'a> World<'a> {
             last_treated: None,
             kills: 0,
             damage_taken: 0,
+            collapse: None,
             blocked_damage: 0,
             last_hit: None,
             damage_dealt: 0,
@@ -761,6 +763,7 @@ impl<'a> World<'a> {
         self.damage_dealt = 0;
         self.last_target = None;
         self.damage_taken = 0;
+        self.collapse = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
         self.last_hit = None;

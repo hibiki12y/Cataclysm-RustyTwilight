@@ -183,7 +183,11 @@ impl View {
                 shot.impact.y,
                 tr("반경", "Radius"),
                 shot.explosion_radius,
-                shot.projectile
+                game.world
+                    .map()
+                    .catalog()
+                    .item_kind(&shot.projectile)
+                    .map_or(shot.projectile.as_str(), |kind| self.item(game, kind).1)
             );
             return Some(self.paint(DANGER, fit_name(&detonation, usize::from(cols))));
         }

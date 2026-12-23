@@ -719,13 +719,23 @@ impl View {
             }
         }
         if menu.blocked {
-            lines.push(self.paint(
-                DANGER,
-                line(tr(
+            let burning = menu.input == Store
+                && menu
+                    .items(world, v)
+                    .get(menu.index)
+                    .is_some_and(|it| world.fuse_burning(it.id));
+            let reason = if burning {
+                tr(
+                    "불붙은 폭발물은 실을 수 없습니다.",
+                    "A burning fuse cannot be stowed.",
+                )
+            } else {
+                tr(
                     "위치·차량 상태·필요 물품을 확인하세요.",
                     "Check position, vehicle state and supplies.",
-                )),
-            ));
+                )
+            };
+            lines.push(self.paint(DANGER, line(reason)));
         }
         // A named truck with both switches and an error still needs a
         // visible close/save row below the three-line map header.
