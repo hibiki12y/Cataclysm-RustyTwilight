@@ -465,7 +465,8 @@ fn sleep_advances_idle_disease_timers_on_the_shared_clock() {
     // The statistics count each waking: two sleeps here, one there.
     let rest = |w: &World<'_>| {
         let mut save = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-        save.as_object_mut().unwrap().remove("statistics").unwrap();
+        let features = save["features"].as_object_mut().unwrap();
+        features.remove("statistics").unwrap();
         save
     };
     assert_eq!(rest(&w), rest(&r));
