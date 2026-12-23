@@ -194,3 +194,69 @@ fn healing_all_parts_counts_for_the_day() {
     world.heal_parts(5, true);
     assert_eq!(world.injuries().unwrap().mended, 63);
 }
+
+/// A new survivor of the released data with one trait and an arm splint.
+fn splinter(trait_id: &str) -> (World<'static>, u64) {
+    let data = crate::catalog::checkout::data();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_needs().unwrap();
+    world.enable_mutations(&[trait_id]).unwrap();
+    let splint = world
+        .give_starting_item(data.item_kind("arm_splint").unwrap())
+        .unwrap();
+    (world, splint)
+}
+
+fn break_right_arm(world: &mut World<'_>) {
+    let arm = &mut world.injuries.as_mut().unwrap().parts[BodyPart::ArmR.main_index()];
+    (arm.hp, arm.fractured) = (0, true);
+}
+
+/// What: a TINY survivor needs 1400 moves for an arm splint. Why: BN doubles
+/// the encumbrance for a TINY wearer, not the volume. How: ask for the time.
+#[test]
+fn a_tiny_wearer_pays_for_the_encumbrance_only() {
+    let (mut world, splint) = splinter("SMALL2");
+    world.enable_repair_outcomes(1).unwrap();
+    world.enable_tailoring_adjustments().unwrap();
+    world.enable_garment_sizing().unwrap();
+    break_right_arm(&mut world);
+    assert_eq!(world.splint_moves(splint), Some(1400));
+}
+
+/// What: a save that puts a splint on a survivor whose mutations forbid it is
+/// refused. Why: play refuses the splint and garments get the same check. How:
+/// force the splint onto a HUGE survivor, save and restore.
+#[test]
+fn a_forbidden_splint_is_not_restored() {
+    let start = || {
+        let (mut world, splint) = splinter("HUGE");
+        world.enable_mutation_progression().unwrap();
+        world.enable_mutation_powers().unwrap();
+        world.enable_smart_purification().unwrap();
+        (world, splint)
+    };
+    let (mut world, splint) = start();
+    break_right_arm(&mut world);
+    let kind = world.instance(splint).unwrap().kind;
+    assert!(world.mutation_blocks_gear(kind));
+    world.sync_injuries();
+    let mut state = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    let restore = |state: &serde_json::Value| {
+        let (mut fresh, _) = start();
+        let state = serde_json::from_value(state.clone()).unwrap();
+        fresh.restore_snapshot(&state, |_| unreachable!())
+    };
+    restore(&state).unwrap();
+    state["inventory"]["splints"] = json!([{"item": splint, "limb": "arm_r"}]);
+    let refused = restore(&state).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("invalid worn splint"),
+        "{refused:#}"
+    );
+}
