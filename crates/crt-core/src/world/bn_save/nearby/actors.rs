@@ -238,20 +238,15 @@ impl Nearby {
                 else {
                     continue;
                 };
-                let (cur, max): (u16, u16) = (
-                    field(&n["body"]["torso"], "hp_cur")?,
-                    field(&n["body"]["torso"], "hp_max")?,
-                );
-                if cur == 0 {
+                let Some(health) = super::residents::profile::health(&n)? else {
                     continue;
-                }
-                ensure!(cur <= max, "invalid BN resident health");
+                };
                 residents.take(1)?;
                 let id: i32 = field(&n, "id")?;
                 journal.contact(id, &n)?;
                 let attitude: i32 = field(&n, "attitude")?;
                 let mut stock = BTreeMap::new();
-                let state = ResidentState::read(&n, inventory, &mut stock)?;
+                let state = ResidentState::read(&n, inventory, &mut stock, &health)?;
                 if n["in_vehicle"] == true {
                     area.actors.aboard.insert(id);
                 }
@@ -270,7 +265,7 @@ impl Nearby {
                     faction: field(&n, "my_fac")?,
                     chat: field(&n["chatbin"], "first_topic")?,
                     strength: field(&n, "str_max")?,
-                    health: [cur, max],
+                    health: health.torso,
                     hostile: attitude == 10,
                     follows,
                     stock,
@@ -280,7 +275,7 @@ impl Nearby {
             }
         }
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
-            inventory.warnings.insert("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.".into());
+            inventory.warnings.insert("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.".into());
         }
         // Read one monster at a time from the borrowed list. Its place in the
         // complete list still counts.

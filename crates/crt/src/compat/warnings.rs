@@ -107,7 +107,13 @@ const WARNINGS: &[(&str, &str)] = &[
     ("An unsupported BN pet play activity was omitted.", "지원하지 않는 BN 반려동물 놀이 작업은 제외했습니다."),
     ("An unsupported BN pet stash activity was omitted.", "지원하지 않는 BN 반려동물 가방 보관 작업은 제외했습니다."),
     // Residents and missions
-    ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
+    ("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
+    ("Residents saved without all six body parts use torso health.", "부위 여섯 곳의 체력이 모두 저장되지 않은 주민은 몸통 체력을 씁니다."),
+    ("Effects, bionics and mutations of residents are kept but do not act yet.", "주민의 효과, 생체 모듈과 변이는 보존하지만 아직 작용하지 않습니다."),
+    ("Follower rules, guard posts, restock times and companion missions of residents are kept but not followed yet.", "주민의 동료 규칙, 경비 위치, 재입고 시각과 동료 임무는 보존하지만 아직 따르지 않습니다."),
+    ("Some effects, bionics, mutations or orders of residents were omitted.", "주민의 일부 효과, 생체 모듈, 변이나 지시는 제외했습니다."),
+    ("Follower rules outside the BN range were changed to valid ones.", "BN 범위를 벗어난 동료 규칙은 허용되는 값으로 바꿨습니다."),
+    ("Items that residents carry on companion missions were omitted.", "동료 임무에 가져간 주민의 물품은 제외했습니다."),
     ("Followers in other areas guard their original position until recruited.", "다른 구역의 동료는 다시 합류할 때까지 원래 자리를 지킵니다."),
     ("Followers outside the imported area are recorded but cannot accompany you.", "가져온 구역 밖의 동료는 기록만 남고 함께 다닐 수 없습니다."),
     ("Unknown NPC equipment was omitted.", "알 수 없는 NPC 장비는 제외했습니다."),
@@ -136,10 +142,13 @@ const WARNINGS: &[(&str, &str)] = &[
 ];
 
 /// Warnings of earlier releases, which their saves still show.
-const RETIRED: &[(&str, &str)] = &[(
-    "Health was limited to the CRT integer range.",
-    "건강 수치를 CRT 정수 범위로 맞췄습니다.",
-)];
+const RETIRED: &[(&str, &str)] = &[
+    ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
+    (
+        "Health was limited to the CRT integer range.",
+        "건강 수치를 CRT 정수 범위로 맞췄습니다.",
+    ),
+];
 
 /// Why a mission is only a record.
 const REASONS: &[(&str, &str)] = &[

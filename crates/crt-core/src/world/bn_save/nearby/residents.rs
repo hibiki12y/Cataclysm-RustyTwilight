@@ -2,12 +2,10 @@
 //! half-empty tool or a label. Such objects stay with the resident as
 //! physical gear.
 
-mod profile;
+pub(super) mod profile;
 
 use super::{Inventory, StartingItem};
-use crate::world::bn_save::{actors::effects, effects::Shared};
 use crate::world::community::{InstructorRecord, ResidentState};
-use crate::MOVES_PER_TURN;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -128,6 +126,7 @@ impl ResidentState {
         n: &Value,
         inventory: &mut Inventory<'_>,
         stock: &mut BTreeMap<String, u16>,
+        health: &profile::Health,
     ) -> Result<Self> {
         let raw = RawResident::deserialize(n)
             .context("invalid BN resident needs, personality or gear")?;
@@ -155,26 +154,17 @@ impl ResidentState {
             spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
             ..Default::default()
         };
-        let mut shared = Shared::default();
-        effects(&n["effects"], |id, bp, seconds, intensity, permanent| {
-            if id == "webbed" {
-                shared.read(id, bp, seconds, intensity, permanent)?;
-            } else if id == "asked_to_train" {
-                let until = if permanent {
-                    u64::MAX
-                } else {
-                    u64::from(seconds) * u64::from(MOVES_PER_TURN)
-                };
-                instructor.asked_until = instructor.asked_until.max(until);
-            }
-            Ok(())
-        })?;
+        let body = profile::read(n, health, inventory);
+        instructor.asked_until = body.asked_until;
         let web_walker = n["traits"]
             .as_array()
             .is_some_and(|traits| traits.iter().any(|t| t == "WEB_WALKER"))
             || n["mutations"].get("WEB_WALKER").is_some();
         let mut state = Self {
-            webbed: shared.webbed,
+            webbed: body.webbed,
+            flee_seconds: body.flee_seconds,
+            fire_seconds: body.fire_seconds,
+            profile: body.profile,
             web_walker,
             stored_kcal: kcal.min(17500),
             stomach_kcal: raw.stomach.calories,
