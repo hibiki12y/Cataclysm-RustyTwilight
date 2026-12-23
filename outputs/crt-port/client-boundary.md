@@ -7,8 +7,8 @@ The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client
 ## Rules for every package that touches the client
 
 - A front end changes the game only through client::apply(Command) and shows only Snapshot, Screen and View::inspect. Code in terminal.rs and graphics/ never calls Session::key or Session::cancel and never reads World.
-- A new screen is one PanelDef in your own file, one entry in PANELS in controls.rs, the `mod` lines, and a function that returns ListPanel data. Do not add a Mode, a text panel, a Command variant or a drawing branch. An old text screen becomes a ListPanel only when your package rewrites it anyway.
-- A package that registers a list has crates/crt/src/controls.rs in its seam_files. If it is missing, correct packages.json and run plan.py check before the wave starts.
+- A new screen is one PanelDef in your own file, one line in controls/panel_list.rs, the `mod` lines, and a function that returns ListPanel data. Do not add a Mode, a text panel, a Command variant or a drawing branch. An old text screen becomes a ListPanel only when your package rewrites it anyway.
+- A package that registers a list has crates/crt/src/controls/panel_list.rs in its seam_files. If it is missing, correct packages.json and run plan.py check before the wave starts.
 - Lists open by id. Only the five keys ' ` \ ( ) are given out, and their owners are fixed in f-client-panel. Do not take another key.
 - Ask for text with Step::Text and for a square or rectangle with Step::Square or Step::Area. Do not build your own editor, encoding or map cursor.
 - PanelDef.choose decides from the row id and the deed alone and checks everything itself, because replay calls it without an open screen. Return Changed only when the game state changed, also when no time passed.
@@ -239,7 +239,7 @@ pub(crate) type Panel = super::snapshot::Snapshot;  // graphics/mod.rs compiles 
 impl View { pub(crate) fn inspect(&self, mission: &Mission, at: Point) -> String; } // visibility-checked text about one square
 
 // ===== controls/panels.rs (f-client-panel, wave 1) =====
-/// One entry per feature. The table itself is in controls.rs beside the `mod` lines:
+/// One line per feature. The table itself is in controls/panel_list.rs, the `mod` lines are in controls.rs:
 ///   pub(crate) const PANELS: &[&PanelDef] = &[ /* &diary::PANEL, */ ];
 pub(crate) struct PanelDef {
     pub id: &'static str,
