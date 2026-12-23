@@ -221,3 +221,27 @@ fn monster_location_stream_is_unchanged() {
     }
     assert_eq!(before, after);
 }
+
+/// Acceptance 2 on the shipped data: 92 of 631 monsters have no head after
+/// inheritance, among them mon_blob and a drone that only inherits the flag;
+/// a zombie has one. A CRT_EXPANSION round inherits NOGIB from another.
+#[test]
+fn shipped_data_keeps_its_heads_and_nogib_rounds() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let data = crate::Catalog::load(&root.join("data/json")).unwrap();
+    let headless = |d: &crate::MonsterDefinition| {
+        Build::from_flags(|f| d.flags.contains(f)).head.is_none()
+    };
+    let all = data.monster_definitions();
+    assert_eq!(all.len(), 631);
+    assert_eq!(all.filter(|d| headless(d)).count(), 92);
+    for (id, without) in [("mon_blob", true), ("mon_zombie", false)] {
+        assert_eq!(headless(data.monster_definition(id).unwrap()), without, "{id}");
+    }
+    let ammo = root.join("data/mods/CRT_EXPANSION/items/crt_ammo.json");
+    let rounds = crate::Catalog::from_json(&std::fs::read_to_string(ammo).unwrap()).unwrap();
+    for id in ["crt_pellet", "crt_hp_pellet"] {
+        let item = rounds.item_kind(id).unwrap();
+        assert!(rounds.ammo_stats(item).unwrap().effects.grading().0, "{id}");
+    }
+}

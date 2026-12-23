@@ -16,7 +16,11 @@ fn p(x: u16) -> Point {
 
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
+    DATA.get_or_init(|| catalog(&["NOGIB"]))
+}
+
+/// The fixture, with the effects of the `nogib` round given.
+fn catalog(effects: &[&str]) -> Catalog {
         let mut rows = vec![
             json!({"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"}),
             json!({"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","clip_size":4,
@@ -25,8 +29,10 @@ fn data() -> &'static Catalog {
                 "damage":{"damage_type":"bullet","amount":25,"armor_penetration":2},"recoil":120}),
             json!({"type":"AMMO","id":"buck","copy-from":"round","shot":{"count":5,"half_angle":0}}),
             json!({"type":"AMMO","id":"spread","copy-from":"round","shot":{"count":5,"half_angle":30}}),
-            json!({"type":"AMMO","id":"nogib","copy-from":"round","effects":["NOGIB"],
+            json!({"type":"AMMO","id":"nogib","copy-from":"round","effects":effects,
                 "damage":{"damage_type":"bullet","amount":40,"armor_penetration":2}}),
+            json!({"type":"AMMO","id":"shot","copy-from":"round","effects":["SHOT"]}),
+            json!({"type":"GENERIC","id":"big","copy-from":"stone","volume":"750 ml"}),
             json!({"type":"AMMO","id":"recover","copy-from":"round","dont_recover_one_in":2}),
             json!({"type":"GENERIC","id":"stone","weight":"500 g","volume":"250 ml","bashing":7}),
             json!({"type":"GENERIC","id":"snare","copy-from":"stone","flags":["NO_DAMAGE"]}),
@@ -64,12 +70,12 @@ fn data() -> &'static Catalog {
             &["IMMOBILE", "PROJECTILE_RESISTANT_4"],
         ));
         Catalog::from_json(&serde_json::to_string(&rows).unwrap()).unwrap()
-    })
 }
 
 /// A new campaign. `wave` None is a campaign from before any wave.
 #[derive(Clone)]
 struct Start {
+    data: &'static Catalog,
     wave: Option<Wave>,
     row: &'static str,
     skill: u8,
@@ -80,6 +86,7 @@ struct Start {
 
 fn start() -> Start {
     Start {
+        data: data(),
         wave: Some(Wave::CURRENT),
         row: "..........",
         skill: 0,
@@ -104,7 +111,7 @@ fn old() -> Start {
 
 impl Start {
     fn fresh(&self) -> World<'static> {
-        let data = data();
+        let data = self.data;
         let spec: MapSpec = serde_json::from_value(json!({
             "fill_ter":"floor","rows":[self.row, ".".repeat(self.row.len())],
         }))
@@ -644,4 +651,88 @@ fn an_earlier_campaign_is_not_graded() {
         assert!(!w.grades_shots() && !w.ranged_report().unwrap().grazed);
         assert!(save(&w).to_string().find("grazed").is_none());
     }
+}
+
+/// A save of a graded campaign records what grades a round: with NOGIB gone
+/// from the data it is refused. An earlier campaign never read it and opens.
+#[test]
+fn changed_grading_data_is_refused_only_under_the_new_rules() {
+    let changed: &'static Catalog = Box::leak(Box::new(catalog(&[])));
+    for (at, refused) in [(start(), true), (old(), false)] {
+        let at = Start {
+            monsters: &[(1, 0, "small_dummy")],
+            ..at
+        };
+        let mut w = at.fresh();
+        load(&mut w, "nogib");
+        let saved = save(&w);
+        assert!(resume(&at, &saved).is_ok());
+        let other = Start {
+            data: changed,
+            ..at
+        };
+        assert_eq!(resume(&other, &saved).is_err(), refused);
+    }
+}
+
+/// HARDTOSHOOT makes a medium target small (250), but not for a wide
+/// projectile: a SHOT round or a throw of more than 500 ml.
+#[test]
+fn a_wide_projectile_ignores_hard_to_shoot() {
+    let size = |ammo: &str| {
+        let world = ready(&start(), &[(1, "hard")], ammo, 1);
+        volley(&world, 1, 1)[0].1[0].attack_roll
+    };
+    assert_eq!((size("round"), size("shot")), (250, 500));
+    for (item, expected) in [("stone", 250), ("big", 500)] {
+        let mut w = start().fresh();
+        let id = take(&mut w, item);
+        w.spawn_monster(p(1), "hard").unwrap();
+        w.apply(Throw { id, target: p(1) });
+        assert_eq!(attacks(&w)[0].attack_roll, expected, "{item}");
+    }
+}
+
+/// A recoverable round is found again in about half of the shots that hit.
+#[test]
+fn a_recoverable_round_is_found_again_about_half_the_time() {
+    let world = ready(&start(), &[(1, "dummy")], "recover", 1);
+    let found = volley(&world, 400, 1)
+        .into_iter()
+        .filter(|(w, _)| !w.items_at(p(1)).is_empty())
+        .count();
+    assert!((150..250).contains(&found), "{found}");
+}
+
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// A campaign from before the gate shoots, fires shells and throws into the
+/// same bytes as the code before this package did: the hash was recorded on
+/// the base commit.
+#[test]
+fn an_earlier_campaign_plays_and_saves_as_before() {
+    let at = Start {
+        monsters: &[(3, 0, "dummy"), (6, 0, "huge")],
+        ..old()
+    };
+    let mut log = String::new();
+    for ammo in ["round", "buck", "spread", "recover"] {
+        let mut w = at.fresh();
+        load(&mut w, ammo);
+        let stone = take(&mut w, "stone");
+        for target in [6, 3, 6, 6] {
+            w.apply(Shoot(p(target)));
+            log += &save(&w).to_string();
+        }
+        w.apply(Throw {
+            id: stone,
+            target: p(3),
+        });
+        log += &save(&w).to_string();
+    }
+    assert_eq!(fnv(&log), 4_302_202_350_059_763_471);
 }

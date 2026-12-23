@@ -876,3 +876,6 @@ impl World<'_> {
         Ok(preview.move_cost)
     }
 }
+
+#[cfg(test)]
+mod tests;
