@@ -1350,3 +1350,21 @@ mod fungal_patients;
 
 #[path = "bn_save/spore_routes.rs"]
 mod spore_routes;
+
+/// What: an imported game counts days_since_cataclysm from BN's
+/// `calendar_start`, as calendar::start_of_cataclysm does. Why: the calendar of
+/// an import begins on the day of the save, far from the cataclysm. How: a
+/// save 40 days and a bit after its cataclysm, which itself came 60 days after
+/// turn zero.
+#[test]
+fn an_import_counts_days_from_the_start_of_its_cataclysm() {
+    const DAY: u32 = 86_400;
+    let mut raw = fixture();
+    raw["turn"] = json!(100 * DAY + 5000);
+    raw["calendar_start"] = json!(60 * DAY);
+    let save = BnSave::parse(&encoded(raw), data()).unwrap();
+    let mut world = fresh();
+    world.import_bn_save(&save).unwrap();
+    world.enable_senses(save.calendar()).unwrap();
+    assert_eq!(world.days_since_cataclysm(), Some(40));
+}
