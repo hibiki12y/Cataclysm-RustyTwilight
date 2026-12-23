@@ -15,6 +15,9 @@ import argparse, concurrent.futures as cf, json, os, pathlib, re, subprocess, sy
 sys.dont_write_bytecode = True
 import jobs
 
+if not os.environ.get("CRT_JOBS") and not {"-h", "--help"} & set(sys.argv[1:]):  # under the pool: it measures, stops and repeats this run
+    os.execv(sys.executable, [sys.executable, "-B", jobs.__file__, sys.executable, "-B", os.path.abspath(__file__), *sys.argv[1:]])
+
 ap = argparse.ArgumentParser()
 ap.add_argument("-j", type=int, help="least number of processes, two test threads each; more run when jobs.py grants a larger share")
 ap.add_argument("--timeout", type=int, default=900)
@@ -48,8 +51,8 @@ for arg in row:
         else:
             whole.add(value)
     select += [arg, value]
-share = jobs.take()
-os.nice(5)
+jobs.own_target()
+share = int(os.environ["CRT_JOBS"])
 opt.j = max(opt.j or 4, share if which == ["--ignored"] else share // 2)  # an extended test uses one thread
 start = time.time()
 build = subprocess.run(
@@ -71,7 +74,7 @@ print(f"build {time.time() - start:.0f}s, {len(bins)} test executables", flush=T
 # Seconds per test of each executable, and of each extended test, in earlier runs.
 # Slow executables get smaller shards and start first. An extended test without a time starts before all others.
 SHARD, SECONDS = 24, 20
-PACE = pathlib.Path(json.loads((jobs.HERE / "packages.json").read_text())["policy"]["root"]) / "jobs" / "pace.json"
+PACE = jobs.config()["room"] / "pace.json"
 try:
     pace = json.loads(PACE.read_text())
 except (OSError, ValueError):
