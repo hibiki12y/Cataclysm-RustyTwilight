@@ -42,7 +42,7 @@ pub use catalog::{Transform, UseAction, UseActions, UseRule};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
 pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
-pub use world::{community, vehicles, work};
+pub use world::{community, vehicles};
 pub use world::{
     Action, ActiveBuff, ActiveExplosive, AnimalCare, AnimalProduct, AnimalWork, AnimalWorkReport,
     ArmorDamage, AttackPath, AttackReport, AttackSource, BatteryState, BnSave, BodyTemperature,
@@ -69,6 +69,8 @@ pub use world::{
     PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 pub use world::{ItemUse, UseDenial, UseReport};
+
+pub use world::work;
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.
 fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
