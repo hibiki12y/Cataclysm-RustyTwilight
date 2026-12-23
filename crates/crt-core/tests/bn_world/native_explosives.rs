@@ -255,10 +255,11 @@ fn lit_flash_and_gas_bombs_go_off_after_their_fuse() {
     );
     assert!(save.warnings().iter().any(|s| s.contains("Lit explosives")));
     let mut w = layered(&save);
-    assert_eq!(fuses(&w), [(2, EAST), (3, HOME)]);
+    // BN goes off in the turn that finds no charge left.
+    assert_eq!(fuses(&w), [(3, EAST), (4, HOME)]);
     w.advance_time(150).unwrap();
     let mut w = resume(&save, &w);
-    w.advance_time(150).unwrap();
+    w.advance_time(250).unwrap();
     assert!(fuses(&w).is_empty());
     assert!(ids(&w, "flashbang_act").is_empty());
     assert!(ids(&w, "tear_gas_payload_act").is_empty());
