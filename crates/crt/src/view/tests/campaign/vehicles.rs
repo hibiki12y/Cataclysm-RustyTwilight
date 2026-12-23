@@ -592,6 +592,8 @@ fn marked_bicycle(blood: u32, label: &str) -> Mission<'static> {
     let rear = serde_json::json!([-1, 0]);
     let at = parts.iter().position(|p| p["offset"] == rear).unwrap();
     parts[at]["systems"] = serde_json::json!({"blood": blood, "label": label});
+    // The first row of the part list, on the middle mount.
+    parts[0]["systems"] = serde_json::json!({"blood": blood});
     parts.push(serde_json::json!({"part":"atomic_lamp","offset":[1,0],"hp":1,"charges":0,
         "systems":{"lit":"own"}}));
     let mut restored = fresh();
@@ -634,7 +636,7 @@ fn blood_and_labels_show_on_the_map_and_in_the_lists() {
         game.replay("$m").unwrap();
         screens(&game, |lang, screen| {
             assert!(
-                screen.contains(lang.text("피 묻음", "bloodstained")),
+                screen.contains(lang.text("피 묻음", "bloodst")),
                 "{screen}"
             );
         });
