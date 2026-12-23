@@ -546,3 +546,6 @@ mod outcome;
 mod held_parts;
 #[path = "crafting/learning.rs"]
 mod learning;
+
+#[path = "crafting/salvage.rs"]
+mod salvage;

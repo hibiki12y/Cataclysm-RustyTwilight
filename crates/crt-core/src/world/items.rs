@@ -11,6 +11,7 @@ mod combat_tools;
 mod commerce;
 mod crafting;
 pub(in crate::world) use crafting::Unfinished;
+pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
 mod durability;
 mod fire;
 mod firing;

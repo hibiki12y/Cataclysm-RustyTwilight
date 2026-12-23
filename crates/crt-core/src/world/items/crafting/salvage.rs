@@ -1,1 +1,602 @@
-//! Planned for the package `items-salvage`.
+//! Cutting items into their materials: BN's `salvage.cpp` as two jobs.
+//! `cut_up` takes one item and `cut_up_all` what lies on the own square.
+//! Both are lost when something interrupts them, as `no_resume` of
+//! ACT_LONGSALVAGE says, and the items stay whole.
+
+use std::collections::BTreeMap;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{Item, World};
+use crate::{
+    crafting::salvage::{loss, SalvageCatalog},
+    gates,
+    work::{Choice, Finish, Flow, Interruption, Job, Pace, Plan, Target, Words, Work, Worker},
+    Direction, Point,
+};
+
+const ACTIVITY: &str = "ACT_LONGSALVAGE";
+/// The longest list of one job.
+const MOST_QUEUE: usize = 4096;
+
+/// What `cut_up_all` remembers: the items that are left, the first in work.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Queue {
+    queue: Vec<u64>,
+}
+
+/// One item, from the salvage menu of BN.
+pub(in crate::world) const CUT_UP: Job = Job {
+    id: "cut_up",
+    wave: gates::ITEMS_SALVAGE,
+    name: ("재료로 자르기", "Salvage"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| match (worker, target) {
+        (Worker::Survivor, &Target::Item(id)) => world.salvage_line(id).into_iter().collect(),
+        _ => Vec::new(),
+    },
+    plan: |world, order| {
+        let Target::Item(id) = order.target else {
+            return Err(missing());
+        };
+        if let Some(why) = world.salvage_denial(id, &world.salvage_tools()) {
+            return Err(why);
+        }
+        Ok(Plan {
+            moves: world.salvage_moves(id),
+            note: Some(world.salvage_note(id)),
+        })
+    },
+    start: |world, work| {
+        if let Target::Item(id) = work.order.target {
+            world.items.isolate(id);
+        }
+        Ok(())
+    },
+    ready: |world, work| match work.order.target {
+        Target::Item(id) => world.salvage_fault(id).map_or(Ok(()), Err),
+        _ => Err(missing()),
+    },
+    pace: |world, work| {
+        let item = match work.order.target {
+            Target::Item(id) => Some(id),
+            _ => None,
+        };
+        world.salvage_pace(item, work.order.worker)
+    },
+    finish: |world, work| {
+        let Target::Item(id) = work.order.target else {
+            anyhow::bail!("only an item can be cut up");
+        };
+        let mut said = world.cut_up(id, work)?;
+        said.push(done());
+        Ok(Finish { said, next: None })
+    },
+    ..Job::PLAIN
+};
+
+/// "Salvage everything" of BN's butcher menu: its own square alone.
+pub(in crate::world) const CUT_UP_ALL: Job = Job {
+    id: "cut_up_all",
+    wave: gates::ITEMS_SALVAGE,
+    name: ("모두 재료로 자르기", "Salvage everything"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| {
+        if worker != Worker::Survivor || *target != Target::Square(world.player) {
+            return Vec::new();
+        }
+        let n = world.salvage_queue(world.player).len();
+        (n > 1)
+            .then(|| Choice {
+                label: Some(Words::new(format!("물품 {n}개"), format!("{n} items"))),
+                ..Choice::default()
+            })
+            .into_iter()
+            .collect()
+    },
+    plan: |world, order| {
+        if order.target != Target::Square(world.player) {
+            return Err(missing());
+        }
+        if let Some(why) = world.salvage_seat() {
+            return Err(why);
+        }
+        if world.training().is_some_and(|t| t.effective_morale() < -50) {
+            return Err(Words::new(
+                "그럴 기분이 아닙니다.",
+                "You are not in the mood and the prospect of work stops you before you begin.",
+            ));
+        }
+        let queue = world.salvage_queue(world.player);
+        let Some(&first) = queue.first() else {
+            return Err(Words::new(
+                "자를 물품이 없습니다.",
+                "You have nothing to salvage.",
+            ));
+        };
+        let seconds: u64 = queue
+            .iter()
+            .map(|&id| u64::from(world.salvage_moves(id)))
+            .sum::<u64>()
+            / 100;
+        let n = queue.len();
+        Ok(Plan {
+            moves: world.salvage_moves(first),
+            note: Some(Words::new(
+                format!("물품 {n}개를 차례로 자릅니다. 모두 {seconds}초."),
+                format!("Salvages {n} items in turn, {seconds} s in all."),
+            )),
+        })
+    },
+    start: |world, work| {
+        let queue = world.salvage_queue(world.player);
+        for &id in &queue {
+            world.items.isolate(id);
+        }
+        work.notes = serde_json::to_value(Queue { queue })?;
+        Ok(())
+    },
+    ready: |world, _| world.salvage_seat().map_or(Ok(()), Err),
+    pace: |world, work| world.salvage_pace(current(work), work.order.worker),
+    turn: |world, work| {
+        let gone = current(work).map_or(true, |id| world.salvage_fault(id).is_some());
+        Ok(if gone { Flow::Done } else { Flow::Go })
+    },
+    finish: |world, work| {
+        let mut queue = serde_json::from_value::<Queue>(work.notes.take())?.queue;
+        ensure!(!queue.is_empty(), "an empty list of items");
+        let id = queue.remove(0);
+        let mut said = if world.salvage_fault(id).is_none() {
+            world.cut_up(id, work)?
+        } else {
+            Vec::new()
+        };
+        queue.retain(|&id| world.salvage_fault(id).is_none());
+        let next = queue.first().map(|&id| world.salvage_moves(id));
+        if next.is_none() {
+            said.push(done());
+        }
+        work.notes = serde_json::to_value(Queue { queue })?;
+        Ok(Finish { said, next })
+    },
+    check: |world, work| {
+        ensure!(
+            matches!(work.order.target, Target::Square(_)) && work.order.pick.is_empty(),
+            "salvage of a whole square"
+        );
+        let queue = Queue::deserialize(&work.notes)?.queue;
+        ensure!(
+            (1..=MOST_QUEUE).contains(&queue.len()) && queue.windows(2).all(|w| w[0] < w[1]),
+            "invalid list of items to cut"
+        );
+        ensure!(
+            queue[0] > 0 && queue[queue.len() - 1] <= world.items.last_id,
+            "unknown item in the list"
+        );
+        Ok(())
+    },
+    ..Job::PLAIN
+};
+
+fn current(work: &Work) -> Option<u64> {
+    work.notes["queue"][0].as_u64()
+}
+
+fn missing() -> Words {
+    Words::new("그 물품이 없습니다.", "You do not have that item.")
+}
+
+fn done() -> Words {
+    Words::new("자르기를 마쳤습니다.", "You finish salvaging.")
+}
+
+/// Tools in reach and on the body, by kind.
+struct Tools(BTreeMap<Item, u32>);
+
+impl World<'_> {
+    fn salvage_rules(&self) -> Option<&SalvageCatalog> {
+        self.map.catalog().salvage_catalog().ok()
+    }
+
+    /// Whether the item can be cut at all: BN's `item::is_salvageable`.
+    fn salvageable(&self, id: u64, kind: Item) -> bool {
+        let Some((rules, def)) = self.salvage_rules().zip(self.item_definition(kind)) else {
+            return false;
+        };
+        def.materials.iter().any(|m| rules.cuttable(m).is_some())
+            && !def.flags.contains("NO_SALVAGE")
+            && self.conjured_seconds(id).is_none()
+    }
+
+    fn salvage_weight(&self, id: u64) -> u64 {
+        self.instance(id).map_or(0, |it| self.dimensions(it).0)
+    }
+
+    fn unit_weight(&self) -> impl Fn(&str) -> Option<u64> + '_ {
+        let data = self.map.catalog();
+        move |name| {
+            let def = data.item_definition(name)?;
+            u64::try_from(def.weight_mg).ok()
+        }
+    }
+
+    /// The exact yield of the item as it is now.
+    fn salvage_yields(&self, id: u64) -> BTreeMap<String, f32> {
+        let Some(it) = self.instance(id) else {
+            return BTreeMap::new();
+        };
+        let Some((rules, def)) = self.salvage_rules().zip(self.item_definition(it.kind)) else {
+            return BTreeMap::new();
+        };
+        let materials = def.materials.iter().map(String::as_str);
+        rules.yields(materials, self.dimensions(it).0, self.unit_weight())
+    }
+
+    fn salvage_moves(&self, id: u64) -> u32 {
+        let moves = || {
+            let it = self.instance(id)?;
+            let def = self.item_definition(it.kind)?;
+            let materials = def.materials.iter().map(String::as_str);
+            Some(
+                self.salvage_rules()?
+                    .moves(materials, self.salvage_weight(id)),
+            )
+        };
+        moves().unwrap_or(0).max(1)
+    }
+
+    fn salvage_pace(&self, item: Option<u64>, worker: Worker) -> Pace {
+        let bulk = item
+            .and_then(|id| self.instance(id))
+            .map(|it| self.dimensions(it));
+        self.benched_pace(ACTIVITY, worker, bulk)
+    }
+
+    /// BN refuses the driver and the rider.
+    fn salvage_seat(&self) -> Option<Words> {
+        if self.is_riding() {
+            return Some(Words::new(
+                "탈것에 탄 채로는 자를 수 없습니다.",
+                "You can't salvage items while you're riding.",
+            ));
+        }
+        self.boarded_vehicle()
+            .is_some_and(|v| v.speed != 0)
+            .then(|| {
+                Words::new(
+                    "운전 중에는 자를 수 없습니다.",
+                    "You can't salvage items while driving.",
+                )
+            })
+    }
+
+    /// Why the item cannot be cut, apart from the tools: BN looks for them
+    /// only when the work is ordered.
+    fn salvage_fault(&self, id: u64) -> Option<Words> {
+        if let Some(why) = self.salvage_seat() {
+            return Some(why);
+        }
+        let held = self
+            .instance(id)
+            .filter(|it| it.position.map_or(true, |p| self.can_access_items(p)));
+        let Some(it) = held else {
+            return Some(missing());
+        };
+        if !self.salvageable(id, it.kind) {
+            return Some(Words::new(
+                "그 물품에서는 아무 재료도 나오지 않습니다.",
+                "Can't salvage anything from that.",
+            ));
+        }
+        if self.salvage_filled(id, it.kind) {
+            return Some(Words::new(
+                "먼저 속을 비우세요.",
+                "Please empty it before salvaging it.",
+            ));
+        }
+        let def = self.item_definition(it.kind)?;
+        let least = self.salvage_rules()?.least_weight(
+            def.materials.iter().map(String::as_str),
+            self.unit_weight(),
+        );
+        if least.is_some_and(|least| self.dimensions(it).0 < least) {
+            return Some(Words::new(
+                "너무 작아서 재료가 나오지 않습니다.",
+                "It is too small to salvage any material from.",
+            ));
+        }
+        self.salvage_room(id)
+    }
+
+    /// What BN counts as content: things, liquid and a magazine. Rounds in a
+    /// gun are charges to BN and come back. CRT does not know the kind of
+    /// other charges in a tool, so those must be used up first.
+    fn salvage_filled(&self, id: u64, kind: Item) -> bool {
+        let data = self.map.catalog();
+        let Some(def) = self.item_definition(kind) else {
+            return false;
+        };
+        self.holds_items(id)
+            || self.items.ammo.installed.contains_key(&id)
+            || self.items.ammo.loads.contains_key(&id) && data.magazine_stats(kind).is_some()
+            || self.battery(id).is_some_and(|b| b.charges > 0)
+            || !def.battery_powered
+                && !def.flags.contains("NO_UNLOAD")
+                && self.tool_charges(id).is_some_and(|n| n > 0)
+    }
+
+    /// Whether the products can be made.
+    fn salvage_room(&self, id: u64) -> Option<Words> {
+        if self.salvage_square().is_none() {
+            return Some(Words::new(
+                "재료를 놓을 자리가 없습니다.",
+                "There is no space for the materials.",
+            ));
+        }
+        let data = self.map.catalog();
+        let too_many = self.salvage_yields(id).iter().any(|(name, amount)| {
+            let held = data
+                .item_kind(name)
+                .and_then(|kind| self.items.quantities.get(&kind))
+                .map_or(0, |q| q.total);
+            f64::from(held) + f64::from(amount.floor()) > f64::from(u16::MAX)
+        });
+        too_many.then(|| {
+            Words::new(
+                "재료가 너무 많이 나와 자를 수 없습니다.",
+                "That would give too many materials.",
+            )
+        })
+    }
+
+    fn salvage_square(&self) -> Option<Point> {
+        std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&p| self.can_drop_at(p))
+    }
+
+    fn salvage_tools(&self) -> Tools {
+        let mut tools = BTreeMap::new();
+        for it in self.instances() {
+            if it.position.map_or(true, |p| self.can_access_items(p)) {
+                *tools.entry(it.kind).or_default() += 1;
+            }
+        }
+        Tools(tools)
+    }
+
+    /// One material with one tool of any level is enough, and the item is no
+    /// tool for itself.
+    fn has_salvage_tool(&self, kind: Item, tools: &Tools) -> bool {
+        let Some((rules, def)) = self.salvage_rules().zip(self.item_definition(kind)) else {
+            return false;
+        };
+        let recipes = self.map.catalog().recipe_catalog().ok();
+        def.materials
+            .iter()
+            .filter_map(|m| rules.cuttable(m))
+            .flat_map(|scrap| &scrap.qualities)
+            .any(|quality| {
+                self.implant_quality(Worker::Survivor, quality).is_some()
+                    || recipes.is_some_and(|recipes| {
+                        tools.0.iter().any(|(&tool, &count)| {
+                            count > u32::from(tool == kind)
+                                && recipes.quality(self.item_id(tool), quality).is_some()
+                        })
+                    })
+            })
+    }
+
+    /// BN's `try_salvage`.
+    fn salvage_denial(&self, id: u64, tools: &Tools) -> Option<Words> {
+        if let Some(why) = self.salvage_fault(id) {
+            return Some(why);
+        }
+        let kind = self.instance(id)?.kind;
+        (!self.has_salvage_tool(kind, tools)).then(|| {
+            Words::new(
+                "이 재료를 자를 도구가 없습니다.",
+                "You lack proper tools to salvage any material from it.",
+            )
+        })
+    }
+
+    fn salvage_line(&self, id: u64) -> Option<Choice> {
+        let it = self.instance(id)?;
+        if !self.salvageable(id, it.kind) {
+            return None;
+        }
+        let name = &self.item_definition(it.kind)?.name;
+        let (ko, en) = if !it.equipped {
+            ("", "")
+        } else if self.weapon_instance() == Some(id) {
+            (" (들고 있음)", " (wielded)")
+        } else {
+            (" (입고 있음)", " (worn)")
+        };
+        Some(Choice {
+            label: Some(Words::new(format!("{name}{ko}"), format!("{name}{en}"))),
+            ..Choice::default()
+        })
+    }
+
+    /// What BN asks before it starts: the yield, and that the item is worn,
+    /// wielded or could be disassembled. Ordering the line is the yes.
+    fn salvage_note(&self, id: u64) -> Words {
+        let data = self.map.catalog();
+        let parts: Vec<String> = self
+            .salvage_yields(id)
+            .into_iter()
+            .filter(|(_, n)| n.floor() > 0.0)
+            .filter_map(|(name, n)| {
+                let def = data.item_definition(&name)?;
+                Some(format!("{} {}", n.floor() as u32, def.name))
+            })
+            .collect();
+        let list = parts.join(", ");
+        let mut note = if list.is_empty() {
+            Words::new("남는 재료가 없습니다.", "Yields nothing.")
+        } else {
+            Words::new(format!("재료: {list}."), format!("Yields up to {list}."))
+        };
+        let mut add = |ko: &str, en: &str| {
+            note.ko = format!("{} {ko}", note.ko);
+            note.en = format!("{} {en}", note.en);
+        };
+        if let Some(it) = self.instance(id) {
+            if self.weapon_instance() == Some(id) {
+                add("들고 있는 물품입니다.", "You are wielding that.");
+            } else if it.equipped {
+                add("입고 있는 물품입니다.", "You're wearing that.");
+            }
+            let taken_apart = data
+                .recipe_catalog()
+                .is_ok_and(|r| r.disassembly(self.item_id(it.kind)).is_some());
+            if taken_apart {
+                add("분해할 수도 있습니다.", "It could be disassembled instead.");
+            }
+        }
+        note
+    }
+
+    /// The items on a square that pass `try_salvage`, by id.
+    fn salvage_queue(&self, at: Point) -> Vec<u64> {
+        let mut tools = None;
+        let mut queue: Vec<u64> = self
+            .instances()
+            .filter(|it| it.position == Some(at) && self.salvageable(it.id, it.kind))
+            .map(|it| it.id)
+            .filter(|&id| {
+                let tools = tools.get_or_insert_with(|| self.salvage_tools());
+                self.salvage_denial(id, tools).is_none()
+            })
+            .collect();
+        queue.sort_unstable();
+        queue.truncate(MOST_QUEUE);
+        queue
+    }
+
+    /// BN's `remove_ammo`: parts of a gun that come off and rounds in it go
+    /// back to the survivor, or to the floor if he cannot carry them.
+    fn salvage_unload(&mut self, id: u64, square: Point) -> Result<()> {
+        let kind = self.instance(id).context("missing item")?.kind;
+        let removable: Vec<u64> = self
+            .items
+            .ammo
+            .mods
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter(|part| {
+                !self
+                    .item_definition(part.batch.kind)
+                    .is_some_and(|d| d.flags.contains("IRREMOVABLE"))
+            })
+            .map(|part| part.id)
+            .collect();
+        for part_id in removable {
+            let parts = self.items.ammo.mods.get_mut(&id).context("fitted parts")?;
+            let index = parts.iter().position(|p| p.id == part_id);
+            let mut part = parts.remove(index.context("fitted part")?);
+            if parts.is_empty() {
+                self.items.ammo.mods.remove(&id);
+            }
+            let def = self.item_definition(part.batch.kind).context("gun part")?;
+            let position = self
+                .return_location(def.volume_for(1))
+                .unwrap_or(Some(square));
+            let part_kind = part.batch.kind;
+            part.batch.position = position;
+            self.items.batches.insert(part_id, part.batch);
+            if let Some(pos) = position {
+                self.items.add_ground(pos, part_kind, 1);
+            } else {
+                self.items
+                    .quantities
+                    .get_mut(&part_kind)
+                    .context("fitted part")?
+                    .carried += 1;
+            }
+        }
+        let def = self.item_definition(kind).context("missing item")?;
+        if def.flags.contains("NO_UNLOAD") {
+            return Ok(());
+        }
+        let cells = def.battery_powered;
+        if let Some(load) = self.items.ammo.loads.remove(&id) {
+            let round = self.item_definition(load.ammo).context("round")?;
+            let position = self
+                .return_location(round.volume_for(load.rounds))
+                .unwrap_or(Some(square));
+            let pack = self.insert_items(load.ammo, 1, position)?;
+            self.items.portions.insert(pack, load.rounds);
+        }
+        let charges = self.tool_charges(id).unwrap_or(0);
+        if cells && charges > 0 && self.map.catalog().item_kind("battery").is_some() {
+            let charges = charges.min(u16::MAX.into());
+            self.make_aged_product("battery", charges, square, None, 0, &mut Vec::new())?;
+        }
+        Ok(())
+    }
+
+    /// Take the item out of the world, worn or wielded too.
+    fn salvage_remove(&mut self, id: u64) {
+        let Some(it) = self.instance(id) else {
+            return;
+        };
+        if it.kind == Item::Bandage {
+            self.consume_material(id, it.count);
+            self.invalidate_visibility();
+        } else {
+            self.dismiss_item(id);
+        }
+    }
+
+    /// BN's `complete_salvage`.
+    fn cut_up(&mut self, id: u64, work: &mut Work) -> Result<Vec<Words>> {
+        let (_, batch) = self.items.batch(id).context("missing item")?;
+        let (kind, damage) = (batch.kind, batch.damage);
+        let name = self.item_definition(kind).context("item")?.name.clone();
+        let level = crate::catalog::damage_level(damage, self.repair_limit(kind));
+        let skill = self.skill("fabrication");
+        let dexterity = self.spell_survivor().map_or(8, |s| s.dexterity);
+        let lost = loss(skill, dexterity, level, &mut work.rolls);
+        self.practice("fabrication", lost.practice, 1);
+        let mut said = Vec::new();
+        let now = self.skill("fabrication");
+        if now > skill {
+            said.push(Words::new(
+                format!("제작 기술이 {now}이 되었습니다."),
+                format!("Your skill in fabrication has increased to {now}!"),
+            ));
+        }
+        let square = self.salvage_square().context("no space for materials")?;
+        self.salvage_unload(id, square)?;
+        let yields = self.salvage_yields(id);
+        self.salvage_remove(id);
+        for (product, amount) in yields {
+            let def = self.map.catalog().item_definition(&product);
+            let made = def.context("unknown product")?.name.clone();
+            let n = (lost.factor * amount).floor() as u32;
+            if n > 0 {
+                self.make_aged_product(&product, n, square, None, 0, &mut Vec::new())?;
+                said.push(Words::new(
+                    format!("{name}: {made} {n}개를 건졌습니다."),
+                    format!("Salvaged {n} {made} from the {name}."),
+                ));
+            } else {
+                said.push(Words::new(
+                    format!("{name}: {made}은(는) 건지지 못했습니다."),
+                    format!("Could not salvage a {made}."),
+                ));
+            }
+        }
+        Ok(said)
+    }
+}

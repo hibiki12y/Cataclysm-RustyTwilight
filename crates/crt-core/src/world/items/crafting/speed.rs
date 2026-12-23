@@ -236,6 +236,22 @@ impl World<'_> {
         other.map_or(best, |bench| (WorkPlace::Bench, loaded(bench)))
     }
 
+    /// BN's `find_best_bench` of a timed activity: the best of the ground, the
+    /// hands and each bench in reach, all with the real load.
+    pub(in crate::world) fn best_bench(&self, mass_mg: u64, volume_ml: u64) -> f32 {
+        let benches = self.map().catalog().benches();
+        std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .flat_map(|p| self.benches_at(p))
+            .chain([&benches.ground, &benches.hands])
+            .map(|bench| bench.speed(mass_mg, volume_ml))
+            .fold(0., f32::max)
+    }
+
     fn benches_at(&self, p: Point) -> impl Iterator<Item = &crate::catalog::Workbench> + '_ {
         let benches = self.map().catalog().benches();
         let furniture = self

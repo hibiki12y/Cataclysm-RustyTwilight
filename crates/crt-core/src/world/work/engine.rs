@@ -310,7 +310,7 @@ impl World<'_> {
     }
 
     /// The level of a quality among the implants.
-    fn implant_quality(&self, worker: Worker, quality: &str) -> Option<i16> {
+    pub(in crate::world) fn implant_quality(&self, worker: Worker, quality: &str) -> Option<i16> {
         let recipes = self.map.catalog().recipe_catalog().ok()?;
         self.implant_tools(worker)
             .filter_map(|item| recipes.quality(item, quality))
@@ -500,6 +500,17 @@ impl World<'_> {
     /// BN's `activity_speed` for one of its activities and a worker. Fixed,
     /// because the speed of the worker is already in the number.
     pub(super) fn bn_pace(&self, activity: &str, worker: Worker) -> Pace {
+        self.benched_pace(activity, worker, None)
+    }
+
+    /// [`Self::bn_pace`] for work on something of this mass and volume, which
+    /// a workbench in reach may carry better than the hands.
+    pub(in crate::world) fn benched_pace(
+        &self,
+        activity: &str,
+        worker: Worker,
+        bulk: Option<(u64, u64)>,
+    ) -> Pace {
         let Some(rule) = self.map.catalog().activity_rule(activity) else {
             return Pace::Worker(100);
         };
@@ -546,9 +557,11 @@ impl World<'_> {
         };
         let morale = self.training().map_or(0, |t| t.effective_morale());
         let needs_light = rule.light && survivor;
+        let bench = bulk.map_or(1., |(mass, volume)| self.best_bench(mass, volume));
         Pace::Fixed(pace::rate(
             rule,
             &pace::Hand {
+                bench,
                 speed: self.worker_speed(worker),
                 vision: if needs_light { self.fine_vision() } else { 1. },
                 morale: if survivor { i32::from(morale) } else { 0 },
