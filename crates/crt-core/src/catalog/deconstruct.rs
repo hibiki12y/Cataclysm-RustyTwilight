@@ -34,7 +34,8 @@ pub struct Deconstruct {
 }
 
 /// C++ handlers of BN that a construction can name. A package that adds one
-/// appends its row and its variant.
+/// appends its row and its variant. Reading and completion both match on the
+/// variant, so a new one does not compile without its own code for each.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum Special {
     TakeApart,
@@ -103,14 +104,19 @@ impl Takedowns {
                 .insert(id.clone(), ExcludedBuild { id, handler });
             return Ok(());
         };
+        // BN `construction::load` refuses a result for this handler alone.
         ensure!(
-            raw.get("post_terrain").is_none() && raw.get("post_furniture").is_none(),
-            "{id}: {} cannot have a result of its own",
-            post.unwrap_or_default()
+            post != Some("done_deconstruct")
+                || raw.get("post_terrain").is_none() && raw.get("post_furniture").is_none(),
+            "{id}: done_deconstruct cannot have a result of its own"
         );
-        let plan =
-            read_takedown(&id, raw, special).with_context(|| format!("construction {id}"))?;
-        self.plans.insert(id, plan);
+        match special {
+            Special::TakeApart => {
+                let plan = read_takedown(&id, raw, special)
+                    .with_context(|| format!("construction {id}"))?;
+                self.plans.insert(id, plan);
+            }
+        }
         Ok(())
     }
 }
@@ -422,16 +428,8 @@ impl Catalog {
             hash.record(&(id, &entry.roof))?;
         }
         for name in &groups {
-            let members = self.item_groups.members(name).unwrap_or_default();
-            // A few fixed draws stand for the weights of the group.
-            for seed in 0..32 {
-                let mut budget = usize::from(u16::MAX);
-                let drawn = self
-                    .item_groups
-                    .roll(name, &mut Random(seed), &mut budget)?;
-                hash.record(&(name, seed, drawn))?;
-            }
-            items.extend(members);
+            hash.record(&(name, self.item_groups.draw_rules(name)))?;
+            items.extend(self.item_groups.members(name).unwrap_or_default());
         }
         for id in &items {
             if let Some(d) = self.item_definition(id) {
@@ -452,6 +450,7 @@ impl Catalog {
                     (
                         &d.default_container,
                         self.spawn_enabled(SpawnKind::Item, id),
+                        d.battery,
                     ),
                 ))?;
             }

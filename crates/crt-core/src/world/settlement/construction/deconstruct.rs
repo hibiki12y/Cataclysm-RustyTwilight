@@ -16,7 +16,7 @@ use crate::{
     overmap::{LevelCoord, Vertical},
     random::Random,
     world::{gates, items::ItemDrop, senses::square},
-    Cell, Deconstruct, Definition, Point, Takedown,
+    Cell, Deconstruct, Definition, Point, Special, Takedown,
 };
 
 /// BN `OVERMAP_DEPTH`.
@@ -68,6 +68,8 @@ pub struct Piece {
     pub id: String,
     /// Pieces, or charges of a stack.
     pub amount: u32,
+    /// It lies on a floor above the worker.
+    pub above: bool,
 }
 
 /// What the completion of a take-apart job did.
@@ -215,11 +217,10 @@ impl<'a> World<'a> {
     }
 
     fn takedown_column(&self, zone: &str, p: Point) -> Result<()> {
+        // A square that BN never saved cannot be taken apart or seen.
         let cell = self.zone_map(zone).and_then(|m| m.resident(p));
-        let above = cell
-            .and_then(|c| self.takedown_block(c))
-            .is_some_and(|b| b.above);
-        if above {
+        let cell = cell.ok_or(TakedownBlock::UpperFloorUnseen)?;
+        if self.takedown_block(cell).is_some_and(|b| b.above) {
             if let Some(upper) = self.takedown_above(zone)? {
                 self.takedown_column(&upper, p)?;
             }
@@ -315,28 +316,38 @@ impl<'a> World<'a> {
         self.map.catalog().terrain(id)
     }
 
-    /// Refuse if a square that loses its floor holds something that stays.
+    /// Refuse if a square that loses its floor or closes holds something
+    /// that stays.
     pub(in crate::world::settlement) fn takedown_held(&self, p: Point) -> Result<()> {
         for (zone, _, new) in self.takedown_changes(p) {
-            if !new.terrain.flags.contains("NO_FLOOR") || self.level_of(&zone) == 0 {
+            let floorless = new.terrain.flags.contains("NO_FLOOR") && self.level_of(&zone) != 0;
+            if !floorless && new.move_cost().is_some() {
                 continue;
             }
-            let Some(below) = self.floor_beside(&zone, Vertical::Down) else {
-                continue;
-            };
-            let (landing, _) = self.footing_below(&Spot { zone: below, at: p });
+            let landing = floorless
+                .then(|| self.floor_beside(&zone, Vertical::Down))
+                .flatten()
+                .map(|below| self.footing_below(&Spot { zone: below, at: p }).0);
             let parked = self.zones.parked.get(&zone);
             let stuck = self.actors(&zone).iter().any(|m| {
-                m.position == p && !(parked.is_some() && self.can_drop(m, &zone, &landing))
+                m.position == p
+                    && !(parked.is_some()
+                        && landing
+                            .as_ref()
+                            .is_some_and(|to| self.can_drop(m, &zone, to)))
             });
             let held = self.npc_in_zone(&zone, p).is_some()
                 || self.vehicle_in_zone(&zone, p).is_some()
                 || self.camps().any(|c| c.zone == zone && c.position == p)
-                || !self.bodies_can_fall(&zone, p)
+                || landing.as_ref().is_some_and(|to| {
+                    // Nothing can fall onto a square that BN never saved.
+                    self.cell_at(to).is_none() || !self.bodies_can_fall(&zone, p)
+                })
                 || stuck
                 || parked
                     .is_some_and(|z| z.player == p && self.takedown_refuge(&zone, p).is_none());
-            if held {
+            // The active square is the work site, which the caller has checked.
+            if held && (floorless || zone != self.active_zone()) {
                 return Err(TakedownBlock::Held.into());
             }
         }
@@ -481,6 +492,12 @@ impl<'a> World<'a> {
     /// BN only in their order: the upper square before the lower one, on each
     /// square the rows of the collection, then the neighbor, the falls last.
     pub(crate) fn take_apart(&mut self, p: Point, plan: &Takedown) -> Result<Takedowned> {
+        match plan.special {
+            Special::TakeApart => self.done_deconstruct(p, plan),
+        }
+    }
+
+    fn done_deconstruct(&mut self, p: Point, plan: &Takedown) -> Result<Takedowned> {
         for (skill, &level) in &plan.skills {
             let base = f64::from(10 + 15 * u32::from(level));
             let amount = base * (1. + f64::from(plan.duration_moves) / 60000.);
@@ -518,6 +535,10 @@ impl<'a> World<'a> {
             },
         };
         let hurts = self.settle_falls(&mut work);
+        let here = self.level_of(self.active_zone());
+        for piece in &mut work.done.pieces {
+            piece.above = self.level_of(&piece.zone) > here;
+        }
         self.settlement.as_mut().expect("settlement").rolls = work.rolls;
         self.deal(hurts);
         self.refresh_senses();
@@ -561,14 +582,22 @@ impl<'a> World<'a> {
             if let Some(below) = self.floor_beside(&spot.zone, Vertical::Down) {
                 self.record_overhead(&below, spot.at, Overhead::Open);
             }
-            let parked = self.zones.parked.get(&spot.zone);
-            if parked.is_some_and(|z| z.player == spot.at) {
-                let to = self.takedown_refuge(&spot.zone, spot.at);
-                let to = to.context("no place for the way back")?;
-                let floor = self.zones.parked.get_mut(&spot.zone).expect("parked floor");
-                std::sync::Arc::make_mut(floor).player = to;
-            }
             work.touched.push((spot.clone(), true));
+        }
+        // Whoever used a stair is parked on it, and the new tile can be air
+        // or a closed door.
+        let parked = self.zones.parked.get(&spot.zone);
+        let closed = Cell {
+            terrain,
+            furniture: None,
+        };
+        let shut = closed.move_cost().is_none()
+            || terrain.flags.contains("NO_FLOOR") && self.level_of(&spot.zone) != 0;
+        if shut && parked.is_some_and(|z| z.player == spot.at) {
+            let to = self.takedown_refuge(&spot.zone, spot.at);
+            let to = to.context("no place for the way back")?;
+            let floor = self.zones.parked.get_mut(&spot.zone).expect("parked floor");
+            std::sync::Arc::make_mut(floor).player = to;
         }
         self.shed(spot, block, work)?;
         Ok(None)
@@ -625,6 +654,7 @@ impl<'a> World<'a> {
                         at,
                         id: row.id.clone(),
                         amount,
+                        above: false,
                     });
                 }
                 _ => work.done.lost.push((row.id.clone(), amount)),

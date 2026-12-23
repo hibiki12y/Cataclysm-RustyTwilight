@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::{
-    catalog::checkout::data as checkout, character::CharacterProfile, Calendar, Map, Survivor, Wave,
+    catalog::checkout::data as checkout, character::CharacterProfile, map::NativeFloor, Calendar,
+    Map, Survivor, Wave,
 };
 
 const TARGET: Point = Point { x: 3, y: 2 };
@@ -217,19 +218,77 @@ fn experience_follows_the_plan_and_powered_furniture() {
 }
 
 /// An older campaign keeps its rules and its hash. Why: released saves must
-/// replay unchanged. How: compare the plans and the rules number with a game
-/// without any wave.
+/// replay unchanged. How: compute the rules number as 0.209.0 did, from the
+/// site and smash rules alone.
 #[test]
 fn older_games_offer_no_takedown() {
-    let old = Wave::of_release("0.209.0").unwrap();
-    let w = floor(tile("t_dirt", Some("f_chair")), Some(old));
+    let cell = tile("t_dirt", Some("f_chair"));
+    let rules = |w: &World<'_>| w.settlement.as_ref().unwrap().rules;
+    let data = checkout();
+    let released = data
+        .smash_hash(data.site_hash(Calendar::default()).unwrap())
+        .unwrap();
+    let w = floor(cell, Some(Wave::of_release("0.209.0").unwrap()));
+    assert_eq!(rules(&w), released);
     assert!(w.takedown_here(TARGET).is_none());
     assert!(w.takedown_plan("constr_deconstruct").is_none());
-    let new = floor(tile("t_dirt", Some("f_chair")), Some(Wave::CURRENT));
+    let new = floor(cell, Some(Wave::CURRENT));
+    assert_eq!(rules(&new), data.takedown_hash(released).unwrap());
+    assert_ne!(rules(&new), released);
     assert_eq!(
         new.takedown_here(TARGET).map(|p| p.id.as_str()),
         Some("constr_deconstruct")
     );
+}
+
+/// A save of an older release cannot carry an erased sign or a take-apart
+/// job. Why: its rules know neither. How: put each into a 0.209.0 save and
+/// load it.
+#[test]
+fn an_older_save_refuses_the_new_state() {
+    let old = || {
+        let mut w = floor(
+            tile("t_dirt", Some("f_sign")),
+            Some(Wave::of_release("0.209.0").unwrap()),
+        );
+        w.map.note_sign(TARGET, "old text");
+        w.set_survivor(Survivor::new(checkout())).unwrap();
+        w.enable_mobility(2).unwrap();
+        w
+    };
+    let clean = serde_json::to_value(old().snapshot().unwrap()).unwrap();
+    let load = |edit: &dyn Fn(&mut World<'static>)| {
+        let mut w = old();
+        edit(&mut w);
+        let saved = w.snapshot()?;
+        old().restore_snapshot(&saved, |_| Ok(old()))
+    };
+    load(&|_| {}).unwrap();
+    let erased = load(&|w| {
+        let zone = w.active_zone().to_owned();
+        let site = w.settlement.as_mut().unwrap().zones.get_mut(&zone).unwrap();
+        site.erased.insert(u32::from(TARGET.y * SIDE + TARGET.x));
+    });
+    let error = format!("{:#}", erased.unwrap_err());
+    assert!(error.contains("erased sign before its rules"), "{error}");
+    let job = load(&|w| {
+        w.advance_time(100).unwrap();
+        let job = BuildActivity {
+            worked: 100,
+            ..BuildActivity::new(
+                "constr_deconstruct".into(),
+                w.player,
+                TARGET,
+                w.active_zone().to_owned(),
+                120_000,
+                0,
+            )
+        };
+        w.mobility.as_mut().unwrap().job = Some(job);
+    });
+    let error = format!("{:#}", job.unwrap_err());
+    assert!(error.contains("unknown building project"), "{error}");
+    assert!(clean.to_string().find("erased").is_none());
 }
 
 /// BN reads one layer and lets the later plan of a group replace the earlier
@@ -400,4 +459,330 @@ fn a_reload_does_not_bring_a_taken_sign_back() {
         .map
         .rebuild_tile(TARGET, tile("t_dirt", Some("f_sign")));
     assert!(fresh.map.sign_at(TARGET).is_none());
+}
+
+/// A game in which the construction of `plan` can be done by hand: skills of
+/// the plan's own levels, senses, work in steps and a kit on the floor.
+fn workshop(cell: Cell<'static>, plan: &Takedown, kit: &[(&str, u32)]) -> World<'static> {
+    let data = checkout();
+    let survivor = Survivor::new(data);
+    let mut profile = CharacterProfile::valley(survivor, 0);
+    profile.skills = plan.skills.clone();
+    let mut cells = vec![tile("t_dirt", None); usize::from(SIDE * SIDE)];
+    cells[usize::from(TARGET.y * SIDE + TARGET.x)] = cell;
+    let map = Map::from_cells(data, SIDE, SIDE, cells);
+    let mut w = World::new(map, Point { x: 2, y: 2 }).unwrap();
+    w.set_survivor(profile.survivor(data)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_training(&profile).unwrap();
+    let calendar = Calendar::new(0, 12, 14).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    w.enable_mobility(2).unwrap();
+    let stacks: Vec<_> = kit
+        .iter()
+        .map(|&(id, charges)| StartingItem {
+            id: id.to_owned(),
+            count: 1,
+            charges: (charges > 0).then_some(charges),
+            ..Default::default()
+        })
+        .collect();
+    w.place_bn_stack(w.player, &stacks).unwrap();
+    w
+}
+
+const KIT: &[(&str, u32)] = &[
+    ("crowbar", 0),
+    ("screwdriver", 0),
+    ("screwdriver_set", 0),
+    ("toolbox", 0),
+    ("large_repairkit", 0),
+    ("hacksaw", 0),
+    ("chisel", 0),
+    ("hammer_sledge", 0),
+    ("voltmeter", 0),
+    ("anbc_suit", 0),
+    ("welding_mask", 0),
+    // Electric tools draw from a loose cell, as in the other constructions.
+    ("welder", 0),
+    ("angle_grinder", 0),
+    ("medium_battery_cell", 500),
+];
+
+/// The first tile of the BN data on which `takedown_here` offers each plan.
+fn targets() -> BTreeMap<&'static str, Cell<'static>> {
+    let data = checkout();
+    let furniture = data
+        .furnishings()
+        .map(|d| tile("t_dirt", Some(d.id.as_str())));
+    let terrain = data.terrains().map(|d| tile(d.id.as_str(), None));
+    let mut used = BTreeMap::new();
+    for cell in furniture.chain(terrain) {
+        let w = floor(cell, Some(Wave::CURRENT));
+        if let Some(found) = w.takedown_here(TARGET) {
+            used.entry(found.id.as_str()).or_insert(cell);
+        }
+    }
+    used
+}
+
+/// All 41 plans that BN can start run through the public call with their
+/// skills, tools and light. Why: a plan whose requirements never resolve
+/// would be offered and never work. How: one game for each plan.
+#[test]
+fn every_plan_runs_through_the_public_call() {
+    let data = checkout();
+    let recipes = data.recipe_catalog().unwrap();
+    let used = targets();
+    assert_eq!(used.len(), 41);
+    let mut failures = Vec::new();
+    for (id, cell) in used {
+        let plan = plan(id);
+        // A stair needs the floor above it, which its own test has.
+        let block = match cell.furniture {
+            Some(f) => data.furniture_takedown(&f.id),
+            None => data.terrain_takedown(&cell.terrain.id),
+        };
+        assert!(!block.unwrap().above, "{id}");
+        let mut w = workshop(cell, plan, KIT);
+        let done = w.construct_for(TARGET, id, &plan.skills, recipes, u32::MAX);
+        match done {
+            Ok(done) if done.completed && done.takedown.as_ref().unwrap().failed.is_none() => {}
+            other => failures.push(format!("{id}: {other:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// BN gives `(10 + 15 level) (1 + time / 10 min)` for each skill of the plan,
+/// capped at `int(1.25 level)`. Why: the acceptance names the experience of
+/// all plans. How: give the same awards by hand to a copy of the training and
+/// compare, at the level of the plan and one above the cap.
+#[test]
+fn every_plan_gives_the_experience_of_bn() {
+    let mut several = false;
+    for (id, cell) in targets() {
+        let plan = plan(id);
+        several |= plan.skills.len() > 1;
+        for past_cap in [false, true] {
+            let mut own = plan.clone();
+            if past_cap {
+                for level in own.skills.values_mut() {
+                    *level = (f64::from(*level) * 1.25) as u8 + 1;
+                }
+            }
+            let mut w = workshop(cell, &own, &[]);
+            let mut expected = w.training().unwrap().clone();
+            for (skill, &level) in &plan.skills {
+                let amount = f64::from(10 + 15 * u32::from(level))
+                    * (1. + f64::from(plan.duration_moves) / 60000.);
+                let cap = (f64::from(level) * 1.25) as u8;
+                let earned = expected.gain(skill, amount as u32, cap);
+                // BN trains no skill past 10.
+                let none = past_cap || level >= 10;
+                assert_eq!(earned == 0, none, "{id} {skill}");
+            }
+            if cell.furniture.is_some_and(|f| f.site.powered) {
+                expected.gain("electronics", 20, 4);
+            }
+            w.take_apart(TARGET, plan).unwrap();
+            assert_eq!(w.training(), Some(&expected), "{id} {past_cap}");
+        }
+    }
+    assert!(several);
+}
+
+/// The reactor and fabricator plans spend tool charges, once. Why: BN needs
+/// welding and cutting together, 120 and 200 charges. How: power a welder and
+/// an angle grinder from one cell with one charge too few, then exactly
+/// enough.
+#[test]
+fn a_charged_plan_spends_its_charges_once() {
+    let recipes = checkout().recipe_catalog().unwrap();
+    let id = "constr_remove_nanofab";
+    let plan = plan(id);
+    let cell = targets()[id];
+    let kit = |charges| {
+        let mut kit = KIT.to_vec();
+        kit.retain(|row| row.0 != "medium_battery_cell");
+        kit.push(("medium_battery_cell", charges));
+        workshop(cell, plan, &kit)
+    };
+    let mut short = kit(319);
+    let error = short.construct_for(TARGET, id, &plan.skills, recipes, 100);
+    assert!(error.is_err(), "{error:?}");
+    let mut w = kit(320);
+    let charges = |w: &World<'static>| -> u32 {
+        w.instances()
+            .filter_map(|it| w.battery(it.id))
+            .map(|b| b.charges)
+            .sum()
+    };
+    let half = plan.duration_moves / 2;
+    let first = w.construct_for(TARGET, id, &plan.skills, recipes, half);
+    assert!(!first.unwrap().completed);
+    assert_eq!(charges(&w), 320);
+    let second = w.construct_for(TARGET, id, &plan.skills, recipes, u32::MAX);
+    assert!(second.unwrap().completed);
+    assert_eq!(charges(&w), 0);
+}
+
+/// Darkness refuses the start and the resume of an ordinary plan and allows
+/// the simple one. Why: BN asks the light at both moments. How: start at
+/// midnight, and start at noon and resume at midnight.
+#[test]
+fn darkness_stops_a_start_and_a_resume() {
+    let recipes = checkout().recipe_catalog().unwrap();
+    let ordinary = plan("constr_deconstruct");
+    let cell = tile("t_dirt", Some("f_chair"));
+    let dark = |w: &mut World<'static>| w.advance_time(12 * 360_000).unwrap();
+    let work = |w: &mut World<'static>, id: &str| {
+        w.construct_for(TARGET, id, &ordinary.skills, recipes, 100)
+    };
+    let refused = |w: &mut World<'static>| {
+        let error = work(w, "constr_deconstruct").unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<TakedownBlock>(),
+            Some(&TakedownBlock::TooDark)
+        );
+    };
+    let mut night = workshop(cell, ordinary, KIT);
+    dark(&mut night);
+    refused(&mut night);
+    let sandbag = tile("t_dirt", Some("f_sandbag_wall"));
+    let mut simple = workshop(sandbag, ordinary, KIT);
+    dark(&mut simple);
+    work(&mut simple, "constr_deconstruct_simple").unwrap();
+    let mut started = workshop(cell, ordinary, KIT);
+    work(&mut started, "constr_deconstruct").unwrap();
+    assert!(started.current_build().is_some());
+    dark(&mut started);
+    refused(&mut started);
+}
+
+fn saved_floor(mut w: World<'static>, z: i32, saved: u128) -> World<'static> {
+    w.map.native = Some(std::sync::Arc::new(NativeFloor {
+        origin: [0, 0, z],
+        saved,
+        connections: [0; 6],
+        offsets: Default::default(),
+        sky: [((0, 0), [0; 12])].into(),
+    }));
+    w.map.set_elevation(z as i8);
+    w
+}
+
+/// An imported floor can leave out a part that BN never saved. A stair or a
+/// bridge with such a part above or below is refused at the start. Why: the
+/// job could never finish. How: two imported floors with an unsaved square.
+#[test]
+fn an_unsaved_square_above_or_below_refuses_the_start() {
+    let stand = Point { x: 2, y: 2 };
+    let recipes = RecipeCatalog::default();
+    let any = plan("constr_deconstruct");
+    let start = |w: &World<'static>| {
+        let error = w.takedown_start(TARGET, any, &any.skills, &recipes).err()?;
+        error.downcast_ref::<TakedownBlock>().copied()
+    };
+    let pair = |here: Cell<'static>, z: i32, other: i32, saved: u128| {
+        let mut w = saved_floor(level(here, stand), z, u128::MAX);
+        let next = saved_floor(level(tile("t_floor", None), stand), other, saved);
+        w.enter_zone("next", Some(next)).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        w
+    };
+    let stair = tile("t_wood_stairs_up", None);
+    assert_eq!(start(&pair(stair, 0, 1, u128::MAX)), None);
+    assert_eq!(
+        start(&pair(stair, 0, 1, 0)),
+        Some(TakedownBlock::UpperFloorUnseen)
+    );
+    let bridge = tile("t_airbridge_wood", None);
+    assert_eq!(start(&pair(bridge, 1, 0, u128::MAX)), None);
+    assert_eq!(start(&pair(bridge, 1, 0, 0)), Some(TakedownBlock::Held));
+}
+
+/// Three floors: the lower one, a stair and a top floor with the survivor
+/// parked on each stair.
+fn tower(lower: &'static str, upper: &'static str) -> World<'static> {
+    let stand = Point { x: 2, y: 2 };
+    let mut w = level(tile("t_floor", None), stand);
+    w.enter_zone(GROUND, Some(level(tile(lower, None), stand)))
+        .unwrap();
+    w.enter_zone(UPPER, Some(level(tile(upper, None), TARGET)))
+        .unwrap();
+    w.enter_zone(GROUND, None).unwrap();
+    w
+}
+
+/// A stair can leave a closed door where the survivor is parked, not only air.
+/// The survivor moves off it and the save loads. Why: a parked survivor inside
+/// a wall cannot be loaded. How: a half stair under an open door.
+#[test]
+fn a_door_that_closes_above_moves_the_parked_survivor() {
+    let tower = || tower("t_wood_stairs_up_half", "t_rdoor_o");
+    let mut w = tower();
+    let done = w.take_apart(TARGET, plan("constr_deconstruct")).unwrap();
+    assert_eq!(done.failed, None);
+    let upper = w.zone_map(UPPER).unwrap().resident(TARGET).unwrap();
+    assert!(upper.move_cost().is_none(), "{}", upper.terrain.id);
+    assert_ne!(w.zones.parked[UPPER].player, TARGET);
+    let saved = w.snapshot().unwrap();
+    let stand = Point { x: 2, y: 2 };
+    let mut fresh = level(tile("t_floor", None), stand);
+    fresh
+        .restore_snapshot(&saved, |id| {
+            let mut all = tower();
+            all.enter_zone(id, None).ok();
+            Ok(match id {
+                GROUND => level(tile("t_wood_stairs_up_half", None), stand),
+                UPPER => level(tile("t_rdoor_o", None), TARGET),
+                _ => level(tile("t_floor", None), stand),
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        fresh.zones.parked[UPPER].player,
+        w.zones.parked[UPPER].player
+    );
+}
+
+/// A stack of rounds above the pack size is saved and loaded without ranged
+/// combat, and a stack of anything else above its pack is refused. Why: taking
+/// a tile apart makes the first and never the second. How: 200 pebbles of a
+/// planter, then the same number written for a plank.
+#[test]
+fn only_rounds_may_exceed_a_pack_in_a_save() {
+    let cell = tile("t_dirt", Some("f_planter"));
+    let mut w = floor(cell, Some(Wave::CURRENT));
+    w.take_apart(TARGET, plan("constr_deconstruct")).unwrap();
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let load = |saved: &serde_json::Value| {
+        let saved = serde_json::from_value(saved.clone()).unwrap();
+        floor(cell, Some(Wave::CURRENT))
+            .restore_snapshot(&saved, |_| Ok(floor(cell, Some(Wave::CURRENT))))
+    };
+    load(&saved).unwrap();
+    /// Put `rounds` on the first record of a plank.
+    fn stretch(v: &mut serde_json::Value, rounds: u64) -> bool {
+        match v {
+            serde_json::Value::Object(map) => {
+                if map
+                    .get("object")
+                    .is_some_and(|object| object["kind"] == "2x4")
+                {
+                    map.insert("loose".into(), rounds.into());
+                    return true;
+                }
+                map.values_mut().any(|v| stretch(v, rounds))
+            }
+            serde_json::Value::Array(rows) => rows.iter_mut().any(|v| stretch(v, rounds)),
+            _ => false,
+        }
+    }
+    let mut broken = saved.clone();
+    assert!(stretch(&mut broken, 65535), "no plank record");
+    let error = format!("{:#}", load(&broken).unwrap_err());
+    assert!(error.contains("invalid remaining charges"), "{error}");
 }
