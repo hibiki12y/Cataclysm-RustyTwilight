@@ -722,3 +722,27 @@ fn assisted_throw_consumes_three_charges_instead_of_stamina() {
     assert!(w.survivor().unwrap().stamina >= stamina);
     assert!(w.instance(rock).unwrap().position.is_some());
 }
+
+/// A pilot's mech strikes, so the pilot learns nothing from the blows: BN
+/// Character::melee_attack returns before it trains. Step into a zombie
+/// until a blow is logged and compare all skills.
+#[test]
+fn a_mech_pilot_learns_nothing_from_the_frames_blows() {
+    let mut raw = frame("mon_mech_combat", 90001);
+    raw["active_monsters"].as_array_mut().unwrap().push(json!(
+        {"typeid":"mon_zombie","hp":80,"pos_abs":[-6,-7,0],"speed":1,"moves":0}
+    ));
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    let before = w.training().unwrap().clone();
+    assert!(w.piloting_mech());
+    assert_ne!(w.apply(Action::Step(East)), Outcome::Blocked);
+    let log = &w.combat_report().unwrap().attacks;
+    assert!(log
+        .iter()
+        .any(|a| a.attacker == Combatant::Monster("mon_mech_combat".into())));
+    let after = w.training().unwrap();
+    assert_eq!(after.practice, before.practice);
+    assert_eq!(after.skills, before.skills);
+    assert!(after.skill_gains().is_empty());
+}
