@@ -4,6 +4,7 @@ mod character;
 mod community;
 mod crafting;
 mod flames;
+mod healing;
 mod homestead;
 mod item_names;
 mod levels;

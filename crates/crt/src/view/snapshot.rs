@@ -49,6 +49,8 @@ pub(crate) struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flames: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub healing: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub trap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vehicle: Option<String>,
@@ -208,6 +210,7 @@ impl Snapshot {
             navigation: language.navigation(game),
             list: panels::current(game, language),
             flames: view.flame_line(&game.mission, 95),
+            healing: view.healing_line(&game.mission, 95),
             trap: view.trap_feedback(&game.mission, 95),
             vehicle: view.vehicle_feedback(&game.mission, 95),
         }

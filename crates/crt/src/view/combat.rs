@@ -535,6 +535,9 @@ impl View {
         if let Some(flames) = self.flame_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(flames);
         }
+        if let Some(healing) = self.healing_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(healing);
+        }
         if let Some(impact) = self.impact_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(impact);
         }
@@ -551,5 +554,28 @@ impl View {
             "P save   R restart   Q quit",
         )));
         lines
+    }
+}
+
+impl View {
+    /// BN tells of the healing that the survivor saw. The largest amount of
+    /// the last action leads and the others are counted.
+    pub(super) fn healing_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let healed = game.world.healed_monsters();
+        let most = healed.iter().max_by_key(|healed| healed.amount)?;
+        let amount = most.amount;
+        let mut tail = match (self.language, most.dark) {
+            (Language::Ko, false) => format!(": 체력을 {amount} 회복했습니다."),
+            (Language::Ko, true) => format!(": 어둠 속에서 체력을 {amount} 회복했습니다."),
+            (Language::En, false) => format!(": regenerates {amount} damage."),
+            (Language::En, true) => format!(": uses the darkness to regenerate {amount} damage."),
+        };
+        if healed.len() > 1 {
+            tail.push_str(&format!("  +{}", healed.len() - 1));
+        }
+        let who = Combatant::Monster(most.monster.clone());
+        let room = usize::from(cols).saturating_sub(2 + tail.width());
+        let name = fit_name(self.actor(game, &who), room);
+        Some(self.paint(MINT, format!("  {name}{tail}")))
     }
 }
