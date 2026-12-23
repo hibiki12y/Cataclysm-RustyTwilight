@@ -418,7 +418,7 @@ pub(super) const FINGERPICK: Job = Job {
     ..Job::PLAIN
 };
 
-fn safe_target<'a>(world: &World<'a>, worker: Worker, target: &Target) -> Option<Point> {
+fn safe_target(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
     let (at, cell) = square(world, worker, target)?;
     let safe = cell
         .furniture

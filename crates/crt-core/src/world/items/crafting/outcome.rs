@@ -918,6 +918,7 @@ mod tests {
             consumption: Consumption::default(),
             completed: false,
             outcome: None,
+            recall: None,
         };
         let mut outcome = CraftOutcome::default();
         assert!(!w

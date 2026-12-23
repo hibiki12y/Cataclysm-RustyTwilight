@@ -320,7 +320,8 @@ impl World<'_> {
         let whole = given == charges;
         let mut held = Vec::new();
         if whole {
-            for child in self.items.nested.children(id).to_vec() {
+            let inside = self.items.nested.children(id).to_vec();
+            for child in inside {
                 held.push((child, self.items.nested.remove(child)));
             }
             if self.weapon_instance() == Some(id) {

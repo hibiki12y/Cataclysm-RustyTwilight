@@ -828,10 +828,12 @@ impl<'a> World<'a> {
             self.items.native.divide(id, new_id);
             self.items.batches.insert(new_id, batch);
         } else {
-            self.items.remove_ground(from, batch.kind, u32::from(batch.count));
+            self.items
+                .remove_ground(from, batch.kind, u32::from(batch.count));
             self.items.batches.insert(id, batch);
         }
-        self.items.add_ground(to, batch.kind, u32::from(batch.count));
+        self.items
+            .add_ground(to, batch.kind, u32::from(batch.count));
         self.invalidate_visibility();
     }
 
