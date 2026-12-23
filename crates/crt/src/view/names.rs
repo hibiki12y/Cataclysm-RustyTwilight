@@ -163,8 +163,15 @@ impl View {
         })
     }
 
+    /// The conjured items that vanished and the tools that went out after
+    /// `turn`. Empty without such news.
+    pub(super) fn ended(&self, game: &Mission, turn: u64) -> String {
+        let news = [self.faded(game, turn), self.stopped(game, turn)];
+        news.into_iter().flatten().collect()
+    }
+
     /// The carried tools that went out after `turn`, the last one first.
-    pub(super) fn stopped(&self, game: &Mission, turn: u64) -> Option<String> {
+    fn stopped(&self, game: &Mission, turn: u64) -> Option<String> {
         let news = game
             .world
             .stopped_tools()
@@ -191,7 +198,7 @@ impl View {
     }
 
     /// Name the conjured items that vanished from the pack after `turn`.
-    pub(super) fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
+    fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
         let gone = game.world.faded_items().iter().filter(|it| it.0 > turn);
         let mut kinds: Vec<_> = gone.map(|it| self.item(game, it.1).1).collect();
         let name = fit_name(kinds.pop()?, 16);
