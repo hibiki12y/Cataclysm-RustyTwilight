@@ -34,7 +34,7 @@ pub struct CargoHold<'a> {
 }
 
 impl CargoHold<'_> {
-    pub(in crate::world) fn fits(&self, volume: u64) -> bool {
+    fn fits(&self, volume: u64) -> bool {
         self.working
             && self.capacity_ml > 0
             && volume <= self.capacity_ml.saturating_sub(self.used_ml)

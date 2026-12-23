@@ -214,7 +214,9 @@ impl World<'_> {
                 && self.conjured_seconds(id).is_none()
                 && !self.fuse_burning(id)
         };
-        let filled = |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges));
+        let filled = |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges, c.poison));
+        let ammo = &self.items.ammo;
+        let load = |id| ammo.loads.get(&id).map(|l| (l.ammo, l.rounds));
         x.kind == y.kind
             && self.item_units(a) == self.item_units(b)
             && x.damage == y.damage
@@ -224,9 +226,26 @@ impl World<'_> {
             && filled(x.contents) == filled(y.contents)
             && x.gas_mask.is_none()
             && y.gas_mask.is_none()
+            && load(a) == load(b)
+            && ammo.condition.get(&a) == ammo.condition.get(&b)
+            && ammo.modes.get(&a) == ammo.modes.get(&b)
             && self.items.native.same(a, b)
             && plain(a)
             && plain(b)
+    }
+
+    /// Whether `to` has room for at least a unit of one of the items `ids`.
+    pub fn transfer_fits(&self, ids: &[u64], to: TransferPlace) -> bool {
+        ids.iter().any(|&id| {
+            let units = self.item_units(id);
+            let it = Moving {
+                id,
+                want: units,
+                units,
+            };
+            self.transfer_room(&it, to)
+                .is_ok_and(|(n, _)| n == units || n > 0 && self.divisible(id))
+        })
     }
 
     /// An item on a map, in the bag or in a hold.
@@ -503,8 +522,8 @@ impl World<'_> {
     /// Put an item of the ground into the bag, without wielding or wearing it.
     fn stow(&mut self, id: u64) -> Result<()> {
         let item = self.instance(id).context("missing item")?;
+        // A transfer reports for itself, so it leaves no record of a pickup.
         self.collect(item);
-        self.note_own_pickups([id]);
         #[cfg(feature = "lua")]
         self.lua_after_item(
             crate::Action::Pickup(id),
@@ -601,6 +620,10 @@ impl World<'_> {
         let mut interrupted = false;
         let start = self.player;
         for id in ids {
+            // The time of an earlier item can end this one. BN skips it.
+            if self.stored_item(id).is_none() {
+                continue;
+            }
             let units = self.item_units(id);
             let want = units.min(amount);
             if want == 0 {
@@ -733,5 +756,123 @@ mod tests {
         assert_eq!(times, [67, 67, 66]);
         assert_eq!(charges_that_fit(100, 100, 250), 40);
         assert_eq!(charges_that_fit(0, 100, 0), u64::MAX);
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::{catalog::checkout, world::LiquidStack, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    const HERE: Point = Point { x: 1, y: 0 };
+
+    fn world() -> World<'static> {
+        let data = checkout::data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_manual_pickup(true);
+        w
+    }
+
+    /// Put one item under the survivor and return its id.
+    fn under(w: &mut World<'_>, id: &str, count: u16) -> u64 {
+        let kind = w.map.catalog().item_kind(id).unwrap();
+        let next = w.items.last_id + 1;
+        w.place_ground_stack(HERE, kind, count).unwrap();
+        next
+    }
+
+    /// A labelled item moved into the bag once left a record of a pickup that
+    /// the next load refused. Move one, save and load.
+    #[test]
+    fn a_labelled_item_stowed_by_a_transfer_loads_again() {
+        let mut w = world();
+        // An automatic pickup rule leaves the bag without a limit.
+        w.set_manual_pickup(false);
+        let rock = under(&mut w, "rock", 1);
+        w.update_item_state(rock, |s| {
+            s.vars.insert("item_label".into(), "Ada".into());
+        })
+        .unwrap();
+        let report = w.transfer(
+            TransferPlace::Ground(HERE),
+            TransferWhat::Everything,
+            TransferPlace::Bag,
+        )
+        .unwrap();
+        assert_eq!(report.moved, 1);
+        let snapshot = w.snapshot().unwrap();
+        let mut copy = world();
+        copy.set_manual_pickup(false);
+        copy.restore_snapshot(&snapshot, |_| unreachable!()).unwrap();
+        assert!(copy.instance(rock).unwrap().position.is_none());
+    }
+
+    /// Rows group items that look the same. Magazines with other rounds, guns
+    /// with other dirt or fire mode, and vessels with other poison do not.
+    #[test]
+    fn states_that_differ_give_separate_rows() {
+        let water = checkout::data().item_kind("water_clean").unwrap();
+        let load = |w: &mut World<'_>, id: u64, rounds: u16| {
+            let ammo = checkout::data().item_kind("9mm").unwrap();
+            w.items
+                .ammo
+                .loads
+                .insert(id, super::super::ammunition::Load { ammo, rounds });
+        };
+        type Change<'a> = &'a dyn Fn(&mut World<'_>, u64);
+        let poisoned = |w: &mut World<'_>, id: u64, poison: u8| {
+            let stack = LiquidStack {
+                id: 1000 + id,
+                kind: water,
+                charges: 1,
+                poison,
+            };
+            w.items.isolate(id).contents = Some(stack);
+        };
+        let cases: [(&str, Change, Change); 4] = [
+            ("glockmag", &|w, id| load(w, id, 5), &|w, id| load(w, id, 6)),
+            ("glock_19", &|_, _| {}, &|w, id| {
+                w.items.ammo.condition.insert(id, Default::default());
+            }),
+            ("glock_19", &|_, _| {}, &|w, id| {
+                w.items.ammo.modes.insert(id, "AUTO".into());
+            }),
+            ("bottle_plastic", &|w, id| poisoned(w, id, 0), &|w, id| {
+                poisoned(w, id, 2)
+            }),
+        ];
+        for (kind, first, second) in cases {
+            let mut w = world();
+            let a = under(&mut w, kind, 1);
+            let b = under(&mut w, kind, 1);
+            let place = TransferPlace::Ground(HERE);
+            first(&mut w, a);
+            first(&mut w, b);
+            assert_eq!(w.place_groups(place).len(), 1, "{kind}");
+            second(&mut w, b);
+            assert_eq!(w.place_groups(place).len(), 2, "{kind}");
+        }
+    }
+
+    /// An open vessel with water stays out of the bag, an empty one goes.
+    #[test]
+    fn a_filled_open_bucket_stays() {
+        let water = checkout::data().item_kind("water_clean").unwrap();
+        let mut w = world();
+        let full = under(&mut w, "bucket", 1);
+        let empty = under(&mut w, "bucket", 1);
+        w.items.isolate(full).contents = Some(LiquidStack {
+            id: 1000,
+            kind: water,
+            charges: 1,
+            poison: 0,
+        });
+        assert!(w.fixed_item(full, TransferPlace::Ground(HERE), TransferPlace::Bag));
+        assert!(!w.fixed_item(empty, TransferPlace::Ground(HERE), TransferPlace::Bag));
     }
 }

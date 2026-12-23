@@ -197,10 +197,41 @@ impl World<'_> {
             return;
         }
         haul.at = landing;
+        // A border square is an ordinary step in BN (game::place_player), with
+        // its stops. Its stairs (game::vertical_move) have none of them.
+        let level = self.zones.parked.get(zone).map(|z| z.map.elevation());
+        if level == Some(self.map.elevation()) && self.refuses_haul(landing) {
+            self.stop_haul();
+            return;
+        }
+        let Some(haul) = self.features.haul.as_mut() else {
+            return;
+        };
         haul.from = Some(Trail {
             zone: zone.to_owned(),
             at: from,
         });
+    }
+
+    /// Whether a step to `target` ends a haul.
+    fn refuses_haul(&self, target: Point) -> bool {
+        let deep = self
+            .map
+            .at(target)
+            .is_some_and(|cell| has_flag(cell, "DEEP_WATER"));
+        deep || self.vehicle_at(target).is_some() || !self.can_drop_at(target)
+    }
+
+    /// End a haul without a word, for a change of map that would clear it.
+    /// [`World::tell_haul_stopped`] gives the word afterwards.
+    pub(crate) fn abandon_haul(&mut self) -> bool {
+        self.features.haul.take().is_some()
+    }
+
+    pub(crate) fn tell_haul_stopped(&mut self) {
+        self.haul_report
+            .get_or_insert_with(Default::default)
+            .stopped = true;
     }
 
     /// Before a step: the square that the items come from, or nothing if the
@@ -209,11 +240,7 @@ impl World<'_> {
         if !self.hauling() {
             return None;
         }
-        let deep = self
-            .map
-            .at(target)
-            .is_some_and(|cell| has_flag(cell, "DEEP_WATER"));
-        if deep || self.vehicle_at(target).is_some() || !self.can_drop_at(target) {
+        if self.refuses_haul(target) {
             self.stop_haul();
             return None;
         }
@@ -237,9 +264,17 @@ impl World<'_> {
         let drop = self.settle_overflowing(here, &[id], false);
         let report = self.haul_report.get_or_insert_with(Default::default);
         match drop {
-            ItemDrop::Placed { at, .. } if at != here => report.spilled += 1,
+            ItemDrop::Placed { at, .. } | ItemDrop::Merged { at, .. } if at != here => {
+                report.spilled += 1;
+            }
             ItemDrop::Placed { .. } | ItemDrop::Merged { .. } => report.moved += 1,
-            ItemDrop::Destroyed | ItemDrop::Refused => report.lost += 1,
+            ItemDrop::Destroyed | ItemDrop::Refused => {
+                report.lost += 1;
+                // A pack of bandages is one item. Nothing of it may stay.
+                while self.instance(id).is_some() {
+                    self.dismiss_item(id);
+                }
+            }
         }
     }
 
@@ -268,6 +303,10 @@ impl World<'_> {
         ids.sort_by_key(|&id| Reverse(id));
         let mut credit = 0;
         for (index, &id) in ids.iter().enumerate() {
+            // The time of an earlier item can end this one. BN skips it.
+            if self.instance(id).map_or(true, |it| it.position != Some(old)) {
+                continue;
+            }
             let cost = self.haul_cost(id);
             let speed = self.speed();
             let batch = self.items.isolate(id);
@@ -318,7 +357,7 @@ impl World<'_> {
                     && !self.deployed_in(b.kind, &pile)
                     && !self.item_definition(b.kind).is_some_and(|d| d.liquid)
             })
-            .flat_map(|(&first, b)| first..first + u64::from(b.units()))
+            .flat_map(|(&first, b)| (0..u64::from(b.units())).map(move |n| first + n))
             .collect();
         if ids.is_empty() {
             self.stop_haul();
@@ -328,7 +367,10 @@ impl World<'_> {
         let mut credit = 0;
         for (index, &id) in ids.iter().enumerate() {
             let speed = self.speed();
-            self.fetch_parked(&trail, id);
+            // The time of an earlier item can end this one. BN skips it.
+            if !self.fetch_parked(&trail, id) {
+                continue;
+            }
             let cost = self.haul_cost(id);
             self.settle_hauled(id);
             if !self.pay_haul(cost, speed, &mut credit) {
@@ -342,15 +384,19 @@ impl World<'_> {
 
     /// Bring one item of a parked floor to the survivor's square. The other
     /// members of its batch keep their ids and the rot of the parked time.
-    fn fetch_parked(&mut self, trail: &Trail, id: u64) {
+    /// False if the item is gone.
+    fn fetch_parked(&mut self, trail: &Trail, id: u64) -> bool {
         let Some((first, batch)) = self
             .zones
             .parked
             .get(&trail.zone)
             .and_then(|floor| floor.ground.batches.range(..=id).next_back())
             .map(|(&first, &batch)| (first, batch))
+            .filter(|&(first, batch)| {
+                id - first < u64::from(batch.units()) && batch.position == Some(trail.at)
+            })
         else {
-            return;
+            return false;
         };
         // The rot of the parked clock is stored under the first id, so it
         // must reach the batch before the batch is divided.
@@ -392,5 +438,84 @@ impl World<'_> {
         self.items.add_ground(self.player, taken.kind, taken.count);
         self.items.batches.insert(id, taken);
         self.invalidate_visibility();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    const HERE: Point = Point { x: 1, y: 0 };
+
+    /// The survivor on the second square of `row` of the checkout's terrain.
+    fn world(row: &str, terrain: serde_json::Value) -> World<'static> {
+        let data = checkout::data();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows":[row],"fill_ter":"t_floor","terrain":terrain}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_manual_pickup(true);
+        w
+    }
+
+    /// Put one item under the survivor and return its id.
+    fn under(w: &mut World<'_>, id: &str, count: u16) -> u64 {
+        let kind = w.map.catalog().item_kind(id).unwrap();
+        let next = w.items.last_id + 1;
+        w.place_ground_stack(HERE, kind, count).unwrap();
+        next
+    }
+
+    /// A save may hold the highest id there is. Counting the items of its
+    /// batch for a change of map must not run past it.
+    #[test]
+    fn the_highest_item_id_crosses_a_map_edge() {
+        let mut w = world("....", json!({}));
+        w.items.last_id = u64::MAX - 1;
+        let rock = under(&mut w, "rock", 1);
+        assert_eq!(rock, u64::MAX);
+        assert!(w.toggle_haul().unwrap());
+        let cellar = world("....", json!({}));
+        w.enter_zone_at("cellar", Some(cellar), HERE).unwrap();
+        w.advance_travel(100).unwrap();
+        assert_eq!(w.instance(rock).unwrap().position, Some(HERE));
+    }
+
+    /// A pack of bandages is one item, though it counts its applications.
+    /// Where no square takes it, all of it is gone, not one application.
+    #[test]
+    fn a_lost_pack_of_bandages_leaves_nothing() {
+        // A window frame takes no items, and neither do its neighbors.
+        let mut w = world("www", json!({"w":"t_window_frame"}));
+        let pack = under(&mut w, "bandages", 3);
+        assert_eq!(w.instance(pack).unwrap().count, 3);
+        w.settle_hauled(pack);
+        assert_eq!(w.haul_report().unwrap().lost, 1);
+        assert_eq!(w.instances().count(), 0);
+    }
+
+    /// A survivor who is about to pass out stops the clock after each slice.
+    /// The time of an item that has moved is still paid in full.
+    #[test]
+    fn a_moved_item_is_paid_in_full_while_passing_out() {
+        let mut w = world("...........", json!({}));
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.spawn_monster(Point { x: 10, y: 0 }, "mon_zombie").unwrap();
+        let symptoms = crate::world::EffectSymptoms::new(1, 0, 0);
+        let mut raw = serde_json::to_value(symptoms).unwrap();
+        raw["pending_sleep_seconds"] = json!(60);
+        raw["last_sleep_turn"] = json!(1);
+        w.needs.as_mut().unwrap().effect_symptoms = Some(serde_json::from_value(raw).unwrap());
+        assert!(w.passed_out());
+        let start = w.elapsed_moves();
+        assert!(!w.pay_moved(400, |_| true));
+        assert_eq!(w.elapsed_moves() - start, 400);
     }
 }

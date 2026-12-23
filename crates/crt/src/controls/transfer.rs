@@ -128,12 +128,14 @@ fn chosen_on(world: &World, at: Point) -> Result<Place> {
     let ground = Place::Ground(at);
     let places = world.transfer_places();
     ensure!(places.contains(&ground), "that square is out of reach");
+    // BN looks at the stacks themselves, with loose liquid and hidden items.
+    let bare = !world.instances().any(|it| it.position == Some(at));
+    let filled = |vehicle, part| {
+        let holds = world.cargo_holds(vehicle);
+        holds.iter().any(|h| h.part == part && !h.items.is_empty())
+    };
     Ok(match hold_at(world, at) {
-        Some(hold)
-            if !world.place_items(hold).is_empty() || world.place_items(ground).is_empty() =>
-        {
-            hold
-        }
+        Some(hold @ Place::Hold { vehicle, part }) if bare || filled(vehicle, part) => hold,
         _ => ground,
     })
 }
@@ -178,9 +180,11 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         Deed::Act('v') => {
             let here = world.player();
             let mut found = holds(world);
-            found.retain(|&(place, _, room)| room && place != from);
-            found.sort_by_key(|&(_, at, _)| at != here);
-            let first = found.first().context("no cargo hold with room")?;
+            found.retain(|&(place, _, _)| place != from);
+            let ids = group.clone().unwrap_or_else(|| world.place_items(from));
+            // One that takes something first, then the one underfoot.
+            found.sort_by_key(|&(place, at, _)| (!world.transfer_fits(&ids, place), at != here));
+            let first = found.first().context("no cargo hold in reach")?;
             (None, first.0)
         }
         Deed::Act('x') => {
@@ -436,5 +440,110 @@ mod tests {
             Refused::Gone,
         );
         assert!(game.replay("{transfer:1:h}").is_err());
+    }
+
+    /// A new campaign with these items in the bag and an empty cart beside
+    /// the survivor. Returns the square of the cart.
+    fn with_cart(items: &[&str]) -> (Session<'static>, Vec<u64>, Point) {
+        let (mut game, ids) = game(CampaignRules::default(), items);
+        let world = &mut game.mission.world;
+        let at = [7, 9, 3, 1, 4, 6, 8, 2]
+            .into_iter()
+            .filter_map(|digit| keypad(world, digit))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find(|&at| {
+                world
+                    .spawn_vehicle("shopping_cart", at, crt_core::Direction::East, 0)
+                    .is_ok()
+            })
+            .expect("room for a cart");
+        (game, ids, at)
+    }
+
+    /// The action for a hold moves the chosen item into the cart beside the
+    /// survivor, the message names it, and a save keeps it there.
+    #[test]
+    fn an_item_is_moved_into_a_hold() {
+        let (mut game, ids, _) = with_cart(&["rock"]);
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        send(&mut table, choose(row(ids[0]), 'v'), &mut game);
+        assert!(game.mission.world.cargo_item(ids[0]).is_some());
+        check_frames(&game, |language| {
+            vec![language.text("1개를 옮겼습니다.", "Moved 1 to Hold")]
+        });
+        assert_same(&game, &reload(&game), "in the hold");
+    }
+
+    /// What stays behind is counted in the message.
+    #[test]
+    fn a_left_item_is_counted_in_the_message() {
+        let (mut game, _) = game(CampaignRules::default(), &[]);
+        let world = &mut game.mission.world;
+        let (_, at) = (1..=9)
+            .filter_map(|digit| Some((digit, keypad(world, digit)?)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find(|&(digit, at)| digit != 5 && world.place_item_by_id(at, "rock", 1).is_ok())
+            .unwrap();
+        world.place_item_by_id(at, "bio_laser_gun", 1).unwrap();
+        let row = place_row(world, Place::Ground(at));
+        game.open_panel(PANEL.id).unwrap();
+        let mut table = Table::new(&game);
+        send(&mut table, choose(row, 'b'), &mut game);
+        check_frames(&game, |language| {
+            vec![language.text("1개를 남겼습니다.", "Moved 1, left 1.")]
+        });
+    }
+
+    /// BN looks at all that lies on a square with a cart: loose liquid keeps
+    /// the ground chosen although the list cannot move it.
+    #[test]
+    fn a_puddle_beside_an_empty_hold_chooses_the_ground() {
+        let (mut game, ids, at) = with_cart(&["rock"]);
+        let world = &mut game.mission.world;
+        assert!(matches!(chosen_on(world, at).unwrap(), Place::Hold { .. }));
+        world.place_item_by_id(at, "water", 1).unwrap();
+        assert_eq!(chosen_on(world, at).unwrap(), Place::Ground(at));
+        game.open_panel(PANEL.id).unwrap();
+        game.choose(PANEL.id, row(ids[0]), Deed::Square(at)).unwrap();
+        let world = &game.mission.world;
+        assert_eq!(world.instance(ids[0]).unwrap().position, Some(at));
+    }
+
+    /// Magazines of one type differ by their rounds, which the row shows.
+    #[test]
+    fn a_magazine_row_shows_its_rounds() {
+        let (mut game, _) = game(CampaignRules::default(), &["glockmag"]);
+        game.open_panel(PANEL.id).unwrap();
+        check_frames(&game, |_| vec!["(0)"]);
+    }
+
+    /// Walk, run and walk again while hauling: running ended the haul, so the
+    /// history keeps all three and a replay ends in the same game.
+    #[test]
+    fn a_haul_that_running_ended_is_replayed() {
+        let start = || game(CampaignRules::default(), &["rock"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        send(&mut table, choose(row(ids[0]), '.'), &mut game);
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        let pace = || json!({"cmd": "press", "key": {"char": "!"}});
+        send(&mut table, pace(), &mut game);
+        game.open_panel(PANEL.id).unwrap();
+        let bag = place_row(&game.mission.world, Place::Bag);
+        send(&mut table, choose(bag, 'h'), &mut game);
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        for _ in 0..3 {
+            send(&mut table, pace(), &mut game);
+        }
+        assert!(!game.mission.world.hauling());
+        assert!(game.commands().ends_with("!!!"), "{}", game.commands());
+        let (mut copy, _) = start();
+        copy.replay(game.commands()).unwrap();
+        assert_same(&game, &copy, "replayed");
+        assert!(!copy.mission.world.hauling());
     }
 }

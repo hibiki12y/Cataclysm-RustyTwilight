@@ -108,7 +108,16 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
 fn name(view: &View, game: &Mission, id: u64) -> String {
     let world = &game.world;
     match world.instance(id).or_else(|| world.cargo_item(id)) {
-        Some(item) => view.instance_name(game, item).to_string(),
+        Some(item) => {
+            let name = view.instance_name(game, item).to_string();
+            // Magazines of one type differ by their rounds.
+            let magazine = world.map().catalog().magazine_stats(item.kind).is_some();
+            match world.magazine_load(id) {
+                Some((_, rounds)) => format!("{name} ({rounds})"),
+                None if magazine => format!("{name} (0)"),
+                None => name,
+            }
+        }
         None => String::new(),
     }
 }

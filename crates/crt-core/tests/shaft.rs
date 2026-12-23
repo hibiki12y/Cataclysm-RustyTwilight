@@ -143,6 +143,21 @@ fn leave_the_locked_tower() {
     assert_eq!(w.elapsed_moves(), t);
     assert_eq!(b.ledge_height(&w, p(3, 2)), Some(3));
     resume(&w, &b);
+    let mut hauler = w.clone();
+    hauler.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let rock = hauler.map().catalog().item_kind("rock").unwrap();
+    let rock = hauler.give_starting_item(rock).unwrap();
+    let here = hauler.player();
+    hauler.apply(Action::Drop {
+        id: rock,
+        count: 1,
+        position: here,
+    });
+    assert!(hauler.toggle_haul().unwrap());
+    b.descend_ledge(&mut hauler, p(3, 2)).unwrap();
+    assert!(!hauler.hauling());
+    assert!(hauler.haul_report().unwrap().stopped, "the player is told");
+    assert!(hauler.instance(rock).is_none(), "the rock stays above");
     let hp = w.hp();
     assert_eq!(b.descend_ledge(&mut w, p(3, 2)).unwrap(), 3);
     assert_eq!((w.player(), w.elevation()), (p(3, 2), 0));

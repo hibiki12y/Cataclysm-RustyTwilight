@@ -804,7 +804,10 @@ impl World<'_> {
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, Until::Done).map(drop)
+        self.advance_interval(moves, Until::Done)?;
+        // A crossing that is paid this way brings a haul along too.
+        self.follow_trail();
+        Ok(())
     }
 
     /// Let the time of an action pass and keep what it has already told.
@@ -841,7 +844,10 @@ impl World<'_> {
     /// After entering a new zone, pay the crossing and resolve the actual
     /// landing. Keep the damage report, even if a mine kills the survivor.
     pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
+        // What the change of map has told of a haul stays.
+        let told = self.haul_report;
         self.advance_interval(moves, Until::Landed)?;
+        self.haul_report = told.or(self.haul_report);
         self.follow_trail();
         Ok(())
     }
@@ -975,12 +981,23 @@ impl World<'_> {
         if matches!(done, Ok(true)) {
             return true;
         }
-        let paid = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
-        let rest = moves.saturating_sub(paid);
-        if rest > 0 && self.hp > 0 {
+        let mut rest = moves;
+        let mut since = start;
+        // A survivor who is about to pass out stops the clock after each
+        // slice, so go on until the whole debt is paid.
+        loop {
+            let paid = u32::try_from(self.elapsed_moves - since).unwrap_or(u32::MAX);
+            rest = rest.saturating_sub(paid);
+            if rest == 0 || self.hp == 0 {
+                break;
+            }
+            since = self.elapsed_moves;
             let load = self.load();
             // Nothing can refuse the time of a survivor who lives.
             let _ = self.spend(rest, Until::Done, load, explosives);
+            if self.elapsed_moves == since {
+                break;
+            }
         }
         false
     }

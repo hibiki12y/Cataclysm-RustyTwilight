@@ -578,7 +578,10 @@ impl World<'_> {
         }
         if distance(self.player, self.zombies[index].position) == 1 {
             self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
-            self.stop_haul();
+            // mattack::grab ends a haul. A ranged pull alone does not.
+            if kind == GrabDrag {
+                self.stop_haul();
+            }
         }
         self.running = false;
         self.reset_aim();

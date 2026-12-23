@@ -319,8 +319,7 @@ fn a_full_bag_moves_nothing_and_takes_no_time() {
     assert_eq!(result, (0, 2, Some(TransferStays::NoRoom), 0));
 }
 
-/// Items that can never be put there stay: a NO_DROP item for the bag, a
-/// filled bucket for a hold. An empty bucket moves.
+/// An item that can never be put there stays: a NO_DROP item for the bag.
 #[test]
 fn fixed_items_stay() {
     let data = things();
@@ -369,12 +368,38 @@ fn an_earlier_game_has_no_transfer() {
     for wave in [None, Some(Wave::of_release("0.208.0").unwrap())] {
         let mut w = world(&data, wave, &[]);
         give(&mut w, "brick");
+        w.place_single_by_id(p(11, 10), "brick").unwrap();
+        w.set_manual_pickup(true);
         assert!(w.transfer_places().is_empty());
         let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         assert!(w
             .transfer(Place::Bag, What::Everything, Place::Ground(HERE))
             .is_err());
-        assert!(w.toggle_haul().is_err());
+        assert!(w
+            .transfer(
+                Place::Ground(p(11, 10)),
+                What::Everything,
+                Place::Ground(HERE)
+            )
+            .is_err());
         assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
     }
+}
+
+/// A hold takes a unit only where it has room for one.
+#[test]
+fn a_hold_without_room_does_not_fit() {
+    let data = things();
+    let mut w = world(&data, Some(Wave::CURRENT), &[p(11, 10), p(10, 11)]);
+    let brick = give(&mut w, "brick");
+    for _ in 0..4 {
+        give(&mut w, "log");
+    }
+    move_all(&mut w, Place::Bag, Place::Ground(HERE));
+    // Three logs of 50 L and one brick fit into 162.5 L, a fourth log not.
+    move_all(&mut w, Place::Ground(HERE), hold(1));
+    let log = w.place_items(Place::Ground(HERE))[0];
+    assert!(!w.transfer_fits(&[log], hold(1)));
+    assert!(w.transfer_fits(&[log], hold(2)));
+    assert!(w.place_items(hold(1)).contains(&brick));
 }

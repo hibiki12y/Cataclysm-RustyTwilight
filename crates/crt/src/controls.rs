@@ -285,6 +285,8 @@ pub struct Session<'a> {
     pub powers: PowersMenu,
     pub tactics: TacticsMenu,
     pub character_page: usize,
+    /// The length of the history when a change of pace last ended a haul.
+    haul_ended: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
     pub menu: ItemMenu,
@@ -337,6 +339,7 @@ impl<'a> Session<'a> {
             powers: PowersMenu::default(),
             tactics: TacticsMenu::default(),
             character_page: 0,
+            haul_ended: 0,
             character_offset: 0,
             aim: None,
             menu: ItemMenu::default(),
@@ -544,8 +547,12 @@ impl<'a> Session<'a> {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
                 // Keep a pair when the last message reports a return to the original pace.
+                // The change that ended a haul must stay in the history.
+                if self.mission.world.haul_report().is_some_and(|r| r.stopped) {
+                    self.haul_ended = self.commands.len();
+                }
                 let changes = pace_changes(&self.commands);
-                if changes > 2 {
+                if changes > 2 && self.haul_ended <= self.commands.len() - 2 {
                     self.commands.truncate(self.commands.len() - 2);
                 }
                 self.commit(Told::Pace { again: changes > 1 });

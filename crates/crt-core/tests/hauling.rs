@@ -303,11 +303,92 @@ fn an_earlier_game_leaves_the_pile() {
     for wave in [None, Some(Wave::of_release("0.208.0").unwrap())] {
         let mut w = survivor(&data, '.', wave);
         w.set_manual_pickup(true);
-        w.place_item_by_id(NEXT, "brick", 1).unwrap();
+        let brick = data.item_kind("brick").unwrap();
+        let id = w.give_starting_item(brick).unwrap();
+        // A pile underfoot, so that only the rules of the game refuse it.
+        w.apply(Action::Drop {
+            id,
+            count: 1,
+            position: HERE,
+        });
+        assert_eq!(at(&w, HERE).len(), 1);
         assert!(w.toggle_haul().is_err());
         step(&mut w);
-        step(&mut w);
-        assert_eq!(at(&w, NEXT).len(), 1);
+        assert_eq!(at(&w, HERE).len(), 1);
         assert!(save(&w)["features"].get("haul").is_none());
     }
+}
+
+/// Make the item `id` one that a spell of the BN save gave `turns` of 100
+/// moves each.
+fn conjure(w: &mut World<'_>, id: u64, turns: u64) {
+    w.update_item_state(id, |s| s.conjured = Some(turns as u32))
+        .unwrap();
+}
+
+/// A conjured item whose time ends while the brick before it is paid for is
+/// gone, costs nothing and takes no other item's place, on a step and on a
+/// parked floor. The item with the lowest id is taken last.
+#[test]
+fn an_item_that_ends_during_the_haul_is_skipped() {
+    let data = things();
+    let mut w = over(&data, '.', &["brick"; 4]);
+    let gone = at(&w, HERE)[0].id;
+    let mut twin = w.clone();
+    let plain = step(&mut twin);
+    let turns = (w.elapsed_moves() + plain) / 100 + 1;
+    conjure(&mut w, gone, turns);
+    w.toggle_haul().unwrap();
+    assert_eq!(step(&mut w), plain + 150);
+    assert!(w.instance(gone).is_none());
+    assert_eq!(at(&w, NEXT).len(), 3);
+    assert_eq!(w.haul_report().unwrap().moved, 3);
+
+    let mut w = over(&data, '.', &["brick"; 4]);
+    let gone = at(&w, HERE)[0].id;
+    let turns = (w.elapsed_moves() + 6000) / 100 + 1;
+    conjure(&mut w, gone, turns);
+    w.toggle_haul().unwrap();
+    let cellar = floor(&data, '.', THIRD);
+    w.enter_zone_at("cellar", Some(cellar), THIRD).unwrap();
+    let before = w.elapsed_moves();
+    w.advance_travel(6000).unwrap();
+    assert_eq!(w.elapsed_moves() - before, 6150);
+    assert!(w.instance(gone).is_none());
+    assert_eq!(at(&w, THIRD).len(), 3);
+    assert_eq!(w.instances().count(), 3);
+    w.snapshot().unwrap();
+}
+
+/// BN stops a haul before a step over a map edge into deep water or onto a
+/// square without items. The pile stays, and the player is told.
+#[test]
+fn a_map_edge_into_water_ends_the_haul() {
+    let data = things();
+    for ahead in ['d', 'b'] {
+        let mut w = over(&data, '.', &["brick"]);
+        w.toggle_haul().unwrap();
+        let other = floor(&data, ahead, THIRD);
+        w.enter_zone_at("east", Some(other), NEXT).unwrap();
+        w.advance_travel(100).unwrap();
+        assert!(!w.hauling(), "{ahead}");
+        assert!(w.haul_report().unwrap().stopped, "{ahead}");
+        assert_eq!(w.instances().count(), 0, "{ahead}");
+        assert!(save(&w)["features"].get("haul").is_none(), "{ahead}");
+        w.enter_zone_at("valley", None, HERE).unwrap();
+        assert_eq!(at(&w, HERE).len(), 1, "{ahead}");
+    }
+}
+
+/// A crossing that is paid as plain time brings the pile along as well.
+#[test]
+fn a_crossing_paid_as_time_takes_the_pile_along() {
+    let data = things();
+    let mut w = over(&data, '.', &["brick"]);
+    w.toggle_haul().unwrap();
+    let other = floor(&data, '.', THIRD);
+    w.enter_zone_at("east", Some(other), THIRD).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(at(&w, THIRD).len(), 1);
+    assert!(w.hauling());
 }
