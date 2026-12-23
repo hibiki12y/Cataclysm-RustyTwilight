@@ -1,7 +1,9 @@
 //! Cutting metal on a neighbouring square: BN's `hacksaw_activity_actor`,
 //! `boltcutting_activity_actor` and `oxytorch_activity_actor`.
 
-use anyhow::{Context, Result};
+use std::ops::RangeInclusive;
+
+use anyhow::{ensure, Context, Result};
 
 use super::index;
 use crate::{
@@ -11,7 +13,9 @@ use crate::{
     random::Random,
     world::{
         items::ItemDrop,
-        work::{Choice, Finish, Flow, Job, Order, Pace, Plan, Target, Tool, Words, Work, Worker},
+        work::{
+            Answer, Choice, Finish, Flow, Job, Order, Pace, Plan, Target, Tool, Words, Work, Worker,
+        },
         World,
     },
     FieldKind, Item, Point,
@@ -28,6 +32,7 @@ pub(in crate::world) const HACKSAW: Job = Job {
     pace: |w, work| w.activity_pace("ACT_HACKSAW", work.order.worker),
     turn: |w, work| turn(w, work, Blade::Hacksaw),
     finish: |w, work| finish(w, work, Blade::Hacksaw),
+    check: |w, work| check(w, work, Blade::Hacksaw),
     ..Job::PLAIN
 };
 
@@ -42,6 +47,7 @@ pub(in crate::world) const BOLT_CUTTERS: Job = Job {
     pace: |w, work| w.activity_pace("ACT_BOLTCUTTING", work.order.worker),
     turn: |w, work| turn(w, work, Blade::BoltCutters),
     finish: |w, work| finish(w, work, Blade::BoltCutters),
+    check: |w, work| check(w, work, Blade::BoltCutters),
     ..Job::PLAIN
 };
 
@@ -57,6 +63,7 @@ pub(in crate::world) const TORCH: Job = Job {
     pace: |_, _| Pace::Fixed(100),
     turn: |w, work| turn(w, work, Blade::Torch),
     finish: |w, work| finish(w, work, Blade::Torch),
+    check: |w, work| check(w, work, Blade::Torch),
     ..Job::PLAIN
 };
 
@@ -83,11 +90,48 @@ fn ran_out() -> Words {
     )
 }
 
-/// What the tool takes for a turn of work. An implant takes nothing.
+/// What the tool takes for a turn of work. No item means the saw of an
+/// implant, which takes a kJ of bionic power.
 fn per_turn(world: &World<'_>, tool: Option<u64>) -> u32 {
-    let kind = tool.and_then(|id| world.instance(id)).map(|it| it.kind);
+    let Some(id) = tool else {
+        return world.implant_charges("SAW_M");
+    };
+    let kind = world.instance(id).map(|it| it.kind);
     let def = kind.and_then(|kind| world.item_definition(kind));
     def.map_or(0, |def| def.charges_per_use)
+}
+
+/// The seconds of work that the turn `number` covers, at the present pace.
+/// BN counts charges and noise by its turns, not by its moves of work. A saw
+/// does nothing in the last second.
+fn seconds(world: &World<'_>, work: &Work, blade: Blade, number: u32) -> RangeInclusive<u64> {
+    let job = match blade {
+        Blade::Hacksaw => &HACKSAW,
+        Blade::BoltCutters => &BOLT_CUTTERS,
+        Blade::Torch => &TORCH,
+    };
+    let rate = u64::from(world.work_rate(job, work));
+    let at = |n: u32| u64::from(n) * 100 / rate;
+    let last = blade != Blade::Torch && number.saturating_mul(100) >= work.total;
+    at(number - 1) + 1..=at(number).saturating_sub(u64::from(last))
+}
+
+/// A record of a cut that play can have written.
+fn check(world: &World<'_>, work: &Work, blade: Blade) -> Result<()> {
+    let order = &work.order;
+    // A torch notes the tank that it burns.
+    let notes = work.notes.is_null() || blade == Blade::Torch && work.notes.is_u64();
+    ensure!(
+        world.settlement_enabled()
+            && matches!(order.target, Target::Square(_))
+            && order.pick.is_empty()
+            && order.answer == Answer::None
+            && work.total > 0
+            && work.total % 100 == 0
+            && notes,
+        "invalid cutting work"
+    );
+    Ok(())
 }
 
 /// The conditions to work on `p`, apart from the charges.
@@ -142,7 +186,7 @@ fn plan(world: &World<'_>, order: &Order, blade: Blade) -> Result<Plan, Words> {
         }
         _ => each,
     };
-    if need > 0 && !enough(order.tool.and_then(|id| world.fuel(id, need)), need) {
+    if need > 0 && !world.affords(order.tool, need) {
         return Err(Words::new(
             format!("충전량이 모자랍니다. {need} 필요."),
             format!("Not enough charges to cut this, {need} required."),
@@ -162,44 +206,30 @@ fn takes_fire_hold(_world: &World<'_>, _kind: Item) -> bool {
     false
 }
 
-fn enough(holder: Option<(u64, u32)>, need: u32) -> bool {
-    holder.is_some_and(|(_, level)| level >= need)
-}
-
 fn ready(world: &World<'_>, work: &Work, blade: Blade) -> Result<(), Words> {
     able(world, square(&work.order)?, blade)?;
-    // The charge of the next turn. A saw takes none for the last one.
-    let last = (work.worked / 100 + 1).saturating_mul(100) >= work.total;
-    if work.remaining() == 0 || blade != Blade::Torch && last {
+    if work.remaining() == 0 || seconds(world, work, blade, work.worked / 100 + 1).is_empty() {
         return Ok(());
     }
     let need = per_turn(world, work.order.tool);
-    let holder = work.order.tool.and_then(|id| world.fuel(id, need));
-    if need > 0 && !enough(holder, need) {
+    if need > 0 && !world.affords(work.order.tool, need) {
         return Err(ran_out());
     }
     Ok(())
 }
 
 fn turn(world: &mut World<'_>, work: &mut Work, blade: Blade) -> Result<Flow> {
-    let number = work.worked / 100;
-    let last = work.worked >= work.total;
-    // The torch pays for every second, a saw and cutters not for the last.
-    if blade == Blade::Torch || !last {
-        let need = per_turn(world, work.order.tool);
-        if need > 0 {
-            let holder = work.order.tool.and_then(|id| world.fuel(id, need));
-            let paid = holder.is_some_and(|(holder, _)| world.drain(holder, need));
-            if !paid {
-                return Ok(Flow::Stop(ran_out()));
-            }
-        }
+    let passed = seconds(world, work, blade, work.worked / 100);
+    let each = per_turn(world, work.order.tool);
+    let need = each.saturating_mul(passed.clone().count() as u32);
+    if need > 0 && !world.pay_cut(work, need, each) {
+        return Ok(Flow::Stop(ran_out()));
     }
     // BN goes by the calendar: once a minute and every second second.
     let volume = match blade {
-        Blade::Hacksaw => (number % 60 == 1 && !last).then_some(80),
+        Blade::Hacksaw => passed.clone().any(|s| s % 60 == 1).then_some(80),
         Blade::BoltCutters => None,
-        Blade::Torch => (number % 2 == 1).then_some(65),
+        Blade::Torch => passed.clone().any(|s| s % 2 == 1).then_some(65),
     };
     if let (Some(volume), Target::Square(p)) = (volume, &work.order.target) {
         world.noise(*p, volume, world.elapsed_moves);
@@ -208,6 +238,56 @@ fn turn(world: &mut World<'_>, work: &mut Work, blade: Blade) -> Result<Flow> {
 }
 
 impl World<'_> {
+    /// The kJ that a turn takes of an implant tool with `quality` 2, which
+    /// BN's fake items with `USES_BIONIC_POWER` draw from the bionic power.
+    pub(in crate::world) fn implant_charges(&self, quality: &str) -> u32 {
+        let Ok(recipes) = self.map.catalog().recipe_catalog() else {
+            return 0;
+        };
+        self.installed_bionics()
+            .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
+            .filter_map(|(b, _)| b.fake_item.as_deref())
+            .filter(|id| recipes.quality(id, quality).is_some_and(|n| n >= 2))
+            .filter_map(|id| self.map.catalog().item_definition(id))
+            .find(|def| def.flags.contains("USES_BIONIC_POWER"))
+            .map_or(0, |def| def.charges_per_use)
+    }
+
+    /// Whether `need` charges are there for `tool`, or without an item as kJ
+    /// of bionic power.
+    pub(in crate::world) fn affords(&self, tool: Option<u64>, need: u32) -> bool {
+        match tool {
+            Some(id) => self.fuel(id, need).is_some_and(|(_, level)| level >= need),
+            None => self.bionic_power_j() / 1000 >= u64::from(need),
+        }
+    }
+
+    /// Take `need` charges for a turn of a cut. A torch burns one tank while
+    /// that holds the rest of the cut, as BN has one tank in the torch.
+    fn pay_cut(&mut self, work: &mut Work, need: u32, each: u32) -> bool {
+        let Some(tool) = work.order.tool else {
+            if !self.affords(None, need) {
+                return false;
+            }
+            self.change_implant_power(-i64::from(need) * 1000);
+            return true;
+        };
+        let turns = (work.total - work.worked) / 100 + 1;
+        let rest = need.max(each.saturating_mul(turns));
+        let kept = work.notes.as_u64().filter(|&id| {
+            self.instance(id).is_some_and(|it| it.position.is_none())
+                && self.gas_level(id).is_some_and(|level| level >= rest)
+        });
+        let holder = kept.or_else(|| self.fuel(tool, rest).map(|(id, _)| id));
+        let Some(holder) = holder else {
+            return false;
+        };
+        if self.gas_level(holder).is_some() {
+            work.notes = holder.into();
+        }
+        self.drain(holder, need)
+    }
+
     /// BN `has_quality( GLARE, 2 )`: carried or worn goggles, or an implant.
     fn shields_glare(&self) -> bool {
         let Ok(recipes) = self.map.catalog().recipe_catalog() else {
@@ -389,5 +469,44 @@ mod tests {
             assert_eq!(next.field_at(p, FieldKind::Fire), fire, "{p:?} {seed}");
             assert_ne!(rolls, Random(seed), "the die is always thrown");
         }
+    }
+
+    /// The volume of a fitted part of 0 ml differs from that of one of 1 ml,
+    /// although both types show 1 ml. A save must tell the two apart.
+    #[test]
+    fn a_save_binds_the_bare_volume_of_a_part() {
+        let catalog = |volume: &str| {
+            let data = serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"GUNMOD","id":"stub","name":{"str":"stub"},"description":"x",
+                 "symbol":":","color":"white","volume":volume,"weight":"1 g",
+                 "location":"barrel","mod_targets":["rifle"],"material":["steel"]},
+            ]);
+            crate::Catalog::from_json(&data.to_string()).unwrap()
+        };
+        let (bare, full) = (catalog("0 ml"), catalog("1 ml"));
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let here = Point { x: 0, y: 0 };
+        let game = |data| {
+            let mut w = World::new(spec.build(data).unwrap(), here).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.prepare_gun_mods().unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w
+        };
+        let kind = bare.item_kind("stub").unwrap();
+        assert!(bare.gun_mod_stats(kind).is_some(), "not a part");
+        assert!(game(&bare).gun_mods_enabled());
+        let mut w = game(&bare);
+        w.place_item(Point { x: 1, y: 0 }, kind, 1).unwrap();
+        let save = w.snapshot().unwrap();
+        let load = |data| game(data).restore_snapshot(&save, |_| anyhow::bail!("one zone"));
+        load(&bare).unwrap();
+        assert!(load(&full).is_err());
     }
 }

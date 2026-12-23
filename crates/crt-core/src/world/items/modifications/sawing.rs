@@ -7,7 +7,7 @@ use crate::{
     catalog::{GunStats, ItemDefinition},
     gates,
     world::{
-        work::{Choice, Finish, Job, Order, Plan, Target, Tool, Words, Work, Worker},
+        work::{Answer, Choice, Finish, Job, Order, Plan, Target, Tool, Words, Work, Worker},
         World,
     },
 };
@@ -20,6 +20,7 @@ pub(in crate::world) const BARREL: Job = Job {
     choices: |w, worker, target| choices(w, worker, target, Part::Barrel),
     plan: |w, order| plan(w, order, Part::Barrel),
     finish: |w, work| finish(w, work, Part::Barrel),
+    check: check_record,
     ..Job::PLAIN
 };
 
@@ -31,8 +32,23 @@ pub(in crate::world) const STOCK: Job = Job {
     choices: |w, worker, target| choices(w, worker, target, Part::Stock),
     plan: |w, order| plan(w, order, Part::Stock),
     finish: |w, work| finish(w, work, Part::Stock),
+    check: check_record,
     ..Job::PLAIN
 };
+
+/// A record of a cut that play can have written.
+fn check_record(world: &World<'_>, work: &Work) -> Result<()> {
+    let order = &work.order;
+    ensure!(
+        world.gun_mods_enabled()
+            && matches!(order.target, Target::Item(_))
+            && order.pick.is_empty()
+            && order.answer == Answer::None
+            && work.notes.is_null(),
+        "invalid sawing work"
+    );
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Part {
@@ -117,7 +133,7 @@ fn check(
     let has = |id: &str| fitted.iter().any(|&(own, _)| own == id);
     let at = |mount: &str| fitted.iter().any(|&(_, own)| own == mount);
     let refusal = match part {
-        Part::Barrel if gun.mounts.barrel_ml == 0 => Some(NoBarrel),
+        Part::Barrel if gun.mounts.barrel() == 0 => Some(NoBarrel),
         Part::Barrel if has(part.id()) => Some(BarrelSawn),
         Part::Barrel if at("barrel") => Some(BarrelModified),
         Part::Stock if has(part.id()) => Some(StockSawn),
@@ -215,11 +231,19 @@ fn plan(world: &World<'_>, order: &Order, part: Part) -> Result<Plan, Words> {
         .sawable(id, part)
         .ok_or_else(not_a_gun)?
         .map_err(Refusal::words)?;
-    let saw = order.tool.and_then(|tool| world.instance(tool));
-    let need = saw.and_then(|it| world.item_definition(it.kind));
-    let need = need.map_or(0, |def| def.charges_per_use);
-    let power = order.tool.and_then(|tool| world.power(tool));
-    if need > 0 && power.map_or(true, |(_, level)| level < need) {
+    let need = match order.tool {
+        Some(tool) => world
+            .instance(tool)
+            .and_then(|it| world.item_definition(it.kind))
+            .map_or(0, |def| def.charges_per_use),
+        // BN asks a toolset for its power and takes none for this.
+        None => world.implant_charges(part.quality()),
+    };
+    let powered = match order.tool {
+        Some(tool) => world.power(tool).is_some_and(|(_, level)| level >= need),
+        None => world.affords(None, need),
+    };
+    if need > 0 && !powered {
         return Err(Words::new(
             format!("충전량이 모자랍니다. {need} 필요."),
             format!("Not enough charges, {need} required."),

@@ -11,7 +11,7 @@ use super::{
     ammunition::{Installed, Load},
     Batch, Ground, Item, Items, LiquidStack, World,
 };
-use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
+use crate::{fingerprint::Fingerprint, gates, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
@@ -317,6 +317,15 @@ impl World<'_> {
                     data.gun_stats(kind).map(|g| &g.mounts),
                     definition.map(|d| &d.weapon_categories),
                 ))?;
+                // What the sizes of a sawn gun read besides the above.
+                if self.in_wave(gates::ITEMS_METAL_CUTTING) {
+                    let part = data.gun_mod_stats(kind).is_some();
+                    let bare = definition.is_some_and(|d| part && d.no_volume);
+                    let old = data.gun_stats(kind).map_or(0, |g| g.mounts.old_barrel_ml);
+                    if bare || old > 0 {
+                        hash.record(&(bare, old))?;
+                    }
+                }
             }
             if self.gun_reliability_enabled() {
                 hash.record(&(

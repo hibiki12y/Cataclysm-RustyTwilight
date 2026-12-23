@@ -77,7 +77,10 @@ type Reading = Result<Cut, String>;
 fn read(v: &Value) -> Reading {
     let seconds = match v.get("duration") {
         None => 1,
-        Some(value) => duration(value)
+        // A bare number is a number of turns, unlike in food.
+        Some(value) => value
+            .as_i64()
+            .or_else(|| duration(value))
             .filter(|n| (1..=MOST_SECONDS).contains(n))
             .ok_or("invalid duration")?,
     };
@@ -308,5 +311,7 @@ mod tests {
         let cut = read(&json!({"result":"t_dirt","duration":"10 minutes"})).unwrap();
         assert_eq!(cut.seconds, 600);
         assert!(read(&json!({"result":"t_dirt","duration":0})).is_err());
+        let cut = read(&json!({"result":"t_dirt","duration":9})).unwrap();
+        assert_eq!(cut.seconds, 9);
     }
 }

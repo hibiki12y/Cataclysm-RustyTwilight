@@ -271,13 +271,32 @@ fn every_tool_cuts_as_bn_does() {
     }
 }
 
-/// What BN cannot cut is not offered: a block of another tool, the bare floor
-/// and furniture without a block, which protects the terrain below it. The
-/// terrain result `t_null` of a junk door never reaches the map.
+/// What BN cannot cut is not offered: a block of another tool, one's own
+/// square and furniture without a block of the tool, which protects the fence
+/// below it. CRT puts the floor where BN stores the result `t_null` of a junk
+/// door.
 #[test]
 fn only_bn_blocks_are_offered() {
-    let w = game("f_safe_l", &["hacksaw", "boltcutters"]);
+    // A fence with a safe on it, and a fence under the survivor.
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["......","..YX..","......"],
+        "fill_ter":"t_floor",
+        "terrain":{"X":"t_chainfence_posts","Y":"t_chainfence_posts"},
+        "furniture":{"X":"f_safe_l"},
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.prepare_gun_mods().unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.place_item(Point { x: 2, y: 2 }, kind("hacksaw"), 1)
+        .unwrap();
     assert!(offer(&w, "hacksaw", Target::Square(AT)).is_none());
+    assert!(offer(&w, "hacksaw", Target::Square(HERE)).is_none());
     let w = game("t_bars", &["boltcutters"]);
     assert!(offer(&w, "bolt_cutters", Target::Square(AT)).is_none());
     assert!(offer(&w, "bolt_cutters", Target::Square(HERE)).is_none());
@@ -291,8 +310,7 @@ fn only_bn_blocks_are_offered() {
         ],
     );
     assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
-    assert_ne!(tile(&w).0, "t_null");
-    assert_ne!(tile(&w).0, "t_junk_door_c");
+    assert_eq!(tile(&w).0, "t_rock_floor_no_roof");
 }
 
 /// A saw with the quality alone and the wire saw with the action alone both
@@ -364,8 +382,9 @@ fn the_torch_burns_the_gas_of_a_tank() {
     assert!(refusal(&w, "cutting_torch", Target::Square(AT)).contains("goggles"));
 }
 
-/// Of several tanks one must hold the whole cut. The smaller one is used up
-/// first, and an empty one has no load, which a save would refuse.
+/// Of several tanks one must hold the whole cut, and the torch burns that one
+/// alone, also after a save, as BN has one tank in the torch. An empty tank
+/// has no load, which a save would refuse.
 #[test]
 fn gas_of_two_tanks_is_not_added() {
     let kit = |a, b| {
@@ -384,9 +403,16 @@ fn gas_of_two_tanks_is_not_added() {
     let mut w = kit(10, 240);
     let (small, big) = (item(&w, "tinyweldtank"), item(&w, "weldtank"));
     assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
-    assert_eq!((gas(&w, small), gas(&w, big)), (0, 232));
+    assert_eq!((gas(&w, small), gas(&w, big)), (10, 222));
+    let mut w = kit(10, 240);
+    assert_eq!(start(&mut w, "cutting_torch", 500).1, WorkEnd::Spent);
+    let mut w = reload(&w, "t_chainfence");
+    assert_eq!(w.continue_work(10_000).unwrap().end, WorkEnd::Finished);
+    assert_eq!((gas(&w, small), gas(&w, big)), (10, 222));
+    let mut w = kit(18, 0);
+    assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
     assert_eq!(w.magazine_load(small), None);
-    assert_eq!(gas(&reload(&w, "t_chainfence"), big), 232);
+    assert_eq!(gas(&reload(&w, "t_chainfence"), small), 0);
 }
 
 /// A paused cut goes on after a save and needs gas again: without the tank it
@@ -519,8 +545,6 @@ fn a_saw_shortens_guns_as_bn_does() {
         refusal(&w, "saw_stock", Target::Item(gun)),
         "The stock is already sawn-off."
     );
-    let part = w.gun_mods(gun).next().unwrap().0;
-    assert!(w.gun_mod_cost(part, true).is_err());
     let w = reload(&w, "t_floor");
     assert_eq!(size(&w, gun), (1_801_500, 1_223, 21));
 
@@ -528,6 +552,22 @@ fn a_saw_shortens_guns_as_bn_does() {
     assert_eq!(saw(&mut w, "saw_barrel", gun), 187);
     assert_eq!(size(&w, gun), (1_453_000, 1_250, 35));
     assert_eq!(size(&reload(&w, "t_floor"), gun), (1_453_000, 1_250, 35));
+}
+
+/// A short barrel cannot be taken off the gun in hand again.
+#[test]
+fn a_sawn_part_is_permanent() {
+    let wielded = StartingItem {
+        flags: Default::default(),
+        ..gear("shotgun_d")
+    };
+    let mut w = campaign("t_floor", Some(Wave::CURRENT), &[wielded, gear("hacksaw")]);
+    let gun = item(&w, "shotgun_d");
+    assert_eq!(w.weapon_instance(), Some(gun));
+    saw(&mut w, "saw_barrel", gun);
+    let part = w.gun_mods(gun).next().unwrap().0;
+    let refused = format!("{:?}", w.gun_mod_cost(part, true).unwrap_err());
+    assert!(refused.contains("Permanent"), "{refused}");
 }
 
 /// BN takes the gun in hand first. A gun in hand costs nothing, one on the
@@ -646,6 +686,13 @@ fn the_acetylene_lamp_burns_tank_gas() {
     assert!(uses.iter().all(|u| u.item != lamp || u.denial.is_some()));
 }
 
+fn ran_out() -> crt_core::work::Words {
+    crt_core::work::Words {
+        ko: "도구의 충전량이 바닥났습니다.".into(),
+        en: "The tool ran out of charges.".into(),
+    }
+}
+
 /// BN keeps the tank inside the torch or the lamp. CRT imports the torch and
 /// the tank as two items with the same gas, so the cut can use it. A lit lamp
 /// of a BN save must not stop the import.
@@ -669,5 +716,182 @@ fn a_bn_save_keeps_the_gas_of_a_tool() {
         w.import_bn_save(&save).unwrap();
         let bottle = item(&w, "tinyweldtank");
         assert_eq!(gas(&w, bottle), 60, "{tool}");
+        let id = item(&w, tool);
+        match tool {
+            "oxylamp" => {
+                let uses = w.item_uses();
+                let slot = uses.into_iter().find(|u| u.item == id).unwrap().slot;
+                w.use_item(id, slot).unwrap();
+                assert!(w.tool_running(id));
+                assert_eq!(w.running_charges(id), Some(59));
+                for _ in 0..241 {
+                    w.apply(Action::Wait);
+                }
+                assert_eq!(w.running_charges(id), Some(58));
+            }
+            // CRT imports a lit lamp dark, with the tank beside it.
+            "oxylamp_on" => assert!(!w.tool_running(id) || w.running_charges(id) == Some(60)),
+            _ => {}
+        }
     }
+}
+
+/// The torch of a BN save and the tank that was in it cut a fence together.
+#[test]
+fn an_imported_torch_cuts_with_its_tank() {
+    let tank = json!({"typeid":"tinyweldtank",
+        "contents":{"items":[{"typeid":"oxyacetylene","charges":60}]}});
+    let source = json!({"turn":90062,"player":{"name":"Welder","abs_pos":[-20,60,1],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
+        "worn":[{"typeid":"backpack"},{"typeid":"goggles_welding"}],
+        "inv":[{"typeid":"oxy_torch","contents":{"items":[tank]}}]}});
+    let save = BnSave::parse(&format!("# version 30\n{source}"), data()).unwrap();
+    let mut w = World::new(map("t_chainfence"), HERE).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.prepare_gun_mods().unwrap();
+    w.import_bn_save(&save).unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    let at = w.player().neighbor(Direction::East).unwrap();
+    assert_eq!(at, AT);
+    let bottle = item(&w, "tinyweldtank");
+    assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
+    assert_eq!(gas(&w, bottle), 42);
+}
+
+/// A survivor with the implant `bio_tools` switched on beside fence posts.
+fn implanted(power: u64) -> World<'static> {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let mut data = Catalog::load_for_mission(&path).unwrap();
+        data.enable_implant_rules();
+        data
+    });
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["......","...X..","......"],
+        "fill_ter":"t_floor",
+        "terrain":{"X":"t_chainfence_posts"},
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.prepare_gun_mods().unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_surgery(&["bio_power_storage_mkII", "bio_tools"], power, 20)
+        .unwrap();
+    w.set_bionic("bio_tools", true).unwrap();
+    w
+}
+
+/// The hacksaw of the implant `bio_tools` takes 1 kJ each second of the work,
+/// as BN's toolset does, and does not work without power. Sawing a gun asks
+/// for power and takes none.
+#[test]
+fn the_implant_saw_runs_on_bionic_power() {
+    let mut w = implanted(200_000);
+    let before = w.bionic_power_j();
+    assert_eq!(start(&mut w, "hacksaw", 100_000).1, WorkEnd::Finished);
+    // 120 seconds at 105 moves a second are 114 turns, the last one free.
+    assert_eq!(before - w.bionic_power_j(), 113_000);
+
+    let mut w = implanted(50_000);
+    assert_eq!(
+        start(&mut w, "hacksaw", 100_000).1,
+        WorkEnd::Stopped(ran_out())
+    );
+    assert!(w.bionic_power_j() < 1_000);
+    assert!(refusal(&w, "hacksaw", Target::Square(AT)).starts_with("Not enough"));
+
+    let data = w.map().catalog();
+    let gun = data.item_kind("shotgun_d").unwrap();
+    w.place_item(Point { x: 2, y: 2 }, gun, 1).unwrap();
+    let gun = w.instances().find(|it| it.kind == gun).unwrap().id;
+    assert!(refusal(&w, "saw_barrel", Target::Item(gun)).starts_with("Not enough"));
+}
+
+/// The sounds that the world remembers at `volume`, by the time of each.
+fn noises(w: &World<'_>, volume: u64) -> Vec<u64> {
+    let state = saved(w);
+    let zones = state["senses"]["zones"].as_object().unwrap().clone();
+    zones
+        .values()
+        .flat_map(|zone| zone["sounds"].as_array().cloned().unwrap_or_default())
+        .filter(|sound| sound["volume"] == volume)
+        .filter_map(|sound| sound["at"].as_u64())
+        .collect()
+}
+
+/// A saw with charges takes them by the second and makes its noise once a
+/// minute, not for each 100 moves of work: a forge takes 4 a second, so the
+/// 114 seconds of this cut are 113 uses. A torch is heard every other second.
+#[test]
+fn a_saw_counts_seconds_not_moves_of_work() {
+    let battery = StartingItem {
+        charges: Some(1_000),
+        ..gear("heavy_battery_cell")
+    };
+    let mut w = campaign(
+        "t_chainfence_posts",
+        Some(Wave::CURRENT),
+        &[gear("forge"), battery],
+    );
+    let cell = item(&w, "heavy_battery_cell");
+    let level = |w: &World<'_>| w.battery(cell).unwrap().charges;
+    let before = level(&w);
+    let mut heard = std::collections::BTreeSet::new();
+    let mut end = start(&mut w, "hacksaw", 100).1;
+    while end == WorkEnd::Spent {
+        heard.extend(noises(&w, 80));
+        end = w.continue_work(100).unwrap().end;
+    }
+    heard.extend(noises(&w, 80));
+    assert_eq!(end, WorkEnd::Finished);
+    assert_eq!(before - level(&w), 113 * 4);
+    assert_eq!(heard.len(), 2, "{heard:?}");
+
+    let mut w = campaign(
+        "t_chainfence",
+        Some(Wave::CURRENT),
+        &[
+            gear("oxy_torch"),
+            gear("goggles_welding"),
+            tank("weldtank", 240),
+        ],
+    );
+    assert_eq!(start(&mut w, "cutting_torch", 200).1, WorkEnd::Spent);
+    assert_eq!(noises(&w, 65).len(), 1);
+}
+
+/// A saved cut that play cannot write is refused: a cut without any work
+/// would end at once, without gas.
+#[test]
+fn an_edited_cut_is_refused() {
+    let mut w = campaign(
+        "t_chainfence",
+        Some(Wave::CURRENT),
+        &[
+            gear("oxy_torch"),
+            gear("goggles_welding"),
+            tank("weldtank", 240),
+        ],
+    );
+    assert_eq!(start(&mut w, "cutting_torch", 400).1, WorkEnd::Spent);
+    let work = w.current_work().unwrap().clone();
+    assert!(work.notes.is_u64());
+    let mut empty = work.clone();
+    (empty.total, empty.worked) = (0, 0);
+    let mut elsewhere = work.clone();
+    elsewhere.order.target = Target::Here;
+    let mut noted = work.clone();
+    noted.notes = json!("x");
+    for bad in [empty, elsewhere, noted] {
+        assert!(w.clone().resume_work(bad, 100).is_err());
+    }
+    assert!(w.clone().resume_work(work, 100).is_ok());
 }

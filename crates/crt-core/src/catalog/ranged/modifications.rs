@@ -49,6 +49,10 @@ pub(crate) struct Mounts {
     pub(crate) built_in: Tags,
     pub(crate) defaults: Tags,
     pub(crate) barrel_ml: u64,
+    /// BN's old name `barrel_length`. It is not serialized, so that the
+    /// fingerprints of earlier saves stay.
+    #[serde(skip)]
+    pub(crate) old_barrel_ml: u64,
     pub(crate) sights: Vec<(u16, u16)>,
     pub(crate) disable_sights: bool,
     pub(crate) loudness: i32,
@@ -65,7 +69,23 @@ fn locations(value: &Value) -> Result<Locations> {
 }
 
 impl Mounts {
+    /// BN reads `barrel_length` and then `barrel_volume` into one value.
+    pub(crate) fn barrel(&self) -> u64 {
+        match self.barrel_ml {
+            0 => self.old_barrel_ml,
+            volume => volume,
+        }
+    }
+
     pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
+        if let Some(n) = assigned(
+            record,
+            "barrel_length",
+            i64::try_from(self.old_barrel_ml)?,
+            weapon::volume_ml,
+        )? {
+            self.old_barrel_ml = u64::try_from(n)?;
+        }
         tags(record, "built_in_mods", &mut self.built_in)?;
         tags(record, "default_mods", &mut self.defaults)?;
         if let Some(v) = record.get("valid_mod_locations") {
@@ -643,7 +663,7 @@ impl Catalog {
             };
             size = size.saturating_add(part.integral_volume_ml.unwrap_or(own));
             if def.id == "barrel_small" {
-                let ml = self.gun_stats(gun).expect("gun").mounts.barrel_ml;
+                let ml = self.gun_stats(gun).expect("gun").mounts.barrel();
                 size = size.saturating_sub(ml as i64);
                 mass = mass.saturating_sub(ml.saturating_mul(1000).min(i64::MAX as u64) as i64);
             }
@@ -652,5 +672,23 @@ impl Catalog {
             weight.saturating_add_signed(mass).max(base.0 / 100),
             volume.saturating_add_signed(size).max(base.1 / 100),
         )
+    }
+}
+
+#[cfg(test)]
+mod barrel_tests {
+    use super::*;
+
+    /// BN reads the old `barrel_length` and then `barrel_volume` into one
+    /// value, so a gun with the old name alone has a barrel to saw.
+    #[test]
+    fn the_old_barrel_length_is_a_barrel() {
+        let mut mounts = Mounts::default();
+        let old = serde_json::json!({"barrel_length":"500 ml"});
+        mounts.apply(&old).unwrap();
+        assert_eq!(mounts.barrel(), 500);
+        let new = serde_json::json!({"barrel_volume":"250 ml"});
+        mounts.apply(&new).unwrap();
+        assert_eq!(mounts.barrel(), 250);
     }
 }
