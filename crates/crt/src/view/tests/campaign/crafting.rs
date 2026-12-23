@@ -131,6 +131,11 @@ fn abandoning_work_releases_the_ingredients_and_is_replayable() {
     game.replay("+/pointy_stick.*13.+x").unwrap();
     assert!(game.mission.world.current_craft().is_none());
     assert_eq!(game.mission.world.elapsed_moves(), 60_000);
+    // A game of an earlier release replays without the new words.
+    screens(&game, |lang, screen| {
+        let words = lang.text("작업을 포기했습니다", "Work abandoned");
+        assert!(!screen.contains(words), "{screen}");
+    });
     let mut replay = Session::new(initial);
     replay.replay(game.commands()).unwrap();
     assert!(replay.mission.world.current_craft().is_none());
@@ -276,6 +281,8 @@ fn unfinished_work_keeps_its_ingredients_across_a_save() {
     game.replay("+/pointy_stick.*13.+x").unwrap();
     assert!(game.mission.world.current_craft().is_none());
     assert_eq!(sticks(&game), all);
+    // X closes the menu, so the map has to say what happened.
+    shows(&game, &[("작업을 포기했습니다.", "Work abandoned.")]);
     let copy = reload(&game);
     assert_eq!(encode(&game), encode(&copy));
 }

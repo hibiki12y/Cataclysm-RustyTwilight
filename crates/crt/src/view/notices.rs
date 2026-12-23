@@ -57,6 +57,21 @@ impl View {
                 Tone::Warn,
                 tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),
             ),
+            Notice::CraftAbandoned { spilled } => told(
+                Tone::Warn,
+                if spilled {
+                    tr(
+                        " 작업을 포기했습니다. 액체는 버렸습니다.",
+                        " Work abandoned. The liquid is lost.",
+                    )
+                } else {
+                    tr(" 작업을 포기했습니다.", " Work abandoned.")
+                },
+            ),
+            Notice::BuildAbandoned => told(
+                Tone::Warn,
+                tr(" 건설을 포기했습니다.", " Construction abandoned."),
+            ),
             Notice::RobotCard(card) => match card.item {
                 None => told(
                     Tone::Warn,

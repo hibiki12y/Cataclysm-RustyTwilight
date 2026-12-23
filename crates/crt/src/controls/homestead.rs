@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, step_key, Mode, Session};
+use super::{direction_for_key, step_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -679,6 +679,10 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.extend(['|', key]);
                 self.commit_commands();
+                // Older games replay without the words.
+                if key == '-' && self.mission.world.in_wave(2) {
+                    self.announce(Notice::BuildAbandoned);
+                }
             }
             '|' => self.cancel(),
             '/' => {
