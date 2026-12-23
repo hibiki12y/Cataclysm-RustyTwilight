@@ -76,6 +76,10 @@ class Pool(unittest.TestCase):
         self.assertEqual(jobs.booking(self.room, "suite", 4), 1.6)
         self.peaks("suite", 4, *[2] * 30)  # old samples leave
         self.assertEqual(jobs.booking(self.room, "suite", 4), 2)
+        for row in [{"peak": .2, "built": False}] * 30 + [{"peak": 2, "built": True}]:
+            with open(self.room / "peaks.jsonl", "a") as f:
+                f.write(json.dumps({"kind": "suite", "jobs": 4, "code": 0} | row) + "\n")
+        self.assertEqual(jobs.booking(self.room, "suite", 4), 2, "runs with nothing to build do not lower it")
         self.assertEqual([jobs.booking(self.room, *x) for x in (("ws", 16), ("ws", 32), ("bn", 1), ("bn", 4), ("other:x", 4))], [6.8, 9.8, 6.8, 16, 5])
 
     def test_share(self):
@@ -180,6 +184,15 @@ class Pool(unittest.TestCase):
         self.assertIn("the limit of one command", log.read_text())
         self.assertEqual(subprocess.run(["pgrep", "-f", f"^sleep {mark}"], capture_output=True).returncode, 1)
         self.assertEqual(jobs.running(self.room), [])
+
+    def test_a_run_says_whether_it_built(self):
+        """The booking leaves out runs that built nothing, so each run of cargo notes whether its log shows a compiled crate."""
+        log = self.room / "log"
+        for line in ("Finished", "   Compiling x v0.1", "Finished"):
+            jobs.run(["sh", "-c", f"echo '{line}'"], kind="check", log=log)
+        jobs.run(["true"], kind="bn", log=log)
+        rows = [json.loads(x) for x in (self.room / "peaks.jsonl").read_text().splitlines()]
+        self.assertEqual([r.get("built") for r in rows], [False, True, False, None])
 
     def test_nothing_survives(self):
         """When a supervisor ends in any way, all its programs end, also detached ones, and its booking goes."""

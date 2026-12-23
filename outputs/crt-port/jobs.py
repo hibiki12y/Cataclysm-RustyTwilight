@@ -13,6 +13,7 @@ TICK = .5           # seconds between two looks at the memory
 STOPS = 5           # how often a stopped command starts again
 SMALL, PASS = 4, 120  # a command that books less than 4 GiB may pass the first in the queue until that has waited 2 minutes
 SAMPLES, KEEP = 5, 30
+CARGO = ("check", "check-ws", "clippy", "suite", "crate", "client", "ws")
 BN_GIB = 4          # one BN test process; these scripts start one for each job
 BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 # GiB of each kind before there are SAMPLES peaks of it (measured in wave 2 and in seeded lanes)
@@ -156,14 +157,14 @@ def kind_of(words):
 
 
 def booking(room, kind, jobs):
-    """The upper quartile of the last peaks of this kind with as many jobs."""
+    """The upper quartile of the last peaks of this kind with as many jobs. A run that built nothing says nothing about a build."""
     peaks = []
     with contextlib.suppress(OSError), open(room / "peaks.jsonl", "rb") as log:
         log.seek(max(0, log.seek(0, 2) - (1 << 20)))
         for line in log.read().decode(errors="ignore").splitlines():
             with contextlib.suppress(ValueError, KeyError, TypeError):
                 row = json.loads(line)
-                if (row["kind"], row["jobs"], row["code"]) == (kind, jobs, 0):  # a build with an error ends early
+                if (row["kind"], row["jobs"], row["code"]) == (kind, jobs, 0) and row.get("built", True):  # a build with an error ends early
                     peaks.append(row["peak"])
     peaks = peaks[-KEEP:]
     seen = statistics.quantiles(peaks, n=4, method="inclusive")[2] if len(peaks) > 1 else sum(peaks)
@@ -264,6 +265,7 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
                         n, book = got
                         extra = {**(env or {}), "CRT_JOBS": str(n), "CARGO_BUILD_JOBS": str(n), "CMAKE_BUILD_PARALLEL_LEVEL": str(n)}
                         start = time.time()
+                        begun = out.seek(0, 2) if out else 0
                         p = subprocess.Popen(boxed(cmd), cwd=cwd, env=os.environ | extra, stdout=out, stderr=out and subprocess.STDOUT,
                                              start_new_session=True, preexec_fn=before_exec)
                         child.append(p)
@@ -305,9 +307,14 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
             if not stopped:
                 end_child()
                 code = 124 if late else p.returncode if p.returncode >= 0 else 128 - p.returncode
+                built = {}
+                if out and kind in CARGO:
+                    with open(log, "rb") as f:
+                        f.seek(begun)
+                        built = {"built": bool(re.search(rb"^\s*(Compiling|Checking) ", f.read(), re.M))}
                 with open(room / "peaks.jsonl", "a") as f:
                     f.write(json.dumps({"kind": kind, "jobs": n, "peak": peak, "book": row["book"], "seconds": round(time.time() - start), "at": round(start),
-                                        "code": code if late else p.returncode, "tag": tag, "cwd": str(cwd or os.getcwd()), "cmd": " ".join(cmd)[-200:]}) + "\n")
+                                        "code": code if late else p.returncode, **built, "tag": tag, "cwd": str(cwd or os.getcwd()), "cmd": " ".join(cmd)[-200:]}) + "\n")
                 tell(state="done", code=code)
                 return code
             say(f"stopped to give memory back, {peak:.1f} GiB" + ("" if stops == STOPS else "; it starts again by itself"))
