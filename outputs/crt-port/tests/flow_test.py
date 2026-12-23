@@ -49,6 +49,9 @@ class Git:
             return "?? left" if str(at) in self.dirty else ""
         if cmd == "diff":
             return "crates/crt/src/view/x.rs\ncrates/crt-core/src/y.rs" if int(rest[-1][-5:]) % 3 == 0 else "crates/crt-core/src/y.rs"
+        if cmd == "rev-list":
+            tip, *outside = [self.tip(x) for x in rest if x != "--not"]
+            return "\n".join(self.above[tip].difference(*(self.above[c] for c in outside)))
         if cmd == "for-each-ref":
             return "\n".join(r for r in self.refs if r.startswith("crt-port/release-"))
         if cmd == "log":
@@ -485,6 +488,31 @@ class Flow(unittest.TestCase):
         self.assertIsNone(self.take("trunk.1"))
         self.git.refs["crt-port/release-3"] = self.git.commit("crt-port/release-3")
         self.assertIn("crt-port/release-3", offered())
+
+    def test_only_the_reviewed_commit_reaches_the_trunk(self):
+        """A commit that reaches the branch of a package after its review must not come into the trunk with the train. The train is told the reviewed commit."""
+        self.begin()
+        self.start("port-a")
+        self.start("review-a")
+        self.start("trunk")
+        l = self.builder()
+        k = l["ids"][0]
+        self.to_review(l)
+        self.review(k)
+        with flow.change() as s:
+            s["leases"] = {}
+            s["packages"] = {k: s["packages"][k]}
+        train = self.take("trunk.1")
+        reviewed = flow.load()["packages"][k]["commit"]
+        with flow.change() as s:
+            self.assertIn(reviewed, flow.variables(s, train, False)["findings"])
+        late = self.git.refs[l["branch"]] = self.git.commit(reviewed)
+        tip = self.git.commit(train["base"], late)
+        flow.write(flow.RUN / "verify" / f"{tip}.json", json.dumps({"passed": True}))
+        out, code = self.finish(train, report("train", commit=tip, merged=[k]))
+        self.assertEqual(code, 1)
+        self.assertIn("no review has read", out)
+        self.assertEqual(self.finish(train, report("train", commit=self.merge(train, [k]), merged=[k]))[1], 0, "the reviewed commit")
 
     def wait(self, run, *places):
         return json.loads(self.call("wait", run, *places)[0].splitlines()[-1])

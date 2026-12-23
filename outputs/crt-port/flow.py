@@ -676,6 +676,11 @@ def after_train(s, l, r):
         have = merged(s) | set(done)
         early = [k for k in done if not set(entry(k).get("finish_after", [])) <= have]
         need(not early, f"{early} may merge only after the packages in their finish_after: reject them too")
+        for k in done:
+            p = s["packages"][k]
+            tip = git("rev-parse", "-q", "--verify", f"refs/heads/{p['branch']}", ok=True)
+            late = tip and tip != p["commit"] and set(git("rev-list", tip, "--not", p["commit"], l["base"]).split()) & set(git("rev-list", commit, "--not", l["base"]).split())
+            need(not late, f"{commit[:10]} holds commits of {p['branch']} that no review has read: merge the accepted commit {p['commit']}, not the branch")
         need(old in (l["base"], commit), f"{TRUNK} moved to {old[:10]} without this train")
         if moved:
             lane.make_seed(commit)
@@ -850,7 +855,7 @@ def variables(s, l, again):
                for i in ids if s["packages"].get(i, {}).get("report")}
     capture = s["captures"].get(k)
     need_capture = {i: entry(i).get("capture_note") for i in ids} if l["role"] == "capture" else None
-    findings = {"train": {"first merge these": l.get("take"), "first cut this release": l.get("cut")} if l.get("take") or l.get("cut") else "",
+    findings = {"train": {"first merge these": l.get("take"), "first cut this release": l.get("cut"), "merge these commits": {i: s["packages"].get(i, {}).get("commit") for i in l["ids"]}} if l["role"] == "train" else "",
                 "docs": {"open points": rel.get("open"), "not checked by GPT": unchecked(s), "merged after the cut, not release-checked": sorted(in_state(s, "merged") - set(rel.get("ids", []))), "minor findings": s["minor"], "checks": {n: x.get("result") for n, x in s["tasks"].items() if x.get("release") == rel.get("n")}}}
     said = "An earlier agent was cut off in this task. Continue from its last commit and from the files in the checkout; a command may still run (more).\n" if again else ""
     if l["role"] in ("fix", "review", "second", "confirm", "build") and p.get("report"):
