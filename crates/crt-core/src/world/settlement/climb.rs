@@ -158,6 +158,7 @@ impl World<'_> {
         {
             modifier *= f64::from(factor);
         }
+        modifier *= self.wing_fall_factor();
         let rolls = &mut self
             .settlement
             .as_mut()
@@ -169,7 +170,7 @@ impl World<'_> {
         self.reset_aim();
         self.running = false;
         self.advance_travel(self.elapsed_cost(moves))?;
-        if self.hp == 0 || force == 0. {
+        if self.hp == 0 || force == 0. || self.wings_break_fall() {
             return Ok(());
         }
         let ground = self.map.at(self.player).context("no ground")?;

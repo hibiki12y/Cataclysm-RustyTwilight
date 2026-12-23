@@ -328,6 +328,20 @@ impl<'s, 'a> Seen<'s, 'a> {
             .chain(path)
             .filter(|mark| self.known(mark.at))
             .chain(aim.map(|at| frame(at, Tone::Danger, None)))
+            .chain(
+                sensed(world)
+                    .into_iter()
+                    .map(|at| frame(at, Tone::Warn, Some('?'))),
+            )
             .collect()
     }
+}
+
+/// The squares out of sight where the antennae feel a creature.
+fn sensed(world: &World) -> Vec<Point> {
+    let here = world.player();
+    (here.y.saturating_sub(5)..=here.y + 5)
+        .flat_map(|y| (here.x.saturating_sub(5)..=here.x + 5).map(move |x| Point { x, y }))
+        .filter(|&at| world.antennae_sense(at))
+        .collect()
 }

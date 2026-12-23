@@ -220,6 +220,7 @@ pub(super) struct Source {
     bash: Option<Value>,
     transforms_into: Option<String>,
     plant_data: Option<Value>,
+    harvest_by_season: Option<Value>,
     flammable: Option<bool>,
     deconstruct: Option<Value>,
 }
@@ -246,6 +247,10 @@ pub struct SiteRules {
     /// `Catalog::burn_hash`, outside the hash of the site rules.
     #[serde(skip)]
     pub(crate) flammable: Option<bool>,
+    /// A bit for each season, spring first, in which a harvest is listed.
+    /// Only the nectar of the body powers reads it.
+    #[serde(skip)]
+    pub(crate) nectar: u8,
     /// The raw BN block of a tile that can be taken apart, bound by
     /// `Catalog::takedown_hash`.
     #[serde(skip)]
@@ -303,6 +308,16 @@ impl SiteRules {
                 Some("liquid_source") => s.provides_liquids.clone(),
                 _ => None,
             };
+        }
+        if let Some(list) = &s.harvest_by_season {
+            let names = ["spring", "summer", "autumn", "winter"];
+            self.nectar = list
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|row| row["seasons"].as_array().into_iter().flatten())
+                .filter_map(|s| names.iter().position(|name| s == name))
+                .fold(0, |mask, season| mask | 1 << season);
         }
         if let Some(strength) = s.required_str {
             self.required_strength = u16::try_from(strength).ok();

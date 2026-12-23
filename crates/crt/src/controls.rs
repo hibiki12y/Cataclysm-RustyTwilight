@@ -1,4 +1,5 @@
 mod achievements;
+mod body;
 mod campaign;
 mod combat;
 mod community;

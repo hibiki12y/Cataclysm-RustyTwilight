@@ -22,6 +22,9 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &mission.world;
         let visible = world.can_see(pos);
+        if world.antennae_sense(pos) {
+            return tr("생물의 기척", "You sense a critter.").into();
+        }
         if world.senses_enabled() && !visible {
             return if let Some(ch) = world.remembered(pos) {
                 format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))

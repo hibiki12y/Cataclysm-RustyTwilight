@@ -362,7 +362,9 @@ impl World<'_> {
                     || self.ranged_report().is_some()
                     || n.thirst >= 600
                     || n.stored_kcal <= DAY_KCAL
-                    || (n.fatigue == 0 && self.elapsed_moves % u64::from(TICK) == 0))
+                    || (n.fatigue == 0
+                        && self.elapsed_moves % u64::from(TICK) == 0
+                        && !self.is_hibernating()))
         })
     }
 
@@ -404,6 +406,7 @@ impl World<'_> {
         rates.hunger *= (1. + e.metabolism_modifier).max(0.);
         rates.thirst *= (1. + e.thirst_modifier).max(0.);
         rates.fatigue *= (1. + e.fatigue_modifier).max(0.);
+        self.hibernation_rates(&mut rates);
         let recovery = 2.;
         #[cfg(feature = "lua")]
         let recovery = recovery
