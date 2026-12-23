@@ -476,6 +476,21 @@ fn a_package_and_its_contents() {
     }
 }
 
+/// BN counts a package that is not rigid together with its contents. Where
+/// only the sack would fit, neither the sack nor the knife is made.
+#[test]
+fn a_flexible_package_enters_whole_or_not_at_all() {
+    let volume = |id: &str| data().item_definition(id).unwrap().volume_ml as u64;
+    let both = volume("bag_canvas") + volume("knife_combat");
+    for (free, count) in [(both, 2), (both - 1, 0)] {
+        let mut w = now();
+        let mut sack = FoundPiece::new("bag_canvas");
+        sack.inside.push(FoundPiece::new("knife_combat"));
+        let ids = stow(&mut w, sack, (0, 0), &mut room(free), &mut Random(1));
+        assert_eq!(ids.len(), count, "{free}");
+    }
+}
+
 /// The damage of a group entry stays within what a save accepts.
 #[test]
 fn damage_of_a_group_entry() {

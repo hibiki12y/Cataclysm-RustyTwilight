@@ -2,7 +2,9 @@
 //! `vehicle::place_spawn_items` does and put it into its compartment. What
 //! does not fit is destroyed, as `vehicle::add_item` destroys it.
 use super::{ammunition::Load, found::separate, Item, World};
-use crate::{crafting::Alterations, mapgen::FoundPiece, random::Random, GunStats};
+use crate::{
+    crafting::Alterations, mapgen::FoundPiece, random::Random, Catalog, GunStats, SpawnKind,
+};
 use anyhow::{Context, Result};
 
 /// What is left of one compartment. BN limits volume and the number of items,
@@ -61,10 +63,9 @@ impl World<'_> {
             data.item_definition(&content.id)
                 .is_some_and(|def| !(def.liquid && def.count_by_charges))
         });
-        let own = data
-            .item_definition(&piece.id)
-            .map_or(0, |d| d.volume_ml.max(0) as u64);
-        if solid && own > room.free_ml {
+        // item::volume: a package that is not rigid also has the volume of
+        // its contents, so BN refuses it together with them.
+        if solid && package_volume(data, &piece) > room.free_ml {
             return Ok(vec![]);
         }
         let mut puts = Vec::new();
@@ -361,6 +362,28 @@ impl World<'_> {
         }
         Ok(())
     }
+}
+
+/// BN `item::volume` of a drawn piece.
+fn package_volume(data: &Catalog, piece: &FoundPiece) -> u64 {
+    let Some(def) = data.item_definition(&piece.id) else {
+        return 0;
+    };
+    let mut volume = def.volume_ml.max(0) as u64;
+    if def.count_by_charges {
+        let charges = piece
+            .charges
+            .unwrap_or(u32::from(def.default_charges.max(1)));
+        volume = (volume * u64::from(charges)).div_ceil(u64::from(def.stack_size.max(1)));
+    }
+    if def.container.is_some_and(|slot| !slot.rigid) {
+        let inside = piece
+            .inside
+            .iter()
+            .filter(|c| data.spawn_enabled(SpawnKind::Item, &c.id));
+        volume += inside.map(|c| package_volume(data, c)).sum::<u64>();
+    }
+    volume
 }
 
 #[cfg(test)]
