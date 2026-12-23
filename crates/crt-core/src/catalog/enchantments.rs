@@ -41,6 +41,11 @@ impl Values {
         }
     }
 
+    /// enchantment::has_value: this id itself, not only its family.
+    pub(crate) fn has(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

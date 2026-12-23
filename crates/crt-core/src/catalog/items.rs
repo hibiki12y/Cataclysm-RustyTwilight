@@ -440,8 +440,12 @@ impl Catalog {
         start
             .checked_add(u32::try_from(count)?)
             .context("spellbook key overflow")?;
+        let mut passives = BTreeMap::new();
         for (i, (old, def)) in extra.definitions.into_entries().enumerate() {
             let key = Item::Dynamic(start + i as u32);
+            if let Some(effects) = extra.passives.remove(&old) {
+                passives.insert(key, effects);
+            }
             // Legacy standalone books were registered as generic items only.
             if equipment {
                 if let Some(piece) = extra.blockers.remove(&old) {
@@ -474,6 +478,10 @@ impl Catalog {
             }
             self.items.definitions.insert(key, def);
         }
+        // The named enchantments of these files are not loaded. An effect that
+        // names one is listed by that name in the item information.
+        self.relics
+            .extend(super::enchantments::resolve(&passives, &Default::default()));
         Ok(count)
     }
 

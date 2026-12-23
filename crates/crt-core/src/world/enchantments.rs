@@ -13,12 +13,12 @@ use crate::{
 
 /// One added and multiplied pair of a melee roll.
 #[derive(Clone, Copy, Debug, Default)]
-struct Bonus {
+struct Term {
     add: f64,
     multiply: f64,
 }
 
-impl Bonus {
+impl Term {
     fn of(values: &Values, id: &str) -> Self {
         let add = values.bonus(id, 0.);
         Self {
@@ -26,10 +26,37 @@ impl Bonus {
             multiply: values.bonus(id, 1.) - add,
         }
     }
+}
 
+/// The terms of one roll. BN sums the character's cache into one term. A weapon
+/// alone can have two active enchantments, the one without conditions and the
+/// one for its on or off state, and BN truncates each of them.
+#[derive(Clone, Copy, Debug, Default)]
+struct Bonus([Term; 2]);
+
+impl Bonus {
     /// BN truncates the bonus, not the sum.
     fn apply(self, base: f64) -> f64 {
-        (base + (self.add + base * self.multiply).trunc()).max(0.)
+        base + self
+            .0
+            .iter()
+            .map(|term| (term.add + base * term.multiply).trunc())
+            .sum::<f64>()
+    }
+
+    /// item::bonus_from_enchantments without a character: an enchantment counts
+    /// only with the exact value, not with the value of its family alone.
+    fn of_weapon(passives: &[&Passive], id: &str) -> Self {
+        let mut terms = [Term::default(); 2];
+        let having = passives.iter().filter(|p| p.values.has(id));
+        for (term, passive) in terms.iter_mut().zip(having) {
+            *term = Term::of(&passive.values, id);
+        }
+        Self(terms)
+    }
+
+    fn is_zero(self) -> bool {
+        self.0.iter().all(|t| t.add == 0. && t.multiply == 0.)
     }
 }
 
@@ -52,20 +79,53 @@ fn slot(kind: DamageType) -> usize {
 
 impl MeleeRelic {
     pub(in crate::world) fn damage(&self, kind: DamageType, amount: f32) -> f32 {
-        self.damage[slot(kind)].apply(f64::from(amount)) as f32
+        self.damage[slot(kind)].apply(f64::from(amount)).max(0.) as f32
     }
 
     /// Whether the kind can gain damage from nothing.
     pub(in crate::world) fn adds(&self, kind: DamageType) -> bool {
-        self.damage[slot(kind)].add >= 1.
+        self.damage[slot(kind)].apply(0.) >= 1.
     }
 
-    /// item::bonus_from_enchantments of the weapon, in BN's two steps.
-    pub(in crate::world) fn penetration(&self, kind: DamageType, base: u32) -> u32 {
+    /// The penetration of one unit of a swing from that of the attack and of
+    /// the buffs, or None if the weapon has no value for the kind. BN adds the
+    /// buffs after the weapon's two steps for bash and cut, and before them for
+    /// every other kind.
+    pub(in crate::world) fn penetration(
+        &self,
+        kind: DamageType,
+        attack: u32,
+        buffs: i32,
+    ) -> Option<u32> {
         let at = slot(kind);
-        let first = self.item_penetration[at].apply(f64::from(base));
-        self.melee_penetration[at].apply(first) as u32
+        let (item, melee) = (self.item_penetration[at], self.melee_penetration[at]);
+        if item.is_zero() && melee.is_zero() {
+            return None;
+        }
+        let (early, late) = match kind {
+            DamageType::Bash | DamageType::Cut => (0, buffs),
+            _ => (buffs, 0),
+        };
+        let base = f64::from(attack) + f64::from(early);
+        let total = melee.apply(item.apply(base)) + f64::from(late);
+        Some(total.max(0.) as u32)
     }
+
+    /// A relic that only multiplies the penetration of one kind.
+    #[cfg(test)]
+    pub(in crate::world) fn multiplying_penetration(kind: DamageType, multiply: f64) -> Self {
+        let mut relic = Self::default();
+        relic.melee_penetration[slot(kind)].0[0].multiply = multiply;
+        relic
+    }
+}
+
+/// Add a relic's bonus to the damage, which stays at zero or more, and
+/// return how much it rose.
+fn change(unit: &mut DamageUnit, bonus: f64) -> u16 {
+    let before = unit.amount;
+    unit.amount = (f64::from(before) + bonus).clamp(0., f64::from(u16::MAX)) as u16;
+    unit.amount.saturating_sub(before)
 }
 
 impl World<'_> {
@@ -134,23 +194,24 @@ impl World<'_> {
         (i64::from(speed) + bonus).clamp(0, i64::from(u32::MAX)) as u32
     }
 
-    /// armor_enchantment_adjust: it changes the damage before the armor.
-    pub(in crate::world) fn relic_protect(&self, unit: &mut DamageUnit) {
+    /// armor_enchantment_adjust: it changes the damage before the armor. A
+    /// positive value raises it. Returns how much it rose.
+    pub(in crate::world) fn relic_protect(&self, unit: &mut DamageUnit) -> u16 {
         let id = format!("ARMOR_{}", damage_suffix(unit.kind));
         let amount = f64::from(unit.amount);
-        let changed = amount + self.relic_values().bonus(&id, amount);
-        unit.amount = changed.clamp(0., f64::from(u16::MAX)) as u16;
+        change(unit, self.relic_values().bonus(&id, amount))
     }
 
-    /// item_armor_enchantment_adjust of one worn layer.
-    pub(in crate::world) fn relic_item_armor(&self, armor: u64, unit: &mut DamageUnit) {
+    /// item_armor_enchantment_adjust of one worn layer. Returns how much the
+    /// damage rose.
+    pub(in crate::world) fn relic_item_armor(&self, armor: u64, unit: &mut DamageUnit) -> u16 {
         let id = format!("ITEM_ARMOR_{}", damage_suffix(unit.kind));
         let amount = f64::from(unit.amount);
-        let bonus: f64 = self
+        let bonus = self
             .item_passives(armor)
             .map(|passive| passive.values.bonus(&id, amount))
             .sum();
-        unit.amount = (amount + bonus).clamp(0., f64::from(u16::MAX)) as u16;
+        change(unit, bonus)
     }
 
     /// The bonuses of a swing with `weapon`, or with bare hands.
@@ -160,23 +221,32 @@ impl World<'_> {
             return melee;
         }
         let all = self.relic_values();
-        let mut own = Values::default();
-        for passive in weapon.into_iter().flat_map(|id| self.item_passives(id)) {
-            own.merge(&passive.values);
-        }
+        // Without a character BN can test only the conditions about the item.
+        let own: Vec<&Passive> = weapon
+            .into_iter()
+            .flat_map(|id| self.item_passives(id))
+            .filter(|passive| {
+                let about_item =
+                    |c: &Condition| matches!(c, Condition::Active | Condition::Inactive);
+                passive.conditions.iter().all(about_item)
+            })
+            .collect();
         if all.is_empty() && own.is_empty() {
             return melee;
         }
         for (at, &kind) in DamageType::ALL.iter().enumerate() {
             let name = damage_suffix(kind);
-            let source = match kind {
-                DamageType::Bash | DamageType::Cut | DamageType::Stab => &all,
-                _ => &own,
+            let damage = format!("MELEE_DAMAGE_{name}");
+            melee.damage[at] = match kind {
+                DamageType::Bash | DamageType::Cut | DamageType::Stab => {
+                    Bonus([Term::of(&all, &damage), Term::default()])
+                }
+                _ => Bonus::of_weapon(&own, &damage),
             };
-            melee.damage[at] = Bonus::of(source, &format!("MELEE_DAMAGE_{name}"));
-            melee.item_penetration[at] = Bonus::of(&own, &format!("ITEM_ARMOR_PENETRATION_{name}"));
+            melee.item_penetration[at] =
+                Bonus::of_weapon(&own, &format!("ITEM_ARMOR_PENETRATION_{name}"));
             melee.melee_penetration[at] =
-                Bonus::of(&own, &format!("MELEE_ARMOR_PENETRATION_{name}"));
+                Bonus::of_weapon(&own, &format!("MELEE_ARMOR_PENETRATION_{name}"));
         }
         melee
     }
@@ -270,5 +340,34 @@ mod tests {
             assert!(!passives(id)[0].powered, "{id}");
             assert!(passives(&format!("{id}_on"))[0].powered, "{id}_on");
         }
+    }
+
+    /// Checks: BN adds the buff before the weapon's factor for stab and after
+    /// it for cut. Why: roll_stab_damage and roll_cut_damage differ. How: a
+    /// factor of 2, no penetration of the attack and a buff of 10.
+    #[test]
+    fn the_buff_penetration_is_multiplied_for_stab_alone() {
+        use super::MeleeRelic;
+        use crate::DamageType::{Cut, Stab};
+        for (kind, expected) in [(Stab, 20), (Cut, 10)] {
+            let relic = MeleeRelic::multiplying_penetration(kind, 1.);
+            assert_eq!(relic.penetration(kind, 0, 10), Some(expected));
+        }
+    }
+
+    /// Checks: an item that the spell rules add after loading keeps its
+    /// passive effects. Why: the table is built before these items. How: the
+    /// spirit armor of Magical Nights, which a spell conjures.
+    #[test]
+    fn a_conjured_item_keeps_its_passive_effects() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut data = Catalog::load_for_mission(&root.join("json")).unwrap();
+        let mods = root.join("mods/MagicalNights");
+        data.load_spells(&mods.join("Spells")).unwrap();
+        data.enable_spell_effects(&mods).unwrap();
+        let kind = data.item_kind("spirit_armor").expect("conjured item");
+        let passives = data.relic_passives(kind);
+        assert_eq!(passives.len(), 1);
+        assert_eq!(passives[0].values.bonus("ARMOR_HEAT", 10.), -7.);
     }
 }

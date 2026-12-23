@@ -112,24 +112,30 @@ impl Weapon<'_> {
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
                 let bonus = buffs.damage(kind);
-                // BN raises the penetration of the attack before buffs add to it.
                 let attack = self
                     .profile
                     .and_then(|p| p.unit(kind))
                     .map_or(0, |u| u32::from(u.penetration));
+                // `penetration` is what a critical cut adds after the relic.
+                let strength = if technique
+                    .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
+                {
+                    u32::from(survivor.strength)
+                } else {
+                    0
+                };
+                let extra = penetration.saturating_add(strength);
                 let penetration = self
                     .relic
-                    .penetration(kind, penetration.saturating_add(attack))
-                    .saturating_add(
-                        if technique
-                            .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
-                        {
-                            u32::from(survivor.strength)
-                        } else {
-                            0
+                    .penetration(kind, attack, bonus.penetration)
+                    .map_or_else(
+                        || {
+                            extra
+                                .saturating_add_signed(bonus.penetration)
+                                .saturating_add(attack)
                         },
-                    )
-                    .saturating_add_signed(bonus.penetration);
+                        |changed| changed.saturating_add(extra),
+                    );
                 let armor_multiplier = armor_multiplier
                     * self
                         .profile
@@ -1187,5 +1193,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Checks: a relic that doubles the cut penetration does not double the 5
+    /// points of a critical cut. Why: roll_cut_damage adds them after the
+    /// weapon's values. How: a blade without penetration of its own hits
+    /// armor critically, with and without the relic.
+    #[test]
+    fn a_relic_factor_leaves_the_critical_penetration() {
+        let blade = |relic| Weapon {
+            profile: None,
+            level: 0,
+            attack_skill: 0,
+            bash_skill: 0,
+            cut_skill: 0,
+            stab_skill: 0,
+            to_hit: 0,
+            bash: 0,
+            edge: DamageType::Cut,
+            cutting: 40,
+            piercing: 0,
+            unarmed: false,
+            empty: false,
+            natural: NaturalDamage::default(),
+            condition_multiplier: 1.,
+            relic,
+        };
+        let survivor = Survivor {
+            strength: 8,
+            dexterity: 8,
+            melee: 0,
+            stamina: 0,
+        };
+        let records = serde_json::json!([{"type":"MONSTER","id":"plate","hp":50,
+            "speed":100,"melee_dice":1,"melee_dice_sides":1,"melee_skill":1,
+            "aggression":0,"morale":0,"vision_day":1,"vision_night":1,"armor_cut":20}]);
+        let data = crate::Catalog::from_json(&records.to_string()).unwrap();
+        let armored = &data.monster_definition("plate").expect("monster").combat;
+        let cut = |relic| {
+            let buffs = Default::default();
+            blade(relic).roll(survivor, true, None, Some(armored), None, &buffs)
+        };
+        let doubled = MeleeRelic::multiplying_penetration(DamageType::Cut, 1.);
+        assert_eq!(cut(doubled), cut(MeleeRelic::default()));
     }
 }

@@ -255,14 +255,15 @@ impl World<'_> {
             amount: raw,
             penetration: 0,
         };
+        let mut incoming = raw;
         if self.combat_enabled() {
-            self.protect(part, &mut unit, Some(Side::Right), 100);
+            incoming = raw.saturating_add(self.protect(part, &mut unit, Some(Side::Right), 100));
             self.implant_protect(part, &mut unit, 100);
             self.shell_protect(part, &mut unit, 100);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
             unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
         }
-        self.blocked_damage = raw - unit.amount;
+        self.blocked_damage = incoming.saturating_sub(unit.amount);
         self.last_hit = Some((part, self.blocked_damage));
         self.receive_damage(part, unit.amount, InjuryKind::Cut);
         steals
@@ -321,5 +322,44 @@ impl World<'_> {
         };
         self.advance_clock(Outcome::Waited, MOVES_PER_TURN, elapsed, load);
         Ok(outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FeedingRules;
+    use crate::{random::Random, Catalog, MapSpec, Point, Survivor, Wave, World};
+    use serde_json::json;
+
+    /// Checks: a bite that a relic makes worse counts nothing as blocked. Why:
+    /// ARMOR may be positive, and the damage then exceeds the bite. How: the
+    /// bite of a dog thing with ARMOR_CUT +20.
+    #[test]
+    fn a_relic_can_make_a_bite_worse() {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"GENERIC","id":"charm","relic_data":{"passive_effects":[
+                {"values":[{"value":"ARMOR_CUT","add":20}]}]}}
+        ]);
+        let data = Catalog::from_json(&records.to_string()).unwrap();
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        let charm = data.item_kind("charm").unwrap();
+        w.place_item(Point { x: 1, y: 0 }, charm, 1).unwrap();
+        w.apply(crate::Action::Step(crate::Direction::East));
+        let id = w.instances().next().expect("charm").id;
+        w.apply(crate::Action::Pickup(id));
+        w.pet_feeding = Some(FeedingRules {
+            rules: 0,
+            rolls: Random(1),
+        });
+        w.dog_thing_bite();
+        assert!(w.damage_taken() > 20);
+        assert_eq!(w.blocked_damage(), 0);
     }
 }
