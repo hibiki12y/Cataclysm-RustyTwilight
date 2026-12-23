@@ -4,6 +4,7 @@ mod orders;
 pub(crate) mod topics;
 mod trade;
 
+use super::vehicles::nested_mark;
 use super::{
     fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
 };
@@ -27,6 +28,31 @@ impl Language {
             Promise => self.text("상인에게 부탁하겠다고 약속", "Promise to ask the merchant"),
             Decline => self.text("나중에 결정", "Decide later"),
         }
+    }
+
+    /// The wait for new goods, in the two largest units that matter.
+    fn next_delivery(self, moves: u64) -> String {
+        const MINUTE: u64 = 6_000;
+        const HOUR: u64 = 60 * MINUTE;
+        let (days, hours) = (moves / (24 * HOUR), moves / HOUR % 24);
+        let wait = if days > 0 {
+            format!(
+                "{days}{} {hours}{}",
+                self.text("일", "d"),
+                self.text("시간", "h")
+            )
+        } else if hours > 0 {
+            let minutes = moves / MINUTE % 60;
+            format!(
+                "{hours}{} {minutes}{}",
+                self.text("시간", "h"),
+                self.text("분", "m")
+            )
+        } else {
+            let minutes = moves.div_ceil(MINUTE).max(1);
+            format!("{minutes}{}", self.text("분", "m"))
+        };
+        format!("{} {wait}", self.text("다음 입고까지", "Next delivery in"))
     }
 
     fn duty(self, duty: Duty) -> &'static str {
@@ -1713,21 +1739,40 @@ impl View {
             )));
             reserved += 1;
         }
-        // A stock is a count without room for a label. Say why these wait.
-        let refused: Vec<_> = world
-            .instances()
-            .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
-            .filter(|it| world.npc_refuses_state(npc.id, it.id))
-            .map(|it| format!("#{}", it.id))
-            .collect();
-        if !refused.is_empty() {
-            let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
-            // Leave three rows for the goods themselves.
-            let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
-            for text in wrap(title, &refused, width, limit) {
-                lines.push(self.paint(DIM, line(&text)));
-                reserved += 1;
+        // A stock is a count without room for a label or for some contents,
+        // such as a liquid. Say why these items wait.
+        let reasons = [
+            (true, tr("내용물이 있어 못 팖:", "Not sold, has contents:")),
+            (
+                false,
+                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
+            ),
+        ];
+        for (contents, title) in reasons {
+            let refused: Vec<_> = world
+                .instances()
+                .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
+                .filter(|it| {
+                    if contents {
+                        world.npc_refuses_contents(npc.id, it.id)
+                    } else {
+                        world.npc_refuses_state(npc.id, it.id)
+                    }
+                })
+                .map(|it| format!("#{}", it.id))
+                .collect();
+            if !refused.is_empty() {
+                // Leave three rows for the goods themselves.
+                let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
+                for text in wrap(title, &refused, width, limit) {
+                    lines.push(self.paint(DIM, line(&text)));
+                    reserved += 1;
+                }
             }
+        }
+        if let Some(left) = world.restock_in(npc.id).filter(|_| menu.input == Buy) {
+            lines.push(self.paint(DIM, line(&self.language.next_delivery(left))));
+            reserved += 1;
         }
         let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
@@ -1744,10 +1789,13 @@ impl View {
                 };
                 let id = row.physical.map_or(String::new(), |n| format!("#{n} "));
                 let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
+                // What a sale takes along with a container.
+                let inside =
+                    (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
                 lines.push(self.paint(
                     color,
                     line(&format!(
-                        "{marker} {}   {price}{id}×{}  {}",
+                        "{marker} {}   {price}{id}×{}  {}{inside}",
                         i + 1,
                         row.quantity,
                         match row.physical {

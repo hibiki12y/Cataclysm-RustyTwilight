@@ -4,6 +4,7 @@ mod blast;
 mod character;
 mod community;
 mod crafting;
+mod diet;
 mod flames;
 mod homestead;
 mod item_names;

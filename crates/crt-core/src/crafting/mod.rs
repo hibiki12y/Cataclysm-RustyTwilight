@@ -5,13 +5,13 @@ pub(crate) use capabilities::quality_edits;
 mod gunsmith;
 pub(crate) use gunsmith::mend;
 pub use gunsmith::{fault_left, GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep};
-mod instalments;
+pub(crate) mod instalments;
 mod learning;
 pub use learning::{Guide, Lesson, Recall};
 mod maintenance;
 pub use maintenance::{Fault, FaultMethod, GunMaintenance, GunService};
 mod recipe;
-mod salvage;
+pub(crate) mod salvage;
 mod service;
 pub(crate) use service::RepairChoice;
 pub use service::{
@@ -390,6 +390,86 @@ pub struct Consumption {
     pub reusable: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "no_implant_power")]
     pub implant_j: u64,
+    /// What tools of furniture took from the grid or from their fuel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<Fixture>,
+}
+
+/// Energy or fuel that a tool of a piece of furniture used.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    pub at: crate::Point,
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "no_kj")]
+    pub kj: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fuel: Vec<Usage>,
+}
+
+fn no_kj(kj: &u32) -> bool {
+    *kj == 0
+}
+
+impl Consumption {
+    /// Charges of all tools, wherever they came from.
+    pub fn charges(&self) -> u32 {
+        u32::try_from(self.total_charges()).unwrap_or(u32::MAX)
+    }
+
+    /// As [`Consumption::charges`], exact also for the numbers of a forged
+    /// report.
+    pub fn total_charges(&self) -> u64 {
+        let fuel = self.fixtures.iter().flat_map(|f| &f.fuel);
+        self.tools
+            .iter()
+            .chain(fuel)
+            .map(|used| used.count)
+            .chain(self.fixtures.iter().map(|f| f.kj))
+            .fold(0, |sum, n| sum.saturating_add(u64::from(n)))
+    }
+
+    /// The entry of this tool of furniture, added at the end if it is new.
+    pub(crate) fn fixture(&mut self, at: crate::Point, tool: &str) -> &mut Fixture {
+        let found = self
+            .fixtures
+            .iter()
+            .position(|f| f.at == at && f.tool == tool);
+        let index = found.unwrap_or_else(|| {
+            self.fixtures.push(Fixture {
+                at,
+                tool: tool.to_owned(),
+                kj: 0,
+                fuel: Vec::new(),
+            });
+            self.fixtures.len() - 1
+        });
+        &mut self.fixtures[index]
+    }
+
+    /// Add the tools of a later payment. A tool that already paid keeps one
+    /// entry.
+    pub(crate) fn add_tools(&mut self, more: Consumption) {
+        let add = |list: &mut Vec<Usage>, used: Usage| match list
+            .iter_mut()
+            .find(|old| old.id == used.id)
+        {
+            Some(old) => old.count = old.count.saturating_add(used.count),
+            None => list.push(used),
+        };
+        for used in more.tools {
+            add(&mut self.tools, used);
+        }
+        for fixture in more.fixtures {
+            let into = self.fixture(fixture.at, &fixture.tool);
+            into.kj = into.kj.saturating_add(fixture.kj);
+            for used in fixture.fuel {
+                add(&mut into.fuel, used);
+            }
+        }
+        self.reusable.extend(more.reusable);
+        self.implant_j = self.implant_j.saturating_add(more.implant_j);
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -449,6 +529,10 @@ pub enum CraftStop {
     Storage,
     /// Nothing is left of the job.
     Ruined,
+    /// The next twentieth of the charges could not be paid.
+    Charges,
+    /// A tool of the job is gone.
+    Tool,
 }
 
 impl CraftStop {
@@ -461,6 +545,8 @@ impl CraftStop {
             Self::Materials => "ingredients were destroyed",
             Self::Storage => "no place for products",
             Self::Ruined => "nothing is left of the work",
+            Self::Charges => "not enough charges to go on",
+            Self::Tool => "a tool of the work is gone",
         }
     }
 }

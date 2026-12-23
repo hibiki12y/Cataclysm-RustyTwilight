@@ -54,6 +54,8 @@ impl World<'_> {
     }
     /// The move of [`Self::store_cargo`] for a caller that has checked reach.
     pub(in crate::world) fn shelve(&mut self, id: u64) {
+        let at = self.instance(id).and_then(|item| item.position);
+        self.spill_bucket(id, at.unwrap_or(self.player));
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {

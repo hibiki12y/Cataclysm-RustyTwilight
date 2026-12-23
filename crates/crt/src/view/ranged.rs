@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use crt_core::{
-    AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, ShotLine,
-    ShotStop, World,
+    AttackReport, AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview,
+    RangedWeaponState, ShotLine, ShotStop, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -342,6 +342,7 @@ impl View {
             .combat_report()
             .into_iter()
             .flat_map(|log| &log.attacks);
+        let attacks = shooters(attacks, game.world.faction_fights());
         let grazed = game.world.ranged_report().is_some_and(|r| r.grazed);
         let (ko, en) = result_text(attacks, game.world.grades_shots(), grazed, thrown);
         tr(ko, en)
@@ -738,11 +739,20 @@ impl View {
     }
 }
 
+/// The attacks that the line for a shot looks at. Where monsters fight each
+/// other, a gun or turret that hit another monster is not the survivor's shot.
+fn shooters<'a>(
+    attacks: impl Iterator<Item = &'a AttackReport>,
+    fights: bool,
+) -> impl Iterator<Item = &'a AttackReport> {
+    attacks.filter(move |a| !fights || a.attacker == Combatant::Player)
+}
+
 /// The Korean and English line for what a shot or throw did. A graded
 /// campaign looks only at the player's own attacks, because the log also holds
 /// what the monsters did in answer.
 fn result_text<'a>(
-    attacks: impl Iterator<Item = &'a crt_core::AttackReport>,
+    attacks: impl Iterator<Item = &'a AttackReport>,
     graded: bool,
     grazed: bool,
     thrown: bool,

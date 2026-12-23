@@ -391,13 +391,13 @@ impl Outfit {
             );
         }
         if gear.shield_side.is_some() {
+            let splint = data.splint(kind).is_some() && world.in_wave(crate::gates::SM_TREATMENT);
             ensure!(
-                world.shield_gear
+                (splint || world.shield_gear && data.shield_gear(kind).is_some())
                     && depth == 0
                     && gear.count == 1
                     && gear.flags.is_empty()
-                    && gear.container.is_none()
-                    && data.shield_gear(kind).is_some(),
+                    && gear.container.is_none(),
                 "invalid starting shield side"
             );
         }
@@ -471,7 +471,7 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = data.assembled_gun(kind, &parts, world.gun_mod_rules());
+        let configured = world.assembled(kind, &parts);
         if !parts.is_empty() {
             ensure!(
                 world.gun_mods_enabled()
@@ -860,6 +860,26 @@ impl Outfit {
             ))
         });
         let mut load = world.load();
+        // Splints are no armor. Each limb takes one.
+        for c in self.candidates.iter().filter(|c| c.wear) {
+            let splint = world.map.catalog().splint(c.item.kind);
+            let splint = splint.filter(|_| world.in_wave(crate::gates::SM_TREATMENT));
+            let (Some(splint), Some(side)) = (splint, c.shield_side) else {
+                continue;
+            };
+            let limb = match (splint.arm, side) {
+                (true, crate::Side::Left) => crate::BodyPart::ArmL,
+                (true, crate::Side::Right) => crate::BodyPart::ArmR,
+                (false, crate::Side::Left) => crate::BodyPart::LegL,
+                (false, crate::Side::Right) => crate::BodyPart::LegR,
+            };
+            let weight = world.dimensions(c.item).0;
+            if !world.splinted(limb) && load.can_lift(weight, false) {
+                world.collect(c.item);
+                world.items.worn = world.items.worn.splinted_with(c.item.id, limb);
+                load.weight_mg += weight;
+            }
+        }
         for (it, stats, side) in armor {
             let weight = world.dimensions(it).0;
             if world.free_armor_slot(it.kind, stats)

@@ -253,11 +253,13 @@ impl World<'_> {
             Outcome::Thrown => {
                 self.practice("throw", 8, 10);
             }
-            Outcome::Bandaged => {
+            // A remedy practises by itself, and BN gives no morale for it.
+            Outcome::Bandaged if self.dressing_care().is_none() => {
                 self.practice("firstaid", 20, 8);
                 self.adjust_morale(1);
             }
-            Outcome::Consumed(item) => {
+            // A meal of the diet rules has its own mood entries.
+            Outcome::Consumed(item) if !self.diet_applies(item) => {
                 if let Some(food) = self.map.catalog().food_stats(item) {
                     let gain = if food.contamination > 0 || food.unsafe_to_eat {
                         -4

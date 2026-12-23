@@ -688,3 +688,45 @@ fn office_tower_panel_names_the_accounts_and_the_real_building() {
     });
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
+
+/// The list of goods of a shop says when new goods come, in both languages and
+/// sizes, and the JSON of the menu has the moves. A resident without a shop
+/// shows neither. Two shops of the game stand beside the survivor.
+#[test]
+fn the_goods_of_a_shop_show_the_time_to_the_next_delivery() {
+    let templates = ["ranch_scrapper_1", "NPC_evac_shelter_survivor"];
+    let mut game = neighbors(&[]).mission;
+    game.world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    for (template, dir) in templates
+        .into_iter()
+        .zip([Direction::East, Direction::South])
+    {
+        let at = game.world.player().neighbor(dir).unwrap();
+        game.world.spawn_npc(template, at).unwrap();
+    }
+    game.world.advance_time(400).unwrap();
+    let mut game = Session::new(game);
+    game.replay("\"b").unwrap();
+    screens(&game, |lang, screen| {
+        let line = lang.text("다음 입고까지 2일 23시간", "Next delivery in 2d 23h");
+        assert!(screen.contains(line), "{screen}");
+        assert!(screen.contains("> 1 "), "{screen}");
+    });
+    assert_eq!(game.community_info()["restock_in"], 25_919_600);
+    for (moves, ko, en) in [
+        (24_000_000, "5시간 19분", "5h 19m"),
+        (1_915_000, "1분", "1m"),
+    ] {
+        game.mission.world.advance_time(moves).unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        });
+    }
+    game.key(']').unwrap();
+    game.key('b').unwrap();
+    screens(&game, |lang, screen| {
+        let label = lang.text("다음 입고", "Next delivery");
+        assert!(!screen.contains(label), "{screen}");
+    });
+    assert!(game.community_info().get("restock_in").is_none());
+}

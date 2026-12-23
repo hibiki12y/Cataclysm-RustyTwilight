@@ -55,7 +55,7 @@ impl<'a> World<'a> {
         if !is_tool(def) {
             return None;
         }
-        cannot_run(def)
+        cannot_run(def, self.cells_of(def))
     }
 
     /// The main piece changes, and then every worn part that waits for it.
@@ -173,6 +173,7 @@ impl<'a> World<'a> {
         Some(self.transformed(id, to, rule, false).map(|world| Used {
             world,
             report: UseReport {
+                care: None,
                 before: from,
                 after: to,
                 moves: rule.moves,
@@ -194,7 +195,7 @@ impl<'a> World<'a> {
         let def = self.item_definition(from).expect("item with actions");
         let power = self.power(id);
         let level = power.map_or(0, |(_, level)| level);
-        let powered = def.tool_capacity > 0 || !def.tool_cells.is_empty();
+        let powered = def.tool_capacity > 0 || !self.cells_of(def).is_empty();
         if !linked && powered && level < def.charges_per_use {
             return Err(UseDenial::NeedsCharges(def.charges_per_use));
         }
@@ -343,6 +344,7 @@ impl<'a> World<'a> {
     pub(in crate::world) fn dress_again(&mut self) -> Option<()> {
         let ids: Vec<_> = self.worn_armor_ids().collect();
         let shield = self.shield_instance().zip(self.shield_side());
+        let splints = self.items.worn.take_splints();
         self.items.worn = Default::default();
         for id in ids {
             let kind = self.items.batch(id)?.1.kind;
@@ -355,6 +357,7 @@ impl<'a> World<'a> {
         if let Some((id, side)) = shield.filter(|&(id, _)| self.shield_instance() == Some(id)) {
             self.set_shield_side(id, side);
         }
+        self.items.worn.set_splints(splints);
         Some(())
     }
 }

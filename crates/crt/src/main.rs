@@ -1978,6 +1978,8 @@ fn run() -> Result<()> {
                     Session::new(game)
                 }
             };
+            #[cfg(feature = "lua")]
+            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
             let interactive = graphics || (matches!(command, Command::Play) && at_terminal);
             let slot = checkpoint::Slot {
                 path: manual_path,
@@ -3563,6 +3565,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     value["effective_kcal"] = food.stats.effective_kcal().into();
                     value["remaining_seconds"] = json!(food.remaining_seconds());
                     value["consume_moves"] = json!(game.world.consume_cost(it.id));
+                    if let Some(meal) = game.world.meal_preview(it.id) {
+                        value["meal"] = json!(meal);
+                    }
                     if let Some(medicine) = game.world.medicine(food.kind) {
                         value["medicine"] = json!(medicine);
                         if let Some(next) = game.world.after_consuming(it.id) {

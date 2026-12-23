@@ -12,10 +12,12 @@ mod clothing_mods;
 mod combat_tools;
 mod commerce;
 mod crafting;
+pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
 mod fire;
+pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
 mod firing;
 mod fish_traps;
 mod flaming;
@@ -27,7 +29,7 @@ mod holsters;
 mod liquids;
 mod loot;
 mod marks;
-mod modifications;
+pub(in crate::world) mod modifications;
 mod native;
 mod nesting;
 mod overflow;
@@ -1011,6 +1013,7 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
+        self.spill_bucket(id, self.player);
         if worn {
             self.put_on(id);
         }
@@ -1041,7 +1044,9 @@ impl World<'_> {
         if self.needs_container(item.kind) {
             return Err(Outcome::CannotDrop);
         }
-        if item.equipped && self.armor_stats(item.kind).is_some() {
+        if item.equipped
+            && (self.armor_stats(item.kind).is_some() || self.splint_kind(item.kind).is_some())
+        {
             if self.limited_inventory()
                 && !self.fits_equipment(
                     self.weapon_instance(),
@@ -1198,6 +1203,24 @@ impl World<'_> {
             } else {
                 Outcome::Wielded(kind)
             }
+        } else if self.splint_kind(kind).is_some() {
+            let worn = if item.equipped {
+                self.items.worn.without(id)
+            } else {
+                let Some(limb) = self.splint_place(kind) else {
+                    return Outcome::Blocked;
+                };
+                self.items.worn.splinted_with(id, limb)
+            };
+            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), &worn, None)
+            {
+                return Outcome::NoStorage;
+            }
+            if item.equipped {
+                Outcome::Removed(kind)
+            } else {
+                Outcome::Worn(kind)
+            }
         } else if let Some(stats) = self.armor_stats(kind) {
             let worn = if item.equipped {
                 self.items.worn.without(id)
@@ -1228,7 +1251,10 @@ impl World<'_> {
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
                 let before: Vec<_> = self.worn_armor_ids().collect();
-                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                self.items.worn = match self.splint_place(kind) {
+                    Some(limb) => self.items.worn.splinted_with(id, limb),
+                    None => self.wearing(id, self.armor_stats(kind).expect("wearable item")),
+                };
                 for old in before {
                     if !self.worn_armor_ids().any(|it| it == old) {
                         self.took_off(old);

@@ -6,9 +6,10 @@ mod history;
 mod imported;
 mod outcome;
 mod own_state;
-mod salvage;
+pub(super) mod salvage;
 mod speed;
 mod workshop;
+pub(in crate::world) use fixtures::Reach;
 pub(super) use history::History;
 pub use imported::{ResumeDenial, UnfinishedItem};
 pub(in crate::world) use outcome::Unfinished;
@@ -65,6 +66,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn apply_consumption(&mut self, usage: &Consumption) {
+        self.apply_fixtures(usage);
         if usage.implant_j > 0 {
             self.change_implant_power(-(usage.implant_j as i64));
         }
@@ -238,9 +240,9 @@ impl World<'_> {
             self.craft_preview(recipes, id, batch)?;
             let before = self.elapsed_moves;
             if interruptible {
-                self.advance_activity(step.min(moves))?;
+                self.advance_tending_activity(step.min(moves))?;
             } else {
-                self.advance_time(step.min(moves))?;
+                self.advance_fed_time(step.min(moves))?;
             }
             let elapsed = (self.elapsed_moves - before) as u32;
             job.worked = job
@@ -294,7 +296,7 @@ impl World<'_> {
         if budget.is_some() {
             self.items.craft = None;
             let start = self.elapsed_moves;
-            self.advance_time(moves)?;
+            self.advance_fed_time(moves)?;
             report.moves = (self.elapsed_moves - start) as u32;
             if self.hp == 0 || report.moves != moves {
                 return Ok(report);
@@ -321,6 +323,9 @@ impl World<'_> {
             let data = self.map.catalog();
             data.check_mutation_traits()?;
             hash.record(data.benches())?;
+            if self.in_wave(crate::gates::ITEMS_FURNITURE_TOOLS) {
+                hash.record(data.furniture_tools())?;
+            }
             for m in data.mutations() {
                 let (speed, dice) = (
                     m.traits.values.crafting_speed_modifier,

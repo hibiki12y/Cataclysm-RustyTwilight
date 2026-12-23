@@ -26,4 +26,5 @@ subsystems! {
     fish_traps: super::fishing::Traps,
     broken_weapon: super::items::Breakage,
     haul: super::items::Haul,
+    diet: super::consumption::history::History,
 }

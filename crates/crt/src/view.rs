@@ -69,10 +69,12 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, PartFate, Point, Side, MOVES_PER_TURN};
+use crt_core::{
+    BodyPart, Cell, Direction, Item, Outcome, PartFate, Point, Side, UseDenial, MOVES_PER_TURN,
+};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::controls::{gear_key, Mode, Notice, Session};
+use crate::controls::{direction_for_key, gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 use crate::translate::{Locale, Text, Tongue};
 use flames::on_fire;
@@ -1252,6 +1254,14 @@ impl View {
             .world
             .injuries()
             .is_some_and(|health| !health.can_run());
+        // A shut door that looks usable needs a reason.
+        let locked = session
+            .commands()
+            .chars()
+            .last()
+            .and_then(direction_for_key)
+            .and_then(|d| game.world.player().neighbor(d))
+            .and_then(|at| game.world.locked_door(at));
         let description;
         let text = match outcome {
             Outcome::Aimed => tr("조준했습니다.", "Aimed."),
@@ -1388,6 +1398,26 @@ impl View {
                 "이미 그쪽에 방패를 찼습니다.",
                 "Shield already on that side.",
             ),
+            Outcome::Blocked
+                if session.commands().ends_with('f')
+                    && game.world.dressing_refusal() == Some(UseDenial::Mounted) =>
+            {
+                tr(
+                    "타고 있는 동안에는 할 수 없습니다.",
+                    "You can't do that while mounted.",
+                )
+            }
+            Outcome::Blocked
+                if session.commands().ends_with('f') && game.world.dressing_refusal().is_some() =>
+            {
+                tr(
+                    "물속에서는 할 수 없습니다.",
+                    "You can't do that while underwater.",
+                )
+            }
+            Outcome::Blocked if locked.is_some() => locked
+                .as_ref()
+                .map_or("", |words| self.language.text(&words.ko, &words.en)),
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
             Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
             Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),
@@ -1417,6 +1447,13 @@ impl View {
             Outcome::NotFood => tr("먹을 수 없는 물건입니다.", "You cannot consume that."),
             Outcome::TooFull => tr("배가 너무 부릅니다.", "Too full to eat or drink."),
             Outcome::Spoiled => tr("상해서 먹을 수 없습니다.", "Too spoiled to consume."),
+            Outcome::MealRefused(refusal) => {
+                let (ko, en) = needs::refusal_words(refusal);
+                tr(ko, en)
+            }
+            Outcome::MealNeedsConsent => {
+                tr("먹기 전에 확인이 필요합니다.", "Confirm before eating.")
+            }
             Outcome::Hit | Outcome::Killed | Outcome::Missed if game.world.combat_enabled() => {
                 description = self.strike_message(game, outcome);
                 &description

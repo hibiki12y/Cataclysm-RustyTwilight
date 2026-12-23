@@ -16,6 +16,8 @@ pub(in crate::world) struct Worn {
     layers: Vec<u64>,
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
+    /// Splints and their limbs. They are no armor.
+    splints: Vec<(u64, BodyPart)>,
 }
 
 impl Worn {
@@ -36,7 +38,13 @@ impl Worn {
             .filter(|&id| Some(id) != self.shield_id())
     }
 
+    /// Everything that is worn.
     pub(in crate::world) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.armor().chain(self.splints.iter().map(|&(id, _)| id))
+    }
+
+    /// The worn armor, without the splints.
+    fn armor(&self) -> impl Iterator<Item = u64> + '_ {
         let (inner, outer) = self.layers.split_at(self.shield_index());
         inner
             .iter()
@@ -47,11 +55,30 @@ impl Worn {
 
     pub(super) fn remove(&mut self, id: u64) {
         self.layers.retain(|&old| old != id);
+        self.splints.retain(|&(old, _)| old != id);
         if self.gloves == Some(id) {
             self.gloves = None;
         } else if self.shield.is_some_and(|(shield, _)| shield == id) {
             self.shield = None;
         }
+    }
+
+    pub(in crate::world) fn splints(&self) -> &[(u64, BodyPart)] {
+        &self.splints
+    }
+
+    pub(super) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
+        let mut next = self.clone();
+        next.splints.push((id, limb));
+        next
+    }
+
+    pub(super) fn take_splints(&mut self) -> Vec<(u64, BodyPart)> {
+        std::mem::take(&mut self.splints)
+    }
+
+    pub(super) fn set_splints(&mut self, splints: Vec<(u64, BodyPart)>) {
+        self.splints = splints;
     }
 
     pub(super) fn without(&self, id: u64) -> Self {
@@ -71,7 +98,7 @@ fn arm(side: Side) -> BodyPart {
 impl World<'_> {
     /// Return each worn item once, even if it covers more than one part.
     pub fn worn_armor_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.items.worn.ids()
+        self.items.worn.armor()
     }
 
     pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
@@ -185,7 +212,14 @@ impl World<'_> {
             .clothing()
             .filter_map(|id| self.armor_instance_stats(id))
             .map(|armor| armor.encumbrance_on(part))
-            .sum()
+            .sum::<u32>()
+            + self
+                .splints()
+                .iter()
+                .filter(|&&(_, limb)| limb == part)
+                .filter_map(|&(id, _)| self.items.batch(id))
+                .map(|(_, batch)| self.splint_encumbrance(batch.kind))
+                .sum::<u32>()
     }
 
     pub fn gloves_instance(&self) -> Option<u64> {
@@ -372,10 +406,31 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn set_shield_side(&mut self, id: u64, side: Side) -> Outcome {
+        if let Some(at) = self.splints().iter().position(|&(splint, _)| splint == id) {
+            return self.swap_splint(at, side);
+        }
         if self.shield_instance() != Some(id) || self.shield_side() == Some(side) {
             return Outcome::Blocked;
         }
         self.items.worn.shield = Some((id, side));
+        Outcome::ShieldSide(side)
+    }
+
+    /// BN `change_side`: a splint can also go to a healthy limb, but only to
+    /// one without a splint.
+    fn swap_splint(&mut self, at: usize, side: Side) -> Outcome {
+        let limb = self.items.worn.splints[at].1;
+        let leg = matches!(limb, BodyPart::LegL | BodyPart::LegR);
+        let next = match (leg, side) {
+            (false, Side::Left) => BodyPart::ArmL,
+            (false, Side::Right) => BodyPart::ArmR,
+            (true, Side::Left) => BodyPart::LegL,
+            (true, Side::Right) => BodyPart::LegR,
+        };
+        if next == limb || self.splinted(next) {
+            return Outcome::Blocked;
+        }
+        self.items.worn.splints[at].1 = next;
         Outcome::ShieldSide(side)
     }
 

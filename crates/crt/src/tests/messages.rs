@@ -782,12 +782,12 @@ fn the_pace_is_told_once_until_something_else_happens() {
     let food = squares.find_map(|p| start.world.place_single_by_id(p, "apple").ok());
     let food = food.unwrap();
     let mut game = Session::new(start);
-    game.replay(&format!(",{food}!")).unwrap();
+    game.replay(&format!(",{food}!.")).unwrap();
     let eaten = texts(&game, Language::En);
     assert_eq!(eaten.len(), 1);
     for (record, told) in [("!!", &run), ("!!!", &walk), ("!!", &run)] {
         game.key('!').unwrap();
-        assert_eq!(game.commands(), format!(",{food}{record}"));
+        assert_eq!(game.commands(), format!(",{food}!.{}", &record[1..]));
         assert_eq!(
             texts(&game, Language::En),
             [told, &eaten[0]].map(Clone::clone)

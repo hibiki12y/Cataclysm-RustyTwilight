@@ -13,6 +13,7 @@ pub use actions::{
     DrugUse, EffectDose, Instrument, SetTransform, SetTransformed, SkillPractice, Transform,
     UseAction, UseActions, UseRule,
 };
+pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
@@ -118,6 +119,36 @@ impl ContainerStats {
     }
 }
 
+/// `moves` and `noise` of BN's manualnoise_actor. Both default to zero.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ManualNoise {
+    pub moves: u32,
+    pub volume: u8,
+}
+
+impl ManualNoise {
+    /// The actor after this record, which keeps, replaces or extends the
+    /// inherited actions like `actions::apply`.
+    fn apply(record: &Value, old: Option<Self>) -> Option<Self> {
+        let own = record.get("use_action");
+        let list = own.or_else(|| record["extend"].get("use_action"));
+        let found = list.and_then(|value| {
+            let list = value
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+            list.iter().find(|a| a["type"] == "manualnoise")
+        });
+        let new = found.map(|a| Self {
+            moves: u32::try_from(a["moves"].as_i64().unwrap_or(0)).unwrap_or(0),
+            volume: a["noise"].as_i64().unwrap_or(0).clamp(0, 255) as u8,
+        });
+        match own {
+            Some(_) => new,
+            None => old.or(new),
+        }
+    }
+}
+
 /// Shared data for one concrete item type. Charged items specify mass per
 /// charge but volume per stack, independently of the initial charge count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -163,6 +194,10 @@ pub struct ItemDefinition {
     /// A built-in battery reservoir is separate from a replaceable cell.
     #[serde(skip)]
     pub(crate) battery_powered: bool,
+    /// The ammo types that a tool burns or draws. Their charges are loose
+    /// things that BN can take out. Other charges belong to the tool itself.
+    #[serde(skip)]
+    pub(crate) tool_ammo: BTreeSet<String>,
     #[serde(skip)]
     pub tool_initial: u32,
     /// Costs for firestarters with a built-in reservoir, in BN moves and charges.
@@ -198,6 +233,12 @@ pub struct ItemDefinition {
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
+    /// Bound by the treatment rules, outside the legacy item checksum.
+    #[serde(skip)]
+    pub splint: Option<super::Splint>,
+    /// The `manualnoise` actor, for tools of furniture.
+    #[serde(skip)]
+    pub(crate) manual_noise: Option<ManualNoise>,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -206,6 +247,14 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// The welding tanks that a tool takes. Only from the wave of metal
+    /// cutting on do they power it.
+    #[serde(skip)]
+    pub(crate) gas_cells: BTreeSet<String>,
+    /// The type has no volume of its own. BN reads that of a fitted part
+    /// before it raises it to 1 ml.
+    #[serde(skip)]
+    pub(crate) no_volume: bool,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -1079,6 +1128,7 @@ impl Sources {
             // Determine weapon eligibility first. BN finalizes volume only after
             // inheritance, so zero-volume parents still allow relative changes.
             def.materials = loaded.materials;
+            def.no_volume = def.volume_ml <= 0;
             let blast = blast_traits(
                 def,
                 &materials,
@@ -1162,6 +1212,9 @@ impl ItemCatalog {
                 }
             }
             ("ARMOR", _) => {
+                if def.flags.contains("SPLINT") {
+                    def.splint = super::Splint::read(&loaded.slot);
+                }
                 if let Some(stats) = ArmorStats::read(item, def, &loaded.slot)? {
                     self.armor.insert(item, stats);
                 } else if let Some(stats) = ArmorStats::garment(def, &loaded.slot)? {
@@ -1236,6 +1289,7 @@ impl Loaded {
             def.fuel_j = (1000. * energy).round() as u32;
         }
         actions::apply(record.row, &mut def.uses);
+        def.manual_noise = ManualNoise::apply(record.row, def.manual_noise);
         let action = &record["use_action"];
         if record.get("use_action").is_some() {
             let actions = action
@@ -1453,6 +1507,7 @@ impl Loaded {
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
             if let Some(ammo) = record.get("ammo") {
+                def.tool_ammo = string_set(ammo).unwrap_or_default();
                 def.battery_powered = ammo == "battery"
                     || ammo
                         .as_array()
@@ -1462,6 +1517,16 @@ impl Loaded {
                 def.tool_cells = mags
                     .iter()
                     .filter(|m| m[0] == "battery")
+                    .filter_map(|m| m[1].as_array())
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+            }
+            if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.gas_cells = mags
+                    .iter()
+                    .filter(|m| m[0] == "weldgas")
                     .filter_map(|m| m[1].as_array())
                     .flatten()
                     .filter_map(Value::as_str)

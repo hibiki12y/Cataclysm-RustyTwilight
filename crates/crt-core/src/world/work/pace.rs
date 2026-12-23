@@ -11,6 +11,8 @@ pub(super) const MOST: u32 = 100_000;
 /// Everything of a worker that the formula reads.
 pub(super) struct Hand<'a> {
     pub speed: u32,
+    /// The multiplier of the best workbench for what is worked on, or 1.
+    pub bench: f32,
     /// BN's `fine_detail_vision_mod`: 1 is perfect, 11 is blind.
     pub vision: f32,
     pub morale: i32,
@@ -21,9 +23,12 @@ pub(super) struct Hand<'a> {
 }
 
 /// Moves of work in 100 moves of world time: BN's `moves_per_turn`, all in
-/// `f32` and multiplied in its order. Helpers and workbenches count as one.
+/// `f32` and multiplied in its order. Helpers count as one.
 pub(super) fn rate(rule: &PaceRule, hand: &Hand<'_>) -> u32 {
     let mut total = 1.0_f32;
+    if rule.bench {
+        total *= hand.bench;
+    }
     if rule.speed {
         total *= hand.speed as f32 / 100.;
     }
@@ -148,6 +153,7 @@ mod tests {
         rate(
             rule.pace.as_ref().unwrap(),
             &Hand {
+                bench: 1.,
                 speed: case.speed,
                 vision: case.vision,
                 morale: case.morale,

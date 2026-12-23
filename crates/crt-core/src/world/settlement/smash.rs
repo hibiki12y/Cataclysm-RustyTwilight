@@ -352,7 +352,7 @@ impl<'a> World<'a> {
 
     /// BN `map::get_roof` for the floor below. Solid ground is assumed below
     /// a floor nobody has visited, and another storey below an upper one.
-    fn floor_over(&self, zone: &str, p: Point) -> Result<&'a Definition> {
+    pub(super) fn floor_over(&self, zone: &str, p: Point) -> Result<&'a Definition> {
         let z = self.level_of(zone);
         let below = self
             .floor_beside(zone, Vertical::Down)

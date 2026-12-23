@@ -9,7 +9,7 @@ mod bathing;
 mod climb;
 mod construction;
 mod crops;
-mod cutting;
+pub(in crate::world) mod cutting;
 mod deployables;
 pub(super) mod examine;
 mod fluid;
@@ -321,6 +321,9 @@ impl<'a> World<'a> {
         if self.in_wave(smash::WAVE) {
             rules = data.smash_hash(rules)?;
         }
+        if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
+            rules = data.cutting_hash(rules)?;
+        }
         if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
             rules = data.clearing_hash(rules)?;
         }
@@ -338,6 +341,9 @@ impl<'a> World<'a> {
         }
         if self.takedowns_open() {
             rules = data.takedown_hash(rules)?;
+        }
+        if self.in_wave(super::gates::W_LOCKS) {
+            rules = data.lock_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,
@@ -687,6 +693,7 @@ impl<'a> World<'a> {
         let f = a.furniture.context("no furniture")?;
         ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
+        self.carry_fire(from, to);
         self.set_site_tile(from, a);
         self.edit_site(to, b);
         self.noise(to, 65, self.elapsed_moves);

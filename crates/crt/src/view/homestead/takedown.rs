@@ -122,25 +122,33 @@ impl View {
         ];
         let recipes = game.recipes().expect("settlement recipes");
         let skills = &game.training().expect("construction skills").skills;
-        lines.push(
-            match world.construction_preview(target, &plan.id, skills, recipes) {
-                Ok(_) if world.takedown_warning(target).is_some() => self.paint(
-                    AMBER,
-                    line(tr(
-                        "위층 가구를 먼저 치우지 않으면 실패합니다.",
-                        "Fails while furniture is on the floor above.",
-                    )),
-                ),
-                Ok(_) => self.paint(MINT, line(tr("해체 가능", "Ready to take apart"))),
-                Err(error) => {
-                    let text = match error.downcast_ref::<TakedownBlock>() {
-                        Some(&block) => takedown_block_text(block, lang),
-                        None => lang.build_problem(&error.to_string()),
-                    };
-                    self.paint(DANGER, line(text))
+        // The client refuses work that would cut a way, which the rules of
+        // the world do not know about.
+        let ready = world
+            .construction_preview(target, &plan.id, skills, recipes)
+            .and_then(|_| {
+                if game.levels_enabled() {
+                    game.check_takedown_passages(target)?;
                 }
-            },
-        );
+                Ok(())
+            });
+        lines.push(match ready {
+            Ok(_) if world.takedown_warning(target).is_some() => self.paint(
+                AMBER,
+                line(tr(
+                    "위층 가구를 먼저 치우지 않으면 실패합니다.",
+                    "Fails while furniture is on the floor above.",
+                )),
+            ),
+            Ok(_) => self.paint(MINT, line(tr("해체 가능", "Ready to take apart"))),
+            Err(error) => {
+                let text = match error.downcast_ref::<TakedownBlock>() {
+                    Some(&block) => takedown_block_text(block, lang),
+                    None => lang.build_problem(&error.to_string()),
+                };
+                self.paint(DANGER, line(text))
+            }
+        });
         let ranges = block.map_or_else(Vec::new, |b| b.ranges(data));
         let pieces = if ranges.is_empty() {
             tr("나오는 물건이 없습니다.", "It yields nothing.").to_owned()

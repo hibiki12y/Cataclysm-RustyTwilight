@@ -11,6 +11,16 @@ use crt_core::{
     World, MOVES_PER_TURN,
 };
 
+/// The words behind the name of a container with solids, for every level.
+pub(super) fn nested_mark(lang: Language, world: &World, id: u64) -> String {
+    let count = world.nested(id).count();
+    if count == 0 {
+        return String::new();
+    }
+    let (ko, en) = (format!(" 내용물 {count}개"), format!(" {count} items"));
+    lang.text(&ko, &en).to_owned()
+}
+
 impl Language {
     fn vehicle_tab(self, input: VehicleInput) -> &'static str {
         use VehicleInput::*;
@@ -744,7 +754,9 @@ impl View {
                     } else {
                         String::new()
                     };
-                    row(i, format!("#{id}  {name}{detail}"));
+                    // Before the hold text, which is cut first.
+                    let mark = nested_mark(lang, world, id);
+                    row(i, format!("#{id}  {name}{mark}{detail}"));
                 }
                 if items.is_empty() {
                     empty_transfer = menu.input.transfer();

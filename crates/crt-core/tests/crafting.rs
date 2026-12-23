@@ -544,8 +544,15 @@ mod outcome;
 
 #[path = "crafting/held_parts.rs"]
 mod held_parts;
+
+#[path = "crafting/furniture.rs"]
+mod furniture;
+
 #[path = "crafting/learning.rs"]
 mod learning;
 
 #[path = "crafting/resume.rs"]
 mod resume;
+
+#[path = "crafting/salvage.rs"]
+mod salvage;

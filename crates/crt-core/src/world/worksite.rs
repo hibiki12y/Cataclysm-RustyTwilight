@@ -24,4 +24,15 @@ pub(super) const JOBS: &[&Job] = &[
     // One row per line.
     &super::fishing::FISH,
     &super::fishing::SET_TRAP,
+    &super::items::LIGHT,
+    &super::items::FINGER,
+    &super::settlement::cutting::HACKSAW,
+    &super::settlement::cutting::BOLT_CUTTERS,
+    &super::settlement::cutting::TORCH,
+    &pry::PRY,
+    &pry::NAILS,
+    &locks::PICK,
+    &locks::FINGERPICK,
+    &locks::CRACK,
+    &locks::DIAL,
 ];

@@ -128,6 +128,10 @@ pub struct TraitValues {
     pub overmap_multiplier: f32,
     pub local_detail_sight: f32,
     pub crafting_speed_modifier: f32,
+    /// Added to the healing speed of a broken limb without a splint.
+    pub mending_modifier: f32,
+    /// Sum of the `PAIN_GAIN` multipliers: 0.25 gives a quarter more pain.
+    pub pain_gain: f32,
 }
 
 impl Default for TraitValues {
@@ -146,6 +150,8 @@ impl Default for TraitValues {
             overmap_multiplier: 1.,
             local_detail_sight: 0.,
             crafting_speed_modifier: 1.,
+            mending_modifier: 0.,
+            pain_gain: 0.,
         }
     }
 }
@@ -265,6 +271,14 @@ fn passive_vision(enchantment: &Value) -> Result<BTreeSet<String>> {
         .map_or(Ok(BTreeSet::new()), |v| parse_set(v, "special_vision"))
 }
 
+fn pain_gain(enchantment: &Value) -> f32 {
+    let values = enchantment["values"].as_array().into_iter().flatten();
+    values
+        .filter(|v| v["value"] == "PAIN_GAIN")
+        .filter_map(|v| v["multiply"].as_f64())
+        .sum::<f64>() as f32
+}
+
 fn parse_set(value: &Value, key: &str) -> Result<BTreeSet<String>> {
     string_set(value).with_context(|| format!("invalid {key}"))
 }
@@ -351,6 +365,7 @@ struct Draft {
     traits: MutationTraits,
     enchantments: BTreeSet<String>,
     inline_vision: BTreeSet<String>,
+    inline_pain: f32,
 }
 
 impl Draft {
@@ -443,6 +458,7 @@ impl Draft {
             let named = enchantment["id"].as_str().filter(|id| !id.is_empty());
             if let Some(source) = named.map_or(Some(enchantment), |id| known.get(id)) {
                 self.inline_vision.extend(passive_vision(source)?);
+                self.inline_pain += pain_gain(source);
             }
         }
         Ok(self)
@@ -450,7 +466,9 @@ impl Draft {
 
     fn finish(mut self, known: &BTreeMap<String, Value>) -> Result<MutationTraits> {
         self.traits.special_vision = self.inline_vision;
+        self.traits.values.pain_gain = self.inline_pain;
         for source in self.enchantments.iter().filter_map(|id| known.get(id)) {
+            self.traits.values.pain_gain += pain_gain(source);
             self.traits.special_vision.extend(passive_vision(source)?);
         }
         Ok(self.traits)

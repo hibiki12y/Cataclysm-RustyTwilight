@@ -315,6 +315,10 @@ impl Language {
                 ('g', tr("분리", "Remove mod")),
             ],
             Mode::Carried | Mode::Nearby if game.menu.deploying => directions(),
+            Mode::Carried | Mode::Nearby if game.menu.confirm_meal => vec![
+                ('.', tr("먹기", "Eat it")),
+                ('l', tr("그만두기", "Leave it")),
+            ],
             Mode::Carried if game.menu.aiming => directions(),
             Mode::Carried if game.menu.power.is_some() => digits(),
             Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
@@ -1055,7 +1059,12 @@ impl Language {
                     && game.vehicle.input == VehicleInput::Drive
                     && (game.mission.world.boarded_vehicle().is_none()
                         || game.mission.world.passenger_only());
-                if !game.menu.aiming && !game.menu.deploying && !cannot_coast && !empty_transfer {
+                if !game.menu.aiming
+                    && !game.menu.deploying
+                    && !game.menu.confirm_meal
+                    && !cannot_coast
+                    && !empty_transfer
+                {
                     commands.push(('.', label));
                 }
             }

@@ -38,6 +38,7 @@ pub mod gates;
 mod hallucinations;
 mod hygiene;
 mod injuries;
+pub use injuries::CareReport;
 mod instruments;
 mod items;
 mod lifecycle;
@@ -87,6 +88,7 @@ pub use exports::*;
 
 use anyhow::{ensure, Context, Result};
 pub(crate) use console::TERMINAL_TEXTS;
+use injuries::splints::SPLINT_OFF_MOVES;
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
 
@@ -136,6 +138,8 @@ pub enum Action {
     SetShieldSide(u64, Side),
     Pickup(u64),
     Consume(u64),
+    /// Eat or drink in spite of the warnings of the meal.
+    ConsumeAnyway(u64),
     /// Requested sleep in world moves, with 100 moves per second.
     Sleep(u32),
     /// Request up to this many units from a nearby charger.
@@ -209,6 +213,8 @@ pub enum Outcome<I = Item> {
     Consumed(I),
     TooFull,
     Spoiled,
+    MealRefused(MealRefusal),
+    MealNeedsConsent,
     NotFood,
     Slept,
     Dropped(I),
@@ -281,6 +287,8 @@ impl<I> Outcome<I> {
             Self::Consumed(value) => Outcome::Consumed(map(value)?),
             Self::TooFull => Outcome::TooFull,
             Self::Spoiled => Outcome::Spoiled,
+            Self::MealRefused(value) => Outcome::MealRefused(value),
+            Self::MealNeedsConsent => Outcome::MealNeedsConsent,
             Self::NotFood => Outcome::NotFood,
             Self::Slept => Outcome::Slept,
             Self::Dropped(value) => Outcome::Dropped(map(value)?),
@@ -865,15 +873,24 @@ impl<'a> World<'a> {
             },
             Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => self.toggle_gear(item),
-            Action::ToggleInstance(id) => self.toggle_instance(id),
+            Action::ToggleInstance(id) => {
+                if let Some(moves) = self.splint_moves(id) {
+                    cost = if self.splints().iter().any(|&(worn, _)| worn == id) {
+                        SPLINT_OFF_MOVES
+                    } else {
+                        moves
+                    };
+                }
+                self.toggle_instance(id)
+            }
             Action::SetShieldSide(id, side) => {
                 cost = 250;
                 self.set_shield_side(id, side)
             }
             Action::Pickup(id) => self.pickup(id),
-            Action::Consume(id) => {
+            Action::Consume(id) | Action::ConsumeAnyway(id) => {
                 cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
-                match self.consume_food(id) {
+                match self.consume_food(id, matches!(action, Action::ConsumeAnyway(_))) {
                     Ok(item) => Outcome::Consumed(item),
                     Err(reason) => return reason,
                 }
@@ -1040,12 +1057,16 @@ impl<'a> World<'a> {
                             Outcome::Moved
                         }
                         _ if car => return Outcome::Blocked,
-                        (Action::Close(_), _) if self.map.change_door(target, false) => {
+                        (Action::Close(_), _)
+                            if self.may_open(target, self.player)
+                                && self.map.change_door(target, false) =>
+                        {
                             Outcome::Closed
                         }
                         (Action::Step(_) | Action::Open(_), _)
                             if (matches!(action, Action::Open(_))
                                 || self.map.at(target).is_some_and(Cell::can_bump_open))
+                                && self.may_open(target, self.player)
                                 && self.map.change_door(target, true) =>
                         {
                             Outcome::Opened
