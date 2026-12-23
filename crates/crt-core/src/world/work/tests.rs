@@ -231,6 +231,23 @@ fn an_activity_can_save_a_square_of_the_loaded_map() {
     assert_eq!(resumed.notes, serde_json::to_value(HOME).unwrap());
 }
 
+/// The dice depend on the order and the time alone, so a replay throws them
+/// again. `Work::new` warns about what follows: a second job at the same moment
+/// has the same luck, and the engine must tell jobs without duration apart.
+#[test]
+fn the_dice_of_a_job_follow_the_order_and_the_time() {
+    let mut world = yard();
+    let dice = |world: &World<'_>, at| {
+        let order = order(Target::Square(at));
+        Work::new(world, &CLEAR, order, &Plan::default()).rolls
+    };
+    let first = dice(&world, HEAP);
+    assert_eq!(dice(&world, HEAP), first);
+    assert_ne!(dice(&world, HOME), first);
+    world.elapsed_moves += 1;
+    assert_ne!(dice(&world, HEAP), first);
+}
+
 /// Work follows the speed of the worker unless its entry says otherwise, as an
 /// oxytorch does, whose charges burn by the turn.
 #[test]

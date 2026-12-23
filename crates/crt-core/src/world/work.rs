@@ -326,6 +326,10 @@ pub struct Work {
 impl Work {
     /// A record at the start of the job. For one from a BN save, set `worked`
     /// and `notes` afterwards.
+    ///
+    /// The same order at the same moment gets the same dice. That is harmless
+    /// for a job that takes time. For one that is done at once and rolls, like
+    /// a slot machine, the engine must mix in a saved count of such jobs.
     pub fn new(world: &World<'_>, job: &Job, order: Order, plan: &Plan) -> Self {
         let mut hash = Fingerprint::new();
         hash.record(&(job.id, &order, world.elapsed_moves, world.combat))
