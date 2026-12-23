@@ -1458,17 +1458,17 @@ impl World<'_> {
     pub(in crate::world) fn drop_blast_contents(&mut self, id: u64, at: Point, all: bool) {
         let held = self.blast_held(id);
         let stays = |w: &Self, kind: Item| {
-            all || !w.item_definition(kind).is_some_and(|d| {
-                d.flags.contains("IRREMOVABLE") || d.flags.contains("NO_UNLOAD")
-            })
+            all || !w
+                .item_definition(kind)
+                .is_some_and(|d| d.flags.contains("IRREMOVABLE") || d.flags.contains("NO_UNLOAD"))
         };
-        if self.items.ammo.installed.get(&id).is_some() && held.magazine.is_some() {
-            let kind = held.magazine.expect("checked").0;
+        if let Some((kind, _)) = held.magazine {
             if stays(self, kind) {
-                let mut mag = self.items.ammo.installed.remove(&id).expect("checked");
-                mag.batch.position = Some(at);
-                self.items.batches.insert(mag.id, mag.batch);
-                self.items.add_ground(at, kind, 1);
+                if let Some(mut mag) = self.items.ammo.installed.remove(&id) {
+                    mag.batch.position = Some(at);
+                    self.items.batches.insert(mag.id, mag.batch);
+                    self.items.add_ground(at, kind, 1);
+                }
             }
         }
         let mods: Vec<_> = self.gun_mods(id).collect();

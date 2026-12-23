@@ -259,7 +259,12 @@ impl World<'_> {
         let Some(&(vehicle, last)) = mounted.last() else {
             return;
         };
-        let data = self.fleet.as_ref().expect("vehicle at the square").data.clone();
+        let data = self
+            .fleet
+            .as_ref()
+            .expect("vehicle at the square")
+            .data
+            .clone();
         let part = &self.vehicle(vehicle).expect("listed").parts[last];
         let rotor = data.parts()[&part.part].rotor_diameter > 0;
         let part = if rotor && rolls.below(2) == 0 {
@@ -291,9 +296,7 @@ impl World<'_> {
             .iter()
             .enumerate()
             .filter(|&(i, p)| {
-                p.hp == 0
-                    && before[i] > 0
-                    && fleet.data.parts()[&p.part].flags.contains("CARGO")
+                p.hp == 0 && before[i] > 0 && fleet.data.parts()[&p.part].flags.contains("CARGO")
             })
             .filter_map(|(i, p)| Some((i, v.position(p.offset)?)))
             .collect();

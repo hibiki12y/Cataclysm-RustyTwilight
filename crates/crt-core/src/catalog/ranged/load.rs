@@ -476,8 +476,7 @@ impl Items {
                 let action = &data["use_action"];
                 if action["type"] == "explosion" {
                     let pressure = ExplosionStats::read(&action["explosion"])?;
-                    let blast =
-                        pressure.or_else(|| ExplosionStats::legacy(&action["explosion"]));
+                    let blast = pressure.or_else(|| ExplosionStats::legacy(&action["explosion"]));
                     self.timed.insert(item, blast);
                     self.pulses.add(item, def, action, pressure);
                     if let Some(blast) = pressure {

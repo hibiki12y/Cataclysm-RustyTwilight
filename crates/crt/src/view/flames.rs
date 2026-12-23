@@ -58,7 +58,7 @@ impl View {
         let toll = game.world.blast_toll()?;
         let head = self
             .language
-            .text("  폭발로 부서진 물품: ", "  Destroyed by the blast: ");
+            .text("  폭발로 부서진 물품: ", "  Detonation destroyed: ");
         let tail = if toll.destroyed > 1 {
             format!("  +{}", toll.destroyed - 1)
         } else {

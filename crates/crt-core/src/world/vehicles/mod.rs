@@ -319,12 +319,6 @@ impl World<'_> {
         if !reads.is_empty() {
             data.record_extra(&mut hash, &reads)?;
         }
-        if self.in_wave(crate::world::gates::COMBAT_BLAST_BREACH) {
-            for (id, part) in data.parts() {
-                let resist = (part.bash_resist, part.bullet_resist);
-                hash.record(&("blast", id, resist, part.rotor_diameter))?;
-            }
-        }
         self.fleet = Some(Fleet {
             data: data.clone(),
             calendar,

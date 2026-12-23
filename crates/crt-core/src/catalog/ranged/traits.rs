@@ -4,8 +4,8 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::{catalog::protection::chip_resistance, fingerprint::Fingerprint, Catalog, Item};
 use crate::ExplosionStats;
+use crate::{catalog::protection::chip_resistance, fingerprint::Fingerprint, Catalog, Item};
 
 /// One explosion of an item or of an effect of a round.
 #[derive(Clone, Copy, Debug, Serialize)]

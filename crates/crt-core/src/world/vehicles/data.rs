@@ -152,7 +152,7 @@ pub struct PartDefinition {
     pub bash_resist: u16,
     #[serde(skip)]
     pub bullet_resist: u16,
-    /// Bound with the blast rules.
+    /// A blast takes a rotor before other parts.
     #[serde(skip)]
     pub(crate) rotor_diameter: u16,
     pub flags: BTreeSet<String>,

@@ -227,13 +227,7 @@ impl World<'_> {
                 };
                 let raw = (order as f64).sqrt();
                 let rounded = raw.round() as u16;
-                (rounded <= limit).then_some((
-                    (order, at.y, at.x),
-                    Square {
-                        at,
-                        d: raw as u16,
-                    },
-                ))
+                (rounded <= limit).then_some(((order, at.y, at.x), Square { at, d: raw as u16 }))
             })
             .collect();
         all.sort_unstable_by_key(|&(key, _)| key);
@@ -725,7 +719,8 @@ impl World<'_> {
                 revives: false,
                 per_quarter: None,
             };
-            let gone = burst.is_some() || fate(force, &durability, rng.uniform()) == Fate::Destroyed;
+            let gone =
+                burst.is_some() || fate(force, &durability, rng.uniform()) == Fate::Destroyed;
             if !gone {
                 index += 1;
                 continue;

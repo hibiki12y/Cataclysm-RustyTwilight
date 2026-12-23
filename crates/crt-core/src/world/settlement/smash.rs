@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{index, overhead::Overhead, World};
 use crate::{
-    world::ranged::BlastQueue,
     overmap::{LevelCoord, Vertical},
     random::Random,
+    world::ranged::BlastQueue,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
     Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, InjuryKind, Point, MOVES_PER_TURN,
 };
@@ -223,9 +223,7 @@ impl<'a> World<'a> {
         let broken = match blow {
             Blow::Force(n) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
             Blow::Pressure(n) => n >= low,
-            Blow::Wave { force, factor } => {
-                force >= low + (factor * f64::from(high - low)) as u16
-            }
+            Blow::Wave { force, factor } => force >= low + (factor * f64::from(high - low)) as u16,
         };
         if !broken {
             return Ok(Wreck::default());

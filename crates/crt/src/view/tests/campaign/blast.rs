@@ -41,7 +41,12 @@ fn a_destroyed_item_is_named_until_the_next_action() {
         }
         s.key('.').unwrap();
     }
-    let toll = s.mission.world.blast_toll().cloned().expect("a loss in sight");
+    let toll = s
+        .mission
+        .world
+        .blast_toll()
+        .cloned()
+        .expect("a loss in sight");
     assert_eq!(toll.first, "bottle_glass");
     assert_eq!(
         crate::report(&s.mission)["blast_toll"],
@@ -52,14 +57,14 @@ fn a_destroyed_item_is_named_until_the_next_action() {
         n => format!("  +{}", n - 1),
     };
     let ko = format!("폭발로 부서진 물품: bottle_glass{more}");
-    let en = format!("Destroyed by the blast: bottle_glass{more}");
+    let en = format!("Detonation destroyed: bottle_glass{more}");
     shows(&s, &[(&ko, &en)]);
     let mut s = reload(&s);
     shows(&s, &[(&ko, &en)]);
     s.key('.').unwrap();
     assert!(crate::report(&s.mission).get("blast_toll").is_none());
     screens(&s, |lang, screen| {
-        let head = lang.text("폭발로 부서진", "Destroyed by the blast");
+        let head = lang.text("폭발로 부서진", "Detonation destroyed");
         assert!(!screen.contains(head), "{screen}");
     });
 }

@@ -29,7 +29,9 @@ impl World<'_> {
     }
 }
 
-use super::{distance, native, Assignment, Duty, Goal, Npc, Objective, QuestEvidence, QuestStatus, State};
+use super::{
+    distance, native, Assignment, Duty, Goal, Npc, Objective, QuestEvidence, QuestStatus, State,
+};
 use crate::{MonsterAttitude, MOVES_PER_TURN};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};

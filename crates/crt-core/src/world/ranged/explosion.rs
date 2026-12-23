@@ -294,13 +294,7 @@ impl World<'_> {
         queue.resolve_at(self, frame, now);
     }
 
-    fn apply_blast(
-        &mut self,
-        blast: Blast,
-        now: u64,
-        frame: Frame,
-        queue: &mut BlastQueue,
-    ) {
+    fn apply_blast(&mut self, blast: Blast, now: u64, frame: Frame, queue: &mut BlastQueue) {
         queue.started += 1;
         let rider = frame.rider;
         let damaging = self.blast_damage_enabled();

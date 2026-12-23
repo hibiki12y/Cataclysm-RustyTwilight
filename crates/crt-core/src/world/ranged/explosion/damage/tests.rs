@@ -92,7 +92,11 @@ fn wear_changes_the_threshold() {
         lost as f64 / 10_000.0
     };
     for (wear, odds) in [(0, 0.266), (4000, 0.349), (-1000, 0.245), (2000, 0.308)] {
-        assert!((chance(wear) - odds).abs() < 0.002, "{wear}: {}", chance(wear));
+        assert!(
+            (chance(wear) - odds).abs() < 0.002,
+            "{wear}: {}",
+            chance(wear)
+        );
     }
 }
 
@@ -235,7 +239,12 @@ fn a_grenade_does_what_bn_measured() {
     let mut w = start();
     let grenade = charge(&w, "grenade_act");
     assert_eq!(
-        (grenade.damage, grenade.radius, grenade.fragment_damage, grenade.fragment_range),
+        (
+            grenade.damage,
+            grenade.radius,
+            grenade.fragment_damage,
+            grenade.fragment_range
+        ),
         (70, 2, 60, 7)
     );
     let behind = health(&w, at(0, -2));
@@ -298,7 +307,12 @@ fn an_earlier_campaign_keeps_its_blasts() {
 fn items_under_dynamite() {
     let mut w = yard(Wave::CURRENT, &[]);
     let pile = at(1, 0);
-    for (id, n) in [("nail", 100), ("bandages", 3), ("hammer", 1), ("usb_drive", 1)] {
+    for (id, n) in [
+        ("nail", 100),
+        ("bandages", 3),
+        ("hammer", 1),
+        ("usb_drive", 1),
+    ] {
         w.place_item_by_id(pile, id, n).unwrap();
     }
     w.place_item_by_id(pile, "paper", 1).unwrap();
@@ -433,7 +447,10 @@ fn a_fiery_blast_leaves_fire() {
     let mut w = yard(Wave::CURRENT, &[]);
     let stats = charge(&w, "incendiary_hm_rocket");
     w.fired_blast(at(0, 0), stats, true);
-    assert_eq!(w.field_at(at(0, 0), FieldKind::Fire), fire_level(stats.damage));
+    assert_eq!(
+        w.field_at(at(0, 0), FieldKind::Fire),
+        fire_level(stats.damage)
+    );
     let catalog = w.map.catalog();
     assert!(catalog.fiery_round(catalog.item_kind("incendiary_hm_rocket").unwrap()));
     assert!(!catalog.fiery_round(catalog.item_kind("explosive_hm_rocket").unwrap()));
@@ -448,7 +465,8 @@ fn a_death_blast_damages_what_is_around() {
         .map(|wave| {
             let mut w = yard(wave, &[]);
             w.place_item_by_id(at(1, 0), "bottle_glass", 20).unwrap();
-            w.spawn_monster(CENTER, "mon_spawn_raptor_unstable").unwrap();
+            w.spawn_monster(CENTER, "mon_spawn_raptor_unstable")
+                .unwrap();
             assert!(w.kill_monster(0));
             count(&w, at(1, 0), "bottle_glass")
         })
