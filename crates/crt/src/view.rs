@@ -11,6 +11,7 @@ mod console;
 mod containers;
 mod crafting;
 mod diary;
+pub(crate) mod dormant;
 mod effects;
 mod encounter;
 mod events;
