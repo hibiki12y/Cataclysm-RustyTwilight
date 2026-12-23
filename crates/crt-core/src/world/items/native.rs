@@ -108,7 +108,8 @@ impl World<'_> {
     pub(in crate::world) fn burn_stack_key(&self, id: u64) -> (u32, i128, i128) {
         self.items
             .batch(id)
-            .map_or_default(|(_, b)| (b.damage, b.born_at, b.rot_delta))
+            .map(|(_, b)| (b.damage, b.born_at, b.rot_delta))
+            .unwrap_or_default()
     }
 
     /// Destroy an item that fire has consumed on the floor square `at`. Its

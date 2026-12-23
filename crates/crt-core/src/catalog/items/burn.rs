@@ -202,8 +202,8 @@ impl Catalog {
             }
         }
         let count = def.materials.len();
-        let smothers =
-            (def.liquid && fuel < 200.).then(|| [(400. * litres) as u32, (1200. * litres) as u32]);
+        let smothers = (def.liquid && fuel < 200.)
+            .then_some([(400. * litres) as u32, (1200. * litres) as u32]);
         if smothers.is_none() {
             if count > 1 {
                 fuel /= count as f32;
@@ -299,11 +299,13 @@ impl Catalog {
 
     /// Extend the field rules by everything that a burning fire reads.
     pub(crate) fn burn_hash(&self, legacy: u64) -> Result<u64> {
+        /// Weight, counting by charges and pack size of a product.
+        type Unit = (i64, bool, u16);
         #[derive(Serialize)]
         struct Row<'a> {
             material: &'a str,
             heats: Vec<(bool, u64, u32, u32)>,
-            products: Vec<(&'a str, u32, Option<(i64, bool, u16)>)>,
+            products: Vec<(&'a str, u32, Option<Unit>)>,
         }
         let mut hash = Fingerprint::new();
         hash.record(&("burn", legacy))?;
