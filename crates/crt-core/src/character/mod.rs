@@ -23,6 +23,7 @@ use crate::{
 };
 pub use gear::{CorpseState, NativeItemState, RobotItemState, StartingItem};
 pub use select::{Attributes, CharacterOptions, Points};
+pub use unfinished::{CachedTool, UnfinishedCraft};
 
 pub(crate) const RECORDS: Selection = optional::all(KINDS);
 

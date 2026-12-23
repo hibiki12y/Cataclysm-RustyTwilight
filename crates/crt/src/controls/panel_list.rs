@@ -7,6 +7,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     // One entry on each line.
     &community::TALK,
     &uses::PANEL,
+    &unfinished::PANEL,
     &console::PANEL,
     &containers::CONTENTS,
     &containers::PUT_IN,

@@ -11,6 +11,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Progress counts ten-thousandths of a normal move, so a speed in
 /// hundredths of a percent never has to be rounded.
@@ -43,6 +44,11 @@ pub(in crate::world) struct Unfinished {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure: Option<u64>,
     rolls: Random,
+    /// Tool groups that need nothing any more: a stack counted by charges
+    /// that is paid may be used up. Only a job from an unfinished item has
+    /// them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    spent_tools: BTreeSet<usize>,
 }
 
 /// One component group of the recipe: the chosen alternative and what is
@@ -59,6 +65,37 @@ fn none(n: &u8) -> bool {
 }
 
 impl Unfinished {
+    /// The job that goes on from an unfinished item. `counter` and `failure`
+    /// are ten-millionths of the work, and `groups` holds one entry for each
+    /// component group of the recipe: the alternative and its parts.
+    pub(super) fn from_item(
+        world: &World<'_>,
+        job: &mut CraftActivity,
+        groups: Vec<(usize, Vec<Part>)>,
+        counter: u32,
+        failure: Option<u32>,
+        id: u64,
+        spent_tools: BTreeSet<usize>,
+    ) -> Self {
+        let total = u64::from(job.total);
+        // Ten-millionths of `total` moves in ten-thousandths of a move.
+        let scaled = |share: u32| u64::from(share) * total / 1000;
+        let seed = world.combat.0 ^ STREAM ^ job.started.rotate_left(17) ^ id.rotate_left(41);
+        let mut held = Self {
+            groups: groups
+                .into_iter()
+                .map(|(choice, parts)| Group { choice, parts })
+                .collect(),
+            carry: 0,
+            steps: (counter / 500_000) as u8,
+            failure: failure.map(scaled),
+            rolls: Random(seed),
+            spent_tools,
+        };
+        held.set_progress(job, scaled(counter));
+        held
+    }
+
     pub(super) fn parts(&self) -> impl DoubleEndedIterator<Item = &Part> {
         self.groups.iter().flat_map(|g| &g.parts)
     }
@@ -337,6 +374,7 @@ impl World<'_> {
             steps: 0,
             failure: None,
             rolls: Random(self.combat.0 ^ STREAM ^ job.started.rotate_left(17)),
+            spent_tools: BTreeSet::new(),
         };
         self.roll_failure(recipe, job, &mut held);
         Ok((held, spent))
@@ -366,7 +404,9 @@ impl World<'_> {
                 .requirements
                 .tools
                 .iter()
-                .map(|group| {
+                .enumerate()
+                .filter(|(i, _)| !held.spent_tools.contains(i))
+                .map(|(_, group)| {
                     group
                         .iter()
                         .map(|tool| Component {
@@ -614,6 +654,16 @@ impl World<'_> {
                 && held.groups.len() == options.len()
                 && (options.is_empty() || held.parts().next().is_some()),
             "invalid progress of a craft"
+        );
+        let tools = &recipe.requirements.tools;
+        ensure!(
+            held.spent_tools.iter().all(|&i| {
+                job.imported.is_some()
+                    && tools
+                        .get(i)
+                        .is_some_and(|group| group.iter().any(|t| self.is_stack(&t.id)))
+            }),
+            "invalid paid tools of a craft"
         );
         self.check_parts(recipes, recipe, job.batch, held)?;
         ensure!(

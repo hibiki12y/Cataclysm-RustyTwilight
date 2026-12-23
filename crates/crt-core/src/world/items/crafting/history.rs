@@ -2,7 +2,9 @@
 //! charge-counted output may merge with another stack, so BN skips it.
 use super::{own_state::OwnState, World};
 use crate::{
+    character::StartingItem,
     crafting::{Consumption, Recipe, RecipeCatalog, Usage},
+    world::gates,
     Item, Point,
 };
 use anyhow::{ensure, Context, Result};
@@ -57,6 +59,78 @@ impl Part {
         let own = self.own.as_ref().and_then(|own| own.medium_origin());
         let mut prior = self.prior.iter().flat_map(|h| h.parts.iter().flatten());
         own.map_or(true, |origin| w.keeps_records(origin)) && prior.all(|p| p.sound_media(w))
+    }
+
+    /// Take `count` charges of this stack as a part of their own.
+    pub(super) fn split(&mut self, count: u32) -> Self {
+        self.count -= count;
+        Self {
+            count,
+            ..self.clone()
+        }
+    }
+    /// The parts that one row of an unfinished item stands for. None when a
+    /// job cannot hold the row: it has something inside it, or a state that
+    /// an ingredient may not have.
+    pub(super) fn from_gear(world: &World<'_>, gear: &StartingItem) -> Option<Vec<Self>> {
+        let empty = gear.container.is_none()
+            && gear.contents.is_empty()
+            && gear.ammo.is_none()
+            && gear.magazine.is_none()
+            && gear.gun_mods.is_empty()
+            && gear.mission_uid.is_none();
+        let plain_state = gear.native.as_ref().map_or(true, |s| {
+            s.conjured.is_none()
+                && s.fuse.is_none()
+                && s.magazine.is_none()
+                && s.corpse.is_none()
+                && s.craft.is_none()
+                && s.running.is_none()
+        });
+        if !empty || !plain_state || gear.count == 0 {
+            return None;
+        }
+        let data = world.map().catalog();
+        let kind = data.item_kind(&gear.id)?;
+        let def = data.definition_for_item(kind)?;
+        let spoils = data.food_stats(kind).is_some_and(|s| s.spoils_seconds > 0);
+        let mut part = Self::plain(gear.id.clone(), 1);
+        part.age_seconds = (spoils && world.ingredient_age_enabled())
+            .then(|| u64::from(gear.rot_seconds.unwrap_or(0)));
+        part.own = OwnState::of_gear(gear);
+        if !def.count_by_charges {
+            part.damage = gear.damage.unwrap_or(0).min(world.damage_limit(kind));
+            part.charges = gear.charges.and_then(|n| match def.battery {
+                Some(cell) => Some(n.min(cell.capacity)),
+                None => (def.tool_capacity > 0).then(|| n.min(def.tool_capacity)),
+            });
+            part.alterations = gear
+                .alterations
+                .filter(|&a| world.valid_alterations(kind, part.damage, a));
+        }
+        // Before the copies, so that a refused state is not copied first.
+        if let Some(own) = &part.own {
+            own.validate(world, kind, part.charges).ok()?;
+        }
+        let mut parts = Vec::new();
+        if def.count_by_charges {
+            let each = gear
+                .charges
+                .unwrap_or(u32::from(def.default_charges.max(1)));
+            let mut left = gear.count.checked_mul(each).filter(|&n| n > 0)?;
+            while left > 0 {
+                let count = left.min(u32::from(u16::MAX));
+                parts.push(Self {
+                    count,
+                    ..part.clone()
+                });
+                left -= count;
+            }
+        } else {
+            let copies = u16::try_from(gear.count).ok()?;
+            parts.resize(usize::from(copies), part);
+        }
+        Some(parts)
     }
 
     pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
@@ -119,7 +193,16 @@ impl Part {
         let lifetime = data
             .food_stats(kind)
             .map(|s| s.spoils_seconds)
-            .filter(|&seconds| seconds > 0 && w.ingredient_age_enabled());
+            .filter(|&seconds| seconds > 0 && w.ingredient_age_enabled())
+            // An unfinished item of BN can hold rotten food. A clamp would
+            // make it fresh again when it comes back.
+            .map(|seconds| {
+                if w.in_wave(gates::B_CRAFT_IN_PROGRESS_RESUME) {
+                    i32::MAX as u64
+                } else {
+                    seconds
+                }
+            });
         for part in group {
             ensure!(
                 match (lifetime, part.age_seconds) {

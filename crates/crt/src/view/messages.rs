@@ -19,7 +19,7 @@ pub(super) const WIDE: u16 = 400;
 const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
 /// The same text in both languages, or nothing.
-fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
+pub(super) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
     let [ko, en] = [Language::Ko, Language::En].map(|language| {
         text(&View {
             language,

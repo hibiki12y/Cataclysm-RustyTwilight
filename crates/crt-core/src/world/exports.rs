@@ -101,6 +101,8 @@ pub use super::items::TransferPlace;
 pub use super::items::TransferReport;
 pub use super::items::TransferStays;
 pub use super::items::TransferWhat;
+pub use super::items::ResumeDenial;
+pub use super::items::UnfinishedItem;
 pub use super::items::UseDenial;
 pub use super::items::UseReport;
 pub use super::items::WaterPurification;

@@ -513,7 +513,7 @@ impl<'a> Mission<'a> {
         let learning = self.world.recipe_learning();
         // The book of an unknown recipe may be gone by now.
         let startable = |id: &str| {
-            self.knows_recipe(id)
+            self.may_continue(id)
                 || learning && recipes.get(id).is_some_and(|r| !r.book_learn.is_empty())
         };
         if let Some(job) = self.world.current_craft() {

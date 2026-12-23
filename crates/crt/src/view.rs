@@ -57,7 +57,7 @@ mod toolmods;
 pub(crate) mod transfer;
 mod traps;
 mod treatment;
-mod unfinished;
+pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod valley;
 mod vehicles;

@@ -11,8 +11,7 @@ use super::{
     ammunition::{Installed, Load},
     Batch, Ground, Item, Items, LiquidStack, World,
 };
-use crate::world::gates;
-use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
+use crate::{fingerprint::Fingerprint, world::gates, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
@@ -197,6 +196,10 @@ impl World<'_> {
         }
         for load in self.items.ammo.loads.values() {
             add(load.ammo);
+        }
+        // Ingredients inside unfinished work may occur nowhere else.
+        for kind in self.unfinished_kinds() {
+            add(kind);
         }
         for actor in self.zombies.iter().chain(parked.flat_map(|z| &z.monsters)) {
             for &(kind, _) in actor.death_loot() {
@@ -644,6 +647,9 @@ impl World<'_> {
                     && state.magazine.is_none(),
                 "invalid item state"
             );
+            if state.craft.is_some() {
+                self.check_unfinished_item(kind, state)?;
+            }
             if let Some(used) = state.running {
                 self.check_running(kind, installed, used, obj.charges)?;
             }
@@ -997,6 +1003,14 @@ impl World<'_> {
                         .is_some_and(|n| n <= self.elapsed_moves),
                 "invalid crafting progress"
             );
+        }
+        // The item that became the job is gone, but it keeps its number.
+        if let Some(id) = saved.craft.as_ref().and_then(|job| job.imported) {
+            ensure!(
+                self.in_wave(gates::B_CRAFT_IN_PROGRESS_RESUME),
+                "invalid crafting progress"
+            );
+            ids.spent(id, saved.last_id)?;
         }
         self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {

@@ -10,6 +10,7 @@ mod salvage;
 mod speed;
 mod workshop;
 pub(super) use history::History;
+pub use imported::{ResumeDenial, UnfinishedItem};
 pub(in crate::world) use outcome::Unfinished;
 pub(super) use workshop::Workshop;
 pub use workshop::{Breakage, BrokenPart, PartFate};
@@ -130,7 +131,7 @@ impl World<'_> {
     pub(super) fn valid_craft_work(&self, job: &CraftActivity) -> bool {
         if self.in_wave(2) {
             let done = (i64::from(job.worked) * 100).checked_add(job.adjustment);
-            return job.worked > 0
+            return (job.worked > 0 || job.imported.is_some())
                 && done.is_some_and(|n| (0..=i64::from(job.total) * 100).contains(&n));
         }
         if job.worked == 0 || job.remaining() == 0 {
@@ -350,6 +351,7 @@ impl World<'_> {
                 zone: self.active_zone().to_owned(),
                 started: self.elapsed_moves,
                 rules,
+                imported: None,
             });
         };
         ensure!(
