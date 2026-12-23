@@ -16,7 +16,10 @@ pub(crate) struct EffectKind {
     pub max_duration: u32,
     /// `int_dur_factor` in seconds. Zero means that time sets no level.
     pub period: u32,
-    /// Rated good, bad or mixed. The marks of the AI have no rating.
+    /// Loses one level each turn while less than `max_duration` is left.
+    pub fades: bool,
+    /// Rated good, bad or mixed. Many real conditions have no rating, and so
+    /// do the marks of the AI. BN shows both.
     pub rated: bool,
 }
 
@@ -57,6 +60,9 @@ impl EffectKind {
             max_intensity: level(raw.get("max_intensity")),
             max_duration: raw.get("max_duration").and_then(seconds).unwrap_or(0),
             period: raw.get("int_dur_factor").and_then(seconds).unwrap_or(0),
+            // `int_decay_tick` of the data follows the calendar of BN, which
+            // a resident does not have. Such effects keep their level.
+            fades: false,
             rated: matches!(raw["rating"].as_str(), Some("good" | "bad" | "mixed")),
         };
         table.insert(id.to_owned(), kind);
@@ -82,6 +88,7 @@ impl EffectKind {
                     .map_or(Some(2), seconds)
                     .unwrap_or(2),
                 period: 0,
+                fades: true,
                 rated: true,
             };
             table.insert(format!("mabuff:{id}"), kind);

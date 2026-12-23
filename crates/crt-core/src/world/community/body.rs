@@ -324,9 +324,17 @@ impl Affliction {
         (!self.permanent).then(|| self.seconds.saturating_sub(age))
     }
 
-    /// BN sets the level from the time left whenever that time changes.
+    /// BN sets the level from the time left whenever that time changes. A buff
+    /// of a martial art instead loses one level in each turn that begins with
+    /// less than its longest time left (`effect::decay`).
     fn level(&self, kind: &EffectKind, now: u64) -> u16 {
         match self.left(now) {
+            Some(_) if kind.fades => {
+                let full = u64::from(self.seconds >= kind.max_duration);
+                let lost = self.age(now).saturating_sub(full);
+                let lost = u16::try_from(lost).unwrap_or(u16::MAX);
+                self.intensity.saturating_sub(lost).max(1)
+            }
             Some(left) if kind.period > 0 && self.age(now) > 0 => (left / kind.period)
                 .saturating_add(1)
                 .min(u32::from(kind.max_intensity))

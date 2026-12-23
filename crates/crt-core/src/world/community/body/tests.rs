@@ -179,6 +179,21 @@ fn the_level_follows_the_time_left() {
     assert_eq!(level(&w, "rotting"), (2, None));
 }
 
+/// A buff of a martial art loses one level in each turn that begins with less
+/// than its longest time left, as `effect::decay` of BN does. The buff here
+/// lasts 3 turns, so a fresh one keeps its level for the first turn. The level
+/// follows from the saved start alone, so a load cannot change it.
+#[test]
+fn a_martial_art_buff_loses_levels() {
+    let data = checkout::data();
+    let kind = data.effect_kind("mabuff:buff_barbaran_onblock").unwrap();
+    for (seconds, expected) in [(2, [2, 1, 1]), (3, [2, 2, 1])] {
+        let buff = effect("mabuff:buff_barbaran_onblock", "num_bp", seconds, 2, false);
+        let levels = [0, 100, 200].map(|now| buff.level(kind, now));
+        assert_eq!(levels, expected, "{seconds}");
+    }
+}
+
 /// Damage without a known part takes the torso, and `hp` follows the worse of
 /// torso and head, scaled to the resident and rounded up.
 #[test]
