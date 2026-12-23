@@ -856,3 +856,49 @@ fn the_log_has_no_keys_to_press() {
         "{en}"
     );
 }
+
+/// A level that practice gives in a fight is told in both languages, with
+/// BN's second note when the lesson was already too simple. Practice the
+/// skill directly, read the news of the action and check that both sizes
+/// hold the text.
+#[test]
+fn a_new_level_from_practice_is_told() {
+    let mut game = game();
+    game.mission.world.clear_action_feedback();
+    assert!(game.mission.world.practice("melee", 1000, 10) > 0);
+    assert!(game.mission.world.practice("dodge", 1000, 0) > 0);
+    let news = crate::view::messages::news(&game, true, false);
+    for (language, wanted) in [
+        (
+            Language::Ko,
+            [
+                "근접 전투 기술 레벨이 1(으)로 올랐습니다!",
+                "회피 기술 레벨이 1(으)로 올랐습니다!",
+                "이 수준의 회피 연습은 이제 너무 쉽습니다.",
+            ],
+        ),
+        (
+            Language::En,
+            [
+                "Your skill in Melee has increased to 1!",
+                "Your skill in Dodging has increased to 1!",
+                "You feel that Dodging tasks of this level are becoming trivial.",
+            ],
+        ),
+    ] {
+        let texts: Vec<_> = news.iter().map(|it| it.text(language)).collect();
+        for text in wanted {
+            assert!(texts.contains(&text), "{texts:?}");
+        }
+    }
+    let at = game.mission.world.elapsed_moves();
+    for message in news {
+        game.history.add(at, message);
+    }
+    let mut table = Table::new(&game);
+    table.type_keys("\\", &mut game);
+    assert_eq!(game.panel().unwrap().id, ID);
+    for frame in frames(&game) {
+        assert!(frame.contains('1'), "{frame}");
+    }
+}
