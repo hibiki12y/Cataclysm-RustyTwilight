@@ -14,7 +14,7 @@ use crt_core::{
         Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
         ResidentEffect, TrainingBlock, TrainingOffer, TrainingRoute,
     },
-    Point, World,
+    BodyPart, Point, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -429,27 +429,54 @@ fn hurt_note(lang: Language, parts: &Parts) -> Option<(u8, String)> {
     Some((if pool.broken { DANGER } else { AMBER }, note))
 }
 
-/// Up to two effects that BN shows and rates, then the number of the others.
-/// Their names are BN text, which is not translated.
-fn effects_note(lang: Language, effects: &[ResidentEffect<'_>]) -> Option<String> {
-    let named: Vec<_> = effects
+/// A body part of a BN effect. `None` for the whole body.
+fn part_name(lang: Language, part: &str) -> Option<&'static str> {
+    Some(match part {
+        "mouth" => lang.text("입", "Mouth"),
+        "hand_l" => lang.text("왼손", "L hand"),
+        "hand_r" => lang.text("오른손", "R hand"),
+        "foot_l" => lang.text("왼발", "L foot"),
+        "foot_r" => lang.text("오른발", "R foot"),
+        id => lang.body_part(BodyPart::from_id(id)?),
+    })
+}
+
+/// Every effect that BN shows: up to two as far as they fit, then the number of
+/// the others. Rated ones come first. Level and body part follow the name as in
+/// BN `effect::disp_name`. The names are BN text, which is not translated.
+fn effects_note(lang: Language, effects: &[ResidentEffect<'_>], width: usize) -> Option<String> {
+    let mut shown: Vec<_> = effects.iter().filter(|e| e.name.is_some()).collect();
+    shown.sort_by_key(|e| !e.rated);
+    let named: Vec<_> = shown
         .iter()
-        .filter(|e| e.rated)
         .filter_map(|e| {
-            let name = e.name?;
-            Some(if e.single_name && e.level > 1 {
-                format!("{name} {}", e.level)
-            } else {
-                name.to_owned()
-            })
+            let mut name = e.name?.to_owned();
+            if e.single_name && e.level > 1 {
+                name.push_str(&format!(" [{}]", e.level));
+            }
+            if let Some(part) = part_name(lang, e.part) {
+                name.push_str(&format!(" ({part})"));
+            }
+            Some(name)
         })
         .collect();
-    let shown = named.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
-    let mut note = format!("{} {shown}", lang.text("효과", "Effects"));
-    if named.len() > 2 {
-        note.push_str(&format!(", +{}", named.len() - 2));
+    if named.is_empty() {
+        return None;
     }
-    (!named.is_empty()).then_some(note)
+    let label = lang.text("효과", "Effects");
+    let others = |count: usize| match named.len() - count {
+        0 => String::new(),
+        left => format!(", +{left}"),
+    };
+    let note = |count: usize| format!("{label} {}{}", named[..count].join(", "), others(count));
+    if named.len() > 1 && note(2).width() <= width {
+        return Some(note(2));
+    }
+    // A long name is cut, so that the number of the others stays.
+    let rest = others(1);
+    let space = width.saturating_sub(label.width() + 1 + rest.width());
+    let first = fit_name(&named[0], space);
+    Some(format!("{label} {first}{rest}"))
 }
 
 impl View {
@@ -482,7 +509,7 @@ impl View {
         }
         let parts = npc.profile().and_then(|p| p.parts.as_ref());
         notes.extend(parts.and_then(|p| hurt_note(lang, p)));
-        let effects = effects_note(lang, &world.resident_effects(npc.id));
+        let effects = effects_note(lang, &world.resident_effects(npc.id), width);
         notes.extend(effects.map(|note| (PALE, note)));
         let changes = world.mission_rewards();
         if let Some(status) = changes.and_then(|r| r.residents.get(&npc.id)) {
@@ -2137,34 +2164,80 @@ mod tests {
         assert_eq!(hurt_note(Language::En, &whole), None);
     }
 
-    /// Only rated effects with a BN name appear: two by name, then a count. A
-    /// level is shown when one name serves all levels.
-    #[test]
-    fn effects_are_noted_by_name_and_level() {
-        let effect = |name, level, single_name, rated| ResidentEffect {
+    fn effect<'a>(
+        name: Option<&'a str>,
+        level: u16,
+        part: &'a str,
+        single_name: bool,
+        rated: bool,
+    ) -> ResidentEffect<'a> {
+        ResidentEffect {
             id: "x",
-            part: "num_bp",
+            part,
             seconds: None,
             level,
             name,
             single_name,
             rated,
-        };
+        }
+    }
+
+    /// Every effect with a BN name appears or is counted: two by name, the rated
+    /// ones first, then a count. A level is shown when one name serves all.
+    #[test]
+    fn effects_are_noted_by_name_and_level() {
         let effects = [
-            effect(Some("Following"), 1, true, false),
-            effect(Some("Bandaged"), 4, true, true),
-            effect(None, 2, true, true),
-            effect(Some("Deep Bite"), 2, false, true),
-            effect(Some("Infected"), 1, true, true),
+            effect(Some("Following"), 1, "num_bp", true, false),
+            effect(Some("Bandaged"), 4, "num_bp", true, true),
+            effect(None, 2, "num_bp", true, true),
+            effect(Some("Deep Bite"), 2, "num_bp", false, true),
+            effect(Some("Infected"), 1, "num_bp", true, true),
         ];
         for (lang, expected) in [
-            (Language::Ko, "효과 Bandaged 4, Deep Bite, +1"),
-            (Language::En, "Effects Bandaged 4, Deep Bite, +1"),
+            (Language::Ko, "효과 Bandaged [4], Deep Bite, +2"),
+            (Language::En, "Effects Bandaged [4], Deep Bite, +2"),
         ] {
-            let note = effects_note(lang, &effects).unwrap();
+            let note = effects_note(lang, &effects, 54).unwrap();
             assert_eq!(note, expected);
             assert!(note.width() <= 54);
         }
-        assert_eq!(effects_note(Language::En, &effects[..1]), None);
+    }
+
+    /// BN rates no frostbite and no drunkenness, and shows both on the screen of
+    /// an NPC. So the note of CRT must name them too.
+    #[test]
+    fn an_effect_without_a_rating_is_noted() {
+        let effects = [
+            effect(Some("Frostbite"), 2, "num_bp", false, false),
+            effect(Some("Trashed"), 3, "num_bp", false, false),
+        ];
+        assert_eq!(
+            effects_note(Language::En, &effects, 54).unwrap(),
+            "Effects Frostbite, Trashed"
+        );
+        assert_eq!(effects_note(Language::En, &[], 54), None);
+    }
+
+    /// The same effect on two limbs is told apart by the limb, as BN does. A
+    /// narrow screen keeps the number of the effects that do not fit.
+    #[test]
+    fn an_effect_is_noted_with_its_body_part() {
+        let effects = [
+            effect(Some("Bleeding"), 1, "arm_l", false, true),
+            effect(Some("Bleeding"), 1, "leg_r", false, true),
+        ];
+        for (lang, expected) in [
+            (Language::Ko, "효과 Bleeding (왼팔), Bleeding (오른다리)"),
+            (Language::En, "Effects Bleeding (L arm), Bleeding (R leg)"),
+        ] {
+            let note = effects_note(lang, &effects, 54).unwrap();
+            assert_eq!(note, expected);
+            assert!(note.width() <= 54);
+        }
+        let narrow = effects_note(Language::En, &effects, 24).unwrap();
+        assert!(narrow.ends_with(", +1"), "{narrow}");
+        assert!(narrow.width() <= 24, "{narrow}");
+        assert_eq!(part_name(Language::En, "hand_l"), Some("L hand"));
+        assert_eq!(part_name(Language::En, "num_bp"), None);
     }
 }
