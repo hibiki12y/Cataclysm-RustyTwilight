@@ -186,6 +186,12 @@ impl View {
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
+        if let Some(moves) = world.fish_trap_left(id) {
+            // Hours and minutes until a set trap has caught, rounded up.
+            let minutes = moves.div_ceil(100).div_ceil(60);
+            let (hours, minutes) = (minutes / 60, minutes % 60);
+            item.tail.push_str(&format!(" ({hours}:{minutes:02})"));
+        }
         if let Some(adjective) = self.burnt(world, id) {
             item.name.insert_str(0, adjective);
         }
