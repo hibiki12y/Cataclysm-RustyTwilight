@@ -282,7 +282,21 @@ fn defined(rules: &SiteRules) -> Option<TileState> {
             paused: false,
             target: None,
         },
-        Special::Portal => return None,
+        Special::Portal {
+            bionic_tap,
+            one_way,
+            load_radius,
+            item_flag,
+            special,
+        } => TileState::Portal {
+            linked: false,
+            bionic_tap: *bionic_tap,
+            one_way: *one_way,
+            load_radius: *load_radius,
+            item_flag: item_flag.clone(),
+            special: special.clone(),
+            target: None,
+        },
     })
 }
 
@@ -320,17 +334,27 @@ impl super::Nearby {
                 }
                 let state = saved_state(&raw.kind, &raw.object)?;
                 let now = rules.and_then(defined);
-                if matches!(
-                    state,
-                    Some(
-                        TileState::Solar { .. }
+                let changed = match (&state, &now) {
+                    (
+                        Some(
+                            TileState::Solar { .. }
                             | TileState::Wind { .. }
                             | TileState::Charger { .. }
                             | TileState::Steady { .. }
-                            | TileState::Watcher { .. }
-                    )
-                ) && state != now
-                {
+                            | TileState::Watcher { .. },
+                        ),
+                        _,
+                    ) => state != now,
+                    // The saved rest of a countdown is no parameter.
+                    (
+                        Some(TileState::Countdown { timer, next, .. }),
+                        Some(TileState::Countdown {
+                            timer: t, next: n, ..
+                        }),
+                    ) => (timer, next) != (t, n),
+                    _ => false,
+                };
+                if changed {
                     inv.warnings
                         .insert("Some grid devices use the values of the current data.".into());
                 }

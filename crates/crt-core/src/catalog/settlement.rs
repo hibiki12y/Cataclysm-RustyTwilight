@@ -227,7 +227,14 @@ pub(crate) enum Special {
         next: Option<String>,
     },
     GridLink,
-    Portal,
+    /// What BN clones for a new portal. It starts without a target.
+    Portal {
+        bionic_tap: bool,
+        one_way: bool,
+        load_radius: i32,
+        item_flag: Option<String>,
+        special: Option<String>,
+    },
 }
 
 impl Special {
@@ -236,9 +243,10 @@ impl Special {
         Some(match active[0].as_str()? {
             "vehicle_connector" => Self::Connector,
             "countdown" => Self::Countdown {
+                // BN reads a plain number as turns, not as hours.
                 seconds: v
                     .get("timer")
-                    .map_or(Some(5), duration)
+                    .map_or(Some(5), |t| t.as_i64().or_else(|| duration(t)))
                     .and_then(|n| u32::try_from(n).ok())?,
                 next: v["transform"]["id"]
                     .as_str()
@@ -246,7 +254,19 @@ impl Special {
                     .map(str::to_owned),
             },
             "grid_link" => Self::GridLink,
-            "portal" => Self::Portal,
+            "portal" => {
+                let text = |key: &str| v[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+                Self::Portal {
+                    bionic_tap: v["allow_bionic_tap"] == true,
+                    one_way: v["one_way"] == true,
+                    load_radius: v["load_radius"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .unwrap_or(0),
+                    item_flag: text("linkable_item_flag"),
+                    special: text("dynamic_special"),
+                }
+            }
             _ => return None,
         })
     }
@@ -265,7 +285,7 @@ impl SiteRules {
             (None, Some(Special::Connector)) => "vehicle_connector",
             (None, Some(Special::Countdown { .. })) => "countdown",
             (None, Some(Special::GridLink)) => "grid_link",
-            (None, Some(Special::Portal)) => "portal",
+            (None, Some(Special::Portal { .. })) => "portal",
             (None, None) => return None,
         })
     }
@@ -472,4 +492,22 @@ pub(crate) struct Gate {
     pub complex_shape: bool,
     #[serde(default)]
     pub bashing_damage: i32,
+}
+
+#[cfg(test)]
+mod special_tests {
+    use super::Special;
+
+    /// BN reads a plain number as a time in turns. A mod can write the timer
+    /// of a countdown so, and it must not count as hours.
+    #[test]
+    fn a_number_as_timer_counts_turns() {
+        for timer in [serde_json::json!(5), serde_json::json!("5 s")] {
+            let active = serde_json::json!(["countdown", { "timer": timer }]);
+            assert!(matches!(
+                Special::read(&active),
+                Some(Special::Countdown { seconds: 5, .. })
+            ));
+        }
+    }
 }
