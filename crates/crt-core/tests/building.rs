@@ -370,7 +370,7 @@ fn byproducts_overflow_from_a_full_square() {
 #[test]
 fn every_condition_refuses_with_its_reason() {
     let w = new_game(FLOOR);
-    let with = |rows| new_game(rows);
+    let with = new_game;
     assert_eq!(
         refusal(&with([".....", "..s..", "....."]), "post"),
         "construction requires diggable ground"

@@ -707,7 +707,7 @@ fn an_earlier_campaign_is_not_graded() {
     for (w, log) in volley(&world, 100, 1) {
         assert_eq!((log[0].result, dealt(&log[0])), (HitResult::Hit, 18));
         assert!(!w.grades_shots() && !w.ranged_report().unwrap().grazed);
-        assert!(save(&w).to_string().find("grazed").is_none());
+        assert!(!save(&w).to_string().contains("grazed"));
     }
 }
 

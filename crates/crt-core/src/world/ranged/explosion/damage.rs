@@ -747,12 +747,12 @@ impl World<'_> {
         let bodies: Vec<_> = self
             .corpses()
             .filter(|c| c.position == p && !c.pulped && c.revive_at.is_some())
-            .map(|c| (c.slot, c.monster.clone()))
+            .map(|c| (c.slot, c.monster.clone(), i64::from(c.damage)))
             .collect();
-        for (slot, monster) in bodies {
+        for (slot, monster, wear) in bodies {
             let durability = Durability {
                 chip: self.map.catalog().body_chip(&monster),
-                wear: 0,
+                wear,
                 limit: 4000,
                 revives: true,
                 per_quarter: None,

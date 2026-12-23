@@ -193,10 +193,10 @@ impl World<'_> {
 
     /// The squares of a vehicle on the active floor, as they stand when the
     /// wheel of `contact` is where it was hit.
-    fn blast_squares<'v>(
-        &'v self,
+    fn blast_squares(
+        &self,
         contact: Option<Contact>,
-    ) -> impl Iterator<Item = (&'v Vehicle, usize, Point)> + 'v {
+    ) -> impl Iterator<Item = (&Vehicle, usize, Point)> + '_ {
         let driven = contact.map(|c| c.vehicle);
         self.vehicles()
             .filter(|v| v.zone == self.active_zone())

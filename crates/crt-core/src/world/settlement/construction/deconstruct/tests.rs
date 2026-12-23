@@ -288,7 +288,7 @@ fn an_older_save_refuses_the_new_state() {
     });
     let error = format!("{:#}", job.unwrap_err());
     assert!(error.contains("unknown building project"), "{error}");
-    assert!(clean.to_string().find("erased").is_none());
+    assert!(!clean.to_string().contains("erased"));
 }
 
 /// BN reads one layer and lets the later plan of a group replace the earlier

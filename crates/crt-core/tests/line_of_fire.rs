@@ -17,7 +17,7 @@ fn people(bonus: i32) -> CommunityCatalog {
     CommunityCatalog::from_json(&rows.to_string()).unwrap()
 }
 
-fn start<'a>(data: &'a Catalog, wave: Wave, bonus: i32) -> World<'a> {
+fn start(data: &Catalog, wave: Wave, bonus: i32) -> World<'_> {
     let spec: MapSpec = serde_json::from_value(json!({
         "fill_ter":"floor","rows":["........"],"terrain":{}
     }))

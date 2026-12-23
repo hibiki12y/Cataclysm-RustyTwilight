@@ -286,7 +286,7 @@ impl Planner<'_> {
 
 impl World<'_> {
     /// The tools of implants that work as if carried.
-    pub(in crate::world) fn crafting_implants<'s>(&'s self) -> impl Iterator<Item = &'s str> + 's {
+    pub(in crate::world) fn crafting_implants(&self) -> impl Iterator<Item = &str> + '_ {
         self.installed_bionics()
             .filter(|(b, _)| {
                 matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")

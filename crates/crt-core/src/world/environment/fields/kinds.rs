@@ -643,7 +643,7 @@ impl World<'_> {
         let mut aged = clock.from;
         while second < clock.to {
             let e = self.environment.as_ref().expect("enabled");
-            if !e.here.restless(&self.map) && !(fuel && self.any_fire_alive(false)) {
+            if !(e.here.restless(&self.map) || fuel && self.any_fire_alive(false)) {
                 break;
             }
             second += 1;

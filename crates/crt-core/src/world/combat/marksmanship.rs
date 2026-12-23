@@ -170,7 +170,7 @@ pub(super) fn location(error: f64, variance: f64, head: Option<f64>, rng: &mut R
 /// 1.25 times the whole health. `total` is the damage before armor.
 pub(in crate::world) fn intact(total: f64, hp: u16) -> Option<f64> {
     let ratio = total / f64::from(hp);
-    (ratio > 1.25).then(|| 1.0 / ratio)
+    (ratio > 1.25).then_some(1.0 / ratio)
 }
 
 impl World<'_> {
