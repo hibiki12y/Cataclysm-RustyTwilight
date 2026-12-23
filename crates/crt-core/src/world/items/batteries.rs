@@ -114,7 +114,7 @@ impl World<'_> {
             .any(|&(_, interval)| now / interval != from / interval);
         // BN remembers that the carrier processed this item even between
         // ticks. Do not walk the entire map when no such item is carried.
-        let inside = self.nested_carried(&cells);
+        let inside = self.nested_carried(cells);
         if !due && inside.is_empty() && !cells.iter().any(|&(kind, _)| self.count(kind) > 0) {
             return;
         }
