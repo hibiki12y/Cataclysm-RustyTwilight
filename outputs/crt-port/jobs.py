@@ -11,7 +11,7 @@ import contextlib, ctypes, fcntl, json, os, pathlib, re, signal, statistics, sub
 HERE = pathlib.Path(__file__).resolve().parent
 TICK = .5           # seconds between two looks at the memory
 STOPS = 5           # how often a stopped command starts again
-SMALL, PASS = 4, 120  # a command that books less than 4 GiB may pass the first in the queue until that has waited 2 minutes
+SMALL, PASS = 4, 120  # a command that books less than 4 GiB may pass the first in the queue until that has waited 2 minutes, but never a train
 SAMPLES, KEEP = 5, 30
 CARGO = ("check", "check-ws", "clippy", "suite", "crate", "client", "release", "ws")
 BN_GIB = 4          # one BN test process; these scripts start one for each job
@@ -209,7 +209,7 @@ def share(cfg, kind, jobs, prio, since):
         jobs = max(1, min(jobs, int(spare // BN_GIB)))
     book = booking(room, kind, jobs)
     first = queue(room)[0]
-    passes = first[2] == os.getpid() or book < SMALL and time.time() - first[1] < PASS or hopeless(room, first, spare, now)
+    passes = first[2] == os.getpid() or book < SMALL and first[0] and time.time() - first[1] < PASS or hopeless(room, first, spare, now)
     return (jobs, book) if passes and spare >= book and used + jobs <= cfg["cpus"] else None
 
 

@@ -126,7 +126,7 @@ class Pool(unittest.TestCase):
         self.assertEqual((self.room / "order").read_text().split()[:3], by_age[:3])
 
     def test_small_passes(self):
-        """A command of 3 GiB starts before a waiting one of 7 GiB. After 2 minutes nobody passes, so large commands never starve."""
+        """A command of 3 GiB starts before a waiting one of 7 GiB. After 2 minutes nobody passes, so large commands never starve. A train is never passed, for all other work waits for it."""
         other = subprocess.Popen(["sleep", "30"])
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
@@ -141,6 +141,8 @@ class Pool(unittest.TestCase):
         self.assertIsNone(ask("ws"), "a large command keeps its place")
         first.rename(self.room / f"wait-{time.time() - 130:.3f}-1-{other.pid}")
         self.assertIsNone(ask("check"))
+        next(self.room.glob(f"wait-*-{other.pid}")).rename(self.room / f"wait-{time.time():.3f}-0-{other.pid}")
+        self.assertIsNone(ask("check"), "nobody passes a train")
 
     def test_a_first_command_without_hope_stops_nobody(self):
         """The owner holds so much memory that the first command could not start even alone. Smaller ones go on, also after 2 minutes. When our own commands hold the memory, they wait."""
