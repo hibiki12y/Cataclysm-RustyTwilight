@@ -374,6 +374,18 @@ impl Frontier {
         )
     }
 
+    /// What a function extra may ask about the neighbors of a region.
+    fn surroundings(&self, coord: RegionCoord) -> Surroundings {
+        Surroundings {
+            roads: SIDES.map(|d| self.road(coord, d)),
+            forest: SIDES.map(|d| {
+                let other = coord.neighbor(d);
+                other.is_some_and(|c| self.kind(c) == RegionKind::Wilderness)
+            }),
+            gates: SIDES.map(|d| self.gate(coord, d)),
+        }
+    }
+
     /// BN rolls a map extra once the map of a tile is finished, so the extra never changes
     /// which map a region has. An extra that would close the way is left out.
     fn add_extra<'a>(
@@ -390,14 +402,7 @@ impl Frontier {
         let Some(mut extra) = maps.choose_extra(&region.map_id, region.seed) else {
             return Ok(region);
         };
-        let around = Surroundings {
-            roads: region.roads,
-            forest: SIDES.map(|d| {
-                let other = region.coord.neighbor(d);
-                other.is_some_and(|c| self.kind(c) == RegionKind::Wilderness)
-            }),
-            gates: SIDES.map(|d| self.gate(region.coord, d)),
-        };
+        let around = self.surroundings(region.coord);
         let gates = around.gates;
         let first = gates.into_iter().flatten().next().context("no entrances")?;
         let stairs = |map: &Map<'_>| {
@@ -447,5 +452,70 @@ impl Frontier {
             }
         }
         Ok(region)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MapSpec;
+
+    /// What: the check after an extra walks in eight directions. Why: CRT and BN both step
+    /// between two diagonal squares, and `mx_roadworks` closes the road for a walker of four.
+    /// How: a diagonal wall across the whole map lets through, a straight one does not.
+    #[test]
+    fn an_extra_may_leave_a_diagonal_way() {
+        let data = Catalog::from_json(
+            r##"[{"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"terrain","id":"wall","name":"wall","symbol":"#","move_cost":0}]"##,
+        )
+        .unwrap();
+        let map = |wall: fn(usize, usize) -> bool| {
+            let rows: Vec<String> = (0..24)
+                .map(|y| {
+                    (0..24)
+                        .map(|x| if wall(x, y) { '#' } else { '.' })
+                        .collect()
+                })
+                .collect();
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": rows, "terrain": {".": "floor", "#": "wall"}
+            }))
+            .unwrap();
+            spec.build(&data).unwrap()
+        };
+        let gates = [
+            Some(Point { x: 10, y: 0 }),
+            None,
+            Some(Point { x: 10, y: 23 }),
+            None,
+        ];
+        assert!(roads::open(&map(|x, y| x + y == 23), gates));
+        assert!(!roads::open(&map(|_, y| y == 12), gates));
+        assert!(!roads::open(&map(|x, y| x == 10 && y == 23), gates));
+    }
+
+    /// What: a builder can read the roads, the wilderness and the gates around a region. Why:
+    /// BN's road blocks and crashes ask their neighbor tiles. How: compare with the plan for a
+    /// block of regions, which has roads and wilderness.
+    #[test]
+    fn a_builder_sees_the_neighbors() {
+        let plan = Frontier::new(42);
+        let mut seen = (false, false);
+        for x in -5..=5 {
+            for y in -5..=5 {
+                let coord = RegionCoord::new(x, y);
+                let around = plan.surroundings(coord);
+                for (index, side) in SIDES.into_iter().enumerate() {
+                    let other = coord.neighbor(side).unwrap();
+                    assert_eq!(around.roads[index], plan.road(coord, side));
+                    let wild = plan.kind(other) == RegionKind::Wilderness;
+                    assert_eq!(around.forest[index], wild);
+                    assert_eq!(around.gates[index], plan.gate(coord, side));
+                    seen = (seen.0 || around.roads[index], seen.1 || wild);
+                }
+            }
+        }
+        assert_eq!(seen, (true, true));
     }
 }

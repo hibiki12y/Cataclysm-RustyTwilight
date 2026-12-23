@@ -8,8 +8,9 @@ use std::sync::OnceLock;
 use crt_core::{
     annotations::{Note, VehicleSource},
     overmap::{Frontier, FrontierRegion, RegionCoord, SECTOR_SIZE},
-    Calendar, Catalog, Direction::*, GeneratedMap, MapExtra, MapLibrary, Point, SpawnKind,
-    Surroundings, Wave, World,
+    Calendar, Catalog,
+    Direction::*,
+    GeneratedMap, MapExtra, MapLibrary, Point, SpawnKind, Surroundings, Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -35,11 +36,7 @@ fn base(id: &str, seed: u64) -> GeneratedMap<'static> {
     maps.build_populated(data, id, seed).unwrap()
 }
 
-fn apply(
-    base: &GeneratedMap<'static>,
-    id: &str,
-    seed: u64,
-) -> Option<GeneratedMap<'static>> {
+fn apply(base: &GeneratedMap<'static>, id: &str, seed: u64) -> Option<GeneratedMap<'static>> {
     let (data, maps) = checkout();
     let extra = MapExtra {
         id: id.into(),
@@ -69,11 +66,7 @@ fn each_group_rolls_its_chance_and_weights() {
         let found: Vec<_> = (0..9000)
             .filter_map(|seed| maps.choose_extra(id, seed))
             .collect();
-        assert!(
-            (low..=high).contains(&found.len()),
-            "{id}: {}",
-            found.len()
-        );
+        assert!((low..=high).contains(&found.len()), "{id}: {}", found.len());
     }
     let ids = |map: &str| -> BTreeSet<String> {
         (0..200_000)
@@ -85,9 +78,7 @@ fn each_group_rolls_its_chance_and_weights() {
     assert_eq!(ids("house_01").len(), 14);
     assert_eq!(ids("railroad_level_crossing").len(), 20);
     assert_eq!(ids("hayfield_end").len(), 19);
-    let first = |map: &str| {
-        (0..).find_map(|seed| Some((seed, maps.choose_extra(map, seed)?.id)))
-    };
+    let first = |map: &str| (0..).find_map(|seed| Some((seed, maps.choose_extra(map, seed)?.id)));
     assert_eq!(first("house_01"), Some((27, "mx_house_wasp".into())));
     assert_eq!(
         first("railroad_level_crossing"),
@@ -103,10 +94,22 @@ fn groups_are_inherited() {
     let (_, maps) = checkout();
     let rolls = |map: &str| (0..4000).any(|seed| maps.choose_extra(map, seed).is_some());
     // `4way_road` has its group from `generic_city_building_no_sidewalk`.
-    for id in ["4way_road", "house_02", "s_library", "cabin", "cemetery_small"] {
+    for id in [
+        "4way_road",
+        "house_02",
+        "s_library",
+        "cabin",
+        "cemetery_small",
+    ] {
         assert!(rolls(id), "{id}");
     }
-    for id in ["publicgarden", "forest_aban1", "campsite", "pond_field", "cave"] {
+    for id in [
+        "publicgarden",
+        "forest_aban1",
+        "campsite",
+        "pond_field",
+        "cave",
+    ] {
         assert!(!rolls(id), "{id}");
     }
 }
@@ -190,9 +193,7 @@ fn only_the_first_record_counts() {
 
 /// A tiny data set with one update and one nested map, plus an extra for it.
 fn fixture(name: &str, object: &Value) -> (Catalog, MapLibrary) {
-    let terrain = |id: &str, cost: u32, flags: &[&str]| {
-        json!({"type":"terrain","id":id,"name":id,"symbol":".","move_cost":cost,"flags":flags})
-    };
+    let terrain = |id: &str, cost: u32, flags: &[&str]| json!({"type":"terrain","id":id,"name":id,"symbol":".","move_cost":cost,"flags":flags});
     let mut rows = vec![".".repeat(24); 24];
     rows[2].replace_range(2..5, "abc");
     let content = json!([
@@ -267,7 +268,9 @@ fn an_update_places_all_kinds() {
     assert_eq!(ter(&made, 9, 9), "floor");
     assert!(made.map.at(p(2, 2)).unwrap().furniture.is_some());
     let added = &made.spawns[base.spawns.len()..];
-    assert!(added.iter().any(|s| s.id == "nail" && s.position == p(11, 10)));
+    assert!(added
+        .iter()
+        .any(|s| s.id == "nail" && s.position == p(11, 10)));
     assert_eq!(made.map.initial_fields().len(), 1);
     assert_eq!(made.map.initial_fields()[0].position, p(13, 10));
     assert_eq!(made.map.initial_traps()[0].position, p(14, 10));
@@ -301,7 +304,10 @@ fn walls_and_the_erase_flag_clear_the_square() {
             let at = p(2 + x as u16, 2);
             let cell = made.map.at(at).unwrap();
             assert_eq!(cell.furniture.is_some(), chairs[x], "{name} {x}");
-            let item = made.spawns.iter().any(|s| s.id == "nail" && s.position == at);
+            let item = made
+                .spawns
+                .iter()
+                .any(|s| s.id == "nail" && s.position == at);
             assert_eq!(item, nails[x], "{name} {x}");
         }
     }
@@ -316,7 +322,9 @@ fn repeat_zero_gives_one() {
     let mut shares = BTreeMap::new();
     for seed in 0..4000 {
         let (_, made) = paint(&data, &maps, seed);
-        *shares.entry(made.map.initial_fields().len()).or_insert(0_u32) += 1;
+        *shares
+            .entry(made.map.initial_fields().len())
+            .or_insert(0_u32) += 1;
     }
     assert_eq!(shares.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
     assert!((1800..2200).contains(&shares[&1]), "{shares:?}");
@@ -364,14 +372,20 @@ fn same(a: &FrontierRegion<'_>, b: &FrontierRegion<'_>) {
         for x in 0..SECTOR_SIZE {
             let tile = |m: &FrontierRegion<'_>| {
                 let cell = m.generated.map.at(p(x, y)).unwrap();
-                (cell.terrain.id.clone(), cell.furniture.map(|f| f.id.clone()))
+                (
+                    cell.terrain.id.clone(),
+                    cell.furniture.map(|f| f.id.clone()),
+                )
             };
             assert_eq!(tile(a), tile(b), "{:?} ({x},{y})", a.coord);
         }
     }
     let spawns = |m: &FrontierRegion<'_>| format!("{:?}", m.generated.spawns);
     assert_eq!(spawns(a), spawns(b));
-    assert_eq!(a.generated.map.initial_fields(), b.generated.map.initial_fields());
+    assert_eq!(
+        a.generated.map.initial_fields(),
+        b.generated.map.initial_fields()
+    );
 }
 
 /// The regions of world 42 that roll an update extra, and one with a mass grave.

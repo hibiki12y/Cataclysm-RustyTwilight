@@ -285,8 +285,8 @@ impl View {
         }
         let unplaced = world.unplaced_monsters();
         // On the ground of a region, BN drops what a map extra crowds out without a word.
-        let region = game.region_kind() != crt_core::overmap::RegionKind::Valley
-            && world.elevation() == 0;
+        let region =
+            game.region_kind() != crt_core::overmap::RegionKind::Valley && world.elevation() == 0;
         if unplaced > 0 && !region {
             labels.push(self.paint(AMBER, format!("{} {unplaced}", tr("미배치", "Unplaced"))));
         }

@@ -8,7 +8,7 @@ use super::super::spawn::{defaulted, Range, SpawnRolls};
 use super::super::{annotations, start, Streams};
 use super::{Library, Run, Template};
 use crate::{
-    overmap::SECTOR_SIZE, random::Random, Cell, Catalog, FieldKind, FieldPlacement, GeneratedMap,
+    overmap::SECTOR_SIZE, random::Random, Catalog, Cell, FieldKind, FieldPlacement, GeneratedMap,
     Point, SpawnKind, TrapPlacement,
 };
 
@@ -63,9 +63,7 @@ impl Update {
         }
         if !object.contains_key("rows") {
             // Only the reader asks for it. The canvas starts from the finished map.
-            object
-                .entry("fill_ter")
-                .or_insert_with(|| "t_dirt".into());
+            object.entry("fill_ter").or_insert_with(|| "t_dirt".into());
         }
         Some(Self {
             template: Template::read(value, Some(SECTION), true)?,
@@ -153,8 +151,8 @@ impl Library {
             if erased {
                 map.initial_traps.retain(|t| t.position != p);
                 map.initial_fields.retain(|f| f.position != p);
-                map.annotations = std::mem::take(&mut map.annotations)
-                    .relocate(|at| (at != p).then_some(at));
+                map.annotations =
+                    std::mem::take(&mut map.annotations).relocate(|at| (at != p).then_some(at));
             }
             if changed && terrain.trap.is_some() {
                 map.initial_traps.retain(|t| t.position != p);

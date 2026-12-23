@@ -378,7 +378,6 @@ impl MapLibrary {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,7 +411,8 @@ mod tests {
         extras.add_overlay(&other).unwrap();
         assert_eq!(extras.groups["g"].chance, 75);
         // A weight of 0 switches an extra off. No extra is left, which is no error.
-        let zero = json!({"regions":["all"],"map_extras":{"g":{"chance":1,"extras":{"mx_a":0,"mx_b":0}}}});
+        let zero =
+            json!({"regions":["all"],"map_extras":{"g":{"chance":1,"extras":{"mx_a":0,"mx_b":0}}}});
         extras.add_overlay(&zero).unwrap();
         assert!(extras.choose("m", 3).is_none());
         region(&mut extras, 0);
@@ -473,5 +473,21 @@ mod tests {
         let old = Wave::of_release("0.209.0").unwrap();
         assert!(builder(&table, "mx_a", old).is_none());
         assert!(builder(&table, "mx_b", Wave::CURRENT).is_none());
+        let data = Catalog::from_json(
+            r#"[{"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2}]"#,
+        )
+        .unwrap();
+        let rows = json!({"rows":[".."],"terrain":{".":"floor"}});
+        let spec: crate::MapSpec = serde_json::from_value(rows).unwrap();
+        let base = spec.build_populated(&data, 1).unwrap();
+        let build = builder(&table, "mx_a", Wave::CURRENT).unwrap();
+        let ran = |around| run_function(build, &data, &base, 1, around).unwrap();
+        assert!(ran(Surroundings::default()).is_none());
+        let around = Surroundings {
+            roads: [true; 4],
+            forest: [true; 4],
+            gates: [Some(Point { x: 0, y: 0 }); 4],
+        };
+        assert!(ran(around).is_some());
     }
 }
