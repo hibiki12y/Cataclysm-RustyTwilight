@@ -293,9 +293,14 @@ impl Items {
         }
     }
 
-    pub(super) fn take_at(&mut self, pos: Point, leave: impl Fn(Item) -> bool) -> Vec<(Item, u16)> {
+    /// Returns the totals of each type and the first id of each batch.
+    pub(super) fn take_at(
+        &mut self,
+        pos: Point,
+        leave: impl Fn(Item) -> bool,
+    ) -> (Vec<(Item, u16)>, Vec<u64>) {
         let Some(mut stacks) = self.ground.remove(&pos) else {
-            return Vec::new();
+            return Default::default();
         };
         // Keep deployed equipment on its tile while collecting loose supplies.
         stacks.retain(|&(kind, count)| {
@@ -306,15 +311,17 @@ impl Items {
                 true
             }
         });
-        for batch in self.batches.values_mut() {
+        let mut ids = Vec::new();
+        for (&id, batch) in &mut self.batches {
             if batch.position == Some(pos) && !leave(batch.kind) {
                 batch.position = None;
+                ids.push(id);
             }
         }
         for &(kind, count) in &stacks {
             self.quantities.get_mut(&kind).expect("placed item").carried += count;
         }
-        stacks
+        (stacks, ids)
     }
 
     fn equipped(&self, id: u64) -> bool {
@@ -908,6 +915,7 @@ impl World<'_> {
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
         self.last_pickups.push((item.kind, item.count));
+        self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
     }
 
@@ -1114,6 +1122,27 @@ impl World<'_> {
             _ => {}
         }
         outcome
+    }
+
+    /// Remember which of the items `ids`, just picked up, differ from others
+    /// of their type.
+    pub(super) fn note_own_pickups(&mut self, ids: impl IntoIterator<Item = u64>) {
+        if !self.in_wave(1) {
+            return;
+        }
+        let own = |id: &u64| {
+            self.item_state(*id).is_some()
+                || self.robot_item(*id).is_some()
+                || self.conjuration(*id).is_some()
+        };
+        let own: Vec<_> = ids.into_iter().filter(own).collect();
+        self.own_pickups.extend(own);
+    }
+
+    /// The items among [`World::last_pickups`] with a state of their own, for
+    /// example a label. A report can name each of them. One may be gone since.
+    pub fn own_pickups(&self) -> &[u64] {
+        &self.own_pickups
     }
 
     /// Quantities transferred by the last action, independent of any items already carried.

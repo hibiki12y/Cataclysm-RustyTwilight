@@ -7,6 +7,7 @@ use crt_core::{Action, ItemInstance, Outcome, Side, World};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Session};
+use crate::view::names::label;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -258,6 +259,8 @@ impl ItemMenu {
                 available
                     && (self.filter.is_empty()
                         || matches_filter(it.kind)
+                        || label(world, it.id)
+                            .is_some_and(|name| name.to_ascii_lowercase().contains(&self.filter))
                         || world
                             .contents(it.id)
                             .is_some_and(|stack| matches_filter(stack.kind)))
@@ -266,7 +269,8 @@ impl ItemMenu {
         match self.sort {
             Sort::Id => {}
             Sort::Name => {
-                items.sort_by_key(|it| world.item_definition(it.kind).map(|def| &def.name))
+                let plain = |it: &ItemInstance| Some(world.item_definition(it.kind)?.name.clone());
+                items.sort_by_cached_key(|it| label(world, it.id).or_else(|| plain(it)));
             }
             Sort::Weight => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).0)),
             Sort::Volume => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).1)),
@@ -414,7 +418,7 @@ impl Session<'_> {
             keys.push(step_key(dir));
         }
         self.record_item_work(id, &keys);
-        self.notice = Some(super::Notice::RobotDeployed(robot));
+        self.announce(super::Notice::RobotDeployed(robot));
         Ok(())
     }
 
@@ -648,7 +652,7 @@ impl Session<'_> {
                 self.mission.last = None;
                 self.mission.clear_work_reports();
                 self.record_item_work(it.id, "a");
-                self.notice = Some(notice);
+                self.announce(notice);
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
                 self.act(key, Action::Consume(selected()?.id));

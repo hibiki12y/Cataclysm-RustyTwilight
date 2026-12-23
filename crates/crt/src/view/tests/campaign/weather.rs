@@ -48,6 +48,14 @@ fn forecast_matches_the_campaign_clock_without_advancing_it() {
     assert_eq!(game.mission.world.weather(), Some(&expected));
 }
 
+/// The square beyond the one next to the survivor. The resident of the shelter
+/// stands on the first one and is drawn above a field there.
+fn past_the_resident(world: &crt_core::World) -> Point {
+    let next = world.player().neighbor(Direction::East).unwrap();
+    assert!(world.npc_at(next).is_some_and(|npc| !npc.hostile));
+    next.neighbor(Direction::East).unwrap()
+}
+
 /// An obscured square must not reveal its contents. The player marker
 /// stays visible in a fire and waiting stops at the first damaging second.
 #[test]
@@ -55,10 +63,11 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
     let mut game = climate();
     let world = &mut game.mission.world;
     let here = world.player();
-    let east = here.neighbor(Direction::East).unwrap();
-    let beyond = east.neighbor(Direction::East).unwrap();
+    let plume = past_the_resident(world);
+    let beyond = plume.neighbor(Direction::East).unwrap();
     world.add_field(beyond, FieldKind::NuclearGas, 1).unwrap();
-    world.add_field(east, FieldKind::Smoke, 3).unwrap();
+    assert!(world.can_see(beyond));
+    world.add_field(plume, FieldKind::Smoke, 3).unwrap();
     world.add_field(here, FieldKind::Fire, 3).unwrap();
     assert!(!world.can_see(beyond));
     screens(&game, |lang, screen| {
@@ -66,7 +75,10 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
             screen.contains(lang.text("# ▲ 불 3", "# ▲ Fire 3")),
             "{screen}"
         );
-        assert!(screen.contains("@≋") || screen.contains("@ ≋"), "{screen}");
+        assert!(
+            screen.contains("@N≋") || screen.contains("@ N ≋"),
+            "{screen}"
+        );
         assert!(!screen.contains('☢'), "{screen}");
     });
     game.key('#').unwrap();
@@ -144,6 +156,13 @@ fn weather_panel_keeps_the_last_reading_and_exit_visible() {
         .unwrap();
     w.set_initial_charge(cell, 2).unwrap();
     game.replay("#g").unwrap();
+    // The action list offers the scans that the panel names, while there is
+    // power for them.
+    let scans = |game: &Session| {
+        let (current, list) = Language::En.actions(game);
+        current.then(|| list.into_iter().map(|(key, _)| key).collect::<String>())
+    };
+    assert_eq!(scans(&game).as_deref(), Some("gs"));
     screens(&game, |lang, screen| {
         for label in [
             lang.text("G 지면 S 몸", "G ground S body"),
@@ -155,6 +174,7 @@ fn weather_panel_keeps_the_last_reading_and_exit_visible() {
         }
     });
     game.replay("s##").unwrap();
+    assert_eq!(scans(&game), None);
     screens(&game, |lang, screen| {
         for label in [
             lang.text("몸 0 mSv", "Body 0 mSv"),
@@ -267,28 +287,31 @@ fn fungicidal_gas_has_its_own_name_and_symbol_after_reload() {
     }
 }
 
-/// A dense cloud is visible on the neighboring tile. Neither client may
+/// A dense cloud is visible beside the resident. Neither client may
 /// reveal the radioactive field behind the cloud through remembered terrain.
 #[test]
 fn fungicidal_gas_hides_the_field_behind_it() {
     let mut run = climate();
     let world = &mut run.mission.world;
-    let east = world.player().neighbor(Direction::East).unwrap();
-    let behind = east.neighbor(Direction::East).unwrap();
+    let cloud = past_the_resident(world);
+    let behind = cloud.neighbor(Direction::East).unwrap();
     world.add_field(behind, FieldKind::NuclearGas, 1).unwrap();
     assert!(world.can_see(behind));
-    world.add_field(east, FieldKind::FungicidalGas, 3).unwrap();
+    world.add_field(cloud, FieldKind::FungicidalGas, 3).unwrap();
     assert!(!world.can_see(behind));
     #[cfg(feature = "graphics")]
     {
         assert_eq!(
-            crate::view::graphical::hazard(world, east),
+            crate::view::graphical::hazard(world, cloud),
             Some((FieldKind::FungicidalGas, 3))
         );
         assert_eq!(crate::view::graphical::hazard(world, behind), None);
     }
     screens(&run, |_, screen| {
-        assert!(screen.contains("@8") || screen.contains("@ 8"), "{screen}");
+        assert!(
+            screen.contains("@N8") || screen.contains("@ N 8"),
+            "{screen}"
+        );
         assert!(!screen.contains('☢'), "{screen}");
     });
 }
@@ -392,6 +415,159 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
     assert!(hud.unwrap().contains("fd_tear_gas"));
 }
 
+const THUNDER: (&str, &str) = (
+    "멀리서 천둥소리가 들립니다.",
+    "You hear a distant rumble of thunder.",
+);
+const LIGHTNING: (&str, &str) = (
+    "번개가 번쩍이며 주위를 밝힙니다!",
+    "A flash of lightning illuminates your surroundings!",
+);
+
+/// Crafting and lists report in their own words and leave no plain outcome.
+/// In the storm of seed 42, repeat each until it thunders or flashes. The row
+/// under the map must still tell of it: behind the report when that uses the
+/// same row, else in full. A reload keeps the row, and an action that takes no
+/// time clears it.
+#[test]
+fn an_action_with_its_own_report_still_tells_of_the_storm() {
+    use crate::view::snapshot::Snapshot;
+    let event = |game: &Session, lang| {
+        let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+        data["hud"]["event"].as_str().unwrap().trim().to_owned()
+    };
+    let mut storm = campaign(None);
+    storm.replay("~3~3~3~1").unwrap();
+    for (keys, shares_row) in [("+/pointy_stick.*13.", true), ("{test-list:0:e}", false)] {
+        let mut game = Session::new(storm.mission.clone());
+        let before = game.mission.world.storm_report().unwrap();
+        let mut after = before;
+        for _ in 0..300 {
+            game.replay(keys).unwrap();
+            after = game.mission.world.storm_report().unwrap();
+            if after != before {
+                break;
+            }
+        }
+        assert_ne!(after, before, "{keys}");
+        assert_eq!(game.mission.last, None, "{keys}");
+        let (line, note) = if after.lightning != before.lightning {
+            (LIGHTNING, ("번개!", "Lightning!"))
+        } else {
+            (THUNDER, ("천둥!", "Thunder!"))
+        };
+        let told = if shares_row { note } else { line };
+        shows(&game, &[told]);
+        for lang in [Language::Ko, Language::En] {
+            let text = event(&game, lang);
+            let told = lang.text(told.0, told.1);
+            assert!(text.ends_with(told), "{keys}: {text}");
+            assert_eq!(text != told, shares_row, "{keys}: {text}");
+        }
+        let (data, maps) = populated_catalog();
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        let loaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for lang in [Language::Ko, Language::En] {
+            assert_eq!(event(&loaded, lang), event(&game, lang), "{keys}");
+        }
+        game.replay("{test-list:0:t}").unwrap();
+        for lang in [Language::Ko, Language::En] {
+            let text = event(&game, lang);
+            for (ko, en) in [line, note] {
+                assert!(!text.contains(lang.text(ko, en)), "{keys}: {text}");
+            }
+        }
+    }
+}
+
+/// Pour six liquids under the survivor and on the tile to the north. Their
+/// names fill more than one row of the small screen. Every name must be there
+/// in full in the weather panel and in the site menu, and the way out of both
+/// must stay visible. With more kinds than fit, the last row must count the
+/// missing ones.
+#[test]
+fn many_fields_on_one_square_are_all_accounted_for() {
+    const LIQUIDS: [FieldKind; 6] = [
+        FieldKind::Alcohol,
+        FieldKind::AlcoholStrong,
+        FieldKind::Oil,
+        FieldKind::CookingOil,
+        FieldKind::Chemical,
+        FieldKind::Condiment,
+    ];
+    let mut game = climate();
+    let here = game.mission.world.player();
+    let north = here.neighbor(Direction::North).unwrap();
+    let pour = |game: &mut Session, kinds: &[FieldKind]| {
+        for (kind, at) in kinds.iter().flat_map(|k| [(k, here), (k, north)]) {
+            let world = &mut game.mission.world;
+            world.place_field(at, kind.id(), 1).unwrap();
+        }
+    };
+    let panels = [
+        ("#", ("# / Esc 닫기", "# / Esc back")),
+        ("|8", ("| / Esc 닫기", "| / Esc back")),
+    ];
+    pour(&mut game, &LIQUIDS);
+    for (open, exit) in panels {
+        game.replay(open).unwrap();
+        screens(&game, |lang, screen| {
+            for kind in LIQUIDS {
+                let name = format!("{} 1", lang.field_name(kind));
+                assert!(screen.contains(&name), "{name}: {screen}");
+            }
+            assert!(screen.contains(lang.text(exit.0, exit.1)), "{screen}");
+        });
+        game.replay(&open[..1]).unwrap();
+    }
+    let spills: Vec<_> = FieldKind::ALL
+        .iter()
+        .copied()
+        .filter(|kind| !kind.classic())
+        .collect();
+    pour(&mut game, &spills);
+    for (open, exit) in panels {
+        game.replay(open).unwrap();
+        screens(&game, |lang, screen| {
+            let named = |kind: &&FieldKind| {
+                let name = format!(" {} 1", lang.field_name(**kind));
+                screen.contains(&name)
+            };
+            let shown = spills.iter().filter(named).count();
+            let rest = format!("  +{}", spills.len() - shown);
+            assert!(shown > 1 && screen.contains(&rest), "{rest}: {screen}");
+            assert!(!screen.contains('…'), "{screen}");
+            assert!(screen.contains(lang.text(exit.0, exit.1)), "{screen}");
+        });
+        game.replay(&open[..1]).unwrap();
+    }
+}
+
+/// Rows break between names. The last row counts what does not fit, and one
+/// row is the least. A single name that is too wide is left to the caller.
+#[test]
+fn field_rows_never_cut_a_name() {
+    use crate::view::weather::field_rows;
+    let names: Vec<_> = ["~ Oil 3", "~ Fuel 1", "~ Sewage 2", "~ Tea 1"]
+        .map(str::to_owned)
+        .into();
+    let rows = |width, limit| field_rows("Here   ", &names, width, limit);
+    assert_eq!(
+        rows(80, 3),
+        ["Here   ~ Oil 3  ~ Fuel 1  ~ Sewage 2  ~ Tea 1"]
+    );
+    assert_eq!(
+        rows(26, 3),
+        ["Here   ~ Oil 3  ~ Fuel 1", "       ~ Sewage 2  ~ Tea 1"]
+    );
+    for limit in [0, 1] {
+        assert_eq!(rows(28, limit), ["Here   ~ Oil 3  ~ Fuel 1  +2"]);
+        assert_eq!(rows(27, limit), ["Here   ~ Oil 3  +3"]);
+    }
+    assert_eq!(rows(20, 2), ["Here   ~ Oil 3", "       ~ Fuel 1  +2"]);
+    assert_eq!(field_rows("", &names[..1], 3, 1), ["~ Oil 3"]);
+}
+
 /// The seed 42 valley has a thunderstorm nine hours after the start. Wait for
 /// a rumble, then for a flash. The line under the map must name the later one
 /// at both sizes, reach a client that reads only data, and go with the next
@@ -399,14 +575,6 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
 #[test]
 fn the_action_line_tells_of_thunder_and_lightning() {
     use crate::view::snapshot::Snapshot;
-    const THUNDER: (&str, &str) = (
-        "멀리서 천둥소리가 들립니다.",
-        "You hear a distant rumble of thunder.",
-    );
-    const LIGHTNING: (&str, &str) = (
-        "번개가 번쩍이며 주위를 밝힙니다!",
-        "A flash of lightning illuminates your surroundings!",
-    );
     let silent = |game: &Session| {
         screens(game, |lang, screen| {
             for (ko, en) in [THUNDER, LIGHTNING] {

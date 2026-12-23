@@ -1,5 +1,7 @@
 //! Select BN inputs explicitly. A checkpoint can name data dependencies,
 //! but never a filesystem path or permission to execute a Lua entry point.
+mod notice;
+mod warnings;
 mod world_mods;
 
 use std::{
@@ -17,7 +19,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{checkpoint::Checkpoint, mission::Mission, print_ids, view::Language};
-use world_mods::{Notice, WorldMods};
+use notice::{silent_scripts, Origin, Searched};
+pub(crate) use notice::{translate, Notice};
+pub(crate) use warnings::import_warning;
+use world_mods::WorldMods;
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -34,6 +39,20 @@ pub(crate) struct Options {
 pub(crate) struct Choice {
     pub plan: Option<ModPlan>,
     pub notices: Vec<Notice>,
+}
+
+impl Choice {
+    /// Standard output stays free for the replay report.
+    pub fn print(&self, options: &Options, language: Language) {
+        let source = if options.import.is_some() {
+            language.text("BN 가져오기", "BN import")
+        } else {
+            language.text("모드", "Mods")
+        };
+        for notice in &self.notices {
+            eprintln!("{source}: {}", notice.text(language));
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,43 +81,61 @@ impl Compatibility {
     }
 }
 
-fn validate_ids(ids: &[String]) -> Result<()> {
+fn validate_ids(ids: &[String]) -> Result<(), Notice> {
     let mut seen = BTreeSet::new();
     for id in ids {
-        ensure!(
-            !id.is_empty()
-                && id.len() <= 256
-                && !id.starts_with('-')
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'+')),
-            "invalid mod id {id:?}"
-        );
-        ensure!(seen.insert(id), "duplicate mod id {id}");
+        let valid = !id.is_empty()
+            && id.len() <= 256
+            && !id.starts_with('-')
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'+'));
+        if !valid {
+            return Err(Notice {
+                ko: format!("모드 ID {id:?}은(는) 쓸 수 없습니다"),
+                en: format!("invalid mod id {id:?}"),
+            });
+        }
+        if !seen.insert(id) {
+            return Err(Notice {
+                ko: format!("모드 ID {id}이(가) 두 번 있습니다"),
+                en: format!("duplicate mod id {id}"),
+            });
+        }
     }
     Ok(())
 }
 
-pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>> {
+pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>, Notice> {
     let value = arg
         .and_then(|v| v.into_string().ok())
         .filter(|v| !v.starts_with("--"))
-        .with_context(|| format!("{flag} requires a mod id"))?;
+        .ok_or_else(|| Notice {
+            ko: format!("{flag} 뒤에 모드 ID가 필요합니다"),
+            en: format!("{flag} requires a mod id"),
+        })?;
     let ids = value.split(',').map(str::to_owned).collect::<Vec<_>>();
     validate_ids(&ids)?;
     Ok(ids)
 }
 
-fn check_approval(plan: &ModPlan, approved: &[String]) -> Result<()> {
+fn check_approval(plan: &ModPlan, approved: &[String], language: Language) -> Result<()> {
     let outside = approved
         .iter()
-        .find(|id| !plan.ids().any(|active| active == *id));
-    ensure!(
-        outside.is_none(),
-        "--lua-mods must be part of the active mod plan. Select {} with --mods",
-        outside.map_or("it", String::as_str)
-    );
-    Ok(())
+        .filter(|id| !plan.ids().any(|active| active == *id))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if outside.is_empty() {
+        return Ok(());
+    }
+    Err(Notice {
+        ko: format!(
+            "--lua-mods의 모드는 불러올 모드에 있어야 합니다. --mods로 {outside}을(를) 고르세요"
+        ),
+        en: format!("--lua-mods must be part of the active mod plan. Select {outside} with --mods"),
+    }
+    .refusal(language))
 }
 
 impl Options {
@@ -115,20 +152,41 @@ impl Options {
             .join("mods"))
     }
 
-    fn index(&self, data_dir: &Path) -> Result<ModIndex> {
-        let root = self.directory(data_dir)?;
-        ModIndex::discover(&root).with_context(|| format!("reading mods in {}", root.display()))
+    fn index(&self, directory: &Path, language: Language) -> Result<ModIndex> {
+        ModIndex::discover(directory).with_context(|| {
+            let searched = self.searched(directory, Origin::Chosen);
+            searched.unreadable().text(language).to_owned()
+        })
     }
 
-    pub fn describe(&self, data_dir: &Path, id: Option<&str>) -> Result<()> {
-        ensure!(self.mods.is_none(), "choose a mod query or --mods");
-        let index = self.index(data_dir)?;
+    fn searched<'a>(&self, directory: &'a Path, origin: Origin) -> Searched<'a> {
+        Searched {
+            directory,
+            named: self.root.is_some(),
+            origin,
+        }
+    }
+
+    pub fn describe(&self, data_dir: &Path, id: Option<&str>, language: Language) -> Result<()> {
+        if self.mods.is_some() {
+            return Err(Notice::new(
+                "모드 조회와 --mods는 함께 쓸 수 없습니다",
+                "choose a mod query or --mods",
+            )
+            .refusal(language));
+        }
+        let directory = self.directory(data_dir)?;
+        let index = self.index(&directory, language)?;
         if let Some(id) = id {
             let plan = if self.obsolete {
-                index.resolve_existing(&[id])?
+                index.resolve_existing(&[id])
             } else {
-                index.resolve(&[id])?
-            };
+                index.resolve(&[id])
+            }
+            .map_err(|e| {
+                let searched = self.searched(&directory, Origin::Chosen);
+                searched.explain(&e).refusal(language)
+            })?;
             let info = index.entries().get(id).context("missing mod metadata")?;
             let report = json!({
                 "mod": info, "order": plan.ids().collect::<Vec<_>>(), "audit": info.audit()?
@@ -146,41 +204,39 @@ impl Options {
         Ok(())
     }
 
-    pub fn plan(
+    /// Order of precedence: --mods, the mods of the save, the mods of the
+    /// imported world, and last the mods that --lua-mods names.
+    pub fn choose(
         &self,
         data_dir: &Path,
         saved: Option<&Checkpoint>,
         language: Language,
-    ) -> Result<Option<ModPlan>> {
-        let choice = self.choose(data_dir, saved)?;
-        for notice in choice.notices {
-            let source = language.text("BN 가져오기", "BN import");
-            eprintln!("{source}: {}", language.text(&notice.ko, &notice.en));
-        }
-        Ok(choice.plan)
-    }
-
-    /// Order of precedence: --mods, the mods of the save, the mods of the
-    /// imported world, and last the mods that --lua-mods names.
-    pub fn choose(&self, data_dir: &Path, saved: Option<&Checkpoint>) -> Result<Choice> {
+    ) -> Result<Choice> {
+        let refuse = |ko: &str, en: &str| Notice::new(ko, en).refusal(language);
         let selection = saved
             .and_then(|s| s.compatibility.as_ref())
             .and_then(|c| c.mods.as_ref());
         let approved = self.lua.as_deref().unwrap_or_default();
-        ensure!(
-            cfg!(feature = "lua")
-                || (approved.is_empty() && !selection.is_some_and(|m| !m.lua_ids.is_empty())),
-            "--lua-mods requires a build with --features lua"
-        );
+        let scripted = !approved.is_empty() || selection.is_some_and(|m| !m.lua_ids.is_empty());
+        if scripted && !cfg!(feature = "lua") {
+            return Err(refuse(
+                "--lua-mods를 쓰려면 --features lua로 빌드해야 합니다",
+                "--lua-mods requires a build with --features lua",
+            ));
+        }
         if saved.is_some() {
-            ensure!(
-                selection.map_or(&[][..], |m| m.lua_ids.as_slice()) == approved,
-                "restore requires the same explicit --lua-mods selection"
-            );
-            ensure!(
-                selection.is_some() || self.mods.is_none(),
-                "cannot change saved mods"
-            );
+            if selection.map_or(&[][..], |m| m.lua_ids.as_slice()) != approved {
+                return Err(refuse(
+                    "이어서 하려면 저장할 때와 같은 --lua-mods 목록이 필요합니다",
+                    "restore requires the same explicit --lua-mods selection",
+                ));
+            }
+            if selection.is_none() && self.mods.is_some() {
+                return Err(refuse(
+                    "저장한 게임의 모드는 바꿀 수 없습니다",
+                    "cannot change saved mods",
+                ));
+            }
         }
         let mut notices = vec![];
         let world = match &self.import {
@@ -193,18 +249,29 @@ impl Options {
                     });
                     None
                 }
-                world => world.context("choose the mods with --mods instead")?,
+                world => world.with_context(|| {
+                    language.text(
+                        "월드의 모드 목록을 읽을 수 없습니다. --mods로 모드를 고르세요",
+                        "cannot read the mod list of the world. Choose the mods with --mods instead",
+                    )
+                })?,
             },
             None => None,
         };
         if let Some(world) = world.as_ref().filter(|_| self.mods.is_none()) {
             // Without mods the world plays exactly like one without a list.
             if !world.is_core_only() || self.lua.is_some() || self.root.is_some() || self.obsolete {
-                let index = self.index(data_dir)?;
-                let plan = world.resolve(&index)?;
-                validate_ids(&plan.ids().map(str::to_owned).collect::<Vec<_>>())?;
-                check_approval(&plan, approved)?;
-                notices.extend(world.applied(&index, &plan, approved));
+                let directory = self.directory(data_dir)?;
+                let index = self.index(&directory, language)?;
+                let plan = world.resolve(&index).map_err(|e| {
+                    let searched = self.searched(&directory, Origin::World);
+                    searched.explain(&e).refusal(language)
+                })?;
+                validate_ids(&plan.ids().map(str::to_owned).collect::<Vec<_>>())
+                    .map_err(|e| e.refusal(language))?;
+                check_approval(&plan, approved, language)?;
+                notices.extend(world.applied(&index, &plan));
+                notices.extend(silent_scripts(&plan, approved, false));
                 return Ok(Choice {
                     plan: Some(plan),
                     notices,
@@ -217,30 +284,47 @@ impl Options {
             .or_else(|| selection.map(|m| &m.ids))
             .or(self.lua.as_ref());
         let Some(requested) = requested else {
-            ensure!(
-                self.root.is_none() && !self.obsolete,
-                "--mods-dir and --include-obsolete require a mod selection or query"
-            );
+            if self.root.is_some() || self.obsolete {
+                return Err(refuse(
+                    "--mods-dir와 --include-obsolete는 모드를 고르거나 조회할 때만 쓸 수 있습니다",
+                    "--mods-dir and --include-obsolete require a mod selection or query",
+                ));
+            }
             return Ok(Choice {
                 plan: None,
                 notices,
             });
         };
-        let index = self.index(data_dir)?;
+        let directory = self.directory(data_dir)?;
+        let index = self.index(&directory, language)?;
         let ids = requested.iter().map(String::as_str).collect::<Vec<_>>();
         let plan = if self.obsolete || selection.is_some() {
-            index.resolve_existing(&ids)?
+            index.resolve_existing(&ids)
         } else {
-            index.resolve(&ids)?
-        };
-        if let Some(selection) = selection {
-            ensure!(
-                plan.ids().eq(selection.ids.iter().map(String::as_str)),
-                "changed saved mod order or dependencies"
-            );
+            index.resolve(&ids)
         }
-        check_approval(&plan, approved)?;
+        .map_err(|e| {
+            let origin = if selection.is_some() && self.mods.is_none() {
+                Origin::Save
+            } else {
+                Origin::Chosen
+            };
+            let searched = self.searched(&directory, origin);
+            searched.explain(&e).refusal(language)
+        })?;
+        if let Some(selection) = selection {
+            if !plan.ids().eq(selection.ids.iter().map(String::as_str)) {
+                return Err(refuse(
+                    "저장한 게임과 모드의 순서나 의존 관계가 다릅니다",
+                    "changed saved mod order or dependencies",
+                ));
+            }
+        }
+        check_approval(&plan, approved, language)?;
         notices.extend(world.and_then(|w| w.difference(&index, &plan)));
+        if selection.is_none() {
+            notices.extend(silent_scripts(&plan, approved, true));
+        }
         Ok(Choice {
             plan: Some(plan),
             notices,
@@ -304,11 +388,14 @@ pub fn start_maps(
 }
 
 pub fn check_core(data: &Catalog, data_dir: &Path) -> Result<()> {
-    ensure!(
-        data.source() == Some(data_dir.canonicalize()?.as_path()),
-        "the mod core does not match --data-dir"
-    );
-    Ok(())
+    if data.source() == Some(data_dir.canonicalize()?.as_path()) {
+        return Ok(());
+    }
+    Err(Notice::new(
+        "기본 모드의 데이터가 --data-dir와 다릅니다",
+        "the mod core does not match --data-dir",
+    )
+    .into())
 }
 
 impl Compatibility {
@@ -389,10 +476,14 @@ pub fn activate(
     approved: &[String],
 ) -> Result<()> {
     let mods = setup.as_mut().and_then(|c| c.mods.as_mut());
-    ensure!(
-        mods.as_ref().map(|m| m.hash) == data.mod_hash(),
-        "mod data fingerprint mismatch"
-    );
+    if mods.as_ref().map(|m| m.hash) != data.mod_hash() {
+        return Err(Notice::new(
+            "저장한 뒤에 모드나 BN 데이터가 바뀌었습니다. 저장할 때와 같은 파일이 필요합니다",
+            "the mods or the BN data changed after the game was saved and need the same files again \
+             (mod data fingerprint mismatch)",
+        )
+        .into());
+    }
     ensure!(
         mods.as_ref().map_or(&[][..], |m| m.lua_ids.as_slice()) == approved,
         "restore requires the same explicit --lua-mods selection"

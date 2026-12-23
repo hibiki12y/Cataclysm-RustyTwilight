@@ -408,6 +408,19 @@ impl World<'_> {
             .as_ref()
     }
 
+    /// Names of the traits that a resident got from missions. Traits that BN
+    /// never displays only steer conversations and are left out.
+    pub fn shown_resident_traits(&self, npc: u32) -> Vec<&str> {
+        let resident = self.mission_rewards().and_then(|r| r.residents.get(&npc));
+        resident
+            .into_iter()
+            .flat_map(|resident| &resident.traits)
+            .filter_map(|id| self.map.catalog().mutation(id))
+            .filter(|m| m.player_display)
+            .map(|m| m.name.as_str())
+            .collect()
+    }
+
     pub(super) fn apply_mission_changes(&mut self, id: u32, changes: Changes) -> Result<()> {
         for name in &changes.traits {
             let m = self

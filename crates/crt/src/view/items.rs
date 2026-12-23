@@ -246,7 +246,14 @@ impl View {
                     if menu.editing { "_" } else { "" }
                 ))
             },
-            rule.clone(),
+            // The ground can belong to somebody even when every item is loose.
+            match selected
+                .and_then(|it| it.position)
+                .and_then(|at| world.land_owner(at))
+            {
+                Some(owner) => self.paint(AMBER, line(&format!("{} {owner}", tr("소유", "Owner")))),
+                None => rule.clone(),
+            },
         ];
         #[cfg(feature = "lua")]
         if let Some((_, q, yes)) = menu.pending_callback(world, session.mode) {
@@ -320,7 +327,7 @@ impl View {
                 detail
             };
             let room = width.saturating_sub(prefix.width() + detail.width());
-            let label = fit_name(name, room);
+            let label = name.fit(room);
             let gap = " ".repeat(room.saturating_sub(label.width()));
             let color = if active {
                 AMBER
@@ -453,7 +460,8 @@ impl View {
                 let name = fit_name(name, width.saturating_sub(prefix.width() + cost.width()));
                 format!("{prefix}{name}{cost}")
             } else {
-                format!("{action} ×{count}  {time}   #{}  {name}", it.id)
+                let note = self.note(world, it.id);
+                format!("{action} ×{count}  {time}   #{}  {name}{note}", it.id)
             }
         } else if let Some(id) = menu.id {
             format!("#{id}   {}", tr("목록에 없는 번호", "ID outside this list"))

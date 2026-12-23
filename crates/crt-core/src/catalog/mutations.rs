@@ -68,6 +68,12 @@ pub struct Mutation {
     #[serde(skip)]
     pub(crate) lie: i16,
     pub id: String,
+    // Labels change no rule, so they stay out of every fingerprint.
+    #[serde(skip)]
+    pub name: String,
+    /// False for a mark that only steers conversations and missions.
+    #[serde(skip)]
+    pub player_display: bool,
     // Older mutation fingerprints predate clothing sizing. The workshop
     // hashes the resolved body sizes only when this rule is enabled.
     #[serde(default, skip_serializing)]

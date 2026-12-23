@@ -69,7 +69,7 @@ pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
     MutationModifiers, MutationPower, StatModifier,
 };
-pub use options::{GameOption, GameOptions, OptionValue};
+pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
@@ -487,6 +487,11 @@ impl Catalog {
         &self.options
     }
 
+    /// The highest intensity of a field.
+    pub fn field_levels(&self, kind: FieldKind) -> u8 {
+        self.climate.fields[&kind].levels()
+    }
+
     pub fn stamina_rules(&self) -> StaminaRules {
         self.stamina
     }
@@ -891,7 +896,10 @@ impl Sources {
                 return Ok(());
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
-            "EXTERNAL_OPTION" => return self.options.add(serde_json::from_str(text)?, file, index),
+            "EXTERNAL_OPTION" => {
+                self.options.add(serde_json::from_str(text)?, file, index);
+                return Ok(());
+            }
             "skill" | "ammo_effect" | "ammunition_type" => {
                 return self.items.ranged.add(&serde_json::from_str(text)?)
             }
@@ -1002,16 +1010,18 @@ impl Sources {
     }
 
     fn resolve(mut self) -> Result<Catalog> {
-        self.options.each(|record| {
-            if record["name"] == "PLAYER_HEALING_RATE" {
-                let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
-                ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
-                self.healing_rate = Some(rate);
+        self.options.each(|name, record| {
+            if name == "PLAYER_HEALING_RATE" {
+                let rate = record["value"].as_f64().map(|n| n as f32);
+                self.healing_rate = Some(
+                    rate.filter(|n| n.is_finite() && *n >= 0.)
+                        .ok_or(OptionFault::Value(Wanted::AtLeastZero))?,
+                );
             }
-            self.stamina.add(record)?;
-            self.magic.option(record)?;
-            self.needs.add(record)?;
-            self.items.ranged.add(record)
+            self.stamina.option(name, record)?;
+            self.magic.option(name, &record["value"])?;
+            self.needs.option(name, record)?;
+            self.items.ranged.option(name, record)
         })?;
         let options = self.options.finish();
         // Item and monster queries can use a stand-alone pack. A map or mission still

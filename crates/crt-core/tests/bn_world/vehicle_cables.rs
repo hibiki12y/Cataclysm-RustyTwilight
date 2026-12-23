@@ -169,6 +169,27 @@ fn native_cable_rejects_orphans_and_tampered_mounts() {
     assert!(files.load().is_err());
 }
 
+/// Vehicles hold no conjured item, and a spool is cargo between two of them.
+/// Mark both ends of a working connection as conjured. The import must go on
+/// without the cable and say why, instead of refusing the world.
+#[test]
+fn native_cable_from_a_spell_is_left_out() {
+    let mut row = input();
+    for (car, part) in [(0, 1), (1, 3)] {
+        let base = &mut row[0]["vehicles"][car]["parts"][part]["base"];
+        assert_eq!(base["typeid"], "jumper_cable");
+        base["item_tags"] = json!(["ETHEREAL_ITEM"]);
+    }
+    let save = source(row).load().unwrap();
+    assert!(!save.has_vehicle_cables());
+    assert!(save
+        .warnings()
+        .contains("Conjured items in vehicles and with residents were omitted."));
+    let world = game(&save, true).unwrap();
+    assert!(world.vehicle_cables().is_empty());
+    assert_eq!(world.vehicles().count(), 2);
+}
+
 /// Vehicle::shed_loose_parts can leave an active ground item whose
 /// remaining end still names a vehicle. Ensure it cannot power anything.
 #[test]

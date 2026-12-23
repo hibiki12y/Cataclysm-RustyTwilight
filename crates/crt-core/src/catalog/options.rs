@@ -5,18 +5,22 @@
 //! and load_external_option lets the last row win. The readers in the other
 //! catalog modules see one final row per name.
 //!
-//! A row that BN would reject must not stop the load: earlier releases
-//! ignored every option without a reader, and their campaigns must resume.
+//! A row that BN would reject must not stop the load when no reader needs it:
+//! earlier releases ignored every option without a reader, and their campaigns
+//! must resume. A reader that cannot use its row stops the load and names it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 mod built_in;
+mod misfit;
 #[cfg(test)]
 mod tests;
+
+pub use misfit::{OptionFault, OptionMisfit, Wanted};
 
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`].
@@ -213,9 +217,31 @@ impl GameOptions {
     }
 
     /// Options with a row that was left out, because its value or its stype
-    /// does not match the type of the option.
+    /// does not match the type of the option. If a reader checks the type, such
+    /// a row stops the load unless a later mod replaces it.
     pub fn ignored(&self) -> impl Iterator<Item = &str> {
         self.ignored.iter().map(String::as_str)
+    }
+}
+
+/// The final row of a name and where it comes from.
+struct Row {
+    record: Value,
+    layer: usize,
+    mod_id: Option<String>,
+    file: PathBuf,
+    entry: usize,
+}
+
+impl Row {
+    fn misfit(&self, name: &str, fault: OptionFault) -> OptionMisfit {
+        OptionMisfit {
+            name: name.to_owned(),
+            fault,
+            mod_id: self.mod_id.clone(),
+            file: self.file.clone(),
+            entry: self.entry,
+        }
     }
 }
 
@@ -224,8 +250,9 @@ impl GameOptions {
 #[derive(Default)]
 pub(super) struct Loader {
     options: GameOptions,
-    /// The final row of each name, with its layer and its place in the data.
-    rows: BTreeMap<String, (Value, usize, String)>,
+    rows: BTreeMap<String, Row>,
+    /// The first option that one mod sets twice although the rule forbids it.
+    twice: Option<OptionMisfit>,
     layer: usize,
     mod_id: Option<String>,
 }
@@ -237,22 +264,29 @@ impl Loader {
     }
 
     /// Add entry number `entry` of a file. A row without a name has no effect.
-    pub(super) fn add(&mut self, record: Value, file: &Path, entry: usize) -> Result<()> {
+    pub(super) fn add(&mut self, record: Value, file: &Path, entry: usize) {
         let Some(name) = record["name"].as_str().map(str::to_owned) else {
-            return Ok(());
+            return;
         };
-        ensure!(
-            !ONCE.contains(&name.as_str())
-                || self.rows.get(&name).map(|row| row.1) != Some(self.layer),
-            "duplicate EXTERNAL_OPTION {name}"
-        );
+        let row = Row {
+            layer: self.layer,
+            mod_id: self.mod_id.clone(),
+            file: file.to_owned(),
+            entry,
+            record,
+        };
+        let repeated = self.rows.get(&name).is_some_and(|r| r.layer == self.layer);
+        if repeated && ONCE.contains(&name.as_str()) {
+            self.twice
+                .get_or_insert_with(|| row.misfit(&name, OptionFault::Twice));
+        }
         let previous = self.options.entries.get(&name).cloned();
         let default = match &previous {
             Some(option) => option.default.clone(),
             None => built_in::default(&name),
         };
         let known = previous.map(|option| option.value).or(default.clone());
-        let value = OptionValue::read(&name, &record)
+        let value = OptionValue::read(&name, &row.record)
             .filter(|value| known.map_or(true, |known| known.same_type(value)));
         if let Some(value) = value {
             let default = match self.mod_id {
@@ -275,18 +309,19 @@ impl Loader {
                 self.options.entries.remove(&name);
             }
         }
-        let place = match &self.mod_id {
-            Some(id) => format!("mod {id}: {}: entry {entry}", file.display()),
-            None => format!("{}: entry {entry}", file.display()),
-        };
-        self.rows.insert(name, (record, self.layer, place));
-        Ok(())
+        self.rows.insert(name, row);
     }
 
     /// Hand the final row of each option to a reader that keeps its own rules.
-    pub(super) fn each(&self, mut read: impl FnMut(&Value) -> Result<()>) -> Result<()> {
-        for (record, _, place) in self.rows.values() {
-            read(record).with_context(|| place.clone())?;
+    pub(super) fn each(
+        &self,
+        mut read: impl FnMut(&str, &Value) -> Result<(), OptionFault>,
+    ) -> Result<(), OptionMisfit> {
+        if let Some(misfit) = &self.twice {
+            return Err(misfit.clone());
+        }
+        for (name, row) in &self.rows {
+            read(name, &row.record).map_err(|fault| row.misfit(name, fault))?;
         }
         Ok(())
     }

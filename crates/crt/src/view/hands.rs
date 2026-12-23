@@ -162,7 +162,7 @@ impl View {
             .and_then(|kind| hand_armor(game, kind).map(|armor| (kind, armor)))
         {
             let id = if armor.is_shield() { shield } else { gloves };
-            let (_, name) = self.item(game, item);
+            let name = self.name_of(game, id, item);
             let prefix = id.map_or_else(
                 || tr("미착용  ", "Not worn  ").to_string(),
                 |id| format!("#{id}  "),
@@ -173,7 +173,7 @@ impl View {
                 self.hand_parts(armor, world.shield_side()),
                 armor.coverage
             );
-            let name = fit_name(name, width.saturating_sub(prefix.width() + suffix.width()));
+            let name = name.fit(width.saturating_sub(prefix.width() + suffix.width()));
             format!("{prefix}{name}{suffix}")
         } else {
             let slot = |id: Option<u64>, name| {

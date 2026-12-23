@@ -45,7 +45,7 @@ impl Sight {
         }
     }
 
-    /// Keep the player and intervening monsters visible. The selected
+    /// Keep the player and intervening monsters and residents visible. The selected
     /// monster is identified by name and HP in the side panel.
     pub fn marker(&self, point: Point, occupied: bool) -> Option<(u8, char)> {
         if point == self.target {
@@ -269,10 +269,9 @@ impl View {
         }
         let gun = game.world.wielded_ranged()?;
         let ammo = self.ammo_text(&game.world, &gun, true);
-        let name = fit_name(
-            self.item(game, gun.weapon).1,
-            usize::from(SIDEBAR_COLS).saturating_sub(1 + ammo.width()),
-        );
+        let name = self
+            .name_of(game, game.world.weapon_instance(), gun.weapon)
+            .fit(usize::from(SIDEBAR_COLS).saturating_sub(1 + ammo.width()));
         Some(self.paint(
             if gun.ammo.is_none() { AMBER } else { WATER },
             format!("{name} {ammo}"),
@@ -534,7 +533,7 @@ impl View {
         ];
         if let Some(id) = sight.thrown {
             if let Some(it) = world.instance(id) {
-                let (_, name) = self.item(game, it.kind);
+                let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
                 if let Some(blast) = world.explosion_stats(it.kind) {
                     rows.push(self.paint(
@@ -568,7 +567,8 @@ impl View {
                 }
             }
         } else if let Some(gun) = world.wielded_ranged() {
-            rows.push(self.paint(PALE, label(self.item(game, gun.weapon).1)));
+            let name = self.name_of(game, world.weapon_instance(), gun.weapon);
+            rows.push(self.paint(PALE, name.fit(width)));
             let mut ammo = self.ammo_text(world, &gun, false);
             if let Some(id) = world.weapon_instance() {
                 if let Some(mode) = world.fire_mode(id) {

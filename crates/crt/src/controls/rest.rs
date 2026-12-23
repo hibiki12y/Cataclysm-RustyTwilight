@@ -6,10 +6,16 @@
 //! enemy in sight ends these two waits, and so does one that comes close.
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{BodyPart, MonsterAttitude, Outcome, PartHealth, Point, World, MOVES_PER_TURN};
+use crt_core::{
+    BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, World, MOVES_PER_TURN,
+};
 
 use super::{Mode, Session};
-use crate::mission::Phase;
+use crate::{
+    messages::Message,
+    mission::Phase,
+    view::{marks::Tone, seconds},
+};
 
 /// BN offers these two waits as `w` and `W`. An arrow key means `w` here,
 /// and arrows must not confirm anything. `#` also opens the weather screen.
@@ -23,11 +29,66 @@ const WEATHER_LIMIT: u32 = i32::MAX as u32;
 /// An enemy this near ends a wait even if it was already in sight.
 const CLOSE: u16 = 5;
 
+/// Why a wait ended early. The screen shows it, because a player who sees
+/// only the time cannot know that the next wait would stop as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Halt {
+    Blast,
+    Fight,
+    /// Names what took the health when no wound or enemy on the screen does.
+    Hurt(Option<EnvironmentalHarm>),
+    Wound,
+    /// An enemy stands within [`CLOSE`] squares.
+    Close {
+        survivor: bool,
+    },
+    /// There are more enemies in sight than a second ago.
+    Seen {
+        survivor: bool,
+    },
+}
+
+impl Halt {
+    fn message(self, waited: u64) -> Message {
+        // The list of monsters does not name a hostile survivor.
+        let (ko, en) = match self {
+            Self::Blast => ("폭발이 일어났습니다.", "there was a blast."),
+            Self::Fight => ("전투가 벌어졌습니다.", "a fight broke out."),
+            Self::Hurt(None) => ("다쳤습니다.", "you were hurt."),
+            Self::Hurt(Some(harm)) => match harm {
+                EnvironmentalHarm::Cold => ("추위로 다쳤습니다.", "the cold hurt you."),
+                EnvironmentalHarm::Heat => ("열기로 다쳤습니다.", "the heat hurt you."),
+                EnvironmentalHarm::Acid => ("산에 다쳤습니다.", "acid hurt you."),
+                EnvironmentalHarm::Electricity => ("전기에 다쳤습니다.", "electricity hurt you."),
+                EnvironmentalHarm::Smoke => ("연기로 다쳤습니다.", "smoke hurt you."),
+                EnvironmentalHarm::Poison => ("중독으로 다쳤습니다.", "poison hurt you."),
+                EnvironmentalHarm::Radiation => ("방사선으로 다쳤습니다.", "radiation hurt you."),
+            },
+            Self::Wound => ("상처가 나빠졌습니다.", "a wound got worse."),
+            Self::Close { survivor: false } => ("적이 가까이 있습니다.", "an enemy is close."),
+            Self::Close { survivor: true } => (
+                "적대 생존자가 가까이 있습니다.",
+                "a hostile survivor is close.",
+            ),
+            Self::Seen { survivor: false } => ("새로운 적이 보입니다.", "a new enemy is in sight."),
+            Self::Seen { survivor: true } => {
+                ("적대 생존자가 보입니다.", "hostile survivor in sight.")
+            }
+        };
+        let time = seconds(waited);
+        Message::new(
+            Tone::Warn,
+            &format!("대기 중단: {ko}  {time} s"),
+            &format!("Wait stopped: {en}  {time} s"),
+        )
+    }
+}
+
 /// What a wait without a fixed time compares after each second.
 struct Watch {
     /// The weather at the start, or none while catching breath.
     sky: Option<String>,
-    enemies: usize,
+    enemies: Enemies,
     wounds: usize,
 }
 
@@ -38,39 +99,74 @@ impl Watch {
                 .weather()
                 .filter(|_| key == WEATHER)
                 .map(|w| w.id.clone()),
-            enemies: enemies(world).count(),
+            enemies: Enemies::new(world),
             wounds: wounds(world),
         })
     }
 
-    /// Whether the awaited moment has come or danger ends the wait early.
-    fn ends(&mut self, world: &World) -> bool {
-        let arrived = match &self.sky {
+    /// Whether the awaited moment has come.
+    fn arrived(&self, world: &World) -> bool {
+        match &self.sky {
             Some(sky) => world.weather().is_some_and(|w| w.id != *sky),
             None => !winded(world),
-        };
-        let seen = enemies(world).count();
+        }
+    }
+
+    /// The danger that ends the wait early. It also takes note of what is in
+    /// sight now, so ask once after each second.
+    fn danger(&mut self, world: &World) -> Option<Halt> {
+        let seen = Enemies::new(world);
         let wounds = wounds(world);
-        let danger = seen > self.enemies
-            || wounds > self.wounds
-            || enemies(world).any(|(p, attacks)| attacks && near(world.player(), p));
+        let danger = if wounds > self.wounds {
+            Some(Halt::Wound)
+        } else if let Some(survivor) = seen.close {
+            Some(Halt::Close { survivor })
+        } else if seen.count > self.enemies.count {
+            let survivor = seen.survivors > self.enemies.survivors;
+            Some(Halt::Seen { survivor })
+        } else {
+            None
+        };
         (self.enemies, self.wounds) = (seen, wounds);
-        arrived || danger
+        danger
     }
 }
 
-/// Every enemy in sight, and whether it attacks or only follows.
-fn enemies<'w>(world: &'w World) -> impl Iterator<Item = (Point, bool)> + 'w {
-    let monsters = world.monsters().iter().filter_map(|m| {
-        let mood = m.attitude(world.player());
-        matches!(mood, MonsterAttitude::Attack | MonsterAttitude::Follow)
-            .then_some((m.position, mood == MonsterAttitude::Attack))
-    });
-    let residents = world
-        .npcs()
-        .filter(|n| n.alive() && n.hostile && n.zone == world.active_zone())
-        .map(|n| (n.position, true));
-    monsters.chain(residents).filter(|&(p, _)| world.can_see(p))
+/// The enemies in sight.
+#[derive(Default)]
+struct Enemies {
+    count: usize,
+    /// How many of them are residents and not monsters.
+    survivors: usize,
+    /// Set when one that attacks and does not only follow is near, and true
+    /// when it is a resident.
+    close: Option<bool>,
+}
+
+impl Enemies {
+    fn new(world: &World) -> Self {
+        let monsters = world.monsters().iter().filter_map(|m| {
+            let mood = m.attitude(world.player());
+            matches!(mood, MonsterAttitude::Attack | MonsterAttitude::Follow).then_some((
+                m.position,
+                mood == MonsterAttitude::Attack,
+                false,
+            ))
+        });
+        let residents = world
+            .npcs()
+            .filter(|n| n.alive() && n.hostile && n.zone == world.active_zone())
+            .map(|n| (n.position, true, true));
+        let mut enemies = Self::default();
+        for (at, attacks, survivor) in monsters.chain(residents).filter(|e| world.can_see(e.0)) {
+            enemies.count += 1;
+            enemies.survivors += usize::from(survivor);
+            if attacks && near(world.player(), at) {
+                enemies.close.get_or_insert(survivor);
+            }
+        }
+        enemies
+    }
 }
 
 fn near(a: Point, b: Point) -> bool {
@@ -157,6 +253,7 @@ impl Session<'_> {
             .checked_add(u64::from(moves))
             .context("world clock overflow")?;
         let mut watch = Watch::new(world, key);
+        let mut halt = None;
         while world.elapsed_moves() < end && world.hp() > 0 {
             let now = world.elapsed_moves();
             let remaining = (end - now) as u32;
@@ -192,22 +289,37 @@ impl Session<'_> {
                 step = u64::from(step).min(fuse.saturating_sub(now).max(1)) as u32;
             }
             world.advance_time(step)?;
-            if world.combat_report().is_some()
-                || world.damage_taken() > 0
-                || world.active_explosives().len() != explosives
-                || watch.as_mut().is_some_and(|w| w.ends(world))
-            {
+            halt = if world.active_explosives().len() != explosives {
+                Some(Halt::Blast)
+            } else if world.combat_report().is_some() {
+                Some(Halt::Fight)
+            } else if world.damage_taken() > 0 {
+                Some(Halt::Hurt(world.environmental_harm()))
+            } else {
+                watch.as_mut().and_then(|w| w.danger(world))
+            };
+            if halt.is_some() || watch.as_ref().is_some_and(|w| w.arrived(world)) {
                 break;
             }
         }
         if world.hp() == 0 {
             game.phase = Phase::Dead;
         }
-        game.last = Some((Outcome::Waited, world.elapsed_moves() - then));
+        let waited = world.elapsed_moves() - then;
+        game.last = Some((Outcome::Waited, waited));
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.extend(['~', key]);
         self.commit_commands();
+        // The screen reports a blast, a fight and an open wound anyway, but
+        // not that the cold or an illness ended one of the older waits.
+        // Earlier campaigns must keep the report of their last action.
+        let told = |halt: &Halt| {
+            watch.is_some() || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
+        };
+        if let Some(halt) = halt.filter(|h| told(h) && !self.mission.phase.finished()) {
+            self.tell(halt.message(waited));
+        }
         Ok(())
     }
 
@@ -228,7 +340,7 @@ mod tests {
             tests::{assert_same, campaign, checkout, encode},
         },
         mission::{CampaignRules, InjuryStart, Start},
-        view::{snapshot::Snapshot, Language, View},
+        view::{actions::ActionItem, snapshot::Snapshot, Language, View},
     };
     use crt_core::{FieldKind, Survivor, Wave};
     use unicode_width::UnicodeWidthStr;
@@ -371,27 +483,183 @@ mod tests {
             };
             let mut fresh = game.mission.world.clone();
             let mut watch = Watch::new(&fresh, key).unwrap();
-            assert!(!watch.ends(&fresh));
+            assert_eq!(watch.danger(&fresh), None);
             fresh.spawn_monster(west(6), "mon_zombie").unwrap();
-            assert!(watch.ends(&fresh));
-            assert!(!watch.ends(&fresh));
+            let seen = Some(Halt::Seen { survivor: false });
+            assert_eq!(watch.danger(&fresh), seen);
+            assert_eq!(watch.danger(&fresh), None);
             fresh.spawn_monster(west(5), "mon_zombie").unwrap();
             for _ in 0..2 {
-                assert!(watch.ends(&fresh));
+                let close = Some(Halt::Close { survivor: false });
+                assert_eq!(watch.danger(&fresh), close);
+                assert!(!watch.arrived(&fresh));
             }
 
             let w = &mut game.mission.world;
             w.spawn_monster(west(6), "mon_zombie").unwrap();
             let sky = w.weather().unwrap().id.clone();
+            let then = w.elapsed_moves();
             game.replay(&format!("~{key}")).unwrap();
             let w = &game.mission.world;
-            let (outcome, waited) = game.mission.last.unwrap();
-            assert_eq!(outcome, Outcome::Waited);
+            let waited = w.elapsed_moves() - then;
             assert!(waited > 0 && waited < u64::from(BREATH_LIMIT));
+            let close = Halt::Close { survivor: false };
+            assert_eq!(game.report, Some(close.message(waited)));
             assert!(winded(w) && w.weather().unwrap().id == sky);
-            assert!(enemies(w).any(|(p, _)| near(me, p)));
+            assert_eq!(Enemies::new(w).close, Some(false));
             assert_eq!(w.damage_taken(), 0);
             assert!(w.combat_report().is_none());
+        }
+    }
+
+    /// A wait that ends early names the danger next to the time, in both
+    /// languages and sizes and also after a save. Only the next action takes
+    /// the reason away. A wait that reaches its goal has nothing to explain.
+    #[test]
+    fn an_early_end_names_its_reason() {
+        let told = |game: &Session, reason: Option<(&str, &str, u64)>| {
+            each_screen(game, |language, frame| {
+                let head = language.text("대기 중단: ", "Wait stopped: ");
+                assert_eq!(frame.contains(head), reason.is_some(), "{frame}");
+                if let Some((ko, en, waited)) = reason {
+                    let line = format!("{head}{}  {} s", language.text(ko, en), seconds(waited));
+                    assert!(frame.contains(&line), "{line}: {frame}");
+                }
+            });
+        };
+        let wait = |game: &mut Session, key| {
+            let then = game.mission.world.elapsed_moves();
+            game.replay(&format!("~{key}")).unwrap();
+            game.mission.world.elapsed_moves() - then
+        };
+        let hurt = ("연기로 다쳤습니다.", "smoke hurt you.");
+        let close = ("적이 가까이 있습니다.", "an enemy is close.");
+        let hostile = (
+            "적대 생존자가 가까이 있습니다.",
+            "a hostile survivor is close.",
+        );
+        for key in [BREATH, WEATHER] {
+            let mut game = open(Start {
+                hazard: Some((FieldKind::Smoke, 2)),
+                ..start(0)
+            });
+            let waited = wait(&mut game, key);
+            told(&game, Some((hurt.0, hurt.1, waited)));
+            told(&reload(&game), Some((hurt.0, hurt.1, waited)));
+
+            let mut game = open(start(0));
+            game.key('a').unwrap();
+            let me = game.mission.world.player();
+            let west = Point { x: me.x - 5, ..me };
+            let w = &mut game.mission.world;
+            w.spawn_monster(west, "mon_zombie").unwrap();
+            // Each further wait stops after a second and has to say it again.
+            for _ in 0..2 {
+                let waited = wait(&mut game, key);
+                assert!(waited <= u64::from(MOVES_PER_TURN));
+                told(&game, Some((close.0, close.1, waited)));
+                game.key('~').unwrap();
+                game.cancel();
+                told(&game, Some((close.0, close.1, waited)));
+            }
+            game.key('.').unwrap();
+            told(&game, None);
+        }
+        // Walk up to the camp of the bandits. Its hostile residents are not
+        // on the list of monsters.
+        let quest = Some("MISSION_FREE_MERCHANTS_EVAC_2");
+        let mut game = campaign(CampaignRules::default(), quest);
+        game.replay("\"a.aeddvag>>>>>>>>d").unwrap();
+        let waited = wait(&mut game, WEATHER);
+        told(&game, Some((hostile.0, hostile.1, waited)));
+        told(&reload(&game), Some((hostile.0, hostile.1, waited)));
+
+        let mut game = open(start(checkout().0.stamina_rules().maximum - 5_000));
+        game.replay("~9").unwrap();
+        told(&game, None);
+        game.replay("~#").unwrap();
+        told(&game, None);
+    }
+
+    /// Freeze the survivor in icy air, then add bile to the square. The status
+    /// row shows a field and not the weather, so the message has to say that it
+    /// was the cold that ended the wait. An hour, which has no other reason to
+    /// stop early, must say so too. Earlier campaigns keep the plain report of
+    /// an hour, here in smoke.
+    #[test]
+    fn a_wait_names_the_cold_and_not_the_bile() {
+        for key in [WEATHER, '3'] {
+            let mut game = open(start(0));
+            let w = &mut game.mission.world;
+            let here = w.player();
+            while w.exposure().unwrap().parts.unwrap()[0].cold() < 2 {
+                w.add_field(here, FieldKind::ColdAir4, 3).unwrap();
+                w.advance_time(60 * MOVES_PER_TURN).unwrap();
+                assert!(w.elapsed_moves() < u64::from(1800 * MOVES_PER_TURN));
+            }
+            w.add_field(here, FieldKind::Bile, 3).unwrap();
+            let then = w.elapsed_moves();
+            game.replay(&format!("~{key}")).unwrap();
+            assert!(game.mission.world.damage_taken() > 0);
+            let time = seconds(game.mission.world.elapsed_moves() - then);
+            for game in [&game, &reload(&game)] {
+                each_screen(game, |language, frame| {
+                    assert!(frame.contains(language.text("담즙", "Bile")), "{frame}");
+                    let line = language.text(
+                        "대기 중단: 추위로 다쳤습니다.",
+                        "Wait stopped: the cold hurt you.",
+                    );
+                    assert!(frame.contains(&format!("{line}  {time} s")), "{frame}");
+                });
+            }
+        }
+        let mut old = open(Start {
+            campaign_rules: CampaignRules::DeathBlasts,
+            hazard: Some((FieldKind::Smoke, 2)),
+            ..start(0)
+        });
+        old.replay("~3").unwrap();
+        assert!(old.mission.world.damage_taken() > 0);
+        assert_eq!(old.report, None);
+        assert!(matches!(old.mission.last, Some((Outcome::Waited, _))));
+    }
+
+    /// F1 and the buttons of the window have to offer every row of the wait
+    /// menu, and nothing that the menu refuses. A rested survivor cannot catch
+    /// breath, sleep has no waits for an event, and earlier campaigns have
+    /// eight waits. Each entry must carry the words of its row.
+    #[test]
+    fn the_action_list_offers_every_wait() {
+        let tired = open(start(0));
+        let rested = open(start(checkout().0.stamina_rules().maximum));
+        let mut asleep = open(start(0));
+        asleep.sleeping = true;
+        let old = open(Start {
+            campaign_rules: CampaignRules::DeathBlasts,
+            ..start(0)
+        });
+        for (mut game, waits) in [
+            (tired, "123456789#"),
+            (rested, "12345678#"),
+            (asleep, "12345678"),
+            (old, "12345678"),
+        ] {
+            let asleep = game.sleeping;
+            game.key('~').unwrap();
+            game.sleeping = asleep;
+            for language in [Language::Ko, Language::En] {
+                let list = language.choices(&game);
+                let keys: String = list.iter().filter_map(|item| item.key).collect();
+                assert_eq!(keys, format!("{waits}z"));
+                let screen = Snapshot::new(&game, language).screen;
+                let rows: Vec<_> = screen.body.iter().filter(|r| r.pick.is_some()).collect();
+                assert_eq!(rows.len(), waits.len());
+                for (row, ActionItem { label, pick, .. }) in rows.iter().zip(&list) {
+                    assert_eq!(row.pick.as_ref(), Some(pick));
+                    let words: String = row.line.iter().map(|s| s.text.as_str()).collect();
+                    assert!(words.contains(label.as_str()), "{label}: {words}");
+                }
+            }
         }
     }
 
@@ -492,6 +760,11 @@ mod tests {
                 tr("날씨 변화      시각 미정", "Weather change No set time"),
                 tr("Z 수면으로 전환", "Z switch to sleep"),
                 tr("폭발 시 중단", "blasts end a wait"),
+                tr(
+                    "시각 미정, 적이 오면 중단",
+                    "No set time, stops for enemies",
+                ),
+                tr("00:15:00, 적이 오면 중단", "00:15:00, stops for enemies"),
                 tr("~ / Esc 취소", "~ / Esc back"),
                 tr("Q 종료", "Q quit"),
             ] {

@@ -5,7 +5,7 @@ use crt_core::{Catalog, Item, Outcome, Point, WorldSnapshot};
 use serde::{Deserialize, Serialize};
 
 use super::{Checkpoint, Session};
-use crate::controls::{CommunityInput, CommunityReport};
+use crate::controls::{CommunityInput, CommunityReport, Notice};
 use crate::messages::Message;
 use crate::mission::{CampaignRules, Mission, Phase};
 
@@ -33,13 +33,26 @@ pub(super) struct MissionState {
     /// The report of any other action, written with `Session::tell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<Message>,
+    /// The same for `Session::announce`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<Message>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
     last: Option<(Outcome<String>, u64)>,
+    /// When an action without an outcome began. Only the news that [`dated`]
+    /// looks for need it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    began: Option<u64>,
     committed: usize,
+}
+
+/// Whether the world holds news with a time of its own: a storm or a conjured
+/// item that vanished. The screen tells of them if they came with the last action.
+fn dated(world: &crt_core::World) -> bool {
+    world.storm_report().is_some() || !world.faded_items().is_empty()
 }
 
 /// The resident can offer a successor immediately after either response.
@@ -103,19 +116,23 @@ impl MissionState {
             cat_report: game.cat_report(),
             vehicle_report: game.vehicle_report().copied(),
             tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
-            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
+            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report.clone()),
             work_report: game.work_report().cloned(),
             message: session.report.clone(),
+            notice: session.announced.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
             last,
+            began: Some(session.action_start()).filter(|&at| {
+                game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
+            }),
             committed,
         })
     }
 
-    pub(super) fn message(&self) -> Option<&Message> {
-        self.message.as_ref()
+    pub(super) fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.message.iter().chain(&self.notice)
     }
 
     pub(super) fn restore<'a>(
@@ -393,9 +410,9 @@ impl MissionState {
                 .context("no community campaign")?
                 .community_report = Some(report.clone());
         }
-        if let Some(report) = self.powers_report {
+        if let Some(report) = &self.powers_report {
             ensure!(report.valid(&game.world), "invalid ability report");
-            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report);
+            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report.clone());
         }
         if let Some(report) = self.tactics_report {
             ensure!(report.valid(&game.world), "invalid tactics report");
@@ -503,6 +520,12 @@ impl MissionState {
                 Ok((outcome, cost))
             })
             .transpose()?;
+        ensure!(
+            self.began.map_or(true, |at| {
+                at < now && game.last.is_none() && dated(&game.world)
+            }),
+            "invalid start of the last action"
+        );
         if let Some(id) = saved.legacy_pickup {
             ensure!(
                 game.last == Some((Outcome::NoStorage, 0))
@@ -513,6 +536,9 @@ impl MissionState {
         }
         session.legacy_pickup = saved.legacy_pickup;
         session.report = self.message.clone();
+        session.resume_clock(self.began);
+        session.announced = self.notice.clone();
+        session.notice = self.notice.clone().map(Notice::Kept);
         session.restore_commands(&saved.actions, self.committed)
     }
 }
@@ -548,6 +574,11 @@ mod tests {
             |s| s.battery.x = u16::MAX,
             |s| s.sector_battery = Some(s.battery),
             |s| s.last.as_mut().unwrap().1 = 201,
+            |s| s.began = Some(0),
+            |s| {
+                s.last = None;
+                s.began = Some(0);
+            },
             |s| s.committed = 3,
             |s| s.last = Some((Outcome::PickedUp("unknown_test_item".to_owned()), 1)),
         ] {

@@ -154,6 +154,7 @@ impl World<'_> {
             return;
         }
         let sky = self.daylight();
+        let glow = self.field_glow();
         let minute = self.elapsed_moves / (60 * SECOND);
         if s.spill_at == Some((minute, sky)) {
             return;
@@ -165,7 +166,7 @@ impl World<'_> {
             };
             let sample = |clear: &dyn Fn(Point) -> bool| incident(&zone.map, there, sky, clear);
             let level = if let Some(env) = &self.environment {
-                env.parked_light(id, &zone.map, there, sample)
+                env.parked_light(id, &zone.map, there, glow, sample)
             } else {
                 sample(&|_| true)
             };

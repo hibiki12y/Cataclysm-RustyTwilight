@@ -250,6 +250,20 @@ impl World<'_> {
         }
     }
 
+    /// Whether a step onto this square picks up what lies there. The owner
+    /// of the ground is a separate question.
+    fn collects_at(&self, target: Point) -> bool {
+        !self.manual_pickup && !self.is_riding() && self.can_access_items(target)
+    }
+
+    /// The owner of the ground under the survivor, if only that keeps the
+    /// items there from being picked up with the step.
+    pub fn pickup_barred_by(&self) -> Option<&str> {
+        let here = self.player;
+        let owner = self.land_owner(here)?;
+        (self.collects_at(here) && !self.items_at(here).is_empty()).then_some(owner)
+    }
+
     pub(super) fn arrive(&mut self, target: Point) {
         let moved = self.player != target;
         if moved {
@@ -260,10 +274,7 @@ impl World<'_> {
             // game::place_player resolves the mount before the avatar's field pass.
             self.zombies[i].position = target;
             self.enter_monster_web(i);
-        } else if !self.manual_pickup
-            && self.can_access_items(target)
-            && self.map.faction_owner(target).is_none()
-        {
+        } else if self.collects_at(target) && self.map.faction_owner(target).is_none() {
             let convoy = matches!(
                 self.field_target(),
                 Some(("MISSION_ROBOFAC_INTERCOM_2", _, _))
@@ -275,7 +286,7 @@ impl World<'_> {
                     .iter()
                     .any(|(kind, _)| self.item_id(*kind) == "autoclave");
             let data = self.map.catalog();
-            self.last_pickups = self.items.take_at(target, |kind| {
+            let (stacks, ids) = self.items.take_at(target, |kind| {
                 convoy && data.item_id(kind) == "rmi2_corpse"
                     || surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
                     || advanced
@@ -284,6 +295,8 @@ impl World<'_> {
                             "autoclave" | "medium_storage_battery" | "jug_plastic"
                         )
             });
+            self.last_pickups = stacks;
+            self.note_own_pickups(ids);
         }
         if moved
             && self.gun_wear_enabled()

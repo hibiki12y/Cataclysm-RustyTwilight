@@ -72,7 +72,10 @@ fn legacy_shields_keep_their_original_armor_and_weapon_wear() {
     assert_eq!(spare["id"], "shield_riot");
     assert_eq!(spare["equipped"], false);
     assert!(spare.get("armor").is_none());
-    assert_eq!(report["powers"]["magic"]["known"]["magic_missile"], 1);
+    let magic = &report["powers"]["magic"];
+    assert_eq!(magic["known"]["magic_missile"], 1);
+    // Rule wave 1 added four spells, but not to this campaign.
+    assert_eq!(magic["arcana"]["supported"], 180);
 
     let mut prior: Value = serde_json::from_slice(original).unwrap();
     let current: Value =

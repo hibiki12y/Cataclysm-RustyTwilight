@@ -212,7 +212,28 @@ impl Inventory<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Catalog;
     use serde_json::json;
+
+    /// Releases before wave 1 ignored `item_vars` of a type. A mod with a
+    /// number, a list or no table there must still load, or a campaign that
+    /// uses it could not resume. The texts beside a bad value still count.
+    #[test]
+    fn a_type_with_variables_that_bn_cannot_read_still_loads() {
+        for (vars, known) in [
+            (json!({"a":"1","b":2,"c":null,"d":["x"]}), vec!["a"]),
+            (json!([["a", "1"]]), vec![]),
+            (json!("a"), vec![]),
+        ] {
+            let rows = json!([
+                {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2},
+                {"type":"GENERIC","id":"odd","name":"odd","item_vars":vars}
+            ]);
+            let data = Catalog::from_json(&rows.to_string()).unwrap();
+            let def = data.item_definition("odd").unwrap();
+            assert_eq!(def.item_vars.keys().collect::<Vec<_>>(), known, "{vars}");
+        }
+    }
 
     /// Every item that BN creates starts with some variables: those of its
     /// type, the mark of the constructor, and for a gun the dirt that

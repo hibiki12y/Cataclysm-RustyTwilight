@@ -9,7 +9,7 @@ use crate::{random::Random, FieldKind};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, ops::RangeInclusive, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,7 +130,7 @@ impl SpellRules {
     pub fn duration(&self, level: u8) -> u32 {
         (self.duration.at(level).max(0) as u32 / 100).min(self.duration_cap())
     }
-    pub(crate) fn longest(&self, level: u8, random: bool) -> u32 {
+    fn longest(&self, level: u8, random: bool) -> u32 {
         if random {
             self.duration(level)
                 .max(self.duration.limit.max(0) as u32 / 100)
@@ -141,6 +141,16 @@ impl SpellRules {
     }
     pub fn damage_per_turn(&self, level: u8) -> u16 {
         self.dot.at(level).clamp(0, 65535) as u16
+    }
+}
+
+impl Spell {
+    /// The shortest and the longest time in seconds that the status can last.
+    /// They differ only when each cast rolls its own time.
+    pub fn seconds(&self, level: u8) -> RangeInclusive<u32> {
+        self.rules.as_ref().map_or(0..=0, |r| {
+            r.duration(level)..=r.longest(level, self.flags.contains("RANDOM_DURATION"))
+        })
     }
 }
 

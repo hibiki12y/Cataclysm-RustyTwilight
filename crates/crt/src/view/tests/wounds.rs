@@ -47,6 +47,10 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
             assert!(view(&session).contains(tr("F  부위별 치료", "F  Treat wounds")));
             session.key('F').unwrap();
             assert_eq!(session.mode, Mode::Treat);
+            let (current, list) = lang.actions(&session);
+            assert!(current);
+            assert_eq!(list.first(), Some(&('1', tr("몸통", "Torso"))));
+            assert!(list.iter().map(|(key, _)| *key).eq('1'..='6'));
             let panel = view(&session);
             for label in [
                 tr("부위별 치료", "TREAT WOUNDS"),
