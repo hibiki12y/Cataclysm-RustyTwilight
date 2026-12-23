@@ -98,6 +98,9 @@ impl World<'_> {
             .into_iter()
             .map(|v| Draft::of(v, &data, items))
             .collect();
+        for draft in &mut lot {
+            self.stock_draft(draft, seed, None)?;
+        }
         for (number, (section, requests)) in sections.iter().enumerate() {
             let here = |nested: bool| {
                 notes
@@ -105,7 +108,7 @@ impl World<'_> {
                     .filter(move |(at, n)| inside(section, *at) && n.nested == nested)
             };
             for (at, note) in here(false) {
-                self.settle_note(*at, note, &mut lot)?;
+                self.settle_note(*at, note, seed, &mut lot)?;
             }
             for (index, request) in requests.iter().enumerate() {
                 let Ok(v) = self.instantiate_vehicle(
@@ -116,7 +119,7 @@ impl World<'_> {
                 ) else {
                     continue;
                 };
-                let mut v = Draft::of(v, &data, items);
+                let mut v = Draft::of(v, &data, self.map.catalog());
                 for i in 0..v.vehicle.parts.len() {
                     let part = &v.vehicle.parts[i];
                     let durability = data.parts()[&part.part].durability;
@@ -125,21 +128,27 @@ impl World<'_> {
                 }
                 let mut rolls =
                     Random(seed ^ REQUEST_STREAM ^ ((number as u64) << 32) ^ index as u64);
+                self.stock_draft(&mut v, seed, Some(rolls.0))?;
                 self.settle_vehicle(v, &mut lot, &mut rolls);
             }
             for (at, note) in here(true) {
-                self.settle_note(*at, note, &mut lot)?;
+                self.settle_note(*at, note, seed, &mut lot)?;
             }
         }
         for (at, note) in &notes {
             if !sections.iter().any(|(section, _)| inside(section, *at)) {
-                self.settle_note(*at, note, &mut lot)?;
+                self.settle_note(*at, note, seed, &mut lot)?;
             }
         }
         made.clear();
+        let refrigeration = self.vehicle_refrigeration_enabled();
         let fleet = self.fleet.as_mut().expect("enabled");
         for draft in lot {
+            let held = draft.held.clone();
             let mut v = draft.finish();
+            if refrigeration {
+                v.cargo_parts = held;
+            }
             v.id = fleet.state.vehicles.len() as u32 + 1;
             made.push(v.id);
             fleet.state.vehicles.push(v);
@@ -150,7 +159,13 @@ impl World<'_> {
     }
 
     /// Make the vehicle of one note, if its chance says so.
-    fn settle_note(&mut self, at: Point, note: &VehicleNote, lot: &mut Vec<Draft>) -> Result<()> {
+    fn settle_note(
+        &mut self,
+        at: Point,
+        note: &VehicleNote,
+        seed: u64,
+        lot: &mut Vec<Draft>,
+    ) -> Result<()> {
         let mut rolls = Random(note.seed ^ NOTE_STREAM);
         // BN's roll against `chance / 100` in whole percent. At 0 it never passes.
         let chance = vehicle_chance(self.map.catalog(), note.chance);
@@ -186,9 +201,31 @@ impl World<'_> {
                     .and_then(|id| super::super::TankLiquid::fresh(items, id, now));
             }
         }
-        // For `veh-loot`: BN fills the cargo here, before the collision.
+        // BN fills the cargo before the collision.
+        self.stock_draft(&mut v, seed, Some(rolls.0))?;
         self.settle_vehicle(v, lot, &mut rolls);
         Ok(())
+    }
+
+    /// The loot of a vehicle that is not down yet.
+    fn stock_draft(&mut self, v: &mut Draft, seed: u64, twin: Option<u64>) -> Result<()> {
+        let loot = self.load_vehicle(&v.vehicle, seed, twin)?;
+        (v.vehicle.cargo, v.held) = loot.into_iter().unzip();
+        Ok(())
+    }
+
+    /// Put what fell off a vehicle on the ground, or near it where it cannot lie.
+    fn spill_cargo(&mut self, spilled: Vec<(Point, u64)>) {
+        let zone = self.active_zone().to_owned();
+        for (at, id) in spilled {
+            let keeps = self.map.at(at).is_some_and(|c| c.move_cost().is_some());
+            self.drop_stored_items(&zone, at, std::iter::once(id));
+            self.settle_rubble(at, &[id], keeps);
+            // A pack of which only one use could be removed.
+            if !keeps && self.instance(id).is_some_and(|i| i.position == Some(at)) {
+                self.destroy_loot(id);
+            }
+        }
     }
 
     /// Put a vehicle down as BN's `add_vehicle` does, among the vehicles of this visit, which are
@@ -201,6 +238,7 @@ impl World<'_> {
     ) -> bool {
         let others = self.fleet.as_ref().map_or(0, |f| f.state.vehicles.len());
         if others + lot.len() >= MAX_VEHICLES || v.vehicle.parts.is_empty() {
+            self.discard_cargo(&v.vehicle.cargo);
             return false;
         }
         self.empty_wrong_tanks(&mut v.vehicle);
@@ -219,16 +257,33 @@ impl World<'_> {
                             })
                     })
                     .collect();
+                // BN leaves such a cart under the vehicle, with its loot. CRT
+                // has one vehicle on a square, so the loot falls out.
+                for &i in carts.iter().filter(|i| !joined.contains(i)) {
+                    let old = &lot[i];
+                    for (&id, &part) in old.vehicle.cargo.iter().zip(&old.held) {
+                        if let Some(at) = old.vehicle.position(old.vehicle.parts[part].offset) {
+                            made.spilled.push((at, id));
+                        }
+                    }
+                }
                 joined.extend(carts);
                 drop_from(lot, joined);
+                let spilled = std::mem::take(&mut made.spilled);
                 lot.push(made);
+                self.spill_cargo(spilled);
                 true
             }
             Fit::Refused => {
+                // With the loot of all that it had absorbed.
+                self.discard_cargo(&made.vehicle.cargo);
                 drop_from(lot, joined);
                 false
             }
-            Fit::Unfit => false,
+            Fit::Unfit => {
+                self.discard_cargo(&v.vehicle.cargo);
+                false
+            }
         }
     }
 

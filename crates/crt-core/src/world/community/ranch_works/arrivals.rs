@@ -191,7 +191,9 @@ impl Arrival {
                 ids.push(id);
             }
         }
-        w.furnish_vehicles(&ids, self.seed)?;
+        if !ids.is_empty() {
+            w.furnish_vehicles(&ids, self.seed)?;
+        }
         Ok(())
     }
 }

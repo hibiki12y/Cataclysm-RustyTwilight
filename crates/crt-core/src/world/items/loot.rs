@@ -168,8 +168,7 @@ impl World<'_> {
         Ok(stored)
     }
 
-    /// Remove stored items for good, for a vehicle that Lua replaces.
-    #[cfg_attr(not(feature = "lua"), allow(dead_code))]
+    /// Remove stored items for good, of a vehicle that is replaced or lost.
     pub(in crate::world) fn discard_cargo(&mut self, ids: &[u64]) {
         let zone = self.active_zone().to_owned();
         self.drop_stored_items(&zone, self.player, ids.iter().copied());
@@ -179,7 +178,7 @@ impl World<'_> {
     }
 
     /// Every use of a pack and everything inside it goes.
-    fn destroy_loot(&mut self, id: u64) {
+    pub(in crate::world) fn destroy_loot(&mut self, id: u64) {
         let count = self.items.isolate(id).count;
         for _ in 0..count {
             self.items.consume_one(id);

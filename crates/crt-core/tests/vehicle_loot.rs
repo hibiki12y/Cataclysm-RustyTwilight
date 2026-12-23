@@ -329,6 +329,146 @@ fn every_loaded_state_survives_a_save() {
     }
 }
 
+/// Two-square and three-square cars whose compartments can be told apart,
+/// with the vehicles that the lot asks for.
+fn colliding(requests: Value) -> VehicleCatalog {
+    let parts = |xs: &[i16]| {
+        let list: Vec<_> = xs
+            .iter()
+            .flat_map(|&x| ["frame", "trunk"].map(|part| json!({"x":x,"y":0,"part":part})))
+            .collect();
+        json!(list)
+    };
+    VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"frame","item":"frame","location":"structure",
+             "durability":40},
+            {"type":"vehicle_part","id":"trunk","item":"frame","location":"center",
+             "durability":40,"flags":["CARGO"],"size":"100 L"},
+            {"type":"vehicle","id":"a","parts":parts(&[0, 1, 2]),
+             "items":[row(0, 0, 100, &["rag"]), row(1, 0, 100, &["jack_small"])]},
+            {"type":"vehicle","id":"b","parts":parts(&[0, 1, 2]),
+             "items":[row(0, 0, 100, &["wrench"]), row(1, 0, 100, &["wheel"])]},
+            {"type":"vehicle","id":"c","parts":parts(&[0, 1]),
+             "items":[row(0, 0, 100, &["rag"])]},
+            {"type":"mapgen","om_terrain":"lot","object":{"place_vehicles":requests}}
+        ])
+        .to_string(),
+    )
+    .unwrap()
+}
+
+fn request(vehicle: &str, x: u16, y: u16, rotation: i32) -> Value {
+    json!({"vehicle":vehicle,"x":x,"y":y,"rotation":rotation,"chance":100,"status":0,"fuel":0})
+}
+
+/// The lot of `map()` with one square of another terrain.
+fn blocked(terrain: &str, x: usize, y: usize) -> World<'static> {
+    let mut rows = vec![vec!['.'; 20]; 20];
+    rows[y][x] = '#';
+    let rows: Vec<String> = rows.into_iter().map(|r| r.into_iter().collect()).collect();
+    let spec: MapSpec = serde_json::from_value(
+        json!({"rows":rows,"fill_ter":"t_pavement","terrain":{"#":terrain}}),
+    )
+    .unwrap();
+    World::new(spec.build(data()).unwrap(), Point { x: 1, y: 1 }).unwrap()
+}
+
+/// Populate `ground` with the cars, then save and load it.
+fn collide(
+    ground: impl Fn() -> World<'static>,
+    cars: &VehicleCatalog,
+    seed: u64,
+    cold: bool,
+) -> World<'static> {
+    let game = || {
+        let calendar = Calendar::new(45, 12, 30).unwrap();
+        let mut w = ground();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        if cold {
+            w.enable_needs().unwrap();
+            w.enable_environment(calendar, 42).unwrap();
+            w.enable_food_temperature().unwrap();
+        }
+        w.enable_settlement(calendar).unwrap();
+        w.enable_vehicles(cars, calendar).unwrap();
+        if cold {
+            w.enable_vehicle_refrigeration().unwrap();
+        }
+        w
+    };
+    let visit = |seed| {
+        let mut w = game();
+        w.populate_vehicles("lot", seed).unwrap();
+        w
+    };
+    // A broken wall of the start zone is part of the map that is made anew.
+    let w = visit(seed);
+    let mut copy = visit(seed);
+    copy.restore_snapshot(&serde_json::from_slice(&bytes(&w)).unwrap(), |id| {
+        panic!("no zone {id}")
+    })
+    .unwrap();
+    assert_eq!(bytes(&w), bytes(&copy));
+    copy
+}
+
+/// BN fills a car before it collides, so a wreck of two cars has the loot of
+/// both. The duplicate compartment of the earlier car is removed where they
+/// cross, and what it held falls within three squares.
+#[test]
+fn a_wreck_keeps_the_loot_of_both_cars() {
+    let cars = colliding(json!([request("a", 5, 5, 0), request("b", 6, 4, 90)]));
+    for cold in [false, true] {
+        for seed in 0..4 {
+            let w = collide(map, &cars, seed, cold);
+            assert_eq!(w.vehicles().count(), 1);
+            let mut held = names(&w);
+            held.sort();
+            assert_eq!(held, ["jack_small", "rag", "wrench"]);
+            let ground: Vec<_> = w.instances().collect();
+            assert_eq!(ground.len(), 1);
+            assert_eq!(w.item_id(ground[0].kind), "wheel");
+            let at = ground[0].position.unwrap();
+            assert!(at.x.abs_diff(6) <= 3 && at.y.abs_diff(5) <= 3, "{at:?}");
+            let v = w.vehicle(1).unwrap();
+            assert_eq!(v.cargo_parts.len(), if cold { 3 } else { 0 });
+        }
+    }
+}
+
+/// A wall damages the car after it is filled: the item stays in a compartment
+/// that breaks, through a save.
+#[test]
+fn a_broken_compartment_keeps_what_it_held() {
+    let cars = colliding(json!([request("c", 5, 5, 0)]));
+    for cold in [false, true] {
+        let mut broken = 0;
+        for seed in 0..40 {
+            let w = collide(|| blocked("t_wall_wood", 6, 5), &cars, seed, cold);
+            assert_eq!(names(&w), ["rag"], "{seed}");
+            let v = w.vehicle(1).unwrap();
+            let trunk = v
+                .parts
+                .iter()
+                .find(|p| p.part == "trunk" && p.offset == [0, 0]);
+            broken += usize::from(trunk.unwrap().hp == 0);
+        }
+        assert!(broken > 0);
+    }
+}
+
+/// A wreck that cannot be placed takes both cars and their loot with it, and
+/// leaves no item without a place.
+#[test]
+fn a_lost_wreck_takes_its_loot() {
+    let cars = colliding(json!([request("a", 5, 4, 90), request("b", 5, 5, 0)]));
+    let w = collide(|| blocked("t_water_dp", 7, 5), &cars, 1, false);
+    assert_eq!(w.vehicles().count(), 0);
+    assert_eq!(w.instances().count(), 0);
+}
+
 /// BN's replace_vehicle removes the car with its cargo and fills the new one.
 #[cfg(feature = "lua")]
 mod lua {
@@ -417,5 +557,57 @@ mod lua {
         w.enable_lua(&runtime).unwrap();
         let v = w.vehicle(1).unwrap();
         assert_eq!((v.prototype.as_str(), v.cargo.len()), ("swivel_chair", 0));
+    }
+
+    /// BN runs the map hook for every new map, also for one without vehicles,
+    /// with the loot rules on or off.
+    #[test]
+    fn the_map_hook_runs_on_a_map_without_vehicles() {
+        let dir = std::env::temp_dir().join(format!("crt-vehicle_loot-{}", std::process::id()));
+        for name in ["base", "hook"] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        std::fs::write(
+            dir.join("base/modinfo.json"),
+            r#"[{"type":"MOD_INFO","id":"base","name":"base","core":true},
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("hook/modinfo.json"),
+            r#"[{"type":"MOD_INFO","id":"hook","name":"hook","dependencies":["base"],
+                 "lua_api_version":2}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("hook/preload.lua"),
+            r#"game.add_hook("on_mapgen_postprocess", function() gdebug.log_info("map") end)"#,
+        )
+        .unwrap();
+        let (data, _) = ModIndex::discover(&dir)
+            .unwrap()
+            .resolve(&["hook"])
+            .unwrap()
+            .load_with_maps()
+            .unwrap();
+        let runtime = data.start_lua(&["hook"]).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let none = VehicleCatalog::from_json(
+            &json!([{"type":"mapgen","om_terrain":"lot","object":{}}]).to_string(),
+        )
+        .unwrap();
+        for wave in [None, Some(Wave::CURRENT)] {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            if let Some(wave) = wave {
+                w.enable_wave(wave).unwrap();
+            }
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_vehicles(&none, Calendar::default()).unwrap();
+            w.enable_lua(&runtime).unwrap();
+            assert!(w.populate_vehicles("lot", 1).unwrap().is_empty());
+            assert_eq!(w.lua_messages().collect::<Vec<_>>(), ["hook: map"]);
+        }
     }
 }

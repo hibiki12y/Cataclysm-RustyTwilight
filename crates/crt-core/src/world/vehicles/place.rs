@@ -282,7 +282,13 @@ impl World<'_> {
         if collide {
             self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
-        if let Err(error) = self.furnish_vehicles(&ids, seed) {
+        // Vehicles that collide are filled before the collisions, as in BN.
+        let furnished = if collide {
+            self.furnish_stocked_vehicles(&ids, seed)
+        } else {
+            self.furnish_vehicles(&ids, seed)
+        };
+        if let Err(error) = furnished {
             if let Some(before) = before {
                 *self = before;
                 return Err(error);

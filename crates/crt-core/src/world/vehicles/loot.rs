@@ -93,8 +93,9 @@ impl VehiclePrototype {
 }
 
 /// A stream of its own for each vehicle, so that loot moves no other draw and
-/// does not depend on the order of visits.
-fn stream(seed: u64, v: &Vehicle) -> Result<Random> {
+/// does not depend on the order of visits. `twin` tells apart two vehicles of
+/// one map that are asked for on the same square.
+fn stream(seed: u64, v: &Vehicle, twin: Option<u64>) -> Result<Random> {
     let mut hash = Fingerprint::new();
     hash.record(&(
         "vehicle loot",
@@ -104,22 +105,43 @@ fn stream(seed: u64, v: &Vehicle) -> Result<Random> {
         v.origin,
         v.facing,
     ))?;
+    if let Some(twin) = twin {
+        hash.record(&twin)?;
+    }
     Ok(Random(hash.finish()))
 }
 
 impl World<'_> {
-    /// Let the map hooks of mods change the vehicles that the caller has just
-    /// created, then fill them. Either both happen or neither.
+    /// Let the map hooks of mods change the empty vehicles that the caller has
+    /// just created, then fill them. Either both happen or neither.
     pub(in crate::world) fn furnish_vehicles(&mut self, ids: &[u32], seed: u64) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
         let mut next = self.clone();
-        #[cfg(feature = "lua")]
-        next.lua_mapgen(ids)?;
+        next.run_vehicle_hooks(ids)?;
         next.stock_vehicles(ids, seed)?;
         *self = next;
         Ok(())
+    }
+
+    /// The same for vehicles that were filled before their collisions, as BN
+    /// fills them. Only a vehicle that a hook replaces is filled again.
+    pub(super) fn furnish_stocked_vehicles(&mut self, ids: &[u32], seed: u64) -> Result<()> {
+        let mut next = self.clone();
+        let replaced = next.run_vehicle_hooks(ids)?;
+        next.stock_vehicles(&replaced, seed)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Returns the vehicles that a hook replaced. BN's replace_vehicle removes
+    /// the old vehicle with its cargo.
+    fn run_vehicle_hooks(&mut self, _ids: &[u32]) -> Result<Vec<u32>> {
+        #[cfg(feature = "lua")]
+        {
+            let loot = self.in_wave(crate::world::gates::VEH_LOOT);
+            self.lua_map_hook(_ids, loot)
+        }
+        #[cfg(not(feature = "lua"))]
+        Ok(vec![])
     }
 
     /// Fill the vehicles that the caller has just created. Does nothing
@@ -130,37 +152,55 @@ impl World<'_> {
         }
         let mut next = self.clone();
         for &id in ids {
-            next.stock_vehicle(id, seed)?;
+            let v = next
+                .vehicle(id)
+                .context("missing generated vehicle")?
+                .clone();
+            let (cargo, parts) = next.load_vehicle(&v, seed, None)?.into_iter().unzip();
+            let refrigeration = next.vehicle_refrigeration_enabled();
+            let v = next.vehicle_mut(id);
+            v.cargo = cargo;
+            if refrigeration {
+                v.cargo_parts = parts;
+            }
         }
         *self = next;
         Ok(())
     }
 
-    fn stock_vehicle(&mut self, id: u32, seed: u64) -> Result<()> {
+    /// Make the loot of a new vehicle, which need not be in the fleet yet.
+    /// Returns each item with the part that holds it. Empty before the gate.
+    pub(super) fn load_vehicle(
+        &mut self,
+        v: &Vehicle,
+        seed: u64,
+        twin: Option<u64>,
+    ) -> Result<Vec<(u64, usize)>> {
+        let mut loaded = Vec::new();
+        if !self.in_wave(crate::world::gates::VEH_LOOT) {
+            return Ok(loaded);
+        }
         let fleet = self.fleet.as_ref().context("vehicles disabled")?;
         let data = fleet.data.clone();
-        let v = self.vehicle(id).context("missing generated vehicle")?;
         let Some(prototype) = data.prototypes().get(&v.prototype) else {
-            return Ok(());
+            return Ok(loaded);
         };
         let entries = prototype.loot()?;
         if entries.is_empty() {
-            return Ok(());
+            return Ok(loaded);
         }
         ensure!(
             v.folded_item.is_none() && v.cargo.is_empty(),
             "loot needs a new vehicle"
         );
-        let mut rng = stream(seed, v)?;
+        let mut rng = stream(seed, v, twin)?;
         let catalog = self.map.catalog();
-        let refrigeration = self.vehicle_refrigeration_enabled();
         let mut rooms = BTreeMap::new();
         for entry in entries {
             // BN stops when rng(1, 100) is above the chance.
             if rng.below(100) as i64 >= i64::from(entry.chance) {
                 continue;
             }
-            let v = self.vehicle(id).expect("checked");
             let cargo = v.parts.iter().enumerate().find(|(_, p)| {
                 entry.z == 0
                     && p.offset == entry.offset
@@ -197,14 +237,10 @@ impl World<'_> {
                     found,
                 };
                 let stored = self.stow_loot(piece, rule, room, &mut rng)?;
-                let v = self.vehicle_mut(id);
-                if refrigeration {
-                    v.cargo_parts.extend(stored.iter().map(|_| index));
-                }
-                v.cargo.extend(stored);
+                loaded.extend(stored.into_iter().map(|id| (id, index)));
             }
         }
-        Ok(())
+        Ok(loaded)
     }
 
     /// Spawn one vehicle with its loot. `None` if the place is blocked. An

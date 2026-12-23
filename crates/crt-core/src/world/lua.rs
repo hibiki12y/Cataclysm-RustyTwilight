@@ -134,12 +134,8 @@ impl World<'_> {
         }
         Ok(())
     }
-    pub(super) fn lua_mapgen(&mut self, ids: &[u32]) -> Result<()> {
-        self.lua_map_hook(ids, false)?;
-        Ok(())
-    }
     /// Returns the vehicles that the hook replaced.
-    fn lua_map_hook(&mut self, ids: &[u32], discard_cargo: bool) -> Result<Vec<u32>> {
+    pub(super) fn lua_map_hook(&mut self, ids: &[u32], discard_cargo: bool) -> Result<Vec<u32>> {
         let event = Event::Map(ids);
         if !self.lua_session.as_ref().is_some_and(|s| s.accepts(event)) {
             return Ok(vec![]);
