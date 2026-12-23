@@ -16,8 +16,10 @@ Memory for builds is the scarcest thing here. It is shared with experiments of t
 - "stopped to give memory back" needs nothing from you: the command starts again by itself.
 
 ## Rules for everyone
+- $root/wide/decisions.md holds the decisions of the owner. Read it before you begin. It wins over the plan entry, the brief and the findings of other agents. Do not do what it calls undecided: name the question in the summary and go on with the rest.
+- BN is right: where the acceptance text or a brief contradicts the BN source, also where BN does something odd, CRT does as BN does, and the difference is written into deviations. This is no reason to stop or to park a package.
 - $repo is the owner's own checkout. Read there, but never edit, stage, commit, stash, reset or clean anything. Its outputs/crt-port holds the tools of this run; do not change them.
-- Work only in your lane, or in the place that the task names. Never push. Never delete a branch, worktree or file that you did not create. Never change a branch that is neither yours nor named by the task for that purpose.
+- Work only in your lane, or in the place that the task names. Never push and never publish anything, releases included. Never delete a branch, worktree, file or old build directory that you did not create. Never change a branch that is neither yours nor named by the task for that purpose.
 - Scripts, logs and other temporary files go into the directory for temporary files that `$x open` prints (the lane with .tmp at its end); without a lane use $root/run/tmp. Do not use the shared scratchpad directory, /hdd or ~/.cache. Do not install anything, start no other agents and use no GPU.
 - No git log -S or -G: this partial clone would download history. Search with rg in named directories.
 - Released saves and campaigns must replay unchanged and save the same bytes. A new rule applies only when `world.in_wave(gates::ITS_NAME)` is true (crates/crt-core/src/world/gates.rs, world/rules.rs). The gate of a package has the name of the package. Never write a wave number, never use gates::OPEN in a rule, never change an existing gate, an old row of RELEASES or the version. State that only a new rule needs starts empty and stays out of the snapshot while it is empty.

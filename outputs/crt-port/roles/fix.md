@@ -4,7 +4,7 @@ Brief: $brief. Measured BN values: $measured. Gate: gates::$gate
 Findings to settle: $findings
 Report of the author before you: $previous
 
-1. Check each finding against the code and BN first. Reproduce a failure before you repair it. Repair those that are right at their cause, and answer those that are wrong with evidence (as a deviation, or in the summary).
+1. Check each finding against the code and BN first. Reproduce a failure before you repair it. Repair those that are right at their cause, and answer those that are wrong with evidence (as a deviation, or in the summary). A finding that asks for something else than BN does is wrong, also when the acceptance or the brief asks for it: name the BN source line. A criterion that BN contradicts counts as met when a test shows the behaviour of BN.
 2. Look for the same mistake in the rest of the package.
 3. Every repaired finding gets a test that fails without the repair, if none exists. For stored values this is a save-and-reload test; before a value is refused on import, check in the BN source which values BN really writes.
 4. Stay in the write set: exclusive_files, new_files and the functions named in "regions". For a failure of a train or of a release check, change only what the failure needs. A rule that is already released gets a new gate instead of a change.
