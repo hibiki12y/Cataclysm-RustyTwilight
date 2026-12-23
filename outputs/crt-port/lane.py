@@ -237,7 +237,8 @@ releases_of = lambda text: ROW.findall(m[2]) if (m := TABLE.search(text or "")) 
 def guard(lane, base, package=True):
     """What a change must not do to the rules of released games. Returns the errors and the changed save fixtures.
 
-    A train (package=False) may bring repairs of a release, which ask for gates that the trunk has fixed already."""
+    A train (package=False) also brings the end of wave 2, which writes its wave as a number, and repairs of a release,
+    which ask for gates that the trunk has fixed already."""
     base = git(lane, "merge-base", base, "HEAD")
     taken = git(lane, "merge-base", MAIN, "HEAD", ok=True)
     if taken and git(lane, "merge-base", "--is-ancestor", base, taken, ok=True) is not None:
@@ -260,7 +261,7 @@ def guard(lane, base, package=True):
         elif line[:1] in "+-" and file.endswith(".rs") and file != GATES:
             sign = 1 if line[0] == "+" else -1
             # Rules must not name the open wave itself: it moves on with the next cut.
-            found = [f"in_wave({n})" for n in re.findall(r"\bin_wave\(\s*(\d+)", line)] if "/tests" not in file else []
+            found = [f"in_wave({n})" for n in re.findall(r"\bin_wave\(\s*(\d+)", line) if package or int(n) >= int(wave or 0)] if "/tests" not in file else []
             found += ["gates::OPEN"] if re.search(r"\bgates::(\{[^}]*)?\bOPEN\b", line) else []
             found += [f"gate {n}" for n in set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", line)) if package and n != "OPEN" and was.get(n, "OPEN") != "OPEN"]
             for use in found:
@@ -319,7 +320,7 @@ def environment(lane, tools, incremental=True):
     kept = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUST")) or k in ("CARGO_HOME", "RUSTUP_HOME")}
     return kept | {"PATH": ":".join([str(first), *(p for p in system if not p.startswith(str(ROOT / "tools")))]), "TMPDIR": str(beside(lane, "tmp")),
                    "CARGO_TARGET_DIR": str(VIEW_TARGET), "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_OPT_LEVEL": "1", "CARGO_INCREMENTAL": str(int(incremental)),
-                   "CARGO_TERM_COLOR": "never", "RUSTFLAGS": "-C link-arg=-fuse-ld=mold -D warnings", "PYTHONDONTWRITEBYTECODE": "1"}
+                   "CARGO_TERM_COLOR": "never", "TERM": "dumb", "RUSTFLAGS": "-C link-arg=-fuse-ld=mold -D warnings", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def step(name, *words, target="target", tools="stable", incremental=True):
@@ -445,15 +446,19 @@ def worker(work):
     write(work / "done.json", {"code": code, "note": note})
 
 
-def alive(work):
-    """Whether the worker of this directory still runs."""
-    spec = read(work / "pid.json")
-    if not spec or (work / "done.json").exists():
-        return False
+def born(pid):
+    """The start time of a process, or "" when it has ended. The command line would be empty for a moment after the start."""
     try:
-        return b"_work" in pathlib.Path("/proc", str(spec["pid"]), "cmdline").read_bytes()
+        state, *rest = pathlib.Path("/proc", str(pid), "stat").read_text().rpartition(")")[2].split()
     except OSError:
-        return False
+        return ""
+    return "" if state in "ZX" else rest[18]
+
+
+def alive(work):
+    """Whether the worker of this directory still runs. Its number may belong to another process after some time."""
+    spec = read(work / "pid.json")
+    return bool(spec and not (work / "done.json").exists() and spec["born"] and born(spec["pid"]) == spec["born"])
 
 
 def begin(lease, command, args):
@@ -490,7 +495,7 @@ def begin(lease, command, args):
                                    "chains": [[s | {"words": [str(w) for w in s["words"]]} for s in c] for c in plan]})
         with open(work / "worker.log", "w") as log:
             p = subprocess.Popen([sys.executable, "-B", __file__, "_work", str(work)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
-        write(work / "pid.json", {"pid": p.pid})
+        write(work / "pid.json", {"pid": p.pid, "born": born(p.pid)})
     return work
 
 
@@ -505,25 +510,22 @@ ERROR = re.compile(r"^(error|FAILED |fatal|Traceback|Diff in |ninja: error|CMake
 
 def digest(log, room):
     """The first errors of a log, then its end."""
-    lines = log.read_text(errors="replace").splitlines() if log.exists() else []
-    lines = [l[:400] for l in lines if not re.match(r"error: (could not compile|aborting due)", l)]
-    shown, size, i = [], 0, 0
-    while i < len(lines) and size < room // 2:
-        if ERROR.search(lines[i]):
-            part = lines[i:i + 14]
-            shown += part
-            size += sum(len(l.encode()) + 1 for l in part)
-            i += 14
-        else:
-            i += 1
-    tail, left = [], room - size
+    lines = [l[:400] for l in log.read_text(errors="replace").splitlines()] if log.exists() else []
+    lines = [l for l in lines if not re.match(r"error: (could not compile|aborting due)", l)]
+    shown, i = [], 0
+    while i < len(lines) and len(shown) < 200:
+        length = 14 if ERROR.search(lines[i]) else 0  # an error with its place and its hint
+        shown += lines[i:i + length]
+        i += length or 1
+    cut = lambda text, size: text.encode()[:size].decode(errors="ignore")
+    head = cut("\n".join(["--- errors", *shown]), room * 2 // 3) + "\n--- end of the log\n" if shown else ""
+    tail, left = [], room - len(head.encode())
     for line in reversed(lines):
         left -= len(line.encode()) + 1
         if left < 0:
             break
         tail.append(line)
-    text = "\n".join((["--- errors", *shown, "--- end of the log"] if shown else []) + tail[::-1])
-    return text.encode()[-room:].decode(errors="ignore")
+    return head + "\n".join(tail[::-1])
 
 
 def report(work, code=None, note=""):

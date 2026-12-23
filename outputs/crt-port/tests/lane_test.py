@@ -249,6 +249,8 @@ class Lanes(unittest.TestCase):
         self.assertEqual(after(world, ask, ask + ask.replace("diet", "more")), "")
         self.assertEqual(after(world, ask, ""), "")
         self.assertIn("in_wave(3)", after(world, "gates::SM_DIET", "3"))
+        self.assertIn("in_wave(3)", after(world, "gates::SM_DIET", "3", package=False))
+        self.assertEqual(after(world, "gates::SM_DIET", "2", package=False), "")
         self.assertIn("gates::OPEN", after(world, "SM_DIET", "OPEN"))
         self.assertIn("add a new gate", after(world, "SM_DIET", "SM_OLD"))
         self.assertEqual(after(world, "SM_DIET", "SM_OLD", package=False), "")
@@ -310,6 +312,11 @@ class Lanes(unittest.TestCase):
         self.assertLessEqual(len(text.encode()), 7600)
         self.assertIn("src/a.rs:3", text)
         self.assertTrue(text.endswith("test result: FAILED"))
+        log.write_text(("error: number\n" + "한 줄 " * 90 + "\n") * 500)
+        for room in (7600, 1500):
+            text = lane.digest(log, room)
+            self.assertLessEqual(len(text.encode()), room)
+            self.assertTrue(text.startswith("--- errors\nerror: number\n"))
 
 
 class Roles(unittest.TestCase):
