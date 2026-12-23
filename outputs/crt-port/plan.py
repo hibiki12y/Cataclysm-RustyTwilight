@@ -8,18 +8,82 @@ plan.py args [--lanes N]   print the arguments of the next wave for the workflow
 plan.py show ID            print one package in full
 plan.py diff ID BASE REF   compare the files changed in a checkout with the package's write set
 plan.py done|todo ID...    record merged packages, or reopen them
+plan.py start TRACK [--places N]   print the arguments of a track (port-a, port-b, trunk) for the workflow crt-port-flow
+plan.py progress           how far the port is, how fast, and what to expect at the deadline
+plan.py startable          the packages that can start now, and what holds back each other one
 """
-import collections, functools, json, os, pathlib, re, subprocess, sys
+import collections, functools, graphlib, json, os, pathlib, re, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DATA = HERE / "packages.json"
-plan = json.loads(DATA.read_text())
-pk = plan["packages"]
-cfg = plan["policy"]
+plan, pk, cfg = {}, {}, {}
 SIZE = {"S": 1, "M": 2, "L": 4}
 VALUE = {"high": 3, "medium": 1, "low": 0}
 writes = lambda p: set(p["exclusive_files"]) | set(p["new_files"])
+status = lambda *names: {k for k, p in pk.items() if p["status"] in names}
+
+
+def load():
+    """Read packages.json again. A run of many hours sees corrections of the plan in this way."""
+    global plan, pk, cfg
+    plan = json.loads(DATA.read_text())
+    pk, cfg = plan["packages"], plan["policy"]
+
+
+def save():
+    new = DATA.with_suffix(f".{os.getpid()}")
+    new.write_text(json.dumps(plan, ensure_ascii=False, indent=1) + "\n")
+    new.replace(DATA)  # atomic, because jobs.py and flow.py read it at any time
+
+
+load()
+
+
+def gate_name(k):
+    """The constant of the package in crates/crt-core/src/world/gates.rs."""
+    return k.upper().replace("-", "_")
+
+
+def conflicts(k, others):
+    """Why package k cannot be in work together with the others: one reason per clash, none when it can."""
+    p, found, users = pk[k], [], collections.Counter()
+    mine, regions, hooks = writes(p), p.get("regions", {}), set(cfg.get("hook_files", []))
+    own, uses = mine - set(regions), set(p["seam_files"])
+    pairs = {frozenset(pair) for pair in cfg.get("apart", [])}
+    for o in others:
+        if o == k:
+            continue
+        q = pk[o]
+        theirs, areas = writes(q), q.get("regions", {})
+        if {k, o} in pairs:
+            found.append(f"{o} must stay apart")
+        # A file with regions has no single owner: there only the same function clashes. A name with + is a list with one entry per line.
+        found += [f"{o} owns {f}" for f in sorted((own | uses) & (theirs - set(areas)))]
+        found += [f"{o} uses {f}" for f in sorted(own & set(q["seam_files"]) - theirs)]
+        found += [f"{o} changes {name} in {f}" for f in sorted(set(regions) & set(areas))
+                  for name in sorted(set(regions[f]) & set(areas[f])) if not name.startswith("+")]
+        users.update(uses & set(q["seam_files"]))
+    return found + [f"{n} packages use {f}" for f, n in sorted(users.items()) if n >= (cfg["hook_users"] if f in hooks else cfg["seam_users"])]
+
+
+def survey(merged, working, stopped=()):
+    """{id: reasons} for each package of policy.order that is not in work, by value. Those without a reason can all start together."""
+    around, found = set(working), {}
+    for k in cfg["order"]:
+        if k in merged or k in working or k in stopped or pk[k]["status"] != "todo":
+            continue
+        # A package may start against a merged contract. It merges only after finish_after, so those must at least be on their way.
+        why = [f"needs {n}" for n in pk[k]["needs"] if n not in merged]
+        why += [f"finishes after {n}" for n in pk[k].get("finish_after", []) if n not in merged and n not in around]
+        found[k] = why or conflicts(k, around)
+        if not found[k]:
+            around.add(k)
+    return found
+
+
+def startable(merged, working, stopped=()):
+    return [k for k, why in survey(merged, working, stopped).items() if not why]
 
 
 def schedule():
@@ -50,19 +114,13 @@ def schedule():
 
     waves = []
     while active:
-        wave, taken, seams, load = [], set(), collections.Counter(), 0
-        for k in sorted((k for k in active if set(pk[k]["needs"]) <= done), key=score, reverse=True):
-            p = pk[k]
-            if len(wave) >= cfg["wave_packages"] or load + SIZE[p["size"]] > cfg["wave_load"]:
-                continue
-            if writes(p) & taken or set(p["seam_files"]) & taken or any(seams[f] for f in writes(p)):
-                continue
-            if any(seams[f] >= cfg["seam_users"] for f in p["seam_files"]):
+        wave, load = [], 0
+        for k in sorted((k for k in active if set(pk[k]["needs"] + pk[k].get("finish_after", [])) <= done), key=score, reverse=True):
+            size = SIZE[pk[k]["size"]]
+            if len(wave) >= cfg["wave_packages"] or load + size > cfg["wave_load"] or conflicts(k, wave):
                 continue
             wave.append(k)
-            taken |= writes(p)
-            seams.update(p["seam_files"])
-            load += SIZE[p["size"]]
+            load += size
         if not wave:
             sys.exit("no package is ready; check the dependencies")
         waves.append(wave)
@@ -83,6 +141,37 @@ def lanes():
     return min(cfg["max_lanes"], room), free
 
 
+def graph_errors():
+    before = {k: p["needs"] + p.get("finish_after", []) for k, p in pk.items()}
+    order = cfg.get("order", [])
+    errors = [f"{k} needs unknown package {n}" for k, names in before.items() for n in names if n not in pk]
+    errors += [f"policy.{key} names unknown package {n}" for key, names in
+               {"order": order, "apart": sum(cfg.get("apart", []), []), "optional_contracts": cfg.get("optional_contracts", [])}.items()
+               for n in names if n not in pk]
+    errors += [f"policy.order names {k} {n} times" for k, n in collections.Counter(order).items() if n > 1]
+    errors += [f"{k} is a part of {p['part_of']}, which is still a package" for k, p in pk.items() if p.get("part_of") in pk]
+    errors += [f"{k} has regions in {f}, which it does not name" for k, p in pk.items()
+               for f in p.get("regions", {}) if f not in writes(p) | set(p["seam_files"])]
+    if errors:
+        return errors
+    try:
+        rank = {k: n for n, k in enumerate(graphlib.TopologicalSorter(before).static_order())}
+    except graphlib.CycleError as e:
+        return [f"cycle over needs and finish_after: {' -> '.join(e.args[1])}"]
+
+    @functools.lru_cache(None)
+    def above(k):
+        return frozenset(before[k]).union(*map(above, before[k]))
+
+    # Two packages that change a file one after the other are normal. Two that create the same file do not know of each other.
+    makers = collections.defaultdict(list)
+    for k in sorted(status("todo", "hold"), key=rank.get):
+        for f in set(pk[k]["new_files"]) - set(pk[k].get("regions", {})):
+            errors += [f"{o} and {k} both create {f}" for o in makers[f] if o not in above(k)]
+            makers[f].append(k)
+    return errors
+
+
 def check():
     errors = []
     todo = (REPO / "todo.md").read_text()
@@ -95,16 +184,11 @@ def check():
     unmarked = [l for l in todo.split("## 남은 미구현 요소")[1].split("### 의도적으로")[0].splitlines()
                 if l.startswith("- [ ]") and not re.match(r"- \[ \] \*\*[A-Z]\d\d\*\* ", l)]
     errors += [f"open item without an id: {l[:60]}" for l in unmarked]
-    for k, p in pk.items():
-        errors += [f"{k} needs unknown package {n}" for n in p["needs"] if n not in pk]
+    errors += graph_errors()
+    if errors:
+        print("\n".join(errors))
+        return True
     waves, stopped = schedule()
-    for n, wave in enumerate(waves):
-        owner = {}
-        for k in wave:
-            for f in writes(pk[k]):
-                if f in owner:
-                    errors.append(f"wave {n}: {owner[f]} and {k} both write {f}")
-                owner[f] = k
     print("\n".join(errors) or f"ok: {len(ids)} open items, {len(pk)} packages, {len(waves)} waves, {len(stopped)} on hold")
     return bool(errors)
 
@@ -160,11 +244,16 @@ def main():
             pk[k]["status"] = cmd
         if cmd == "done":
             plan["merged_waves"] += 1
-        DATA.write_text(json.dumps(plan, ensure_ascii=False, indent=1) + "\n")
+        save()
         print(cmd, *rest)
+    elif cmd in ("start", "progress", "startable"):
+        sys.dont_write_bytecode = True
+        import flow  # the state of the wide run
+        return flow.main([cmd, *rest])
     else:
         print(__doc__)
     return 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
