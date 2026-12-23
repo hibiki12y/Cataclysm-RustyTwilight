@@ -74,11 +74,15 @@ fn attacks<'a>(w: &'a World<'_>) -> &'a [AttackReport] {
     w.combat_report().map_or(&[], |log| &log.attacks)
 }
 
-/// Everything but the reports and the number of the wave.
+/// Everything but the reports, the number of the wave and the symptoms of
+/// timed effects, which only games of this wave count.
 fn without_reports(w: &World<'_>) -> Value {
     let mut save = save(w);
     save["combat"]["report"] = Value::Null;
     save.as_object_mut().unwrap().remove("wave");
+    if let Some(needs) = save["needs"].as_object_mut() {
+        needs.remove("effect_symptoms");
+    }
     save
 }
 
