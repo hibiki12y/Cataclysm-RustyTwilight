@@ -348,11 +348,6 @@ fn sound_effects(effects: &Effects, who: Who, topics: &Topics, now: u64) -> bool
         .all(|(id, until)| topics.affects(who, id) && until.map_or(true, |until| until > now))
 }
 
-/// A companion on the road or in a camp.
-fn allied(npc: &Npc) -> bool {
-    npc.alive() && !npc.hostile && npc.duty != Duty::Guard
-}
-
 /// Topics that BN answers in code. Some have replies in the data as well.
 fn built_in(topic: &str) -> Option<&'static str> {
     Some(match topic {
@@ -1213,6 +1208,22 @@ impl<'d> World<'d> {
         Ok(busy)
     }
 
+    /// Somebody who joined the player or lives in a camp, as in npc::is_ally.
+    /// Guard duty does not end that. An escort for one mission never joined.
+    fn is_ally(&self, npc: &Npc) -> bool {
+        let state = self.community.as_ref().map(|c| &c.state);
+        npc.alive()
+            && !npc.hostile
+            && (matches!(npc.duty, Duty::Settled | Duty::Forage)
+                || npc.faction == "your_followers"
+                || state.is_some_and(|state| state.recruited(npc.id)))
+    }
+
+    /// An ally, or anybody who walks with the player, as in npc::is_friendly.
+    fn is_friend(&self, npc: &Npc) -> bool {
+        self.is_ally(npc) || npc.alive() && !npc.hostile && npc.duty == Duty::Follow
+    }
+
     fn conversing(&self, id: u32) -> bool {
         self.npc(id)
             .and_then(|n| n.features.talk.as_ref())
@@ -1286,7 +1297,11 @@ impl<'d> World<'d> {
         };
         self.apply_outcome(id, out, item.as_deref(), report)?;
         let mut busy = chance.is_some() || out.acts();
-        self.turn_hostile(id);
+        if self.turn_hostile(id) {
+            // Nobody trades with an enemy, and the next topic never comes up.
+            report.talk.get_or_insert_with(TalkStep::default).menu = None;
+            return Ok(busy);
+        }
         if out.next == "TALK_TRAIN" {
             // The lessons have a screen of their own. The topic stays open.
             report.talk.get_or_insert_with(TalkStep::default).menu = Some(TalkMenu::Train);
@@ -1320,20 +1335,25 @@ impl<'d> World<'d> {
 
     /// Enough anger ends any friendship, as in npc::turned_hostile. BN asks
     /// after every reply and every effect of a line, but not when a talk opens.
-    fn turn_hostile(&mut self, id: u32) {
-        let Some(scene) = self.scene(id) else { return };
+    /// Returns whether that, or the death of the resident, ended the talk.
+    fn turn_hostile(&mut self, id: u32) -> bool {
+        let Some(scene) = self.scene(id) else {
+            return false;
+        };
         if !scene.npc.alive() {
             self.talk_mut(id).open.clear();
-            return;
+            return true;
         }
         let regard = scene.regard();
         let angered = regard.anger >= 20 + regard.fear - scene.aggression();
-        if angered || self.npc(id).is_some_and(|n| n.hostile) {
+        let ends = angered || scene.npc.hostile;
+        if ends {
             self.npc_mut(id).hostile = true;
             let talk = self.talk_mut(id);
             talk.hostile = true;
             talk.open.clear();
         }
+        ends
     }
 
     fn follow_topic(&mut self, id: u32, next: &str, item: Option<String>) {

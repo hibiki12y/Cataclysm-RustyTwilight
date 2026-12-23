@@ -48,13 +48,37 @@ fn an_old_grudge_breaks_out_after_a_reply() {
         let mut w = start.clone();
         w.interact_npc(1, NpcAction::Open).unwrap();
         assert!(!w.npc(1).unwrap().hostile);
-        answer(&mut w, 1, "I'll get back to you about that.");
+        let report = answer(&mut w, 1, "I'll get back to you about that.");
+        assert!(report.talk.unwrap().ended && w.conversation(1).is_none());
         assert_eq!(
             w.npc(1).unwrap().hostile,
             hostile,
             "anger {anger}, fear {fear}, aggression {aggression}"
         );
         assert_eq!(resume(&start, &w).npc(1).unwrap().hostile, hostile);
+    }
+}
+
+/// The anger also ends a talk that would go on with another topic. The reply
+/// takes no time, so nothing else closes the talk, and the game must load a
+/// save from this very moment.
+#[test]
+fn a_grudge_ends_the_talk_before_the_next_topic() {
+    for (anger, hostile) in [(19, false), (20, true)] {
+        let start = neighbour(|n| {
+            n["op_of_u"]["anger"] = json!(anger);
+            n["chatbin"]["first_topic"] = json!("TALK_DESCRIBE_SUPPLYDROP");
+        });
+        let mut w = start.clone();
+        w.interact_npc(1, NpcAction::Open).unwrap();
+        let report = answer(&mut w, 1, "Do you have a microcentrifuge?");
+        assert_eq!((report.elapsed, report.talk.unwrap().ended), (0, hostile));
+        let topic = (!hostile).then_some("TALK_DESCRIBE_SUPPLYDROP_CHECK");
+        for w in [&resume(&start, &w), &w] {
+            assert_eq!(w.npc(1).unwrap().hostile, hostile);
+            let view = w.conversation(1);
+            assert_eq!(view.as_ref().map(|v| v.topic.as_str()), topic);
+        }
     }
 }
 

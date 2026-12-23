@@ -1185,3 +1185,70 @@ fn an_easy_mission_waits_until_the_player_asks() {
         assert_eq!(open(&mut w).topic, first, "{difficulty} {urgent}");
     }
 }
+
+/// Who makes a resident hostile gets no further line, so the deed of the next
+/// topic does not happen, and no trade opens either. A little less anger lets
+/// both happen. The save of that moment loads.
+#[test]
+fn an_insult_ends_the_talk_before_the_next_deed() {
+    for (anger, hostile) in [(19, false), (20, true)] {
+        let rules = camp(json!([
+            topic(json!([{"text":"insult","topic":"TALK_NEXT","effect":"start_trade",
+                "opinion":{"anger":anger}}])),
+            {"type":"talk_topic","id":"TALK_NEXT","dynamic_line":"Well.",
+             "speaker_effect":{"effect":{"npc_add_effect":"told","duration":300}},
+             "responses":[{"text":"bye","topic":"TALK_DONE"}]}
+        ]));
+        let setup = Setup::new(&rules, "guide");
+        let mut w = setup.start();
+        open(&mut w);
+        let step = say(&mut w, "insult").talk.unwrap();
+        assert_eq!(step.ended, hostile);
+        assert_eq!(step.menu, (!hostile).then_some(TalkMenu::Trade));
+        assert_eq!(w.npc(ID).unwrap().hostile, hostile);
+        assert_eq!(w.conversation(ID).is_none(), hostile);
+        let told = &state(&w)["community"]["npcs"][0]["features"]["talk"]["effects"]["told"];
+        assert_eq!(told.is_null(), hostile);
+        setup.resume(&w);
+    }
+}
+
+/// A recruit on guard duty is still a friend and an ally. Someone who only
+/// walks along for a mission is a friend without being an ally, and only as
+/// long as they walk. The replies on offer show what the conditions say, also
+/// after a reload.
+#[test]
+fn a_guarding_companion_stays_a_friend() {
+    let rules = camp(json!([
+        topic(json!([
+            {"text":"friend","topic":"TALK_GUIDE","condition":"npc_friend"},
+            {"text":"ally","topic":"TALK_GUIDE","condition":{"npc_allies":1}},
+            {"text":"join","topic":"TALK_GUIDE","effect":"follow"},
+            {"text":"guard","topic":"TALK_GUIDE","effect":"assign_guard"}
+        ])),
+        {"type":"npc","id":"escort","name_suffix":"Escort","class":"helper","faction":"camp",
+         "gender":"female","mission_offered":"walk","chat":"TALK_GUIDE"},
+        {"type":"mission_definition","id":"walk","name":"Walk","value":100,
+         "goal":"MGOAL_FIND_ITEM","item":"rock","start":{"effect":"follow_only"}}
+    ]));
+    let setup = Setup::new(&rules, "escort");
+    let check = |w: &World<'_>, duty: Duty, extra: &[&str]| {
+        for w in [w, &setup.resume(w)] {
+            assert_eq!(w.npc(ID).unwrap().duty, duty);
+            assert_eq!(texts(w), [extra, &["join", "guard"]].concat());
+        }
+    };
+    let mut w = setup.start();
+    open(&mut w);
+    check(&w, Duty::Guard, &[]);
+    let mut walk = w.clone();
+    walk.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut walk);
+    check(&walk, Duty::Follow, &["friend"]);
+    say(&mut walk, "guard");
+    check(&walk, Duty::Guard, &[]);
+    say(&mut w, "join");
+    check(&w, Duty::Follow, &["friend", "ally"]);
+    say(&mut w, "guard");
+    check(&w, Duty::Guard, &["friend", "ally"]);
+}

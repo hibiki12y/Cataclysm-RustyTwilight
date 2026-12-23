@@ -367,7 +367,7 @@ impl Scene<'_, '_> {
                 };
                 now > *amount
             }
-            Condition::Allies(least) => w.npcs().filter(|n| super::allied(n)).count() >= *least,
+            Condition::Allies(least) => w.npcs().filter(|n| w.is_ally(n)).count() >= *least,
             Condition::Days(least) => w.clock().is_some_and(|now| now.days >= *least),
             Condition::Season(season) => w.clock().is_some_and(|now| {
                 let name = match now.season {
@@ -381,7 +381,7 @@ impl Scene<'_, '_> {
             Condition::Day => w.clock().map_or(true, |now| !now.is_night),
             Condition::Driving => w.boarded_vehicle().is_some_and(|v| v.speed != 0),
             Condition::Man(man) => self.man() == *man,
-            Condition::Friend => super::allied(self.npc),
+            Condition::Friend => w.is_friend(self.npc),
             Condition::Following => self.npc.duty == super::super::Duty::Follow,
             Condition::Serves => !self.has_effect(Who::Resident, "currently_busy"),
             Condition::TeachesSkills => w
