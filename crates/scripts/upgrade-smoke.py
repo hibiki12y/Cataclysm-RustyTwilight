@@ -901,6 +901,14 @@ def compare(label, old, new):
         raise RuntimeError(f"{label} changed report fields {changed}")
 
 
+def allow_spell_count(report):
+    """Give a report of 0.208 the one number that the new release changed."""
+    arcana = ((report.get("powers") or {}).get("magic") or {}).get("arcana")
+    # The report now counts the spells of the campaign: 184 instead of 180.
+    if arcana and arcana.get("supported") == 180:
+        arcana["supported"] = 184
+
+
 def mount_cables(world):
     """Connect the generated bikes at their pivots, as in a native BN save."""
     (path,) = world.rglob("*.map")
@@ -955,6 +963,8 @@ def flushed(line):
 
 
 def verify(folder, data, old, new, case, options, first, second, log=flushed):
+    previous = version(old)
+
     def replay(app, args, keys, save=None):
         command = [app, "--data-dir", data, *args, "--replay", keys]
         if save:
@@ -970,7 +980,10 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
             raise RuntimeError(
                 f"{case} failed for {app.name} and {keys!r}: {result.stderr.decode(errors='replace')}"
             )
-        return json.loads(result.stdout)
+        report = json.loads(result.stdout)
+        if app == old and previous == 208:
+            allow_spell_count(report)
+        return report
 
     def refuse(app, slot, keys, output, reason):
         before = {path: path.read_bytes() for path in {slot, output}}
