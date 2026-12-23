@@ -247,6 +247,10 @@ impl World<'_> {
                 return;
             }
             self.lapse_paid_bot(index, now);
+            if self.rides_idly(index) {
+                self.zombies[index].credit = 0;
+                return;
+            }
             if self.zombies[index].webbed() > 0 {
                 if !self.zombies[index].spend(MOVES_PER_TURN) {
                     return;
@@ -480,6 +484,12 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 };
+                if self.shove_and_step(index, target, next, now) {
+                    if self.hp == 0 {
+                        return;
+                    }
+                    continue;
+                }
                 let zombie = &mut self.zombies[index];
                 if !zombie.spend(cost) {
                     return;
@@ -542,8 +552,15 @@ impl World<'_> {
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
-        if self.npc_at(to).is_some() || self.vehicle_at(to).is_some() || self.vehicle_wall(from, to)
+        if self.npc_at(to).is_some() || self.vehicle_wall(from, to) {
+            return None;
+        }
+        if self.monsters_meet_vehicles()
+            && (self.vehicle_at(from).is_some() || self.vehicle_at(to).is_some())
         {
+            return self.boarding_cost(actor, from, to);
+        }
+        if self.vehicle_at(to).is_some() {
             return None;
         }
         let cost = self.map.step_cost(from, to, self.distance)?;

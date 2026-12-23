@@ -276,7 +276,7 @@ impl World<'_> {
 
     /// The body and gear of the people aboard, as BN `calc_mass_center` adds
     /// the weight of the passenger of each seat.
-    fn aboard_mass_mg(&self) -> u64 {
+    pub(super) fn aboard_mass_mg(&self) -> u64 {
         // Without the rules of mounts nobody has a height. BN's default.
         let body = |cm: u64| cm * cm * 2500;
         let cm = if self.mounts.is_some() {

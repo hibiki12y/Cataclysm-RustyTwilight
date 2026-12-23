@@ -504,6 +504,7 @@ impl World<'_> {
     pub(super) fn settle_drive(&mut self, v: &Vehicle, data: &VehicleCatalog) -> Result<()> {
         self.player = v.seat(data).context("lost driver's seat")?;
         self.move_passengers(v);
+        self.carry_stowaways(v);
         *self.vehicle_mut(v.id) = v.clone();
         self.refresh_vehicle_sight();
         Ok(())
@@ -515,7 +516,8 @@ impl World<'_> {
         let inside = |p: Point| v.occupies(p);
         ensure!(
             !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
-                || !self.zombies.iter().any(|z| inside(z.position))
+                || (self.monsters_meet_vehicles()
+                    || !self.zombies.iter().any(|z| inside(z.position)))
                     && !self.npcs().any(|n| n.alive()
                         && n.zone == v.zone
                         && inside(n.position)
@@ -531,11 +533,14 @@ impl World<'_> {
         let taken = self
             .npc_at(at)
             .is_some_and(|n| !self.is_vehicle_passenger(n.id))
-            || self.zombies.iter().any(|z| z.position == at)
+            || self
+                .zombies
+                .iter()
+                .any(|z| z.position == at && !self.is_stowaway(z.spawn_index))
             || self.vehicle_at(at).is_some_and(|other| other.id != v.id);
         self.rolling_cost(v, &self.map, at).filter(|_| !taken)
     }
-    fn obstruction(
+    pub(super) fn obstruction(
         &self,
         from: &Vehicle,
         to: &Vehicle,

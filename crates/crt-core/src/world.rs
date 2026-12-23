@@ -776,6 +776,7 @@ impl<'a> World<'a> {
             state.toll = None;
             state.gun_event = None;
         }
+        self.forget_shoves();
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();

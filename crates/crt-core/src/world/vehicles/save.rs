@@ -227,8 +227,11 @@ impl World<'_> {
                         // One that still is where BN saved it needs the
                         // aisle of that save, in every wave.
                         let original = actor.native.as_ref().is_some_and(|m| m.started_at(at));
+                        // In the newer rules a monster walks, rides and
+                        // is imported on any mount.
                         ensure!(
-                            !original && still && stands()
+                            self.monsters_meet_vehicles()
+                                || !original && still && stands()
                                 || parked
                                     && original
                                     && self.monster_origin_in(&v.zone, actor).0 == v.zone

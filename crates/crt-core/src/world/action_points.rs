@@ -79,7 +79,10 @@ impl World<'_> {
         } else {
             0
         };
-        let can_owe = push || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
+        // A shove can leave any monster in debt.
+        let can_owe = push
+            || self.in_wave(crate::world::gates::COMBAT_MONSTER_VEHICLES)
+            || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

@@ -176,6 +176,10 @@ pub(super) struct Fleet {
     /// Only the starting passenger may occupy a non-driving position until exit.
     native_passenger: Option<NativePassenger>,
     breakage: damage::Breakage,
+    /// Monsters that ride along while a vehicle moves.
+    stowaways: Option<nudge::Stowaways>,
+    /// Shoves of monsters in the last action, for the client.
+    shoves: Vec<(String, u32)>,
     /// Grid cables that the import placed.
     imported_grid: usize,
 }
@@ -395,6 +399,8 @@ impl World<'_> {
             sight: Default::default(),
             native_passenger: None,
             breakage: Default::default(),
+            stowaways: None,
+            shoves: Vec::new(),
             state: State {
                 rules: hash.finish(),
                 ..State::default()

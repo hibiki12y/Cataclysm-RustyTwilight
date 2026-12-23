@@ -682,9 +682,21 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Only connected helpers in the column behind the basher contribute.
-    /// Each successive creature supplies less force, like group_bash_skill.
+    /// Bash what blocks the next square of the line. With the rules of
+    /// monsters and vehicles that is also a vehicle, and helpers count as in
+    /// group_bash_skill. Older games count only the column behind the basher.
     pub(super) fn monster_bash(&mut self, index: usize, target: Point, now: u64) -> bool {
+        let vehicles = self.monsters_meet_vehicles();
+        if vehicles {
+            let actor = &self.zombies[index];
+            let ahead = actor.position.line_to(target).next();
+            if let Some(p) = ahead.filter(|&p| self.blocking_vehicle(p).is_some()) {
+                return self
+                    .monster_definition(actor.kind)
+                    .is_some_and(|def| def.bashing_strength() > 0)
+                    && self.bash_vehicle(index, p, now);
+            }
+        }
         if self.tactics.is_none() || !self.settlement_enabled() {
             return false;
         }
@@ -709,7 +721,9 @@ impl<'a> World<'a> {
         if tile.move_cost().is_some() {
             return false;
         }
-        if def.flags.contains("GROUP_BASH") {
+        if vehicles {
+            force = self.bashing_force(index, p);
+        } else if def.flags.contains("GROUP_BASH") {
             let Some(away) = crate::Direction::ALL
                 .into_iter()
                 .find(|&dir| p.neighbor(dir) == Some(from))
@@ -736,14 +750,7 @@ impl<'a> World<'a> {
                 previous = next;
             }
         }
-        if !def.flags.contains("AQUATIC")
-            && self
-                .map
-                .at(from)
-                .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
-        {
-            force /= 2;
-        }
+        force = self.wading_force(index, force);
         if force < bash.min {
             return false;
         }

@@ -24,11 +24,37 @@ const SYSTEMS: &[System] = &[
     WRECK,
     DOORS,
     super::noise::NOISE,
+    STOWAWAYS,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
     tests::DRILL,
 ];
+
+/// Monsters on the mounts ride along. Their rules are in `nudge`.
+const STOWAWAYS: System = System {
+    name: "stowaways",
+    wave: gates::COMBAT_MONSTER_VEHICLES,
+    reads: &["weight_modifier", "cargo_weight_modifier"],
+    depart: |world, v, _| {
+        world.note_stowaways(v);
+        Ok(())
+    },
+    step: |world, v, _, step| {
+        // The monsters stay on the map that the vehicle leaves.
+        if step == Step::Crossing {
+            world.forget_stowaways();
+        } else {
+            world.carry_stowaways(v);
+        }
+        Ok(())
+    },
+    arrive: |world, _, _| {
+        world.forget_stowaways();
+        Ok(())
+    },
+    ..System::NONE
+};
 
 /// Doors and curtains. Their rules are in `access`.
 const DOORS: System = System {
