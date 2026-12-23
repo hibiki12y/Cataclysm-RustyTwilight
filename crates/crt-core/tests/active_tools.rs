@@ -428,10 +428,10 @@ fn a_changed_running_state_does_not_load() {
     let fresh = indoors();
     let mut w = fresh.clone();
     let (lamp, _) = flashlight(&mut w, 3);
-    use_it(&mut w, lamp, "transform");
     // A spare cell keeps the kinds of the save the same without the inner one.
     let spare = w.place_single_by_id(BESIDE, "light_battery_cell").unwrap();
     w.apply(Action::Pickup(spare));
+    use_it(&mut w, lamp, "transform");
     let good = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let refused = |saved: Value| {
         let parsed = serde_json::from_value(saved).expect("still a snapshot");
