@@ -1450,11 +1450,13 @@ Stand beside the giver, press **"** to talk and **M** to review the job. Press *
 Accept the third Free Merchants job and deliver the ranch prospectus. Walk east along the southern road and north to the foreman at (89, 182). Pick up prospectus #166, return it to the merchant, then use the inside winch at the refugee center and save.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
 
 After resuming, press **8** twice to step outside, then press **|**, **6**, **G** and **.** to turn the other winch. Both winches operate the same ten-square gate. Check that the opening is clear of companions and cargo.
+
+This key file was written for the rules of 0.209.0, so the first command names them with `--rules`. A newer fight can end differently and leave the keys out of step.
 
 ## Check where a mission starts
 
@@ -1531,10 +1533,10 @@ Look under `missions` for the ranch foreman’s `chain`. It runs from job 1 thro
 ```sh
 cargo run --quiet --locked -- --audit-mission MISSION_RANCH_FOREMAN_1 --seed 42
 cargo run --quiet --locked -- --audit-mission MISSION_ROBOFAC_MERC_1_RADIO --seed 42
-cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
 ```
 
-The final command replays the trip from the scrap trader to the refugee center merchant and back. Check for one entry in `npcs[0].completed` and 10,000 in `credit`. To play it yourself, open the merchant’s dialogue, press **I** and **.**, then pick up the agreement from the floor. Stand next to the scrap trader and press **"**, **C** and **.** to hand it over.
+The final command replays the trip from the scrap trader to the refugee center merchant and back. Check for one entry in `npcs[0].completed` and 10,000 in `credit`. To play it yourself, open the merchant’s dialogue, press **I** and **.**, then pick up the agreement from the floor. Stand next to the scrap trader and press **"**, **C** and **.** to hand it over. These keys also play by the rules of 0.209.0.
 
 ## Check fitted clothes on two floors
 
