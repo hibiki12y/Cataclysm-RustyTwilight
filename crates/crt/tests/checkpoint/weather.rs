@@ -310,16 +310,14 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
     assert_eq!(instance(&preview, 77)["tool_charges"], 20);
     assert_eq!(instance(&preview, 19)["id"], "stick");
     let flame = crt.replay(&["--load", SAVE, "--replay", ".|3", "--save", SAVE]);
-    assert_eq!(flame["elapsed_moves"], 40);
+    // Matches take BN's 1000 moves on a stick, which stays where it is.
+    assert_eq!(flame["elapsed_moves"], 1000);
     assert_eq!(flame["homestead"]["fields"], json!({"fd_fire":1}));
     assert_eq!(instance(&flame, 77)["tool_charges"], 19);
-    assert!(flame["item_instances"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|it| it["instance"] != 19));
+    assert_eq!(instance(&flame, 19)["id"], "stick");
     assert_eq!(instance(&flame, 20)["id"], "stick");
-    for key in ["l.", "4l.", "4e."] {
+    // The square to the west has a wooden floor, which BN can light.
+    for key in ["l.", "4e."] {
         crt.reject(&["--load", SAVE, "--replay", key, "--save", SAVE]);
     }
     assert_eq!(flame, crt.replay(&["--load", SAVE, "--replay", ""]));
