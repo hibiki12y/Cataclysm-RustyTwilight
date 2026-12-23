@@ -30,6 +30,7 @@ mod injury;
 mod items;
 mod lifecycle;
 mod locks;
+pub(crate) use locks::{Loot, Pry};
 mod magic;
 mod martial;
 pub mod mods;
@@ -783,7 +784,7 @@ fn unused_site_member(key: &str) -> bool {
     described(key)
         || matches!(
             key,
-            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
+            "deconstruct" | "harvest_by_season" | "oxytorch"
         )
 }
 

@@ -295,6 +295,9 @@ impl<'a> World<'a> {
         if self.in_wave(super::gates::B_PLANTED_CROPS) {
             rules = data.plant_hash(rules)?;
         }
+        if self.in_wave(super::gates::W_LOCKS) {
+            rules = data.lock_hash(rules)?;
+        }
         self.settlement = Some(Settlement {
             calendar,
             rules,

@@ -73,6 +73,11 @@ impl World<'_> {
         if let Some(limit) = self.wreck_limit(kind) {
             return limit;
         }
+        if self.in_wave(crate::world::gates::W_LOCKS)
+            && self.map.catalog().pick_wears(self.item_id(kind))
+        {
+            return self.item_definition(kind).map_or(0, |d| d.max_damage);
+        }
         if !self.gun_wear {
             return 0;
         }
@@ -84,6 +89,17 @@ impl World<'_> {
                 (d.materials.contains("iron") || d.kind == "MAGAZINE") && !d.count_by_charges
             })
             .map_or(0, |d| d.max_damage)
+    }
+
+    /// The damage of a lock pick, in whole levels.
+    pub(in crate::world) fn pick_damage(&self, id: u64) -> u32 {
+        self.items.batch(id).map_or(0, |(_, batch)| batch.damage)
+    }
+
+    /// One level of damage on this one lock pick. The others of its stack
+    /// stay whole.
+    pub(in crate::world) fn wear_pick(&mut self, id: u64) {
+        self.items.isolate(id).damage += 1;
     }
 
     /// The most damage that one copy can have, on its own or inside a craft.

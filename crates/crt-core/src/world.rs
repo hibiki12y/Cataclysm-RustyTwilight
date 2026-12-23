@@ -988,12 +988,16 @@ impl<'a> World<'a> {
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
                         }
-                        (Action::Close(_), _) if self.map.change_door(target, false) => {
+                        (Action::Close(_), _)
+                            if self.may_open(target, self.player)
+                                && self.map.change_door(target, false) =>
+                        {
                             Outcome::Closed
                         }
                         (Action::Step(_) | Action::Open(_), _)
                             if (matches!(action, Action::Open(_))
                                 || self.map.at(target).is_some_and(Cell::can_bump_open))
+                                && self.may_open(target, self.player)
                                 && self.map.change_door(target, true) =>
                         {
                             Outcome::Opened

@@ -431,6 +431,7 @@ impl World<'_> {
                 self.distance,
                 MOVES_PER_TURN,
                 self.occupied_mounts(),
+                self.in_wave(crate::world::gates::W_LOCKS),
                 |cost, _| cost,
             )
             .and_then(|route| route.steps.first().copied())
@@ -471,6 +472,8 @@ impl World<'_> {
                 n.position = step;
                 self.enter_resident_web(id);
             }
+        } else if !self.may_open(step, from) {
+            self.npc_mut(id).moves = 0;
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
             self.npc_mut(id).moves -= MOVES_PER_TURN;
@@ -512,6 +515,7 @@ impl World<'_> {
                     || self.vehicle_at(q).is_some()
                     || self.zombies.iter().any(|z| z.position == q)
                     || !self.map.can_walk_or_open(q)
+                    || !self.may_open(q, p) && self.map.at(q).and_then(crate::Cell::move_cost).is_none()
                     || self
                         .map
                         .at(q)

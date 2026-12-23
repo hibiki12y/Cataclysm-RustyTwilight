@@ -220,6 +220,11 @@ pub(super) struct Source {
     bash: Option<Value>,
     transforms_into: Option<String>,
     plant_data: Option<Value>,
+    pub(super) pry: Option<Value>,
+    pub(super) lockpick_result: Option<Value>,
+    pub(super) lockpick_message: Option<Value>,
+    pub(super) nail_pull_result: Option<Value>,
+    pub(super) nail_pull_items: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -240,6 +245,10 @@ pub struct SiteRules {
     /// site rules.
     #[serde(skip)]
     pub(crate) plant: Option<Plant>,
+    /// What tools can do to it. Bound by `Catalog::lock_hash`, separately from
+    /// the site rules.
+    #[serde(skip)]
+    pub(crate) lock: super::locks::Lock,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -306,6 +315,7 @@ impl SiteRules {
         if let Some(plant) = &s.plant_data {
             self.plant = Some(Plant::read(plant));
         }
+        self.lock.apply(s);
     }
 }
 

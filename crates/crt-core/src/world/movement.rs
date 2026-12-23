@@ -312,6 +312,7 @@ impl World<'_> {
                             .filter(|(_, t)| !t.benign && t.action != "none")
                             .map(|(p, _)| p),
                     ),
+                self.in_wave(crate::world::gates::W_LOCKS),
                 |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
             )
         };

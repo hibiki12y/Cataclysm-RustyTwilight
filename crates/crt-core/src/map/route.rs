@@ -66,7 +66,7 @@ impl<'a> Map<'a> {
     /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
     /// The live map is unchanged. A second leg should be planned after playing the first.
     pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
-        self.route_with(from, to, distance, MOVES_PER_TURN, None, |base, _| base)
+        self.route_with(from, to, distance, MOVES_PER_TURN, None, false, |base, _| base)
     }
 
     /// Apply the same character modifiers to each edge and to the A* lower bound.
@@ -78,6 +78,7 @@ impl<'a> Map<'a> {
         distance: Distance,
         open_cost: u32,
         avoid: impl IntoIterator<Item = Point>,
+        latches: bool,
         adjust: impl Fn(u32, bool) -> u32,
     ) -> Option<Route> {
         let origin = self.index(from)?;
@@ -142,6 +143,9 @@ impl<'a> Map<'a> {
                     continue;
                 };
                 let Some(end) = passable[index] else { continue };
+                if latches && end.opens && !self.latch_yields(next, pos) {
+                    continue;
+                }
                 let diagonal = next.x != pos.x && next.y != pos.y;
                 let step = step_cost(start.cost, end.cost, diagonal);
                 let door = if end.opens { open_cost } else { 0 };
