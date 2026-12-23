@@ -677,8 +677,7 @@ impl<'a> World<'a> {
             "excluded monster {}",
             kind.id()
         );
-        ensure!(footing, "invalid zombie position {position:?}"
-        );
+        ensure!(footing, "invalid zombie position {position:?}");
         ensure!(
             (self.player == position) == ridden
                 && self.npc_at(position).is_none()

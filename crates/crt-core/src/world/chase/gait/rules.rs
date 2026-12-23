@@ -44,11 +44,7 @@ impl Gait {
     /// The 150 of a climber or 100 of a flier for a step onto an obstacle.
     /// `open_above` belongs to `to`. None if the step is no crossing.
     pub(in crate::world) fn crossing(&self, to: Cell<'_>, open_above: bool) -> Option<u32> {
-        if to.move_cost().is_some()
-            || self.digging()
-            || !has_flag(to, "CLIMBABLE")
-            || !open_above
-        {
+        if to.move_cost().is_some() || self.digging() || !has_flag(to, "CLIMBABLE") || !open_above {
             return None;
         }
         if self.flies {
@@ -217,8 +213,7 @@ mod tests {
     /// submerge. An electronic one, such as the molebot, never can.
     #[test]
     fn an_electronic_monster_is_never_underground() {
-        let gait =
-            |flags: &[&str]| Gait::new(|f| flags.contains(&f), 0, true);
+        let gait = |flags: &[&str]| Gait::new(|f| flags.contains(&f), 0, true);
         assert!(gait(&["CAN_DIG", "NO_BREATHE"]).digging());
         assert!(!gait(&["CAN_DIG", "NO_BREATHE", "ELECTRONIC"]).digging());
         assert!(!gait(&["CAN_DIG"]).digging());

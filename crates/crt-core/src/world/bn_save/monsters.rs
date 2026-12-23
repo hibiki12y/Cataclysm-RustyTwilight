@@ -1362,7 +1362,10 @@ impl NativeMonster {
             .temporary_friendship
             .map(|n| u64::from(n) * u64::from(MOVES_PER_TURN));
         if let Some(movement) = self.gait {
-            movement.apply(actor, def.flags.contains("CAN_DIG") || actor.has_monster_flag("CAN_DIG"));
+            movement.apply(
+                actor,
+                def.flags.contains("CAN_DIG") || actor.has_monster_flag("CAN_DIG"),
+            );
         }
         if !self.guns.is_empty()
             || (self.move_debt > 0

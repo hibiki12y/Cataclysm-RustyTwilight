@@ -114,12 +114,7 @@ impl Actor {
         })
     }
 
-    fn restore<'a>(
-        &self,
-        initial: &World<'a>,
-        now: u64,
-        world: &World<'a>,
-    ) -> Result<Monster<'a>> {
+    fn restore<'a>(&self, initial: &World<'a>, now: u64, world: &World<'a>) -> Result<Monster<'a>> {
         let combat = world.combat_enabled();
         let tactics = world.monster_tactics_enabled();
         let advanced = world.advanced_tactics_enabled();
@@ -339,11 +334,7 @@ impl Area {
                 "invalid monster webbing"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;
-            let restored = actor.restore(
-                &initial,
-                self.paused_at,
-                &world,
-            )?;
+            let restored = actor.restore(&initial, self.paused_at, world)?;
             #[cfg(feature = "lua")]
             {
                 let scripted = restored.definition.filter(|def| {

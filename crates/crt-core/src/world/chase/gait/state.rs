@@ -119,10 +119,11 @@ impl Slot for Route {
                     .iter()
                     .chain(&self.goal)
                     .all(|&p| map.at(p).is_some())
-                && self
-                    .squares
-                    .windows(2)
-                    .all(|w| w[0].x.abs_diff(w[1].x).max(w[0].y.abs_diff(w[1].y)) == 1),
+                && self.squares.windows(2).all(|w| w[0]
+                    .x
+                    .abs_diff(w[1].x)
+                    .max(w[0].y.abs_diff(w[1].y))
+                    == 1),
             "invalid monster route"
         );
         Ok(())

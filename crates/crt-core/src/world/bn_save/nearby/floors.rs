@@ -5,9 +5,9 @@ use super::{
     BnSave, Catalog, Map, Nearby, Point, World, SIDE,
 };
 use crate::{
-    world::{gates, Monster},
     overmap::{levels::closest, Vertical},
     vehicles::Vehicle,
+    world::{gates, Monster},
     MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};

@@ -103,12 +103,7 @@ fn save(w: &World<'_>) -> Value {
 }
 
 /// `monsters` are the starting population, as the game began with it.
-fn load(
-    rows: &[&str],
-    player: Point,
-    monsters: &[(Point, &str)],
-    saved: &Value,
-) -> World<'static> {
+fn load(rows: &[&str], player: Point, monsters: &[(Point, &str)], saved: &Value) -> World<'static> {
     let saved: WorldSnapshot = serde_json::from_value(saved.clone()).unwrap();
     let mut w = game(rows, player, monsters);
     w.restore_snapshot(&saved, |_| unreachable!()).unwrap();
@@ -408,9 +403,7 @@ fn forged_movement_state_is_refused() {
         let mut target = game(&rows, p(0, 0), &start);
         let before = save(&target);
         assert!(
-            target
-                .restore_snapshot(&wrong, |_| unreachable!())
-                .is_err(),
+            target.restore_snapshot(&wrong, |_| unreachable!()).is_err(),
             "{key}"
         );
         assert_eq!(save(&target), before);

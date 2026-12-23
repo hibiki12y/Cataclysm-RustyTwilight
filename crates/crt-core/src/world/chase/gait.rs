@@ -190,7 +190,11 @@ impl<'a> World<'a> {
             || flag("DIGS") && !cell.terrain.diggable && !tile("BURROWABLE")
             || flag("SUNDEATH") && self.sunlit(to, now)
             || self.size_of(actor) < 0 && cell.terrain.flags.contains("SMALL_PASSAGE")
-            || self.shuns(actor, to, actor.attitude(self.player) == MonsterAttitude::Attack)
+            || self.shuns(
+                actor,
+                to,
+                actor.attitude(self.player) == MonsterAttitude::Attack,
+            )
         {
             return None;
         }
@@ -261,13 +265,7 @@ impl<'a> World<'a> {
     }
 
     /// The other creature on `p` as a candidate square of the monster.
-    fn candidate(
-        &self,
-        index: usize,
-        p: Point,
-        routed: bool,
-        now: u64,
-    ) -> Choice {
+    fn candidate(&self, index: usize, p: Point, routed: bool, now: u64) -> Choice {
         let actor = &self.zombies[index];
         if p == self.player || self.npc_at(p).is_some() || self.vehicle_at(p).is_some() {
             return Choice::Closed;
@@ -492,8 +490,9 @@ impl<'a> World<'a> {
                 .find(|&next| {
                     self.map.at(next).is_some()
                         && best[slot(next)] != u64::MAX
-                        && enter(next)
-                            .is_some_and(|extra| best[slot(next)] + step(at, next) + extra == best[slot(at)])
+                        && enter(next).is_some_and(|extra| {
+                            best[slot(next)] + step(at, next) + extra == best[slot(at)]
+                        })
                 })?;
             way.push(at);
         }
@@ -629,7 +628,12 @@ impl<'a> World<'a> {
         let pusher_slot = pusher.spawn_index;
         let victim_slot = other.spawn_index;
         let mut rolls = self.gait_rolls(index, now, salt::SHOVE + 16 * u64::from(depth));
-        let defend = stability(other, self.size_of(other), other.stunned_until() >= now.max(1), &mut rolls);
+        let defend = stability(
+            other,
+            self.size_of(other),
+            other.stunned_until() >= now.max(1),
+            &mut rolls,
+        );
         let attack = stability(
             pusher,
             self.size_of(pusher),
@@ -717,8 +721,8 @@ impl<'a> World<'a> {
         if !self.gait_flag(&self.zombies[victim], "STUN_IMMUNE") {
             let turns = rolls.below(3);
             let other = &mut self.zombies[victim];
-            other.timers.stunned_until = (other.timers.stunned_until.max(now) + turns * SECOND)
-                .min(now + 255 * SECOND);
+            other.timers.stunned_until =
+                (other.timers.stunned_until.max(now) + turns * SECOND).min(now + 255 * SECOND);
             if from <= 100 {
                 other.charge_moves(from);
             }

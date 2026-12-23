@@ -47,8 +47,7 @@ impl World<'_> {
         );
         let threshold = THRESHOLD[usize::from(self.elevation() < 0)];
         // Every square on the way takes at least 3.
-        if u32::from(volume)
-            <= u32::from(threshold) + 3 * u32::from(distance(source, self.player))
+        if u32::from(volume) <= u32::from(threshold) + 3 * u32::from(distance(source, self.player))
         {
             return;
         }

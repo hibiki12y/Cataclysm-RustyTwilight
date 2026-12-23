@@ -87,7 +87,11 @@ fn the_threat_page_names_the_movement_of_a_monster() {
 fn an_unseen_step_is_marked_on_the_map() {
     for (row, heard) in [("...|....", true), ("........", false)] {
         let mut session = yard(row, 6, "loud");
-        session.mission.world.emit_sound(Point { x: 0, y: 0 }, 200).unwrap();
+        session
+            .mission
+            .world
+            .emit_sound(Point { x: 0, y: 0 }, 200)
+            .unwrap();
         session.mission.world.advance_time(100).unwrap();
         let world = &session.mission.world;
         let marks: Vec<_> = world.footfalls().collect();
