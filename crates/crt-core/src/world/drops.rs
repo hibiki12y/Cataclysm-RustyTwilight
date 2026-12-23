@@ -219,7 +219,7 @@ mod tests {
         let loot = [(wood, 2), (stone, 1)];
         assert!(world.drop_monster_loot(dest, &loot).is_err());
         assert!(world.items_at(dest).is_empty());
-        assert_eq!(world.items_at(other), [(stone, u16::MAX)]);
+        assert_eq!(world.items_at(other), [(stone, u32::from(u16::MAX))]);
         assert!(world.drop_monster_loot(player, &[(wood, 1)]).is_err());
         world
             .drop_monster_loot(dest, &[(wood, 2), (wood, 1)])

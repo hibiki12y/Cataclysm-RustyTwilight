@@ -137,18 +137,21 @@ fn placement_checks_positions_and_combined_counts() {
     assert!(w.place_item(p(2), Battery, 2).is_err());
     assert_eq!(
         w.items_at(p(1)),
-        &[(Battery, u16::MAX - 1), (Bandage, u16::MAX)]
+        &[
+            (Battery, u32::from(u16::MAX - 1)),
+            (Bandage, u32::from(u16::MAX))
+        ]
     );
     w.place_item(p(2), Battery, 1).unwrap();
     w.apply(Step(East));
-    assert_eq!(w.count(Bandage), u16::MAX);
+    assert_eq!(w.count(Bandage), u32::from(u16::MAX));
     assert!(w.place_item(p(3), Battery, 1).is_err());
     w.apply(Step(East));
-    assert_eq!(w.count(Battery), u16::MAX);
+    assert_eq!(w.count(Battery), u32::from(u16::MAX));
     assert!(w.consume(Battery));
     w.place_item(p(3), Battery, 1).unwrap();
     w.apply(Step(East));
-    assert_eq!(w.count(Battery), u16::MAX);
+    assert_eq!(w.count(Battery), u32::from(u16::MAX));
 }
 
 /// Mixed piles are picked up in one step, with the battery first even when placed last.

@@ -690,7 +690,7 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
         assert!(w
             .items_at(w.player())
             .iter()
-            .any(|&(item, n)| item == kind && n >= count));
+            .any(|&(item, n)| item == kind && n >= u32::from(count)));
     }
     assert_eq!(ids(&w, CELL), [pack]);
     assert_eq!(w.battery(pack).unwrap().charges, 90001);

@@ -522,7 +522,7 @@ mod tests {
             .place_bn_stack(THERE, &[hammer(""), hammer("Ada")])
             .unwrap();
         assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
-        assert_eq!(w.last_pickups().iter().map(|p| p.1).sum::<u16>(), 2);
+        assert_eq!(w.last_pickups().iter().map(|p| p.1).sum::<u32>(), 2);
         assert_eq!(w.own_pickups(), &ids[1..]);
 
         let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();

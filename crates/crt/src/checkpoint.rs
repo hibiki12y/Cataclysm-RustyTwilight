@@ -652,14 +652,18 @@ pub(crate) fn imported_by(save: crt_core::BnSave, rules: CampaignRules) -> crt_c
 #[cfg(test)]
 pub(crate) fn signed(file: serde_json::Value) -> Result<Vec<u8>> {
     let mut file: FileContents = serde_json::from_value(file)?;
-    file.checksum = checksum(&serde_json::to_vec(&file.game)?);
+    file.checksum = checksum_of(&file.game)?;
     Ok(serde_json::to_vec(&file)?)
 }
 
 // World snapshots include parked maps, inventories and actors. Legacy
 // action-only saves retain the original 1 MiB limit before replay.
 const LEGACY_MAX_BYTES: u64 = 1024 * 1024;
-pub(crate) const MAX_BYTES: u64 = 32 * LEGACY_MAX_BYTES;
+/// The largest save that can be written or read. A large imported world is
+/// written compact above [`PRETTY_BYTES`].
+pub(crate) const MAX_BYTES: u64 = 256 * LEGACY_MAX_BYTES;
+/// Up to this size the file is pretty, as every released version wrote it.
+const PRETTY_BYTES: u64 = 32 * LEGACY_MAX_BYTES;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -770,16 +774,104 @@ fn is_zero(n: &usize) -> bool {
 
 // FNV-1a over a stable byte representation detects accidental corruption across platforms.
 // This is a local save format, with no authenticity or anti-cheat guarantee.
+#[cfg(test)]
 fn checksum(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    })
+    let mut hash = Fnv::default();
+    hash.update(bytes);
+    hash.0
+}
+
+/// The same sum, taken while serde writes, so the text is never built.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn update(&mut self, bytes: &[u8]) {
+        self.0 = bytes.iter().fold(self.0, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        });
+    }
+}
+
+impl std::io::Write for Fnv {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn checksum_of(value: &impl Serialize) -> Result<u64> {
+    let mut hash = Fnv::default();
+    serde_json::to_writer(&mut hash, value)?;
+    Ok(hash.0)
+}
+
+/// Keeps at most `max` bytes and then fails.
+struct Bounded {
+    bytes: Vec<u8>,
+    max: usize,
+    full: bool,
+}
+
+impl std::io::Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.max - self.bytes.len() {
+            self.full = true;
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The text of `value`, or `None` when it is longer than `max` bytes.
+fn bounded(value: &impl Serialize, max: u64, pretty: bool) -> Result<Option<Vec<u8>>> {
+    let mut out = Bounded {
+        bytes: Vec::new(),
+        max: usize::try_from(max).unwrap_or(usize::MAX),
+        full: false,
+    };
+    let written = if pretty {
+        serde_json::to_writer_pretty(&mut out, value)
+    } else {
+        serde_json::to_writer(&mut out, value)
+    };
+    if out.full {
+        return Ok(None);
+    }
+    written?;
+    Ok(Some(out.bytes))
+}
+
+/// Pretty while that fits, else compact. The checksum covers the compact text
+/// of `game`, so white space does not matter.
+fn file_text(value: &impl Serialize, pretty: u64, max: u64) -> Result<Vec<u8>> {
+    if let Some(bytes) = bounded(value, pretty, true)? {
+        return Ok(bytes);
+    }
+    bounded(value, max, false)?.context("save file too large")
 }
 
 /// Include every potential door replacement, the generated tiles and the initial ground supplies.
 fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
     let map = initial.world.map();
-    let mut bytes = serde_json::to_vec(&(
+    let mut bytes = Fnv::default();
+    serde_json::to_writer(
+        &mut bytes,
+        &(
         data.terrains().collect::<Vec<_>>(),
         data.furnishings().collect::<Vec<_>>(),
         data.battery_capacity(),
@@ -793,7 +885,8 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
         map.width(),
         map.height(),
         initial.limit,
-    ))?;
+        ),
+    )?;
     for y in 0..map.height() {
         for x in 0..map.width() {
             let point = Point { x, y };
@@ -952,7 +1045,7 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
         // even if the current survivor has already consumed it or returned home.
         serde_json::to_writer(&mut bytes, &("sector", rules(data, sector, revision)?))?;
     }
-    Ok(checksum(&bytes))
+    Ok(bytes.0)
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -1004,7 +1097,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "legacy save file too large"
     );
     ensure!(
-        stored == checksum(&serde_json::to_vec(&game)?),
+        stored == checksum_of(&game)?,
         "save checksum mismatch"
     );
     ensure!(
@@ -1812,12 +1905,10 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         compatibility: session.initial.compatibility.as_deref().cloned(),
     };
     let contents = FileContents {
-        checksum: checksum(&serde_json::to_vec(&game)?),
+        checksum: checksum_of(&game)?,
         game,
     };
-    let bytes = serde_json::to_vec_pretty(&contents)?;
-    ensure!(bytes.len() as u64 <= MAX_BYTES, "save file too large");
-    Ok(bytes)
+    file_text(&contents, PRETTY_BYTES, MAX_BYTES)
 }
 
 #[cfg(test)]

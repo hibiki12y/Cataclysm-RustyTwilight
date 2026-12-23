@@ -4,7 +4,7 @@ use std::{fmt, path::Path};
 use anyhow::anyhow;
 use crt_core::{
     mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
-    Ability, AbilityOutOfRange, OptionFault, OptionMisfit, Wanted,
+    Ability, AbilityOutOfRange, ImportLimit, LimitExceeded, OptionFault, OptionMisfit, Wanted,
 };
 
 use super::world_mods::CORE;
@@ -71,6 +71,11 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
         }
         return anyhow!("{before}{}", ability_out_of_range(refused));
     }
+    if let Some(refused) = error.downcast_ref::<LimitExceeded>() {
+        // The reason alone: the title screen shows only the outermost text.
+        let text = import_limit(refused);
+        return error.context(text);
+    }
     let text = if let Some(broken) = error.downcast_ref::<BrokenFile>() {
         let (id, file) = (&broken.mod_id, broken.file.display());
         format!("모드 {id}의 {file}을(를) 읽을 수 없습니다")
@@ -85,6 +90,29 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
         anyhow!(text)
     } else {
         error.context(text)
+    }
+}
+
+/// The Korean text for an import that is larger than a cap of CRT.
+fn import_limit(refused: &LimitExceeded) -> String {
+    use ImportLimit::*;
+    let (n, mib) = (refused.max, refused.max >> 20);
+    match refused.limit {
+        SaveBytes => format!("BN 저장 파일이 {mib} MiB보다 큽니다"),
+        RecordBytes => format!("BN 월드 기록 하나가 {mib} MiB보다 큽니다"),
+        TotalBytes => format!("연결된 BN 월드가 {mib} MiB보다 큽니다"),
+        RecordValues => format!("BN 기록 하나에 JSON 값이 {n}개보다 많습니다"),
+        TileText => format!("BN 칸 변수가 {mib} MiB보다 큽니다"),
+        ItemState => format!("BN 물품 변수가 {mib} MiB보다 큽니다"),
+        WorldItems => format!("BN 월드의 물품이 {n}개보다 많습니다"),
+        ReadRecords => {
+            format!("읽은 BN 구역의 물품·차량 부품·출현 지점이 {n}개보다 많습니다")
+        }
+        CarriedItems => format!("BN 생존자의 소지품이 {n}개보다 많습니다"),
+        Objects => format!("BN 월드의 물품 묶음이 {n}개보다 많습니다"),
+        Vehicles => format!("BN 월드의 차량이 {n}대보다 많습니다"),
+        Residents => format!("BN 월드의 주민이 {n}명보다 많습니다"),
+        Monsters => format!("BN 월드의 몬스터가 {n}마리보다 많습니다"),
     }
 }
 
