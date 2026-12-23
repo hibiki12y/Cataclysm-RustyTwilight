@@ -504,6 +504,13 @@ impl<'a> Mission<'a> {
             .item_kind(&r.kind)
             .and_then(|kind| world.gun_damage_limit(kind))
             .map_or(0, |max| i64::from(max) * 1000);
+        // A kit with charges of its own pays from itself, another one from a
+        // cell that fits it.
+        let own = world
+            .map()
+            .catalog()
+            .item_definition(&repair.kit)
+            .is_some_and(|d| d.tool_capacity > 0);
         // One power holder and one reusable kit, and nothing is used up.
         let paid = match r.consumption.tools.as_slice() {
             [t] => {
@@ -512,7 +519,11 @@ impl<'a> Mission<'a> {
                     && t.id != 0
                     && t.holder.is_none()
                     && !t.recoverable
-                    && recipes.gun_kit_takes(&repair.kit, &t.kind)
+                    && if own {
+                        t.kind == repair.kit && r.consumption.reusable.contains(&t.id)
+                    } else {
+                        recipes.gun_kit_takes(&repair.kit, &t.kind)
+                    }
                     && held.map_or(true, |it| world.item_id(it.kind) == t.kind)
             }
             _ => false,

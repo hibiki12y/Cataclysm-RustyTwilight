@@ -604,7 +604,8 @@ impl Session<'_> {
             }
             (_, Some(_)) => bail!("select a destination container"),
             ('l', None) if world.gun_maintenance_enabled() && !self.mission.phase.finished() => {
-                let mut id = selected()?.id;
+                let shown = selected()?.id;
+                let mut id = shown;
                 if world.gun_maintenance_options(id).is_empty() {
                     if let Some(gun) = world.gun_to_clean(id) {
                         id = gun;
@@ -625,7 +626,7 @@ impl Session<'_> {
                     .0
                     .clone();
                 // Another gun than the selected tool may not match the search.
-                if self.menu.id != Some(id) {
+                if id != shown {
                     self.menu.filter.clear();
                 }
                 self.menu.id = Some(id);

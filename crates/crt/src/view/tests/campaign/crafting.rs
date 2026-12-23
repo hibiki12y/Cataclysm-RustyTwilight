@@ -897,6 +897,58 @@ fn a_forged_cleaning_report_is_refused() {
     assert!(!accepts(&game, forged));
 }
 
+/// A kit with charges of its own, as the furniture kits of the data and the
+/// kits of some mods, pays from itself. The finished repair must pass the
+/// check that the checkpoint loader runs, and no other holder may.
+#[test]
+fn gun_repair_paid_from_the_kits_own_charges_loads() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":2},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000},
+        "inv":[{"typeid":"fake_gridsmallgunkit","charges":1000}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.m").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    let kit = report.consumption.tools[0].id;
+    assert_eq!(report.consumption.reusable, [kit].into());
+    assert!(accepts(&game, report.clone()));
+    let mut forged = report;
+    forged.consumption.tools[0].id = kit + 1000;
+    assert!(!accepts(&game, forged));
+}
+
+/// Opening the fault list of the selected gun keeps the search, so that the
+/// list behind it is the one that the player left.
+#[test]
+fn a_gun_opened_from_a_search_keeps_the_search() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"}},
+        "inv":[{"typeid":"pipe_cleaner"}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.l").unwrap();
+    assert!(game.menu.maintenance.is_some());
+    assert_eq!(game.menu.filter, "m4a1");
+}
+
 /// The paid record of a kit repair names a cell that fits and one kit.
 #[test]
 fn a_forged_gun_repair_payment_is_refused() {
@@ -929,7 +981,13 @@ fn a_forged_gun_repair_payment_is_refused() {
             r.consumption.reusable = [holder].into();
         },
     ];
-    for (n, forge) in forgeries.iter().enumerate() {
+    // A kit without charges of its own never pays from itself.
+    let own: fn(&mut crt_core::crafting::WorkReport) = |r| {
+        let kit = *r.consumption.reusable.first().unwrap();
+        r.consumption.tools[0].id = kit;
+        r.consumption.tools[0].kind = "large_repairkit".into();
+    };
+    for (n, forge) in forgeries.iter().chain([&own]).enumerate() {
         let mut forged = report.clone();
         forge(&mut forged);
         assert!(!accepts(&game, forged), "forgery {n}");
