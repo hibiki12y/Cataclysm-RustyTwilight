@@ -86,8 +86,7 @@ impl World<'_> {
                     .max(gun_cost)
                     .max(special_cost)
                     .saturating_add(daze)
-                    .max(gait.own)
-                    .saturating_add(gait.pushed);
+                    .max(gait);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

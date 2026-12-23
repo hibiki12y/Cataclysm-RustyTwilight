@@ -343,6 +343,7 @@ impl World<'_> {
                 }
                 let damage = self.roll_melee_dice(stats);
                 self.hurt_npc(id, damage);
+                self.start_retreat(slot, now);
                 continue;
             }
             let typed_attack = self.combat_enabled()
@@ -383,6 +384,12 @@ impl World<'_> {
                 }
                 continue;
             }
+            // Only an individual has some of these flags, such as a trained or
+            // imported one.
+            let rooted = gait
+                && ["IMMOBILE", "RIDEABLE_MECH"]
+                    .iter()
+                    .any(|flag| self.gait_flag(&self.zombies[index], flag));
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
@@ -402,12 +409,14 @@ impl World<'_> {
                 }
             }
             if matches!(attitude, MonsterAttitude::Ignore | MonsterAttitude::Friend)
-                || zombie.definition.is_some_and(|def| {
-                    def.flags.contains("IMMOBILE")
-                        || def.flags.contains("RIDEABLE_MECH")
-                        || (def.flags.contains("STATIONARY")
-                            && (distance != 1 || attitude != MonsterAttitude::Attack))
-                })
+                || rooted
+                || !gait
+                    && zombie.definition.is_some_and(|def| {
+                        def.flags.contains("IMMOBILE")
+                            || def.flags.contains("RIDEABLE_MECH")
+                            || (def.flags.contains("STATIONARY")
+                                && (distance != 1 || attitude != MonsterAttitude::Attack))
+                    })
             {
                 zombie.last_seen = None;
                 if gait && attitude == MonsterAttitude::Ignore {

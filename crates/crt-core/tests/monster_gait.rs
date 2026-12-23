@@ -2,8 +2,8 @@
 //! pushes, footsteps and dangerous fields. Each game has one row or a small
 //! yard, and monsters of speed 100 gain 100 moves in each second.
 use crt_core::{
-    Action, Calendar, Catalog, FieldKind, MapSpec, MonsterAttitude, Point, Survivor, Wave, World,
-    WorldSnapshot,
+    community::CommunityCatalog, Action, Calendar, Catalog, FieldKind, MapSpec, MonsterAttitude,
+    Point, Survivor, Wave, World, WorldSnapshot,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -54,8 +54,23 @@ fn data() -> &'static Catalog {
             monster("post", &[], json!({"speed":0,"melee_dice":1,"melee_dice_sides":1})),
             monster("loud", &["LOUDMOVES"], json!({})),
             monster("planner", &[], json!({"path_settings":{"max_dist":20}})),
+            monster(
+                "porter",
+                &["CAN_OPEN_DOORS"],
+                json!({"path_settings":{"max_dist":20,"allow_open_doors":true}}),
+            ),
+            monster("rooted", &["CAN_OPEN_DOORS", "STATIONARY"], json!({})),
+            monster("stake", &["IMMOBILE"], json!({"speed":0})),
             monster("careful", &["PATH_AVOID_FIRE"], json!({})),
         ];
+        rows.push(json!({"type":"terrain","id":"t_window","name":"window","move_cost":0,
+            "symbol":"\"","open":"t_door_o"}));
+        rows.push(json!({"type":"furniture","id":"f_gate","name":"gate","move_cost_mod":-10,
+            "required_str":-1,"symbol":"G","open":"f_gate_o"}));
+        rows.push(json!({"type":"furniture","id":"f_gate_o","name":"open gate",
+            "move_cost_mod":0,"required_str":-1,"symbol":"g","close":"f_gate"}));
+        rows.push(json!({"type":"mutation","id":"GOODHEARING","name":"good hearing",
+            "points":1,"hearing_modifier":1.5}));
         rows.push(json!({"type":"MONSTER","id":"sleeper","hp":100,"speed":100,"aggression":0,
             "morale":100,"melee_dice":1,"melee_dice_sides":1,"flags":[]}));
         Catalog::from_json(&Value::from(rows).to_string()).unwrap()
@@ -65,7 +80,7 @@ fn data() -> &'static Catalog {
 fn spec(rows: &[&str]) -> MapSpec {
     serde_json::from_value(json!({"rows":rows,"fill_ter":"t_dirt","terrain":{
         "#":"t_wall","F":"t_chainfence","T":"t_tree","+":"t_door_c","L":"t_door_locked",
-        "_":"t_floor","|":"t_screen"}}))
+        "_":"t_floor","|":"t_screen","W":"t_window"},"furniture":{"G":"f_gate"}}))
     .unwrap()
 }
 
@@ -234,6 +249,8 @@ fn a_pusher_clears_its_way_and_pays_twice() {
         if at(&w, 1) == p(5, 1) {
             trampled += 1;
             assert_eq!(debt, 0);
+            // The victim pays the 100 of the square that it left.
+            assert_eq!(w.monsters()[1].move_debt_hundredths(), 100 * 100);
         } else {
             moved += 1;
             assert_eq!(debt, 100 * 100);
@@ -408,6 +425,24 @@ fn forged_movement_state_is_refused() {
         );
         assert_eq!(save(&target), before);
     }
+    let rows = ["...|...."];
+    let start = [(p(6, 0), "loud")];
+    let mut w = game(&rows, p(0, 0), &start);
+    w.emit_sound(p(0, 0), 200).unwrap();
+    w.advance_time(100).unwrap();
+    let good = save(&w);
+    for (key, value) in [("heard", json!(0)), ("at", json!(101))] {
+        let mut wrong = good.clone();
+        wrong
+            .pointer_mut("/senses/zones/valley/steps/0")
+            .expect("a heard step")[key] = value;
+        let wrong: WorldSnapshot = serde_json::from_value(wrong).unwrap();
+        let mut target = game(&rows, p(0, 0), &start);
+        assert!(
+            target.restore_snapshot(&wrong, |_| unreachable!()).is_err(),
+            "{key}"
+        );
+    }
 }
 
 /// A campaign without the wave keeps the plain pursuit: the fence stops the
@@ -423,4 +458,173 @@ fn earlier_campaigns_do_not_change() {
     w.advance_time(300).unwrap();
     assert_eq!(at(&w, 0), p(1, 0));
     assert!(save(&w)["zones"][0]["monsters"][0]["timers"]["state"].is_null());
+}
+
+/// BN charges the victim of every trample, an immobile one too, and sets no
+/// bound on what pushes add up to (monmove.cpp 2825-2840). In a corridor the
+/// victim beside the survivor cannot be moved aside, so the two swap and the
+/// victim owes the 100 moves of its square. A save with that debt, or with
+/// the debt of several pushes, loads.
+#[test]
+fn the_debt_of_pushes_survives_a_save() {
+    let rows = ["#########", ".........", "#########"];
+    let start = [(p(2, 1), "pusher"), (p(1, 1), "stake")];
+    let w = (0..60)
+        .find_map(|seed| {
+            let mut w = bare(&rows, p(0, 1), Some(Wave::CURRENT));
+            w.seed_combat(seed);
+            for (at, id) in start {
+                w.spawn_monster(at, id).unwrap();
+            }
+            w.advance_time(100).unwrap();
+            (at(&w, 0) == p(1, 1)).then_some(w)
+        })
+        .expect("some seed tramples");
+    assert_eq!(w.monsters()[1].move_debt_hundredths(), 100 * 100);
+    let mut saved = save(&w);
+    assert_eq!(save(&load(&rows, p(0, 1), &start, &saved)), saved);
+    saved["zones"][0]["monsters"][1]["timers"]["pet_push_debt"] = json!(80_000);
+    assert_eq!(save(&load(&rows, p(0, 1), &start, &saved)), saved);
+}
+
+/// A pusher whose push succeeds pays for it even if the square stays taken:
+/// the monster before it pushed on into an immobile one, which does not move
+/// (monmove.cpp 2788-2799).
+#[test]
+fn a_push_down_a_chain_is_paid_although_nobody_moves() {
+    let rows = ["#########", ".........", "#########"];
+    let mut paid = 0;
+    for seed in 0..200 {
+        let mut w = bare(&rows, p(0, 1), Some(Wave::CURRENT));
+        w.seed_combat(seed);
+        w.spawn_monster(p(5, 1), "pusher").unwrap();
+        w.spawn_monster(p(4, 1), "pusher").unwrap();
+        w.spawn_monster(p(3, 1), "stake").unwrap();
+        w.advance_time(100).unwrap();
+        if at(&w, 0) == p(5, 1) && at(&w, 1) == p(4, 1) && at(&w, 2) == p(3, 1) {
+            paid += u32::from(w.monsters()[0].move_debt_hundredths() > 0);
+        }
+    }
+    assert!(paid > 0);
+}
+
+/// A blow at a resident starts the flight as one at the survivor does
+/// (monster.cpp 2629-2631). The biter stands beside the resident only.
+#[test]
+fn a_biter_keeps_away_from_a_resident_too() {
+    let people = json!([
+        {"type":"faction","id":"gang","name":"gang","likes_u":0,"respects_u":0,
+            "relations":{"your_followers":{"kill on sight":true}}},
+        {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+        {"type":"npc","id":"thug","name_suffix":"thug","class":"helper","faction":"gang"}
+    ]);
+    let people: &'static CommunityCatalog = Box::leak(Box::new(
+        CommunityCatalog::from_json(&people.to_string()).unwrap(),
+    ));
+    let mut w = bare(&["......"], p(0, 0), Some(Wave::CURRENT));
+    w.enable_community(people).unwrap();
+    w.spawn_npc("thug", p(1, 0)).unwrap();
+    w.spawn_monster(p(2, 0), "biter").unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters()[0].retreat_until(), Some(600));
+}
+
+/// Windows and furniture doors open like doors. A stationary monster opens
+/// them too: BN bars it from walking only (monmove.cpp 1455-1472).
+#[test]
+fn windows_gates_and_stationary_openers() {
+    for (rows, id, x) in [
+        (".....W...", "opener", 6),
+        (".....G...", "opener", 6),
+        (".....+...", "rooted", 6),
+    ] {
+        let mut w = game(&[rows], p(0, 0), &[(p(x, 0), id)]);
+        for _ in 0..3 {
+            w.emit_sound(p(0, 0), 200).unwrap();
+            w.advance_time(100).unwrap();
+        }
+        let cell = w.map().at(p(5, 0)).unwrap();
+        assert!(cell.move_cost().is_some(), "{rows} {id}");
+        assert_eq!(at(&w, 0).x < 6, id == "opener", "{rows} {id}");
+    }
+}
+
+/// A planner does not count on a door that opens from the inside only
+/// (pathfinding.cpp 803-814). It takes the open way round instead.
+#[test]
+fn a_planner_outside_goes_round_a_locked_door() {
+    let rows = [".....L.....", ".....#.....", ".....#.....", "..........."];
+    let mut w = game(&rows, p(0, 0), &[(p(8, 0), "porter")]);
+    let mut passed = false;
+    for _ in 0..40 {
+        w.emit_sound(p(2, 0), 200).unwrap();
+        w.advance_time(100).unwrap();
+        passed |= at(&w, 0).x < 5;
+    }
+    assert!(passed);
+}
+
+/// A planned way stays while another monster stands in it, and is planned
+/// again at once when its next square is no longer beside the monster (BN
+/// monmove.cpp 1232-1238, 1731-1747). Both states are saved.
+#[test]
+fn a_route_outlives_an_interruption() {
+    let rows = [".....#.....", ".....#.....", ".....#.....", "..........."];
+    let goal = |w: &mut World<'static>, steps| {
+        for _ in 0..steps {
+            w.emit_sound(p(2, 0), 200).unwrap();
+            w.advance_time(100).unwrap();
+        }
+    };
+    let route = "/zones/0/monsters/0/timers/state/route";
+
+    let start = [(p(8, 0), "planner"), (p(5, 3), "stake")];
+    let mut w = game(&rows, p(0, 0), &start);
+    goal(&mut w, 12);
+    let saved = save(&w);
+    let squares = saved.pointer(route).unwrap()["squares"].as_array().unwrap();
+    assert!(!squares.is_empty());
+    assert_eq!(save(&load(&rows, p(0, 0), &start, &saved)), saved);
+
+    let start = [(p(8, 0), "planner")];
+    let mut w = game(&rows, p(0, 0), &start);
+    goal(&mut w, 3);
+    let mut saved = save(&w);
+    let squares = saved.pointer_mut(route).unwrap()["squares"]
+        .as_array_mut()
+        .unwrap();
+    assert!(squares.len() > 2);
+    squares.drain(..2);
+    let mut w = load(&rows, p(0, 0), &start, &saved);
+    let mut passed = false;
+    for _ in 0..30 {
+        goal(&mut w, 1);
+        passed |= at(&w, 0).x < 5;
+    }
+    assert!(passed);
+}
+
+/// A step has a volume of 50, or 60 with LOUDMOVES, and every square takes 3.
+/// Twelve squares away only the loud one passes the threshold, or the plain
+/// one with good hearing.
+#[test]
+fn loud_steps_and_good_ears_carry_further() {
+    let rows = ["...|.........."];
+    for (id, good_ears, marks) in [
+        ("walker", false, 0),
+        ("loud", false, 1),
+        ("walker", true, 1),
+    ] {
+        let mut w = game(&rows, p(0, 0), &[(p(13, 0), id)]);
+        if good_ears {
+            w.enable_needs().unwrap();
+            w.enable_mutations(&["GOODHEARING"]).unwrap();
+            w.enable_mutation_progression().unwrap();
+            assert_eq!(w.mutation_modifiers().hearing_modifier, 1.5);
+        }
+        w.emit_sound(p(0, 0), 200).unwrap();
+        w.advance_time(100).unwrap();
+        assert_eq!(at(&w, 0), p(12, 0));
+        assert_eq!(w.footfalls().count(), marks, "{id} {good_ears}");
+    }
 }

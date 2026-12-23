@@ -36,6 +36,8 @@ mod salt {
 enum Step {
     /// Nothing to try: a planned route or a stumble.
     Idle,
+    /// The planned way no longer starts beside the monster.
+    Stale,
     Walk(Point, u32),
     Door(Point),
     Bash(Point),
@@ -85,13 +87,6 @@ fn stability(actor: &Monster<'_>, size: i16, stunned: bool, rolls: &mut Random) 
         total -= 1 + rolls.below(5) as i32;
     }
     total
-}
-
-/// Bounds of a saved move balance, in hundredths of a move.
-#[derive(Default)]
-pub(in crate::world) struct GaitDebt {
-    pub(in crate::world) own: u64,
-    pub(in crate::world) pushed: u64,
 }
 
 impl<'a> World<'a> {
@@ -319,8 +314,7 @@ impl<'a> World<'a> {
                 toward(next),
                 squares.last().is_some_and(|&p| toward(p) == goal),
             ),
-            // The route no longer starts beside the monster.
-            Some(_) => return Step::Idle,
+            Some(_) => return Step::Stale,
         };
         let d = (
             destination.0 - i32::from(origin.x),
@@ -390,15 +384,15 @@ impl<'a> World<'a> {
         true
     }
 
-    /// The legacy planner of BN: the shortest sum from the goal back to the
-    /// monster. None if the species cannot reach it by plan.
+    /// BN's default planner with its weights: the shortest sum from the goal
+    /// back to the monster. None if the species cannot reach it by plan.
     fn plan_route(&self, index: usize, goal: Point) -> Option<Vec<Point>> {
         let actor = &self.zombies[index];
         let def = self.gait_definition(actor)?;
         let path = def.path;
         let origin = actor.position;
         let (dx, dy) = gap(origin, goal);
-        if origin == goal || f64::from(dx * dx + dy * dy).sqrt() > f64::from(path.max_dist) {
+        if origin == goal || f64::from(dx).hypot(f64::from(dy)) > f64::from(path.max_dist) {
             return None;
         }
         let speed = u64::from(actor.stats.speed.max(1));
@@ -413,8 +407,8 @@ impl<'a> World<'a> {
             || !attacking && (flag("PATH_AVOID_DANGER_1") || flag("PATH_AVOID_DANGER_2"));
         let avoid_traps = path.avoid_traps || flag("PATH_AVOID_DANGER_2") && flag("SEES");
         let strength = path.bash_strength.unwrap_or(def.bashing_strength());
-        // The price of entering `p` beside the price of the square before it.
-        let enter = |p: Point| -> Option<u64> {
+        // The price of entering `p` from `from`, beside the price of `from`.
+        let enter = |p: Point, from: Point| -> Option<u64> {
             let cell = self.map.resident(p)?;
             if p != origin
                 && (!gait.flies && !self.map.supported(cell)
@@ -429,7 +423,7 @@ impl<'a> World<'a> {
                 } else {
                     0
                 }),
-                None if path.allow_open_doors && self.map.opens(p) => Some(200 * speed),
+                None if path.allow_open_doors && self.map.opens(p, from) => Some(200 * speed),
                 None if flag("CLIMBS") && has_flag(cell, "CLIMBABLE") => Some(300 * speed),
                 None => {
                     let bash = cell.furniture.unwrap_or(cell.terrain).site.bash.as_ref()?;
@@ -464,11 +458,11 @@ impl<'a> World<'a> {
             if at == origin {
                 break;
             }
-            let Some(extra) = enter(at) else {
-                continue;
-            };
             for dir in Direction::ALL {
                 let Some(from) = at.neighbor(dir).filter(|&p| self.map.at(p).is_some()) else {
+                    continue;
+                };
+                let Some(extra) = enter(at, from) else {
                     continue;
                 };
                 let total = sum + step(from, at) + extra;
@@ -490,7 +484,7 @@ impl<'a> World<'a> {
                 .find(|&next| {
                     self.map.at(next).is_some()
                         && best[slot(next)] != u64::MAX
-                        && enter(next).is_some_and(|extra| {
+                        && enter(next, at).is_some_and(|extra| {
                             best[slot(next)] + step(at, next) + extra == best[slot(at)]
                         })
                 })?;
@@ -544,7 +538,16 @@ impl<'a> World<'a> {
             .route
             .as_ref()
             .is_some_and(|r| r.asked);
-        if let (Step::Idle, true, Some(goal_square)) = (step, asked, on_map) {
+        // An action without a step answers a request for a way. A way that
+        // was lost is planned again at once. Any other way is kept while
+        // something is in it.
+        let stale = matches!(step, Step::Stale);
+        let replan = stale || asked && matches!(step, Step::Idle);
+        if stale {
+            self.drop_route(index);
+            step = Step::Idle;
+        }
+        if let (true, Some(goal_square)) = (replan, on_map) {
             let way = self.plan_route(index, goal_square);
             let route = self.zombies[index]
                 .timers
@@ -558,6 +561,10 @@ impl<'a> World<'a> {
             }
         }
         match step {
+            // BN's stationary monster acts in every way but walking.
+            Step::Walk(..) if self.gait_flag(&self.zombies[index], "STATIONARY") => {
+                return self.zombies[index].spend(MOVES_PER_TURN);
+            }
             Step::Walk(p, cost) => {
                 if !self.zombies[index].spend(cost) {
                     return false;
@@ -592,12 +599,13 @@ impl<'a> World<'a> {
                 }
             }
             Step::Fail => return self.action_failed(index),
-            Step::Idle => {
+            Step::Idle | Step::Stale => {
                 if !self.zombies[index].spend(MOVES_PER_TURN) {
                     return false;
                 }
-                self.drop_route(index);
-                self.wander_step(index, now);
+                if self.may_stumble(index) {
+                    self.wander_step(index, now);
+                }
             }
         }
         true
@@ -621,6 +629,7 @@ impl<'a> World<'a> {
         if other.webbed() > 0
             || other.down_until() > now
             || other.leash_state().tied
+            || other.bound().is_some()
             || self.gait_cost(pusher, origin, at, now).is_none()
         {
             return false;
@@ -680,6 +689,11 @@ impl<'a> World<'a> {
             if roll < 0 {
                 continue;
             }
+            // Before the monsters: a ridden animal shares the survivor's
+            // square and is never pushed.
+            if dest == self.player || self.npc_at(dest).is_some() {
+                continue;
+            }
             if self.zombies.iter().any(|m| m.position == dest) {
                 let Some(v) = self.monster_index(victim_slot) else {
                     return false;
@@ -688,7 +702,9 @@ impl<'a> World<'a> {
                     return false;
                 }
                 if let Some(i) = self.monster_index(pusher_slot) {
-                    if !self.zombies.iter().any(|m| m.position == at) {
+                    if self.zombies.iter().any(|m| m.position == at) {
+                        self.zombies[i].charge_moves(price);
+                    } else {
                         self.shove_forward(i, at, price, now);
                     }
                 }
@@ -696,9 +712,6 @@ impl<'a> World<'a> {
                     self.zombies[v].charge_moves(50 * u32::from(mc));
                 }
                 return true;
-            }
-            if dest == self.player || self.npc_at(dest).is_some() {
-                continue;
             }
             if self.gait_flag(&self.zombies[victim], "IMMOBILE") {
                 return true;
@@ -739,37 +752,18 @@ impl<'a> World<'a> {
     }
 
     /// The most a monster may owe for the movement rules, in hundredths of a
-    /// move: for its own push or crossing, and on top of that as the victim of
-    /// a push. A push costs a step and at most 200 moves or 50 times the cost
-    /// of the square. An immobile monster is never charged.
-    pub(in crate::world) fn gait_debt_limit(&self, m: &Monster<'_>) -> GaitDebt {
-        if !self.in_wave(gates::COMBAT_MONSTER_GAIT) || self.gait_flag(m, "IMMOBILE") {
-            return GaitDebt::default();
-        }
-        let beside = (-1..=1)
-            .flat_map(|y| (-1..=1).map(move |x| (x, y)))
-            .filter_map(|step| offset(m.position, step))
-            .filter_map(|p| self.map.at(p)?.move_cost())
-            .max()
-            .unwrap_or(0)
-            .max(2);
-        let square = u64::from(beside) * 50;
-        let scale = u64::from(MOVES_PER_TURN);
-        let own = if self.gait_flag(m, "PUSH_MON") {
-            square + square.max(200)
+    /// move. BN sets no bound, and pushes can add up: every pusher may charge
+    /// the same victim again, an immobile one included. So with them only the
+    /// limit by elapsed time holds. Without them only a crossing owes.
+    pub(in crate::world) fn gait_debt_limit(&self, m: &Monster<'_>) -> u64 {
+        if !self.in_wave(gates::COMBAT_MONSTER_GAIT) {
+            0
+        } else if self.advanced_tactics_enabled() {
+            u64::MAX
         } else if self.gait_flag(m, "CLIMBS") || self.gait_flag(m, "FLIES") {
-            150
+            150 * u64::from(MOVES_PER_TURN)
         } else {
             0
-        };
-        let pushed = self
-            .map
-            .catalog()
-            .monster_definitions()
-            .any(|d| d.flags.contains("PUSH_MON"));
-        GaitDebt {
-            own: own * scale,
-            pushed: if pushed { square * scale } else { 0 },
         }
     }
 
@@ -1027,9 +1021,13 @@ impl<'a> World<'a> {
 }
 
 impl Map<'_> {
-    /// Whether opening the door on `p`, stage by stage, ever lets one through.
-    fn opens(&self, p: Point) -> bool {
+    /// Whether opening the door on `p`, stage by stage, ever lets one through
+    /// who stands on `from`.
+    fn opens(&self, p: Point, from: Point) -> bool {
         let mut cell = self.at(p);
+        if cell.is_some_and(|c| has_flag(c, "OPENCLOSE_INSIDE")) && self.outside(from) {
+            return false;
+        }
         for _ in 0..3 {
             cell = cell.and_then(|c| self.door_transition(c, true));
             if cell.is_some_and(|c| c.move_cost().is_some()) {
@@ -1046,8 +1044,26 @@ impl Map<'_> {
         }
         match self.overhead_at(p) {
             Some(above) => above.terrain.flags.contains("NO_FLOOR"),
-            None => self.elevation() >= 0 && self.admits_daylight(p),
+            None => self.elevation() >= 0 && self.open_sky(p),
         }
+    }
+
+    /// Whether `p` itself is open above. An imported map saved for each square
+    /// whether any of the nine above it is open. A square is open only if all
+    /// nine around it say so, which gives a straight roof edge back.
+    fn open_sky(&self, p: Point) -> bool {
+        let saved = |q: Point| {
+            self.native
+                .as_ref()
+                .is_some_and(|n| n.sky.contains_key(&(q.x / 12, q.y / 12)))
+        };
+        self.admits_daylight(p)
+            && (!saved(p)
+                || (-1..=1)
+                    .flat_map(|y| (-1..=1).map(move |x| (x, y)))
+                    .filter_map(|step| offset(p, step))
+                    .filter(|&q| self.at(q).is_some() && saved(q))
+                    .all(|q| self.admits_daylight(q)))
     }
 
     /// BN's !is_outside, inverted: a square is outside if any of the nine
@@ -1069,14 +1085,137 @@ impl Map<'_> {
     }
 
     /// Where a monster may be in a game with these rules, whatever its
-    /// species: on the ground, on an obstacle that can be climbed, or inside
-    /// ground that can be burrowed.
+    /// species: on an open square, over one without floor where fliers go, on
+    /// an obstacle that can be climbed, or inside ground that can be burrowed.
     pub(in crate::world) fn perch(&self, p: Point) -> bool {
         self.resident(p).is_some_and(|cell| {
-            self.supported(cell)
-                && (cell.move_cost().is_some()
-                    || has_flag(cell, "CLIMBABLE") && self.open_above(p)
-                    || has_flag(cell, "BURROWABLE"))
+            cell.move_cost().is_some()
+                || has_flag(cell, "CLIMBABLE") && self.open_above(p)
+                || has_flag(cell, "BURROWABLE")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{map::NativeFloor, Catalog, MapSpec, Survivor, Wave};
+    use serde_json::{json, Value};
+    use std::sync::{Arc, OnceLock};
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let monster = |id: &str, flags: &[&str]| {
+                json!({"type":"MONSTER","id":id,"hp":100,"speed":100,"aggression":100,
+                    "morale":100,"vision_day":20,"vision_night":20,"melee_dice":1,
+                    "melee_dice_sides":1,"flags":flags})
+            };
+            let rows = json!([
+                {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".",
+                    "flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"t_open_air","name":"open air","move_cost":2,
+                    "symbol":" ","flags":["TRANSPARENT","NO_FLOOR"]},
+                {"type":"terrain","id":"t_roofed","name":"roofed","move_cost":2,"symbol":"_",
+                    "roof":"t_dirt"},
+                monster("flier", &["FLIES", "SEES", "HEARS"]),
+                monster("pusher", &["PUSH_MON", "SEES"]),
+                monster("steed", &[]),
+            ]);
+            Catalog::from_json(&Value::from(rows).to_string()).unwrap()
+        })
+    }
+
+    fn map(rows: &[&str]) -> Map<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":"t_dirt",
+            "terrain":{"o":"t_open_air","_":"t_roofed"}}))
+        .unwrap();
+        spec.build(data()).unwrap()
+    }
+
+    fn game(map: Map<'static>) -> World<'static> {
+        let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.seed_combat(7);
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w
+    }
+
+    /// On an upper floor open air has no floor. A flier may cross it, so a
+    /// save taken while it is there must load.
+    #[test]
+    fn a_flier_over_open_air_can_be_saved() {
+        let make = || {
+            let mut upper = map(&["..ooo..."]);
+            upper.set_elevation(1);
+            let mut w = game(upper);
+            w.spawn_monster(Point { x: 6, y: 0 }, "flier").unwrap();
+            w
+        };
+        let mut w = make();
+        w.zombies[0].position = Point { x: 3, y: 0 };
+        let saved = w.snapshot().unwrap();
+        let mut copy = make();
+        copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert_eq!(copy.zombies[0].position, Point { x: 3, y: 0 });
+    }
+
+    /// A ridden animal shares the square of the survivor. A chain of pushes
+    /// must not move it from there.
+    #[test]
+    fn a_chain_of_pushes_stops_at_the_survivor() {
+        for seed in 0..200 {
+            let mut w = game(map(&["....."]));
+            w.seed_combat(seed);
+            for (x, id) in [(3, "pusher"), (2, "pusher"), (1, "steed")] {
+                w.spawn_monster(Point { x, y: 0 }, id).unwrap();
+            }
+            w.zombies[2].position = w.player;
+            w.zombies[1].position = Point { x: 1, y: 0 };
+            w.zombies[0].position = Point { x: 2, y: 0 };
+            w.shove(0, Point { x: 1, y: 0 }, 0, 0, 100);
+            let steed = w.zombies.iter().find(|m| m.kind.id() == "steed");
+            assert_eq!(steed.unwrap().position, w.player, "{seed}");
+        }
+    }
+
+    /// BN pushes nobody who cannot move, a netted monster included
+    /// (effect.cpp 1284-1295).
+    #[test]
+    fn a_tied_monster_is_not_pushed() {
+        for seed in 0..100 {
+            let mut w = game(map(&[".....", "....."]));
+            w.seed_combat(seed);
+            for (x, id) in [(3, "pusher"), (2, "steed")] {
+                w.spawn_monster(Point { x, y: 0 }, id).unwrap();
+            }
+            w.zombies[1].timers.state.conditions =
+                serde_json::from_value(json!({"tied":"net","rules":0})).unwrap();
+            assert!(!w.shove(0, Point { x: 2, y: 0 }, 0, 0, 100), "{seed}");
+            assert_eq!(w.zombies[1].position, Point { x: 2, y: 0 }, "{seed}");
+        }
+    }
+
+    /// An imported map saved for each square only whether one of the nine
+    /// above it is open. Below a straight roof edge that must not count the
+    /// covered square as open, because BN looks at the one square above.
+    #[test]
+    fn a_square_under_a_roof_edge_is_covered() {
+        let mut m = map(&["......", "......", "......"]);
+        // Open sky over x 0..=2, a roof from x 3: the spread mask reaches 3.
+        let row = 0b0000_0000_1111;
+        m.native = Some(Arc::new(NativeFloor {
+            origin: [0; 3],
+            saved: 1,
+            connections: [0; 6],
+            offsets: Default::default(),
+            sky: [((0, 0), [row; 12])].into(),
+        }));
+        assert!(m.open_above(Point { x: 2, y: 1 }));
+        assert!(!m.open_above(Point { x: 3, y: 1 }));
     }
 }

@@ -172,7 +172,7 @@ pub(super) fn closer(d: (i32, i32)) -> Vec<(i32, i32)> {
 }
 
 fn length(x: i32, y: i32) -> f64 {
-    f64::from(x * x + y * y).sqrt()
+    f64::from(x).hypot(f64::from(y))
 }
 
 /// The candidate loop of decide_action over offsets from the monster. `d` is
@@ -267,5 +267,13 @@ mod tests {
         assert_eq!(bash_rating(11, 10, 30), 1);
         assert_eq!(bash_rating(20, 10, 30), 5);
         assert_eq!(bash_rating(30, 10, 30), 10);
+    }
+
+    /// Mapgen allows maps 65535 squares wide. Squaring such an offset in i32
+    /// overflows.
+    #[test]
+    fn far_destinations_do_not_overflow() {
+        let row = [((1, 0), Choice::Free)];
+        assert_eq!(choose(&row, (65_534, 0), false, false, || true), Some(0));
     }
 }

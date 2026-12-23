@@ -1376,12 +1376,6 @@ impl NativeMonster {
         actor.timers.friendly_until = self
             .temporary_friendship
             .map(|n| u64::from(n) * u64::from(MOVES_PER_TURN));
-        if let Some(movement) = self.gait {
-            movement.apply(
-                actor,
-                def.flags.contains("CAN_DIG") || actor.has_monster_flag("CAN_DIG"),
-            );
-        }
         if !self.guns.is_empty()
             || (self.move_debt > 0
                 && self.gait.is_none()
@@ -1412,6 +1406,11 @@ impl NativeMonster {
             actor.held.clear();
         }
         actor.native = Some(std::sync::Arc::new(self.clone()));
+        // The individual flags of the record count, so it must be in place.
+        if let Some(movement) = self.gait {
+            let can_dig = actor.has_monster_flag("CAN_DIG");
+            movement.apply(actor, can_dig);
+        }
         Ok(())
     }
 
@@ -1462,7 +1461,10 @@ mod named_tests {
     }
 
     fn read(attack: &str, cooldown: i64, enabled: bool) -> (NativeMonster, BTreeSet<String>) {
-        let raw = json!({"special_attacks":{attack:{"cooldown":cooldown,"enabled":enabled}}});
+        read_raw(json!({"special_attacks":{attack:{"cooldown":cooldown,"enabled":enabled}}}))
+    }
+
+    fn read_raw(raw: Value) -> (NativeMonster, BTreeSet<String>) {
         let raw: RawMonster = serde_json::from_value(raw).unwrap();
         let mut warnings = BTreeSet::new();
         let mut inventory = Inventory {
@@ -1624,5 +1626,17 @@ mod named_tests {
         assert_eq!(rows, [(&"TEST_FUSE".to_owned(), &full)]);
         state.apply_spawn_form(def, data(), false);
         assert!(state.named.is_empty());
+    }
+
+    /// A monster can dig by a flag of its own only. Its saved `underwater`
+    /// then still means underground: BN counts individual flags
+    /// (monster.cpp 1591-1594, 1648-1650).
+    #[test]
+    fn an_individual_digger_stays_underground() {
+        let (state, _) = read_raw(json!({"underwater":true,"monster_flags":["CAN_DIG"]}));
+        let def = data().monster_definition("bomber").unwrap();
+        let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
+        state.apply(&mut actor, data()).unwrap();
+        assert!(actor.timers.state.buried.is_some());
     }
 }

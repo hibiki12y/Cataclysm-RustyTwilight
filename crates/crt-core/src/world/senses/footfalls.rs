@@ -46,13 +46,14 @@ impl World<'_> {
                 .map_or(0, |w| w.sound_attenuation),
         );
         let threshold = THRESHOLD[usize::from(self.elevation() < 0)];
+        let modifier = self.mutation_modifiers().hearing_modifier;
         // Every square on the way takes at least 3.
-        if u32::from(volume) <= u32::from(threshold) + 3 * u32::from(distance(source, self.player))
-        {
+        let at_most =
+            u32::from(volume).saturating_sub(3 * u32::from(distance(source, self.player)));
+        if (at_most as f32 * modifier) as u8 <= threshold {
             return;
         }
         let field = Signal::Sound.spread(&self.map, [(source, volume)]);
-        let modifier = self.mutation_modifiers().hearing_modifier;
         let heard = field
             .get(&self.player)
             .map_or(0, |&v| (f32::from(v) * modifier) as u8);
