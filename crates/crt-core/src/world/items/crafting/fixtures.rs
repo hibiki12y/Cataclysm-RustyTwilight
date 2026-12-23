@@ -351,8 +351,8 @@ impl<'a> World<'a> {
                     && b.kind == kind
                     && b.units() == 1
                     && b.damage == 0
-                    && self.items.provenance.get(id).is_none()
-                    && self.items.native_tags.get(id).is_none()
+                    && !self.items.provenance.contains_key(id)
+                    && !self.items.native_tags.contains_key(id)
             })
             .map(|(id, _)| id)
             .collect();
