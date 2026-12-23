@@ -436,14 +436,32 @@ impl View {
                     lines[4] = self.paint(RUST, line(&text));
                 }
             }
-            if world.passenger_only() {
+            if world.rider() && world.at_controls() {
+                lines.push(self.paint(
+                    AMBER,
+                    line(tr("B 운전대 잡기   L 조명", "B take the wheel   L lights")),
+                ));
+            } else if world.passenger_only() {
                 lines.push(self.paint(AMBER, line(tr("B 하차   L 조명", "B exit   L lights"))));
             } else {
+                // At the wheel one can also let go of it.
+                let lets_go = world.walks_aboard() && world.boarded_vehicle().is_some();
+                let cools = world.compartment_cooling_enabled() && !coolers.is_empty();
                 lines.extend([
                     self.paint(
                         AMBER,
                         line(
-                            if world.compartment_cooling_enabled() && !coolers.is_empty() {
+                            if lets_go && cools {
+                                tr(
+                                    "B 하차 E 시동 L 조명 J 냉장 0 운전대 놓기",
+                                    "B exit  E engine  L lights  J coolers  0 let go",
+                                )
+                            } else if lets_go {
+                                tr(
+                                    "B 하차   E 시동 전환   L 조명   0 운전대 놓기",
+                                    "B exit   E engine   L lights   0 let go",
+                                )
+                            } else if cools {
                                 tr(
                                     "B 승하차  E 시동  L 조명  J 냉장·냉동",
                                     "B board/exit  E engine  L lights  J coolers",
@@ -786,7 +804,25 @@ impl View {
                 lines.push(line(&format!("{} {amount}", tr("* 수량", "* amount"))));
             }
         }
-        if menu.blocked {
+        if menu.blocked && world.rider() && menu.input == Drive {
+            let moving = v.speed != 0;
+            let reason = match menu.refused {
+                Some('b') if moving => tr(
+                    "달리는 차량에서 내릴 수 없습니다.",
+                    "You cannot leave a moving vehicle.",
+                ),
+                Some('b') => tr(
+                    "시동을 끄기 전에는 내릴 수 없습니다.",
+                    "Stop the engine before you leave.",
+                ),
+                _ if !world.at_controls() => tr(
+                    "여기서는 운전할 수 없습니다. 운전대로 가십시오.",
+                    "You can't drive from here. You need controls.",
+                ),
+                _ => tr("먼저 B로 운전대를 잡으십시오.", "Take the wheel with B first."),
+            };
+            lines.push(self.paint(DANGER, line(reason)));
+        } else if menu.blocked {
             let burning = menu.input == Store
                 && menu
                     .items(world, v)

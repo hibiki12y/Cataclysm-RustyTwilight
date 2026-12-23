@@ -188,7 +188,9 @@ impl Vehicle {
 }
 
 impl World<'_> {
-    fn walks_aboard(&self) -> bool {
+    /// Whether this campaign lets one walk inside a vehicle and let go of
+    /// its wheel.
+    pub fn walks_aboard(&self) -> bool {
         self.in_wave(gates::VEH_ACCESS_SEATS)
     }
 

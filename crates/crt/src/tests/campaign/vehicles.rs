@@ -481,3 +481,92 @@ fn an_item_behind_a_slanted_wall_is_not_offered() {
         assert_eq!(frame.contains("[,] Nearby 1"), offered, "{frame}");
     }
 }
+
+/// A pedal vehicle with a second seat south of the saddle.
+fn at_a_tandem(rules: CampaignRules) -> Session<'static> {
+    let part = |id: &str, item: &str, dx: i32, dy: i32| json!({"id":id,"mount_dx":dx,"mount_dy":dy,"base":{"typeid":item}});
+    let car = json!([{"type":"none","posx":5,"posy":6,"faceDir":0,"parts":[
+        part("xlframe_vertical_2","xlframe",0,0), part("saddle_pedal","saddle",0,0),
+        part("foot_pedals","foot_crank",0,0), part("xlframe_vertical_2","xlframe",0,1),
+        part("seat","seat",0,1), part("xlframe_vertical_2","xlframe",1,0),
+        part("wheel_bicycle","wheel_bicycle",1,0), part("xlframe_vertical_2","xlframe",-1,0),
+        part("wheel_bicycle_rear","wheel_bicycle",-1,0)
+    ]}]);
+    parked_vehicles(rules, 43200, json!([]), car)
+}
+
+/// Let go of a rolling vehicle, walk to the other seat, wait and take the
+/// wheel again, all by keys. Why: the rider's keys are those of the map, and
+/// recorded games must replay them. How: a checkpoint after each step, a replay
+/// of the recorded commands, and the screens in both languages and sizes.
+#[test]
+fn a_rider_walks_and_takes_the_wheel_by_keys() {
+    let mut game = at_a_tandem(CampaignRules::default());
+    let start = game.mission.clone();
+    game.replay("$b$e$w$w").unwrap();
+    assert_eq!(game.mission.world.vehicle(1).unwrap().speed, 2);
+    let before = game.mission.world.elapsed_moves();
+    game.replay("$0").unwrap();
+    assert!(game.commands().ends_with("$0"));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.mission.world.rider());
+    panel(
+        &game,
+        &[("계속 굴러갑니다", "The vehicle rolls on")],
+    );
+    let mut game = resume(&game);
+    panel(&game, &[("이동키 걷기", "Arrows walk")]);
+    for key in ['~', '[', '|', '>', '_'] {
+        assert!(game.key(key).is_err(), "{key}");
+    }
+    game.replay("2").unwrap();
+    assert_eq!(game.mission.world.vehicle(1).unwrap().speed, 2);
+    let aboard = game.mission.world.boarded_vehicle().unwrap();
+    assert!(aboard.occupies(game.mission.world.player()));
+    assert!(!game.mission.world.at_controls());
+    let mut game = resume(&game);
+    // The road is out of reach while it rolls.
+    game.replay("2").unwrap();
+    panel(
+        &game,
+        &[("달리는 차량에서 내릴 수", "cannot leave a moving")],
+    );
+    game.replay("$").unwrap();
+    panel(&game, &[("B 하차", "B exit"), ("$ / Esc 닫기", "$ / Esc back")]);
+    assert!(game.key('w').is_err());
+    panel(&game, &[("운전대로", "You need controls")]);
+    game.replay("$.8").unwrap();
+    assert!(game.mission.world.at_controls());
+    game.replay("$").unwrap();
+    panel(
+        &game,
+        &[("B 운전대 잡기", "B take the wheel"), ("$ / Esc 닫기", "$ / Esc back")],
+    );
+    game.replay("b").unwrap();
+    assert!(!game.mission.world.passenger_only());
+    panel(&game, &[("운전대를 잡았습니다", "take control")]);
+    game.replay("$").unwrap();
+    panel(&game, &[("0 운전대 놓기", "0 let go"), ("$ / Esc 닫기", "$ / Esc back")]);
+    game.replay("$").unwrap();
+    let game = resume(&game);
+    let mut again = Session::new(start);
+    again.replay(game.commands()).unwrap();
+    assert_eq!(crate::report(&again.mission), crate::report(&game.mission));
+}
+
+/// A campaign of 0.209.0 has no such key and no such text. Why: released
+/// saves must replay unchanged.
+#[test]
+fn an_older_campaign_cannot_let_go() {
+    let rules = CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap());
+    let mut game = at_a_tandem(rules);
+    game.replay("$b$e").unwrap();
+    game.replay("$").unwrap();
+    assert!(game.key('0').is_err());
+    let frame = View {
+        language: Language::En,
+        color: false,
+    }
+    .frame(&game, 80, 24);
+    assert!(!frame.contains("let go"), "{frame}");
+}

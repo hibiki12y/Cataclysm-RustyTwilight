@@ -434,6 +434,15 @@ impl Language {
                 ('a', tr("이전 조건", "Prev need")),
                 ('d', tr("다음 조건", "Next need")),
             ],
+            Mode::Move if world.rider() && !mission.phase.finished() => vec![
+                ('.', tr("대기", "Wait")),
+                ('o', tr("열기", "Open")),
+                ('c', tr("닫기", "Close")),
+                ('$', tr("차량", "Vehicle")),
+                ('m', tr("지역 지도", "Overmap")),
+                ('i', tr("소지품", "Inventory")),
+                ('#', tr("날씨", "Weather")),
+            ],
             Mode::Move if world.passenger_only() && !mission.phase.finished() => vec![
                 ('$', tr("차량", "Vehicle")),
                 ('m', tr("지역 지도", "Overmap")),
@@ -872,7 +881,13 @@ impl Language {
                 }
                 if world.passenger_only() {
                     tabs.retain(|(key, _)| !matches!(key, 'g' | 'e' | 'm' | 'i' | 'x'));
-                    tabs[0] = ('b', tr("하차", "Exit"));
+                    tabs[0] = if world.rider() && world.at_controls() {
+                        ('b', tr("운전대 잡기", "Take the wheel"))
+                    } else {
+                        ('b', tr("하차", "Exit"))
+                    };
+                } else if world.walks_aboard() && world.boarded_vehicle().is_some() {
+                    tabs.push(('0', tr("운전대 놓기", "Let go")));
                 }
                 if world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none() {
                     if crate::controls::VehicleMenu::nearby(world).is_empty() {

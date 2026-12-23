@@ -67,6 +67,12 @@ fn select(game: &Session, walk: Option<&Walk>, at: Point) -> Option<Act> {
     if game.mode == Mode::Move && world.boarded_vehicle().is_some() {
         let key = match (dx, dy) {
             (0, 0) if world.passenger_only() => '$',
+            // A rider walks to a neighbour square.
+            _ if world.rider() && near => step_key(
+                Direction::ALL
+                    .into_iter()
+                    .find(|&dir| world.player().neighbor(dir) == Some(at))?,
+            ),
             _ if world.passenger_only() => return None,
             (0, 0) => '5',
             (0, -1) => 'w',

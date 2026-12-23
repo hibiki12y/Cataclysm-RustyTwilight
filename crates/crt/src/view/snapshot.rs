@@ -106,7 +106,14 @@ pub(crate) enum Pace {
     Running {
         speed: u32,
     },
-    Passenger {},
+    /// On board without the wheel. `walks` is set in campaigns that let one
+    /// walk around, and `speed` while such a vehicle rolls.
+    Passenger {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        walks: bool,
+        #[serde(skip_serializing_if = "is_still")]
+        speed: i8,
+    },
     /// Speed in squares per action, negative in reverse, and charge in kJ.
     Driving {
         heading: Direction,
@@ -123,12 +130,22 @@ pub(crate) struct Needs {
     pub fatigue: i32,
 }
 
+fn is_still(speed: &i8) -> bool {
+    *speed == 0
+}
+
 impl Hud {
     fn new(game: &Session, screen: &Screen) -> Self {
         let mission = &game.mission;
         let world = &mission.world;
         let pace = if world.passenger_only() {
-            Pace::Passenger {}
+            Pace::Passenger {
+                walks: world.rider(),
+                speed: world
+                    .boarded_vehicle()
+                    .filter(|_| world.rider())
+                    .map_or(0, |v| v.speed),
+            }
         } else if let Some(v) = world.boarded_vehicle() {
             Pace::Driving {
                 heading: v.facing,
