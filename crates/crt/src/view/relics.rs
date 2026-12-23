@@ -5,7 +5,7 @@ use unicode_width::UnicodeWidthStr;
 use super::View;
 
 /// At most this many rows of the item list.
-pub(super) const RELIC_ROWS: u16 = 2;
+pub(super) const RELIC_ROWS: u16 = 3;
 
 impl View {
     /// BN's ids name the values. The ones that its own items use have words.
@@ -22,8 +22,21 @@ impl View {
             "hit_you_effect" => tr("명중 효과", "on hit"),
             "intermittent_activation" => tr("간헐 발동", "at times"),
             "flags" => tr("특성", "flags"),
-            id if id.starts_with("CLIMATE_CONTROL") => tr("온도 조절", "climate"),
-            id if id.starts_with("RANGED_") => tr("사격 보정", "shooting"),
+            "CLIMATE_CONTROL" => tr("온도 조절", "climate"),
+            "CLIMATE_CONTROL_COOLING" => tr("냉방", "cooling"),
+            "CLIMATE_CONTROL_HEAD" => tr("머리 온도", "head climate"),
+            "CLIMATE_CONTROL_MOUTH" => tr("입 온도", "mouth climate"),
+            "CLIMATE_CONTROL_TORSO" => tr("몸통 온도", "torso climate"),
+            "CLIMATE_CONTROL_ARM" => tr("팔 온도", "arm climate"),
+            "CLIMATE_CONTROL_LEG" => tr("다리 온도", "leg climate"),
+            "RANGED_AIM_SPEED" => tr("조준 속도", "aim speed"),
+            "RANGED_ARMOR_PENETRATION" => tr("탄 관통", "shot piercing"),
+            "RANGED_DAMAGE" => tr("사격 피해", "shot damage"),
+            "RANGED_DAMAGE_BULLET" => tr("탄환 피해", "bullet damage"),
+            "RANGED_DISPERSION" => tr("탄 퍼짐", "dispersion"),
+            "RANGED_RANGE" => tr("사거리", "range"),
+            "RANGED_RECOIL" => tr("반동", "recoil"),
+            "RANGED_RELOAD_TIME" => tr("재장전", "reload time"),
             id => id,
         }
     }
