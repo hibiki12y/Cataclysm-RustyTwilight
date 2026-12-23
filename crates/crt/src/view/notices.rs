@@ -251,6 +251,13 @@ impl View {
                 ),
             ),
             Notice::SectorGate => unreachable!("drawn from the map"),
+            Notice::FuseHolds => told(
+                Tone::Danger,
+                tr(
+                    " 폭발 전에는 구역을 이동할 수 없습니다.",
+                    " You cannot change maps until the blast.",
+                ),
+            ),
         }
     }
 }

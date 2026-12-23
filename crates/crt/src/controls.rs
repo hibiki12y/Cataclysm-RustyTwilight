@@ -157,6 +157,8 @@ pub(crate) enum Notice {
         docile: bool,
     },
     SectorGate,
+    /// A burning fuse keeps the survivor on this map and this floor.
+    FuseHolds,
 }
 
 /// Keep live input, generated routes and serialized actions on the same bindings.
@@ -417,7 +419,12 @@ impl<'a> Session<'a> {
         }
         let before = self.mission.world.elapsed_moves();
         if let Err(error) = self.mission.travel(key == '>') {
-            self.notice = Some(Notice::SectorGate);
+            let fuse = !self.mission.world.active_explosives().is_empty();
+            self.notice = Some(if fuse {
+                Notice::FuseHolds
+            } else {
+                Notice::SectorGate
+            });
             return Err(error);
         }
         if self.mission.world.elapsed_moves() > before {

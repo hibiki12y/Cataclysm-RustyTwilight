@@ -1,7 +1,7 @@
 //! A stair key records one crossing even when a mount spends no time.
 //! Clear a surface route only after the destination accepts the player.
 
-use super::Session;
+use super::{Notice, Session};
 use anyhow::Result;
 use crt_core::{overmap::Vertical, Point};
 
@@ -42,7 +42,12 @@ impl Session<'_> {
             self.stair_push = Some((direction, plan));
             return Ok(());
         }
-        self.mission.travel_vertical(direction)?;
+        if let Err(error) = self.mission.travel_vertical(direction) {
+            if self.mission.fuse_holds_stairs(direction) {
+                self.notice = Some(Notice::FuseHolds);
+            }
+            return Err(error);
+        }
         self.record_crossing(key, false);
         Ok(())
     }
