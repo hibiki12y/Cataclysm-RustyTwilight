@@ -4,7 +4,7 @@
 //! An import leaves the files of a device as loose items, so the device keeps
 //! a copy of what they offer in its own [`NativeItemState`]. Label and note
 //! are plain variables of that state and need no rule here.
-use super::super::super::World;
+use super::super::{super::World, Batch};
 use crate::{
     character::{NativeItemState, StartingItem},
     crafting::{Guide, Recipe, RecipeCatalog},
@@ -140,22 +140,26 @@ impl<'a> World<'a> {
     }
 
     /// Whether the device `id` can show its files: BN `digital_reader_ready`.
-    fn reader_ready(&self, id: u64) -> bool {
-        let Some(def) = self
-            .items
-            .batch(id)
-            .and_then(|(_, b)| self.item_definition(b.kind))
-        else {
+    fn reader_ready(&self, id: u64, batch: &Batch) -> bool {
+        let Some(def) = self.item_definition(batch.kind) else {
             return false;
         };
+        // [`World::power`] knows only outer items. A reader in a container
+        // has its own charges or those of the cell in it.
+        let level = self.power(id).map(|(_, level)| level).or_else(|| {
+            let cell = self.items.ammo.installed.get(&id);
+            (def.tool_capacity > 0)
+                .then(|| {
+                    let first = def.tool_initial.min(def.tool_capacity);
+                    batch.stored_charges.unwrap_or(first)
+                })
+                .or_else(|| cell?.batch.stored_charges)
+        });
         matches!(def.kind.as_str(), "TOOL" | "TOOL_ARMOR")
             && def.flags.contains("DIGITAL_READER")
             && def.flags.contains("DIGITAL_STORAGE")
             && !def.flags.contains("MC_ENCRYPTED")
-            && (def.charges_per_use == 0
-                || self
-                    .power(id)
-                    .is_some_and(|(_, level)| level >= def.charges_per_use))
+            && (def.charges_per_use == 0 || level.is_some_and(|n| n >= def.charges_per_use))
     }
 
     /// The devices and old tablets that crafting can reach, carried, worn or
@@ -180,7 +184,8 @@ impl<'a> World<'a> {
         if state.recipes.is_empty() && state.books.is_empty() && old.is_none() {
             return None;
         }
-        let (_, batch) = self.items.batch(id)?;
+        let inside = || self.items.nested.get(id).copied();
+        let batch = self.items.batch(id).map(|(_, b)| b).or_else(inside)?;
         let (_, outer) = self.items.batch(self.items.nested.root(id))?;
         if !self.within_reach(outer.position, false) {
             return None;
@@ -191,7 +196,7 @@ impl<'a> World<'a> {
             recipes: Vec::new(),
             books: Vec::new(),
         };
-        if self.reader_ready(id) {
+        if self.reader_ready(id, &batch) {
             let files = state.recipes.iter();
             source
                 .recipes

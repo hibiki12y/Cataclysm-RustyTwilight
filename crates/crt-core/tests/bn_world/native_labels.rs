@@ -213,3 +213,34 @@ fn native_labels_offer_old_tablets_and_digital_books() {
     .unwrap();
     assert_eq!(level(&old, "brew_mead"), None);
 }
+
+/// BN looks into containers for a reader, on the floor and carried. Put a
+/// tablet with a recipe into a box that lies within reach: the recipe stays,
+/// also after a checkpoint, and leaves with the box out of reach.
+#[test]
+fn native_labels_offer_the_recipes_of_a_reader_in_a_container() {
+    let id = "3d_printer_basic";
+    let boxed = |at: u16| {
+        let mut w = student(&[("electronics", 7)], Wave::CURRENT);
+        let holder = w.place_single_by_id(pos(at), "box_medium").unwrap();
+        let tablet = w.place_single_by_id(pos(at), "eink_tablet_pc").unwrap();
+        w.update_item_state(tablet, |s| {
+            s.recipes.insert(id.into(), Some(7));
+        })
+        .unwrap();
+        w.put_in(tablet, holder).unwrap();
+        assert!(w.instance(tablet).is_none(), "the tablet is inside");
+        w
+    };
+    let w = boxed(2);
+    assert_eq!(level(&w, id), Some(7));
+    let mut next = student(&[("electronics", 7)], Wave::CURRENT);
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(level(&next, id), Some(7));
+    let mut far = boxed(2);
+    for _ in 0..2 {
+        far.apply(Action::Step(crt_core::Direction::West));
+    }
+    assert_eq!(level(&far, id), None);
+}
