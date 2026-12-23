@@ -2,8 +2,8 @@
 //! BN interprets numeric spoilage values in hours, and strings as durations.
 
 mod details;
-pub(super) use details::Nutrition;
 pub use details::FoodDetails;
+pub(super) use details::Nutrition;
 
 use std::collections::BTreeMap;
 

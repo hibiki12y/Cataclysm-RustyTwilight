@@ -225,10 +225,7 @@ impl World<'_> {
             .fold(250, |moves, change| change(self, kind, moves))
     }
 
-    pub(in crate::world) fn use_before_eating(
-        &mut self,
-        serving: &Serving,
-    ) -> Result<(), Outcome> {
+    pub(in crate::world) fn use_before_eating(&mut self, serving: &Serving) -> Result<(), Outcome> {
         self.attempt_rows(BEFORE, serving)
     }
 
@@ -396,7 +393,10 @@ mod tests {
             let spent = health - if open { 1 } else { 0 };
             assert_eq!(w.needs().unwrap().health, spent);
             w.apply_rows(&rows, &shot);
-            assert_eq!(w.needs().unwrap().health, spent * if open { 100 } else { 1 });
+            assert_eq!(
+                w.needs().unwrap().health,
+                spent * if open { 100 } else { 1 }
+            );
         }
     }
 

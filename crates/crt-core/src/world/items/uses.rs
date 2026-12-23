@@ -120,7 +120,10 @@ impl<'a> World<'a> {
     /// rule for it, so the menu does not offer it.
     fn attempt(&self, id: u64, action: &'a UseAction) -> Option<Result<Used<'a>, UseDenial>> {
         self.use_rule(action)?;
-        if self.instance(id).is_some_and(|i| self.taken_by_mouth(i.kind)) {
+        if self
+            .instance(id)
+            .is_some_and(|i| self.taken_by_mouth(i.kind))
+        {
             return None;
         }
         match &action.rule {

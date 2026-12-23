@@ -3,9 +3,7 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{
-    Action::Consume, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave, World,
-};
+use crt_core::{Action::Consume, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave, World};
 use serde_json::{json, Value};
 
 const HERE: Point = Point { x: 0, y: 0 };
@@ -227,7 +225,12 @@ fn comestible_values_are_those_of_bn() {
     assert_eq!((apple.monotony_penalty, apple.addiction), (2, None));
     assert_eq!(
         vitamins("apple"),
-        named(&[("fruit_allergen", 1), ("iron", 1), ("vitA", 2), ("vitC", 14)])
+        named(&[
+            ("fruit_allergen", 1),
+            ("iron", 1),
+            ("vitA", 2),
+            ("vitC", 14)
+        ])
     );
     assert_eq!(apple.allergens, ["ALLERGEN_FRUIT".to_owned()].into());
     let cola = values("cola");
@@ -281,9 +284,7 @@ fn comestible_values_are_those_of_bn() {
 #[test]
 fn vitamin_defaults_edits_and_the_option() {
     let build = |off: bool| {
-        let vitamin = |id: &str, kind: &str| {
-            json!({"type": "vitamin", "id": id, "vit_type": kind, "name": id})
-        };
+        let vitamin = |id: &str, kind: &str| json!({"type": "vitamin", "id": id, "vit_type": kind, "name": id});
         let material = |id: &str, edible: bool| {
             json!({"type": "material", "id": id, "name": id, "chip_resist": 1,
                 "edible": edible, "vitamins": [["iron", 0.1], ["iron", 9]]})

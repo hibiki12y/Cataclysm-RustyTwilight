@@ -148,7 +148,10 @@ pub(in crate::catalog) struct Nutrition {
 impl Nutrition {
     /// A `material` record. `Materials` reports its errors.
     pub(in crate::catalog) fn material(&mut self, record: &Value) {
-        let Some(id) = record["id"].as_str().or_else(|| record["abstract"].as_str()) else {
+        let Some(id) = record["id"]
+            .as_str()
+            .or_else(|| record["abstract"].as_str())
+        else {
             return;
         };
         let vitamins = record["vitamins"].as_array().map(|rows| {
@@ -223,9 +226,7 @@ impl Nutrition {
         let mut allergens: BTreeSet<String> = def
             .flags
             .iter()
-            .filter(|f| {
-                f.starts_with("ALLERGEN_") || *f == "CARNIVORE_OK" || *f == "URSINE_HONEY"
-            })
+            .filter(|f| f.starts_with("ALLERGEN_") || *f == "CARNIVORE_OK" || *f == "URSINE_HONEY")
             .cloned()
             .collect();
         const MEAT: &[&str] = &["hflesh", "iflesh", "flesh"];

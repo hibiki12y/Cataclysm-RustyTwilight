@@ -98,7 +98,11 @@ impl DrugUse {
             };
             let id = row[0].as_str().context("invalid vitamins")?;
             let low = number(1)?;
-            let high = if row.get(2).is_some() { number(2)? } else { low };
+            let high = if row.get(2).is_some() {
+                number(2)?
+            } else {
+                low
+            };
             // The first row of a vitamin wins.
             vitamins.entry(id.to_owned()).or_insert((low, high));
         }
