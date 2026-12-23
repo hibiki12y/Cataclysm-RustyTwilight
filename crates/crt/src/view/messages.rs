@@ -1,17 +1,19 @@
 //! The messages of an action in both languages, and the list that shows
 //! the past ones. The texts are those of the status lines, so a message
 //! reads the same when it comes and in the list.
-use crt_core::{AttackReport, AttackSource, Combatant, HitResult, Outcome, MOVES_PER_TURN};
+use crt_core::{
+    AttackReport, AttackSource, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN,
+};
 
-use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, View};
+use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
-    controls::{messages::ERASE, Notice, PanelMenu, Session, VehicleInput},
+    controls::{messages::ERASE, Notice, PanelMenu, Session},
     messages::Message,
     mission::Mission,
 };
 
 /// Wide enough for every text. A list row or its detail cuts it later.
-const WIDE: u16 = 400;
+pub(super) const WIDE: u16 = 400;
 /// The result of a longer action names its duration.
 const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
@@ -23,39 +25,39 @@ fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
             color: false,
         })
     });
-    // Some lines begin with the key that opens their screen.
-    let plain = |text: String| {
-        let text = text.trim();
-        let rest = ["$ ", "+> "].iter().find_map(|key| text.strip_prefix(key));
-        rest.unwrap_or(text).to_owned()
-    };
-    Some(Message::new(tone, &plain(ko?), &plain(en?)))
+    Some(Message::new(tone, ko?.trim(), en?.trim()))
 }
 
 /// What the last recorded action tells, in the order of the events. `passed`
 /// says that it took time: only then the wounds and events are its own.
-pub(crate) fn news(session: &Session, passed: bool) -> Vec<Message> {
+/// `fresh` says the same of the result and the reports.
+pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message> {
     let game = &session.mission;
     let told = session.report.clone();
     // A front end reports a save itself, and no action causes it.
     let caused = |notice: &Notice| !matches!(notice, Notice::Saved | Notice::SaveFailed);
-    let notice = session.notice.filter(caused).and_then(|_| {
+    let notice = session.notice.filter(caused).and_then(|notice| {
         both(Tone::Plain, |view| {
+            if let Notice::AnimalWork(report) = notice {
+                return Some(view.animal_work_feedback(report, Place::Log));
+            }
             let frame = view.frame_content(session, WIDE, super::MIN_ROWS, false);
             frame.lines().nth(2).map(str::to_owned)
         })
     });
     let mut news: Vec<_> = told.into_iter().chain(notice).collect();
-    if session.report.is_none() {
+    if fresh && session.report.is_none() {
         news.extend(both(outcome_tone(game, passed), |view| {
             view.outcome(session, passed)
         }));
     }
-    news.extend(reports(game));
+    if fresh {
+        news.extend(reports(game));
+    }
     if passed {
         // Only the line of the outcome names lost health on its own.
         let lost = unexplained(game);
-        if lost > 0 && (session.report.is_some() || game.last.is_none()) {
+        if lost > 0 && (!fresh || session.report.is_some() || game.last.is_none()) {
             news.extend(both(Tone::Danger, |view| {
                 let who = view.language.text("피격", "You");
                 Some(format!("{who} -{lost} HP"))
@@ -73,6 +75,15 @@ fn outcome_tone(game: &Mission, passed: bool) -> Tone {
         Some((Outcome::Misfire | Outcome::GunModFailed(_), _)) => Tone::Danger,
         _ => Tone::Plain,
     }
+}
+
+/// A monster of this kind is in sight.
+fn in_sight(game: &Mission, who: &Combatant) -> bool {
+    let mut near = game.world.monsters().iter();
+    near.any(|monster| {
+        matches!(who, Combatant::Monster(id) if monster.kind.id() == id)
+            && game.world.can_see(monster.position)
+    })
 }
 
 /// Blows against the survivor in the last action.
@@ -94,44 +105,28 @@ fn unexplained(game: &Mission) -> u16 {
 
 /// The reports of crafts, conversations, vehicles and other work.
 fn reports(game: &Mission) -> Vec<Message> {
-    type Line = fn(&View, &Mission, usize) -> Option<String>;
-    let campaign = game.campaign.as_ref();
-    let work: [(bool, Line); 6] = [
-        // A drive is only told when something happened on the way.
-        (
-            game.vehicle_report().is_some_and(|report| {
-                report.input != VehicleInput::Drive
-                    || report.collision
-                    || report.produced > 0
-                    || game.world.wheel_hit().is_some()
-            }),
-            View::vehicle_feedback,
-        ),
-        (true, View::community_feedback),
-        // Without a report these two show conditions and advice.
-        (
-            campaign.is_some_and(|c| c.powers_report.is_some()),
-            View::powers_feedback,
-        ),
-        (
-            campaign.is_some_and(|c| c.tactics_report.is_some()),
-            View::tactics_feedback,
-        ),
-        (true, View::homestead_feedback),
-        (true, View::craft_feedback),
+    type Line = fn(&View, &Mission, Place) -> Option<String>;
+    let lines: [Line; 6] = [
+        View::vehicle_feedback,
+        View::community_feedback,
+        View::powers_feedback,
+        View::tactics_feedback,
+        View::homestead_feedback,
+        View::craft_feedback,
     ];
-    work.into_iter()
-        .filter(|(told, _)| *told)
-        .filter_map(|(_, line)| both(Tone::Plain, |view| line(view, game, WIDE.into())))
+    let texts = lines.into_iter();
+    texts
+        .filter_map(|line| both(Tone::Plain, |view| line(view, game, Place::Log)))
         .collect()
 }
 
 /// What the world did during the action.
 fn events(game: &Mission) -> Vec<Message> {
     let world = &game.world;
-    let width = usize::from(WIDE);
     let mut news = Vec::new();
-    news.extend(both(Tone::Warn, |view| view.trap_feedback(game, width)));
+    news.extend(both(Tone::Warn, |view| {
+        view.trap_feedback(game, Place::Log)
+    }));
     news.extend(both(Tone::Danger, |view| {
         let fall = world.last_mount_fall()?;
         let text = view
@@ -139,6 +134,7 @@ fn events(game: &Mission) -> Vec<Message> {
             .text("놀란 탈것에서 낙마", "Thrown by a spooked mount");
         Some(format!("{text}  -{} HP", fall.damage))
     }));
+    news.extend(both(Tone::Warn, |view| view.special_attack(game)));
     news.extend(blows(game).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
             Tone::Danger
@@ -146,6 +142,12 @@ fn events(game: &Mission) -> Vec<Message> {
             Tone::Plain
         };
         both(tone, |view| Some(view.blow(game, attack)))
+    }));
+    news.extend(world.last_counter().and_then(|counter| {
+        both(Tone::Good, |view| {
+            let text = view.language.text("반격", "Counter");
+            Some(format!("{text}  {}", counter.id))
+        })
     }));
     let armor = world.combat_report().map(|log| &log.armor_damage);
     news.extend(
@@ -230,6 +232,24 @@ impl View {
         (text != quiet).then_some(text)
     }
 
+    /// The last special attack of a monster, also one without a blow such as a
+    /// howl. An attack that the survivor neither sees, hears nor feels is no
+    /// news.
+    fn special_attack(&self, game: &Mission) -> Option<String> {
+        use SpecialAttack::*;
+        let attack = game.world.last_special_attack()?;
+        let text = self.language.special(attack);
+        // Campaigns with older rules do not keep who it was.
+        let who = game.world.last_special_attacker();
+        let who = who.map(|id| Combatant::Monster(id.to_owned()));
+        if let Some(who) = who.as_ref().filter(|who| in_sight(game, who)) {
+            return Some(format!("{text}  {}", self.actor(game, who)));
+        }
+        let heard = matches!(attack, Shriek | ShriekAlert | ShriekStun | Howl | Rattle);
+        let felt = blows(game).any(|blow| who.as_ref().map_or(true, |who| blow.attacker == *who));
+        (heard || felt).then(|| text.to_owned())
+    }
+
     /// One blow against the survivor. The attacker has a name only while one
     /// of its kind is in sight.
     fn blow(&self, game: &Mission, attack: &AttackReport) -> String {
@@ -254,14 +274,7 @@ impl View {
         let who = match attack.source {
             AttackSource::Blast => Some(tr("폭발", "Blast")),
             AttackSource::Trap => Some(tr("함정", "Trap")),
-            _ => {
-                let mut near = game.world.monsters().iter();
-                let seen = near.any(|monster| {
-                    matches!(&attack.attacker, Combatant::Monster(id) if monster.kind.id() == id)
-                        && game.world.can_see(monster.position)
-                });
-                seen.then(|| self.actor(game, &attack.attacker))
-            }
+            _ => in_sight(game, &attack.attacker).then(|| self.actor(game, &attack.attacker)),
         };
         if let Some(who) = who {
             text.push_str(&format!("  {who}"));

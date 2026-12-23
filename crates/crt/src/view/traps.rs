@@ -1,5 +1,5 @@
 //! Only display the trap identified by a real detection, trigger or disarm.
-use super::{fit_name, Language, Mission, View, AMBER, DANGER, MINT};
+use super::{fit_name, Language, Mission, Place, View, AMBER, DANGER, MINT};
 use crt_core::{Trap, TrapOutcome};
 
 impl Language {
@@ -67,7 +67,9 @@ impl Language {
 }
 
 impl View {
-    pub(super) fn trap_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn trap_feedback(&self, game: &Mission, place: impl Into<Place>) -> Option<String> {
+        let place = place.into();
+        let width = place.width();
         use TrapOutcome::*;
         let event = game.world.trap_event()?;
         let trap = game.world.map().catalog().trap(&event.id)?;
@@ -112,7 +114,7 @@ impl View {
                 event.recovered
             ));
         } else if game.world.can_disarm_trap(p) {
-            text.push_str(tr("   | 방향 Y 해체", "   | dir Y disarm"));
+            text.push_str(place.keys(tr("   | 방향 Y 해체", "   | dir Y disarm")));
         }
         Some(self.paint(color, fit_name(&text, width)))
     }

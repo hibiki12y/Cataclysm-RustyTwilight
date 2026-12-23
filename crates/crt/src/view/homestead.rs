@@ -5,7 +5,7 @@ use crt_core::{CropStage, Point};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    fit_name, seconds, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+    fit_name, seconds, valley::arrow, Language, Place, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
 };
 use crate::controls::{HomesteadInput, Session};
 use crate::mission::Mission;
@@ -91,10 +91,16 @@ impl Language {
 }
 
 impl View {
-    pub(super) fn homestead_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn homestead_feedback(
+        &self,
+        game: &Mission,
+        place: impl Into<Place>,
+    ) -> Option<String> {
+        let place = place.into();
+        let width = place.width();
         let report = game.homestead_report()?;
         let lang = self.language;
-        if report.input == HomesteadInput::Build && !report.completed {
+        if place != Place::Log && report.input == HomesteadInput::Build && !report.completed {
             if let Some(job) = game.world.current_build() {
                 return Some(fit_name(
                     &format!(

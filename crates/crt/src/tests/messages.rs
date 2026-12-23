@@ -1,6 +1,6 @@
 //! Messages are written down by play and read through the commands and the
 //! data that every client uses.
-use crt_core::{Direction, FieldKind};
+use crt_core::{Direction, FieldKind, SpecialAttack, Survivor};
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
@@ -12,7 +12,7 @@ use crate::{
         Command, Input, Refused, Reply,
     },
     controls::{panels::tests::game, Notice},
-    mission::CampaignRules,
+    mission::{CampaignRules, Start},
     view::{snapshot::Snapshot, View},
 };
 
@@ -303,7 +303,7 @@ fn older_notices_are_written_down_too() {
     for notice in [Notice::Saved, whistle] {
         game.notice = Some(notice);
         game.report = None;
-        game.history.expect();
+        game.history.expect(Told::Result);
         game.remember();
     }
     let newest = |language| texts(&game, language)[0].clone();
@@ -529,4 +529,176 @@ fn an_earlier_campaign_starts_an_empty_history() {
     whole.history = Default::default();
     old.history = Default::default();
     assert_same(&whole, &old, "later");
+}
+
+/// A campaign with a rifle that has several fire modes.
+fn armed(seed: u64) -> Session<'static> {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        seed: Some(seed),
+        survivor: Some(Survivor::new(data)),
+        ranged_kit: Some("m4a1"),
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
+/// Play the record of a game again from its start.
+fn replayed(game: &Session<'static>) -> Session<'static> {
+    let mut again = Session::new(game.initial.clone());
+    again.replay(game.commands()).unwrap();
+    again
+}
+
+/// Switch the fire mode and give up a craft after an action with a result.
+/// Both are recorded, take no time and leave the old result on the screen,
+/// but the log must tell of that result only once.
+#[test]
+fn a_setting_does_not_repeat_the_last_result() {
+    let mut game = armed(42);
+    game.replay(":").unwrap();
+    let told = texts(&game, Language::En);
+    assert_eq!(told, [("Reloaded.".into(), 1)]);
+    game.replay("*mm*").unwrap();
+    assert!(game.commands().ends_with("*m**m*"));
+    assert_eq!(texts(&game, Language::En), told);
+
+    game.replay("+/pointy_stick.*13.&").unwrap();
+    let told = texts(&game, Language::En);
+    assert_eq!(told[0], ("You shouted.".into(), 1));
+    assert!(game.mission.world.current_craft().is_some());
+    game.replay("+x*m*").unwrap();
+    assert!(game.mission.world.current_craft().is_none());
+    assert_eq!(texts(&game, Language::En), told);
+    // A new shout is news again.
+    game.replay("&").unwrap();
+    assert_eq!(texts(&game, Language::En)[0], ("You shouted.".into(), 2));
+    assert_eq!(replayed(&game).history, game.history);
+}
+
+/// Walk to an exit with one key, which does and records many steps. The log
+/// must hold what every step told, exactly like a replay of the single steps.
+#[test]
+fn a_walk_to_an_exit_tells_of_every_step() {
+    let mut early = 0;
+    for seed in [1, 2, 42] {
+        let mut game = armed(seed);
+        game.key('g').unwrap();
+        for _ in 0..4 {
+            let before = game.mission.world.elapsed_moves();
+            game.key('>').unwrap();
+            let now = game.mission.world.elapsed_moves();
+            let entries = game.history.entries.iter();
+            early += entries.filter(|e| e.at > before && e.at < now).count();
+        }
+        assert_eq!(replayed(&game).history, game.history, "seed {seed}");
+    }
+    // Otherwise the walks were too quiet to show anything.
+    assert!(early > 0);
+}
+
+/// Change the pace several times in a row. The record keeps one key for three
+/// changes, so the log keeps only the last change of such a row. Eating also
+/// ends with the key `!` and must not be mistaken for a change of pace.
+#[test]
+fn the_pace_is_told_once_until_something_else_happens() {
+    let run = ("Started running.".to_owned(), 1);
+    let walk = ("Switched to walking.".to_owned(), 1);
+    for (keys, record, told) in [
+        ("!", "!", vec![&run]),
+        ("!!", "!!", vec![&walk]),
+        ("!!!", "!", vec![&run]),
+        ("!!!!", "!!", vec![&walk]),
+        ("!.!!!", "!.!", vec![&walk, &run]),
+        ("!.!!", "!.!!", vec![&run, &run]),
+        ("!.!!!!", "!.!!", vec![&run, &run]),
+    ] {
+        let mut game = armed(42);
+        game.replay(keys).unwrap();
+        assert_eq!(game.commands(), record);
+        let all = texts(&game, Language::En);
+        assert!(all.iter().eq(told), "{keys}: {all:?}");
+        assert_eq!(replayed(&game).history, game.history, "{keys}");
+    }
+
+    let mut start = armed(42).initial;
+    let at = start.world.player();
+    let mut squares = Direction::ALL.iter().filter_map(|&dir| at.neighbor(dir));
+    let food = squares.find_map(|p| start.world.place_single_by_id(p, "apple").ok());
+    let food = food.unwrap();
+    let mut game = Session::new(start);
+    game.replay(&format!(",{food}!")).unwrap();
+    let eaten = texts(&game, Language::En);
+    assert_eq!(eaten.len(), 1);
+    for (record, told) in [("!!", &run), ("!!!", &walk), ("!!", &run)] {
+        game.key('!').unwrap();
+        assert_eq!(game.commands(), format!(",{food}{record}"));
+        assert_eq!(
+            texts(&game, Language::En),
+            [told, &eaten[0]].map(Clone::clone)
+        );
+        assert_eq!(replayed(&game).history, game.history);
+    }
+}
+
+/// Wait near a monster that shrieks. The attack does not touch the survivor,
+/// so only the attack itself can be written down: once for each one, with the
+/// name of the monster while it is in sight.
+#[test]
+fn an_attack_without_a_blow_is_written_down() {
+    let mut game = game();
+    let world = &mut game.mission.world;
+    let at = world.player();
+    let near = Direction::ALL.into_iter().find_map(|dir| {
+        let beside = at.neighbor(dir)?;
+        let far = beside.neighbor(dir)?;
+        world.map().standing_cost(beside)?;
+        world.map().standing_cost(far)?;
+        world.spawn_monster(far, "mon_zombie_shrieker").ok()
+    });
+    near.expect("a free square");
+    let mut shrieks = 0;
+    for _ in 0..30 {
+        let before = game.history.entries.len();
+        game.key('.').unwrap();
+        let now = game.mission.world.elapsed_moves();
+        let new = game.history.entries.range(before..).filter(|e| e.at == now);
+        let told: Vec<_> = new.map(|e| (&e.message.ko, &e.message.en)).collect();
+        if game.mission.world.last_special_attack() == Some(SpecialAttack::Shriek) {
+            shrieks += 1;
+            let line = told.iter().find(|(_, en)| en.starts_with("Shriek  "));
+            let (ko, en) = line.unwrap_or_else(|| panic!("{told:?}"));
+            assert!(
+                ko.starts_with("비명  ") && en.contains("shrieker"),
+                "{ko} {en}"
+            );
+        } else {
+            assert!(
+                !told.iter().any(|(_, en)| en.contains("Shriek")),
+                "{told:?}"
+            );
+        }
+    }
+    assert!(shrieks > 0);
+}
+
+/// Stop a craft halfway. The screen shows the key that goes on with it. The
+/// log is read later, when the key would mislead, so it tells what is left.
+#[test]
+fn the_log_has_no_keys_to_press() {
+    let mut game = game();
+    game.replay("+/pointy_stick.*13.").unwrap();
+    let [_, ko, _, en] = frames(&game);
+    assert!(ko.contains("+> 계속") && en.contains("+> resume"));
+    let ko = &texts(&game, Language::Ko)[0].0;
+    assert!(
+        ko.starts_with("제작 중단  ") && ko.ends_with(" 남음"),
+        "{ko}"
+    );
+    let en = &texts(&game, Language::En)[0].0;
+    assert!(
+        en.starts_with("Craft paused  ") && en.ends_with(" left"),
+        "{en}"
+    );
 }

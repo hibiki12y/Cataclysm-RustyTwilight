@@ -5,7 +5,9 @@ use crt_core::crafting::{Component, Recipe, Requirements};
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
+use super::{
+    fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
+};
 use crate::controls::Session;
 use crate::mission::Mission;
 
@@ -119,7 +121,9 @@ impl Language {
 }
 
 impl View {
-    pub(super) fn craft_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn craft_feedback(&self, game: &Mission, place: impl Into<Place>) -> Option<String> {
+        let place = place.into();
+        let width = place.width();
         let tr = |ko, en| self.language.text(ko, en);
         if let Some(work) = game.work_report() {
             use crt_core::crafting::ItemWork;
@@ -129,13 +133,17 @@ impl View {
                     ItemWork::Maintain(_) => "L .",
                     _ => "Z",
                 };
+                let hint = format!("{key} {}", tr("계속", "resume"));
+                let next = match place {
+                    Place::Screen(_) => hint.as_str(),
+                    Place::Log => tr("남음", "left"),
+                };
                 return Some(fit_name(
                     &format!(
-                        "{} #{}  {}s  {key} {}",
+                        "{} #{}  {}s  {next}",
                         tr("작업 중단", "Paused"),
                         work.item,
                         seconds(u64::from(n)),
-                        tr("계속", "resume")
                     ),
                     width,
                 ));
@@ -210,8 +218,15 @@ impl View {
         }
         let job = game.world.current_craft()?;
         let left = seconds(u64::from(game.world.craft_remaining(job)));
-        let label = tr("+> 계속", "+> resume");
-        Some(fit_name(&format!("{label}  {left}s  {product}"), width))
+        let text = match place {
+            Place::Screen(_) => format!("{}  {left}s  {product}", tr("+> 계속", "+> resume")),
+            Place::Log => format!(
+                "{}  {product}  {left}s {}",
+                tr("제작 중단", "Craft paused"),
+                tr("남음", "left")
+            ),
+        };
+        Some(fit_name(&text, width))
     }
 
     pub(super) fn crafting_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {

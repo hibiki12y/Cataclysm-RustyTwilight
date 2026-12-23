@@ -1,7 +1,7 @@
 //! Inspect visible attackers, reachable bodies and currently usable martial
 //! techniques. Defensive reactions remain automatic, never paid selections.
 
-use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, WATER};
+use super::{fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, WATER};
 use crate::{
     controls::{Session, TacticsAction, TacticsMenu, TacticsPage},
     mission::Mission,
@@ -117,7 +117,7 @@ impl Language {
         }
         conditions
     }
-    fn special(self, attack: SpecialAttack) -> &'static str {
+    pub(super) fn special(self, attack: SpecialAttack) -> &'static str {
         match attack {
             SpecialAttack::Leap => self.text("도약", "Leap"),
             SpecialAttack::Lunge => self.text("돌진", "Lunge"),
@@ -157,11 +157,23 @@ impl Language {
 }
 
 impl View {
-    pub(super) fn tactics_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+    pub(super) fn tactics_feedback(
+        &self,
+        game: &Mission,
+        place: impl Into<Place>,
+    ) -> Option<String> {
         use TacticsAction::*;
+        let place = place.into();
+        let width = place.width();
         let tr = |ko, en| self.language.text(ko, en);
         let w = &game.world;
-        let mut text = self.language.conditions(game);
+        // The log tells of the attacks itself, and conditions are no events.
+        let live = place != Place::Log;
+        let mut text = if live {
+            self.language.conditions(game)
+        } else {
+            Vec::new()
+        };
         if let Some(report) = game.campaign.as_ref()?.tactics_report {
             let action = match report.action {
                 Escape if report.complete => tr("탈출 성공", "Broke free"),
@@ -186,14 +198,14 @@ impl View {
                 text.push(format!("{} {}", tr("획득", "Products"), report.products));
             }
         }
-        if let Some(reaction) = w.last_counter() {
+        if let Some(reaction) = w.last_counter().filter(|_| live) {
             text.push(format!("{} {}", tr("반격", "Counter"), reaction.id));
         }
         let pursuing = w.approaching_monsters();
-        if pursuing > 0 {
+        if live && pursuing > 0 {
             text.push(format!("{} {pursuing}", tr("추격 중", "Pursuers")));
         }
-        if let Some(attack) = w.last_special_attack() {
+        if let Some(attack) = w.last_special_attack().filter(|_| live) {
             text.push(self.language.special(attack).to_owned());
         }
         (!text.is_empty()).then(|| fit_name(&text.join("  "), width))

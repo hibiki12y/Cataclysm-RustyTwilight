@@ -3,7 +3,7 @@
 use super::{
     arrow, fit_name, step_key, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
 };
-use crate::controls::CompanionChoice;
+use crate::{controls::CompanionChoice, view::Place};
 use crt_core::{
     AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus, MilkUse, RobotReload,
 };
@@ -212,7 +212,12 @@ impl Session<'_> {
 }
 
 impl View {
-    pub(in crate::view) fn animal_work_feedback(&self, r: AnimalWorkReport) -> String {
+    pub(in crate::view) fn animal_work_feedback(
+        &self,
+        r: AnimalWorkReport,
+        place: impl Into<Place>,
+    ) -> String {
+        let place = place.into();
         let tr = |ko, en| self.language.text(ko, en);
         if r.interrupted {
             return self.paint(
@@ -223,18 +228,27 @@ impl View {
         if !r.finished && r.remaining_moves == 0 && r.product == AnimalProduct::Milk {
             return self.paint(
                 AMBER,
-                tr(
-                    " _ 짠 젖을 어떻게 할지 선택하세요.",
-                    " _ Choose what to do with the milk.",
-                ),
+                match place {
+                    Place::Screen(_) => tr(
+                        " _ 짠 젖을 어떻게 할지 선택하세요.",
+                        " _ Choose what to do with the milk.",
+                    ),
+                    Place::Log => tr(
+                        " 젖을 짰지만 아직 담지 않았습니다.",
+                        " Milked, but not stored yet.",
+                    ),
+                },
             );
         }
         if !r.finished {
             return self.paint(
                 AMBER,
                 format!(
-                    " _ {}  {} {}",
-                    tr("동물 작업 계속", "Resume work"),
+                    " {}  {} {}",
+                    match place {
+                        Place::Screen(_) => tr("_ 동물 작업 계속", "_ Resume work"),
+                        Place::Log => tr("동물 작업 멈춤", "Animal work paused"),
+                    },
                     r.remaining_moves,
                     tr("행동력 남음", "moves left")
                 ),

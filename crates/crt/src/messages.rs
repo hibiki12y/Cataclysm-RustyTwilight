@@ -104,6 +104,20 @@ fn is_zero(count: &u64) -> bool {
     *count == 0
 }
 
+/// What a recorded action has to tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// Its own result and reports.
+    Result,
+    /// Only what happened meanwhile. A setting that takes no time leaves the
+    /// result of the action before it on the screen, and that is no news.
+    Setting,
+    /// Running or walking. `again` says that nothing was done since the last
+    /// change. The record keeps one key for three such changes, so only the
+    /// latest of them stays in the log, in live play as in a replay.
+    Pace { again: bool },
+}
+
 /// The latest messages, oldest first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +129,7 @@ pub(crate) struct History {
     entries: VecDeque<Entry>,
     /// An action was recorded and its messages are not written down yet.
     #[serde(skip)]
-    due: bool,
+    due: Option<Told>,
     /// The time of the last action that was looked at. Wounds and other
     /// events of the world stay readable through actions that take no time.
     #[serde(skip)]
@@ -135,8 +149,8 @@ impl History {
     }
 
     /// Called for each recorded action, before its reports are complete.
-    pub fn expect(&mut self) {
-        self.due = true;
+    pub fn expect(&mut self, told: Told) {
+        self.due = Some(told);
     }
 
     fn add(&mut self, at: u64, message: Message) {
@@ -151,6 +165,11 @@ impl History {
                 return;
             }
         }
+        self.push(at, message);
+    }
+
+    /// Begin a new line.
+    fn push(&mut self, at: u64, message: Message) {
         self.entries.push_back(Entry {
             at,
             count: 1,
@@ -202,19 +221,27 @@ impl Session<'_> {
     /// Write down what the recorded action told the player. Every action
     /// comes here once, after all of its reports are in place.
     pub(crate) fn remember(&mut self) {
-        if !std::mem::take(&mut self.history.due) {
+        let Some(told) = self.history.due.take() else {
             return;
-        }
+        };
         let now = self.mission.world.elapsed_moves();
         let passed = now > self.history.seen;
         // The map shows advice, such as how to break free, in place of the
         // result of the action. No other screen does.
         let mode = std::mem::replace(&mut self.mode, Mode::Overmap);
-        let news = news(self, passed);
+        let news = news(self, passed, told != Told::Setting);
         self.mode = mode;
         self.history.seen = now;
+        if told == (Told::Pace { again: true }) {
+            self.history.entries.pop_back();
+        }
         for message in news {
-            self.history.add(now, message);
+            if matches!(told, Told::Pace { .. }) {
+                // Never counted, so that the next change can replace it.
+                self.history.push(now, message);
+            } else {
+                self.history.add(now, message);
+            }
         }
     }
 }

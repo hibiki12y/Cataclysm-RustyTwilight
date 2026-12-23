@@ -101,6 +101,38 @@ pub struct View {
     pub color: bool,
 }
 
+/// Where a status text is read. The log keeps it for later, when a hint which
+/// key to press now makes no sense any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// A line of the screen with this many columns.
+    Screen(usize),
+    Log,
+}
+
+impl From<usize> for Place {
+    fn from(width: usize) -> Self {
+        Self::Screen(width)
+    }
+}
+
+impl Place {
+    fn width(self) -> usize {
+        match self {
+            Self::Screen(width) => width,
+            Self::Log => messages::WIDE.into(),
+        }
+    }
+
+    /// A hint about keys, or nothing in the log.
+    fn keys(self, hint: &str) -> &str {
+        match self {
+            Self::Screen(_) => hint,
+            Self::Log => "",
+        }
+    }
+}
+
 fn seconds(moves: u64) -> String {
     let rate = u64::from(MOVES_PER_TURN);
     format!("{}.{:02}", moves / rate, moves % rate)
@@ -1579,7 +1611,9 @@ impl View {
                         )
                     },
                 ),
-                Some(Notice::AnimalWork(report)) => self.animal_work_feedback(report),
+                Some(Notice::AnimalWork(report)) => {
+                    self.animal_work_feedback(report, usize::from(cols))
+                }
                 Some(Notice::AnimalWorkCancelled) => self.paint(
                     AMBER,
                     tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),
