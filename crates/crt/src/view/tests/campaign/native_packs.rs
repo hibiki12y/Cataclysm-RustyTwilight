@@ -186,7 +186,12 @@ fn an_incomplete_cabin_does_not_promise_a_cat_or_a_cage() {
 /// Check the exact cage on the return route and release it beside the giver.
 #[test]
 fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
-    let mut s = pack_for_rules("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::Backpack, CampaignRules::pinned());
+    let mut s = pack_for_rules(
+        "MISSION_ISHERWOOD_CLAIRE_3",
+        true,
+        Loadout::Backpack,
+        CampaignRules::pinned(),
+    );
     s.replay("\"a.").unwrap();
     carry_cat_home(s, true);
 }
@@ -195,7 +200,12 @@ fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
 /// Reach the cabin and carry this cat home without accepting the job again.
 #[test]
 fn an_original_pending_cat_can_be_caught_and_returned() {
-    let s = pack_for_rules("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::AssignedCat, CampaignRules::pinned());
+    let s = pack_for_rules(
+        "MISSION_ISHERWOOD_CLAIRE_3",
+        true,
+        Loadout::AssignedCat,
+        CampaignRules::pinned(),
+    );
     carry_cat_home(s, false);
 }
 
