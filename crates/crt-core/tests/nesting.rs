@@ -650,7 +650,8 @@ fn a_bad_tree_is_refused() {
         format!("{error:#}")
     };
     let child = |saved: &mut Value| record(saved, hammer).unwrap().clone();
-    let cases: [(&str, &str, &dyn Fn(&mut Value)); 6] = [
+    type Edit<'a> = &'a dyn Fn(&mut Value);
+    let cases: [(&str, &str, Edit); 6] = [
         ("duplicate id", "overlapping or unallocated", &|v| {
             let row = child(v);
             record(v, sack).unwrap()["contents"]
