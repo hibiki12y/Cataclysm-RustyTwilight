@@ -15,6 +15,8 @@ use crate::{
 /// Korean names for the menu texts of BN. Another text stays in English.
 const LABELS: &[(&str, &str)] = &[
     ("Activate", "작동"),
+    ("Activate Flashlight", "손전등 켜기"),
+    ("Arm mininuke", "소형 핵폭탄 장전하기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
     ("Cover head", "머리 덮기"),
@@ -23,16 +25,26 @@ const LABELS: &[(&str, &str)] = &[
     ("Expand", "펼치기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
+    ("Light", "불 켜기"),
+    ("Light candy", "로켓 캔디에 불 붙이기"),
+    ("Light fuse", "도화선에 불 붙이기"),
+    ("Light rag", "천에 불 붙이기"),
+    ("Light torch", "횃불 붙이기"),
+    ("Light up", "불 붙이기"),
     ("Light wood", "장작에 불 붙이기"),
+    ("Listen to music", "음악 듣기"),
     ("Loosen", "느슨하게 하기"),
     ("Loosen Limbs", "활대 풀기"),
     ("Loosen Limbs (low)", "활대 풀기 (약)"),
     ("Loosen Limbs (medium)", "활대 풀기 (중)"),
     ("Lower", "내리기"),
     ("Plug in", "끼우기"),
+    ("Open cover", "덮개 열기"),
+    ("Pull pin", "안전핀 뽑기"),
     ("Raise", "올리기"),
     ("Retract", "줄이기"),
     ("Roll up", "말아 두기"),
+    ("Strike the striker", "점화하기"),
     ("Switch mode", "방식 바꾸기"),
     ("Tighten", "조이기"),
     ("Tighten Limbs (high)", "활대 조이기 (강)"),
@@ -43,6 +55,8 @@ const LABELS: &[(&str, &str)] = &[
     ("Turn off", "끄기"),
     ("Turn off flashlight", "손전등 끄기"),
     ("Turn on", "켜기"),
+    ("Turn on flashlight", "손전등 켜기"),
+    ("Turn on screen light", "화면 켜기"),
     ("Unplug", "빼기"),
     ("Unroll", "펴기"),
     ("Unwrap badge", "배지 포장 뜯기"),
@@ -111,7 +125,6 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
     list
 }
 
-/// The result, its time and its price, before the player decides.
 /// The change of the item that the action itself makes.
 fn change(rule: &UseRule) -> Option<&Transform> {
     match rule {
@@ -139,6 +152,7 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
     }
 }
 
+/// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
     let Some(rule) = change(&it.action.rule) else {
