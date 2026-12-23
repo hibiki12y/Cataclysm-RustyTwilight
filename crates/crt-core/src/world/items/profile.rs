@@ -808,8 +808,13 @@ impl Outfit {
             && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT)
             && super::nesting::stays_inside(def, inner, row)
         {
+            // These include what already left a holder further down.
             for own in self.candidates.split_off(first) {
-                world.nest_starting_item(holder, own.item.id)?;
+                if world.bound_outside(own.item.id) {
+                    self.candidates.push(own);
+                } else {
+                    world.nest_starting_item(holder, own.item.id)?;
+                }
             }
         }
         Ok(())

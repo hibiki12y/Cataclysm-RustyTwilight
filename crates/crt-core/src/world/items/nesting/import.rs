@@ -41,6 +41,16 @@ impl Nests {
 }
 
 impl World<'_> {
+    /// Whether no item at all can have this object inside: a liquid without a
+    /// vessel, or a lit explosive. A restore refuses both there.
+    pub(in crate::world::items) fn bound_outside(&self, id: u64) -> bool {
+        let loose_liquid = self
+            .instance(id)
+            .and_then(|it| self.item_definition(it.kind))
+            .is_some_and(|d| d.liquid && d.count_by_charges);
+        loose_liquid || self.item_state(id).is_some_and(|s| s.fuse.is_some())
+    }
+
     /// Move an object that was just placed on the ground into `parent`, which
     /// lies on the ground too. A BN save has no limits, so none are checked.
     pub(in crate::world::items) fn nest_starting_item(
