@@ -448,13 +448,10 @@ impl View {
             let warning = match game.world.native_stair_animals_staying() {
                 Some(n) if n > 0 && !game.phase.finished() => {
                     let text = if led_stair_pet(game) {
-                        match self.language {
-                            Language::Ko => {
-                                format!("이 층 동물 {n} · 계단을 벗어나면 따라올 수 있음")
-                            }
-                            Language::En => {
-                                format!("Pets here {n} · Move away so led pets can follow")
-                            }
+                        if self.language.korean() {
+                            format!("이 층 동물 {n} · 계단을 벗어나면 따라올 수 있음")
+                        } else {
+                            format!("Pets here {n} · Move away so led pets can follow")
                         }
                     } else {
                         let label = tr("이 층에 남는 동물", "Animals staying on this floor");

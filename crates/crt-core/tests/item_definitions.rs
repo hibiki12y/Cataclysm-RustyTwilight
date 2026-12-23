@@ -232,3 +232,32 @@ fn standalone_digital_items_keep_a_positive_volume() {
         );
     }
 }
+
+/// BN looks a name up with the context of its own `name` object. Load a
+/// parent with one and children that replace or omit the name: none may keep
+/// the context of the parent. The context is no part of the saved rules.
+#[test]
+fn a_name_context_stays_with_its_own_name() {
+    let data = catalog(vec![
+        json!({"type":"GENERIC","id":"parent","name":{"str":"pike","ctxt":"weapon"}}),
+        json!({"type":"GENERIC","id":"unnamed","copy-from":"parent"}),
+        json!({"type":"GENERIC","id":"plain","copy-from":"parent","name":"pole"}),
+        json!({"type":"GENERIC","id":"own","copy-from":"parent",
+               "name":{"str":"sling","ctxt":"belt"}}),
+    ])
+    .unwrap();
+    for (id, name, context) in [
+        ("parent", "pike", Some("weapon")),
+        ("unnamed", "unnamed", None),
+        ("plain", "pole", None),
+        ("own", "sling", Some("belt")),
+    ] {
+        let def = data.item_definition(id).unwrap();
+        assert_eq!(
+            (def.name.as_str(), def.name_context.as_deref()),
+            (name, context)
+        );
+        let saved = serde_json::to_value(def).unwrap();
+        assert!(saved.get("name_context").is_none(), "{id}");
+    }
+}

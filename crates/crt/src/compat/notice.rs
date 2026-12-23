@@ -63,7 +63,7 @@ pub(crate) fn excluded_text(id: &str, language: Language) -> String {
 /// Explain an error that stops the program in the language of the player.
 /// Causes that only a mod author can use stay below it as they are.
 pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Error {
-    if language == Language::En {
+    if !language.korean() {
         return error;
     }
     if let Some(block) = error.downcast_ref::<TakedownBlock>() {

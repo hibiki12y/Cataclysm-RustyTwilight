@@ -332,7 +332,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     let edited = own().find(|zone| Some(zone.id()) == menu.row);
     if let (Some(edit), Some(zone)) = (edit, edited) {
         list.rows.push(row(zone));
-        candidates(game, zone, edit, &mut list, language == Language::Ko);
+        candidates(game, zone, edit, &mut list, language.korean());
         return list;
     }
     list.rows = own().map(row).collect();

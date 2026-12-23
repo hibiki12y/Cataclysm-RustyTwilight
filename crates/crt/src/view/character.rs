@@ -52,7 +52,7 @@ impl Language {
             "morale_damaged_soul" => "Damaged soul",
             _ => data.morale_type(id).map_or(id, |kind| kind.text.as_str()),
         };
-        if self == Self::En {
+        if !self.korean() {
             return english;
         }
         match id.strip_prefix("morale_").unwrap_or(id) {
