@@ -2,6 +2,7 @@
 //! wait controller must agree about the survivor's current square.
 
 use super::*;
+use crate::{client::status::Status, view::snapshot::Snapshot};
 use crt_core::FieldKind;
 
 fn climate() -> Session<'static> {
@@ -411,8 +412,9 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
         assert!(screen.contains(label), "{screen}");
     });
     // The same facts without a screen, for a client that sends commands only.
-    let hud = serde_json::to_string(&crate::view::snapshot::Snapshot::new(&game, Language::En));
-    assert!(hud.unwrap().contains("fd_tear_gas"));
+    let shown = Snapshot::new(&game, Status::default(), Language::En);
+    let hud = serde_json::to_string(&shown).unwrap();
+    assert!(hud.contains("fd_tear_gas"));
 }
 
 const THUNDER: (&str, &str) = (
@@ -431,9 +433,8 @@ const LIGHTNING: (&str, &str) = (
 /// time clears it.
 #[test]
 fn an_action_with_its_own_report_still_tells_of_the_storm() {
-    use crate::view::snapshot::Snapshot;
     let event = |game: &Session, lang| {
-        let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+        let data = serde_json::to_value(Snapshot::new(game, Status::default(), lang)).unwrap();
         data["hud"]["event"].as_str().unwrap().trim().to_owned()
     };
     let mut storm = campaign(None);
@@ -574,7 +575,6 @@ fn field_rows_never_cut_a_name() {
 /// action. A campaign of an earlier release stays silent.
 #[test]
 fn the_action_line_tells_of_thunder_and_lightning() {
-    use crate::view::snapshot::Snapshot;
     let silent = |game: &Session| {
         screens(game, |lang, screen| {
             for (ko, en) in [THUNDER, LIGHTNING] {
@@ -585,7 +585,7 @@ fn the_action_line_tells_of_thunder_and_lightning() {
     let told = |game: &Session, (ko, en): (&str, &str)| {
         shows(game, &[(ko, en)]);
         for lang in [Language::Ko, Language::En] {
-            let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+            let data = serde_json::to_value(Snapshot::new(game, Status::default(), lang)).unwrap();
             let event = data["hud"]["event"].as_str().unwrap();
             assert_eq!(event.trim(), lang.text(ko, en));
         }

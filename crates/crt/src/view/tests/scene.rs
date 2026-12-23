@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     checkpoint,
-    client::Command,
+    client::{status::Status, Command},
     mission::{CampaignRules, Start},
     view::{
         marks::{Mark, Shape, Tone},
@@ -28,7 +28,7 @@ const SIDES: [Direction; 4] = [
 ];
 
 fn scene(game: &Session) -> Scene {
-    Snapshot::new(game, Language::En).scene
+    Snapshot::new(game, Status::default(), Language::En).scene
 }
 
 /// Fill the squares around the survivor with thick smoke.
@@ -533,8 +533,12 @@ fn a_snapshot_is_a_pure_function_of_the_session() {
             let start_menu = game.start_menu_visible();
             let save = || (!start_menu).then(|| checkpoint::encode(data, &game).unwrap());
             let before = save();
-            let first = Snapshot::new(&game, language);
-            assert_eq!(first, Snapshot::new(&game, language), "{name}");
+            let first = Snapshot::new(&game, Status::default(), language);
+            assert_eq!(
+                first,
+                Snapshot::new(&game, Status::default(), language),
+                "{name}"
+            );
             assert_eq!(before, save(), "{name}");
             let text = serde_json::to_string(&first).unwrap();
             for part in ["\\u00", source, "data/json", env!("CARGO_MANIFEST_DIR")] {
@@ -551,7 +555,7 @@ fn every_button_carries_its_command() {
     let mut paging = 0;
     for (name, game) in sessions() {
         for language in [Language::Ko, Language::En] {
-            let snapshot = Snapshot::new(&game, language);
+            let snapshot = Snapshot::new(&game, Status::default(), language);
             let (current, actions) = language.actions(&game);
             // An open list brings its own actions, which its own tests check.
             if game.mode == Mode::Panel {
@@ -623,8 +627,12 @@ fn a_restored_game_gives_the_same_snapshot() {
             assert_eq!(game.key(key).is_ok(), copy.key(key).is_ok());
         }
         for language in [Language::Ko, Language::En] {
-            let shown = Snapshot::new(&game, language);
-            assert_eq!(shown, Snapshot::new(&copy, language), "{key:?}");
+            let shown = Snapshot::new(&game, Status::default(), language);
+            assert_eq!(
+                shown,
+                Snapshot::new(&copy, Status::default(), language),
+                "{key:?}"
+            );
             for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
                 assert_eq!(
                     sized_frame(&game, language, cols, rows),
@@ -657,7 +665,7 @@ fn an_earlier_campaign_is_not_changed_by_its_data() {
         game.key(key).unwrap();
         plain.key(key).unwrap();
         for language in [Language::Ko, Language::En] {
-            let shown = Snapshot::new(&game, language);
+            let shown = Snapshot::new(&game, Status::default(), language);
             assert!(shown.hud.needs.is_some());
             let known = |cell: &Cell| matches!(cell, Cell::Shown { .. });
             assert!(shown.scene.cells.iter().all(known));
@@ -677,7 +685,7 @@ fn an_earlier_campaign_is_not_changed_by_its_data() {
 #[test]
 fn the_panel_numbers_follow_the_survivor() {
     let mut game = campaign();
-    let hud = Snapshot::new(&game, Language::En).hud;
+    let hud = Snapshot::new(&game, Status::default(), Language::En).hud;
     let world = &game.mission.world;
     assert_eq!(hud.health.value, u32::from(world.hp()));
     assert_eq!(hud.stamina.unwrap().max, world.stamina_max());
@@ -686,7 +694,7 @@ fn the_panel_numbers_follow_the_survivor() {
     assert_eq!(hud.pace, Pace::Walking { speed });
     assert_eq!(hud.seed, Some(42));
     game.key('*').unwrap();
-    let aimed = Snapshot::new(&game, Language::En).scene;
+    let aimed = Snapshot::new(&game, Status::default(), Language::En).scene;
     assert_eq!(aimed.focus, game.aim.map(|aim| aim.target));
     assert!(aimed.focus.is_some());
     let cursor = aimed.marks.last().unwrap();
@@ -764,13 +772,15 @@ fn every_field_has_its_own_look() {
     assert_eq!(field_look(FungicidalGas).fallback, Some("fd_tear_gas"));
 }
 
-/// Guard the boundary in the source. The map data asks only `Seen`, and the
-/// window reads the world for one thing: the text about a single square.
+/// Guard the boundary in the source. The map data asks only `Seen`. The
+/// painter of the window has only the snapshot, also for the route and the
+/// slots, and its event loop asks the game for the text about one square.
 #[test]
 fn drawing_code_does_not_read_the_world() {
     let scene = include_str!("../scene.rs");
     let draw = include_str!("../../graphics/draw.rs");
     let terrain = include_str!("../../graphics/terrain.rs");
+    let window = include_str!("../../graphics/mod.rs");
     let words = |text: &str, word: &str| {
         text.split(|c: char| !c.is_alphanumeric() && c != '_')
             .filter(|w| w.eq_ignore_ascii_case(word))
@@ -779,10 +789,17 @@ fn drawing_code_does_not_read_the_world() {
     for (file, text) in [("scene", scene), ("draw", draw), ("terrain", terrain)] {
         assert_eq!(words(text, "world"), 0, "{file}.rs reads the world");
     }
-    assert_eq!(words(scene, "mission") + words(scene, "session"), 0);
-    assert_eq!(words(terrain, "mission"), 0);
-    assert_eq!(words(draw, "mission"), 1);
-    assert_eq!(draw.matches(".inspect(&game.mission,").count(), 1);
+    for (file, text) in [("scene", scene), ("draw", draw), ("terrain", terrain)] {
+        assert_eq!(words(text, "mission") + words(text, "session"), 0, "{file}");
+        // Of the desk only the names of the files are left, which no snapshot has.
+        let slots = text.matches("client.slots").count();
+        assert_eq!(slots, text.matches("client.slots.paths").count(), "{file}");
+        assert_eq!(
+            text.matches("client.walk").count() + words(text, "exists"),
+            0
+        );
+    }
+    assert_eq!(window.matches(".inspect(&session.mission,").count(), 1);
     // Rows are chosen by their data, not by their number or their shape.
     for old in ["row_delta", "row_key", ".text.lines()"] {
         assert!(!draw.contains(old), "{old}");

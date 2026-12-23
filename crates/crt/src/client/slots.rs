@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use crt_core::MapLibrary;
+use serde::Serialize;
 
 use super::{Command, Input};
 use crate::{
@@ -19,7 +20,8 @@ pub(crate) struct Storage<'a, 'b> {
     pub load: Option<&'b Path>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Action {
     Write,
     Read,

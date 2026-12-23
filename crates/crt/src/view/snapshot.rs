@@ -1,6 +1,6 @@
 //! Everything a client needs to draw the game for its player. It is a pure
-//! function of the session and the language, owns its data and holds no file
-//! path. Build it once per change of the session, not once per picture.
+//! function of its arguments, owns its data and holds no file path. Build it
+//! once per change of the session or the desk, not once per picture.
 use crt_core::{Direction, PLAYER_MAX_HP};
 use serde::Serialize;
 
@@ -13,7 +13,10 @@ use super::{
     sight::Seen,
     Language, View,
 };
-use crate::controls::{Mode, Session};
+use crate::{
+    client::status::Status,
+    controls::{Mode, Session},
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Snapshot {
@@ -27,6 +30,8 @@ pub(crate) struct Snapshot {
     /// save, load, slot and quit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Prompt>,
+    /// The route, the save slots and the last refusal of this front end.
+    pub status: Status,
     /// Draw the scene. Otherwise the screen replaces it.
     pub map: bool,
     pub editing: bool,
@@ -174,7 +179,7 @@ impl Hud {
 }
 
 impl Snapshot {
-    pub fn new(game: &Session, language: Language) -> Self {
+    pub fn new(game: &Session, status: Status, language: Language) -> Self {
         let screen = View {
             language,
             color: true,
@@ -192,6 +197,7 @@ impl Snapshot {
             mode: game.mode,
             action: game.action_number(),
             question: question::prompt(game, language),
+            status,
             map: map_mode(game),
             editing: game.editing(),
             scrollable: scrollable(game),

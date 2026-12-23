@@ -337,6 +337,7 @@ mod tests {
         checkpoint,
         client::{
             self,
+            status::Status,
             tests::{assert_same, campaign, checkout, encode},
         },
         mission::{CampaignRules, InjuryStart, Start},
@@ -651,7 +652,7 @@ mod tests {
                 let list = language.choices(&game);
                 let keys: String = list.iter().filter_map(|item| item.key).collect();
                 assert_eq!(keys, format!("{waits}z"));
-                let screen = Snapshot::new(&game, language).screen;
+                let screen = Snapshot::new(&game, Status::default(), language).screen;
                 let rows: Vec<_> = screen.body.iter().filter(|r| r.pick.is_some()).collect();
                 assert_eq!(rows.len(), waits.len());
                 for (row, ActionItem { label, pick, .. }) in rows.iter().zip(&list) {
@@ -787,7 +788,8 @@ mod tests {
     fn both_waits_can_be_chosen_through_json() {
         let mut game = open(start(0));
         game.key('~').unwrap();
-        let json = serde_json::to_value(Snapshot::new(&game, Language::En)).unwrap();
+        let json =
+            serde_json::to_value(Snapshot::new(&game, Status::default(), Language::En)).unwrap();
         let rows = json["screen"]["body"].as_array().unwrap();
         for key in [BREATH, WEATHER] {
             let pick = serde_json::json!({"cmd": "key", "key": key});

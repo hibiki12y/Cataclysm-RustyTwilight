@@ -2,18 +2,50 @@
 //! The scene already lacks everything that the survivor cannot see, so this
 //! file draws all of it and decides only how it looks.
 
-use crate::view::{
-    marks::{Mark, Shape},
-    scene::{Avatar, Body, Cell, Contents, Creature, Field, Resident, Scene, Sprite, VehicleTile},
+use crate::{
+    controls::Mode,
+    view::{
+        marks::{Mark, Shape},
+        scene::{
+            Avatar, Body, Cell, Contents, Creature, Field, Resident, Scene, Sprite, VehicleTile,
+        },
+        snapshot::Snapshot,
+    },
 };
 use anyhow::Result;
 use crt_core::{Direction, Point};
 use sdl2::{pixels::Color, rect::Rect};
 
 use super::{
-    draw::{Display, AMBER, AQUA, RED, WHITE},
-    map_rect, Client, Projection, Session, Viewport, ZOOMS,
+    draw::{map_buttons, Display, AMBER, AQUA, RED, WHITE},
+    map_rect, Client, Projection, Viewport, ZOOMS,
 };
+
+/// What one picture is about: the camera, which must not move between the map
+/// and its text, and the square that the sidebar describes.
+pub(super) struct Look {
+    pub view: Viewport,
+    pub at: Point,
+    pub text: String,
+}
+
+impl Look {
+    /// `describe` is the only question about the game that a picture asks.
+    pub fn new(
+        client: &Client,
+        shown: &Snapshot,
+        projection: Projection,
+        describe: impl FnOnce(Point) -> String,
+    ) -> Self {
+        let view = client.viewport(&shown.scene, projection);
+        let at = client.described(shown, view);
+        Self {
+            view,
+            at,
+            text: describe(at),
+        }
+    }
+}
 
 impl Client {
     fn viewport(&self, scene: &Scene, projection: Projection) -> Viewport {
@@ -32,6 +64,23 @@ impl Client {
             self.camera.pixels(projection, zoom),
             self.prefs.fixed_camera,
         )
+    }
+
+    /// The square under the mouse as long as the map is in front.
+    fn hovered(&self, shown: &Snapshot, view: Viewport) -> Option<Point> {
+        let front = shown.map && !self.settings && shown.status.slots.selected.is_none();
+        let (width, height) = (shown.scene.width, shown.scene.height);
+        view.pick(self.cursor)
+            .filter(|at| front && at.x < width && at.y < height)
+    }
+
+    /// The square under the mouse, the cursor of a list or the survivor.
+    fn described(&self, shown: &Snapshot, view: Viewport) -> Point {
+        let covered = map_buttons().iter().any(|r| r.contains_point(self.cursor));
+        let hover = self.hovered(shown, view).filter(|_| !covered);
+        // The cursor of a list says what it is on. The reticle has its own text.
+        let cursor = shown.scene.focus.filter(|_| shown.mode == Mode::Panel);
+        hover.or(cursor).unwrap_or(shown.scene.player.at)
     }
 }
 
@@ -76,7 +125,7 @@ fn arrow(to: Direction, projection: Projection) -> &'static str {
 
 impl Display<'_, '_> {
     /// Use the frame currently on screen, never a later animation timestamp.
-    pub(super) fn map_tile(&self, _game: &Session, pixel: (i32, i32)) -> Option<Point> {
+    pub(super) fn map_tile(&self, pixel: (i32, i32)) -> Option<Point> {
         let (width, height) = self.size;
         self.view?
             .pick(pixel)
@@ -366,9 +415,14 @@ impl Display<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn terrain(&mut self, scene: &Scene, client: &Client) -> Result<()> {
+    pub(super) fn terrain(
+        &mut self,
+        client: &Client,
+        shown: &Snapshot,
+        view: Viewport,
+    ) -> Result<()> {
         let panel = map_rect();
-        let view = client.viewport(scene, self.atlas.projection);
+        let scene = &shown.scene;
         self.view = Some(view);
         self.size = (scene.width, scene.height);
         self.canvas.set_clip_rect(panel);
@@ -465,28 +519,23 @@ impl Display<'_, '_> {
         }
         self.brackets(player, AMBER)?;
         let mut marks = scene.marks.as_slice();
-        if let Some(walk) = &client.walk {
+        if let Some(route) = &shown.status.route {
             // The previewed walk replaces the suggested route.
             marks = &marks[scene.guided..];
-            for &(_, pos) in &walk.steps {
+            for &pos in &route.steps {
                 let r = view.square(pos);
                 if panel.has_intersection(r) {
                     let center = r.center();
                     self.fill(Rect::new(center.x - 4, center.y - 4, 8, 8), AQUA)?;
-                    if pos == walk.target {
+                    if pos == route.target {
                         self.brackets(r, AMBER)?;
                     }
                 }
             }
         }
         self.marks(view, marks)?;
-        if !client.settings && client.slots.selected.is_none() {
-            if let Some(pos) = view
-                .pick(client.cursor)
-                .filter(|pos| pos.x < scene.width && pos.y < scene.height)
-            {
-                self.outline(view.square(pos), WHITE)?;
-            }
+        if let Some(pos) = client.hovered(shown, view) {
+            self.outline(view.square(pos), WHITE)?;
         }
         self.canvas.set_clip_rect(None);
         Ok(())
@@ -582,5 +631,6 @@ mod tests {
         }
         // This test owns the only SDL window, so the clicks are tried here.
         super::super::keyboard_tests::restart_with_the_mouse(&mut display);
+        super::super::keyboard_tests::the_desk_comes_from_the_snapshot(&mut display);
     }
 }

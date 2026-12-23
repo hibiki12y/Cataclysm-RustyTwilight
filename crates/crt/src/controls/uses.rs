@@ -55,6 +55,7 @@ mod tests {
     use crate::{
         checkpoint,
         client::{
+            status::Status,
             tests::{assert_same, checkout, encode, Table},
             Command, Refused,
         },
@@ -176,7 +177,9 @@ mod tests {
             let text = language.text("펼치기: expandable baton →", "You snap open your baton.");
             vec![text.to_owned()]
         });
-        let list = Snapshot::new(&game, Language::En).list.unwrap();
+        let list = Snapshot::new(&game, Status::default(), Language::En)
+            .list
+            .unwrap();
         assert_eq!(list.id, PANEL.id);
 
         let mut game = {

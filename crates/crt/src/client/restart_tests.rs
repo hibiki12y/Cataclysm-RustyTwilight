@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
+    status::Status,
     tests::{assert_same, campaign, checkout, encode, Table, MODES},
     Button, Command, Input, Question, Refused, Reply,
 };
@@ -38,7 +39,9 @@ fn send(table: &mut Table, game: &mut Session<'static>, cmd: Value) -> Reply {
 fn json_commands_open_cancel_and_confirm_the_question() {
     let (mut game, mut table) = started();
     let before = encode(&game);
-    let view = |game: &Session, l| serde_json::to_value(Snapshot::new(game, l)).unwrap();
+    let view = |game: &Session, l| {
+        serde_json::to_value(Snapshot::new(game, Status::default(), l)).unwrap()
+    };
     let plain = LANGUAGES.map(|l| view(&game, l));
     assert!(plain.iter().all(|shown| shown.get("question").is_none()));
     table.refused(YES, &mut game, Refused::NotNow);

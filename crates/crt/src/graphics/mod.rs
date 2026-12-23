@@ -39,16 +39,18 @@ use sdl2::{
 use crate::{
     client::{
         self, keys,
-        slots::{self, Slots, Storage},
+        slots::{Slots, Storage},
+        status::{status, Status},
         walk::Walk,
         Button, Desk, Input, Refused, Reply,
     },
     controls::{Mode, Session},
-    view::{graphical::Panel, Language},
+    view::{snapshot::Snapshot, Language, View},
 };
 use audio::Audio;
 use draw::{Display, HEIGHT, WIDTH};
 use settings::{key_char, Settings, TILESETS, ZOOMS};
+use terrain::Look;
 
 /// What a button of this window does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,6 +223,10 @@ impl Client {
         }
     }
 
+    fn status(&self, last: Option<&Reply>) -> Status {
+        status(&self.slots, self.walk.as_ref(), last)
+    }
+
     /// Buttons share one table with the other clients except for the
     /// settings page, the camera and the sound of this window.
     fn request(&self, cmd: Command) -> Request {
@@ -342,22 +348,24 @@ impl Client {
         request: Request,
         game: &mut Session<'a>,
         storage: &mut Storage<'a, '_>,
-        panel: &mut Panel,
+        shown: &mut Snapshot,
     ) -> bool {
         match request {
             Request::Window(cmd) => {
                 let language = cmd == Command::Language;
                 self.adjust(cmd, game);
+                // Most of these end a route, and they remove the message.
+                let status = self.status(None);
                 if language {
-                    *panel = Panel::new(game, self.language);
+                    *shown = Snapshot::new(game, status, self.language);
+                } else {
+                    shown.status = status;
                 }
             }
             Request::Game(cmd) => match self.send(cmd, game, storage) {
                 Reply::Quit => return false,
                 Reply::Ignored => {}
-                Reply::Done | Reply::Unsaved | Reply::Confirm | Reply::Refused(_) => {
-                    *panel = Panel::new(game, self.language);
-                }
+                reply => *shown = Snapshot::new(game, self.status(Some(&reply)), self.language),
             },
         }
         true
@@ -513,12 +521,12 @@ impl Client {
     }
 
     /// The map square under the pointer, unless a button or page covers it.
-    fn square(&self, point: (i32, i32), game: &Session, display: &Display) -> Option<Point> {
+    fn square(&self, point: (i32, i32), shown: &Snapshot, display: &Display) -> Option<Point> {
         let covered = self.settings
-            || self.slots.selected.is_some()
-            || !draw::map_mode(game)
+            || shown.status.slots.selected.is_some()
+            || !shown.map
             || display.buttons.iter().any(|(r, _)| r.contains_point(point));
-        (!covered).then(|| display.map_tile(game, point))?
+        (!covered).then(|| display.map_tile(point))?
     }
 
     fn click(at: Point, button: Button) -> Request {
@@ -551,7 +559,13 @@ impl Client {
         self.keyboard(key, modifiers, session)
     }
 
-    fn event(&mut self, event: Event, session: &Session, display: &Display) -> Option<Request> {
+    fn event(
+        &mut self,
+        event: Event,
+        session: &Session,
+        shown: &Snapshot,
+        display: &Display,
+    ) -> Option<Request> {
         match event {
             Event::Quit { .. }
             | Event::Window {
@@ -564,10 +578,10 @@ impl Client {
                 repeat,
                 ..
             } => self.key_down(k, keymod, repeat, session),
-            Event::MouseWheel { .. } if session.question.is_some() => None,
+            Event::MouseWheel { .. } if shown.question.is_some() => None,
             Event::MouseButtonDown {
                 mouse_btn, x, y, ..
-            } if session.question.is_some() => {
+            } if shown.question.is_some() => {
                 self.cursor = (x, y);
                 let button = display
                     .buttons
@@ -582,10 +596,10 @@ impl Client {
             Event::MouseWheel { y, .. } if self.slots.selected.is_some() => {
                 Some(self.request(Command::Select(self.slots.neighbor(-y.signum()))))
             }
-            Event::MouseWheel { y, .. } if !self.settings && draw::map_mode(session) => {
+            Event::MouseWheel { y, .. } if !self.settings && shown.map => {
                 Some(Request::Window(Command::Zoom(y)))
             }
-            Event::MouseWheel { y, .. } if !self.settings && draw::scrollable(session) => {
+            Event::MouseWheel { y, .. } if !self.settings && shown.scrollable => {
                 let rows = if y > 0 { -1 } else { 1 };
                 Some(Request::Game(client::Command::Scroll { rows }))
             }
@@ -600,7 +614,7 @@ impl Client {
                 if let Some((_, cmd)) = button.clone().find(|(r, _)| r.contains_point((x, y))) {
                     return Some(self.request(cmd.clone()));
                 }
-                let at = self.square((x, y), session, display)?;
+                let at = self.square((x, y), shown, display)?;
                 Some(Self::click(at, Button::Primary))
             }
             Event::MouseButtonDown {
@@ -629,7 +643,7 @@ impl Client {
                     return None;
                 }
                 Some(
-                    self.square((x, y), session, display)
+                    self.square((x, y), shown, display)
                         .map_or(Request::Window(Command::Center), |at| {
                             Self::click(at, Button::Secondary)
                         }),
@@ -650,7 +664,7 @@ impl Client {
             } => {
                 if !self.settings
                     && self.slots.selected.is_none()
-                    && draw::map_mode(session)
+                    && shown.map
                     && map_rect().contains_point((x, y))
                     && !display
                         .buttons
@@ -760,7 +774,7 @@ impl Window<'_, '_, '_> {
             events,
             root,
         } = self;
-        let mut panel = Panel::new(session, client.language);
+        let mut shown = Snapshot::new(session, client.status(None), client.language);
         let text_input = display.canvas.window().subsystem().text_input();
         loop {
             let naming = composing(session) && !client.settings && client.slots.selected.is_none();
@@ -791,7 +805,7 @@ impl Window<'_, '_, '_> {
                     }
                 }
             }
-            display.draw(session, client, &panel)?;
+            paint(session, client, display, &shown)?;
             let walking = client.walk.as_ref().and_then(|walk| walk.due);
             let event = if let Some((started, _, _)) = client.camera.motion {
                 if started.elapsed() >= Duration::from_millis(135) {
@@ -811,22 +825,39 @@ impl Window<'_, '_, '_> {
                 Some(Event::TextInput { text, .. }) => {
                     naming.then_some(Request::Game(client::Command::Text { text }))
                 }
-                Some(event) => client.event(event, session, display),
+                Some(event) => client.event(event, session, &shown, display),
                 None => None,
             };
             if let Some(request) = request {
-                if !client.handle(request, session, storage, &mut panel) {
+                if !client.handle(request, session, storage, &mut shown) {
                     break;
                 }
             }
             let due = client.walk.as_ref().and_then(|walk| walk.due);
             if due.is_some_and(|due| Instant::now() >= due) {
                 let stride = Request::Game(client::Command::Stride {});
-                client.handle(stride, session, storage, &mut panel);
+                client.handle(stride, session, storage, &mut shown);
             }
         }
         Ok(())
     }
+}
+
+/// Draw the snapshot. The game itself only answers what is on one square.
+fn paint(
+    session: &Session,
+    client: &Client,
+    display: &mut Display,
+    shown: &Snapshot,
+) -> Result<()> {
+    let view = View {
+        language: client.language,
+        color: false,
+    };
+    let look = Look::new(client, shown, display.atlas.projection, |at| {
+        view.inspect(&session.mission, at)
+    });
+    display.draw(client, shown, &look)
 }
 
 /// The sound belongs to this command alone. The notice of an earlier failed
@@ -996,7 +1027,7 @@ mod keyboard_tests {
         let mut client = client();
         let mut session = crate::controls::panels::tests::game();
         let mut table = Table::new(&session);
-        let actions = crate::view::snapshot::Snapshot::new(&session, Language::Ko).actions;
+        let actions = Snapshot::new(&session, client.status(None), Language::Ko).actions;
         let button = actions.iter().find(|item| item.label == "시험 목록");
         let open = Command::Send(button.unwrap().pick.clone());
         let Request::Game(cmd) = client.request(open) else {
@@ -1157,8 +1188,8 @@ mod keyboard_tests {
         let fresh = encode(&session);
         table.type_keys("a5", &mut session);
         let played = encode(&session);
-        let mut panel = Panel::new(&session, client.language);
-        client.page = panel.actions.len().div_ceil(10) - 1;
+        let mut shown = Snapshot::new(&session, client.status(None), client.language);
+        client.page = shown.actions.len().div_ceil(10) - 1;
         let answer = |yes| Command::Send(client::Command::Answer { yes });
         let restart = Command::Send(client::Command::Restart {});
         let find = |display: &Display, wanted: &Command| {
@@ -1187,8 +1218,8 @@ mod keyboard_tests {
                 (Some(answer(true)), MouseButton::Left),
             ] {
                 let yes = at == Some(answer(true)) && mouse_btn == MouseButton::Left;
-                panel = Panel::new(&session, language);
-                display.draw(&session, &client, &panel).unwrap();
+                shown = Snapshot::new(&session, client.status(None), language);
+                paint(&session, &client, display, &shown).unwrap();
                 let ask = click(find(display, &restart), MouseButton::Left);
                 for event in [
                     ask,
@@ -1205,26 +1236,107 @@ mod keyboard_tests {
                         mouse_y: middle.y(),
                     },
                 ] {
-                    if let Some(request) = client.event(event, &session, display) {
+                    if let Some(request) = client.event(event, &session, &shown, display) {
                         table.with_storage(|_, _, storage| {
-                            assert!(client.handle(request, &mut session, storage, &mut panel));
+                            assert!(client.handle(request, &mut session, storage, &mut shown));
                         });
                     }
-                    assert!(panel.question.is_some() && encode(&session) == played);
-                    display.draw(&session, &client, &panel).unwrap();
+                    assert!(shown.question.is_some() && encode(&session) == played);
+                    paint(&session, &client, display, &shown).unwrap();
                 }
                 let buttons: Vec<_> = display.buttons.iter().map(|(_, cmd)| cmd.clone()).collect();
                 assert_eq!(buttons, [answer(true), answer(false)]);
                 let at = at.map_or(corner, |cmd| find(display, &cmd));
-                let request = client.event(click(at, mouse_btn), &session, display);
+                let request = client.event(click(at, mouse_btn), &session, &shown, display);
                 table.with_storage(|_, _, storage| {
                     let request = request.expect("every click is an answer");
-                    assert!(client.handle(request, &mut session, storage, &mut panel));
+                    assert!(client.handle(request, &mut session, storage, &mut shown));
                 });
-                assert!(panel.question.is_none());
+                assert!(shown.question.is_none());
                 assert!(encode(&session) == if yes { fresh.clone() } else { played.clone() });
             }
             table.type_keys("a5", &mut session);
+        }
+    }
+
+    /// Draw a route and the slot screen in both projections. The snapshot
+    /// alone decides what is shown: taking the route and the slots away from
+    /// the window behind its back changes no pixel, and giving the snapshot
+    /// another status does. The one test that may start SDL calls this, see
+    /// `graphics/terrain.rs`.
+    pub(in crate::graphics) fn the_desk_comes_from_the_snapshot(display: &mut Display) {
+        use sdl2::pixels::PixelFormatEnum;
+        let root = asset_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut session = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&session);
+        let from = session.mission.world.player();
+        let target = (from.x - 3..=from.x + 3)
+            .flat_map(|x| [from.y - 3, from.y + 3].map(|y| Point { x, y }))
+            .find(|&at| Walk::plan(&session, at).is_some())
+            .expect("known floor");
+        let commands = |display: &Display| -> Vec<_> {
+            let buttons = display.buttons.iter();
+            buttons.map(|(_, cmd)| cmd.clone()).collect()
+        };
+        for (tiles, language) in [(0, Language::Ko), (3, Language::En)] {
+            display.set_tiles(&root, tiles).unwrap();
+            let mut client = client();
+            client.language = language;
+            client.slots = Slots::new(&table.slots.paths[0]);
+            let mut shown = Snapshot::new(&session, client.status(None), language);
+            let mut picture = |client: &Client, shown: &Snapshot| {
+                paint(&session, client, display, shown).unwrap();
+                let format = PixelFormatEnum::RGB24;
+                let pixels = display.canvas.read_pixels(None, format).unwrap();
+                (pixels, commands(display))
+            };
+            let plain = picture(&client, &shown);
+            client.walk = Walk::plan(&session, target);
+            assert!(
+                plain == picture(&client, &shown),
+                "the snapshot has no route"
+            );
+            shown.status = client.status(None);
+            let route = picture(&client, &shown);
+            assert!(plain.0 != route.0 && route.1.ends_with(&[Command::Walk, Command::Stop]));
+            client.walk.as_mut().unwrap().due = Some(Instant::now());
+            shown.status = client.status(None);
+            let moving = picture(&client, &shown);
+            assert!(!moving.1.contains(&Command::Walk) && moving.1.ends_with(&[Command::Stop]));
+            client.walk = None;
+            assert!(moving == picture(&client, &shown));
+            shown.status = client.status(None);
+            assert!(plain == picture(&client, &shown));
+
+            client.slots.select(Some(1));
+            assert!(
+                plain == picture(&client, &shown),
+                "the slots are not shown yet"
+            );
+            shown.status = client.status(None);
+            let slots = picture(&client, &shown);
+            assert!(slots.1.contains(&Command::Load) && !slots.1.contains(&Command::Center));
+            client.slots.pending = Some(crate::client::slots::Action::Write);
+            assert!(slots == picture(&client, &shown));
+            shown.status = client.status(None);
+            let asked = picture(&client, &shown);
+            assert!(slots.0 != asked.0 && slots.1 == asked.1);
+        }
+        display.set_tiles(&root, 0).unwrap();
+
+        // What only the window changes has to reach the snapshot as well.
+        let mut client = client();
+        let mut shown = Snapshot::new(&session, client.status(None), client.language);
+        for cmd in [Command::Settings, Command::Language, Command::ToggleCamera] {
+            client.walk = Walk::plan(&session, target);
+            shown.status = client.status(None);
+            table.with_storage(|_, _, storage| {
+                let zoom = Request::Window(Command::Zoom(1));
+                assert!(client.handle(zoom, &mut session, storage, &mut shown));
+                assert!(shown.status.route.is_some());
+                assert!(client.handle(Request::Window(cmd), &mut session, storage, &mut shown));
+            });
+            assert!(client.walk.is_none() && shown.status.route.is_none());
         }
     }
 
