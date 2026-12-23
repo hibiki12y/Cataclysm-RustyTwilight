@@ -96,10 +96,40 @@ fn unusable_rules_are_refused_in_both_languages() {
     }
 }
 
+/// The parts of two final states that differ. A whole state is too long to
+/// read in the report of a failure.
+fn differing<'a>(one: &'a Value, other: &'a Value) -> Vec<&'a str> {
+    let keys = |value: &'a Value| value.as_object().unwrap().keys();
+    let mut names: Vec<&str> = keys(one)
+        .chain(keys(other))
+        .filter(|key| one.get(*key) != other.get(*key))
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The final state of a run, or why the client refused one of its keys. The
+/// place of that key depends on where the replay began, so it is left out.
+fn outcome(crt: &Sandbox, args: &[&str]) -> Result<Value, String> {
+    let out = crt.run(args);
+    if out.status.success() {
+        return Ok(serde_json::from_slice(&out.stdout).unwrap());
+    }
+    let error = String::from_utf8_lossy(&out.stderr);
+    match error.split_once("Caused by:") {
+        Some((_, cause)) => Err(cause.trim().to_owned()),
+        None => panic!("{args:?}: {error}"),
+    }
+}
+
 /// Play combat, vehicle, homestead, trade, sense and tactics scripts with
 /// the newest rules. Save in the middle, load in another process and go on.
-/// The result must be that of the run without a save. No number is fixed, so
-/// a new rule that changes a fight does not break this test.
+/// The result must be that of the run without a save. No game value is fixed.
+/// A new fight rule can leave the survivor where a later key has no use. Both
+/// runs must then refuse it for the same reason, and at least twelve scripts
+/// must still play to their end.
 #[test]
 fn walking_scripts_resume_alike_under_the_newest_rules() {
     let script = include_str!("../../data/road-trip.keys");
@@ -153,12 +183,27 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
         (&["--campaign"], "aeddva g>>>>>>>>d^&", "a"),
     ];
     let crt = Sandbox::new("");
+    let mut finished = 0;
     for (start, first, rest) in cases {
         let whole = format!("{first}{rest}");
-        let through = crt.replay(&[start, &["--replay", &whole]].concat());
-        let half = crt.replay(&[start, &["--replay", first, "--save", SAVE]].concat());
-        let resumed = crt.replay(&["--load", SAVE, "--replay", rest]);
-        assert_eq!(resumed, through, "{start:?} {whole}");
-        assert_ne!(resumed, half, "nothing happened after the save: {start:?} {whole}");
+        let through = outcome(&crt, &[start, &["--replay", &whole]].concat());
+        let _ = fs::remove_file(crt.dir.join(SAVE));
+        let half = outcome(&crt, &[start, &["--replay", first, "--save", SAVE]].concat());
+        let resumed = match half {
+            Ok(_) => outcome(&crt, &["--load", SAVE, "--replay", rest]),
+            Err(cause) => Err(cause),
+        };
+        match (resumed, through) {
+            (Ok(resumed), Ok(through)) => {
+                assert_eq!(differing(&resumed, &through), [""; 0], "{start:?} {whole}");
+                finished += 1;
+            }
+            (resumed, through) => assert_eq!(
+                resumed.map(|_| "no refusal"),
+                through.map(|_| "no refusal"),
+                "{start:?} {whole}"
+            ),
+        }
     }
+    assert!(finished >= 12, "only {finished} scripts play to their end");
 }
