@@ -81,7 +81,7 @@ impl World<'_> {
             Burst::Conflagration => (83, 110),
         };
         if noise > 0 {
-            self.noise(actor.position, noise, self.elapsed_moves);
+            self.monster_noise(actor.kind, actor.position, noise, self.elapsed_moves);
         }
         self.spread_fire(actor, amount);
     }

@@ -134,7 +134,7 @@ impl<'a> World<'a> {
             return false;
         };
         let actor = &mut self.zombies[index];
-        let origin = actor.position;
+        let (origin, kind) = (actor.position, actor.kind);
         actor.timers.guns.entry(gun.id.clone()).or_default().start(
             gun,
             now,
@@ -152,7 +152,7 @@ impl<'a> World<'a> {
             }
         };
         if volume > 0 {
-            self.noise(origin, volume, now);
+            self.monster_noise(kind, origin, volume, now);
         }
         true
     }

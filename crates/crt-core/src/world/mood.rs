@@ -70,11 +70,22 @@ impl Slot for Grudges {
     fn wave(&self) -> u16 {
         gates::COMBAT_MONSTER_MOOD
     }
-    fn validate(&self, _: &World<'_>, _: &Map<'_>, _: &Monster<'_>, _: u64) -> Result<()> {
+    /// A monster that changed its species can hold a grudge against its new
+    /// own faction. A faction without a species can only come from an import.
+    fn validate(&self, world: &World<'_>, _: &Map<'_>, actor: &Monster<'_>, _: u64) -> Result<()> {
+        let imported = |key: &str| {
+            actor
+                .native
+                .as_ref()
+                .is_some_and(|n| n.mount_anger.contains_key(key))
+        };
         ensure!(
             !self.towards.is_empty()
                 && self.towards.len() <= MAX_GRUDGES
-                && self.towards.keys().all(|key| !key.is_empty()),
+                && self
+                    .towards
+                    .keys()
+                    .all(|key| !key.is_empty() && (world.known_faction(key) || imported(key))),
             "invalid faction anger"
         );
         Ok(())
@@ -91,6 +102,8 @@ impl Slot for Grudges {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Healed {
+    /// The spawn slot. Monsters of one species are told of one by one.
+    pub slot: usize,
     pub monster: String,
     pub amount: u16,
     /// Healed by `regenerates_in_dark`.
@@ -141,6 +154,12 @@ impl Culprit {
             Self::Monster(faction) => Some(faction),
         }
     }
+}
+
+/// Whom the plan of a monster is after.
+enum Target {
+    Survivor,
+    Resident(u32),
 }
 
 /// The monsters of its faction that saw a victim, and what they make of it.
@@ -257,7 +276,7 @@ impl Monster<'_> {
         let anger = anger.saturating_mul(amount);
         // A remembering monster keeps the anger for the one who caused it.
         // BN files anger without a culprit where nothing reads it.
-        let memory = def.flags.contains("FACTION_MEMORY");
+        let memory = self.flagged(def, "FACTION_MEMORY");
         if !memory {
             now.anger = now.anger.saturating_add(anger);
         }
@@ -267,6 +286,22 @@ impl Monster<'_> {
                 self.resent(def, faction, anger);
             }
         }
+    }
+
+    /// BN's `has_flag`: a flag of the species or of the single monster.
+    fn flagged(&self, def: &MonsterDefinition, flag: &str) -> bool {
+        def.flags.contains(flag) || self.has_monster_flag(flag)
+    }
+
+    /// `monster::is_fleeing` from a person at this square.
+    fn flees_from(&self, now: Temperament, at: Point) -> bool {
+        now.anger < 100
+            && now.morale < 100
+            && match self.attitude(at) {
+                MonsterAttitude::Flee => true,
+                MonsterAttitude::Follow => distance(self.position, at) <= 4,
+                _ => false,
+            }
     }
 
     /// A pet of the survivor, which BN's `friendly` leaves out of the plan.
@@ -300,6 +335,15 @@ fn season_name(season: Season) -> &'static str {
     }
 }
 
+impl<'a> World<'a> {
+    fn kind_definition(&self, index: usize) -> Option<&'a MonsterDefinition> {
+        let actor = &self.zombies[index];
+        actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind))
+    }
+}
+
 impl World<'_> {
     pub(super) fn mood_enabled(&self) -> bool {
         self.in_wave(gates::COMBAT_MONSTER_MOOD)
@@ -315,11 +359,14 @@ impl World<'_> {
         self.features.heals = None;
     }
 
-    fn kind_definition(&self, index: usize) -> Option<&'_ MonsterDefinition> {
-        let actor = &self.zombies[index];
-        actor
-            .definition
-            .or_else(|| self.monster_definition(actor.kind))
+    /// A faction of people or of any species.
+    pub(super) fn known_faction(&self, faction: &str) -> bool {
+        faction == PLAYER
+            || self
+                .map
+                .catalog()
+                .monster_definitions()
+                .any(|d| d.default_faction == faction)
     }
 
     /// The same random numbers for the same monster, second and purpose, so
@@ -340,10 +387,10 @@ impl World<'_> {
         if damage == 0 || !self.mood_enabled() {
             return;
         }
-        let Some(def) = self.kind_definition(index).cloned() else {
+        let Some(def) = self.kind_definition(index) else {
             return;
         };
-        self.zombies[index].provoke(&def, "HURT", rules::hurt_amount(damage), &Culprit::Nobody);
+        self.zombies[index].provoke(def, "HURT", rules::hurt_amount(damage), &Culprit::Nobody);
     }
 
     /// The part of HURT that needs the one who did it: a person makes the
@@ -355,21 +402,21 @@ impl World<'_> {
         let Some(index) = self.monster_index(slot) else {
             return;
         };
-        let Some(def) = self.kind_definition(index).cloned() else {
+        let Some(def) = self.kind_definition(index) else {
             return;
         };
         let actor = &mut self.zombies[index];
         if *by == Culprit::Character {
-            let mut now = actor.temperament(&def);
+            let mut now = actor.temperament(def);
             now.aggro = true;
-            actor.keep_temperament(&def, now);
+            actor.keep_temperament(def, now);
         }
-        if def.flags.contains("FACTION_MEMORY") {
+        if actor.flagged(def, "FACTION_MEMORY") {
             let temper = &def.traits.temper;
             let sign = i32::from(temper.anger.contains("HURT"))
                 - i32::from(temper.placate.contains("HURT"));
             let amount = sign * rules::hurt_amount(lost.into());
-            actor.resent(&def, by.faction().expect("a culprit"), amount);
+            actor.resent(def, by.faction().expect("a culprit"), amount);
         }
     }
 
@@ -405,19 +452,19 @@ impl World<'_> {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
-            let Some(def) = self.kind_definition(index).cloned() else {
+            let Some(def) = self.kind_definition(index) else {
                 continue;
             };
-            let memory = def.flags.contains("FACTION_MEMORY");
             let actor = &mut self.zombies[index];
-            let mut now = actor.temperament(&def);
+            let memory = actor.flagged(def, "FACTION_MEMORY");
+            let mut now = actor.temperament(def);
             now.morale = now.morale.saturating_add(seen.morale);
             if !memory {
                 now.anger = now.anger.saturating_add(seen.anger);
             }
-            actor.keep_temperament(&def, now);
+            actor.keep_temperament(def, now);
             if let (true, Some(faction)) = (memory, by.faction()) {
-                actor.resent(&def, faction, seen.anger);
+                actor.resent(def, faction, seen.anger);
             }
         }
     }
@@ -447,16 +494,45 @@ impl World<'_> {
         by: Culprit,
         hit: impl FnOnce(&mut Self) -> Outcome,
     ) -> Outcome {
+        self.strike_blow(index, by, true, hit)
+    }
+
+    /// Damage that BN deals with `apply_damage` alone, as a vehicle, a push or
+    /// a blast does: the culprit is blamed, but nobody sees an attack.
+    pub(super) fn land_harm(
+        &mut self,
+        index: usize,
+        by: Culprit,
+        hit: impl FnOnce(&mut Self) -> Outcome,
+    ) -> Outcome {
+        self.strike_blow(index, by, false, hit)
+    }
+
+    fn strike_blow(
+        &mut self,
+        index: usize,
+        by: Culprit,
+        on_hit: bool,
+        hit: impl FnOnce(&mut Self) -> Outcome,
+    ) -> Outcome {
         if by == Culprit::Nobody || !self.mood_enabled() {
             return hit(self);
         }
         let slot = self.zombies[index].spawn_index;
         let health = self.zombies[index].hp;
-        let attacked = self.witnesses(index, "FRIEND_ATTACKED");
-        let died = self.witnesses(index, "FRIEND_DIED");
-        let angers = self
-            .kind_definition(index)
-            .is_some_and(|d| d.traits.temper.anger.contains("FRIEND_ATTACKED"));
+        let attacked = on_hit
+            .then(|| self.witnesses(index, "FRIEND_ATTACKED"))
+            .flatten();
+        // BN's `die` leaves before FRIEND_DIED for a summon.
+        let died = if self.zombies[index].summon.is_none() {
+            self.witnesses(index, "FRIEND_DIED")
+        } else {
+            None
+        };
+        let angers = on_hit
+            && self
+                .kind_definition(index)
+                .is_some_and(|d| d.traits.temper.anger.contains("FRIEND_ATTACKED"));
         let outcome = hit(self);
         if outcome == Outcome::Blocked {
             return outcome;
@@ -465,11 +541,11 @@ impl World<'_> {
             let lost = health.saturating_sub(self.zombies[found].hp);
             self.blame(slot, lost, &by);
             if angers && by == Culprit::Character {
-                if let Some(def) = self.kind_definition(found).cloned() {
+                if let Some(def) = self.kind_definition(found) {
                     let actor = &mut self.zombies[found];
-                    let mut now = actor.temperament(&def);
+                    let mut now = actor.temperament(def);
                     now.aggro = true;
-                    actor.keep_temperament(&def, now);
+                    actor.keep_temperament(def, now);
                 }
             }
         }
@@ -564,10 +640,11 @@ impl World<'_> {
             .rows;
         match rows
             .iter_mut()
-            .find(|r| r.monster == monster && r.dark == dark)
+            .find(|r| r.slot == slot && r.monster == monster && r.dark == dark)
         {
             Some(row) => row.amount = row.amount.saturating_add(healed),
             None => rows.push(Healed {
+                slot,
                 monster,
                 amount: healed,
                 dark,
@@ -597,15 +674,19 @@ impl World<'_> {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
-            let Some(def) = self.kind_definition(index).cloned() else {
+            let Some(def) = self.kind_definition(index) else {
                 continue;
             };
             let rule = &def.traits.healing;
-            let factors: Vec<i32> = rule
+            // BN's effect pass gives a flame that it puts out no duration, and
+            // so the first level, before the monster heals.
+            let out = self.zombies[index].burning_until() == 0;
+            let fire = fire.get(&slot).map(|&level| if out { 1 } else { level });
+            let factors: Vec<i64> = rule
                 .modifiers
                 .iter()
                 .filter_map(|(effect, m)| {
-                    let level = self.effect_level(index, effect, fire.get(&slot).copied())?;
+                    let level = self.effect_level(index, effect, fire)?;
                     Some(rules::factor(m.base, m.scaling, level))
                 })
                 .collect();
@@ -621,9 +702,9 @@ impl World<'_> {
                 }
             }
             if rule.restores_morale {
-                self.restore_morale(index, &def);
+                self.restore_morale(index, def);
             }
-            if def.flags.contains("SUNDEATH") && self.sunlit(position) {
+            if self.zombies[index].flagged(def, "SUNDEATH") && self.sunlit(position) {
                 self.apply_monster_hit(index, 100, super::death::KillCredit::Other);
             }
         }
@@ -636,16 +717,9 @@ impl World<'_> {
         if actor.hp < actor.max_hp() {
             return;
         }
-        let memory = def.flags.contains("FACTION_MEMORY");
+        let memory = actor.flagged(def, "FACTION_MEMORY");
         let mut now = actor.temperament(def);
-        let fleeing = now.anger < 100
-            && now.morale < 100
-            && match actor.attitude(self.player) {
-                MonsterAttitude::Flee => true,
-                MonsterAttitude::Follow => distance(actor.position, self.player) <= 4,
-                _ => false,
-            };
-        if fleeing {
+        if actor.flees_from(now, self.player) {
             now.morale = def.morale;
             if !memory {
                 now.anger = def.aggression;
@@ -676,66 +750,108 @@ impl World<'_> {
         }
         let ridden = self.ridden_slot();
         for index in 0..self.zombies.len() {
-            let Some(def) = self.kind_definition(index).cloned() else {
+            let Some(def) = self.kind_definition(index) else {
                 continue;
             };
             let slot = self.zombies[index].spawn_index;
             let mut rolls = self.mood_rolls(slot, second, b"mood");
-            self.hear(index, &def, second);
+            self.hear(index, def, second);
             if ridden != Some(slot) && !self.zombies[index].is_pet() {
-                self.regard(index, &def, &mut rolls);
+                self.regard(index, def, &mut rolls);
             }
-            self.upkeep(index, &def, &mut rolls);
+            self.upkeep(index, def, &mut rolls);
         }
     }
 
-    /// SOUND: `monster::hear_sound` of the noises of the last second.
+    /// The quietest noise that a monster hears on this square: 10 dB below the
+    /// noise around it, or 20 dB with GOODHEARING, but never under 10 dB. BN's
+    /// wind noise is not part of it.
+    fn hearing_floor(&self, at: Point, good: bool) -> u8 {
+        let weather = self.weather().map_or(0, |w| w.sound_attenuation);
+        let ambient = if self.map.elevation() < 0 {
+            25
+        } else if self.map.outdoors(at) {
+            35_u8.saturating_add(weather)
+        } else {
+            35_u8.saturating_add(weather.saturating_mul(2))
+        };
+        ambient.saturating_sub(if good { 20 } else { 10 }).max(10)
+    }
+
+    /// SOUND: `monster::hear_sound` of the noises of the last second. A noise
+    /// without a monster that made it is taken for one of people.
     fn hear(&mut self, index: usize, def: &MonsterDefinition, second: u64) {
         let afraid = def.fear_triggers.contains("SOUND");
-        if !def.flags.contains("HEARS") || !(afraid || def.traits.temper.anger.contains("SOUND")) {
+        let actor = &self.zombies[index];
+        if !actor.flagged(def, "HEARS")
+            || !(afraid || def.traits.temper.anger.contains("SOUND"))
+        {
             return;
         }
         let end = second * SECOND;
-        let floor = if def.flags.contains("GOODHEARING") {
-            20
-        } else {
-            40
-        };
+        let at = actor.position;
+        let floor = self.hearing_floor(at, actor.flagged(def, "GOODHEARING"));
         let every = afraid && def.fear_triggers.contains("PLAYER_CLOSE");
-        let noises = self.heard_between(
-            self.zombies[index].position,
-            end.saturating_sub(SECOND),
-            end,
-        );
-        // The own faction is not heard unless the noise is an alarm.
-        let mut heard = noises
-            .into_iter()
-            .filter(|n| {
-                n.volume >= floor
-                    && (n.emitted >= 90 || n.maker.as_deref() != Some(&*def.default_faction))
-            })
-            .map(|n| i32::from(n.volume) / 10);
-        let amounts: Vec<i32> = if every {
-            heard.collect()
-        } else {
-            heard.by_ref().max().into_iter().collect()
-        };
-        for amount in amounts {
+        let catalog = self.map.catalog();
+        let own = &def.default_faction;
+        let mut single = Vec::new();
+        let mut loudest = None;
+        for noise in self.heard_between(at, end.saturating_sub(SECOND), end) {
+            if noise.volume < floor {
+                continue;
+            }
+            let maker = noise.maker.as_deref();
+            let source = maker.unwrap_or(PLAYER);
+            // The own and friendly factions are not heard unless it is an alarm.
+            if noise.emitted < 90
+                && (source == own
+                    || catalog.faction_relation(own, source) == FactionRelation::Friendly)
+            {
+                continue;
+            }
+            let amount = i32::from(noise.volume) / 10;
+            let hostile = maker.is_none()
+                || matches!(
+                    catalog.faction_relation(source, own),
+                    FactionRelation::ByMood | FactionRelation::Hate
+                );
+            if every && hostile {
+                single.push(amount);
+            } else {
+                loudest = loudest.max(Some(amount));
+            }
+        }
+        for amount in single.into_iter().chain(loudest) {
             self.zombies[index].provoke(def, "SOUND", amount, &Culprit::Nobody);
         }
     }
 
     /// The part of `monster::compute_plan` that looks at people.
     fn regard(&mut self, index: usize, def: &MonsterDefinition, rolls: &mut crate::random::Random) {
+        const PLANNED: [&str; 4] = [
+            "PLAYER_CLOSE",
+            "MATING_SEASON",
+            "PLAYER_NEAR_BABY",
+            "PLAYER_WEAK",
+        ];
+        let grouped = self.zombies[index].flagged(def, "GROUP_MORALE");
+        // Spare the sight of a species that the plan cannot move.
+        if !grouped
+            && !PLANNED.iter().any(|&t| {
+                def.traits.temper.anger.contains(t) || def.fear_triggers.contains(t)
+            })
+        {
+            return;
+        }
         let now = self.elapsed_moves;
         let actor = &self.zombies[index];
         let at = actor.position;
         let start = actor.temperament(def);
-        let group = def.flags.contains("GROUP_MORALE") && start.morale < def.morale;
+        let group = grouped && start.morale < def.morale;
         let sight = def.vision_day.max(actor.stats.vision_night);
         let mut new = start;
         let mut remembered = 0;
-        let memory = def.flags.contains("FACTION_MEMORY");
+        let memory = actor.flagged(def, "FACTION_MEMORY");
         let anger_at = |trigger: &str| def.traits.temper.anger.contains(trigger);
         let mating = anger_at("MATING_SEASON")
             && self.senses.as_ref().is_some_and(|s| {
@@ -758,9 +874,11 @@ impl World<'_> {
         let seen =
             self.hp > 0 && distance(at, self.player) < sight && self.sees_survivor(actor, now);
         let mut target = None;
+        let mut fleeing = false;
         if seen {
             best = distance(at, self.player);
-            target = Some(());
+            target = Some(Target::Survivor);
+            fleeing = actor.flees_from(start, self.player);
             if best <= 5 {
                 if anger_at("PLAYER_CLOSE") {
                     raise(&mut new, 5);
@@ -803,14 +921,23 @@ impl World<'_> {
             let zone = self.active_zone();
             for npc in self.npcs().filter(|n| n.alive() && n.zone == zone) {
                 let d = distance(at, npc.position);
-                if d >= best || d > 5 || !self.sees_actor_at(actor, npc.position, 100, now) {
+                if d > sight {
                     continue;
                 }
+                let closer = d < best && self.sees_actor_at(actor, npc.position, 100, now);
+                let flees = actor.flees_from(start, npc.position);
+                // BN takes a hated person also when farther or out of sight.
                 if def.player_relation == FactionRelation::Hate
-                    || actor.attitude(npc.position) == MonsterAttitude::Attack
+                    || closer
+                        && (fleeing || actor.attitude(npc.position) == MonsterAttitude::Attack)
+                    || !fleeing && flees
                 {
-                    best = d;
-                    target = Some(());
+                    best = if closer { d } else { u16::MAX };
+                    target = Some(Target::Resident(npc.id));
+                }
+                fleeing |= flees;
+                if !closer || d > 5 {
+                    continue;
                 }
                 if anger_at("PLAYER_CLOSE") {
                     raise(&mut new, 5);
@@ -839,12 +966,14 @@ impl World<'_> {
                 }
             }
         }
-        if target.is_some()
-            && seen
-            && anger_at("PLAYER_WEAK")
-            && def.player_relation != FactionRelation::Friendly
-        {
-            if let Some(amount) = rules::weak_amount(self.survivor_health_percent()) {
+        if let Some(target) = target.filter(|_| {
+            anger_at("PLAYER_WEAK") && def.player_relation != FactionRelation::Friendly
+        }) {
+            let percent = match target {
+                Target::Survivor => self.survivor_health_percent(),
+                Target::Resident(id) => self.resident_health_percent(id),
+            };
+            if let Some(amount) = rules::weak_amount(percent) {
                 raise(&mut new, amount);
                 if new.anger <= 40 {
                     new.aggro |= draw(new.anger, rolls);
@@ -858,22 +987,27 @@ impl World<'_> {
         actor.resent(def, PLAYER, remembered);
     }
 
-    /// `Character::hp_percentage`: head and torso count more.
     fn survivor_health_percent(&self) -> u32 {
-        let Some(injuries) = self.injuries() else {
-            return u32::from(self.hp) * 100 / u32::from(super::PLAYER_MAX_HP);
-        };
-        let (mut now, mut most) = (0, 0);
-        for (part, health) in injuries.parts() {
-            let weight = match part {
-                crate::BodyPart::Head => 4,
-                crate::BodyPart::Torso => 3,
-                _ => 1,
-            };
-            now += weight * u32::from(health.hp);
-            most += weight * u32::from(health.max_hp);
+        match self.injuries() {
+            Some(injuries) => rules::hp_percentage(
+                injuries
+                    .parts()
+                    .map(|(part, health)| (part, health.hp, health.max_hp)),
+            ),
+            None => u32::from(self.hp) * 100 / u32::from(super::PLAYER_MAX_HP),
         }
-        100 * now / most.max(1)
+    }
+
+    fn resident_health_percent(&self, id: u32) -> u32 {
+        let Some(npc) = self.npcs().find(|n| n.id == id) else {
+            return 100;
+        };
+        match npc.profile().and_then(|p| p.parts.as_ref()) {
+            Some(parts) => {
+                rules::hp_percentage(parts.iter().map(|(part, p)| (part, p.hp, p.max)))
+            }
+            None => u32::from(npc.hp) * 100 / u32::from(npc.max_hp().max(1)),
+        }
     }
 
     /// `monster::process_triggers`.
@@ -905,7 +1039,7 @@ impl World<'_> {
         if new.morale != def.morale && rolls.below(10) == 0 {
             new.morale = rules::step_towards(new.morale, def.morale);
         }
-        if !def.flags.contains("FACTION_MEMORY")
+        if !actor.flagged(def, "FACTION_MEMORY")
             && new.anger != def.aggression
             && rolls.below(10) == 0
         {
@@ -926,22 +1060,27 @@ impl World<'_> {
     }
 
     /// `monster::batch_turns` for the monsters of a map that the survivor
-    /// left at `paused_at`.
-    pub(super) fn settle_moods(&mut self, paused_at: u64) {
+    /// left at `paused_at`. `stayed` are the spawn slots that were alive all
+    /// along: BN counts from the monster's own last turn, so one that rose or
+    /// was born on the return gets nothing.
+    pub(super) fn settle_moods(&mut self, paused_at: u64, stayed: &[usize]) {
         let seconds = self.elapsed_moves.saturating_sub(paused_at) / SECOND;
         if seconds == 0 || !self.mood_enabled() {
             return;
         }
         for index in 0..self.zombies.len() {
-            let Some(def) = self.kind_definition(index).cloned() else {
+            let Some(def) = self.kind_definition(index) else {
                 continue;
             };
             let slot = self.zombies[index].spawn_index;
+            if !stayed.contains(&slot) {
+                continue;
+            }
             let mut rolls = self.mood_rolls(slot, self.elapsed_moves / SECOND, b"away");
             let actor = &mut self.zombies[index];
             let mut left = seconds;
-            let mut now = actor.temperament(&def);
-            if !def.flags.contains("FACTION_MEMORY") && now.anger != def.aggression {
+            let mut now = actor.temperament(def);
+            if !actor.flagged(def, "FACTION_MEMORY") && now.anger != def.aggression {
                 (now.anger, left) = rules::cool_down(now.anger, def.aggression, seconds);
                 if now.aggro
                     && !def.aggro_character
@@ -949,12 +1088,12 @@ impl World<'_> {
                 {
                     now.aggro = false;
                 }
-                actor.keep_temperament(&def, now);
+                actor.keep_temperament(def, now);
             }
             let material = &def.traits.matter;
             let (mut gain, span) = rules::away_rate(
                 def.traits.healing.per_second,
-                def.flags.contains("REVIVES"),
+                actor.flagged(def, "REVIVES"),
                 material.flesh || material.veggy,
             );
             if actor.well_fed_until() > paused_at {

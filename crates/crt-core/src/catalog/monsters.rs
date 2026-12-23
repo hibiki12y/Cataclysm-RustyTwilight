@@ -460,6 +460,8 @@ fn identifier(value: &Value) -> Result<&str> {
 
 #[derive(Debug, Default)]
 pub(super) struct MonsterCatalog {
+    /// For what two monster factions think of each other.
+    factions: Factions,
     pub(super) preview_only: BTreeSet<String>,
     pub(super) definitions: BTreeMap<String, MonsterDefinition>,
     /// Creatures that only a spell of a later wave calls. The list above is
@@ -603,7 +605,10 @@ impl Sources {
             tags(&src.record, "flags", &mut s.flags)?;
             tags(&src.record, "fear_triggers", &mut s.fear)
         })?;
-        let mut catalog = MonsterCatalog::default();
+        let mut catalog = MonsterCatalog {
+            factions: factions.clone(),
+            ..MonsterCatalog::default()
+        };
         let monsters = self
             .monsters
             .resolve(|fields: &mut Loaded, src| fields.apply(src))?;
@@ -823,6 +828,17 @@ impl super::Catalog {
             }
         }
         Ok(())
+    }
+}
+
+impl super::Catalog {
+    /// What the monster faction `name` thinks of the faction `of`. The load
+    /// has refused a faction with a cycle for every species.
+    pub(crate) fn faction_relation(&self, name: &str, of: &str) -> crate::FactionRelation {
+        self.monsters
+            .factions
+            .between(name, of)
+            .unwrap_or_default()
     }
 }
 

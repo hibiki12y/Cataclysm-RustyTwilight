@@ -581,12 +581,27 @@ impl World<'_> {
     }
 
     pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
+        self.record_noise(position, volume, at, None);
+    }
+
+    /// A noise that a monster of this kind made, for the mood of those that
+    /// hear it.
+    pub(super) fn monster_noise(
+        &mut self,
+        kind: crate::ZombieKind<'_>,
+        position: Point,
+        volume: u8,
+        at: u64,
+    ) {
         let maker = self
             .mood_enabled()
-            .then(|| self.zombies.iter().find(|m| m.position == position))
+            .then(|| self.monster_definition(kind))
             .flatten()
-            .and_then(|m| m.definition.or_else(|| self.monster_definition(m.kind)))
             .map(|d| d.default_faction.clone());
+        self.record_noise(position, volume, at, maker);
+    }
+
+    fn record_noise(&mut self, position: Point, volume: u8, at: u64, maker: Option<String>) {
         let Some(s) = &mut self.senses else { return };
         let volume = volume.saturating_sub(
             self.environment
@@ -602,11 +617,11 @@ impl World<'_> {
             position,
             volume,
             at,
-            maker,
+            maker: maker.clone(),
             field: Arc::clone(&field),
         });
         if s.layered && volume > passages::STAIR_LOSS {
-            self.pass_sound(&field, at);
+            self.pass_sound(&field, at, maker.as_deref());
         }
         if volume >= 110 {
             self.signal_hordes(position, volume, at);

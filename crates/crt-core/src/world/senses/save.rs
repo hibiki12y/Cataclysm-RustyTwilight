@@ -154,6 +154,9 @@ impl World<'_> {
                         (n.at <= now || after_departure)
                             && n.volume > 0
                             && map.at(n.position).is_some()
+                            && n.maker
+                                .as_deref()
+                                .map_or(true, |m| self.mood_enabled() && self.known_faction(m))
                     }),
                 "invalid sound"
             );

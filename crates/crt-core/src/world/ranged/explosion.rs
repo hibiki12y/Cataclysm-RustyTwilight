@@ -326,22 +326,16 @@ impl World<'_> {
                 false,
             );
             if !report.damage.is_empty() {
-                let outcome = match source {
-                    Source::Survivor => {
-                        let (slot, health) = (actor.spawn_index, actor.hp);
-                        let outcome = self.damage_monster(index, &mut report, queue);
-                        if let Some(found) = self.monster_index(slot) {
-                            let lost = health.saturating_sub(self.zombies[found].hp);
-                            self.blame(slot, lost, &crate::world::mood::Culprit::Character);
-                        }
-                        outcome
-                    }
+                let by = self.culprit(&report.attacker);
+                let health = actor.hp;
+                let outcome = self.land_harm(index, by, |world| match source {
+                    Source::Survivor => world.damage_monster(index, &mut report, queue),
                     Source::Monster { .. } => {
                         let damage = report.impact_damage();
-                        report.cap_damage(actor.hp);
-                        self.hit_in(index, damage, KillCredit::Other, queue)
+                        report.cap_damage(health);
+                        world.hit_in(index, damage, KillCredit::Other, queue)
                     }
-                };
+                });
                 if self.combat_enabled() && outcome != Outcome::Blocked {
                     self.combat_state().record(report);
                 }

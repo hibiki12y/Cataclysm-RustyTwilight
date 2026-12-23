@@ -637,11 +637,13 @@ impl<'a> World<'a> {
             _ => None,
         };
         if let Some(volume) = volume {
-            self.noise(self.zombies[index].position, volume, now);
+            let actor = &self.zombies[index];
+            self.monster_noise(actor.kind, actor.position, volume, now);
             return;
         }
         if kind == SpecialAttack::Acid {
-            self.noise(self.zombies[index].position, 60, now);
+            let actor = &self.zombies[index];
+            self.monster_noise(actor.kind, actor.position, 60, now);
         }
         let slot = self.zombies[index].spawn_index;
         let hit = self.monster_strike(index, now, Some(kind));
@@ -736,8 +738,9 @@ impl<'a> World<'a> {
         if !self.zombies[index].spend(100) {
             return true;
         }
+        let kind = self.zombies[index].kind;
         if self.bash_with_force(p, force).is_ok() {
-            self.noise(p, 95, now);
+            self.monster_noise(kind, p, 95, now);
         }
         true
     }

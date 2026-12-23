@@ -256,7 +256,8 @@ fn the_noise_of_the_own_faction_is_not_heard() {
     let a = put(&mut w, at(5, 0), "mon_rabbit");
     let b = put(&mut w, at(6, 0), "mon_rabbit");
     let before = feels(&w, b);
-    w.emit_sound(w.zombies[a].position, 65).unwrap();
+    let kind = w.zombies[a].kind;
+    w.monster_noise(kind, w.zombies[a].position, 65, 0);
     let def = w.kind_definition(b).unwrap().clone();
     w.hear(b, &def, 1);
     assert_eq!(feels(&w, b), before);
@@ -327,9 +328,12 @@ fn the_plan_counts_a_near_and_a_weak_survivor() {
             .map(|d| d.id.clone())
     };
     for (name, hp) in [("MEAT", 100), ("PLAYER_WEAK", 10)] {
-        let Some(id) = placated(name) else { continue };
+        let id = placated(name).expect(name);
         let mut w = noon();
         w.hp = hp;
+        // BN's plan and triggers never look for meat, here on the next square.
+        let meat = data.item_kind("meat").unwrap();
+        w.place_item(at(2, 0), meat, 1).unwrap();
         let index = put(&mut w, at(1, 0), &id);
         let def = w.kind_definition(index).unwrap().clone();
         let mut alone = def.clone();
@@ -410,20 +414,23 @@ fn every_regenerating_species_heals_its_amount() {
 }
 
 /// A shoggoth on fire heals 35 on the second of its flames and 50 afterwards,
-/// as BN puts out what cannot burn at the first pass.
+/// as BN puts out what cannot burn at the first pass. The length of the fire,
+/// which gives the level of `onfire`, changes nothing.
 #[test]
 fn a_flame_weakens_the_healing() {
-    let mut w = noon();
-    let shoggoth = put(&mut w, at(12, 0), "mon_shoggoth");
-    w.zombies[shoggoth].hp = 1;
-    w.enable_death_effects().unwrap();
-    w.enable_death_spawns().unwrap();
-    w.enable_death_blasts().unwrap();
-    w.ignite_monster(shoggoth, 5);
-    w.advance_time(100).unwrap();
-    assert_eq!(w.zombies[shoggoth].hp, 36);
-    w.advance_time(100).unwrap();
-    assert_eq!(w.zombies[shoggoth].hp, 86);
+    for seconds in [1, 5, 10, 15] {
+        let mut w = noon();
+        let shoggoth = put(&mut w, at(12, 0), "mon_shoggoth");
+        w.zombies[shoggoth].hp = 1;
+        w.enable_death_effects().unwrap();
+        w.enable_death_spawns().unwrap();
+        w.enable_death_blasts().unwrap();
+        w.ignite_monster(shoggoth, seconds);
+        w.advance_time(100).unwrap();
+        assert_eq!(w.zombies[shoggoth].hp, 36, "{seconds} s");
+        w.advance_time(100).unwrap();
+        assert_eq!(w.zombies[shoggoth].hp, 86, "{seconds} s");
+    }
 }
 
 /// `regen_morale` lifts a shoggoth at full health to one above its species.
@@ -500,7 +507,7 @@ fn an_absence_calms_and_heals() {
         w.zombies[goose].keep_temperament(&def, now);
         w.zombies[goose].hp = 1;
         w.elapsed_moves = seconds * SECOND;
-        w.settle_moods(0);
+        w.settle_moods(0, &w.monster_slots());
         assert_eq!(feels(&w, goose).0, anger);
         assert!(w.zombies[goose].hp <= 2);
     }
@@ -508,7 +515,7 @@ fn an_absence_calms_and_heals() {
     let zombie = put(&mut w, at(8, 0), "mon_zombie_radiation_2");
     w.zombies[zombie].hp = 20;
     w.elapsed_moves = 60 * SECOND;
-    w.settle_moods(0);
+    w.settle_moods(0, &w.monster_slots());
     assert_eq!(w.zombies[zombie].hp, 150);
 }
 
@@ -558,6 +565,7 @@ fn healing_in_view_is_told_once() {
     w.heal_monsters(1, &BTreeMap::new());
     w.heal_monsters(2, &BTreeMap::new());
     let expected = [Healed {
+        slot: w.zombies[zombie].spawn_index,
         monster: "mon_zombie_radiation_2".into(),
         amount: 10,
         dark: false,
@@ -619,23 +627,341 @@ fn only_reachable_state_loads() {
     assert!(load(fresh(&w, field(Some(old), 12)), angry.clone()).is_err());
 }
 
-/// An imported mood at the limits of an integer loads into the game and does
-/// not overflow at the next hit.
+/// Give a monster the record that an import of a BN save keeps.
+fn imported(w: &mut World<'static>, index: usize, extra: Value) {
+    let actor = &mut w.zombies[index];
+    let mut native = json!({
+        "position":actor.position,"kind":actor.kind.id(),"speed":null,"credit":0,
+        "mood":{"anger":null,"morale":null,"aggro_character":null,"player_anger":0,"friendly":false},
+        "evolution":{"upgrades":true,"upgrade_time":0,"last_updated":0},
+        "bleeding":0,"bleed_seconds":0,"stunned":0,"downed":0,"cooldowns":{},"disabled":[],
+        "no_extra_death_drops":false,"items":[]
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        native[key] = value.clone();
+    }
+    actor.native = Some(std::sync::Arc::new(serde_json::from_value(native).unwrap()));
+}
+
+/// An imported mood at the limits of an integer is bounded at the first hit
+/// and does not overflow.
 #[test]
 fn an_extreme_mood_takes_a_hit() {
     for value in [i32::MAX, i32::MIN] {
         let mut w = noon();
         let moose = put(&mut w, at(8, 0), "mon_moose");
-        let def = w.kind_definition(moose).unwrap().clone();
-        w.zombies[moose].keep_temperament(
-            &def,
-            Temperament {
-                anger: value,
-                morale: value,
-                aggro: false,
-            },
-        );
+        let mood = json!({"anger":value,"morale":value,"aggro_character":false,
+            "player_anger":0,"friendly":false});
+        imported(&mut w, moose, json!({ "mood": mood }));
         strike(&mut w, moose, 15);
         assert!(feels(&w, moose).0.abs() <= rules::LIMIT);
     }
+}
+
+/// BN's `has_flag` reads the flags of the single monster too. A wolf with
+/// SUNDEATH of its own burns under the noon sun.
+#[test]
+fn a_flag_of_the_single_monster_counts() {
+    let mut w = noon();
+    let wolf = put(&mut w, at(12, 0), "mon_wolf");
+    let most = w.zombies[wolf].hp;
+    w.heal_monsters(1, &BTreeMap::new());
+    assert_eq!(w.zombies[wolf].hp, most);
+    imported(&mut w, wolf, json!({"monster_flags":["SUNDEATH"]}));
+    w.heal_monsters(2, &BTreeMap::new());
+    assert!(w.zombies.first().map_or(true, |m| m.hp < most));
+}
+
+/// A species can angry at noise, not only fear it: the giant mole rat takes
+/// one point of anger for each 10 dB.
+#[test]
+fn a_noise_angers_those_that_mind_it_so() {
+    let mut w = noon();
+    let rat = put(&mut w, at(5, 0), "mon_nakedmolerat_giant");
+    let before = feels(&w, rat).0;
+    let p = w.zombies[rat].position;
+    w.emit_sound(Point { x: p.x - 1, ..p }, 70).unwrap();
+    let def = w.kind_definition(rat).unwrap();
+    let loud = i32::from(w.heard_between(p, 0, 1)[0].volume / 10);
+    w.hear(rat, def, 1);
+    assert!(loud > 0);
+    assert_eq!(feels(&w, rat).0, before + loud);
+}
+
+/// BN hears down to 10 dB below the 35 dB around it, so a noise of 30 dB moves
+/// a rabbit. Its own kind's noise does not, but one of a person on its own
+/// square does: only a monster that made a noise is its maker.
+#[test]
+fn faint_noises_and_their_makers() {
+    let heard = |volume: u8, by_rabbit: bool| {
+        let mut w = noon();
+        let rabbit = put(&mut w, at(5, 0), "mon_rabbit");
+        let before = feels(&w, rabbit).1;
+        let p = w.zombies[rabbit].position;
+        if by_rabbit {
+            let kind = w.zombies[rabbit].kind;
+            w.monster_noise(kind, p, volume, 0);
+        } else {
+            w.emit_sound(p, volume).unwrap();
+        }
+        let def = w.kind_definition(rabbit).unwrap();
+        w.hear(rabbit, def, 1);
+        before - feels(&w, rabbit).1
+    };
+    assert_eq!(heard(30, false), 3);
+    assert_eq!(heard(24, false), 0);
+    assert_eq!(heard(65, false), 6);
+    assert_eq!(heard(65, true), 0);
+}
+
+/// A noise of a friendly faction is not heard either: small mammals do not
+/// start at the noise of each other's friends, but do at a wolf's.
+#[test]
+fn a_friendly_faction_is_not_heard() {
+    let data = crate::catalog::checkout::data();
+    let rabbit_def = data.monster_definition("mon_rabbit").unwrap();
+    let own = &rabbit_def.default_faction;
+    let friend = data.monster_definitions().find(|d| {
+        d.default_faction != *own
+            && data.faction_relation(own, &d.default_faction) == FactionRelation::Friendly
+    });
+    let morale = |id: &str| {
+        let mut w = noon();
+        let rabbit = put(&mut w, at(5, 0), "mon_rabbit");
+        let before = feels(&w, rabbit).1;
+        let p = w.zombies[rabbit].position;
+        let kind = put(&mut w, at(20, 8), id);
+        let kind = w.zombies[kind].kind;
+        w.monster_noise(kind, p, 65, 0);
+        let def = w.kind_definition(rabbit).unwrap();
+        w.hear(rabbit, def, 1);
+        before - feels(&w, rabbit).1
+    };
+    assert_eq!(morale("mon_wolf"), 6);
+    let friend = friend.expect("a friend of the rabbits").id.clone();
+    assert_eq!(morale(&friend), 0, "{friend}");
+}
+
+/// `Character::hp_percentage` sums head four times, torso three times and ten
+/// further parts, six of which this game never damages.
+#[test]
+fn a_weak_survivor_is_one_by_all_parts_of_bn() {
+    let angered = |hits: &[(crate::BodyPart, u16)]| {
+        let mut w = noon();
+        w.enable_injuries().unwrap();
+        for &(part, percent) in hits {
+            let max = w.injuries().unwrap().part(part).max_hp;
+            w.receive_damage(part, max * percent / 100, crate::InjuryKind::Bash);
+        }
+        let mutant = put(&mut w, at(8, 0), "mon_mutant_experimental");
+        let before = feels(&w, mutant).0;
+        regard(&mut w, mutant);
+        feels(&w, mutant).0 - before
+    };
+    // All main parts at about 60 %: BN counts 74 %, not weak.
+    let all: Vec<_> = crate::BodyPart::MAIN.map(|p| (p, 40)).into();
+    assert_eq!(angered(&all), 0);
+    // A head at 12 %, the rest whole: 79 %.
+    assert_eq!(angered(&[(crate::BodyPart::Head, 88)]), 0);
+    let worse: Vec<_> = crate::BodyPart::MAIN.map(|p| (p, 60)).into();
+    assert!(angered(&worse) > 0, "about 60 %");
+}
+
+/// Damage with `apply_damage` alone blames the culprit: a blast of either side
+/// leaves a remembering monster with a grudge, also when it dies of it.
+#[test]
+fn a_blast_is_blamed_on_who_set_it_off() {
+    let stats = crate::ExplosionStats {
+        damage: 40,
+        radius: 2,
+        fuse: 0,
+        fragment_damage: 0,
+        fragment_range: 0,
+        fragment_type: crate::DamageType::Bullet,
+        fragment_armor_percent: 100,
+    };
+    let mut w = noon();
+    let bot = put(&mut w, at(6, 0), "mon_chickenbot");
+    w.blast_at(at(6, 0), stats, 0);
+    assert!(w.zombies[bot].hp < w.zombies[bot].stats.hp);
+    assert!(w.zombies[bot].anger_at_mount("player") > 0);
+
+    let mut w = noon();
+    let bot = put(&mut w, at(6, 0), "mon_chickenbot");
+    let mut queue = super::super::ranged::BlastQueue::default();
+    queue.push("mon_zombie", at(6, 0), stats, Random(1));
+    queue.resolve(&mut w);
+    assert!(w.zombies[bot].anger_at_mount("zombie") > 0);
+
+    // A kill by a blast leaves a grudge in those that saw it.
+    let mut w = noon();
+    put(&mut w, at(3, 0), "mon_chickenbot");
+    put(&mut w, at(3, 6), "mon_chickenbot");
+    w.zombies[0].hp = 1;
+    let witness = w.zombies[1].spawn_index;
+    w.blast_at(at(3, 0), stats, 0);
+    let witness = w.monster_index(witness).unwrap();
+    assert_eq!(w.zombies.len(), 1);
+    assert_eq!(w.zombies[witness].anger_at_mount("player"), 15);
+}
+
+/// Each monster that heals in view is told of by itself.
+#[test]
+fn each_healer_is_told_of() {
+    let mut w = noon();
+    for p in [at(6, 0), at(6, 2)] {
+        let zombie = put(&mut w, p, "mon_zombie_radiation_2");
+        w.zombies[zombie].hp = 20;
+        w.zombies[zombie].credit = 0;
+    }
+    w.heal_monsters(1, &BTreeMap::new());
+    let amounts: Vec<_> = w.healed_monsters().iter().map(|h| h.amount).collect();
+    assert_eq!(amounts, [5, 5]);
+}
+
+/// A summon dies without FRIEND_DIED in BN, so nobody bears a grudge for it.
+#[test]
+fn a_dead_summon_is_not_mourned() {
+    for summoned in [false, true] {
+        let mut w = noon();
+        let victim = put(&mut w, at(3, 0), "mon_chickenbot");
+        let witness = put(&mut w, at(3, 2), "mon_chickenbot");
+        if summoned {
+            w.zombies[victim].summon = Some(
+                serde_json::from_value(json!({
+                    "friendly":false,"spell":"test","level":0,"cast_at":0,"until":100000
+                }))
+                .unwrap(),
+            );
+        }
+        let witness = w.zombies[witness].spawn_index;
+        strike(&mut w, victim, 10000);
+        let witness = w.monster_index(witness).unwrap();
+        let grudge = w.zombies[witness].anger_at_mount("player");
+        // FRIEND_ATTACKED is 15 either way, FRIEND_DIED 15 more.
+        assert_eq!(grudge, if summoned { 15 } else { 30 });
+    }
+}
+
+/// A friendly summon's blow is a blow of a monster: those that see an angry
+/// goose hit mind it, as BN's `on_hit` has them do.
+#[test]
+fn a_summon_strikes_as_a_monster() {
+    let mut w = noon();
+    let summon = put(&mut w, at(3, 0), "mon_wolf");
+    let goose = put(&mut w, at(4, 0), "mon_goose_canadian");
+    let witness = put(&mut w, at(6, 1), "mon_goose_canadian");
+    w.zombies[summon].summon = Some(
+        serde_json::from_value(json!({
+            "friendly":true,"spell":"test","level":0,"cast_at":0,"until":100000
+        }))
+        .unwrap(),
+    );
+    let def = w.kind_definition(goose).unwrap();
+    let mut now = w.zombies[goose].temperament(def);
+    (now.anger, now.aggro) = (50, true);
+    w.zombies[goose].keep_temperament(def, now);
+    assert_eq!(attitude(&w, goose), MonsterAttitude::Attack);
+    let before = feels(&w, witness).0;
+    w.advance_summons(0);
+    assert!(w.zombies[goose].hp < w.zombies[goose].stats.hp);
+    assert_eq!(feels(&w, witness).0, before + 15);
+}
+
+/// BN passes the driver to `apply_damage`: an animal run over is angry at
+/// people.
+#[test]
+fn a_vehicle_blames_its_driver() {
+    let mut w = noon();
+    let data = w.map.catalog();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    let id = w
+        .spawn_vehicle("bicycle", at(1, 1), crate::Direction::East, 0)
+        .unwrap();
+    let moose = put(&mut w, at(3, 1), "mon_moose");
+    assert!(!feels(&w, moose).2);
+    // It stands still for the car to reach it.
+    w.zombies[moose].charge_moves(100_000);
+    w.vehicle_action(id, crate::vehicles::VehicleAction::Board).unwrap();
+    w.vehicle_action(id, crate::vehicles::VehicleAction::Start).unwrap();
+    let drive = crate::vehicles::VehicleAction::Drive {
+        steer: 0,
+        throttle: 1,
+    };
+    assert!((0..4).any(|_| w.vehicle_action(id, drive).unwrap().collision));
+    assert!(w.zombies[moose].hp < w.zombies[moose].stats.hp);
+    assert!(feels(&w, moose).2);
+}
+
+/// The plan takes a resident for its target when one is nearest, and reads the
+/// health of that resident for PLAYER_WEAK. Without any resident and with the
+/// survivor out of sight nothing moves.
+#[test]
+fn a_weak_resident_is_counted() {
+    let data = crate::catalog::checkout::data();
+    let mutant = data.monster_definition("mon_mutant_experimental").unwrap();
+    assert!(mutant.traits.temper.anger.contains("PLAYER_WEAK"));
+    for (hp, more) in [(100, 0), (25, 8)] {
+        let mut w = noon();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        let id = w.spawn_npc("guard", at(0, 6)).unwrap();
+        let max = w.npc_mut(id).max_hp();
+        let n = w.npc_mut(id);
+        n.hp = max * hp / 100;
+        // Behind the walls of the cell the survivor is out of sight.
+        w.player = at(7, -4);
+        let index = put(&mut w, at(0, 9), "mon_mutant_experimental");
+        // Only a person that it would attack becomes its target.
+        let mut now = w.zombies[index].temperament(mutant);
+        (now.anger, now.aggro) = (50, true);
+        w.zombies[index].keep_temperament(mutant, now);
+        let before = feels(&w, index).0;
+        regard(&mut w, index);
+        let near = i32::from(mutant.traits.temper.anger.contains("PLAYER_CLOSE")) * 5;
+        assert_eq!(feels(&w, index).0 - before, near + more, "{hp}");
+    }
+}
+
+/// A wounded healer and an angry animal on a map that the survivor leaves come
+/// back as BN's `batch_turns` leaves them, with a save while away. A healer
+/// that revives on the return gets no healing for the time it was dead.
+#[test]
+fn an_absence_is_settled_on_the_return() {
+    let away = |seconds: u32| {
+        let mut w = noon();
+        let zombie = put(&mut w, at(20, 8), "mon_zombie_radiation_2");
+        w.zombies[zombie].hp = 20;
+        let goose = put(&mut w, at(-8, -8), "mon_goose_canadian");
+        let def = w.kind_definition(goose).unwrap();
+        let mut now = w.zombies[goose].temperament(def);
+        now.anger = 50;
+        w.zombies[goose].keep_temperament(def, now);
+        w.enter_zone("out", Some(noon())).unwrap();
+        w.advance_time(seconds * 100).unwrap();
+        let saved: WorldSnapshot = serde_json::from_value(save(&w)).unwrap();
+        let spawns = [
+            (at(20, 8), "mon_zombie_radiation_2"),
+            (at(-8, -8), "mon_goose_canadian"),
+        ];
+        let valley = || {
+            let mut w = noon();
+            for (p, id) in spawns {
+                put(&mut w, p, id);
+            }
+            w
+        };
+        let mut w = valley();
+        w.restore_snapshot(&saved, |_| Ok(noon())).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        (w.zombies[0].hp, feels(&w, 1).0)
+    };
+    assert_eq!(away(20), (120, 45));
+    assert_eq!(away(100), (150, 25));
+    let mut stayed = noon();
+    let zombie = put(&mut stayed, at(20, 8), "mon_zombie_radiation_2");
+    stayed.zombies[zombie].hp = 20;
+    stayed.advance_time(2000).unwrap();
+    assert_eq!(stayed.zombies[zombie].hp, away(20).0);
 }

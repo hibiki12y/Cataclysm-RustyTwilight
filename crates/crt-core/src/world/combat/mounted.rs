@@ -213,7 +213,8 @@ impl World<'_> {
                 let units = creature_damage(Some(def), bash, disarmed);
                 self.monster_hit_units(index, &mut report, Impact::ordinary(&units));
             }
-            self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+            let by = self.culprit(&report.attacker);
+            self.land_blow(index, by, |world| {
                 world.damage_monster(index, &mut report, &mut blasts)
             })
         };

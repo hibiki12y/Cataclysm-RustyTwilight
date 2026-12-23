@@ -320,7 +320,8 @@ impl World<'_> {
     fn trace_projectile(&mut self, index: usize, shot: Shot<'_>, now: u64) {
         let kind = shot.special();
         if kind == Some(Acid) {
-            self.noise(shot.origin, 60, now);
+            let kind = self.zombies[index].kind;
+            self.monster_noise(kind, shot.origin, 60, now);
         }
         let mut rolls = self.combat_state().rolls;
         let steps = shot.squares(self, &mut rolls);

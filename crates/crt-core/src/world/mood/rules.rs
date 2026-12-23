@@ -1,6 +1,9 @@
 //! The arithmetic of BN's mood triggers and of monsters that heal. Nothing
 //! here reads the world.
 
+use crate::BodyPart;
+use std::cmp::Ordering;
+
 /// The range of a mood that is between two clamps. BN clamps after each action
 /// only, so a save can hold a little more than 100.
 pub(super) const LIMIT: i32 = 1000;
@@ -27,8 +30,29 @@ pub(super) fn weak_amount(percent: u32) -> Option<i32> {
     (percent <= 70).then(|| 10 - percent as i32 / 10)
 }
 
+/// `Character::hp_percentage`: head and torso count more. BN also has eyes,
+/// mouth, hands and feet, whose own pools of the size of the others never take
+/// damage here.
+pub(super) fn hp_percentage(parts: impl Iterator<Item = (BodyPart, u16, u16)>) -> u32 {
+    let (mut now, mut most) = (0, 0);
+    for (part, hp, max) in parts {
+        let (weight, spare) = match part {
+            BodyPart::Head => (4, 6),
+            BodyPart::Torso => (3, 0),
+            _ => (1, 0),
+        };
+        now += weight * u32::from(hp) + spare * u32::from(max);
+        most += (weight + spare) * u32::from(max);
+    }
+    100 * now / most.max(1)
+}
+
 pub(super) fn step_towards(value: i32, rest: i32) -> i32 {
-    value + (rest - value).signum()
+    match value.cmp(&rest) {
+        Ordering::Less => value + 1,
+        Ordering::Greater => value - 1,
+        Ordering::Equal => value,
+    }
 }
 
 /// The anger part of `monster::batch_turns`: the anger after an absence and
@@ -51,14 +75,17 @@ pub(super) fn cool_down(anger: i32, rest: i32, seconds: u64) -> (i32, u64) {
 }
 
 /// The multiplier of one effect in thousandths.
-pub(super) fn factor(base: i32, scaling: i32, intensity: u8) -> i32 {
-    1000 + base + (i32::from(intensity) - 1) * scaling
+pub(super) fn factor(base: i32, scaling: i32, intensity: u8) -> i64 {
+    1000 + i64::from(base) + (i64::from(intensity) - 1) * i64::from(scaling)
 }
 
 /// BN rounds after every effect, halves away from zero.
-pub(super) fn healing(per_second: u16, factors: impl Iterator<Item = i32>) -> u16 {
+pub(super) fn healing(per_second: u16, factors: impl Iterator<Item = i64>) -> u16 {
     factors.fold(per_second, |amount, factor| {
-        let scaled = (i64::from(amount) * i64::from(factor.max(0)) + 500) / 1000;
+        let scaled = i64::from(amount)
+            .saturating_mul(factor.max(0))
+            .saturating_add(500)
+            / 1000;
         u16::try_from(scaled).unwrap_or(u16::MAX)
     })
 }

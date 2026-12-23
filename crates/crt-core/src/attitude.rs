@@ -30,13 +30,13 @@ pub enum MonsterAttitude {
     Friend,
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 struct Faction {
     parent: String,
     relations: BTreeMap<String, FactionRelation>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Factions(BTreeMap<String, Faction>);
 
 impl Factions {
@@ -90,8 +90,13 @@ impl Factions {
     /// BN first inherits source entries, then tries the target's parent.
     /// A parent's explicit "player" entry beats a child's general "human" rule.
     pub(crate) fn to_player(&self, name: &str) -> Result<FactionRelation> {
+        self.between(name, "player")
+    }
+
+    /// What the faction `name` thinks of the faction `of`.
+    pub(crate) fn between(&self, name: &str, of: &str) -> Result<FactionRelation> {
         let sources = self.ancestors(name)?;
-        for target in self.ancestors("player")? {
+        for target in self.ancestors(of)? {
             for &source in &sources {
                 if let Some(relation) = self.0.get(source).and_then(|f| f.relations.get(target)) {
                     return Ok(*relation);

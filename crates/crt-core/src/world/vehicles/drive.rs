@@ -440,8 +440,12 @@ impl World<'_> {
                     if self.in_wave(1) {
                         self.settle_drive(v, data)?;
                     }
+                    let by = crate::world::mood::Culprit::Character;
+                    let hit = self.land_harm(index, by, |world| {
+                        world.finish_strike(index, u32::from(damage) * 2)
+                    });
                     ensure!(
-                        self.finish_strike(index, u32::from(damage) * 2) != Outcome::Blocked,
+                        hit != Outcome::Blocked,
                         "blocked collision loot"
                     );
                 }
