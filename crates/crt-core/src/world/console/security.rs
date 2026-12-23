@@ -5,8 +5,7 @@
 /// `computer_access` throws at most 255 dice, so 1530 points. S dice give at
 /// least S: a security from here on is never beaten, and no edited save can
 /// make the roll throw billions of dice.
-pub(super) const UNBEATABLE: u64 = 1531;
-const _: () = assert!(UNBEATABLE > 6 * 255);
+pub(super) const UNBEATABLE: u64 = 6 * 255 + 1;
 
 /// The security that dice, time and lesson all use. Each alert counts twice
 /// here and BN sets no upper limit.

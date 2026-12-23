@@ -2,7 +2,7 @@
 //! point / poly_serialized pairs used for active furniture.
 use super::{offset, valid_id, Inventory, Point};
 use crate::{
-    catalog::{duration, Device, SiteRules, ActiveSpecial},
+    catalog::{duration, ActiveSpecial, Device, SiteRules},
     map::conditions::{ActiveTile, Bank, Conditions, LoadedField, Target, TileState},
     world::gates,
     FieldKind,

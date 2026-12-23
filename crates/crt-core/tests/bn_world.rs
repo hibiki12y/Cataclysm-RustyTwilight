@@ -39,10 +39,10 @@ mod evolution;
 mod fungus;
 #[path = "bn_world/large_world.rs"]
 mod large_world;
-#[path = "bn_world/native_activities.rs"]
-mod native_activities;
 #[path = "bn_world/native_active_tiles.rs"]
 mod native_active_tiles;
+#[path = "bn_world/native_activities.rs"]
+mod native_activities;
 #[path = "bn_world/native_animals.rs"]
 mod native_animals;
 #[path = "bn_world/native_city.rs"]

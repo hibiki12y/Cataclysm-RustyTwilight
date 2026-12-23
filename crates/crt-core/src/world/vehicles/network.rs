@@ -100,14 +100,11 @@ impl World<'_> {
         };
         let systems = Systems::of(self.wave);
         let mut darkened = false;
-        for i in 0..fleet.state.vehicles.len() {
-            let v = &fleet.state.vehicles[i];
+        for (v, powered) in fleet.state.vehicles.iter_mut().zip(supplied) {
             let running = systems.load(v, &fleet.data) > 0;
             if !v.lights_on && v.cooling_parts.is_empty() && !running {
                 continue;
             }
-            let powered = supplied[i];
-            let v = &mut fleet.state.vehicles[i];
             v.cooling_parts
                 .retain(|&part| powered && v.parts[part].hp > 0);
             if v.lights_on && (!powered || v.lamp_watts(&fleet.data) == 0) {

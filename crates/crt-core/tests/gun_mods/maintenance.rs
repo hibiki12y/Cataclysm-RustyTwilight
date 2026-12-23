@@ -1,11 +1,9 @@
 //! Drive the original mending methods on real physical BN inventory.
 use super::*;
+use crate::split_armor::older;
 use crt_core::crafting::{
     GunMaintenance, GunMaintenance::*, GunRepairDenial, ItemWork, ItemWork::Maintain, RecipeCatalog,
 };
-
-#[path = "../common/older.rs"]
-mod older;
 
 fn recipes() -> &'static RecipeCatalog {
     data().recipe_catalog().unwrap()

@@ -688,7 +688,7 @@ fn a_crate_shows_only_the_battery() {
 
 fn scene_value(game: &Session) -> serde_json::Value {
     let snapshot = crate::view::snapshot::Snapshot::new(game, Default::default(), Language::En);
-    serde_json::to_value(&snapshot.scene).unwrap()
+    serde_json::to_value(snapshot.scene).unwrap()
 }
 
 /// The first part of the scene that names this square.

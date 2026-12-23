@@ -96,7 +96,7 @@ fn ids(world: &World, x: u16, y: u16) -> Vec<String> {
     let mut ids: Vec<String> = world
         .items_at(at(x, y))
         .iter()
-        .flat_map(|&(kind, n)| vec![world.item_id(kind).to_owned(); n.into()])
+        .flat_map(|&(kind, n)| vec![world.item_id(kind).to_owned(); n as usize])
         .collect();
     ids.sort();
     ids

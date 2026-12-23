@@ -441,7 +441,8 @@ impl World<'_> {
             ground.stacks.remove(&trail.at);
         }
         taken.position = Some(self.player);
-        self.items.add_ground(self.player, taken.kind, taken.count.into());
+        self.items
+            .add_ground(self.player, taken.kind, taken.count.into());
         self.items.batches.insert(id, taken);
         self.invalidate_visibility();
         true

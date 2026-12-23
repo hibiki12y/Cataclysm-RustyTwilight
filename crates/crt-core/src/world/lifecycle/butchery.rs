@@ -25,32 +25,32 @@ const RANGE: u16 = 6;
 /// A deliberate order against human remains ends with this.
 const DELIBERATE: char = '!';
 
-pub(in crate::world) static QUICK: Job = job::<0>(
+pub(in crate::world) const QUICK: Job = job::<0>(
     "butcher_quick",
     ("빠른 해체", "Quick butchery"),
     &[activity("ACT_BUTCHER")],
 );
-pub(in crate::world) static FULL: Job = job::<1>(
+pub(in crate::world) const FULL: Job = job::<1>(
     "butcher_full",
     ("완전 해체", "Full butchery"),
     &[activity("ACT_BUTCHER_FULL")],
 );
-pub(in crate::world) static DRESS: Job = job::<2>(
+pub(in crate::world) const DRESS: Job = job::<2>(
     "field_dress",
     ("현장 손질", "Field dress"),
     &[activity("ACT_FIELD_DRESS")],
 );
-pub(in crate::world) static SKIN: Job = job::<3>(
+pub(in crate::world) const SKIN: Job = job::<3>(
     "skin_body",
     ("가죽 벗기기", "Skin"),
     &[activity("ACT_SKIN")],
 );
-pub(in crate::world) static QUARTER: Job = job::<4>(
+pub(in crate::world) const QUARTER: Job = job::<4>(
     "quarter_body",
     ("4등분", "Quarter"),
     &[activity("ACT_QUARTER")],
 );
-pub(in crate::world) static DISMEMBER: Job = job::<5>(
+pub(in crate::world) const DISMEMBER: Job = job::<5>(
     "dismember",
     ("절단", "Dismember"),
     &[activity("ACT_DISMEMBER")],
@@ -237,7 +237,7 @@ impl World<'_> {
                 || self.vehicle_mount_flag(p, "BUTCHER_EQ")
         }) || self.item_flag_in_reach("BUTCHER_RACK");
         let rope = self.item_flag_in_reach("BUTCHERY_ROPE");
-        if !rack && !(rope && terrain_or_furniture("TREE")) {
+        if !(rack || rope && terrain_or_furniture("TREE")) {
             return Err(if rope {
                 words(
                     "밧줄은 있지만 매달 나무가 근처에 없습니다.",

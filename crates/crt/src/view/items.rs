@@ -829,7 +829,6 @@ impl View {
                 && world.repair_outcomes()
         });
         let pending = work.and_then(|it| {
-            use crt_core::crafting::ItemWork;
             [("M", ItemWork::Repair), ("Z", ItemWork::Dismantle)]
                 .into_iter()
                 .find_map(|(key, task)| world.work_remaining(it.id, task).map(|n| (key, n)))

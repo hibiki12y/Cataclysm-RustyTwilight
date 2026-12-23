@@ -110,8 +110,7 @@ impl World<'_> {
     /// Out of the weather. BN asks no boardable part for that, only cover.
     pub(in crate::world) fn under_vehicle_cover(&self) -> bool {
         self.inside_vehicle()
-            || self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
-                && self.inside_at(self.player)
+            || self.in_wave(crate::world::gates::VEH_ACCESS_DOORS) && self.inside_at(self.player)
     }
 
     /// The tile of the part that holds the stowed item `id` on this floor, and

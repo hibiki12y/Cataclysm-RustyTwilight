@@ -34,7 +34,7 @@ fn things() -> Catalog {
 
 /// A floor of 8 by 8 with the given terrain or furniture on the third square
 /// of the row of the survivor.
-fn floor<'a>(data: &'a Catalog, at_next: char, start: Point) -> World<'a> {
+fn floor(data: &Catalog, at_next: char, start: Point) -> World<'_> {
     let mut rows = vec![".".repeat(8); 8];
     rows[3].replace_range(4..5, &at_next.to_string());
     let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor",
@@ -43,7 +43,7 @@ fn floor<'a>(data: &'a Catalog, at_next: char, start: Point) -> World<'a> {
     World::new(spec.build(data).unwrap(), start).unwrap()
 }
 
-fn survivor<'a>(data: &'a Catalog, at_next: char, wave: Option<Wave>) -> World<'a> {
+fn survivor(data: &Catalog, at_next: char, wave: Option<Wave>) -> World<'_> {
     let mut w = floor(data, at_next, HERE);
     w.seed_combat(42);
     w.set_survivor(Survivor::new(data)).unwrap();

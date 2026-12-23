@@ -300,7 +300,7 @@ mod tests {
         let nails = world.instances().next().unwrap().id;
         let kind = world.instance(nails).unwrap().kind;
         let have = world.pack_charges(nails).unwrap();
-        world.items.quantities.get_mut(&kind).unwrap().total = u16::MAX;
+        world.items.quantities.get_mut(&kind).unwrap().total = u16::MAX.into();
         let last = world.items.last_id;
         assert!(world.divide_ground_pack(nails, 1).is_err());
         assert_eq!(

@@ -30,6 +30,7 @@ fn connected() -> World<'static> {
         connections: [0; 6],
         offsets: Default::default(),
         sky: Default::default(),
+        sites: Default::default(),
     }));
     map.conditions = Some(Arc::new(Conditions {
         fields: vec![],

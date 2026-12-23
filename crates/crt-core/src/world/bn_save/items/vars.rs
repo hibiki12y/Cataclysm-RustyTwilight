@@ -327,7 +327,8 @@ mod tests {
                 cataclysm: 0,
                 data,
                 warnings: &mut warnings,
-                remaining: 0,
+                items: Budget::new(ImportLimit::WorldItems),
+                read: Budget::new(ImportLimit::ReadRecords),
                 state_bytes: usize::MAX,
                 owner,
             };
