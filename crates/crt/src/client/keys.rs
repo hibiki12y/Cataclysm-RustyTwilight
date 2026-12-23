@@ -56,20 +56,21 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
 }
 
 /// Move the cursor of a list far. Like a click on a row, this only selects it.
+/// Without a chosen row it starts at the first one.
 fn jump(key: Input, game: &Session) -> Option<Command> {
     let menu = game.panel()?;
     if menu.edit.is_some() || menu.cursor.is_some() {
         return None;
     }
     let ids = panels::visible(game);
-    let selected = panels::selected(game)?;
-    let at = ids.iter().position(|&id| id == selected)?;
-    let last = ids.len() - 1;
-    let to = match key {
-        Input::PageUp => at.saturating_sub(PAGE),
-        Input::PageDown => (at + PAGE).min(last),
-        Input::Home => 0,
-        _ => last,
+    let last = ids.len().checked_sub(1)?;
+    let selected = panels::selected(game);
+    let at = ids.iter().position(|&id| Some(id) == selected);
+    let to = match (key, at) {
+        (Input::End, _) => last,
+        (Input::PageUp, Some(at)) => at.saturating_sub(PAGE),
+        (Input::PageDown, Some(at)) => (at + PAGE).min(last),
+        _ => 0,
     };
     Some(Command::Choose {
         panel: menu.id.clone(),

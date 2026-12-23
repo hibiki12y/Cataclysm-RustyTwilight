@@ -316,6 +316,12 @@ fn only_working_keys_are_offered() {
     assert_eq!(keys(&game), ".");
     // A command for another row than the chosen one still works.
     table.done(act(bench, 'l'), &mut game);
+    // A deleted zone leaves no chosen row, so no key is offered until the
+    // cursor moves. The keys that move far work from there too.
+    table.done(act(bench, 'x'), &mut game);
+    assert_eq!(keys(&game), "");
+    table.press(Input::Home, &mut game);
+    assert_eq!(keys(&game), ".etaudx");
 }
 
 /// A filter without a match says so and offers no key of a zone. The ids

@@ -143,7 +143,7 @@ fn content(game: &Session, language: Language) -> Option<ListPanel> {
     let mut list = filtered(menu);
     let kept = menu
         .row
-        .filter(|&id| list.rows.iter().any(|row| row.id == id));
+        .filter(|&id| id == NO_ROW || list.rows.iter().any(|row| row.id == id));
     let row = kept.or(list.rows.first().map(|row| row.id)).unwrap_or(0);
     if menu.row != Some(row) {
         let menu = PanelMenu {
