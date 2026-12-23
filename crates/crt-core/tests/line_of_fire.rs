@@ -107,5 +107,10 @@ fn an_earlier_release_draws_the_same_numbers_around_a_resident() {
     let mut drawn = Vec::new();
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     streams(&saved, "", &mut drawn);
-    assert_eq!(drawn, Vec::<(String, u64)>::new(), "record");
+    let recorded = [
+        ("/combat/rolls", 7_882_825_905_530_172_011),
+        ("/ranged/rolls", 10_540_672_120_438_991_845),
+        ("/tactics/rolls", 7_165_917_910_206_144_871),
+    ];
+    assert_eq!(drawn, recorded.map(|(at, n)| (at.to_owned(), n)));
 }
