@@ -1008,9 +1008,10 @@ fn a_stun_shows_its_range_and_the_time_left() {
         let at = PowersMenu::spells(&s.mission.world).position(|(spell, _)| spell.id == id);
         char::from_digit(at.unwrap() as u32 + 1, 10).unwrap()
     };
-    let shows = |s: &Session, status: &str, left: u32| {
+    let shows = |s: &Session, (ko, en): (&str, &str), time: &str, left: u32| {
         screens(s, |lang, screen| {
-            let text = format!("{status}  {} {left}s", lang.text("남음", "Left"));
+            let status = lang.text(ko, en);
+            let text = format!("{status} {time}  {} {left}s", lang.text("남음", "Left"));
             assert!(screen.contains(&text), "{text} in {screen}");
         });
     };
@@ -1024,10 +1025,13 @@ fn a_stun_shows_its_range_and_the_time_left() {
         }
     };
 
+    // The tactics page uses the same word for a stun.
+    let stun = ("멍함", "Dazed");
+    let hold = ("덩굴에 얽힘", "Vegetative Grasp");
     let trap = spells[0].0;
     let me = s.mission.world.player();
     open(&mut s, trap, me);
-    shows(&s, "stunned 3..9s", 0);
+    shows(&s, stun, "3..9s", 0);
     let dazed = |s: &Session| {
         let all = s.mission.world.combat_conditions();
         all.get(&crt_core::CombatCondition::Dazed).copied()
@@ -1038,11 +1042,11 @@ fn a_stun_shows_its_range_and_the_time_left() {
     }
     let left = dazed(&s).unwrap().div_ceil(100) as u32;
     assert!((1..=9).contains(&left), "{left}");
-    shows(&s, "stunned 3..9s", left);
+    shows(&s, stun, "3..9s", left);
 
     let vines = spells[1].0;
     open(&mut s, vines, zombie);
-    shows(&s, "entangled 85s", 0);
+    shows(&s, hold, "85s", 0);
     while s.mission.world.monsters()[0].spell_effects().is_empty() {
         s.key('.').unwrap();
         open(&mut s, vines, zombie);
@@ -1050,6 +1054,26 @@ fn a_stun_shows_its_range_and_the_time_left() {
     let left = s.mission.world.monsters()[0].spell_effects()[0].seconds;
     assert_eq!(left, 85);
     // The first cast raised the level, so the next one lasts longer.
-    shows(&s, "entangled 95s", left);
+    shows(&s, hold, "95s", left);
     replayed(start(), &s);
+}
+
+/// A Korean spell page must not show the id of a status. Open the page of
+/// every spell of a new campaign that causes one, so that a later spell with
+/// a new status fails here until the status has a name.
+#[test]
+fn every_status_of_a_spell_has_a_korean_name() {
+    let mut names = std::collections::BTreeMap::new();
+    let game = wave_lab(&[]);
+    for spell in game.world.playable_spells() {
+        let status = spell.rules.as_ref().and_then(|r| r.status.as_deref());
+        if let Some(id) = status {
+            names.insert(id, Language::Ko.spell_status(id));
+            assert_ne!(Language::En.spell_status(id), id);
+        }
+    }
+    assert!(names.len() > 20, "{names:?}");
+    for (id, name) in names {
+        assert!(!name.is_ascii(), "{id}: {name}");
+    }
 }

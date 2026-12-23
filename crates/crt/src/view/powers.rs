@@ -53,6 +53,43 @@ impl Language {
         }
     }
 
+    /// Name a status that a spell can cause. The words for a fall, a stun and
+    /// blindness are those of the tactics page.
+    pub(super) fn spell_status(self, id: &str) -> &str {
+        use crt_core::CombatCondition::{Dazed, Downed};
+        match id {
+            "downed" => self.combat_condition(Downed),
+            "stunned" => self.combat_condition(Dazed),
+            "blind" => self.text("실명", "Blind"),
+            "corroding" => self.text("부식", "Corroding"),
+            "magic_slowed" => self.text("둔화", "Slowed"),
+            "entangled" => self.text("덩굴에 얽힘", "Vegetative Grasp"),
+            "root_impale" => self.text("뿌리에 꿰임", "Root Impale"),
+            "effect_ethereal_grasp" => self.text("영체의 속박", "Ethereal Hold"),
+            "biomancer_dart_venom" => self.text("생체술 독", "Biomantic Venom"),
+            "haste" => self.text("가속", "Hasted"),
+            "synaptic_stim" => self.text("시냅스 자극", "Synaptic Stimulation"),
+            "bless" => self.text("축복", "Blessed"),
+            "invisibility" => self.text("투명화", "Invisibility"),
+            "dark_sight" => self.text("어둠 시야", "Dark Sight"),
+            "ward_cold" => self.text("냉기 보호", "Ward Against Ice"),
+            "ward_fire" => self.text("화염 보호", "Ward Against Fire"),
+            "ward_acid" => self.text("산성 보호", "Ward Against Acid"),
+            "ward_lightning" => self.text("번개 보호", "Ward Against Lightning"),
+            "ogres_strength" => self.text("오거의 힘", "Ogre's Strength"),
+            "cats_grace" => self.text("고양이의 날렵함", "Cat's Grace"),
+            "eagles_sight" => self.text("독수리의 눈", "Eagle's Sight"),
+            "foxs_cunning" => self.text("여우의 꾀", "Fox's Cunning"),
+            "bio_boost" => self.text("기괴한 강화", "Grotesque Enhancement"),
+            "blademaster_repose" => self.text("검술 달인의 평정", "Blademaster's Repose"),
+            "mana_fatigue" => self.text("마나 피로", "Mana Fatigue"),
+            "bio_weave" => self.text("응혈 직조", "Coagulant Weave"),
+            "adventure_cure" => self.text("모험가의 치유", "Adventurer's Cure"),
+            "biomancer_visceral_side_effects" => self.text("장기 혹사", "Visceral Overexertion"),
+            _ => id,
+        }
+    }
+
     fn energy(self, energy: SpellEnergy) -> &'static str {
         match energy {
             SpellEnergy::Mana => self.text("마나", "Mana"),
@@ -1354,7 +1391,8 @@ impl View {
                                 spell.rules.as_ref().filter(|r| r.status.is_some())
                             {
                                 let (short, long) = spell.seconds(level).into_inner();
-                                let mut line = r.status.clone().unwrap_or_default();
+                                let id = r.status.as_deref().unwrap_or_default();
+                                let mut line = self.language.spell_status(id).to_owned();
                                 if short == long {
                                     line.push_str(&format!(" {short}s"));
                                 } else {
