@@ -785,8 +785,8 @@ fn a_fixed_lamp_shines_from_open_cargo() {
 fn a_running_lamp_stays_out_of_a_container() {
     let fresh = indoors();
     let mut w = fresh.clone();
-    let sack = give(&mut w, "bag_canvas");
     let (lamp, _) = flashlight(&mut w, 100);
+    let sack = give(&mut w, "bag_canvas");
     use_it(&mut w, lamp, "transform");
     assert_eq!(w.put_in_preview(lamp, sack), Err(NestDenial::Running));
     assert!(w.put_in(lamp, sack).is_err());
