@@ -112,6 +112,7 @@ pub use crate::catalog::WheelDrop;
 pub use crate::catalog::ZombieKind;
 pub use crate::catalog::ZombieStats;
 pub use crate::catalog::{FoodDetails, Instrument, SkillPractice};
+pub use crate::catalog::{Part, Yield};
 pub use crate::geometry::Direction;
 pub use crate::geometry::Point;
 pub use crate::map::Cell;

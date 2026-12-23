@@ -23,3 +23,5 @@ mod monster_traits;
 mod monsters;
 #[path = "../tactics.rs"]
 mod tactics;
+#[path = "../yields.rs"]
+mod yields;

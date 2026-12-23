@@ -80,8 +80,9 @@ pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
     SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
+pub(crate) use lifecycle::HARDENED;
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
-pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
+pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
 pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{
@@ -309,6 +310,8 @@ pub struct Catalog {
     magic: magic::MagicRules,
     implants: bionics::Implants,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    /// The whole lists. A bad one fails only a game that asks for them.
+    yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
     /// What a survivor does in each activity_type, for example "crafting".
     activity_verbs: BTreeMap<String, String>,
@@ -859,6 +862,7 @@ struct Sources {
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
     activity_verbs: BTreeMap<String, String>,
     gates: BTreeMap<String, settlement::Gate>,
@@ -991,8 +995,10 @@ impl Sources {
             }
             "harvest" => {
                 let row = serde_json::from_str(text)?;
-                self.harvests
-                    .insert(optional::id(&row)?.to_owned(), lifecycle::harvest(&row)?);
+                let id = optional::id(&row)?.to_owned();
+                self.harvests.insert(id.clone(), lifecycle::harvest(&row)?);
+                let yields = lifecycle::yields(&row).map_err(|e| format!("{e:#}"));
+                self.yields.insert(id, yields);
                 return Ok(());
             }
             "gate" => {
@@ -1258,6 +1264,7 @@ impl Sources {
             builds,
             gates: self.gates,
             harvests: self.harvests,
+            yields: self.yields,
             arts: self.arts,
             activity_verbs: self.activity_verbs,
             magic: self.magic,
