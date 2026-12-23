@@ -114,6 +114,10 @@ impl View {
                     robot.hp
                 ),
             ),
+            Notice::NoGunToClean => told(
+                Tone::Warn,
+                tr(" 손볼 총이 없습니다.", " There is no gun to clean or mend."),
+            ),
             Notice::RobotBlocked => told(
                 Tone::Warn,
                 tr(

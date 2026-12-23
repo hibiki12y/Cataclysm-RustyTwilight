@@ -753,3 +753,91 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
         assert_eq!(world.wielded_ranged().unwrap().rounds, 11);
     }
 }
+
+/// The kit repair and the cleaning tool as a player sees them. An imported
+/// survivor with a worn rifle reads what M does, repairs it with one key,
+/// opens the list of the gun from the pipe cleaner and replays the same keys.
+/// Every screen is checked in Korean and English at both sizes.
+#[test]
+fn gun_kit_repair_and_cleaning_tools_show_on_screen() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":8},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000,
+            "contents":[{"typeid":"stanag30","contents":[{"typeid":"223","charges":11}]}]},
+        "inv":[{"typeid":"large_repairkit"},{"typeid":"pipe_cleaner"},
+            {"typeid":"medium_battery_cell","contents":[{"typeid":"battery","charges":500}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    let cleaner = cleaner.unwrap().id;
+    game.replay(";/m4a1.").unwrap();
+    shows(
+        &game,
+        &[("M 총 수리", "M fix gun"), ("손상 1→0", "wear 1→0")],
+    );
+    game.key('m').unwrap();
+    assert_eq!(game.mission.world.gun_damage(id), Some(0));
+    shows(&game, &[("총 수리 완료", "Gun fully repaired")]);
+    game.replay(&format!(";{id}")).unwrap();
+    shows(&game, &[("분산 10→8", "dispersion 10→8")]);
+    game.key('m').unwrap();
+    assert!(game.mission.world.gun_accurized(id));
+    shows(&game, &[("정밀 조정 완료", "Gun accurized")]);
+    game.replay(&format!(";{id}")).unwrap();
+    shows(&game, &[("정밀 조정됨", "accurized")]);
+    // Nothing has a fault, so the cleaning tool only says so. The first
+    // semicolon closes the item screen, the second opens it again.
+    game.replay(&format!(";;{cleaner}")).unwrap();
+    game.key('l').unwrap();
+    shows(
+        &game,
+        &[("손볼 총이 없습니다", "There is no gun to clean or mend")],
+    );
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(replay.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
+}
+
+/// A cleaning tool opens the fault list of the wielded gun, with the words of
+/// the fault methods on the same screen as for the gun itself.
+#[test]
+fn a_cleaning_tool_opens_the_gun_fault_list() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"},"faults":["fault_gun_chamber_spent"]},
+        "inv":[{"typeid":"pipe_cleaner"}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    let cleaner = cleaner.unwrap().id;
+    game.replay(&format!(";{cleaner}")).unwrap();
+    shows(&game, &[("L 총기 정비", "L Gun maintenance")]);
+    game.key('l').unwrap();
+    shows(
+        &game,
+        &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
+    );
+}

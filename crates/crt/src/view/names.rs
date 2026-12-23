@@ -147,6 +147,10 @@ impl View {
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
+        if world.gun_accurized(id) {
+            item.tail
+                .push_str(self.language.text(" 정밀 조정됨", " accurized"));
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');

@@ -139,6 +139,8 @@ pub(crate) enum Notice {
     MaskPrepared {
         worn: bool,
     },
+    /// A gun cleaning tool with no gun to clean or mend.
+    NoGunToClean,
     DogWhistle {
         responded: usize,
     },

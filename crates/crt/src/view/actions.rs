@@ -380,7 +380,10 @@ impl Language {
                 }
                 if world.gun_maintenance_enabled()
                     && !mission.phase.finished()
-                    && selected.is_some_and(|it| !world.gun_maintenance_options(it.id).is_empty())
+                    && selected.is_some_and(|it| {
+                        !world.gun_maintenance_options(it.id).is_empty()
+                            || world.gun_to_clean(it.id).is_some()
+                    })
                 {
                     actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
@@ -389,7 +392,15 @@ impl Language {
                 {
                     actions.extend([
                         ('b', tr("읽기", "Read")),
-                        ('m', tr("수선", "Mend")),
+                        (
+                            'm',
+                            if world.gun_upkeep() && selected.is_some_and(|it| world.firearm(it.id))
+                            {
+                                tr("총 수리", "Fix gun")
+                            } else {
+                                tr("수선", "Mend")
+                            },
+                        ),
                         ('z', tr("분해", "Salvage")),
                     ]);
                 }

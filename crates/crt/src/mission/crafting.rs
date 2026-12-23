@@ -2,7 +2,10 @@
 use super::{Mission, Phase};
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    crafting::{CraftOutcome, CraftReport, CraftStop, ItemWork, Recipe, RecipeCatalog, WorkReport},
+    crafting::{
+        CraftOutcome, CraftReport, CraftStop, GunRepairResult, GunRepairStep, ItemWork, Recipe,
+        RecipeCatalog, WorkReport,
+    },
     Direction, Point, World, MOVES_PER_TURN,
 };
 use std::collections::BTreeSet;
@@ -217,19 +220,38 @@ impl<'a> Mission<'a> {
         if let Some(r) = &report {
             let modern = self.world.repair_outcomes();
             ensure!(
-                r.repair.is_some() == (modern && r.action == ItemWork::Repair && r.completed)
+                r.repair.is_some()
+                    == (modern
+                        && r.action == ItemWork::Repair
+                        && r.completed
+                        && r.gun_repair.is_none())
+                    && (r.gun_repair.is_none()
+                        || (modern && r.action == ItemWork::Repair && r.completed))
                     && r.recovery.is_some()
                         == (modern && r.action == ItemWork::Dismantle && r.completed)
                     && (r.remaining.is_none()
                         || (!r.completed
-                            && r.remaining == self.world.work_remaining(r.item, r.action)
+                            && r.remaining == self.world.work_remaining(r.item, r.action.clone())
                             && r.produced.is_empty()
                             && r.consumption == Default::default())),
                 "invalid workshop result"
             );
-            if let ItemWork::Maintain(method) = r.action {
-                let service = recipes.gun_service(method).context("missing gun service")?;
-                let condition = self.world.gun_condition(r.item);
+            if let ItemWork::Maintain(method) = &r.action {
+                let upkeep = self.world.gun_upkeep();
+                let data = recipes.fault_method(method).filter(|_| upkeep);
+                let service = if upkeep {
+                    data.map(|m| &m.service)
+                } else {
+                    recipes.gun_service(method)
+                };
+                let service = service.context("missing gun service")?;
+                let mended = if let Some(data) = data {
+                    data.turns_into.as_deref() == Some(method.fault())
+                        || !self.world.faults_of(r.item).contains(method.fault())
+                } else {
+                    let condition = self.world.gun_condition(r.item);
+                    condition.is_some_and(|state| !method.applies(state))
+                };
                 ensure!(
                     self.world.gun_maintenance_enabled()
                         && r.moves > 0
@@ -237,7 +259,7 @@ impl<'a> Mission<'a> {
                         && r.skill.is_none()
                         && r.practice == 0
                         && r.produced.is_empty()
-                        && (!r.completed || condition.is_some_and(|state| !method.applies(state)))
+                        && (!r.completed || mended)
                         && (!r.completed
                             || self
                                 .world
@@ -245,6 +267,12 @@ impl<'a> Mission<'a> {
                                 .is_some_and(|i| self.world.item_id(i.kind) == r.kind))
                         && (r.completed || r.consumption == Default::default()),
                     "invalid gun maintenance report"
+                );
+            }
+            if let Some(repair) = &r.gun_repair {
+                ensure!(
+                    self.valid_gun_repair(r, repair),
+                    "invalid gun repair result"
                 );
             }
             if let Some(m) = &r.repair {
@@ -429,5 +457,45 @@ impl<'a> Mission<'a> {
             .expect("crafting campaign")
             .craft_report = report;
         Ok(())
+    }
+
+    /// A kit repair is done at once, but monsters act while its time passes
+    /// and can then wear or take the gun.
+    fn valid_gun_repair(&self, r: &WorkReport, repair: &GunRepairResult) -> bool {
+        let world = &self.world;
+        let Some(recipes) = self.recipes() else {
+            return false;
+        };
+        let def = world.map().catalog().item_definition(&r.kind);
+        let cost = recipes.gun_kit_charges(&repair.kit);
+        let now = world
+            .instance(r.item)
+            .filter(|it| world.item_id(it.kind) == r.kind)
+            .map(|_| {
+                let damage = world.gun_damage(r.item).unwrap_or(0);
+                if world.gun_accurized(r.item) {
+                    -1000
+                } else {
+                    i64::from(damage) * 1000
+                }
+            });
+        world.gun_upkeep()
+            && def.is_some_and(|d| {
+                d.kind == "GUN"
+                    && !d.flags.contains("PRIMITIVE_RANGED_WEAPON")
+                    && !d.flags.contains("NO_REPAIR")
+            })
+            && (0..=4000).contains(&repair.before)
+            && repair.before % 1000 == 0
+            && repair.step == GunRepairStep::choose(repair.before)
+            && repair.after == repair.step.after(repair.before)
+            && now.map_or(true, |d| d >= i64::from(repair.after))
+            && r.consumption.components.is_empty()
+            && matches!(r.consumption.tools.as_slice(), [t] if Some(t.count) == cost)
+            && r.produced.is_empty()
+            && r.learned.is_empty()
+            && r.remaining.is_none()
+            && r.skill.as_deref() == Some("mechanics")
+            && r.moves > 0
     }
 }

@@ -2187,12 +2187,22 @@ fn gun_report(
             if let Some(state) = world.gun_condition(id) {
                 value["condition"] = serde_json::json!(state);
                 value["reliability"] = serde_json::json!(stats.reliability);
+                if world.gun_upkeep() {
+                    value["accurized"] = world.gun_accurized(id).into();
+                    value["repair"] = match world.gun_repair_preview(id) {
+                        Ok(plan) => serde_json::json!({
+                            "kit": plan.kit, "charges": plan.charges, "moves": plan.moves,
+                            "before": plan.before, "after": plan.after,
+                        }),
+                        Err(denial) => serde_json::json!({"denied": denial.to_string()}),
+                    };
+                }
                 if world.gun_maintenance_enabled() {
                     value["maintenance"] = world.gun_maintenance_options(id).into_iter().map(|(method, service)| {
-                        let remaining = world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(method));
+                        let remaining = world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(method.clone()));
                         serde_json::json!({
                             "method": method, "moves": service.moves, "remaining": remaining,
-                            "skills": service.skills, "ready": world.gun_maintenance_preview(id,method).is_ok()
+                            "skills": service.skills, "ready": world.gun_maintenance_preview(id,method.clone()).is_ok()
                         })
                     }).collect();
                 }

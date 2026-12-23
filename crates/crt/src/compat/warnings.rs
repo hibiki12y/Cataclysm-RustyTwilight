@@ -68,6 +68,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Liquid container wear was omitted.", "액체 용기의 마모는 제외했습니다."),
     ("Unsupported item wear or reinforcement was omitted.", "지원하지 않는 물품의 마모나 보강은 제외했습니다."),
     ("Partial item wear was rounded to whole CRT increments.", "물품의 마모를 CRT 단위로 반올림했습니다."),
+    ("Unknown gun faults were omitted.", "알 수 없는 총기 결함은 제외했습니다."),
     // The map
     ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
     ("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.", "걸어서 넘을 수 있는 경계나 서로 맞는 계단과 사다리로 이어진 저장 구역만 가져옵니다. 월드의 역사와 이미 알아낸 함정은 제외합니다. 전력은 저장된 양방향 연결로만 오버맵 칸을 넘습니다."),

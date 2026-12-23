@@ -247,9 +247,30 @@ impl View {
                 tr("작업 중단", "Interrupted")
             } else {
                 match work.action {
-                    ItemWork::Maintain(method) => self.language.maintenance_label(method, true),
+                    ItemWork::Maintain(ref method) => {
+                        let kind = game.world.map().catalog().item_kind(&work.kind);
+                        let item = kind.map_or("", |kind| self.item(game, kind).1);
+                        return Some(fit_name(
+                            &format!(
+                                "{}  #{}  {}s",
+                                self.language
+                                    .maintenance_label(game.recipes(), method, true, item),
+                                work.item,
+                                seconds(u64::from(work.moves)),
+                            ),
+                            width,
+                        ));
+                    }
                     ItemWork::Study => tr("독서", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
+                    ItemWork::Repair if work.gun_repair.is_some() => {
+                        use crt_core::crafting::GunRepairStep::*;
+                        match work.gun_repair.as_ref().map(|r| r.step) {
+                            Some(Accurize) => tr("정밀 조정 완료", "Gun accurized"),
+                            Some(OneStep) => tr("총 수리", "Gun repaired"),
+                            _ => tr("총 수리 완료", "Gun fully repaired"),
+                        }
+                    }
                     ItemWork::Repair => {
                         use crt_core::crafting::RepairOutcome::*;
                         match work.repair.as_ref().map(|r| r.outcome) {
