@@ -610,9 +610,10 @@ fn gunsmith(wave: Wave) -> World<'static> {
     w
 }
 
-/// BN spills what a broken gun holds. Check that the magazine of a Glock and
-/// the shells of a shotgun lie on the floor afterwards, and that the released
-/// rules still remove them with the gun.
+/// BN spills the contents of a broken gun. The magazine of a Glock is one, so
+/// check that it lies on the floor. The shells in an integral gun are a charge
+/// count and no content: they are lost with the shotgun, as in BN. The
+/// released rules remove both with the gun.
 #[test]
 fn a_broken_gun_drops_its_magazine_and_rounds() {
     let (data, _) = data();
@@ -631,19 +632,45 @@ fn a_broken_gun_drops_its_magazine_and_rounds() {
             w.apply(Action::Reload);
             assert!(w.ranged_weapon(id).unwrap().rounds > 0, "{gun}");
             let loose = all_of(&w, round).len();
+            let held = |w: &World| {
+                w.instances()
+                    .filter(|i| i.position == Some(w.player()) && w.item_id(i.kind) == round)
+                    .count()
+            };
+            let before = held(&w);
             let events = (1..20).find(|_| w.damage_weapon(id) == Some(true)).unwrap();
             assert!(events > 1);
-            let dropped = magazine.unwrap_or(round);
-            let on_floor = w
-                .instances()
-                .filter(|i| i.position == Some(w.player()) && w.item_id(i.kind) == dropped)
-                .count();
-            assert_eq!(on_floor, usize::from(wave == Wave::CURRENT), "{gun}");
-            if wave == old_wave() {
-                assert_eq!(all_of(&w, round).len(), loose);
+            if let Some(magazine) = magazine {
+                let on_floor = w
+                    .instances()
+                    .filter(|i| i.position == Some(w.player()) && w.item_id(i.kind) == magazine)
+                    .count();
+                assert_eq!(on_floor, usize::from(wave == Wave::CURRENT), "{gun}");
+            } else {
+                assert_eq!(held(&w), before, "{gun}");
+                assert_eq!(all_of(&w, round).len(), loose, "{gun}");
             }
             restore(&origin, &w);
         }
+    }
+}
+
+/// BN makes each built-in gunmod an irremovable content of the gun, so a
+/// broken gun leaves it. The grip of the breaching shotgun is such a mod. Check
+/// that it lies on the floor, but not under the released rules.
+#[test]
+fn a_broken_gun_drops_its_built_in_mod() {
+    let (data, _) = data();
+    for wave in [Wave::CURRENT, old_wave()] {
+        let origin = gunsmith(wave);
+        let mut w = origin.clone();
+        let gun = data.item_kind("remington_870_breacher").unwrap();
+        let id = w.give_starting_item(gun).unwrap();
+        w.wield_starting_item(id).unwrap();
+        assert!((1..20).any(|_| w.damage_weapon(id) == Some(true)));
+        let grips = all_of(&w, "breacher_grip").len();
+        assert_eq!(grips, usize::from(wave == Wave::CURRENT));
+        restore(&origin, &w);
     }
 }
 

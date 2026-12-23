@@ -306,13 +306,18 @@ impl World<'_> {
         true
     }
 
-    /// BN removes a broken weapon's gunmods and spills the rest on the
-    /// floor: the magazine, loose rounds and the mods that stay fitted.
+    /// BN removes a broken weapon's removable gunmods and spills its contents
+    /// on the floor: the magazine and the built-in and irremovable mods. The
+    /// rounds of an integral gun are not contents, so they are lost with the
+    /// gun. No magazine can be wielded, so no broken one has rounds to spill.
     pub(in crate::world::items) fn spill_broken_weapon(&mut self, id: u64) {
         if !self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
             return;
         }
-        let at = self.player;
+        let Some(kind) = self.instance(id).map(|i| i.kind) else {
+            return;
+        };
+        self.spill_factory_mods(kind);
         if let Some(mag) = self.items.ammo.installed.remove(&id) {
             self.drop_fitted(mag.id, mag.batch);
         }
@@ -329,11 +334,28 @@ impl World<'_> {
         for part in kept {
             self.drop_fitted(part.id, part.batch);
         }
-        if let Some(load) = self.items.ammo.loads.remove(&id) {
-            // A limit of CRT can leave no room for one more stack.
-            if let Ok(rounds) = self.insert_items(load.ammo, 1, Some(at)) {
-                self.items.portions.insert(rounds, load.rounds);
-                self.settle_overflowing(at, &[rounds], false);
+    }
+
+    /// CRT keeps the integral mods of a gun in its template, not as items.
+    /// Make the ones that BN spills: the built-in and the irremovable.
+    fn spill_factory_mods(&mut self, gun: Item) {
+        let data = self.map.catalog();
+        let Some(stats) = data.gun_stats(gun) else {
+            return;
+        };
+        let built_in = &stats.mounts.built_in;
+        let spilled: Vec<_> = data
+            .integral_mods(gun)
+            .filter(|&m| {
+                built_in.iter().any(|id| data.item_kind(id) == Some(m))
+                    || data.gun_mod_stats(m).is_some_and(|s| s.permanent)
+            })
+            .collect();
+        let at = self.player;
+        for part in spilled {
+            // A limit of CRT can leave no room for one more item.
+            if let Ok(id) = self.insert_items(part, 1, Some(at)) {
+                self.settle_overflowing(at, &[id], false);
             }
         }
     }
