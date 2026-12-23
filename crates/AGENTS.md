@@ -646,6 +646,10 @@
   source tree its own Cargo target directory. Copied files can keep old
   timestamps, causing Cargo to reuse a client from the other tree. Check
   the changed behavior in the actual binary before trusting replay results.
+- Give a build with other features its own target directory as well, and
+  build nothing there while its tests run. The client tests start
+  `debug/crt`; a second build replaced it with one without `graphics`, and
+  a sound test failed.
 - Accepting the tracker’s badge job makes the recruit follow immediately.
   Report to the original giver before handing over the badge, then check
   both jobs and the next unused mission ID after restarting.
@@ -690,6 +694,11 @@
   older modded saves hold them.
 - A new warning in `crt-core/src/world/bn_save` needs its Korean text in
   `crt/src/compat/warnings.rs`. Never reword an old one: saves keep it.
+- Give a refusal that a player can cause a type in `crt-core`, such as
+  `Misfit` or `OptionMisfit`, and explain it in both languages in
+  `crt/src/compat/notice.rs`. Say what to do about it.
+- A restore check that counts past deaths needs the species that died, not
+  the present one: a revived body can evolve before the save.
 - A rule that starts to use `Mutation::traits` calls
   `Catalog::check_mutation_traits` when it is enabled and binds the fields
   it reads to its own fingerprint. A spell effect opens with its wave in
