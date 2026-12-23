@@ -159,7 +159,7 @@ pub use crate::world::BotPayment;
 pub use crate::world::BuildActivity;
 pub use crate::world::BuildReport;
 pub use crate::world::BurstReport;
-pub use crate::world::ButcheryReport;
+pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::CellRecharge;
 pub use crate::world::Collapse;
 pub use crate::world::CombatCondition;

@@ -539,8 +539,21 @@ impl View {
                             format!(" · {} {}%", tr("부패도", "Rot"), age * 100 / 86_400)
                         }
                     });
+                    let carved = c.carved();
+                    let mut cut = String::new();
+                    if carved.badly_dressed() {
+                        cut += &format!(" · {}", tr("손질 실패", "Badly dressed"));
+                    } else if carved.is_dressed() {
+                        cut += &format!(" · {}", tr("손질됨", "Dressed"));
+                    }
+                    if carved.part_skinned() {
+                        cut += &format!(" · {}", tr("가죽 없음", "Skinned"));
+                    }
+                    if let Some(left) = carved.quarters_left() {
+                        cut += &format!(" · {} {left}/4", tr("남은 조각", "Quarters"));
+                    }
                     choices.push(format!(
-                        "({},{}) {state}{age}   {}",
+                        "({},{}) {state}{age}{cut}   {}",
                         c.position.x,
                         c.position.y,
                         self.actor(game, &Combatant::Monster(c.monster.clone()))
@@ -596,10 +609,17 @@ impl View {
                         |(quality, id)| format!("{} #{id}   BUTCHER {quality}", tr("도구", "Tool")),
                     ));
                 }
-                tr(
-                    "X 파괴하여 부활 방지   B 도축",
-                    "X pulp to prevent revival   B butcher",
-                )
+                if world.butchery_methods_enabled() {
+                    tr(
+                        "X 파괴하여 부활 방지   B 해체 방법",
+                        "X pulp to prevent revival   B ways to butcher",
+                    )
+                } else {
+                    tr(
+                        "X 파괴하여 부활 방지   B 도축",
+                        "X pulp to prevent revival   B butcher",
+                    )
+                }
             }
             Styles => {
                 choices.push(tr("유파 해제", "No style").into());

@@ -59,6 +59,10 @@ impl World<'_> {
         survival: u8,
         recipes: &RecipeCatalog,
     ) -> Result<ButcheryReport> {
+        ensure!(
+            !self.butchery_methods_enabled(),
+            "choose a way to butcher"
+        );
         ensure!(self.hp > 0 && survival <= 10, "invalid butcher");
         if self.yields_enabled() {
             return self.butcher_by_mass(slot, survival, recipes);

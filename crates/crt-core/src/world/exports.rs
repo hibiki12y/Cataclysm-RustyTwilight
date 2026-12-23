@@ -93,7 +93,7 @@ pub use super::items::UseDenial;
 pub use super::items::UseReport;
 pub use super::items::WaterPurification;
 pub use super::items::WeaponCondition;
-pub use super::lifecycle::ButcheryReport;
+pub use super::lifecycle::{ButcheryReport, Carved};
 pub use super::lifecycle::Corpse;
 pub use super::lifecycle::DeployedRobot;
 pub use super::lifecycle::HordeSighting;
