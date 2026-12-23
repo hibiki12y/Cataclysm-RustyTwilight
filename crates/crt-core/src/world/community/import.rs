@@ -168,11 +168,8 @@ impl World<'_> {
                 styles.to_vec(),
             );
             class.strength = [i16::try_from(row.strength)? - 8; 2];
-            if let Some(value) = state.and_then(|s| s.dexterity) {
-                ensure!(
-                    save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE),
-                    "resident dexterity needs newer rules"
-                );
+            let saved = state.and_then(|s| s.dexterity);
+            if let Some(value) = saved.filter(|_| save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE)) {
                 class.dexterity = super::defense::Dexterity::Saved(value);
             }
             ensure!(
