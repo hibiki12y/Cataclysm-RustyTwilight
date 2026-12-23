@@ -826,9 +826,20 @@ impl<'a> World<'a> {
         report: &mut AttackReport,
         blasts: &mut crate::world::ranged::BlastQueue,
     ) -> Outcome {
+        let credit = crate::world::death::KillCredit::Survivor;
+        self.damage_monster_as(index, report, credit, blasts)
+    }
+
+    pub(in crate::world) fn damage_monster_as(
+        &mut self,
+        index: usize,
+        report: &mut AttackReport,
+        credit: crate::world::death::KillCredit,
+        blasts: &mut crate::world::ranged::BlastQueue,
+    ) -> Outcome {
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
-        let result = self.strike_in(index, damage, blasts);
+        let result = self.strike_as(index, damage, credit, blasts);
         if result == Outcome::Hit {
             self.bleed_from_hit(index, &report.damage);
         }
@@ -889,7 +900,9 @@ impl<'a> World<'a> {
                 == 0;
             rules.decay_bleed(&mut actor.bleeding, &mut actor.bleed_seconds, turn);
             if lose_hp {
-                self.hurt_monster(index, 3);
+                // BN's bleeding has no source: nobody is the killer.
+                let credit = crate::world::death::KillCredit::Shared;
+                self.apply_monster_hit(index, 3, credit);
             }
         }
     }

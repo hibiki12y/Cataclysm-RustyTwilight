@@ -288,6 +288,7 @@ pub struct Catalog {
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
+    statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
@@ -479,6 +480,15 @@ impl Catalog {
         }
         let catalog = self.optional("vehicle", crate::vehicles::VehicleCatalog::load_layers)?;
         Ok(self.vehicles.get_or_init(|| catalog))
+    }
+
+    /// BN's event statistics and transformations.
+    pub fn statistics_catalog(&self) -> Result<&crate::StatisticsCatalog> {
+        if let Some(catalog) = self.statistics.get() {
+            return Ok(catalog);
+        }
+        let catalog = self.optional("statistics", crate::StatisticsCatalog::load_layers)?;
+        Ok(self.statistics.get_or_init(|| catalog))
     }
 
     /// The kinds of loot zones and what decides where an item belongs.
@@ -1253,6 +1263,7 @@ impl Sources {
             vehicles: Default::default(),
             activities: Default::default(),
             loot: Default::default(),
+            statistics: Default::default(),
             monster_guns: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,

@@ -259,7 +259,8 @@ impl<'a> World<'a> {
                     let stats = m.stats;
                     if stats.melee_dice > 0 && stats.melee_dice_sides > 0 {
                         let damage = self.roll_melee_dice(stats);
-                        self.hurt_monster(enemy, damage);
+                        let credit = crate::world::death::KillCredit::Shared;
+                        self.apply_monster_hit(enemy, u32::from(damage), credit);
                     }
                 }
                 continue;

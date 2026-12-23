@@ -88,6 +88,8 @@ pub use exports::*;
 use anyhow::{ensure, Context, Result};
 pub(crate) use console::TERMINAL_TEXTS;
 pub(crate) use loot_zones::LOOT_RECORDS;
+pub(crate) use statistics::RECORDS as STATISTIC_RECORDS;
+pub use statistics::{Gait, Happening, StatisticValue, Statistics, StatisticsCatalog};
 pub(crate) use survivor::STATS;
 
 use crate::{
@@ -707,6 +709,8 @@ impl<'a> World<'a> {
         copy.zombies.retain(|m| Some(m.spawn_index) == ridden);
         copy.community = None;
         copy.timed_events = Default::default();
+        // A preview records nothing and need not copy the counters.
+        copy.features.statistics = None;
         // Terrain-only previews never draw or track a pursuer.
         copy.senses = None;
         if let Some(state) = &mut copy.traps {
@@ -919,6 +923,9 @@ impl<'a> World<'a> {
                 }
                 self.consume(Item::Bandage);
                 self.healed = stats.healing().min(PLAYER_MAX_HP - self.hp);
+                self.happened(Happening::Healed {
+                    amount: self.healed.into(),
+                });
                 self.hp += self.healed;
                 cost = stats.move_cost;
                 Outcome::Bandaged
@@ -985,7 +992,9 @@ impl<'a> World<'a> {
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
                             self.spend_mech_power(self.mech_step_cost());
+                            let (from, gait) = (self.elevation(), self.gait());
                             self.arrive(target);
+                            self.moved_to(from, gait);
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
                         }

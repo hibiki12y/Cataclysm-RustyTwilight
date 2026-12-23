@@ -148,6 +148,8 @@ impl World<'_> {
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
+            let name = self.npc(id).expect("hostile NPC").name.clone();
+            self.happened(crate::Happening::KillPerson { name });
             self.notify_npc_killed();
             Outcome::Killed
         }
@@ -393,7 +395,7 @@ impl World<'_> {
                 dealt: damage.min(foe.hp),
             });
             let mut blasts = Default::default();
-            let outcome = self.hit_in(index, u32::from(damage), KillCredit::Survivor, &mut blasts);
+            let outcome = self.hit_in(index, u32::from(damage), KillCredit::Shared, &mut blasts);
             if outcome == Outcome::Blocked {
                 blow.cap_damage(0);
             }

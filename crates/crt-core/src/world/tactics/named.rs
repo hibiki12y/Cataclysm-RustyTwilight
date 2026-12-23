@@ -781,7 +781,9 @@ pub(super) mod tests {
         perform: |world, turn, _| {
             let victim = turn.attack.settings["victim"].as_u64().unwrap() as usize;
             if let Some(index) = world.monster_index(victim) {
-                world.hurt_monster(index, 1000);
+                // A creature that destroys itself has no killer.
+                let credit = crate::world::death::KillCredit::Shared;
+                world.apply_monster_hit(index, 1000, credit);
             }
             Performed::Yes
         },

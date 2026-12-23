@@ -296,7 +296,7 @@ impl BnSave {
                 let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
-                w.enter_zone(&id, Some(other))?;
+                w.change_zone(&id, Some(other), None)?;
                 w.check_new_objects(w.items.last_id)?;
                 w.place_bn_residents(&area.actors.residents, self.missions.as_ref())?;
                 w.check_new_objects(w.items.last_id)?;
@@ -304,7 +304,7 @@ impl BnSave {
             }
         }
         if w.active_zone() != "valley" {
-            w.enter_zone("valley", None)?;
+            w.change_zone("valley", None, None)?;
         }
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet, start.boarding.as_ref())?;

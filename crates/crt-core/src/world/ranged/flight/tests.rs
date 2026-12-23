@@ -144,3 +144,27 @@ fn wide_world(data: &Catalog) -> World<'_> {
             .unwrap();
     World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap()
 }
+
+/// What: which hits BN counts as a shot to the head. Why: the statistics
+/// count them. How: contacts of one shell with a miss distance on each side of
+/// a tenth, for a bullet and for a pellet.
+#[test]
+fn a_headshot_is_a_hit_within_a_tenth() {
+    let contact = |result, missed| super::Contact {
+        actor: Target::Monster(0),
+        result,
+        size: 500,
+        error: 0,
+        total: 0.0,
+        grade: None,
+        missed,
+    };
+    let near = contact(HitResult::Hit, Some(0.1));
+    let far = contact(HitResult::Hit, Some(0.11));
+    let way = contact(HitResult::Hit, None);
+    let dodged = contact(HitResult::Dodge, Some(0.0));
+    assert!(super::headshot(std::slice::from_ref(&near), false));
+    assert!(!super::headshot(std::slice::from_ref(&far), false));
+    assert!(super::headshot(std::slice::from_ref(&far), true));
+    assert!(!super::headshot(&[way, dodged], true));
+}

@@ -10,7 +10,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::disease::WoundCare;
-use super::{Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
+use super::{Happening, Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
 use crate::{random::Random, BandageTreatment, BodyPart, DamageType, InjuryRules};
 
 const HOUR: u32 = 3600;
@@ -369,6 +369,7 @@ impl Injuries {
         first_aid: bool,
         mending: f32,
         care: &mut WoundCare<'_>,
+        happened: &mut Vec<Happening>,
     ) -> u16 {
         let regen = turn % u64::from(REGEN_INTERVAL) == 0;
         if regen && self.pain > 0 {
@@ -380,7 +381,9 @@ impl Injuries {
         for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
             if state.bleeding > 0 {
                 if !first_aid && rolls.below((36 / u64::from(state.bleeding)).max(1)) == 0 {
-                    lost += state.damage(part, 1, rules, rolls);
+                    let hurt = state.damage(part, 1, rules, rolls);
+                    happened.push(hurt_of(hurt));
+                    lost += hurt;
                     self.pain = self.pain.saturating_add(1);
                     if part.is_vital() && state.hp == 0 {
                         break;
@@ -390,6 +393,7 @@ impl Injuries {
             }
             if state.wound_seconds > 0 && state.progress_wound(rolls, care, turn) {
                 for (target, p) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
+                    happened.push(hurt_of(p.hp));
                     lost = lost.saturating_add(p.hp);
                     p.hp = 0;
                     p.fractured = !target.is_vital();
@@ -405,7 +409,7 @@ impl Injuries {
                         u64::from(rate) * u64::from(REGEN_INTERVAL),
                         u64::from(DAY) * 100,
                     );
-                    state.heal(healing);
+                    happened.push(healed_of(state.heal(healing)));
                     if state.hp == state.max_hp {
                         state.set_dressing(0, treatment);
                         continue;
@@ -415,6 +419,18 @@ impl Injuries {
             }
         }
         lost
+    }
+}
+
+fn hurt_of(amount: u16) -> Happening {
+    Happening::Hurt {
+        amount: amount.into(),
+    }
+}
+
+fn healed_of(amount: u16) -> Happening {
+    Happening::Healed {
+        amount: amount.into(),
     }
 }
 
@@ -508,8 +524,11 @@ impl World<'_> {
         if !state.needs_treatment() {
             return Err(Outcome::FullHealth);
         }
-        self.healed = state.dress(part, rule, &mut self.injury_rolls);
-        self.hp = injuries.vital_health();
+        let gained = state.dress(part, rule, &mut self.injury_rolls);
+        let vital = injuries.vital_health();
+        self.healed = gained;
+        self.happened(healed_of(gained));
+        self.hp = vital;
         self.last_treated = Some(part);
         self.consume(Item::Bandage);
         Ok(rule.move_cost)
@@ -557,6 +576,8 @@ impl World<'_> {
         }
         if self.injuries.is_none() {
             let lost = damage.min(self.hp);
+            // Before the health changes, so that the fatal blow counts.
+            self.happened(hurt_of(lost));
             self.hp -= lost;
             self.damage_taken = self.damage_taken.saturating_add(lost);
             return;
@@ -601,6 +622,7 @@ impl World<'_> {
             &mut self.injury_rolls,
         );
         self.damage_taken = self.damage_taken.saturating_add(lost);
+        self.happened(hurt_of(lost));
         if lost != 0 {
             self.reset_aim();
         }
@@ -631,7 +653,9 @@ impl World<'_> {
         let target = &mut self.injuries.as_mut().expect("native injuries").parts[part.main_index()];
         let hp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
         if amount < 0 {
-            self.healed = self.healed.saturating_add(target.heal(hp));
+            let gained = target.heal(hp);
+            self.healed = self.healed.saturating_add(gained);
+            self.happened(healed_of(gained));
         } else {
             let lost = if bypass_med {
                 target.lose_hp(part, hp)
@@ -644,6 +668,7 @@ impl World<'_> {
                 )
             };
             self.damage_taken = self.damage_taken.saturating_add(lost);
+            self.happened(hurt_of(lost));
             if lost != 0 {
                 self.reset_aim();
             }
@@ -699,7 +724,9 @@ impl World<'_> {
             if let Some(n) = &mut self.needs {
                 n.charge_needs(energy, 0, 0);
             }
-            self.injuries.as_mut().expect("injuries").parts[p.main_index()].heal(1);
+            let part = &mut self.injuries.as_mut().expect("injuries").parts[p.main_index()];
+            let gained = part.heal(1);
+            self.happened(healed_of(gained));
         }
         self.sync_injuries();
     }
@@ -732,10 +759,16 @@ impl World<'_> {
     pub(super) fn heal_parts(&mut self, amount: u16, include_broken: bool) -> u16 {
         let health = self.injuries.as_mut().expect("healing requires injuries");
         let mut gained = 0u16;
+        let mut happened = Vec::new();
         for part in &mut health.parts {
             if include_broken || part.hp > 0 {
-                gained = gained.saturating_add(part.heal(amount));
+                let healed = part.heal(amount);
+                happened.push(healed_of(healed));
+                gained = gained.saturating_add(healed);
             }
+        }
+        for event in happened {
+            self.happened(event);
         }
         self.healed = gained;
         self.sync_injuries();
@@ -961,6 +994,9 @@ impl World<'_> {
         let before = (now - u64::from(moves)) / turn;
         let rules = self.map.catalog().injury_rules();
         let mut injured = false;
+        // One entry for each second and part, so that a wait records the same
+        // however it was divided.
+        let mut happened = Vec::new();
         for second in before + 1..=now / turn {
             // BN pain_amount is applied once. Each subsequent second
             // draws the unresisted modifier between zero and pain_max.
@@ -982,6 +1018,7 @@ impl World<'_> {
                 self.last_treated.is_some(),
                 mending,
                 &mut care,
+                &mut happened,
             );
             care.elapse(1);
             if healing != 0.
@@ -995,14 +1032,11 @@ impl World<'_> {
                 );
                 for (part, state) in BodyPart::MAIN.into_iter().zip(&mut injuries.parts) {
                     if healing < 0. {
-                        lost = lost.saturating_add(state.damage(
-                            part,
-                            amount,
-                            rules,
-                            &mut self.injury_rolls,
-                        ));
+                        let hurt = state.damage(part, amount, rules, &mut self.injury_rolls);
+                        happened.push(hurt_of(hurt));
+                        lost = lost.saturating_add(hurt);
                     } else if state.hp > 0 || (state.fractured && mending == 1.) {
-                        state.heal(amount);
+                        happened.push(healed_of(state.heal(amount)));
                     }
                 }
             }
@@ -1011,6 +1045,9 @@ impl World<'_> {
             if injuries.vital_health() == 0 {
                 break;
             }
+        }
+        for event in happened {
+            self.happened(event);
         }
         if injured {
             self.reset_aim();

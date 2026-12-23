@@ -23,6 +23,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Some timed effects have additional behavior outside the supported modifier and symptom rules.", "일부 시한 효과에는 CRT가 아직 지원하지 않는 작용이 더 있습니다."),
     ("Strong dressings were limited to the CRT treatment duration.", "붕대와 소독 효과의 시간을 CRT 치료 시간으로 줄였습니다."),
     ("Some combat effects were shortened to their CRT limits.", "일부 전투 효과의 시간을 CRT 한도로 줄였습니다."),
+    ("Unreadable entries in the BN statistics were omitted.", "읽을 수 없는 BN 통계 항목은 제외했습니다."),
     ("Unsupported temporary effects were omitted.", "지원하지 않는 일시 효과는 제외했습니다."),
     ("Some effects are kept without their behaviour.", "일부 효과는 동작 없이 남겨 두었습니다."),
     ("Corrosion intensity follows the remaining CRT timer.", "부식의 세기는 CRT의 남은 시간을 따릅니다."),

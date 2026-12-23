@@ -85,7 +85,11 @@ impl World<'_> {
                             super::death::KillCredit::Other,
                         );
                     } else {
-                        self.hurt_monster(i, damage);
+                        self.apply_monster_hit(
+                            i,
+                            u32::from(damage),
+                            super::death::KillCredit::Shared,
+                        );
                     }
                 }
                 return true;
