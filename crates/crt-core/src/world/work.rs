@@ -252,7 +252,7 @@ pub enum Answer {
 }
 
 /// Everything that was decided. An order for the same worker, target and pick
-/// resumes a paused job, see [`Work::continues`].
+/// resumes a paused job, unless it has another answer: [`Work::continues`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Order {
@@ -359,13 +359,16 @@ impl Work {
     }
 
     /// Whether `order` asks to go on with this work. The tool may be another
-    /// one, because BN does not save the tool of every activity. The answer
-    /// may be missing, because the menu has not asked yet. The engine takes
-    /// the tool of the new order and keeps the answer of the work.
+    /// one, because BN does not save the tool of every activity. An answer may
+    /// be missing on either side, because the menu has not asked yet or the BN
+    /// save does not have it, but a different text or amount is another job.
+    /// The engine takes the tool of the new order and keeps the answer of the
+    /// work, if it has one.
     pub fn continues(&self, job: &str, order: &Order) -> bool {
         let old = &self.order;
         self.job == job
             && (old.worker, &old.target, &old.pick) == (order.worker, &order.target, &order.pick)
+            && (no_answer(&old.answer) || no_answer(&order.answer) || old.answer == order.answer)
     }
 }
 

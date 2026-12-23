@@ -380,10 +380,11 @@ fn an_entry_that_forgets_its_wave_is_found() {
 }
 
 /// Which order goes on with a paused job: the same worker, target and pick,
-/// with whatever tool and answer. A BN save may not name the tool, and the menu
-/// asks its question later.
+/// with whatever tool. A BN save may not name the tool. An answer may be
+/// missing, because the menu asks its question later. Another answer is a new
+/// decision, so a sign gets the text that was entered last.
 #[test]
-fn another_tool_or_answer_goes_on_with_the_work() {
+fn another_tool_goes_on_with_the_work_but_another_answer_does_not() {
     let base = order(Target::Square(HEAP));
     let work = Work::new(&yard(), &CLEAR, base.clone(), &Plan::default());
     let armed = Order {
@@ -392,6 +393,14 @@ fn another_tool_or_answer_goes_on_with_the_work() {
         ..base.clone()
     };
     assert!(work.continues(CLEAR.id, &armed));
+    let answered = Work::new(&yard(), &CLEAR, armed.clone(), &Plan::default());
+    assert!(answered.continues(CLEAR.id, &base));
+    assert!(answered.continues(CLEAR.id, &armed));
+    let more = Order {
+        answer: Answer::Amount(6),
+        ..armed.clone()
+    };
+    assert!(!answered.continues(CLEAR.id, &more));
     assert!(!work.continues("dig", &base));
     let others = [
         Order {
