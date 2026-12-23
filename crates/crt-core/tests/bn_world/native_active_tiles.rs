@@ -442,10 +442,13 @@ fn connector(vehicles: &[[i32; 3]]) -> (&'static str, Value) {
 /// cable to the grid at `CONNECTOR`.
 fn car(charge: u32, cables: usize) -> Value {
     let [x, y, z] = CONNECTOR;
+    // An empty battery holds nothing. BN reads a stack of 0 as the default 100.
+    let cell = json!([{"typeid":"battery","charges":charge}]);
+    let cell = if charge == 0 { json!([]) } else { cell };
     let mut parts = vec![
         json!({"id":"frame_vertical","base":{"typeid":"frame"},"mount_dx":0,"mount_dy":0}),
         json!({"id":"storage_battery","mount_dx":0,"mount_dy":0,
-            "base":{"typeid":"storage_battery","contents":{"items":[{"typeid":"battery","charges":charge}]}}}),
+            "base":{"typeid":"storage_battery","contents":{"items":cell}}}),
         json!({"id":"headlight","base":{"typeid":"car_headlight"},"mount_dx":0,"mount_dy":0}),
     ];
     for _ in 0..cables {

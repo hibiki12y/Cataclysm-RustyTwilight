@@ -483,6 +483,8 @@ mod tests {
     #[test]
     fn the_highest_item_id_crosses_a_map_edge() {
         let mut w = world("....", json!({}));
+        // Only an import, before the first move, has a lower limit.
+        w.advance_time(100).unwrap();
         w.items.last_id = u64::MAX - 1;
         let rock = under(&mut w, "rock", 1);
         assert_eq!(rock, u64::MAX);

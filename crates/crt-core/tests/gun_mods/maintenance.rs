@@ -237,6 +237,8 @@ fn shop_from(data: &'static Catalog, save: &BnSave) -> World<'static> {
     w.prepare_advanced_gun_mods().unwrap();
     w.prepare_burst_fire().unwrap();
     w.prepare_gun_reliability().unwrap();
+    // The workshop takes the rules of its wave, so the wave comes first.
+    w.enable_wave(save.wave().unwrap()).unwrap();
     w.enable_repair_outcomes(7).unwrap();
     w.enable_tailoring_adjustments().unwrap();
     w.prepare_gun_maintenance().unwrap();
@@ -943,6 +945,8 @@ fn gun_kit_repair_heeds_darkness_and_water() {
     w.prepare_advanced_gun_mods().unwrap();
     w.prepare_burst_fire().unwrap();
     w.prepare_gun_reliability().unwrap();
+    // The workshop takes the rules of its wave, so the wave comes first.
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
     w.enable_repair_outcomes(7).unwrap();
     w.prepare_gun_maintenance().unwrap();
     let raw = native("m4a1", json!([]));
@@ -1056,6 +1060,8 @@ fn gun_destroyed_crossbow_spills_its_bolt() {
         w.prepare_advanced_gun_mods().unwrap();
         w.prepare_burst_fire().unwrap();
         w.prepare_gun_reliability().unwrap();
+        // The workshop takes the rules of its wave, so the wave comes first.
+        w.enable_wave(save.wave().unwrap()).unwrap();
         w.enable_repair_outcomes(seed).unwrap();
         w.prepare_gun_maintenance().unwrap();
         w.import_bn_save(&save).unwrap();
