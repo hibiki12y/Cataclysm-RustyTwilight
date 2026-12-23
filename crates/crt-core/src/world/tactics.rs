@@ -666,6 +666,12 @@ impl<'a> World<'a> {
                 self.knock_player_back(actor.position, def.tactics.throw_strength);
             }
         }
+        // A grab that lands ends with BN's melee attack.
+        if kind == SpecialAttack::Grab && hit {
+            if let Some(actor) = self.zombies.get(index).filter(|m| m.spawn_index == slot) {
+                self.start_retreat(actor.spawn_index, now);
+            }
+        }
         if kind == SpecialAttack::Grab
             && hit
             && self.zombies.get(index).is_some_and(|m| {
@@ -685,37 +691,34 @@ impl<'a> World<'a> {
     /// Only connected helpers in the column behind the basher contribute.
     /// Each successive creature supplies less force, like group_bash_skill.
     pub(super) fn monster_bash(&mut self, index: usize, target: Point, now: u64) -> bool {
-        if self.tactics.is_none() || !self.settlement_enabled() {
+        let Some(p) = self.zombies[index].position.line_to(target).next() else {
             return false;
+        };
+        self.monster_bash_at(index, p, now)
+    }
+
+    /// The force of a blow at `p`, helped by the group behind the monster.
+    /// None if it cannot bash at all or the square holds nothing to bash.
+    pub(super) fn monster_bash_force(&self, index: usize, p: Point) -> Option<(u16, u16, u16)> {
+        if self.tactics.is_none() || !self.settlement_enabled() {
+            return None;
         }
         let actor = &self.zombies[index];
-        let Some(def) = self.monster_definition(actor.kind) else {
-            return false;
-        };
+        let def = self.monster_definition(actor.kind)?;
         let mut force = def.bashing_strength();
         if force == 0 {
-            return false;
+            return None;
         }
         let from = actor.position;
-        let Some(p) = from.line_to(target).next() else {
-            return false;
-        };
-        let Some(tile) = self.map.at(p) else {
-            return false;
-        };
-        let Some(bash) = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref() else {
-            return false;
-        };
+        let tile = self.map.at(p)?;
+        let bash = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref()?;
         if tile.move_cost().is_some() {
-            return false;
+            return None;
         }
         if def.flags.contains("GROUP_BASH") {
-            let Some(away) = crate::Direction::ALL
+            let away = crate::Direction::ALL
                 .into_iter()
-                .find(|&dir| p.neighbor(dir) == Some(from))
-            else {
-                return false;
-            };
+                .find(|&dir| p.neighbor(dir) == Some(from))?;
             let mut previous = from;
             for n in 2..=5 {
                 let Some(next) = previous.neighbor(away) else {
@@ -744,7 +747,14 @@ impl<'a> World<'a> {
         {
             force /= 2;
         }
-        if force < bash.min {
+        Some((force, bash.min, bash.max))
+    }
+
+    pub(super) fn monster_bash_at(&mut self, index: usize, p: Point, now: u64) -> bool {
+        let Some((force, min, _)) = self.monster_bash_force(index, p) else {
+            return false;
+        };
+        if force < min {
             return false;
         }
         if !self.zombies[index].spend(100) {

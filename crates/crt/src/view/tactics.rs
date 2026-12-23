@@ -521,6 +521,28 @@ impl View {
                                 details.push(format!("{} ({},{})", tr("집결", "Rally"), p.x, p.y));
                             }
                         }
+                        if let Some(until) = m.retreat_until() {
+                            if until > world.elapsed_moves() {
+                                details.push(format!(
+                                    "{} {}s",
+                                    tr("물러남", "Falling back"),
+                                    seconds(until - world.elapsed_moves())
+                                ));
+                            }
+                        }
+                        if let Some(furniture) = world.climbing(m) {
+                            details.push(
+                                if furniture {
+                                    tr("장애물 넘는 중", "Climbing over")
+                                } else {
+                                    tr("울타리 넘는 중", "Climbing over")
+                                }
+                                .into(),
+                            );
+                        }
+                        if world.burrowed(m) {
+                            details.push(tr("땅속", "Burrowed").into());
+                        }
                         for clock in world.named_attack_clocks(m) {
                             let name = self.language.text(&clock.name.ko, &clock.name.en);
                             details.push(if clock.off {

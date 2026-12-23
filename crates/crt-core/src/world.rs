@@ -683,6 +683,17 @@ impl<'a> World<'a> {
     }
 
     fn insert_monster(&mut self, actor: Monster<'a>, ridden: bool) -> Result<usize> {
+        let footing = self.map.standing_cost(actor.position).is_some();
+        self.insert_monster_at(actor, ridden, footing)
+    }
+
+    /// An import can place a monster on a square where none can spawn.
+    fn insert_monster_at(
+        &mut self,
+        actor: Monster<'a>,
+        ridden: bool,
+        footing: bool,
+    ) -> Result<usize> {
         let position = actor.position;
         let kind = actor.kind;
         ensure!(
@@ -692,10 +703,7 @@ impl<'a> World<'a> {
             "excluded monster {}",
             kind.id()
         );
-        ensure!(
-            self.map.standing_cost(position).is_some(),
-            "invalid zombie position {position:?}"
-        );
+        ensure!(footing, "invalid zombie position {position:?}");
         ensure!(
             (self.player == position) == ridden
                 && self.npc_at(position).is_none()

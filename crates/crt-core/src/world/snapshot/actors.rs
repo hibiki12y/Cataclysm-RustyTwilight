@@ -114,15 +114,12 @@ impl Actor {
         })
     }
 
-    fn restore<'a>(
-        &self,
-        initial: &World<'a>,
-        now: u64,
-        combat: bool,
-        tactics: bool,
-        advanced: bool,
-        effects: bool,
-    ) -> Result<Monster<'a>> {
+    fn restore<'a>(&self, initial: &World<'a>, now: u64, world: &World<'a>) -> Result<Monster<'a>> {
+        let combat = world.combat_enabled();
+        let tactics = world.monster_tactics_enabled();
+        let advanced = world.advanced_tactics_enabled();
+        let effects = world.combat_effects_enabled();
+        let gait = world.in_wave(super::super::gates::COMBAT_MONSTER_GAIT);
         let data = initial.map.catalog();
         let index = initial
             .zombies
@@ -160,10 +157,14 @@ impl Actor {
             .at(self.position)
             .context("monster outside zone")?;
         ensure!(
-            initial.map.standing_cost(self.position).is_some()
-                && source
-                    .definition
-                    .map_or(true, |def| def.allows_water_depth(cell)),
+            if gait {
+                initial.map.perch(self.position)
+            } else {
+                initial.map.standing_cost(self.position).is_some()
+                    && source
+                        .definition
+                        .map_or(true, |def| def.allows_water_depth(cell))
+            },
             "invalid monster position"
         );
         ensure!(
@@ -179,7 +180,9 @@ impl Actor {
         );
         // One step cannot cost more than a maximum-cost diagonal. Credit
         // always falls below the cost of the next action after a live turn.
-        let max_credit = u64::from(u16::MAX) * 71 * u64::from(MOVES_PER_TURN);
+        // A swimming step of the new rules is not halved.
+        let factor = if gait { 100 } else { 71 };
+        let max_credit = u64::from(u16::MAX) * factor * u64::from(MOVES_PER_TURN);
         ensure!(self.credit <= max_credit, "invalid monster move credit");
         if let Some((point, until)) = self.last_seen {
             ensure!(
@@ -331,14 +334,7 @@ impl Area {
                 "invalid monster webbing"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;
-            let restored = actor.restore(
-                &initial,
-                self.paused_at,
-                world.combat_enabled(),
-                world.monster_tactics_enabled(),
-                world.advanced_tactics_enabled(),
-                world.combat_effects_enabled(),
-            )?;
+            let restored = actor.restore(&initial, self.paused_at, world)?;
             #[cfg(feature = "lua")]
             {
                 let scripted = restored.definition.filter(|def| {

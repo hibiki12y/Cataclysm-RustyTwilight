@@ -1,6 +1,7 @@
 //! BN's pet and friendly-monster menus both call monexamine::push.
 //! It pays for the attempt and asks the animal to take one ordinary step.
 use super::{Monster, World};
+use crate::world::chase::gait::Gait;
 use crate::{world::items::has_flag, Cell, Direction, Outcome, Point};
 use anyhow::{ensure, Context, Result};
 
@@ -10,24 +11,8 @@ impl Monster<'_> {
     /// monster::calc_movecost uses the two endpoints even for a diagonal.
     /// A push always increases the lead distance, so it earns no catch-up bonus.
     fn push_cost(&self, from: Cell<'_>, to: Cell<'_>) -> Option<u32> {
-        let flag = |id| self.has_monster_flag(id);
-        if flag("FLIES") || flag("DIGS") && to.terrain.diggable {
-            return Some(100);
-        }
-        let swims = flag("SWIMS");
-        let submerges = (flag("NO_BREATHE") || flag("AQUATIC")) && !flag("ELECTRONIC");
-        let price = |c| {
-            if swims && has_flag(c, "SWIMMABLE") {
-                Some(25)
-            } else if submerges && has_flag(c, "SWIMMABLE") {
-                Some(250)
-            } else if !swims && !submerges && flag("CLIMBS") && has_flag(c, "CLIMBABLE") {
-                Some(150)
-            } else {
-                Some(50 * u32::from(c.move_cost()?))
-            }
-        };
-        Some((price(from)? + price(to)?) / if swims { 1 } else { 2 })
+        let underground = self.timers.state.buried.is_some();
+        Gait::new(|id| self.has_monster_flag(id), 0, underground).step_cost(from, to, false)
     }
 }
 

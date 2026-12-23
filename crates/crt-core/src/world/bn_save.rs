@@ -940,8 +940,9 @@ impl BnSave {
             if self.monster_guns {
                 self.native_robot_items
             } else {
-                self.native_monster_records()
-                    .all(|m| m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly))
+                self.native_monster_records().all(|m| {
+                    m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly || m.gait.is_some())
+                })
             },
             "invalid BN monster gun revision"
         );
