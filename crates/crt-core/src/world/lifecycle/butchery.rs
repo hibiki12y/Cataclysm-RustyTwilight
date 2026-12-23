@@ -383,7 +383,7 @@ impl World<'_> {
 
     /// The order for the body in `slot`, deliberate where the survivor would
     /// be asked. For the import of a running activity.
-    #[cfg_attr(not(test), allow(dead_code))] // The activity import is a later package.
+    #[allow(dead_code)] // The activity import is a later package.
     pub(in crate::world) fn butchery_order(&self, slot: usize) -> Result<Order> {
         let died = self.reachable_body(slot)?.died_at;
         let mark = if self.dreads_butchering(slot) { "!" } else { "" };
@@ -398,7 +398,7 @@ impl World<'_> {
 
     /// BN's raw moves for `job` on the body as it lies there, without any
     /// refusal. For the import of a running activity.
-    #[cfg_attr(not(test), allow(dead_code))] // The activity import is a later package.
+    #[allow(dead_code)] // The activity import is a later package.
     pub(in crate::world) fn planned_moves(&self, slot: usize, job: &Job) -> Result<u32> {
         let method = Method::ALL
             .into_iter()
