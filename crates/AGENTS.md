@@ -695,6 +695,10 @@
 - A creature that appears during play, a change of a body's species and a
   revival need a cause in `BIRTHS` or `BODIES` in `lifecycle/births.rs`.
   Spawn number ranges live only in `RANGES` there and may never move.
+- Work on a neighbouring square and any other act that takes long is one
+  `Job` with its row in a `JOBS` table. `world/work.rs` lists the tables and
+  the promises of the engine. Do not write another menu, clock, record of
+  progress or interruption for it.
 - A conjured item is in `Magic::creations` when a spell of this game made it
   and in `NativeItemState::conjured` when BN did. Ask `conjured_seconds`. When
   a save is checked, the item may be gone: ask `conjuration_ended` of the

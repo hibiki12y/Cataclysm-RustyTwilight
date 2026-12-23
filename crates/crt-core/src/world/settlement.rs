@@ -7,6 +7,7 @@ mod activities;
 mod climb;
 mod construction;
 mod crops;
+pub(super) mod examine;
 mod fluid;
 mod grid;
 mod network;

@@ -39,6 +39,11 @@
 
 lua_annotations.txt linguist-generated=true
 
+# Each branch with a new job adds a row here. Keep the rows of both.
+crates/crt-core/src/world/work/table.rs merge=union
+crates/crt-core/src/world/worksite.rs merge=union
+crates/crt-core/src/world/settlement/examine.rs merge=union
+
 # Many branches add a test file to the same list at the same time. Keep the lines of both.
 crates/crt-core/tests/suites/*.rs merge=union
 

@@ -52,6 +52,8 @@ mod traps;
 pub use traps::{TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, WheelHit};
 pub mod vehicles;
 mod wear;
+pub mod work;
+mod worksite;
 mod zones;
 
 pub use ailments::{Dose, DoseOutcome, NativeModifier};

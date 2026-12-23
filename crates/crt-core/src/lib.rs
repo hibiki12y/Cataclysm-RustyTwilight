@@ -77,6 +77,8 @@ pub use world::{
 pub use world::{AttackNotice, AttackText};
 pub use world::{ItemUse, UseDenial, UseReport};
 
+pub use world::work;
+
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.
 fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     de: D,

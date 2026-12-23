@@ -208,6 +208,10 @@ pub struct SiteRules {
     pub device: Option<Device>,
     pub bash: Option<Bash>,
     pub transforms_into: Option<String>,
+    /// BN `examine_action`, which tells a job what it can do here. Bound by the
+    /// rules of the job, outside the hash of the site rules.
+    #[serde(skip)]
+    pub examine: Option<String>,
 }
 
 impl SiteRules {
@@ -227,6 +231,8 @@ impl SiteRules {
                 .flatten();
         }
         if let Some(action) = &s.examine_action {
+            let name = action.as_str().or_else(|| action["type"].as_str());
+            self.examine = name.filter(|&name| name != "none").map(str::to_owned);
             self.liquid_source = match action.as_str() {
                 Some("water_source") => Some("water".to_owned()),
                 Some("clean_water_source") => Some("water_clean".to_owned()),
