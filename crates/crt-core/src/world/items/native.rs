@@ -154,8 +154,9 @@ impl World<'_> {
             .imported_conjurations()
             .filter(|&(_, last)| last <= turn)
             .collect();
-        // Contents go before the item that holds them.
-        ended.sort_by_key(|&(id, _)| std::cmp::Reverse(self.items.nested.level(id)));
+        // In the order of their turns, as short steps meet them. On one turn
+        // the contents go before the item that holds them.
+        ended.sort_by_key(|&(id, last)| (last, std::cmp::Reverse(self.items.nested.level(id))));
         for (id, last) in ended {
             self.fade_item(id, last);
         }

@@ -185,7 +185,8 @@ impl<'a> World<'a> {
         if wielded && def.flags.contains("NO_UNWIELD") {
             return Err(NestDenial::CannotUnwield);
         }
-        if self.fuse_burning(item) {
+        // An imported item may be lit before its deadline is registered.
+        if self.fuse_burning(item) || self.item_state(item).is_some_and(|s| s.fuse.is_some()) {
             return Err(NestDenial::Lit);
         }
         if self.conjured_seconds(item).is_some() || self.conjured_seconds(into).is_some() {
@@ -211,24 +212,25 @@ impl<'a> World<'a> {
     }
 
     /// The volume limit of the changed container and of each container that
-    /// grows with it, up to the first rigid one.
-    fn check_capacity(&self, next: &World<'a>, into: u64) -> Result<(), NestDenial> {
+    /// grows with it, up to the first rigid one. A flexible container grows by
+    /// the volume of the new item, so this needs no copy of the world.
+    fn check_capacity(&self, into: u64, volume: u64) -> Result<(), NestDenial> {
         let mut container = into;
         loop {
-            let def = next
+            let def = self
                 .item_kind_here(container)
-                .and_then(|kind| next.item_definition(kind));
+                .and_then(|kind| self.item_definition(kind));
             let Some(slot) = def.and_then(|d| d.container) else {
                 return Ok(());
             };
-            let (before, after) = (self.filled_ml(container), next.filled_ml(container));
-            if after > before && after > slot.capacity_ml {
+            let before = self.filled_ml(container);
+            if volume > 0 && before.saturating_add(volume) > slot.capacity_ml {
                 return Err(NestDenial::Full {
                     free_ml: slot.capacity_ml.saturating_sub(before),
-                    needs_ml: after - before,
+                    needs_ml: volume,
                 });
             }
-            match next.items.nested.parent(container) {
+            match self.items.nested.parent(container) {
                 Some(parent) if !slot.rigid => container = parent,
                 _ => return Ok(()),
             }
@@ -262,16 +264,23 @@ impl<'a> World<'a> {
         let child = self.instance(item).expect("checked item");
         let (weight, volume) = self.dimensions(child);
         let moves = self.handling_cost_for_size(child, weight, volume);
+        // The checks that need no copy of the world come first: the client
+        // asks for every pair of item and container.
+        self.check_capacity(into, volume)?;
+        let root = self.items.nested.root(into);
+        let carried = self.instance(root).is_some_and(|it| it.position.is_none());
+        let limited = self.limited_inventory() && carried;
+        if limited
+            && child.position.is_some()
+            && !self.load().can_lift(weight, self.dangerous_pickups)
+        {
+            return Err(NestDenial::TooHeavy);
+        }
         let mut next = self.clone();
         next.nest(item, into);
-        self.check_capacity(&next, into)?;
-        let root = next.items.nested.root(into);
         let outer = next.instance(root).expect("outer item");
-        if self.limited_inventory() && outer.position.is_none() {
+        if limited {
             let (before, after) = (self.load(), next.load());
-            if child.position.is_some() && !before.can_lift(weight, self.dangerous_pickups) {
-                return Err(NestDenial::TooHeavy);
-            }
             let excess = |l: crate::Load| l.volume_ml.saturating_sub(l.storage_ml);
             if excess(after) > excess(before) {
                 return Err(NestDenial::NoRoom);
@@ -308,7 +317,14 @@ impl<'a> World<'a> {
             self.items.add_ground(at, batch.kind, batch.count);
             self.items.batches.insert(child, batch);
             let drop = self.settle_overflowing(at, &[child], false);
-            all &= !matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed);
+            if matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
+                // A refused pack goes as a whole. One dismissal of a bandage
+                // pack removes one application.
+                while self.instance(child).is_some() {
+                    self.dismiss_item(child);
+                }
+                all = false;
+            }
         }
         self.invalidate_visibility();
         all
@@ -378,7 +394,7 @@ impl<'a> World<'a> {
         if !self.can_nest_now() {
             return Err(NestDenial::Busy);
         }
-        let outer = self.reachable(container)?;
+        self.reachable(container)?;
         let mut next = self.clone();
         let mut report = NestReport {
             container,
@@ -391,15 +407,6 @@ impl<'a> World<'a> {
             report.moves += self.handling_cost_for_size(child, weight, volume);
             let floor = next.unnest(item)?;
             report.items.push((item, child.kind, floor));
-        }
-        if outer.position.is_some() {
-            let taken: Vec<_> = report
-                .items
-                .iter()
-                .filter(|&&(_, _, floor)| !floor)
-                .map(|&(id, ..)| id)
-                .collect();
-            next.note_own_pickups(taken);
         }
         Ok((next, report))
     }
@@ -430,7 +437,6 @@ impl<'a> World<'a> {
         self.attempt_put(item, into).map(|(_, r)| r.moves)
     }
 
-    /// Why a put cannot succeed, without the checks that copy the world.
     /// Why the player never puts a solid item into `id`, whatever the item:
     /// a bucket, a package that does not close again or a digital medium.
     pub fn never_takes_solids(&self, id: u64) -> Option<NestDenial> {
@@ -439,6 +445,7 @@ impl<'a> World<'a> {
         refuses_solids(def).filter(|r| matches!(r, Bucket | Unsealable | Digital))
     }
 
+    /// Why a put cannot succeed, without the checks of volume and weight.
     pub fn put_in_obstacle(&self, item: u64, into: u64) -> Option<NestDenial> {
         self.check_put(item, into).err()
     }
@@ -495,7 +502,7 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{character::NativeItemState, MapSpec, Survivor, Wave};
+    use crate::{character::NativeItemState, Catalog, MapSpec, Survivor, Wave};
     use serde_json::json;
 
     const HERE: Point = Point { x: 1, y: 0 };
@@ -513,6 +520,285 @@ mod tests {
     fn give(w: &mut World, id: &str) -> u64 {
         let kind = w.map.catalog().item_kind(id).unwrap();
         w.give_starting_item(kind).unwrap()
+    }
+
+    fn kind_total(w: &World, id: &str) -> u16 {
+        let kind = w.map.catalog().item_kind(id).unwrap();
+        w.items.quantities.get(&kind).map_or(0, |q| q.total)
+    }
+
+    /// Move a carried item to the floor under the survivor, as a drop does.
+    fn lay(w: &mut World, id: u64) {
+        let drop = crate::Action::Drop {
+            id,
+            count: 1,
+            position: HERE,
+        };
+        w.apply(drop);
+        assert_eq!(w.instance(id).unwrap().position, Some(HERE), "{id}");
+    }
+
+    fn away(w: &mut World<'static>) {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let data = crate::catalog::checkout::data();
+        let there = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enter_zone("forest", Some(there)).unwrap();
+    }
+
+    /// A self-charging cell in a sack is processed like a loose cell in the
+    /// same place (BN src/item.cpp:10961-10974): in the pocket, on the floor,
+    /// in vehicle cargo and on a parked floor. Each pair of cells starts
+    /// empty, and after each wait both have the same charge and BN clock.
+    #[test]
+    fn nested_cells_charge_like_loose_ones() {
+        let mut w = game();
+        // Only the battery rules of the companions matter here. A native
+        // campaign with mounts is not needed to reach them.
+        w.mounts = serde_json::from_value(
+            json!({"rules":0,"height":0,"companions":1,"companion_actions":1}),
+        )
+        .unwrap();
+        assert!(w.native_companion_actions_enabled());
+        let data = w.map.catalog();
+        let (cell, interval) = data.timed_cells()[0];
+        let name = data.definition_for_item(cell).unwrap().id.clone();
+        let step = u32::try_from(interval * 100).unwrap();
+        let pair = |w: &mut World| {
+            let sack = give(w, "bag_canvas");
+            let inner = give(w, &name);
+            let loose = give(w, &name);
+            for id in [inner, loose] {
+                w.items.isolate(id).stored_charges = Some(0);
+            }
+            w.nest(inner, sack);
+            (sack, inner, loose)
+        };
+        let state = |w: &World, id: u64| {
+            let batch = w
+                .items
+                .nested
+                .get(id)
+                .copied()
+                .or_else(|| w.items.batch(id).map(|(_, b)| b))
+                .or_else(|| w.items.cargo.get(&id).copied())
+                .or_else(|| {
+                    let mut zones = w.zones.parked.values();
+                    zones.find_map(|z| z.ground.batches.get(&id).copied())
+                })
+                .expect("cell");
+            (batch.stored_charges, batch.relic_turn)
+        };
+        let pairs = [pair(&mut w), pair(&mut w), pair(&mut w)];
+        let [carried, floor, stowed] = pairs;
+        // No time passes, so both cells of a pair were never processed.
+        for id in [floor.0, floor.2] {
+            let batch = w.items.isolate(id);
+            batch.position = Some(HERE);
+            let (kind, count) = (batch.kind, batch.count);
+            w.items.quantities.get_mut(&kind).unwrap().carried -= count;
+            w.items.add_ground(HERE, kind, count);
+        }
+        for id in [stowed.0, stowed.2] {
+            w.store_cargo(id).unwrap();
+        }
+        // Short steps, all shorter than the interval, then one long wait.
+        for wait in [step / 3, step / 3, step / 3, step / 3, step * 3] {
+            w.advance_time(wait).unwrap();
+            for (_, inner, loose) in pairs {
+                assert_eq!(state(&w, inner), state(&w, loose), "{inner} {loose}");
+            }
+        }
+        assert_ne!(state(&w, carried.1).0, Some(0), "the cell never charged");
+        away(&mut w);
+        w.advance_time(step * 3).unwrap();
+        assert_eq!(state(&w, floor.1), state(&w, floor.2), "parked");
+    }
+
+    /// Only the mask that spent its last charge ends at the next second, also
+    /// inside a sack and after a save directly before that second.
+    #[test]
+    fn a_depleted_mask_in_a_sack_ends() {
+        // Mask state is saved with the rules of fungal infections.
+        let start = || {
+            let calendar = crate::Calendar::new(45, 12, 30).unwrap();
+            let mut w = game();
+            w.seed_combat(42);
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_lifecycle(81).unwrap();
+            w.enable_environment(calendar, 29).unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_fungal_monsters().unwrap();
+            w.enable_fungal_infections().unwrap();
+            w
+        };
+        let mut w = start();
+        let sack = give(&mut w, "bag_canvas");
+        // A scavenger cowl spends a charge when it is prepared, so it can be
+        // active with none left.
+        let masks = [
+            give(&mut w, "helmet_scavenger"),
+            give(&mut w, "helmet_scavenger"),
+        ];
+        for (mask, charges) in masks.into_iter().zip([50, 0]) {
+            let batch = w.items.isolate(mask);
+            batch.stored_charges = Some(charges);
+            batch.gas_mask = Some(crate::GasMask {
+                active: true,
+                absorbed: 0,
+            });
+            w.nest(mask, sack);
+        }
+        w.items.expiring_filters.push(masks[1]);
+        let before = masks.map(|id| w.items.nested.get(id).unwrap().gas_mask);
+        assert!(
+            before.iter().all(|m| m.is_some_and(|m| m.active)),
+            "{before:?} {masks:?}"
+        );
+        let saved = w.snapshot().unwrap();
+        let mut copy = start();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let data = crate::catalog::checkout::data();
+        copy.restore_snapshot(&saved, |_| World::new(spec.build(data).unwrap(), HERE))
+            .unwrap();
+        for w in [&mut w, &mut copy] {
+            w.advance_time(100).unwrap();
+            let active = masks.map(|id| {
+                let mask = w.items.nested.get(id).unwrap().gas_mask;
+                mask.is_some_and(|m| m.active)
+            });
+            let saved = masks.map(|id| w.items.nested.get(id).unwrap().gas_mask);
+            assert_eq!(active, [true, false], "{saved:?} at {}", w.elapsed_moves);
+        }
+    }
+
+    /// BN ends a conjured item at any depth on its turn. On a parked floor and
+    /// in vehicle cargo it goes without a message, and the sack stays.
+    #[test]
+    fn conjured_items_end_in_parked_and_cargo_containers() {
+        let mut w = game();
+        let mut stowed = Vec::new();
+        for _ in 0..2 {
+            let sack = give(&mut w, "bag_canvas");
+            let rock = give(&mut w, "rock");
+            w.update_item_state(rock, |s| s.conjured = Some(10))
+                .unwrap();
+            w.nest(rock, sack);
+            stowed.push((sack, rock));
+        }
+        lay(&mut w, stowed[0].0);
+        w.store_cargo(stowed[1].0).unwrap();
+        away(&mut w);
+        w.advance_time(2000).unwrap();
+        assert!(w.items.nested.is_empty());
+        assert_eq!(kind_total(&w, "rock"), 0);
+        assert_eq!(kind_total(&w, "bag_canvas"), 2);
+        assert!(w.faded_items().is_empty());
+    }
+
+    /// A conjured box ends on turn 3 and a conjured item in it on turn 5. One
+    /// long step and two short ones leave the same record: the content goes
+    /// with the box. On one turn the content is recorded before the box.
+    #[test]
+    fn conjured_trees_fade_in_the_order_of_their_turns() {
+        for (inner, entries) in [(5, 1), (3, 2)] {
+            let mut w = game();
+            let small = give(&mut w, "box_small");
+            let rock = give(&mut w, "rock");
+            w.nest(rock, small);
+            for (id, turns) in [(small, 3), (rock, inner)] {
+                w.update_item_state(id, |s| s.conjured = Some(turns))
+                    .unwrap();
+            }
+            let mut steps = w.clone();
+            w.advance_time(600).unwrap();
+            steps.advance_time(300).unwrap();
+            steps.advance_time(300).unwrap();
+            assert_eq!(w.faded_items().len(), entries);
+            assert_eq!(w.faded_items(), steps.faded_items());
+        }
+    }
+
+    /// BN removes a spilled item that finds no square as a whole. A bandage
+    /// pack counts its uses in one id, so none of them may stay.
+    #[test]
+    fn a_bandage_pack_that_finds_no_square_goes_as_a_whole() {
+        let data = Catalog::from_json(&json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"terrain","id":"void","copy-from":"floor","flags":["NOITEM"]},
+            {"type":"CONTAINER","id":"box","weight":"1 g","volume":"1 L","contains":"1 L","seals":true},
+            {"type":"COMESTIBLE","id":"bandages","comestible_type":"MED","charges":6,"stack_size":20,
+             "weight":"1 g","volume":"250 ml","use_action":{"type":"heal","bandages_power":4,"move_cost":100}}
+        ]).to_string())
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"void"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), HERE).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        let small = give(&mut w, "box");
+        // Six uses in one pack.
+        let pack = w.insert_items(crate::Item::Bandage, 6, None).unwrap();
+        assert!(w.instance(pack).unwrap().count > 1);
+        w.nest(pack, small);
+        assert!(!w.spill(small, HERE));
+        assert!(w.instance(pack).is_none());
+        assert_eq!(kind_total(&w, "bandages"), 0);
+        w.snapshot().unwrap();
+    }
+
+    /// A save or an import can put a solid into a part. Installation would
+    /// move the part to a list that keeps no contents, so it is not chosen.
+    #[test]
+    fn a_part_with_solids_is_not_installed() {
+        let mut w = game();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.prepare_gun_mods().unwrap();
+        let gun = give(&mut w, "glock_19");
+        let magazine = give(&mut w, "glockmag");
+        give(&mut w, "9mm");
+        let part = give(&mut w, "holo_sight");
+        let drivers = [give(&mut w, "screwdriver"), give(&mut w, "screwdriver")];
+        w.apply(crate::Action::ToggleInstance(gun));
+        assert_eq!(w.weapon_instance(), Some(gun));
+        let mut fit = w.clone();
+        assert!(w.reload_cost().is_some());
+        assert!(fit.change_gun_mod(part, false, None).is_ok());
+        w.nest(drivers[0], magazine);
+        assert!(w.reload_cost().is_none());
+        w.nest(drivers[1], part);
+        assert!(w.change_gun_mod(part, false, None).is_err());
+    }
+
+    /// A folded vehicle package inside an item, or with an item inside, would
+    /// escape the check that each package has its vehicle.
+    #[test]
+    fn a_vehicle_package_takes_no_part_in_a_tree() {
+        for inside in [true, false] {
+            let mut w = game();
+            let sack = give(&mut w, "bag_canvas");
+            let package = give(&mut w, "generic_folded_vehicle");
+            let driver = give(&mut w, "screwdriver");
+            assert_eq!(w.packed_item_ids().unwrap().len(), 1);
+            if inside {
+                w.nest(package, sack);
+            } else {
+                w.nest(driver, package);
+            }
+            assert!(w.packed_item_ids().is_err(), "{inside}");
+        }
     }
 
     /// BN collects the contents of armour that a blow destroys and puts them

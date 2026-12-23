@@ -373,7 +373,8 @@ impl World<'_> {
             // another supported caliber if it cannot use the carried rounds.
             let mut compatible = false;
             for (id, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
-                if !gun.accepts_magazine(self.item_id(batch.kind)) {
+                // An installed magazine has no place in a save for solids.
+                if !gun.accepts_magazine(self.item_id(batch.kind)) || self.holds_solids(id) {
                     continue;
                 }
                 let Some(stats) = catalog.magazine_stats(batch.kind) else {
