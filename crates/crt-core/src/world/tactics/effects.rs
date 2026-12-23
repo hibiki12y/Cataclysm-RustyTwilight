@@ -112,7 +112,17 @@ impl CombatEffects {
                 u64::from(
                     kind.max_seconds(data, world.native_mount_fear_enabled())
                         .max(if water && kind == Poisoned { 4 * 60 } else { 0 })
-                        .max(if bursts { kind.burst_seconds() } else { 0 }),
+                        .max(if bursts { kind.burst_seconds() } else { 0 })
+                        // A thrown survivor lies for up to 1 + 3 seconds.
+                        .max(
+                            if kind == Downed
+                                && world.in_wave(super::super::gates::COMBAT_KNOCKBACK)
+                            {
+                                4
+                            } else {
+                                0
+                            },
+                        ),
                 ) * SECOND
             };
             ensure!(
