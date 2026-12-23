@@ -1,6 +1,6 @@
 //! Keep file order lexical within each mod and preserve mod order across
 //! directories. Optional catalogs read the same layers as the main one.
-use super::{collect_files, read_data_file, ModInfo, ModPlan};
+use super::{collect_files, read_data_file, BrokenFile, ModInfo, ModPlan};
 use crate::{
     catalog::{Header, Sources},
     fingerprint::Fingerprint,
@@ -263,12 +263,14 @@ impl ModPlan {
                 if !m.core {
                     extras.push(path.clone());
                 }
-                let text = read_data_file(&path).with_context(|| path.display().to_string())?;
+                let broken = || BrokenFile {
+                    mod_id: m.id.clone(),
+                    file: path.clone(),
+                };
+                let text = read_data_file(&path).with_context(broken)?;
                 hash.record(&path.strip_prefix(&m.root)?)?;
                 hash.update(text.as_bytes());
-                sources
-                    .add(&text, &path)
-                    .with_context(|| format!("mod {}: {}", m.id, path.display()))?;
+                sources.add(&text, &path).with_context(broken)?;
                 if !m.core {
                     for row in crate::catalog::optional::parse(
                         &text,

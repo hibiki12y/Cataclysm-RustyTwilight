@@ -77,6 +77,15 @@ pub enum Language {
 }
 
 impl Language {
+    /// The value of --lang.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "ko" => Some(Self::Ko),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+
     pub fn text<'a>(self, ko: &'a str, en: &'a str) -> &'a str {
         match self {
             Self::Ko => ko,

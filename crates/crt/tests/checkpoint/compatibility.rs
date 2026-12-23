@@ -237,7 +237,13 @@ fn explicit_directories_are_checked_by_content() {
     fs::write(crt.dir.join("moved/addon/changed.json"), "[]").unwrap();
     let error = crt.run(&resume);
     assert!(!error.status.success());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("mod data fingerprint mismatch"));
+    let text = String::from_utf8_lossy(&error.stderr);
+    assert!(text.contains("mod data fingerprint mismatch"));
+    let reason = "Error: 저장한 뒤에 모드나 BN 데이터가 바뀌었습니다";
+    assert!(text.starts_with(reason), "{text}");
+    let error = crt.run(&[&["--lang", "en"], &resume[..]].concat());
+    let text = String::from_utf8_lossy(&error.stderr);
+    assert!(text.contains("changed after the game was saved"), "{text}");
 }
 
 /// A game that was started with --mods-dir needs the option again. The
@@ -272,7 +278,8 @@ fn a_save_without_its_mod_directory_says_how_to_resume() {
         String::from_utf8(out.stderr).unwrap()
     };
     let english = refused(&[&["--lang", "en"], &resume[..]].concat());
-    assert!(english.contains("mod base is not installed"), "{english}");
+    let both = "mods base, addon are not installed";
+    assert!(english.contains(both), "{english}");
     assert!(
         english.contains("name the same directory again"),
         "{english}"
@@ -282,6 +289,7 @@ fn a_save_without_its_mod_directory_says_how_to_resume() {
         assert!(text.contains("--mods-dir"), "{text}");
         assert!(!text.contains("dependency"), "{text}");
     }
+    assert!(korean.contains("모드 base, addon이(가)"), "{korean}");
     assert!(
         korean.contains("같은 디렉터리를 다시 지정하세요"),
         "{korean}"

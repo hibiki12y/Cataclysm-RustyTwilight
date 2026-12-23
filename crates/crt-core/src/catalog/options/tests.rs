@@ -201,6 +201,8 @@ fn ambiguous_rows_in_one_mod_are_refused() {
             error.contains(&format!("duplicate EXTERNAL_OPTION {name}")),
             "{error}"
         );
+        assert!(error.contains("mod a: "), "{error}");
+        assert!(error.contains("modinfo.json: entry 3: "), "{error}");
     }
 }
 
@@ -286,7 +288,13 @@ fn a_refused_value_names_its_mod_and_entry() {
             row(name, stype, value)
         ]);
         let pack = Pack::new(&[("core", json!([])), ("good", json!([])), ("bad", bad)]);
-        let error = format!("{:#}", pack.load(&["good", "bad"]).unwrap_err());
+        let error = pack.load(&["good", "bad"]).unwrap_err();
+        // A client reads the same facts without the text.
+        let misfit = error.downcast_ref::<OptionMisfit>().unwrap();
+        assert_eq!((&*misfit.name, misfit.entry), (name, 3));
+        assert_eq!(misfit.mod_id.as_deref(), Some("bad"));
+        assert!(matches!(misfit.fault, OptionFault::Value(_)), "{name}");
+        let error = format!("{error:#}");
         assert!(error.contains("mod bad: "), "{name}: {error}");
         assert!(error.contains("modinfo.json: entry 3: "), "{name}: {error}");
     }

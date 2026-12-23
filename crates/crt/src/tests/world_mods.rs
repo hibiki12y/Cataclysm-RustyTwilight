@@ -317,9 +317,9 @@ fn refusals_come_in_both_languages() {
     let conflict = world(&json!(["bn", "No_Fungi", "dangerous_fungi"]));
     let damaged = world(&json!({"bn": true}));
     let mut scripted = world(&json!(["bn", "speedydex"]));
-    scripted.0.lua = Some(names(&["gunchair"]));
+    scripted.0.lua = Some(names(&["gunchair", "change_hairstyle"]));
     let outside: &[&str] = if cfg!(feature = "lua") {
-        &["gunchair", "--mods", "--lua-mods"]
+        &["gunchair, change_hairstyle", "--mods", "--lua-mods"]
     } else {
         &["--lua-mods", "--features lua"]
     };
@@ -332,7 +332,10 @@ fn refusals_come_in_both_languages() {
         (&conflict.0, &["No_Fungi", "dangerous_fungi", "--mods"]),
         (&damaged.0, &["mods.json", "--mods"]),
         (&scripted.0, outside),
-        (&explicit(&["gone_mod"]), &["gone_mod", "--mods-dir"]),
+        (
+            &explicit(&["gone_mod", "novitamins", "lost_mod"]),
+            &["gone_mod, lost_mod", "--mods-dir"],
+        ),
         (
             &explicit(&["No_Fungi", "dangerous_fungi"]),
             &["No_Fungi", "dangerous_fungi"],
@@ -351,6 +354,26 @@ fn refusals_come_in_both_languages() {
         for word in words {
             assert!(ko.contains(word) && en.contains(word), "{word}\n{ko}\n{en}");
         }
+    }
+}
+
+/// The ids of --mods are read before a later --lang, so their refusal is kept
+/// in both languages until the end of the program. Translate a repeated, an
+/// invalid and an absent id and check that each text names what is wrong.
+#[test]
+fn a_malformed_mod_id_is_refused_in_both_languages() {
+    for (arg, word) in [
+        (Some("fix,fix"), "fix"),
+        (Some("fix,-x"), "\"-x\""),
+        (Some("fix,"), "\"\""),
+        (None, "--mods"),
+    ] {
+        let [ko, en] = [Language::Ko, Language::En].map(|language| {
+            let refused = compat::ids("--mods", arg.map(Into::into)).unwrap_err();
+            format!("{:#}", compat::translate(refused.into(), language))
+        });
+        assert!(hangul(&ko) && !hangul(&en), "{ko}\n{en}");
+        assert!(ko.contains(word) && en.contains(word), "{ko}\n{en}");
     }
 }
 

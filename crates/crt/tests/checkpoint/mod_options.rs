@@ -127,3 +127,103 @@ fn an_earlier_save_with_loosely_typed_options_resumes() {
     ];
     assert_eq!(report, crt.replay(&again));
 }
+
+/// A mod author mistypes an option, or a file of the mod is damaged. The mod
+/// cannot be used then, and a Korean player must read why without English:
+/// which mod, which option and which entry. The English text has the same
+/// facts. A damaged file keeps the message of the parser below the reason.
+#[test]
+fn an_unusable_option_is_explained_in_both_languages() {
+    let mut crt = Sandbox::new("");
+    let option = |name: &str, stype: &str, value: Value| json!({"type":"EXTERNAL_OPTION","name":name,"stype":stype,"value":value});
+    let stamina = option("PLAYER_MAX_STAMINA", "int", json!(5000));
+    let write = |id: &str, text: &str| {
+        let root = crt.dir.join("packs").join(id);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("modinfo.json"), text).unwrap();
+    };
+    write("core", LOOSE_CORE);
+    let cases = [
+        (
+            "stype",
+            vec![option("PLAYER_MAX_STAMINA", "string", json!("big"))],
+            [
+                "PLAYER_MAX_STAMINA",
+                "필요한 stype: int",
+                "expected stype int",
+            ],
+        ),
+        (
+            "value",
+            vec![option("PLAYER_HUNGER_RATE", "float", json!(-1))],
+            ["PLAYER_HUNGER_RATE", "0 이상의 수", "at least zero"],
+        ),
+        (
+            "flag",
+            vec![option("MANA_REGEN_IS_FLAT", "bool", json!("yes"))],
+            ["MANA_REGEN_IS_FLAT", "true 또는 false", "true or false"],
+        ),
+        (
+            "speed",
+            vec![option("MIN_MOVE_COST", "int", json!(70000))],
+            ["MIN_MOVE_COST", "65535 이하의 정수", "up to 65535"],
+        ),
+        (
+            "twice",
+            vec![stamina.clone(), stamina],
+            ["PLAYER_MAX_STAMINA", "두 번 있습니다", "duplicate"],
+        ),
+    ];
+    for (id, rows, _) in &cases {
+        let mut all = vec![json!({"type":"MOD_INFO","id":id,"name":id,"dependencies":["core"]})];
+        all.extend(rows.iter().cloned());
+        write(id, &json!(all).to_string());
+    }
+    let info = r#"{"type":"MOD_INFO","id":"torn","name":"torn","dependencies":["core"]}"#;
+    write("torn", info);
+    fs::write(crt.dir.join("packs/torn/more.json"), "[{").unwrap();
+    crt.data = crt.dir.join("packs/core");
+    let refused = |id: &str, language: &str| {
+        let out = crt.run(&[
+            "--mods-dir",
+            "packs",
+            "--mods",
+            id,
+            "--replay",
+            "",
+            "--lang",
+            language,
+        ]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for (id, rows, [name, korean, english]) in &cases {
+        let entry = rows.len() + 1;
+        for (language, words) in [
+            (
+                "ko",
+                [
+                    &format!("모드 {id}의"),
+                    *korean,
+                    &format!("{entry}번째 항목"),
+                ],
+            ),
+            (
+                "en",
+                [&format!("mod {id}:"), *english, &format!("entry {entry}:")],
+            ),
+        ] {
+            let text = refused(id, language);
+            assert!(
+                text.contains(name) && text.contains("modinfo.json"),
+                "{text}"
+            );
+            assert!(words.iter().all(|word| text.contains(word)), "{text}");
+            assert_eq!(text.lines().count(), 1, "{text}");
+        }
+    }
+    let text = refused("torn", "ko");
+    assert!(text.starts_with("Error: 모드 torn의 "), "{text}");
+    assert!(text.contains("more.json") && text.contains("EOF"), "{text}");
+    assert!(refused("torn", "en").starts_with("Error: mod torn: "));
+}

@@ -8,6 +8,7 @@ mod creation;
 mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
+mod hazard;
 mod messages;
 mod mission;
 mod mod_notice;
@@ -19,6 +20,7 @@ mod view;
 
 use std::collections::hash_map::RandomState;
 use std::env;
+use std::ffi::OsString;
 use std::hash::BuildHasher;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
+use compat::Notice;
 use controls::{Mode, Session};
 use mission::{InjuryStart, Mission, Phase, PickupMode, ShelterKit, Start, Wound};
 use view::{Language, SpawnFormat, View};
@@ -478,7 +481,23 @@ fn replay_file(path: &Path) -> Result<String> {
     Ok(text)
 }
 
+/// The arguments are read in order, but a refusal of an earlier one also has
+/// to use the language of a later --lang.
+fn spoken(args: impl Iterator<Item = OsString>) -> Language {
+    let args = args.collect::<Vec<_>>();
+    let named = args.windows(2).rev().find_map(|pair| {
+        let flag = pair[0].to_str().filter(|flag| *flag == "--lang");
+        flag.and_then(|_| Language::named(pair[1].to_str()?))
+    });
+    named.unwrap_or_default()
+}
+
 fn main() -> Result<()> {
+    let language = spoken(env::args_os());
+    run().map_err(|e| compat::translate(e, language))
+}
+
+fn run() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
     #[cfg(feature = "graphics")]
@@ -605,11 +624,11 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--lang") => {
-                language = match args.next().as_deref().and_then(|v| v.to_str()) {
-                    Some("en") => Language::En,
-                    Some("ko") => Language::Ko,
-                    _ => bail!("--lang requires ko or en"),
-                };
+                let name = args.next();
+                language = name
+                    .as_deref()
+                    .and_then(|v| Language::named(v.to_str()?))
+                    .context("--lang requires ko or en")?;
                 continue;
             }
             Some(flag @ ("--manual-pickup" | "--dangerous-pickups")) => {
@@ -688,22 +707,13 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--hazard") => {
-                ensure!(hazard.is_none(), "--hazard can only be used once");
-                let text = args
-                    .next()
-                    .and_then(|s| s.into_string().ok())
-                    .context("--hazard requires FIELD:INTENSITY")?;
-                let (id, level) = text
-                    .split_once(':')
-                    .context("--hazard requires FIELD:INTENSITY")?;
-                let field = serde_json::from_value::<crt_core::FieldKind>(serde_json::json!(id))
-                    .context("unknown hazard field")?;
-                let intensity = level
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|n| (1..=3).contains(n))
-                    .context("hazard intensity must be 1-3")?;
-                hazard = Some((field, intensity));
+                if hazard.replace(hazard::parse(args.next())?).is_some() {
+                    return Err(Notice::new(
+                        "--hazard는 한 번만 쓸 수 있습니다",
+                        "--hazard can only be used once",
+                    )
+                    .into());
+                }
                 continue;
             }
             Some("--wound") => {
@@ -1117,7 +1127,13 @@ fn main() -> Result<()> {
         !ranged || survival || matches!(command, Command::ItemInfo(_)),
         "--ranged requires --survival, --encounter or --item-info"
     );
-    ensure!(hazard.is_none() || campaign, "--hazard requires --campaign");
+    if hazard.is_some() && !campaign {
+        return Err(Notice::new(
+            "--hazard는 --campaign과 함께 써야 합니다",
+            "--hazard requires --campaign",
+        )
+        .into());
+    }
     let ranged = campaign || ranged || ranged_kit.is_some();
     let combat = combat || ranged;
     let inspect = matches!(command, Command::ItemInfo(_) | Command::MonsterInfo(_));
@@ -1809,6 +1825,9 @@ fn main() -> Result<()> {
                         })?
                 }
                 None => {
+                    if let Some(hazard) = hazard {
+                        hazard::check(hazard, &data)?;
+                    }
                     let imported = compatibility.read_import(&data)?;
                     let mut game = Start {
                         bn_import: imported.as_ref(),

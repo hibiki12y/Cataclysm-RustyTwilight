@@ -172,13 +172,55 @@ fn the_mask_has_to_be_worn_to_filter_the_air() {
 #[test]
 fn a_hazard_above_its_highest_intensity_is_explained() {
     let crt = Sandbox::new("");
-    let start = |field| crt.run(&["--campaign", "--hazard", field, "--replay", ""]);
-    let refused = start("fd_gas_remover:2");
-    assert!(!refused.status.success() && refused.stdout.is_empty());
-    let text = String::from_utf8_lossy(&refused.stderr);
-    let reason = "fd_gas_remover has no intensity 2. Its highest intensity is 1";
-    assert!(text.contains(reason), "{text}");
-    assert!(start("fd_gas_remover:1").status.success());
+    for (language, reason) in [
+        (
+            "en",
+            "fd_gas_remover has no intensity 2. Its highest intensity is 1",
+        ),
+        ("ko", "필드 fd_gas_remover의 최고 강도는 1입니다"),
+    ] {
+        let text = refused_hazard(&crt, &["--campaign"], "fd_gas_remover:2", language);
+        assert!(text.contains(reason), "{text}");
+    }
+    let start = ["--campaign", "--hazard", "fd_gas_remover:1", "--replay", ""];
+    assert!(crt.run(&start).status.success());
+}
+
+/// --lang comes last here, as a player may type it.
+fn refused_hazard(crt: &Sandbox, options: &[&str], field: &str, language: &str) -> String {
+    let rest = ["--hazard", field, "--replay", "", "--lang", language];
+    let out = crt.run(&[options, &rest].concat());
+    assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+/// Every refusal of --hazard must use the language of --lang, also when that
+/// option follows. An unknown field once printed the ids of all fields in one
+/// line, so check the length too.
+#[test]
+fn hazard_refusals_come_in_both_languages() {
+    let crt = Sandbox::new("");
+    let campaign = &["--campaign"][..];
+    for (options, field, word) in [
+        (campaign, "fd_nowhere:1", "\"fd_nowhere\""),
+        (campaign, "fd_smok:1", "fd_smoke"),
+        (campaign, "fd_blood:4", "1-3"),
+        (campaign, "fd_blood", "--hazard fd_smoke:2"),
+        (
+            &["--campaign", "--hazard", "fd_fire:1"],
+            "fd_fire:1",
+            "--hazard",
+        ),
+        (&["--survival"], "fd_fire:1", "--campaign"),
+    ] {
+        let [ko, en] = ["ko", "en"].map(|l| refused_hazard(&crt, options, field, l));
+        let hangul = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
+        assert!(hangul(&ko) && !hangul(&en), "{ko}\n{en}");
+        for text in [&ko, &en] {
+            assert!(text.contains(word) && text.len() < 300, "{text}");
+            assert_eq!(text.lines().count(), 1, "{text}");
+        }
+    }
 }
 
 /// An old grid has its original unattenuated output. Reject fire commands

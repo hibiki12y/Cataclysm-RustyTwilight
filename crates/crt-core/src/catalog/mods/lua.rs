@@ -2,7 +2,7 @@
 //! execute. Every evaluation starts from a fresh VM with no filesystem,
 //! process, native module, dynamic loader or coroutine access.
 pub(crate) mod events;
-use super::ModInfo;
+use super::{ModInfo, ScriptsChanged};
 use crate::{fingerprint::Fingerprint, Catalog};
 use anyhow::{ensure, Context, Result};
 use mlua::{
@@ -99,10 +99,9 @@ impl Catalog {
         }
         ensure!(remaining.is_empty(), "Lua mod is not active: {remaining:?}");
         let hash = hash.finish();
-        ensure!(
-            expected.map_or(true, |value| value == hash),
-            "Lua source fingerprint mismatch"
-        );
+        if expected.is_some_and(|value| value != hash) {
+            return Err(ScriptsChanged.into());
+        }
         let mut startup_log = vec![];
         let mut claimed = BTreeSet::new();
         for program in &mut programs {
