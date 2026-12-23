@@ -1,11 +1,12 @@
 //! The first page describes the resolved survivor. The other two lists
 //! scroll by entries, so a resize can show more rows without losing the top one.
 
-use crt_core::character::{CharacterProfile, Training};
+use crt_core::character::{CharacterProfile, MoraleSource, MoraleSubject, Training};
+use crt_core::Catalog;
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
-use crate::controls::Session;
+use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
+use crate::{controls::Session, mission::Mission};
 
 impl Language {
     pub(crate) fn skill(self, id: &str) -> &str {
@@ -41,6 +42,113 @@ impl Language {
             _ => id,
         }
     }
+
+    /// A mood entry without the name of its item, for which `%s` stands.
+    /// The data has the English text. Entries of a mod have only that.
+    pub(super) fn morale<'a>(self, id: &'a str, data: &'a Catalog) -> &'a str {
+        let english = match id {
+            MoraleSource::RECENT => "Recent events",
+            "morale_damaged_soul" => "Damaged soul",
+            _ => data.morale_type(id).map_or(id, |kind| kind.text.as_str()),
+        };
+        if self == Self::En {
+            return english;
+        }
+        match id.strip_prefix("morale_").unwrap_or(id) {
+            MoraleSource::RECENT => "최근에 겪은 일",
+            "damaged_soul" => "손상된 영혼",
+            "food_good" => "%s 즐김",
+            "food_hot" => "따뜻한 식사",
+            "food_cold" => "시원한 간식",
+            "food_very_cold" => "얼음 간식",
+            "chat" => "즐거운 대화",
+            "ate_with_table" => "식탁에서 식사",
+            "ate_without_table" => "짐승처럼 식사",
+            "music" => "음악",
+            "honey" => "꿀을 맛봄",
+            "game" => "게임을 함",
+            "marloss" => "말로스의 희열",
+            "mutagen" => "변이에 대한 기대",
+            "feeling_good" => "좋은 기분",
+            "shower" => "샤워함",
+            "bath" => "목욕함",
+            "cleansed_self" => "몸을 씻음",
+            "support" => "격려를 받음",
+            "photos" => "사진을 봄",
+            "craving_nicotine" => "니코틴 갈망",
+            "craving_caffeine" => "카페인 갈망",
+            "craving_alcohol" => "술 갈망",
+            "craving_opiate" => "아편제 갈망",
+            "craving_speed" => "각성제 갈망",
+            "craving_cocaine" => "코카인 갈망",
+            "craving_crack" => "크랙 갈망",
+            "craving_mutagen" => "변이원 갈망",
+            "craving_diazepam" => "디아제팜 갈망",
+            "craving_marloss" => "말로스 갈망",
+            "food_bad" => "%s 맛없음",
+            "cannibal" => "인육을 먹음",
+            "vegetarian" => "고기를 먹음",
+            "meatarian" => "채소를 먹음",
+            "antifruit" => "과일을 먹음",
+            "lactose" => "유당 불내증",
+            "antijunk" => "정크 푸드를 먹음",
+            "antiwheat" => "밀 알레르기",
+            "antinut" => "견과류 알레르기",
+            "sweettooth" => "단 음식을 즐김",
+            "no_digest" => "소화할 수 없는 음식",
+            "wet" => "젖음",
+            "dried_off" => "몸을 말림",
+            "cold" => "추위",
+            "hot" => "더위",
+            "feeling_bad" => "나쁜 기분",
+            "killed_innocent" => "무고한 사람을 죽임",
+            "killed_friend" => "친구를 죽임",
+            "killed_monster" => "살생의 죄책감",
+            "mutilate_corpse" => "시신 훼손의 죄책감",
+            "mutagen_elf" => "요정 변이",
+            "mutagen_chimera" => "키메라 변이",
+            "mutagen_mutation" => "변이",
+            "moodswing" => "감정 기복",
+            "book" => "%s 읽음",
+            "comfy" => "편안한 자리",
+            "scream" => "섬뜩한 비명을 들음",
+            "perm_masochist" => "피학 성향",
+            "perm_noface" => "얼굴이 없음",
+            "perm_fpmode_on" => "기운이 넘침",
+            "perm_hoarder" => "저장 강박",
+            "perm_fancy" => "멋진 차림",
+            "perm_optimist" => "낙천적",
+            "perm_badtemper" => "성마름",
+            "perm_constrained" => "불편한 장비",
+            "perm_nomad" => "방랑벽",
+            "game_found_kitten" => "고양이를 찾음 <3",
+            "haircut" => "머리를 자름",
+            "shave" => "면도함",
+            "vomited" => "구토함",
+            "play_with_pet" => "동물과 놀아 줌",
+            "pyromania_startfire" => "불을 붙임",
+            "pyromania_nearfire" => "불 곁에 머묾",
+            "pyromania_nofire" => "불에 대한 갈망",
+            "killer_has_killed" => "최근에 죽임",
+            "killer_need_to_kill" => "살해 충동",
+            "butcher" => "인간 도축의 기억",
+            "gravedigger" => "무덤을 파헤침",
+            "funeral" => "장례를 치름",
+            "tree_communion" => "나무와 교감함",
+            "accomplishment" => "성취감",
+            "failure" => "실패",
+            "high" => "약에 취함",
+            "drunk" => "술에 취함",
+            "xanax" => "자낙스",
+            "valium" => "항경련제",
+            "nicotine" => "니코틴",
+            "indoor_misery" => "폐소공포",
+            "outdoor_misery" => "광장공포",
+            "clutter_intolerant" => "어수선한 주변",
+            "perm_debug" => "디버그 사기",
+            _ => english,
+        }
+    }
 }
 
 impl View {
@@ -48,6 +156,7 @@ impl View {
         &self,
         profile: &CharacterProfile,
         training: &Training,
+        causes: Vec<String>,
         width: usize,
     ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
@@ -58,7 +167,16 @@ impl View {
         } else {
             tr("남성", "Male")
         };
-        vec![
+        let person = format!("{sex}   {} {}", tr("나이", "Age"), profile.age);
+        let experience = format!("{} {}", tr("누적 경험치", "Total XP"), training.experience);
+        // The causes need the empty rows and the one of the experience.
+        let (person, spacer, rest) = if causes.is_empty() {
+            let rest = vec![line(&experience), String::new()];
+            (person, vec![String::new()], rest)
+        } else {
+            (format!("{person}   {experience}"), Vec::new(), causes)
+        };
+        let mut lines = vec![
             self.paint(
                 AMBER,
                 line(&format!("{}   {}", tr("직업", "Profession"), profile.title)),
@@ -78,8 +196,10 @@ impl View {
                 tr("시나리오 지점", "Scenario site"),
                 profile.location
             )),
-            line(&format!("{sex}   {} {}", tr("나이", "Age"), profile.age)),
-            String::new(),
+            line(&person),
+        ];
+        lines.extend(spacer);
+        lines.extend([
             self.paint(
                 WATER,
                 line(&format!(
@@ -106,22 +226,76 @@ impl View {
                     training.effective_focus(),
                 )),
             ),
-            line(&format!(
-                "{} {}",
-                tr("누적 경험치", "Total XP"),
-                training.experience
-            )),
-            String::new(),
-            line(&format!(
-                "{} {}   {} {}   {} {}",
-                tr("기술", "Skills"),
-                training.skills.len(),
-                tr("특성", "Traits"),
-                profile.traits.len(),
-                tr("알고 있는 책", "Known books"),
-                profile.known_books.len(),
-            )),
-        ]
+        ]);
+        lines.extend(rest);
+        lines.push(line(&format!(
+            "{} {}   {} {}   {} {}",
+            tr("기술", "Skills"),
+            training.skills.len(),
+            tr("특성", "Traits"),
+            profile.traits.len(),
+            tr("알고 있는 책", "Known books"),
+            profile.known_books.len(),
+        )));
+        lines
+    }
+
+    /// Two columns with the strongest reasons for the mood first. The last
+    /// place tells how many more there are.
+    fn morale_causes(&self, game: &Mission, width: usize, rows: usize) -> Vec<String> {
+        let mut sources = game
+            .training()
+            .map_or_else(Vec::new, Training::morale_sources);
+        sources.retain(|source| source.points != 0);
+        let places = 2 * rows;
+        let shown = if sources.len() > places {
+            places.saturating_sub(1)
+        } else {
+            sources.len()
+        };
+        let more = sources.len() - shown;
+        let column = (width - 2) / 2;
+        let mut cells: Vec<_> = sources[..shown]
+            .iter()
+            .map(|source| {
+                let tone = if source.points > 0 { MINT } else { DANGER };
+                let name = self.morale_name(game, source);
+                (tone, format!("{:>+4} {name}", source.points))
+            })
+            .collect();
+        if more > 0 {
+            let text = self.language.text("외", "and");
+            let end = self.language.text("개", " more");
+            cells.push((DIM, format!("     {text} {more}{end}")));
+        }
+        cells
+            .chunks(2)
+            .map(|pair| {
+                let mut row = String::from("  ");
+                for (i, (tone, text)) in pair.iter().enumerate() {
+                    let text = fit_name(text, column);
+                    let gap = column + 2 - text.width();
+                    row.push_str(&self.paint(*tone, text));
+                    if i + 1 < pair.len() {
+                        row.push_str(&" ".repeat(gap));
+                    }
+                }
+                row
+            })
+            .collect()
+    }
+
+    fn morale_name(&self, game: &Mission, source: &MoraleSource) -> String {
+        let data = game.world.map().catalog();
+        let name = self.language.morale(&source.kind, data);
+        let item = match &source.subject {
+            MoraleSubject::Item(id) => id,
+            _ => return name.to_owned(),
+        };
+        let item = data
+            .item_kind(item)
+            .map_or(item.as_str(), |kind| self.item(game, kind).1);
+        name.replace("%s", item)
     }
 
     pub(super) fn character_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -200,7 +374,10 @@ impl View {
             return lines;
         }
         if page == 0 {
-            lines.extend(self.character_overview(profile, training, width));
+            // Three frame rows, two headings, three footer rows and the eight
+            // other lines of the page.
+            let causes = self.morale_causes(game, width, usize::from(rows).saturating_sub(16));
+            lines.extend(self.character_overview(profile, training, causes, width));
         } else {
             let count = if page == 1 {
                 training.skills.len()
