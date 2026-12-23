@@ -2,7 +2,10 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{work::WorkEnd, Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
+use crt_core::{
+    work::{Target, WorkEnd, Worker},
+    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+};
 use serde_json::{json, Value};
 
 const HOME: Point = Point { x: 1, y: 1 };
@@ -10,8 +13,13 @@ const HOME: Point = Point { x: 1, y: 1 };
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        Catalog::load(&root).unwrap()
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut data = Catalog::load_for_mission(&root.join("json")).unwrap();
+        // For the one spell that makes a resident stronger.
+        let magic = root.join("mods/MagicalNights");
+        data.load_spells(&magic.join("Spells")).unwrap();
+        data.enable_arcana(&magic).unwrap();
+        data
     })
 }
 
@@ -63,4 +71,31 @@ fn a_split_trunk_goes_on_after_a_reload() {
     assert!(copy.current_work().is_none());
     let trunk = copy.nearby_offers();
     assert!(trunk.iter().all(|o| o.job.id != "chop_logs"));
+}
+
+/// Checks BN `chop_moves` for a blessed resident: BN reads the present
+/// strength, so the spell's bonus shortens the split. How: the menu's time for
+/// the resident before and after the survivor blesses her.
+#[test]
+fn a_blessed_resident_splits_faster() {
+    let mut world = yard();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_magic(20, &[("bless", 15)]).unwrap();
+    world
+        .enable_community(data().community_catalog().unwrap())
+        .unwrap();
+    let beside = Point { x: 3, y: 1 };
+    world.spawn_npc("survivor_camper", beside).unwrap();
+    world.place_item_by_id(beside, "ax", 1).unwrap();
+    let moves = |world: &World<'_>| {
+        let trunk = Target::Square(Point { x: 2, y: 1 });
+        let offers = world.work_offers(Worker::Resident(1), &trunk);
+        let split = offers.iter().find(|o| o.job.id == "chop_logs").unwrap();
+        split.plan.clone().unwrap().moves
+    };
+    let strength = u32::from(world.npc(1).unwrap().strength);
+    assert_eq!(moves(&world), (60 - strength) * 20 * 100);
+    assert!(world.cast_spell("bless", beside).unwrap().success);
+    assert_eq!(moves(&world), (58 - strength) * 20 * 100);
 }

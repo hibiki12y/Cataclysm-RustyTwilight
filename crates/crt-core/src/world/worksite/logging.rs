@@ -1,10 +1,10 @@
 //! Wood work, BN `iuse::chop_tree`, `chop_logs` and `lumber`: fell a tree,
 //! split its trunk or stump and saw a log into planks.
 //!
-//! BN asks for the direction of the fall at the end. Here it is the choice of
-//! the order. A resident, zone work and a BN save have none, and the tree then
-//! falls somewhere next to its stump. BN takes the log at the start of the
-//! sawing. Here it goes at the end, so that an interruption keeps it.
+//! As in BN the survivor says which way the tree falls when it is cut through:
+//! the work stops, and the same order with an [`Answer::Amount`] ends it. A
+//! resident draws the direction. BN takes the log at the start of the sawing,
+//! so an interruption loses it.
 
 mod numbers;
 #[cfg(test)]
@@ -19,8 +19,8 @@ use crate::{
     world::{
         items::has_flag,
         work::{
-            Activity, Choice, Finish, Flow, Interruption, Job, Order, Plan, Resumed, SavedActivity,
-            Target, Tool, Words, Work, Worker,
+            Activity, Answer, Ask, Choice, Finish, Flow, Interruption, Job, Order, Pace, Plan,
+            Resumed, SavedActivity, Target, Tool, Words, Work, Worker,
         },
         World,
     },
@@ -29,25 +29,25 @@ use crate::{
 
 /// BN's noise of a tool at work, once a minute.
 const CHOP_VOLUME: u8 = 85;
-/// BN `bash` without a `sound_vol`: 20 + strength, at most 140.
-const FALL_VOLUME: u8 = 140;
 /// The strength and the tries of `map::batter` under a falling tree.
 const FALL_FORCE: u16 = 300;
 const FALL_TRIES: u8 = 5;
 /// Sawing takes twenty minutes for everybody.
 const PLANK_MOVES: u32 = 120_000;
 
-/// The picks of a fall, in the order of `Direction::ALL`.
-const FALLS: [(&str, [i32; 2], &str, &str); 8] = [
-    ("n", [0, -1], "북쪽으로", "north"),
-    ("ne", [1, -1], "북동쪽으로", "northeast"),
-    ("e", [1, 0], "동쪽으로", "east"),
-    ("se", [1, 1], "남동쪽으로", "southeast"),
-    ("s", [0, 1], "남쪽으로", "south"),
-    ("sw", [-1, 1], "남서쪽으로", "southwest"),
-    ("w", [-1, 0], "서쪽으로", "west"),
-    ("nw", [-1, -1], "북서쪽으로", "northwest"),
+/// The ways of a fall, answered as 1 to 8 clockwise from north. BN's ninth
+/// answer is no direction.
+const FALLS: [[i32; 2]; 8] = [
+    [0, -1],
+    [1, -1],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+    [-1, 1],
+    [-1, 0],
+    [-1, -1],
 ];
+const WAYS: u64 = FALLS.len() as u64 + 1;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Kind {
@@ -68,26 +68,26 @@ pub(super) const CHOP_TREE: Job = Job {
     }],
     tools: AXES,
     choices: |world, worker, target| {
-        if !offered(world, worker, target, Kind::Tree) {
-            return Vec::new();
+        if !asks_way(world, worker, target) {
+            return one_choice(world, worker, target, Kind::Tree);
         }
-        if worker != Worker::Survivor {
-            return vec![Choice::default()];
-        }
-        FALLS
-            .iter()
-            .map(|&(pick, _, ko, en)| Choice {
-                pick: pick.into(),
-                label: Some(Words::new(ko, en)),
-                ..Choice::default()
-            })
-            .collect()
+        vec![Choice {
+            ask: Ask::Amount { most: WAYS },
+            ..Choice::default()
+        }]
     },
     plan: |world, order| plan(world, order, Kind::Tree),
     start: pay_charges,
-    ready: |world, work| ready(world, &work.order, Kind::Tree),
+    ready: |world, work| {
+        ready(world, &work.order, Kind::Tree)?;
+        let unsaid = work.order.worker == Worker::Survivor && work.order.answer == Answer::None;
+        if unsaid && work.remaining() == 0 {
+            return Err(which_way());
+        }
+        Ok(())
+    },
     pace: |world, work| world.activity_pace("ACT_CHOP_TREE", work.order.worker),
-    turn: sound,
+    turn: |world, work| sound(world, work, "ACT_CHOP_TREE"),
     finish: fell,
     check: |world, work| check(world, work, Kind::Tree),
     ..Job::PLAIN
@@ -107,7 +107,7 @@ pub(super) const CHOP_LOGS: Job = Job {
     start: pay_charges,
     ready: |world, work| ready(world, &work.order, Kind::Logs),
     pace: |world, work| world.activity_pace("ACT_CHOP_LOGS", work.order.worker),
-    turn: sound,
+    turn: |world, work| sound(world, work, "ACT_CHOP_LOGS"),
     finish: split,
     check: |world, work| check(world, work, Kind::Logs),
     ..Job::PLAIN
@@ -125,10 +125,10 @@ pub(super) const CHOP_PLANKS: Job = Job {
     interruption: Interruption::Restart,
     choices: |world, worker, target| one_choice(world, worker, target, Kind::Planks),
     plan: |world, order| plan(world, order, Kind::Planks),
-    start: pay_charges,
+    start: take_log,
     ready: |world, work| ready(world, &work.order, Kind::Planks),
     pace: |world, work| world.activity_pace("ACT_CHOP_PLANKS", work.order.worker),
-    turn: sound,
+    turn: |world, work| sound(world, work, "ACT_CHOP_PLANKS"),
     finish: saw,
     check: |world, work| check(world, work, Kind::Planks),
 };
@@ -155,8 +155,9 @@ fn hand(world: &World<'_>, worker: Worker) -> Hand {
         // Residents have no dexterity and no skills of their own yet.
         Worker::Resident(id) => {
             let npc = world.npc(id);
+            let spell = i32::from(world.companion_bonuses(id).1);
             Hand {
-                strength: npc.map_or(8, |n| i32::from(n.strength)),
+                strength: npc.map_or(8, |n| i32::from(n.strength) + spell),
                 dexterity: 8,
                 fabrication: 0,
                 at: npc.map_or(world.player, |n| n.position),
@@ -208,6 +209,27 @@ fn one_choice(world: &World<'_>, worker: Worker, target: &Target, kind: Kind) ->
         .collect()
 }
 
+/// Whether the survivor's tree is cut through and waits for its direction.
+fn asks_way(world: &World<'_>, worker: Worker, target: &Target) -> bool {
+    worker == Worker::Survivor
+        && world.current_work().is_some_and(|work| {
+            work.job == CHOP_TREE.id
+                && work.zone == world.active_zone()
+                && work.order.target == *target
+                && work.remaining() == 0
+        })
+}
+
+fn which_way() -> Words {
+    Words::new(
+        "방향: 1북 2북동 3동 4남동 5남 6남서 7서 8북서 9제자리",
+        "Fall: 1 N 2 NE 3 E 4 SE 5 S 6 SW 7 W 8 NW 9 here",
+    )
+}
+
+/// What running work needs. As in BN, a tree or trunk that is gone does not
+/// stop it. A log that is not yet taken, as in work that did not start here,
+/// must still be there.
 fn ready(world: &World<'_>, order: &Order, kind: Kind) -> Result<(), Words> {
     if order.worker == Worker::Survivor && world.is_riding() {
         return Err(Words::new(
@@ -216,6 +238,19 @@ fn ready(world: &World<'_>, order: &Order, kind: Kind) -> Result<(), Words> {
         ));
     }
     match (kind, &order.target) {
+        (Kind::Planks, &Target::Item(id)) if !is_log(world, id) => Err(no_log()),
+        _ => Ok(()),
+    }
+}
+
+fn no_log() -> Words {
+    Words::new("켤 통나무가 없습니다.", "There is no log left to saw.")
+}
+
+/// What a new job needs besides.
+fn present(world: &World<'_>, order: &Order, kind: Kind) -> Result<(), Words> {
+    ready(world, order, kind)?;
+    match (kind, &order.target) {
         (Kind::Tree, &Target::Square(p)) if !standing_tree(world, p) => Err(Words::new(
             "벨 나무가 없습니다.",
             "There is no tree left here.",
@@ -223,10 +258,6 @@ fn ready(world: &World<'_>, order: &Order, kind: Kind) -> Result<(), Words> {
         (Kind::Logs, &Target::Square(p)) if lying_wood(world, p).is_none() => Err(Words::new(
             "쪼갤 줄기나 그루터기가 없습니다.",
             "There is no trunk or stump left here.",
-        )),
-        (Kind::Planks, &Target::Item(id)) if !is_log(world, id) => Err(Words::new(
-            "켤 통나무가 없습니다.",
-            "There is no log left to saw.",
         )),
         _ => Ok(()),
     }
@@ -242,7 +273,13 @@ fn charges_per_use(world: &World<'_>, order: &Order) -> u32 {
 }
 
 fn plan(world: &World<'_>, order: &Order, kind: Kind) -> Result<Plan, Words> {
-    ready(world, order, kind)?;
+    if kind == Kind::Tree && asks_way(world, order.worker, &order.target) {
+        return Ok(Plan {
+            moves: 0,
+            note: Some(which_way()),
+        });
+    }
+    present(world, order, kind)?;
     let hand = hand(world, order.worker);
     if let (Kind::Planks, Worker::Survivor, &Target::Item(id)) = (kind, order.worker, &order.target)
     {
@@ -277,8 +314,8 @@ fn plan(world: &World<'_>, order: &Order, kind: Kind) -> Result<Plan, Words> {
         return Ok(Plan {
             moves: PLANK_MOVES,
             note: Some(Words::new(
-                format!("판자 약 {about}개, 통나무 1개 사용"),
-                format!("about {about} planks, uses the log"),
+                format!("판자 약 {about}개, 통나무는 바로 사용"),
+                format!("about {about} planks, uses the log at once"),
             )),
         });
     }
@@ -333,6 +370,17 @@ fn pay_charges(world: &mut World<'_>, work: &mut Work) -> Result<()> {
     Ok(())
 }
 
+/// BN `iuse::lumber`: the log is gone when the sawing begins, and the work is
+/// at the worker's square.
+fn take_log(world: &mut World<'_>, work: &mut Work) -> Result<()> {
+    pay_charges(world, work)?;
+    if let Target::Item(id) = work.order.target {
+        world.dismiss_item(id);
+        work.order.target = Target::Square(hand(world, work.order.worker).at);
+    }
+    Ok(())
+}
+
 /// Where the work sounds and where its products go.
 fn place(world: &World<'_>, order: &Order) -> Point {
     match order.target {
@@ -345,15 +393,21 @@ fn place(world: &World<'_>, order: &Order) -> Point {
     }
 }
 
-/// BN `chop_tree_do_turn`, for all three jobs: a sound whenever a minute of
-/// the calendar has begun.
-fn sound(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
+/// BN `chop_tree_do_turn`, for all three jobs: a sound when a minute of the
+/// calendar begins while the work goes on, not for one that passed in a pause.
+/// The clock of a resident stands, so his work sounds once in each minute.
+fn sound(world: &mut World<'_>, work: &mut Work, activity: &str) -> Result<Flow> {
     let now = world.taste_minutes(world.elapsed_moves);
     let last = work
         .notes
         .as_u64()
         .unwrap_or_else(|| world.taste_minutes(work.started));
-    if now > last {
+    let (Pace::Fixed(rate) | Pace::Worker(rate)) = world.activity_pace(activity, work.order.worker);
+    // The world time of these 100 moves of work.
+    let span = 10_000_u32.div_ceil(rate.max(1));
+    let before = world.elapsed_moves.saturating_sub(span.into());
+    let begun = work.order.worker != Worker::Survivor || now > world.taste_minutes(before);
+    if begun && now > last {
         let at = place(world, &work.order);
         world.noise(at, CHOP_VOLUME, world.elapsed_moves);
         work.notes = now.into();
@@ -410,34 +464,42 @@ fn fell(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let Target::Square(tree) = work.order.target else {
         bail!("a tree stands on a square");
     };
-    let way = FALLS
-        .iter()
-        .find(|fall| fall.0 == work.order.pick)
-        .map_or([0, 0], |fall| fall.1);
     let mut rolls = work.rolls;
+    // Which of BN's nine answers. An NPC of BN tests an unset direction, so
+    // all of them pass and it draws one.
+    let answer = match (work.order.worker, &work.order.answer) {
+        (Worker::Resident(_), _) => rolls.below(WAYS),
+        (_, &Answer::Amount(n)) => n.saturating_sub(1),
+        _ => bail!("the tree has no direction to fall in"),
+    };
+    let way = usize::try_from(answer)
+        .ok()
+        .and_then(|i| FALLS.get(i))
+        .map_or([0, 0], |&way| way);
     let jitter = [(); 2].map(|()| numbers::between(-1, 1, &mut rolls));
     let slope = numbers::between(1, 8, &mut rolls);
     let from = [i32::from(tree.x), i32::from(tree.y)];
     let to = [0, 1].map(|i| from[i] + 3 * way[i] + jitter[i]);
     for at in numbers::fall_line(from, to, slope) {
-        // Stairs stay, so that no floor is cut off.
-        let Some(p) = square(world, at).filter(|&p| !world.has_stairs(p)) else {
+        // Stairs and water too: the trunk replaces whatever was there.
+        let Some(p) = square(world, at) else {
             continue;
         };
-        if world.batter(p, FALL_FORCE, FALL_TRIES, &mut rolls) {
-            world.noise(p, FALL_VOLUME, world.elapsed_moves);
-        }
+        world.batter(p, FALL_FORCE, FALL_TRIES, &mut rolls);
         world.lay_terrain(p, "t_trunk")?;
     }
     world.lay_terrain(tree, "t_stump")?;
     world.lose_support(tree, &mut rolls);
     work.rolls = rolls;
+    let felled = Words::new(
+        "나무를 베어 넘어뜨렸습니다.",
+        "You finish chopping down a tree.",
+    );
+    // BN says it again after it has found the tool.
+    let again = chopping(world, &work.order).map(|_| felled.clone());
     exert(world, work);
     Ok(Finish {
-        said: vec![Words::new(
-            "나무를 베어 넘어뜨렸습니다.",
-            "You finish chopping down a tree.",
-        )],
+        said: std::iter::once(felled).chain(again).collect(),
         next: None,
     })
 }
@@ -456,21 +518,23 @@ fn put(world: &mut World<'_>, at: Point, items: &[(&str, u32)], spawn: bool) -> 
     Ok(())
 }
 
-/// BN `chop_logs_finish`. The ground becomes dirt, whatever lay under it.
+/// BN `chop_logs_finish`. The ground becomes dirt, whatever lay under it, also
+/// when the wood is gone and nothing is left to drop.
 fn split(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let Target::Square(at) = work.order.target else {
         bail!("a trunk lies on a square");
     };
-    let trunk = lying_wood(world, at) == Some("t_trunk");
-    let (logs, other) = if trunk {
-        ([2, 3], ("stick_long", [0, 1]))
-    } else {
-        ([0, 2], ("splinter", [5, 15]))
+    let yields = match lying_wood(world, at) {
+        Some("t_trunk") => Some(([2, 3], ("stick_long", [0, 1]))),
+        Some(_) => Some(([0, 2], ("splinter", [5, 15]))),
+        None => None,
     };
-    let mut roll =
-        |[low, high]: [i32; 2]| numbers::between(low, high, &mut work.rolls).unsigned_abs();
-    let drops = [("log", roll(logs)), (other.0, roll(other.1))];
-    put(world, at, &drops, false)?;
+    if let Some((logs, other)) = yields {
+        let mut roll =
+            |[low, high]: [i32; 2]| numbers::between(low, high, &mut work.rolls).unsigned_abs();
+        let drops = [("log", roll(logs)), (other.0, roll(other.1))];
+        put(world, at, &drops, false)?;
+    }
     world.lay_terrain(at, "t_dirt")?;
     exert(world, work);
     Ok(Finish {
@@ -482,8 +546,9 @@ fn split(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     })
 }
 
-/// BN `chop_planks_finish`. No effort and no practice. Work from a BN save
-/// has a square as its target, because BN has taken the log already.
+/// BN `chop_planks_finish`. No effort and no practice. The target is a square
+/// once the log is taken, as it is in a BN save. Work that did not start here
+/// still names its log.
 fn saw(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let at = place(world, &work.order);
     let fabrication = hand(world, work.order.worker).fabrication;
@@ -526,11 +591,12 @@ fn saw(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
 
 fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
     let order = &work.order;
-    ensure!(
-        order.answer == Default::default(),
-        "unexpected answer of {}",
-        work.job
-    );
+    let answered = match order.answer {
+        Answer::None => true,
+        Answer::Amount(n) => kind == Kind::Tree && (1..=WAYS).contains(&n),
+        Answer::Text(_) => false,
+    };
+    ensure!(answered, "unexpected answer of {}", work.job);
     ensure!(
         matches!(
             (kind, &order.target),
@@ -539,12 +605,7 @@ fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
         "unexpected target of {}",
         work.job
     );
-    ensure!(
-        order.pick.is_empty()
-            || kind == Kind::Tree && FALLS.iter().any(|fall| fall.0 == order.pick),
-        "unexpected choice of {}",
-        work.job
-    );
+    ensure!(order.pick.is_empty(), "unexpected choice of {}", work.job);
     let minutes = world.taste_minutes(work.started)..=world.taste_minutes(world.elapsed_moves);
     ensure!(
         work.notes.is_null() || work.notes.as_u64().is_some_and(|m| minutes.contains(&m)),
@@ -571,8 +632,8 @@ fn resumed(worker: Worker, at: Point, tool: Option<u64>) -> Resumed {
     }
 }
 
-/// The tree, trunk or stump of BN, with the one tool that it saves. The
-/// direction of a fall is not saved.
+/// The tree, trunk or stump of BN, with the one tool that it saves. BN asks
+/// for the direction of a fall at the end.
 fn read_chop(_: &World<'_>, worker: Worker, saved: &SavedActivity<'_>) -> Result<Resumed> {
     let tool = saved.row["tools"]
         .as_array()

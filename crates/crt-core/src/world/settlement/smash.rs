@@ -30,6 +30,10 @@ pub(super) const WAVE: u16 = 2;
 const LAYERS: usize = 26;
 /// BN `OVERMAP_DEPTH`. The rock below the deepest floor has no end.
 const DEPTH: i8 = 10;
+/// BN `bash` without a `sound_vol`: 20 + strength, at most 140.
+const BREAK_VOLUME: u8 = 140;
+/// BN's noise of glass that shatters and of a blow on a vehicle.
+const CRASH_VOLUME: u8 = 70;
 
 /// What came down during the last action.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -188,34 +192,74 @@ impl<'a> World<'a> {
     }
 
     /// BN `map::batter`: up to `tries` blows on one square, while each one
-    /// breaks something. A web or a vehicle takes the blow instead of the
-    /// tile. Returns whether a tile broke.
-    pub(in crate::world) fn batter(
-        &mut self,
-        p: Point,
-        force: u16,
-        tries: u8,
-        rolls: &mut Random,
-    ) -> bool {
-        let mut broke = false;
+    /// succeeds. A blow removes a web, breaks glass that lies there, and hits
+    /// one part of a vehicle, else the tile. A web spares the tile.
+    pub(in crate::world) fn batter(&mut self, p: Point, force: u16, tries: u8, rolls: &mut Random) {
         for _ in 0..tries {
-            if self.tear_web(p) > 0 {
+            let sealed = self.map.at(p).is_some_and(|c| has_flag(c, "SEALED"));
+            let web = self.tear_web(p) > 0;
+            if !sealed {
+                self.shatter_items(p, rolls);
+            }
+            let vehicle = self.batter_vehicle(p, force, rolls);
+            let mut broke = false;
+            if sealed || !web && !vehicle {
+                // An error means that there is nothing to break, before any change.
+                if let Ok(wreck) = self.smash(p, Blow::Fall(force), rolls) {
+                    broke = wreck.broken;
+                    if broke {
+                        self.deal(wreck.hurts);
+                        self.noise(p, BREAK_VOLUME, self.elapsed_moves);
+                    }
+                }
+            }
+            if !broke && !vehicle {
                 break;
             }
-            if self.gate_impact(p, force) {
-                continue;
-            }
-            // An error means that there is nothing to break, before any change.
-            let Ok(wreck) = self.smash(p, Blow::Fall(force), rolls) else {
-                break;
-            };
-            if !wreck.broken {
-                break;
-            }
-            broke = true;
-            self.deal(wreck.hurts);
         }
-        broke
+    }
+
+    /// BN `map::bash_items`: each glass item on the square shatters in half of
+    /// the cases, and what it held stays.
+    fn shatter_items(&mut self, p: Point, rolls: &mut Random) {
+        let glass: Vec<u64> = self
+            .instances()
+            .filter(|it| it.position == Some(p) && !it.equipped)
+            .filter(|it| {
+                self.item_definition(it.kind).is_some_and(|d| {
+                    d.flags.contains("SHATTERS")
+                        || d.materials.len() == 1 && d.materials.contains("glass")
+                })
+            })
+            .map(|it| it.id)
+            .collect();
+        let mut shattered = false;
+        for id in glass {
+            if rolls.below(2) == 0 {
+                self.shatter(id, p);
+                shattered = true;
+            }
+        }
+        if shattered {
+            self.noise(p, CRASH_VOLUME, self.elapsed_moves);
+        }
+    }
+
+    /// BN `map::bash_vehicle`: the blow lands on one part of the square, drawn
+    /// from all of them, against its armor and resistance.
+    fn batter_vehicle(&mut self, p: Point, force: u16, rolls: &mut Random) -> bool {
+        let Some(vehicle) = self.vehicle_at(p) else {
+            return false;
+        };
+        let parts: Vec<usize> = (0..vehicle.parts.len())
+            .filter(|&i| vehicle.position(vehicle.parts[i].offset) == Some(p))
+            .collect();
+        let id = vehicle.id;
+        let part = parts[rolls.below(parts.len() as u64) as usize];
+        self.damage_vehicle_part(id, part, DamageType::Bash, force)
+            .expect("a part of a vehicle on the square");
+        self.noise(p, CRASH_VOLUME, self.elapsed_moves);
+        true
     }
 
     /// Change the terrain of a square and leave its furniture. Nothing falls.
@@ -239,10 +283,6 @@ impl<'a> World<'a> {
         self.collapse(Spot { zone, at: p }, rolls, &mut hurts);
         self.refresh_senses();
         self.deal(hurts);
-    }
-
-    pub(in crate::world) fn has_stairs(&self, p: Point) -> bool {
-        self.map.at(p).is_some_and(stairs)
     }
 
     /// Break one tile of the active floor. The dice come in the order

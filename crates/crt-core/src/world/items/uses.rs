@@ -20,11 +20,11 @@ mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{Item, World};
+use super::{has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
     world::{gates, items::active::ToolEffect},
-    UseAction, UseActions, UseRule,
+    Point, UseAction, UseActions, UseRule,
 };
 
 /// One action type of BN that has a rule here.
@@ -278,6 +278,26 @@ impl<'a> World<'a> {
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
             .filter_map(|(cell, _)| Some((cell, self.battery(cell)?.charges)))
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
+    }
+
+    /// BN `bash_items` on an item on `at` that shatters: its liquid and its
+    /// contents stay on the square. Poison in the liquid is lost.
+    pub(in crate::world) fn shatter(&mut self, id: u64, at: Point) {
+        self.open_vessel(id);
+        let liquid = self
+            .items
+            .batch(id)
+            .and_then(|(_, batch)| Some((batch.contents?, batch.born_at)));
+        let gone = self
+            .map
+            .at(at)
+            .is_some_and(|c| has_flag(c, "DESTROY_ITEM") || has_flag(c, "SWIMMABLE"));
+        self.spill(id, at);
+        self.dismiss_item(id);
+        if let Some((liquid, born_at)) = liquid.filter(|_| !gone) {
+            // A liquid that cannot lie loose is gone with its vessel.
+            let _ = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
+        }
     }
 
     /// Take charges that [`World::power`] has found.
