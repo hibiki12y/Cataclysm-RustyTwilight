@@ -238,6 +238,7 @@ impl View {
         } else {
             match world.consume_preview(id) {
                 Outcome::Spoiled => tr("섭취 불가", "Spoiled").into(),
+                Outcome::Dirty => tr("흙투성이", "Dirty").into(),
                 Outcome::TooFull => format!("{} {}s", tr("포만", "Too full"), n.bloated_seconds),
                 _ => tr("섭취 불가", "Cannot consume").into(),
             }

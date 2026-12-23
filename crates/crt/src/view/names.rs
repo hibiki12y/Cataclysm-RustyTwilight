@@ -197,6 +197,7 @@ impl View {
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
+        item.tail.push_str(&self.taint_tags(world, id));
         if let Some(adjective) = self.burnt(world, id) {
             item.name.insert_str(0, adjective);
         }
@@ -213,6 +214,20 @@ impl View {
             item.tail.push('*');
         }
         item
+    }
+
+    /// BN `item::tname`: dirt, and what a skilled survivor sees in food.
+    fn taint_tags(&self, world: &World, id: u64) -> String {
+        let tags = world.taint_tags(id);
+        [
+            (tags.poisonous, " (유독)", " (poisonous)"),
+            (tags.hallucinogenic, " (환각성)", " (hallucinogenic)"),
+            (tags.dirty, " (흙투성이)", " (dirty)"),
+        ]
+        .into_iter()
+        .filter(|row| row.0)
+        .map(|(_, ko, en)| self.language.text(ko, en))
+        .collect()
     }
 
     /// BN `item::tname`: what fire has done to an item, before its name.

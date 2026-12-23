@@ -50,6 +50,7 @@ const WARNINGS: &[(&str, &str)] = &[
     // Items
     ("Some plants cannot grow in CRT.", "CRT에서 자랄 수 없는 식물이 있습니다."),
     ("Poison of planted mushrooms does not pass to their harvest.", "심어 둔 버섯의 독은 수확물에 옮지 않습니다."),
+    ("Hallucinogenic food keeps its mark, but CRT has no hallucinations yet.", "환각성 음식의 표시는 남지만 CRT에는 아직 환각이 없습니다."),
     ("Items buried with a planted crop were omitted.", "심어 둔 작물과 함께 묻힌 물품은 제외했습니다."),
     ("Plants without a seed were removed.", "씨앗이 없는 식물은 없앴습니다."),
     ("{}: nested solid items separated", "{}: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
