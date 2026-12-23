@@ -59,7 +59,7 @@ impl LifeCycle {
         }
         super::items::tags(row, "material", &mut self.materials)?;
         super::items::tags(row, "death_function", &mut self.death_functions)?;
-        self.breeding.apply(row)?;
+        self.breeding.apply(row);
         if let Some(id) = row["harvest"].as_str() {
             self.harvest = Some(id.into());
         }

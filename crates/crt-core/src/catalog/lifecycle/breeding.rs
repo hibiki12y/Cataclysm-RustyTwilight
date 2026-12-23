@@ -2,9 +2,9 @@
 //! species and the rules that need no world.
 use super::super::food::duration;
 use crate::random::Random;
-use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const DAY: u64 = 86_400;
 const SEASONS: [&str; 4] = ["SPRING", "SUMMER", "AUTUMN", "WINTER"];
@@ -21,46 +21,74 @@ pub(crate) struct Breeding {
     pub(crate) monster: Option<String>,
     pub(crate) egg: Option<String>,
     pub(crate) seasons: Vec<String>,
+    /// The members of rows along the inheritance that could not be read.
+    #[serde(skip)]
+    pub(crate) left_out: BTreeSet<String>,
 }
 
-fn id(value: Option<&Value>, key: &str) -> Result<Option<Option<String>>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let text = value.as_str().with_context(|| format!("invalid {key}"))?;
-    Ok(Some(
-        (!matches!(text, "" | "null" | "mon_null")).then(|| text.to_owned()),
-    ))
+/// The id that a member names, or nothing for BN's null ids.
+fn id(value: &Value) -> Option<Option<String>> {
+    let text = value.as_str()?;
+    Some((!matches!(text, "" | "null" | "mon_null")).then(|| text.to_owned()))
+}
+
+/// JsonIn::get_int: any number, without its fraction.
+fn whole(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| Some(value.as_f64()? as i64))
 }
 
 impl Breeding {
-    pub(super) fn apply(&mut self, row: &Value) -> Result<()> {
+    /// A campaign of an earlier release loads its mods before its save, and
+    /// that release read none of these members. So one that cannot be read
+    /// keeps its earlier value and is named in `left_out`.
+    pub(super) fn apply(&mut self, row: &Value) {
+        let mut unread = Vec::new();
         if let Some(rule) = row.get("reproduction") {
             if let Some(n) = rule.get("baby_count") {
                 // BN starts at -1 and reports a count below one as an error.
-                let n = n.as_i64().context("invalid baby_count")?;
-                self.count = n.clamp(0, i64::from(u16::MAX)) as u32;
+                match whole(n) {
+                    Some(n) => self.count = n.clamp(0, i64::from(u16::MAX)) as u32,
+                    None => unread.push("reproduction.baby_count"),
+                }
             }
             if let Some(timer) = rule.get("baby_timer") {
-                let seconds = match timer.as_i64() {
-                    Some(days) => days.checked_mul(DAY as i64),
-                    None => duration(timer),
+                let seconds = if timer.is_number() {
+                    whole(timer).and_then(|days| days.checked_mul(DAY as i64))
+                } else {
+                    duration(timer)
                 };
                 // BN only reports a time that is not positive; it never breeds.
-                self.seconds = u64::try_from(seconds.context("invalid baby_timer")?).ok();
+                match seconds {
+                    Some(seconds) => self.seconds = u64::try_from(seconds).ok(),
+                    None => unread.push("reproduction.baby_timer"),
+                }
             }
-            if let Some(monster) = id(rule.get("baby_monster"), "baby_monster")? {
-                self.monster = monster;
+            if let Some(value) = rule.get("baby_monster") {
+                match id(value) {
+                    Some(monster) => self.monster = monster,
+                    None => unread.push("reproduction.baby_monster"),
+                }
             }
-            if let Some(egg) = id(rule.get("baby_egg"), "baby_egg")? {
-                self.egg = egg;
+            if let Some(value) = rule.get("baby_egg") {
+                match id(value) {
+                    Some(egg) => self.egg = egg,
+                    None => unread.push("reproduction.baby_egg"),
+                }
             }
             self.reproduces = true;
         }
         if let Some(flags) = row.get("baby_flags") {
-            self.seasons = serde_json::from_value(flags.clone()).context("invalid baby_flags")?;
+            match serde_json::from_value(flags.clone()) {
+                Ok(seasons) => self.seasons = seasons,
+                Err(_) => unread.push("baby_flags"),
+            }
         }
-        Ok(())
+        if !unread.is_empty() {
+            let owner = row["id"].as_str().or_else(|| row["abstract"].as_str());
+            let owner = owner.unwrap_or("monster");
+            self.left_out
+                .extend(unread.iter().map(|member| format!("{owner}: {member}")));
+        }
     }
 
     /// The species keeps a date of its next offspring. NO_BREED species do
@@ -158,7 +186,7 @@ mod tests {
     fn read(rows: &[Value]) -> Breeding {
         let mut rule = Breeding::default();
         for row in rows {
-            rule.apply(row).unwrap();
+            rule.apply(row);
         }
         rule
     }
@@ -177,6 +205,24 @@ mod tests {
         assert_eq!(rule.seasons, ["WINTER"]);
         assert!(rule.bears());
         assert!(!read(&[json!({ "baby_flags": [ "WINTER" ] })]).dated());
+    }
+
+    /// JsonIn::get_int takes a fraction or an exponent and drops what is
+    /// below one. A member of another type keeps the value before it.
+    #[test]
+    fn numbers_read_as_bn_and_others_are_left_out() {
+        let rule = read(&[
+            json!({ "id": "a", "reproduction": { "baby_count": 1e1, "baby_timer": 2.5 } }),
+            json!({ "id": "b", "reproduction": { "baby_count": "2", "baby_timer": true },
+                    "baby_flags": 1 }),
+        ]);
+        assert_eq!((rule.count, rule.seconds), (10, Some(2 * DAY)));
+        let named = [
+            "b: baby_flags",
+            "b: reproduction.baby_count",
+            "b: reproduction.baby_timer",
+        ];
+        assert!(rule.left_out.iter().eq(named));
     }
 
     /// The intervals BN measured for a 30-day season: chicken 2 to 5 days,
