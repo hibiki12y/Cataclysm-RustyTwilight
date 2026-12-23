@@ -389,8 +389,8 @@ mod tests {
             count: 1,
             position,
         });
-        let entry = entries(&game).into_iter();
-        let entry = entry.filter(|e| e.shown.job.id == "dismember").next_back();
+        let mut rows = entries(&game).into_iter();
+        let entry = rows.rfind(|e| e.shown.job.id == "dismember");
         let entry = entry.unwrap();
         assert!(entry.shown.plan.is_err(), "a new start must be refused");
         let row = entry.shown.row();
@@ -419,8 +419,8 @@ mod tests {
         let body = world.corpses().next().unwrap().clone();
         let wait = body.revive_at.unwrap() - world.elapsed_moves() - 500;
         world.advance_time(u32::try_from(wait).unwrap()).unwrap();
-        let entry = entries(&game).into_iter();
-        let entry = entry.filter(|e| e.shown.job.id == "dismember").next_back();
+        let mut rows = entries(&game).into_iter();
+        let entry = rows.rfind(|e| e.shown.job.id == "dismember");
         choose(&mut game, entry.unwrap().shown.row(), &Deed::Act('.')).unwrap();
         let world = &game.mission.world;
         assert_eq!(world.corpses().count(), 0, "the zombie did not rise");
