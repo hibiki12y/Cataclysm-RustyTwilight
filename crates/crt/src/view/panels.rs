@@ -309,6 +309,14 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     };
     let indent = |text: String| format!(" {text}");
     let chosen = list.rows.iter().position(|row| row.selected);
+    let sizes = columns(&list.rows, width.saturating_sub(4));
+    // A chosen row that is cut is written out again, so that similar names
+    // can be told apart.
+    let full = chosen.map(|i| &list.rows[i].cells).filter(|cells| {
+        let mut both = cells.iter().zip(&sizes);
+        both.any(|(cell, &size)| cell.width() > size)
+    });
+    let full = full.map_or(Vec::new(), |cells| wrap(&cells.join(" · "), width));
     let mut detail = chosen.map_or(Vec::new(), |i| wrap(&list.rows[i].detail, width));
     detail.retain(|line| !line.is_empty());
     detail.truncate(3);
@@ -347,13 +355,12 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             .collect()
     };
     let room = usize::from(rows)
-        .saturating_sub(1 + detail.len() + below.len())
+        .saturating_sub(1 + full.len() + detail.len() + below.len())
         .max(1);
     let start = chosen
         .unwrap_or(0)
         .saturating_sub(room / 2)
         .min(list.rows.len().saturating_sub(room));
-    let sizes = columns(&list.rows, width.saturating_sub(4));
     let entry = |row: &PanelRow| {
         let mut text = String::from(if row.selected { "  > " } else { "    " });
         for (cell, &size) in row.cells.iter().zip(&sizes) {
@@ -378,6 +385,10 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     let entries = list.rows.iter().skip(start).take(room).map(entry);
     std::iter::once(text_row(heading(list, width)))
         .chain(entries)
+        .chain(
+            full.into_iter()
+                .map(|d| text_row(line(indent(d), Some(PALE)))),
+        )
         .chain(
             detail
                 .into_iter()
@@ -466,5 +477,35 @@ impl View {
                 " Time is paused while you choose.   P save   Q quit",
             ),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two names that differ only at the end look the same once they are cut.
+    /// The chosen row is then written out under the list. A row that fits is
+    /// not repeated.
+    #[test]
+    fn a_cut_row_is_written_out_in_full() {
+        let text = |name: &str| {
+            let mut list = ListPanel::new("sample", "Sample");
+            let mut row = PanelRow::new(1, ["A creature with a long name", name]);
+            row.selected = true;
+            list.rows.push(row);
+            let shown = rows(&list, 56, 17);
+            shown
+                .iter()
+                .map(|row| plain(&row.line))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let long = "Attach leash: #4 short rope of hemp";
+        let cut = text(long);
+        assert!(cut.contains('…'), "{cut}");
+        let joined = cut.replace("\n ", " ");
+        assert!(joined.contains(long), "{cut}");
+        assert_eq!(text("Play").matches("Play").count(), 1);
     }
 }
