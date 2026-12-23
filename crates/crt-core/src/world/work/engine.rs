@@ -734,7 +734,7 @@ impl World<'_> {
         } else if job.interruption != Interruption::Ignore && trial.hurt_since(watch) {
             Ending::disturbed()
         } else {
-            trial.work_on(job, &mut work, budget, &mut report)?
+            trial.run_job(job, &mut work, budget, &mut report)?
         };
         report.end = ending.end.clone();
         if ending.keep && trial.hp > 0 {
@@ -776,7 +776,7 @@ impl World<'_> {
 
     /// The loop of the survivor: a step of the clock, the work of that step,
     /// its turns, the dangers and at last the effect.
-    fn work_on(
+    fn run_job(
         &mut self,
         job: &'static Job,
         work: &mut Work,
