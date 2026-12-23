@@ -418,9 +418,11 @@ impl World<'_> {
         for item in self.map.catalog().item_definitions() {
             fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
         }
-        // What a resident dodges with is not part of the class record.
+        // What a resident dodges with is not part of the class record. A
+        // class without rules of its own for it adds nothing.
         if self.in_wave(super::gates::COMBAT_LINE_OF_FIRE) {
-            for (id, class) in data.classes() {
+            let own = |class: &data::Class| !class.dexterity.plain() || !class.teacher.plain();
+            for (id, class) in data.classes().iter().filter(|(_, class)| own(class)) {
                 fingerprint.record(&(id, &class.dexterity, &class.teacher))?;
             }
         }

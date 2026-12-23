@@ -19,6 +19,10 @@ impl Dexterity {
         Self::Class(Distribution::read(&row["bonus_dex"]))
     }
 
+    pub(super) fn plain(&self) -> bool {
+        matches!(self, Self::Class(None))
+    }
+
     /// BN rolls `dice(4, 3)` and adds the bonus of the class. The roll comes
     /// from its own seed, so it is the same at every call and after a reload.
     fn value(&self, seed: u64) -> i32 {

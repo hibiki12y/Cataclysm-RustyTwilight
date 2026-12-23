@@ -67,6 +67,14 @@ pub(super) struct Teacher {
 }
 
 impl Teacher {
+    /// A class that teaches no skill and no style of its own.
+    pub(super) fn plain(&self) -> bool {
+        self.levels.is_empty()
+            && self.bonus.is_empty()
+            && self.saved.is_none()
+            && self.styles.is_empty()
+    }
+
     pub(super) fn saved(levels: BTreeMap<String, u8>, styles: Vec<String>) -> Self {
         Self {
             saved: Some(levels),
