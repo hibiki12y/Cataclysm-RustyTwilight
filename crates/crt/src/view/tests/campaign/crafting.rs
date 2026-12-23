@@ -928,7 +928,12 @@ fn dusty_status_survives_a_reload_and_forged_reports_do_not_load() {
     consumption.implant_j = 1;
     assert!(load_again(&used).is_err());
     // The same report beside the game in which the pistol is still dusty.
+    // A turn of waiting pays for the moves that the report claims.
     let mut early = Session::new(game.mission.clone());
+    early.replay(".").unwrap();
+    early.mission.last = None;
+    early.mission.clear_work_reports();
+    assert!(load_again(&early).is_ok());
     early.mission.campaign.as_mut().unwrap().work_report = true_report;
     assert!(load_again(&early).is_err());
 }
