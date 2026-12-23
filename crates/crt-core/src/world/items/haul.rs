@@ -502,6 +502,43 @@ mod tests {
         assert_eq!(w.instances().count(), 0);
     }
 
+    /// Rounds that join a stack on a neighbor have spilled, not come along.
+    #[test]
+    fn rounds_that_merge_next_door_count_as_spilled() {
+        // The window frame of the survivor takes nothing, the floor does.
+        let mut w = world(".w", json!({"w":"t_window_frame"}));
+        w.place_item_by_id(Point { x: 0, y: 0 }, "9mm", 1).unwrap();
+        let pack = under(&mut w, "9mm", 1);
+        w.settle_hauled(pack);
+        let report = w.haul_report().unwrap();
+        assert_eq!((report.moved, report.spilled), (0, 1));
+    }
+
+    /// An interruption on the landing leaves the rest of the pile on the floor
+    /// that was left, and the report counts it.
+    #[test]
+    fn an_interrupted_crossing_leaves_the_rest_of_the_pile() {
+        let mut w = world("....", json!({}));
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        for _ in 0..3 {
+            under(&mut w, "rock", 1);
+        }
+        assert!(w.toggle_haul().unwrap());
+        let cellar = world("....", json!({}));
+        w.enter_zone_at("cellar", Some(cellar), HERE).unwrap();
+        let symptoms = crate::world::EffectSymptoms::new(1, 0, 0);
+        let mut raw = serde_json::to_value(symptoms).unwrap();
+        raw["pending_sleep_seconds"] = json!(60);
+        raw["last_sleep_turn"] = json!(1);
+        w.needs.as_mut().unwrap().effect_symptoms = Some(serde_json::from_value(raw).unwrap());
+        w.advance_travel(100).unwrap();
+        let report = w.haul_report().unwrap();
+        assert_eq!((report.moved, report.left), (1, 2));
+        assert_eq!(w.instances().count(), 1);
+        w.snapshot().unwrap();
+    }
+
     /// A survivor who is about to pass out stops the clock after each slice.
     /// The time of an item that has moved is still paid in full.
     #[test]
