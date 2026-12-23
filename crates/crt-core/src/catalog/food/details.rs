@@ -326,6 +326,11 @@ impl Nutrition {
             }
         }
         vitamins.retain(|_, n| *n != 0);
+        // BN tests the finalized materials of the type.
+        let inedible = materials.iter().any(|id| {
+            let material = self.materials.get(id);
+            material.is_some_and(|m| m.edible != Some(true))
+        });
         let taste: i32 = def.flags.iter().filter_map(|f| self.tastes.get(f)).sum();
         Some(FoodDetails {
             category: slot.category.clone(),
@@ -338,10 +343,7 @@ impl Nutrition {
             materials,
             vitamins,
             allergens,
-            inedible: def.materials.iter().any(|id| {
-                let material = self.materials.get(id);
-                material.is_some_and(|m| m.edible != Some(true))
-            }),
+            inedible,
         })
     }
 }
