@@ -505,8 +505,6 @@ impl World<'_> {
         Ok(())
     }
 
-    /// The move cost of a square on this map that nobody stands in, or `None`
-    /// if the vehicle would hit something there.
     /// Nobody can walk into a vehicle whose engine runs. Whoever stands in
     /// it must leave before it starts, else it would collide with him.
     fn ensure_nobody_stands_in(&self, v: &Vehicle) -> Result<()> {
@@ -523,6 +521,8 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The move cost of a square on this map that nobody stands in, or `None`
+    /// if the vehicle would hit something there.
     pub(super) fn open_square(&self, v: &Vehicle, at: Point) -> Option<u16> {
         let taken = self
             .npc_at(at)

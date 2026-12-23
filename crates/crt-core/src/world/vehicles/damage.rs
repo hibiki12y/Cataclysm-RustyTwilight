@@ -198,9 +198,9 @@ impl World<'_> {
     /// as BN `vehicle::damage` does with an aimed blow. Working armor on the
     /// mount takes the full blow and spares the rest, but nothing on the roof.
     /// A blow aimed at the armor itself meets it twice, as in BN. Lights,
-    /// coolers, sight and the engine follow at once. Unlike in BN, a closed
-    /// door does not take a blow aimed at its `DOOR_MOTOR`, because doors have
-    /// no state here yet.
+    /// coolers, sight and the engine follow at once. A blow aimed at a
+    /// `DOOR_MOTOR` lands on the closed door of its mount, as in BN, in the
+    /// waves that have vehicle doors.
     ///
     /// Returns what broke. While a vehicle action is under way, for example
     /// for a monster that explodes under the wheels, the blow lands at the end

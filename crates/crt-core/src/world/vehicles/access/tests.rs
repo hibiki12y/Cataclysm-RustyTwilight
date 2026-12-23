@@ -22,7 +22,7 @@ fn cab() -> VehicleCatalog {
     };
     let mount = |x: i16, y: i16, parts: &[&str]| json!({"x":x,"y":y,"parts":parts});
     let mut mounts = vec![
-        mount(0, 0, &["f", "seat"]),
+        mount(0, 0, &["f", "seat", "pedals"]),
         mount(0, 1, &["f", "door"]),
     ];
     for (x, y) in [(-1, 0), (1, 0), (0, -1), (-1, 1), (1, 1), (-1, -1), (1, -1)] {
@@ -33,6 +33,8 @@ fn cab() -> VehicleCatalog {
         part("seat", "center", &["SEAT", "BOARDABLE", "CONTROLS"]),
         part("door", "center", &["OBSTACLE", "OPENABLE", "BOARDABLE"]),
         part("board", "center", &["OBSTACLE"]),
+        json!({"type":"vehicle_part","id":"pedals","item":"steel_chunk","location":"engine_block",
+            "symbol":"+","durability":100,"flags":["ENGINE"],"power":1,"fuels":["muscle"]}),
         json!({"type":"vehicle","id":"cab","name":"cab","parts":mounts}),
     ];
     VehicleCatalog::from_json(&json!(rows).to_string()).unwrap()
@@ -91,6 +93,23 @@ fn creatures_on_a_door_or_a_seat_are_refused() {
         "someone is in the driver's seat"
     );
     assert!(w.boarded_vehicle().is_none());
+
+    // From the seat, the engine does not start while somebody is in the door.
+    w.zombies.clear();
+    for _ in 0..2 {
+        assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    }
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Board)
+        .unwrap();
+    monster_on(&mut w, DOOR);
+    let refusal = w.vehicle_action(1, crate::vehicles::VehicleAction::Start);
+    assert_eq!(
+        refusal.unwrap_err().to_string(),
+        "someone is standing in the vehicle"
+    );
+    w.zombies.clear();
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Start)
+        .unwrap();
 }
 
 /// No trap under a vehicle goes off beneath somebody on foot in it, and the

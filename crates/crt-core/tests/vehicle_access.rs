@@ -99,6 +99,8 @@ fn garage() -> &'static VehicleCatalog {
                 ]
             ),
             car("porch", vec![mount(0, 1, &[frame, "t_glass"])]),
+            part("t_motor", "on_cargo", &["DOOR_MOTOR"]),
+            car("motored", vec![mount(0, 0, &[frame, "t_glass", "t_motor"])]),
         ]);
         VehicleCatalog::from_json(&rows.to_string()).unwrap()
     })
@@ -311,7 +313,7 @@ fn a_parked_car_is_walked_through_and_a_running_one_is_not() {
 }
 
 /// A slanted vehicle has no gap between two closed mounts, for a step, a bump
-/// attack or a reach of nobody else. A diagonal between two empty squares past
+/// attack or a spear. A diagonal between two empty squares past
 /// the same boards stays free. Why: BN's `check_rotated_intervening`.
 #[test]
 fn slanted_walls_close_diagonals() {
@@ -589,4 +591,29 @@ fn rider_save(animal: &str) -> BnSave {
     let save = BnSave::load_world(&dir.join("test.sav"), data()).unwrap();
     fs::remove_dir_all(&dir).unwrap();
     save
+}
+
+/// A blow at a door motor lands on the closed door of its mount, a broken one
+/// too, and on the motor once the door is open. Why: BN's `vehicle::damage`
+/// lets the closed door shield its motor.
+#[test]
+fn a_closed_door_takes_the_blow_at_its_motor() {
+    let car = || yard(p(10, 9), &[], true, "motored", East);
+    let hp = |w: &World<'_>| {
+        let parts = &w.vehicle(1).unwrap().parts;
+        (parts[1].hp, parts[2].hp)
+    };
+    let blow = |w: &mut World<'_>, amount| {
+        w.damage_vehicle_part(1, 2, DamageType::Bash, amount)
+            .unwrap();
+    };
+    let mut w = car();
+    for _ in 0..2 {
+        blow(&mut w, 500);
+        assert_eq!(hp(&w), (0, 100));
+    }
+    let mut w = car();
+    assert_eq!(w.apply(Action::Open(South)), Outcome::Opened);
+    blow(&mut w, 500);
+    assert_eq!(hp(&w), (100, 0));
 }
