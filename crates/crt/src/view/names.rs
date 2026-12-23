@@ -151,6 +151,10 @@ impl View {
             item.tail
                 .push_str(self.language.text(" 정밀 조정됨", " accurized"));
         }
+        if world.gun_faulty(id) {
+            item.name
+                .insert_str(0, self.language.text("고장난 ", "faulty "));
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');

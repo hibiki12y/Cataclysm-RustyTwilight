@@ -213,11 +213,14 @@ impl World<'_> {
             })
     }
 
-    /// Rust that took only the accurized level leaves no damage.
+    /// Rust that took only the accurized or reinforced level leaves no
+    /// damage.
     fn spent_accuracy(&self, id: u64, kind: Item) -> bool {
         self.gun_upkeep()
             && !self.garment_reinforced(id)
-            && self.item_definition(kind).is_some_and(|d| d.kind == "GUN")
+            && self
+                .item_definition(kind)
+                .is_some_and(|d| d.kind == "GUN" || d.reinforceable)
     }
 
     /// inventory::rust_iron_items excludes worn and wielded items. Check each

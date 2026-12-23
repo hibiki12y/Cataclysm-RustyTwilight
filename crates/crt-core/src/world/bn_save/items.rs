@@ -354,10 +354,7 @@ impl Inventory<'_> {
         if !wear::upkeep() || !matches!(row.def.kind.as_str(), "GUN" | "GUNMOD") {
             return Ok(());
         }
-        let Some(raw) = row.raw.get("faults") else {
-            return Ok(());
-        };
-        let mut faults = BTreeSet::<String>::deserialize(raw)?;
+        let mut faults = self.row_faults(row)?;
         let recipes = self.data.recipe_catalog()?;
         let found = faults.len();
         faults.retain(|id| recipes.fault(id).is_some());
@@ -384,6 +381,26 @@ impl Inventory<'_> {
         Ok(())
     }
 
+    /// The faults of the item, and of its factory parts, which have no
+    /// identity of their own in CRT. BN gives a gun the faults of its parts.
+    fn row_faults(&self, row: &Row<'_>) -> Result<BTreeSet<String>> {
+        let read = |value: Option<&Value>| match value {
+            Some(raw) => BTreeSet::<String>::deserialize(raw),
+            None => Ok(BTreeSet::new()),
+        };
+        let mut faults = read(row.raw.get("faults"))?;
+        if wear::upkeep() {
+            for child in row.contents {
+                let id = child["typeid"].as_str();
+                let kind = id.and_then(|id| self.data.item_kind(id));
+                if kind.is_some_and(|k| self.integral_part(row, k)) {
+                    faults.extend(read(child.get("faults"))?);
+                }
+            }
+        }
+        Ok(faults)
+    }
+
     /// The selected firing mode, and what past shots left in the barrel.
     fn read_gun_settings(
         &mut self,
@@ -402,12 +419,7 @@ impl Inventory<'_> {
                 }
             }
         }
-        let faults = row
-            .raw
-            .get("faults")
-            .map(BTreeSet::<String>::deserialize)
-            .transpose()?
-            .unwrap_or_default();
+        let faults = self.row_faults(row)?;
         let state = crate::GunCondition {
             dirt: row.vars.number("dirt", "invalid BN gun dirt")?.unwrap_or(0),
             blackpowder: faults.contains("fault_gun_blackpowder"),

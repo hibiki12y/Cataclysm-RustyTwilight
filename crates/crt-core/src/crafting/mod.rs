@@ -4,7 +4,7 @@ mod capabilities;
 pub(crate) use capabilities::quality_edits;
 mod gunsmith;
 pub(crate) use gunsmith::mend;
-pub use gunsmith::{GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep};
+pub use gunsmith::{fault_left, GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep};
 mod instalments;
 mod learning;
 mod maintenance;
@@ -131,6 +131,11 @@ impl RecipeCatalog {
 
     pub fn gun_kit_charges(&self, id: &str) -> Option<u32> {
         self.tools.gun_kits.get(id).copied()
+    }
+
+    /// Whether a cell of this type can power the kit.
+    pub fn gun_kit_takes(&self, kit: &str, cell: &str) -> bool {
+        self.gun_kit_cells(kit).is_some_and(|c| c.contains(cell))
     }
 
     pub(crate) fn gun_kit_cells(&self, id: &str) -> Option<&BTreeSet<String>> {

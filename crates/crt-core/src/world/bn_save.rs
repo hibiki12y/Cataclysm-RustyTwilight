@@ -701,6 +701,11 @@ impl BnSave {
                                 a.fitted || a.size.is_some()
                             })
                             && item.container.is_none())
+                        // A fitted mod has no fine adjustment.
+                        && !item
+                            .gun_mods
+                            .iter()
+                            .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()

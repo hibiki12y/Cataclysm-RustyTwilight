@@ -655,7 +655,8 @@ impl Outfit {
                         && part.shield_side.is_none()
                         && part.gas_mask.is_none()
                         && part.rot_seconds.is_none()
-                        && part.water_poison.is_none(),
+                        && part.water_poison.is_none()
+                        && !part.alterations.is_some_and(|a| a.reinforced),
                     "invalid nested gun modification"
                 );
                 let holder = world.insert_items(kind, 1, None)?;

@@ -1,7 +1,7 @@
 //! Inspect a method and its alternatives without committing any work.
 use super::{fit_name, seconds, Language, Session, View, AMBER, DANGER, MINT, RUST, WATER};
 use crt_core::{
-    crafting::{GunMaintenance, ItemWork, RecipeCatalog},
+    crafting::{fault_left, GunMaintenance, ItemWork, RecipeCatalog},
     World,
 };
 use std::borrow::Cow;
@@ -39,7 +39,7 @@ impl Language {
                     return Cow::Owned(id.clone());
                 };
                 return if done {
-                    Cow::Owned(data.success.replacen("%s", item, 1))
+                    Cow::Owned(data.message(item))
                 } else {
                     Cow::Borrowed(data.name.as_str())
                 };
@@ -48,10 +48,16 @@ impl Language {
     }
 
     /// What a method from the data does, and the faults that it changes.
-    fn fault_effect(self, recipes: &RecipeCatalog, method: &GunMaintenance) -> Option<String> {
+    fn fault_effect(
+        self,
+        recipes: &RecipeCatalog,
+        method: &GunMaintenance,
+        needs_no_lube: bool,
+    ) -> Option<String> {
         let data = recipes.fault_method(method)?;
         let mut text = data.description.clone();
-        if let Some(next) = data.turns_into.as_deref().map(|id| fault_name(recipes, id)) {
+        let left = fault_left(data.turns_into.as_deref(), needs_no_lube);
+        if let Some(next) = left.map(|id| fault_name(recipes, id)) {
             text = format!("{} {next}. {text}", self.text("이후:", "Leaves:"));
         }
         if let Some(other) = data.also_mends.as_deref().map(|id| fault_name(recipes, id)) {
@@ -108,7 +114,11 @@ impl View {
         }
         let service = options[selected].1;
         let custom = matches!(method, GunMaintenance::Other { .. })
-            .then(|| self.language.fault_effect(recipes?, method))
+            .then(|| {
+                let flags = &world.item_definition(target.kind)?.flags;
+                let dry = flags.contains("NEEDS_NO_LUBE");
+                self.language.fault_effect(recipes?, method, dry)
+            })
             .flatten();
         let effect = if let Some(text) = &custom {
             text.as_str()

@@ -624,6 +624,10 @@ impl Session<'_> {
                     .context("no gun faults to mend")?
                     .0
                     .clone();
+                // Another gun than the selected tool may not match the search.
+                if self.menu.id != Some(id) {
+                    self.menu.filter.clear();
+                }
                 self.menu.id = Some(id);
                 self.menu.typing_id = false;
                 self.menu.count = None;

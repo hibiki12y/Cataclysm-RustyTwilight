@@ -106,6 +106,11 @@ impl fmt::Display for GunRepairDenial {
 
 impl std::error::Error for GunRepairDenial {}
 
+/// BN `fault::fault_left_on`: what a method leaves on an item.
+pub fn fault_left(turns_into: Option<&str>, needs_no_lube: bool) -> Option<&str> {
+    turns_into.filter(|&next| !(needs_no_lube && next == "fault_gun_unlubricated"))
+}
+
 /// BN `mend_item_finish` on one item. Faults are a set apart from the amount
 /// of dirt, which only the two fouling faults reset.
 pub(crate) fn mend(
@@ -117,7 +122,7 @@ pub(crate) fn mend(
     dirt: &mut u16,
 ) {
     faults.remove(fault);
-    if let Some(next) = turns_into.filter(|&n| !(needs_no_lube && n == "fault_gun_unlubricated")) {
+    if let Some(next) = fault_left(turns_into, needs_no_lube) {
         faults.insert(next.to_owned());
     }
     if let Some(other) = also_mends {

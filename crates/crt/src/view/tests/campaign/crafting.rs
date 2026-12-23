@@ -841,3 +841,90 @@ fn a_cleaning_tool_opens_the_gun_fault_list() {
         &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
     );
 }
+
+/// A forged report must be refused when the game is loaded. `restore_work`
+/// is the check that the checkpoint loader runs on the saved report.
+fn accepts(game: &Session, report: crt_core::crafting::WorkReport) -> bool {
+    let learned = game.mission.learned_recipes().cloned().unwrap_or_default();
+    game.mission
+        .clone()
+        .restore_work(Some(report), &learned)
+        .is_ok()
+}
+
+/// A finished cleaning is forged: onto the cleaning tool, and as the method
+/// that also lubricates.
+#[test]
+fn a_forged_cleaning_report_is_refused() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":1},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","faults":["fault_gun_blackpowder"]},
+        "inv":[{"typeid":"pipe_cleaner"},{"typeid":"screwdriver"},{"typeid":"rag"},
+            {"typeid":"bottle_plastic","contents":[{"typeid":"vinegar","charges":5}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/pipe_cleaner.l").unwrap();
+    shows(&game, &[("흑색화약 세척", "Clean blackpowder")]);
+    game.key('.').unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(report.completed);
+    assert!(accepts(&game, report.clone()));
+    let mut forged = report.clone();
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    forged.item = cleaner.unwrap().id;
+    forged.kind = "pipe_cleaner".into();
+    assert!(!accepts(&game, forged));
+    let mut forged = report;
+    forged.action = crt_core::crafting::ItemWork::Maintain(
+        crt_core::crafting::GunMaintenance::CleanBlackpowderAndLube,
+    );
+    assert!(!accepts(&game, forged));
+}
+
+/// The paid record of a kit repair names a cell that fits and one kit.
+#[test]
+fn a_forged_gun_repair_payment_is_refused() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":2},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000},
+        "inv":[{"typeid":"large_repairkit"},
+            {"typeid":"medium_battery_cell","contents":[{"typeid":"battery","charges":500}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.m").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(accepts(&game, report.clone()));
+    let forgeries: [fn(&mut crt_core::crafting::WorkReport); 6] = [
+        |r| r.consumption.tools[0].id = 0,
+        |r| r.consumption.tools[0].kind = "rag".into(),
+        |r| r.consumption.tools[0].holder = Some(1),
+        |r| r.consumption.reusable.clear(),
+        |r| r.consumption.implant_j = 1,
+        |r| {
+            let holder = r.consumption.tools[0].id;
+            r.consumption.reusable = [holder].into();
+        },
+    ];
+    for (n, forge) in forgeries.iter().enumerate() {
+        let mut forged = report.clone();
+        forge(&mut forged);
+        assert!(!accepts(&game, forged), "forgery {n}");
+    }
+}

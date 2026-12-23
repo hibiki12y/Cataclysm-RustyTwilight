@@ -100,8 +100,15 @@ impl World<'_> {
             })
     }
 
+    /// The condition as it is kept, also for a gun in vehicle cargo or on a
+    /// parked map, which `gun_condition` does not see.
+    fn kept_condition(&self, id: u64) -> Option<GunCondition> {
+        let kept = self.items.ammo.condition.get(&id).copied();
+        kept.filter(|_| self.gun_reliability_enabled())
+    }
+
     fn gun_dirt(&self, id: u64) -> u16 {
-        self.gun_condition(id).map_or_else(
+        self.kept_condition(id).map_or_else(
             || {
                 let vars = self.item_state(id).map(|s| &s.vars);
                 let text = vars.and_then(|v| v.get("dirt"));
@@ -111,13 +118,35 @@ impl World<'_> {
         )
     }
 
+    /// BN puts "faulty" in front of the name of an item with faults, unless
+    /// one of them is silent.
+    pub fn gun_faulty(&self, id: u64) -> bool {
+        if !self.gun_upkeep() {
+            return false;
+        }
+        let faults = self.faults_of(id);
+        let Ok(recipes) = self.map.catalog().recipe_catalog() else {
+            return false;
+        };
+        !faults.is_empty()
+            && !faults
+                .iter()
+                .any(|f| recipes.fault(f).is_some_and(|f| f.silent))
+    }
+
+    /// The most damage that a gun of this type survives, in whole steps.
+    pub fn gun_damage_limit(&self, kind: Item) -> Option<u32> {
+        let def = self.item_definition(kind)?;
+        def.gun_durability.map(|d| d.max_damage)
+    }
+
     /// The own faults of one physical gun or gunmod.
     pub fn faults_of(&self, id: u64) -> BTreeSet<String> {
         let mut faults = self
             .item_state(id)
             .map(|s| s.faults.clone())
             .unwrap_or_default();
-        if let Some(c) = self.gun_condition(id) {
+        if let Some(c) = self.kept_condition(id) {
             let fields = [
                 (c.blackpowder, BLACKPOWDER),
                 (c.unlubricated, UNLUBRICATED),
@@ -419,7 +448,9 @@ impl World<'_> {
         if def.flags.contains("NO_REPAIR") {
             return Err(Denial::NoRepair);
         }
-        if self.garment_reinforced(id) {
+        // A gun whose damage cannot go below 0 is at its best when whole.
+        let whole = self.items.batch(id).map_or(true, |(_, b)| b.damage == 0);
+        if self.garment_reinforced(id) || whole && def.unimprovable {
             return Err(Denial::Best);
         }
         let damage = self.items.batch(id).map_or(0, |(_, b)| b.damage);

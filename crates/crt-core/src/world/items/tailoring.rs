@@ -101,16 +101,16 @@ impl World<'_> {
     }
 
     pub(super) fn valid_alterations(&self, kind: Item, damage: u32, a: Alterations) -> bool {
-        if !self.tailoring_enabled() {
-            return false;
-        }
         let Some(def) = self.item_definition(kind) else {
             return false;
         };
         // An accurized gun. BN needs no material for it, and any gun of a
-        // save may have negative damage.
+        // save may have negative damage. It has no part in the tailoring rules.
         if def.kind == "GUN" && self.gun_upkeep() {
             return damage == 0 && a.reinforced && !a.fitted && a.size.is_none();
+        }
+        if !self.tailoring_enabled() {
+            return false;
         }
         let variable = def.flags.contains("VARSIZE")
             && !def.flags.contains("FIT")

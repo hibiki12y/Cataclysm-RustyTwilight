@@ -3,8 +3,8 @@ use super::{Mission, Phase};
 use anyhow::{ensure, Context, Result};
 use crt_core::{
     crafting::{
-        CraftOutcome, CraftReport, CraftStop, GunRepairResult, GunRepairStep, ItemWork, Recipe,
-        RecipeCatalog, WorkReport,
+        fault_left, CraftOutcome, CraftReport, CraftStop, FaultMethod, GunRepairResult,
+        GunRepairStep, ItemWork, Recipe, RecipeCatalog, WorkReport,
     },
     Direction, Point, World, MOVES_PER_TURN,
 };
@@ -246,8 +246,7 @@ impl<'a> Mission<'a> {
                 };
                 let service = service.context("missing gun service")?;
                 let mended = if let Some(data) = data {
-                    data.turns_into.as_deref() == Some(method.fault())
-                        || !self.world.faults_of(r.item).contains(method.fault())
+                    !r.completed || self.valid_mending(r, method.fault(), data)
                 } else {
                     let condition = self.world.gun_condition(r.item);
                     condition.is_some_and(|state| !method.applies(state))
@@ -459,6 +458,26 @@ impl<'a> Mission<'a> {
         Ok(())
     }
 
+    /// Only a firearm is mended, and the method leaves its effects on it.
+    fn valid_mending(&self, r: &WorkReport, fault: &str, data: &FaultMethod) -> bool {
+        let world = &self.world;
+        let Some(def) = world.map().catalog().item_definition(&r.kind) else {
+            return false;
+        };
+        let also = data.also_mends.as_deref();
+        let dry = def.flags.contains("NEEDS_NO_LUBE");
+        let left = fault_left(data.turns_into.as_deref(), dry);
+        let now = world.faults_of(r.item);
+        let added = left.filter(|&next| Some(next) != also);
+        let fouling = matches!(fault, "fault_gun_dirt" | "fault_gun_blackpowder");
+        def.kind == "GUN"
+            && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")
+            && added.map_or(true, |next| now.contains(next))
+            && also.map_or(true, |other| !now.contains(other))
+            && (added == Some(fault) || !now.contains(fault))
+            && !(fouling && world.gun_condition(r.item).is_some_and(|c| c.dirt > 0))
+    }
+
     /// A kit repair is done at once, but monsters act while its time passes
     /// and can then wear or take the gun.
     fn valid_gun_repair(&self, r: &WorkReport, repair: &GunRepairResult) -> bool {
@@ -479,19 +498,45 @@ impl<'a> Mission<'a> {
                     i64::from(damage) * 1000
                 }
             });
+        let max = world
+            .map()
+            .catalog()
+            .item_kind(&r.kind)
+            .and_then(|kind| world.gun_damage_limit(kind))
+            .map_or(0, |max| i64::from(max) * 1000);
+        // One power holder and one reusable kit, and nothing is used up.
+        let paid = match r.consumption.tools.as_slice() {
+            [t] => {
+                let held = world.instance(t.id);
+                Some(t.count) == cost
+                    && t.id != 0
+                    && t.holder.is_none()
+                    && !t.recoverable
+                    && recipes.gun_kit_takes(&repair.kit, &t.kind)
+                    && held.map_or(true, |it| world.item_id(it.kind) == t.kind)
+            }
+            _ => false,
+        };
+        let kit = r.consumption.reusable.first().is_some_and(|&id| {
+            let held = world.instance(id);
+            id != 0 && held.map_or(true, |it| world.item_id(it.kind) == repair.kit)
+        });
         world.gun_upkeep()
+            && paid
+            && kit
+            && r.consumption.reusable.len() == 1
+            && r.consumption.implant_j == 0
             && def.is_some_and(|d| {
                 d.kind == "GUN"
                     && !d.flags.contains("PRIMITIVE_RANGED_WEAPON")
                     && !d.flags.contains("NO_REPAIR")
             })
-            && (0..=4000).contains(&repair.before)
+            && (0..=max).contains(&i64::from(repair.before))
             && repair.before % 1000 == 0
             && repair.step == GunRepairStep::choose(repair.before)
             && repair.after == repair.step.after(repair.before)
             && now.map_or(true, |d| d >= i64::from(repair.after))
             && r.consumption.components.is_empty()
-            && matches!(r.consumption.tools.as_slice(), [t] if Some(t.count) == cost)
             && r.produced.is_empty()
             && r.learned.is_empty()
             && r.remaining.is_none()

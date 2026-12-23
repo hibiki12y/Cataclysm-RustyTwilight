@@ -276,7 +276,11 @@ impl World<'_> {
                     } else {
                         recipes.gun_service(method)
                     };
+                    // From this wave only a firearm is mended.
+                    let firearm =
+                        def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON");
                     w.maintenance.is_some()
+                        && (firearm || !self.gun_upkeep())
                         && j.tool.is_none()
                         && service.is_some_and(|m| m.moves == j.total)
                 }
@@ -832,6 +836,9 @@ impl World<'_> {
             }
             self.items.worn.remove(id);
             self.items.isolate(id);
+            if self.gun_upkeep() {
+                self.spill_gun(id);
+            }
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");

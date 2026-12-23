@@ -573,6 +573,10 @@ fn modded() -> &'static Catalog {
                 "turns_into":"fault_gun_unlubricated"}
         ]}]);
         std::fs::write(dir.join("zz_test_faults.json"), fault.to_string()).unwrap();
+        // A gun whose damage starts at 0, so nothing can accurize it.
+        let gun = json!([{"type":"GUN","id":"test_plain_rifle","copy-from":"m4a1",
+            "name":{"str":"plain rifle"},"damage_states":[0,6]}]);
+        std::fs::write(dir.join("zz_test_gun.json"), gun.to_string()).unwrap();
         let data = Catalog::load(&dir).unwrap();
         data.recipe_catalog().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
@@ -669,7 +673,12 @@ fn gun_part_faults_stay_on_the_part() {
         let part = |name| json!({"typeid":name,"faults":["test_loose_sight"]});
         let gun = json!({"typeid":"m4a1","contents":{"items":[
             part("red_dot_sight"), part("grip")]}});
-        shop_on(modded(), gun, 3, json!([]))
+        shop_on(
+            modded(),
+            gun,
+            3,
+            json!([{"typeid":"rag"}, {"typeid":"rag"}]),
+        )
     };
     let recipes = modded().recipe_catalog().unwrap();
     let mut w = setup();
@@ -695,6 +704,16 @@ fn gun_part_faults_stay_on_the_part() {
     w.item_work(recipes, id, Maintain(loose())).unwrap();
     assert!(w.faults_of(id).is_empty() && w.faults_of(parts[1]).is_empty());
     assert!(w.faults_of(parts[0]).contains("test_loose_sight"));
+    // A paid method on the gun and both parts takes its material once.
+    let mut w = setup();
+    let rags = |w: &World<'_>| w.instances().filter(|it| it.kind == kind("rag")).count();
+    assert_eq!(rags(&w), 2);
+    let reseat = GunMaintenance::of("test_loose_sight", "reseat");
+    w.item_work(recipes, id, Maintain(reseat)).unwrap();
+    assert_eq!(rags(&w), 1);
+    assert!(parts
+        .iter()
+        .all(|&part| !w.faults_of(part).contains("test_loose_sight")));
 }
 
 /// A cleaning tool opens the list of the wielded gun with a fault, else of the
@@ -798,4 +817,302 @@ fn gun_rust_takes_the_accuracy_and_still_saves() {
         .restore_snapshot(&snapshot, |_| unreachable!())
         .unwrap();
     assert_eq!(saved(&mut resumed), saved(&mut w));
+}
+
+/// A part that BN builds into a gun has no identity in CRT, so its fault is
+/// imported onto the gun, where mending finds it.
+#[test]
+fn gun_built_in_part_faults_reach_the_gun() {
+    let gun = json!({"typeid":"famas","contents":{"items":[
+        {"typeid":"bipod","faults":["fault_gun_clogged"]}]}});
+    let w = shop(gun, 3, json!([]));
+    let id = w.weapon_instance().unwrap();
+    assert!(w.faults_of(id).contains("fault_gun_clogged"));
+}
+
+/// BN writes "faulty" for a fault that is not SILENT, and not when any of
+/// the faults is silent.
+#[test]
+fn gun_faulty_follows_the_silent_flag() {
+    for (faults, faulty) in [
+        (json!(["fault_gun_unlubricated"]), true),
+        (json!(["fault_gun_dirt"]), false),
+        (
+            json!(["fault_gun_unlubricated", "fault_gun_blackpowder"]),
+            false,
+        ),
+        (json!([]), false),
+    ] {
+        let w = shop(json!({"typeid":"m4a1","faults":faults}), 0, json!([]));
+        assert_eq!(
+            w.gun_faulty(w.weapon_instance().unwrap()),
+            faulty,
+            "{faults}"
+        );
+    }
+}
+
+/// A save cannot give a fitted part the fine adjustment of a gun.
+#[test]
+fn gun_fitted_part_cannot_be_accurized() {
+    let gun = json!({"typeid":"m4a1","contents":{"items":[{"typeid":"red_dot_sight"}]}});
+    let raw = native("m4a1", json!([]));
+    let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    row["player"]["weapon"] = gun;
+    let save = BnSave::parse(&format!("# version 30\n{row}"), data()).unwrap();
+    save.validate().unwrap();
+    let mut forged = serde_json::to_value(&save).unwrap();
+    assert!(forge_part(&mut forged), "no fitted part in the import");
+    let forged: BnSave = serde_json::from_value(forged).unwrap();
+    assert!(forged.validate().is_err());
+}
+
+fn forge_part(value: &mut Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            if let Some(part) = map.get_mut("gun_mods").and_then(|m| m.get_mut(0)) {
+                part["alterations"] = json!({"fitted":false,"reinforced":true});
+                return true;
+            }
+            map.values_mut().any(forge_part)
+        }
+        Value::Array(list) => list.iter_mut().any(forge_part),
+        _ => false,
+    }
+}
+
+/// The fine adjustment is no tailoring: a workshop without it accurizes a
+/// gun and reopens the save.
+#[test]
+fn gun_accurizes_without_the_tailoring_rules() {
+    let setup = || {
+        let raw = native("m4a1", json!([]));
+        let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+        row["player"]["skills"] = json!({"mechanics": 8});
+        row["player"]["worn"] = json!([{"typeid":"duffelbag"}]);
+        row["player"]["inv"] = kit("large_repairkit", 500);
+        let save = BnSave::parse(&format!("# version 30\n{row}"), data()).unwrap();
+        let mut w = fresh();
+        w.prepare_advanced_gun_mods().unwrap();
+        w.prepare_burst_fire().unwrap();
+        w.prepare_gun_reliability().unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        w.prepare_gun_maintenance().unwrap();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let mut w = setup();
+    let id = w.weapon_instance().unwrap();
+    w.item_work(recipes(), id, ItemWork::Repair).unwrap();
+    assert!(w.gun_accurized(id));
+    let snapshot = w.snapshot().unwrap();
+    let mut resumed = setup();
+    resumed
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&mut resumed), saved(&mut w));
+}
+
+/// `damage_states` from 0 leaves a whole gun at its best, and its own upper
+/// limit holds.
+#[test]
+fn gun_damage_limits_come_from_the_type() {
+    let gun = json!({"typeid":"test_plain_rifle"});
+    let w = shop_on(modded(), gun, 8, kit("large_repairkit", 500));
+    let id = w.weapon_instance().unwrap();
+    assert_eq!(w.gun_repair_preview(id), Err(GunRepairDenial::Best));
+    let kind = modded().item_kind("test_plain_rifle").unwrap();
+    assert_eq!(w.gun_damage_limit(kind), Some(6));
+}
+
+/// A survivor in the dark takes BN's longer time, and one who is under water
+/// is refused without cost.
+#[test]
+fn gun_kit_repair_heeds_darkness_and_water() {
+    let mut w = shop(m4(3000), 2, kit("large_repairkit", 500));
+    w.enable_senses(crt_core::Calendar::new(0, 0, 30).unwrap())
+        .unwrap();
+    let id = w.weapon_instance().unwrap();
+    let report = w.item_work(recipes(), id, ItemWork::Repair).unwrap();
+    assert!(report.moves >= 3000, "{}", report.moves);
+
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":[".........."],"fill_ter":"t_water_cube"})).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), Point { x: 1, y: 0 }).unwrap();
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    w.prepare_burst_fire().unwrap();
+    w.prepare_gun_reliability().unwrap();
+    w.enable_repair_outcomes(7).unwrap();
+    w.prepare_gun_maintenance().unwrap();
+    let raw = native("m4a1", json!([]));
+    let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    row["player"]["skills"] = json!({"mechanics": 8});
+    let save = BnSave::parse(&format!("# version 30\n{row}"), data()).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w.enable_mobility(5).unwrap();
+    let id = w.weapon_instance().unwrap();
+    assert!(w.oxygen().is_some(), "the survivor is not diving");
+    assert_eq!(w.gun_repair_preview(id), Err(GunRepairDenial::Underwater));
+}
+
+/// Paused mending of a gun that lies on a parked map is saved and reopens.
+#[test]
+fn gun_maintenance_on_a_parked_map_restores() {
+    let elsewhere = || {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        World::new(spec.build(data()).unwrap(), Point { x: 1, y: 0 }).unwrap()
+    };
+    let setup = || {
+        let gun = json!({"typeid":"m4a1","item_vars":{"dirt":"185"}});
+        shop(
+            gun,
+            1,
+            json!([{"typeid":"pipe_cleaner"}, {"typeid":"screwdriver"}, {"typeid":"rag"}]),
+        )
+    };
+    let mut w = setup();
+    let id = w.weapon_instance().unwrap();
+    bottle(&mut w, "vinegar", 4);
+    assert!(matches!(
+        w.apply(crt_core::Action::Drop {
+            id,
+            count: 1,
+            position: Point { x: 1, y: 0 }
+        }),
+        Outcome::Dropped(_)
+    ));
+    w.item_work_for(recipes(), id, Maintain(Clean), 100, &Default::default())
+        .unwrap();
+    w.enter_zone("arsenal", Some(elsewhere())).unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let mut resumed = setup();
+    resumed
+        .restore_snapshot(&snapshot, |_| Ok(elsewhere()))
+        .unwrap();
+    assert_eq!(saved(&mut resumed), saved(&mut w));
+}
+
+/// Reinforced armour that rust takes back to plain saves and reopens.
+#[test]
+fn gun_rust_on_reinforced_armour_still_saves() {
+    let setup = || {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":[".........."],"fill_ter":"t_swater_dp"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.prepare_gun_mods().unwrap();
+        w.prepare_advanced_gun_mods().unwrap();
+        w.prepare_burst_fire().unwrap();
+        w.prepare_gun_reliability().unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        w.enable_tailoring_adjustments().unwrap();
+        w.prepare_gun_maintenance().unwrap();
+        w.prepare_gun_wear().unwrap();
+        let raw = native("m4a1", json!([]));
+        let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+        row["player"]["worn"] = json!([{"typeid":"duffelbag"}]);
+        row["player"]["inv"] = json!([{"typeid":"armguard_metal","damaged":-1000}]);
+        let save = BnSave::parse(&format!("# version 30\n{row}"), data()).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_mobility(5).unwrap();
+        w
+    };
+    let start = setup();
+    let id = carried(&start, "armguard_metal");
+    let mut w = (0..5000)
+        .find_map(|seed| {
+            let mut w = start.clone();
+            w.seed_combat(seed);
+            w.apply(Step(crt_core::Direction::East));
+            w.last_rust().contains(&id).then_some(w)
+        })
+        .expect("a step that rusts the armour");
+    let snapshot = w.snapshot().unwrap();
+    let mut resumed = setup();
+    resumed
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&mut resumed), saved(&mut w));
+}
+
+/// A kit repair that BN botches to destruction is not part of this; a bow or
+/// crossbow that breaks under the ordinary tools drops its bolt first.
+#[test]
+fn gun_destroyed_crossbow_spills_its_bolt() {
+    let setup = |seed| {
+        let raw = native("m4a1", json!([]));
+        let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+        row["player"]["worn"] = json!([{"typeid":"duffelbag"}]);
+        row["player"]["weapon"] = json!({"typeid":"crossbow","damaged":4000,
+            "contents":{"items":[{"typeid":"bolt_wood","charges":1}]}});
+        row["player"]["inv"] = json!([cell("medium_battery_cell", 0), {"typeid":"misc_repairkit",
+            "charges":200}, {"typeid":"splinter","charges":20}]);
+        row["player"]["inv"].as_array_mut().unwrap().remove(0);
+        let save = BnSave::parse(&format!("# version 30\n{row}"), data()).unwrap();
+        let mut w = fresh();
+        w.prepare_advanced_gun_mods().unwrap();
+        w.prepare_burst_fire().unwrap();
+        w.prepare_gun_reliability().unwrap();
+        w.enable_repair_outcomes(seed).unwrap();
+        w.prepare_gun_maintenance().unwrap();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let bolts = |w: &World<'_>| {
+        w.instances()
+            .filter(|it| it.kind == kind("bolt_wood"))
+            .count()
+    };
+    let w = (0..500)
+        .find_map(|seed| {
+            let mut w = setup(seed);
+            let id = w.weapon_instance().unwrap();
+            assert_eq!(bolts(&w), 0);
+            w.item_work(recipes(), id, ItemWork::Repair).unwrap();
+            w.instance(id).is_none().then_some(w)
+        })
+        .expect("a repair that destroys the crossbow");
+    assert_eq!(bolts(&w), 1);
+}
+
+/// A campaign of an earlier release with a paused cleaning opens with data
+/// that has one more fault and more methods, offers what it offered before
+/// and spends the same.
+#[test]
+fn gun_old_workshop_opens_with_more_methods() {
+    let setup = |data: &'static Catalog| {
+        let raw = native("m4a1", json!([]));
+        let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+        row["player"]["skills"] = json!({"mechanics": 1});
+        row["player"]["worn"] = json!([{"typeid":"duffelbag"}]);
+        row["player"]["weapon"]["item_vars"] = json!({"dirt":"185"});
+        row["player"]["inv"] =
+            json!([{"typeid":"pipe_cleaner"}, {"typeid":"screwdriver"}, {"typeid":"rag"}]);
+        let save = BnSave::parse(&format!("# version 30\n{row}"), data).unwrap();
+        let mut import = serde_json::to_value(&save).unwrap();
+        older::rewind(&mut import, "0.209.0");
+        shop_from(data, &serde_json::from_value(import).unwrap())
+    };
+    let mut w = setup(data());
+    let id = w.weapon_instance().unwrap();
+    bottle(&mut w, "vinegar", 4);
+    w.item_work_for(recipes(), id, Maintain(Clean), 100, &Default::default())
+        .unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let mut grown = setup(modded());
+    grown
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    let methods: Vec<_> = grown
+        .gun_maintenance_options(id)
+        .into_iter()
+        .map(|o| o.0)
+        .collect();
+    assert_eq!(methods, [Clean, CleanAndLube]);
+    let recipes = modded().recipe_catalog().unwrap();
+    let report = grown.item_work(recipes, id, Maintain(Clean)).unwrap();
+    assert!(report.completed);
+    assert_eq!(report.consumption.components.len(), 2);
 }

@@ -545,6 +545,30 @@ impl World<'_> {
         Ok(None)
     }
 
+    /// BN `damage_item` spills a destroyed weapon: the magazine, the loaded
+    /// rounds and the fitted mods fall where the weapon was.
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+        let Some((_, batch)) = self.items.batch(weapon) else {
+            return;
+        };
+        let place = batch.position.or(Some(self.player));
+        let rounds = self.items.ammo.loads.remove(&weapon);
+        let magazine = self.items.ammo.installed.remove(&weapon);
+        let mods = self.items.ammo.mods.remove(&weapon);
+        for mut part in magazine.into_iter().chain(mods.into_iter().flatten()) {
+            part.batch.position = place;
+            self.items.batches.insert(part.id, part.batch);
+            self.items
+                .add_ground(place.expect("a square"), part.batch.kind, 1);
+        }
+        if let Some(load) = rounds {
+            let id = self
+                .insert_items(load.ammo, 1, place)
+                .expect("spilled rounds have room on the ground");
+            self.items.portions.insert(id, load.rounds);
+        }
+    }
+
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {
         let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;

@@ -112,6 +112,8 @@ pub struct GunService {
 pub struct Fault {
     pub name: String,
     pub description: String,
+    /// BN's flag `SILENT`: no "faulty" in front of the name of the item.
+    pub silent: bool,
     /// By method id. A bad method is absent, see `RecipeCatalog::fault_errors`.
     pub methods: BTreeMap<String, FaultMethod>,
 }
@@ -120,11 +122,22 @@ pub struct Fault {
 pub struct FaultMethod {
     pub name: String,
     pub description: String,
-    /// BN's message with one `%s` for the name of the item.
+    /// BN's message. `%s` or `%1$s` stands for the name of the item.
     pub success: String,
     pub service: GunService,
     pub turns_into: Option<String>,
     pub also_mends: Option<String>,
+}
+
+impl FaultMethod {
+    /// The message for the mended item. As in BN, the name may be left out.
+    pub fn message(&self, item: &str) -> String {
+        let parts = self.success.split("%%").map(|part| {
+            let part = part.replace("%1$s", item);
+            part.replacen("%s", item, 1)
+        });
+        parts.collect::<Vec<_>>().join("%")
+    }
 }
 
 const UNLUBRICATED: &str = "fault_gun_unlubricated";
@@ -172,8 +185,22 @@ impl RecipeCatalog {
     /// Fill the table of every fault. `inline` has the requirement objects
     /// that BN registers under their method ids: the last one wins.
     pub(super) fn load_faults(&mut self, rows: Vec<Value>, inline: &BTreeMap<String, Value>) {
+        // BN registers an inline object with the other requirements, so a
+        // `LIST` finds it too. Recipes keep the released tables.
+        let released = (self.raw.clone(), self.requirements.clone());
+        for (id, object) in inline {
+            self.raw.insert(id.clone(), object.clone());
+        }
+        for (id, object) in inline {
+            match self.resolve(object) {
+                Ok(needs) => self.requirements.insert(id.clone(), needs),
+                Err(_) => self.requirements.remove(id),
+            };
+        }
+        // Only records that are kept can be named by a method.
         let ids: BTreeSet<String> = rows
             .iter()
+            .filter(|r| text(&r["name"]).is_some() && text(&r["description"]).is_some())
             .filter_map(|r| r["id"].as_str().map(str::to_owned))
             .collect();
         for row in rows {
@@ -194,6 +221,8 @@ impl RecipeCatalog {
             let mut fault = Fault {
                 name,
                 description,
+                silent: crate::catalog::string_set(&row["flags"])
+                    .is_ok_and(|flags| flags.contains("SILENT")),
                 methods: BTreeMap::new(),
             };
             for method in row["mending_methods"].as_array().into_iter().flatten() {
@@ -202,7 +231,7 @@ impl RecipeCatalog {
                 if fault.methods.contains_key(key) {
                     continue;
                 }
-                match self.read_method(&fault, method, inline, &ids) {
+                match self.read_method(&fault, method, &ids) {
                     Ok(read) => {
                         fault.methods.insert(key.to_owned(), read);
                     }
@@ -214,13 +243,13 @@ impl RecipeCatalog {
             }
             self.faults.insert(id.to_owned(), fault);
         }
+        (self.raw, self.requirements) = released;
     }
 
     fn read_method(
         &self,
         fault: &Fault,
         row: &Value,
-        inline: &BTreeMap<String, Value>,
         faults: &BTreeSet<String>,
     ) -> Result<FaultMethod> {
         row["id"]
@@ -228,18 +257,10 @@ impl RecipeCatalog {
             .filter(|id| !id.is_empty())
             .context("missing method id")?;
         let success = text(&row["success_msg"]).context("missing success message")?;
-        ensure!(
-            success.matches("%s").count() == 1,
-            "invalid success message"
-        );
         let requirement = |id: &str| -> Result<Requirements> {
-            match inline.get(id) {
-                Some(object) => self.resolve(object),
-                None => self
-                    .requirements(id)
-                    .cloned()
-                    .context("unknown maintenance requirement"),
-            }
+            self.requirements(id)
+                .cloned()
+                .context("unknown maintenance requirement")
         };
         let requirements = match &row["requirements"] {
             Value::Null => Requirements {
@@ -423,5 +444,48 @@ mod tests {
             other
         );
         assert_ne!(other, six);
+    }
+
+    /// BN asks only for a message, and `%s` may be numbered or missing.
+    /// `LIST` reaches the inline requirement of another method, and a method
+    /// cannot name a fault that was left out.
+    #[test]
+    fn messages_lists_and_dropped_faults() {
+        let message = |text: &str| {
+            FaultMethod {
+                name: String::new(),
+                description: String::new(),
+                success: text.into(),
+                service: GunService {
+                    moves: 1,
+                    skills: BTreeMap::new(),
+                    requirements: Requirements::default(),
+                    turns_unlubricated: false,
+                    also_lubricates: false,
+                },
+                turns_into: None,
+                also_mends: None,
+            }
+            .message("gun")
+        };
+        assert_eq!(message("Done."), "Done.");
+        assert_eq!(message("You fix the %1$s."), "You fix the gun.");
+        assert_eq!(message("100%% fixed: %s"), "100% fixed: gun");
+        let mut base = method("base", json!(1));
+        base["requirements"] = json!({"components":[[["rag",2]]]});
+        base["success_msg"] = json!("Tight.");
+        let mut listed = method("listed", json!(1));
+        listed["requirements"] = json!({"components":[[["base",1,"LIST"]]]});
+        let mut into = method("into", json!(1));
+        into["turns_into"] = json!("unnamed");
+        let data = catalog(json!([
+            {"type":"fault","id":"test_a","name":"n","description":"d",
+             "mending_methods":[base, listed, into]},
+            {"type":"fault","id":"unnamed"},
+        ]));
+        let methods = &data.fault("test_a").unwrap().methods;
+        assert_eq!(methods.keys().collect::<Vec<_>>(), ["base", "listed"]);
+        let need = &methods["listed"].service.requirements.components[0][0];
+        assert_eq!((need.id.as_str(), need.count), ("rag", 2));
     }
 }
