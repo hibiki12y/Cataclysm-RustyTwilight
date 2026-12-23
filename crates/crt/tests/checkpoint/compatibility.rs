@@ -760,7 +760,9 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     fs::remove_dir_all(dir).unwrap();
     let moved = crt.replay(&["--load", SAVE, "--replay", "d", "--save", "moved.json"]);
     assert_eq!(moved["fields"], json!({"fd_fire":2,"fd_smoke":1}));
-    assert_eq!(moved["field_ages"], json!({"fd_fire":-13,"fd_smoke":15}));
+    // The fire burns by the second: this one gets 10 per level and 1 older on
+    // its wooden floor, and smoke still ages by the minute.
+    assert_eq!(moved["field_ages"], json!({"fd_fire":8,"fd_smoke":15}));
     assert_eq!(moved["grid"]["stored_kj"], 734);
     assert_eq!(
         direct,
