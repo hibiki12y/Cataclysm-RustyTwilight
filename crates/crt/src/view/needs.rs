@@ -159,16 +159,23 @@ impl View {
             condition.push_str(&format!("   {} {}s", tr("포만", "Full"), n.bloated_seconds));
         }
         let color = if n.ill() { DANGER } else { MINT };
-        let mut rows = vec![
-            self.paint(WATER, line(&self.needs_summary(n))),
-            line(&format!(
-                "{} {} kcal   {} {}m{}",
+        let stage = self.debt_stage(n, world);
+        let digesting = |debt: &str| {
+            format!(
+                "{} {} kcal   {debt} {}m{stage}",
                 tr("소화 중", "Digesting"),
                 n.stomach_kcal,
-                tr("수면 부족", "Sleep debt"),
                 n.sleep_deprivation,
-                self.debt_stage(n, world)
-            )),
+            )
+        };
+        let mut digest = digesting(tr("수면 부족", "Sleep debt"));
+        // The cost of the debt must not be cut off the narrow screen.
+        if digest.width() > width {
+            digest = digesting(tr("수면 부족", "Debt")).replacen("   ", "  ", 1);
+        }
+        let mut rows = vec![
+            self.paint(WATER, line(&self.needs_summary(n))),
+            line(&digest),
             line(&format!(
                 "{} {:+}   {} {:+}   {} {}",
                 tr("건강", "Health"),

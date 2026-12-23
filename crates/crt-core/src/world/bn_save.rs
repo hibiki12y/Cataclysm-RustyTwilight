@@ -15,12 +15,28 @@ mod lua_state;
 pub(super) mod modifiers;
 pub(super) use actors::BODY;
 
+/// The calorie limit of the inborn and gained mutations of an import.
+fn trait_limit(
+    data: &Catalog,
+    traits: &std::collections::BTreeSet<String>,
+    progress: Option<&progress::Progress>,
+) -> i32 {
+    super::sleep::capacity(
+        traits
+            .iter()
+            .map(String::as_str)
+            .chain(progress.into_iter().flat_map(|p| p.mutation_ids()))
+            .filter_map(|id| data.mutation(id))
+            .map(|m| m.traits.values.kcal_scale),
+    )
+}
+
 /// Seconds left of the cough that halves the recovery in sleep.
 fn coughing(effects: &Value) -> Result<Option<u64>> {
     let mut left = None;
     actors::read_effects(effects, true, |id, _, seconds, _, _| {
         if id == "recently_coughed" && seconds > 0 {
-            left = Some(u64::from(seconds).min(10_000_000));
+            left = Some(u64::from(seconds).min(super::sleep::COUGH_LONGEST));
         }
         Ok(())
     })?;
@@ -508,15 +524,7 @@ impl BnSave {
             (0..=1_000_000).contains(&stomach),
             "invalid stomach calories"
         );
-        let limit = super::sleep::capacity(
-            profile
-                .traits
-                .iter()
-                .map(String::as_str)
-                .chain(progress.iter().flat_map(|p| p.mutation_ids()))
-                .filter_map(|id| data.mutation(id))
-                .map(|m| m.traits.values.kcal_scale),
-        );
+        let limit = trait_limit(data, &profile.traits, progress.as_ref());
         let cough_until = coughing(&player.effects)?;
         if stored > limit
             || player.fatigue < 0
@@ -1179,6 +1187,23 @@ impl World<'_> {
         let injuries = next.injuries.as_mut().expect("equipped");
         injuries.import_health(save.health, save.pain);
         next.hp = injuries.restore_health(survivor.strength, next.map.catalog().injury_rules())?;
+        // A normalized import may have been edited: never repair it silently.
+        if next.in_wave(crate::world::gates::SM_SLEEP) {
+            let limit = trait_limit(
+                next.map.catalog(),
+                &save.profile.traits,
+                save.progress.as_ref(),
+            );
+            ensure!(
+                save.kcal_limit.unwrap_or(super::needs::CAPACITY) == limit,
+                "invalid imported BN calorie limit"
+            );
+        } else {
+            ensure!(
+                save.kcal_limit.is_none() && save.next_try.is_none() && save.cough_until.is_none(),
+                "BN sleep state from a newer rule"
+            );
+        }
         let needs = next.needs.as_mut().expect("enabled");
         // The limit of the traits follows once they are there.
         needs.healthy_kcal = save.kcal_limit.unwrap_or(super::needs::CAPACITY);

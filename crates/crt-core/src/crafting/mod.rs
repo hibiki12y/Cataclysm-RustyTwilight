@@ -277,6 +277,16 @@ impl RecipeCatalog {
     pub fn quality(&self, item: &str, quality: &str) -> Option<i16> {
         self.tools.qualities.get(item)?.get(quality).copied()
     }
+    /// Every item with the quality, in the order of the ids.
+    pub(crate) fn with_quality<'a>(
+        &'a self,
+        quality: &'a str,
+    ) -> impl Iterator<Item = (&'a str, i16)> {
+        self.tools
+            .qualities
+            .iter()
+            .filter_map(move |(id, all)| Some((id.as_str(), *all.get(quality)?)))
+    }
     pub fn batteries(&self, tool: &str) -> Option<&BTreeSet<String>> {
         self.tools.batteries.get(tool)
     }

@@ -141,6 +141,7 @@ impl World<'_> {
             && self.has_mutation("M_SKIN3")
             && self.in_sleep_state()
             && self.on_fungus()
+            || self.sleep_rules() && self.deafness().is_some_and(|d| d.total())
             || self.has_mutation("DEAF")
             || self.wears("DEAF")
             || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")

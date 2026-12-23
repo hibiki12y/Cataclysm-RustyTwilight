@@ -901,7 +901,11 @@ impl<'a> World<'a> {
         }
     }
 
-    pub(super) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+    pub(in crate::world) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+        // BN `get_dodge` is 0 in the sleep state.
+        if self.sleep_rules() && self.in_sleep_state() {
+            return 0.0;
+        }
         let survivor = self.spell_survivor().expect("combat survivor");
         // A mounted survivor takes the ordinary dodge roll. Apply the
         // rider penalty before low stamina and repeated dodge reductions.
@@ -1008,7 +1012,11 @@ impl<'a> World<'a> {
         // BN rolls monster damage even when the attack misses.
         let bash = self.roll_melee_dice(stats);
         if report.result != HitResult::Hit {
-            let dodged = !hits_mount && report.result == HitResult::Dodge;
+            // A roll of zero against no dodge reads as a dodge; a sleeper
+            // still makes no move of it.
+            let dodged = !hits_mount
+                && report.result == HitResult::Dodge
+                && !(self.sleep_rules() && self.in_sleep_state());
             self.combat_state().record(report);
             if dodged {
                 self.trigger_buffs(BuffEvent::Dodge, now, now);

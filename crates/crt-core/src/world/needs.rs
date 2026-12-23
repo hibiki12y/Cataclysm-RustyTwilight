@@ -130,7 +130,12 @@ impl Needs {
         }
     }
 
+    /// A resident has no traits and does not sleep by these rules.
     pub(super) fn validate(&self, hp: u16) -> Result<()> {
+        ensure!(
+            self.healthy_kcal == CAPACITY && self.sleep.is_empty() && self.sleep_data.is_none(),
+            "invalid survival needs of a resident"
+        );
         self.validate_patient(hp, false, false, 0)
     }
 

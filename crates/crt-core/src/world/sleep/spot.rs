@@ -64,16 +64,19 @@ pub(super) fn readiness(level: Comfort, sleeper: &Sleeper) -> i32 {
         (sleeper.fatigue - 190) / 16
     };
     let stimulant = sleeper.stimulant;
-    s - if stimulant > 0 || !sleeper.insomnia {
+    let stimulant = if stimulant > 0 || !sleeper.insomnia {
         stimulant.saturating_mul(2)
     } else {
         stimulant
-    }
+    };
+    // Far beyond any roll, and safe to add one to.
+    s.saturating_sub(stimulant).clamp(-1_000_000, 1_000_000)
 }
 
 /// Both ends included, as BN's `rng`.
 pub(in crate::world) fn between(rolls: &mut Random, low: i32, high: i32) -> i32 {
-    low + rolls.below(u64::try_from(high - low + 1).unwrap_or(1).max(1)) as i32
+    let span = (i64::from(high) - i64::from(low) + 1).max(1) as u64;
+    (i64::from(low) + rolls.below(span) as i64) as i32
 }
 
 pub(in crate::world) fn one_in(rolls: &mut Random, n: i32) -> bool {
@@ -81,9 +84,10 @@ pub(in crate::world) fn one_in(rolls: &mut Random, n: i32) -> bool {
 }
 
 pub(super) fn light_wakes(light: i32, fatigue: i32, heavy: bool, rolls: &mut Random) -> bool {
-    let mut roll = between(rolls, 5, 200) + between(rolls, 0, fatigue.saturating_mul(10));
+    let mut roll =
+        between(rolls, 5, 200).saturating_add(between(rolls, 0, fatigue.saturating_mul(10)));
     if heavy {
-        roll = roll * 5 / 4;
+        roll = roll.saturating_add(roll / 4);
     }
     roll < light && (fatigue < 10 || one_in(rolls, fatigue / 2))
 }

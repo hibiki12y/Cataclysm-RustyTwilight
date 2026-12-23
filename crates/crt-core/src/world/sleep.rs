@@ -25,6 +25,8 @@ const LONGEST: u32 = 25 * 3600 * MOVES_PER_TURN;
 /// BN sleeps for at most ten hours after an attempt.
 const NIGHT: u32 = 10 * 3600;
 const RETRY: u64 = 30 * 60;
+/// Seconds of the longest cough, imported ones included.
+pub(super) const COUGH_LONGEST: u64 = 10_000_000;
 const HALF_HOUR: u64 = 30 * 60;
 pub(super) const DEBT_EFFECT: u32 = 2880;
 
@@ -98,6 +100,9 @@ pub(crate) struct Rest {
     cause: Option<Drowse>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     slept: bool,
+    /// Do not ask again, until the survivor falls asleep (BN `sleep_query`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    quiet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<Wake>,
 }
@@ -126,9 +131,15 @@ impl Rest {
         self.ended = None;
     }
 
+    /// A forced sleep that never begins.
+    pub(super) fn drop_cause(&mut self) {
+        self.cause = None;
+    }
+
     pub(super) fn cough(&mut self, second: u64) {
         let until = self.cough_until.map_or(second, |at| at.max(second));
-        self.cough_until = Some(until + 300);
+        // The longest that a save may hold.
+        self.cough_until = Some((until + 300).min(second + COUGH_LONGEST));
     }
 
     pub(super) fn coughed(&self, second: u64) -> bool {
@@ -301,7 +312,7 @@ impl World<'_> {
             rest.next_try.map_or(true, |at| at <= second + RETRY)
                 && rest
                     .cough_until
-                    .map_or(true, |at| at <= second + 10_000_000)
+                    .map_or(true, |at| at <= second + COUGH_LONGEST)
                 && rest.attempt.map_or(true, |a| {
                     a.until > self.elapsed_moves
                         && a.until - self.elapsed_moves <= u64::from(LONGEST)
@@ -309,7 +320,11 @@ impl World<'_> {
                         && !self.is_riding()
                         && !self.passed_out()
                 })
-                && (rest.cause.is_none() || rest.slept || self.passed_out()),
+                // A refused sleep keeps its cause for the report.
+                && (rest.cause.is_none()
+                    || rest.slept
+                    || rest.ended.is_some()
+                    || self.passed_out()),
             "invalid sleep state"
         );
         Ok(())
@@ -331,9 +346,26 @@ impl World<'_> {
                     ))
             })
             .collect();
+        let furniture: Vec<_> = data
+            .furniture_rest()
+            .filter(|&(_, comfort, warmth)| comfort != 0 || warmth != 0)
+            .collect();
+        let traps: Vec<_> = data
+            .traps()
+            .filter(|t| t.comfort != 0 || t.bedding_warmth != 0)
+            .map(|t| (&t.id, t.comfort, t.bedding_warmth))
+            .collect();
+        // A small test catalog has no recipes and so no sleeping aid.
+        let aids = data
+            .recipe_catalog()
+            .ok()
+            .map_or_else(Vec::new, |r| r.with_quality("SLEEP_AID").collect());
         let mut hash = Fingerprint::new();
-        serde_json::to_writer(&mut hash, &(mutations, data.deprivation_rule()))
-            .expect("plain data");
+        serde_json::to_writer(
+            &mut hash,
+            &(mutations, data.deprivation_rule(), furniture, traps, aids),
+        )
+        .expect("plain data");
         hash.finish()
     }
 
@@ -369,7 +401,6 @@ impl World<'_> {
         {
             return if web >= 3 { 10 } else { -999 };
         }
-        let trap = self.resting_trap().map_or(0, |(comfort, _)| comfort);
         let walk = i32::from(cell.move_cost().unwrap_or(0));
         let mut sum = if self.mutation_powered("SHELL2") {
             4
@@ -391,8 +422,8 @@ impl World<'_> {
                 | "t_carpet_purple"
         ) {
             1
-        } else if trap != 0 {
-            i32::from(trap)
+        } else if let Some((comfort, _)) = self.resting_trap() {
+            i32::from(comfort)
         } else {
             -walk
         };
@@ -525,7 +556,8 @@ impl World<'_> {
         let until = self.elapsed_moves + u64::from(moves);
         let pain = self.perceived_pain();
         let n = self.needs.as_mut().expect("needs");
-        n.sleep.attempt = Some(Attempt { until, ask: true });
+        let ask = !n.sleep.quiet;
+        n.sleep.attempt = Some(Attempt { until, ask });
         n.sleep.cause = None;
         n.sleep.slept = false;
         n.sleep.ended = None;
@@ -546,6 +578,7 @@ impl World<'_> {
         let pain = self.perceived_pain();
         let n = self.needs.as_mut().expect("needs");
         n.sleep.attempt.as_mut().expect("asked").ask = ask;
+        n.sleep.quiet = !ask;
         n.live.pain = pain;
         self.running = false;
         self.reset_aim();
@@ -616,6 +649,7 @@ impl World<'_> {
         n.sleep.slept = true;
         n.sleep.ended = None;
         n.sleep.attempt = None;
+        n.sleep.quiet = false;
         n.live.end = end;
         n.live.fresh = true;
         n.live.pain = pain;
@@ -738,6 +772,7 @@ impl World<'_> {
                 n.sleeping = true;
                 n.sleep.slept = true;
                 n.sleep.attempt = None;
+                n.sleep.quiet = false;
                 n.live.end = night.min(attempt.until);
                 n.live.fresh = true;
                 return false;
@@ -901,7 +936,7 @@ impl World<'_> {
         };
         let bedding = if let Some(f) = cell.furniture {
             f.bedding_warmth
-        } else if let Some((_, warmth)) = self.resting_trap().filter(|t| t.1 != 0) {
+        } else if let Some((_, warmth)) = self.resting_trap() {
             warmth
         } else if self.vehicle_at(self.player).is_some() {
             0
@@ -1116,5 +1151,152 @@ mod tests {
         assert_eq!(limit(&[0.3]), 22750);
         assert_eq!(limit(&[0.15, 0.3]), 22750);
         assert_eq!(limit(&[-0.5, 0.3]), 14000);
+    }
+
+    /// The noises of the world reach the bed: the test makes one as an
+    /// explosion does, for a survivor who hears, one who is deafened for a
+    /// while and one who is deaf for good. Only the first wakes.
+    #[test]
+    fn a_noise_of_the_world_reaches_the_bed() {
+        let data = catalog();
+        let woken = |traits: &[&str], deafened| {
+            let mut w = lying(&data, traits);
+            w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            if deafened > 0 {
+                w.deafen(deafened).unwrap();
+                assert!(w.deafness().unwrap().total());
+            }
+            w.needs.as_mut().unwrap().sleeping = true;
+            w.noise(Point { x: 2, y: 0 }, 120, 100);
+            w.needs().unwrap().sleep.ended
+        };
+        assert_eq!(woken(&[], 0), Some(Wake::Noise));
+        assert_eq!(woken(&[], 600), None);
+        assert_eq!(woken(&["DEAF"], 0), None);
+    }
+
+    /// A nap that waits is dropped when the survivor dies in the same action,
+    /// and a refused sleep keeps its cause. Both states must pass the check
+    /// that a load runs.
+    #[test]
+    fn a_dropped_nap_leaves_a_loadable_save() {
+        let data = catalog();
+        let mut w = lying(&data, &[]);
+        w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+            .unwrap();
+        let n = w.needs.as_mut().unwrap();
+        n.effect_symptoms
+            .as_mut()
+            .expect("symptoms")
+            .add_forced_sleep(30, 0);
+        n.sleep.force(Drowse::Nap);
+        w.check_sleep_state().unwrap();
+        w.hp = 0;
+        assert!(!w.resolve_effect_sleep().unwrap());
+        assert_eq!(w.sleep_report(), None);
+        w.check_sleep_state().unwrap();
+        let n = w.needs.as_mut().unwrap();
+        n.sleep.force(Drowse::Nap);
+        n.sleep.ended = Some(Wake::Refused);
+        w.check_sleep_state().unwrap();
+    }
+
+    /// BN gives no dodge to a survivor who tries to sleep or sleeps. The test
+    /// asks for the dodge awake, in an attempt and asleep.
+    #[test]
+    fn a_sleeper_does_not_dodge() {
+        let data = catalog();
+        let mut w = lying(&data, &[]);
+        w.seed_combat(42);
+        w.enable_combat().unwrap();
+        w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+            .unwrap();
+        let dodge = |w: &mut World| w.survivor_avoidance(0, &Default::default());
+        assert!(dodge(&mut w) > 0.);
+        w.needs.as_mut().unwrap().live.trying = true;
+        assert_eq!(dodge(&mut w), 0.);
+        let n = w.needs.as_mut().unwrap();
+        n.live.trying = false;
+        n.sleeping = true;
+        assert_eq!(dodge(&mut w), 0.);
+    }
+
+    /// A resident has the fixed calorie limit and no sleep state. An edited
+    /// limit would overflow in the next digestion.
+    #[test]
+    fn a_resident_keeps_the_fixed_needs() {
+        let data = catalog();
+        let w = lying(&data, &[]);
+        let mut needs = w.needs().unwrap().clone();
+        needs.disease = None;
+        needs.infestation = None;
+        needs.validate(100).unwrap();
+        let mut huge = needs.clone();
+        huge.healthy_kcal = i32::MAX;
+        huge.stored_kcal = i32::MAX;
+        huge.hunger = 0;
+        assert!(huge.validate(100).is_err());
+        let mut slept = needs.clone();
+        slept.sleep.cough(0);
+        assert!(slept.validate(100).is_err());
+        let mut bound = needs;
+        bound.sleep_data = Some(1);
+        assert!(bound.validate(100).is_err());
+    }
+
+    /// An edited save may hold any fatigue and stimulant. Neither the chance
+    /// nor the light roll may overflow.
+    #[test]
+    fn extreme_values_do_not_overflow() {
+        let data = catalog();
+        let mut w = lying(&data, &[]);
+        w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+            .unwrap();
+        for (fatigue, stimulant) in [(i32::MAX, i32::MIN), (i32::MAX, i32::MAX), (0, i32::MAX)] {
+            let n = w.needs.as_mut().unwrap();
+            n.fatigue = fatigue;
+            n.stimulant = stimulant;
+            let outlook = w.sleep_outlook();
+            assert!(matches!(outlook, Outlook::Certain | Outlook::Never));
+            let mut rolls = stream(42, "sleep_light", 1);
+            spot::light_wakes(100, fatigue, true, &mut rolls);
+        }
+    }
+
+    /// The comfort and warmth of furniture and traps and the sleeping aids
+    /// of items change the rolls, so the fingerprint of a save holds them.
+    #[test]
+    fn the_fingerprint_holds_the_beds() {
+        let hash = |comfort: i32, warmth: i32, trap: i32| {
+            let rows = serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":"."},
+                {"type":"furniture","id":"f_bed","name":"bed","symbol":"b","move_cost_mod":0,
+                    "comfort":comfort,"floor_bedding_warmth":warmth,"required_str":-1},
+                {"type":"trap","id":"tr_mat","name":"mat","symbol":"_","color":"red",
+                    "visibility":0,"avoidance":0,"difficulty":0,"action":"none",
+                    "comfort":trap}
+            ]);
+            let data = Catalog::from_json(&rows.to_string()).unwrap();
+            let spec: MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"}))
+                    .unwrap();
+            World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 })
+                .unwrap()
+                .sleep_data()
+        };
+        let base = hash(5, 1000, 3);
+        assert_eq!(base, hash(5, 1000, 3));
+        for changed in [hash(4, 1000, 3), hash(5, 800, 3), hash(5, 1000, 2)] {
+            assert_ne!(base, changed);
+        }
+        let real = catalog();
+        let aids = real
+            .recipe_catalog()
+            .unwrap()
+            .with_quality("SLEEP_AID")
+            .count();
+        assert!(aids >= 22, "{aids}");
     }
 }

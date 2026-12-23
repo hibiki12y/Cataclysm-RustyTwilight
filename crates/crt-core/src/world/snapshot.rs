@@ -487,6 +487,8 @@ impl<'a> World<'a> {
         next.restore_player(s)?;
         next.restore_ailments(s.ailments.as_ref())?;
         next.restore_mounts(s.mounts)?;
+        // Asks for the hit points and the ridden animal of the save.
+        next.check_sleep_state()?;
         next.restore_magic(s.magic.as_ref(), s.community.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
         next.restore_arts(s.arts.as_ref(), s.community.as_ref())?;
@@ -739,7 +741,6 @@ impl<'a> World<'a> {
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;
         self.restore_mutations(s.mutations.as_ref())?;
-        self.check_sleep_state()?;
         let modifiers = self.mutation_modifiers();
         let strength = self.body_strength();
         self.injuries = s.injuries.clone();

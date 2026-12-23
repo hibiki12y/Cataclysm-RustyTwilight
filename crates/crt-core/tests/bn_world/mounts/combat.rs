@@ -438,3 +438,50 @@ fn mounted_combat_rechecks_the_saved_transition_against_the_source_pet() {
         assert!(bad.build_nearby(data()).is_err(), "{path}");
     }
 }
+
+/// A load judges an attempt to sleep by the saved rider, not by the fresh
+/// import: a survivor who got off the horse may load the question, and one
+/// written back into the saddle is refused.
+#[test]
+fn an_attempt_is_checked_against_the_saved_rider() {
+    let mut raw = encounter();
+    raw["active_monsters"].as_array_mut().unwrap().truncate(1);
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    let riding = state(&w);
+    w.dismount_animal(West).unwrap();
+    w.sleep(3600 * 100).unwrap();
+    assert!(w.sleep_question());
+    let w = restore(&s, &w);
+    let mut forged = riding;
+    forged["needs"]["sleep"] = json!({"attempt":{"until":w.elapsed_moves() + 100,"ask":true}});
+    let snap: WorldSnapshot = serde_json::from_value(forged).unwrap();
+    let error = game(&s)
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap_err();
+    assert_eq!(error.to_string(), "invalid sleep state");
+}
+
+/// BN lets the greatest sleep debt fell a rider too, although a rider cannot
+/// choose to sleep.
+#[test]
+fn a_rider_collapses_from_sleep_debt() {
+    let mut raw = encounter();
+    raw["active_monsters"].as_array_mut().unwrap().truncate(1);
+    raw["player"]["sleep_deprivation"] = json!(8640);
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    assert!(w.sleep(100).is_err());
+    for _ in 0..12 {
+        w.advance_time(300 * 100).unwrap();
+        if w.passed_out() {
+            break;
+        }
+    }
+    assert!(w.resolve_effect_sleep().unwrap());
+    assert!(w.is_riding());
+    assert_eq!(
+        w.sleep_report().unwrap().cause,
+        Some(crt_core::Drowse::Collapse)
+    );
+}

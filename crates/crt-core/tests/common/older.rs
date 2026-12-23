@@ -62,6 +62,12 @@ pub fn rewind(import: &mut Value, release: &str) {
     let complete = fields.remove("wave").is_some();
     // Wave 2 began to keep the start of the cataclysm.
     fields.remove("cataclysm");
+    // Wave 3 began to keep the calorie limit and the sleep state.
+    if minor < 210 {
+        for name in ["kcal_limit", "next_try", "cough_until"] {
+            fields.remove(name);
+        }
+    }
     // Wave 3 began to keep effects that have no behaviour.
     if minor < 210 {
         if let Some(actors) = fields.get_mut("actors").and_then(Value::as_object_mut) {

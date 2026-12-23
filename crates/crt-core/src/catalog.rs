@@ -419,6 +419,14 @@ impl Catalog {
         Ok((catalog, maps))
     }
 
+    /// Each furniture with its comfort and its warmth as a bed.
+    pub(crate) fn furniture_rest(&self) -> impl Iterator<Item = (&str, i16, i32)> {
+        self.furniture
+            .entries
+            .values()
+            .map(|f| (f.id.as_str(), f.comfort, f.bedding_warmth))
+    }
+
     /// Load a single JSON object or array, useful for tools and small test worlds.
     pub fn from_json(text: &str) -> Result<Self> {
         let mut sources = Sources::default();

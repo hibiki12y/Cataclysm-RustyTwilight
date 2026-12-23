@@ -608,3 +608,26 @@ fn a_loaded_attempt_asks_again_and_the_lamp_is_named() {
         )],
     );
 }
+
+/// The line of the sleep debt shows what the debt costs, also on the narrow
+/// screen. The test writes the greatest debt into the needs and opens the
+/// inventory.
+#[test]
+fn the_greatest_sleep_debt_shows_its_speed_on_a_narrow_screen() {
+    let mut game = campaign(None);
+    let world = &mut game.mission.world;
+    let mut saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    saved["needs"]["sleep_deprivation"] = 8640.into();
+    saved["needs"]["stomach_kcal"] = 2500.into();
+    saved["needs"]["hunger"] = 0.into();
+    let saved = serde_json::from_value(saved).unwrap();
+    world.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    game.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            let speed = language.text("속도 -36", "speed -36");
+            assert!(screen.contains(speed), "{screen}");
+        }
+    }
+}

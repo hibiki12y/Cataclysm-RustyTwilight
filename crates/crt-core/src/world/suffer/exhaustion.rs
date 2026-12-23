@@ -10,7 +10,7 @@ use crate::{
         sleep::{between, one_in, Drowse, DEBT_EFFECT},
         World,
     },
-    BodyPart, CombatCondition,
+    CombatCondition, Side,
 };
 
 pub(super) const SYMPTOMS: Suffering = Suffering {
@@ -113,9 +113,8 @@ impl World<'_> {
         let n = self.needs.as_mut().expect("needs");
         n.fatigue = n.fatigue.saturating_add(fatigue);
         if let (Some((amount, floor, chance)), Some(state)) = (health, &mut n.effect_symptoms) {
-            // A target below the floor stays where it is.
-            if one_in(&mut rolls, chance) && state.health_target > floor {
-                state.health_target = (state.health_target - amount).max(floor);
+            if one_in(&mut rolls, chance) {
+                state.lower_health_target(amount, floor);
             }
         }
         let (nap, collapse) = chances(debt, i32::from(self.perception()));
@@ -228,7 +227,7 @@ impl World<'_> {
             self.instance(id)
                 .and_then(|i| self.armor_stats(i.kind))
                 .is_some_and(|stats| {
-                    stats.covers_on(BodyPart::LegL, None) || stats.covers_on(BodyPart::LegR, None)
+                    stats.covers_foot(Side::Left) || stats.covers_foot(Side::Right)
                 })
         })
     }
@@ -290,5 +289,33 @@ mod tests {
         assert_eq!(row(7200), (40, (20, Some(24))));
         assert_eq!(row(7920), (40, (14, Some(16))));
         assert_eq!(row(8640), (0, (8, Some(0))));
+    }
+
+    /// Trousers cover the legs and not the feet, so a survivor in jeans still
+    /// braces with leg tentacles; boots end that.
+    #[test]
+    fn bare_feet_ignore_the_trousers() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        for (id, bare) in [("jeans", true), ("boots", false)] {
+            let spec: MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.seed_combat(42);
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            let item = data.item_kind(id).unwrap();
+            let worn = w.give_starting_item(item).unwrap();
+            if !w.worn_armor_ids().any(|i| i == worn) {
+                w.toggle_instance(worn);
+            }
+            assert!(w.worn_armor_ids().any(|i| i == worn), "{id}");
+            assert_eq!(w.bare_feet(), bare, "{id}");
+        }
     }
 }

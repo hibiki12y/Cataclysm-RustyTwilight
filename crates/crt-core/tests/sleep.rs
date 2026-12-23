@@ -2,7 +2,9 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{Calendar, Catalog, Drowse, MapSpec, Outlook, Point, Survivor, Wake, Wave, World};
+use crt_core::{
+    Action, Calendar, Catalog, Drowse, MapSpec, Outlook, Point, Survivor, Wake, Wave, World,
+};
 use serde_json::{json, Value};
 
 const SECOND: u32 = 100;
@@ -332,4 +334,99 @@ fn a_low_reserve_is_warned_about() {
         }
         assert_eq!(heard, stage, "{stored}");
     }
+}
+
+/// "Do not ask again" holds until the survivor falls asleep: after getting up
+/// at the end of an attempt, the next one does not ask either.
+#[test]
+fn no_more_questions_holds_for_the_next_attempt() {
+    let mut w = tired(None, 100, 0);
+    w.sleep(HOUR).unwrap();
+    w.keep_trying(false).unwrap();
+    assert!(!w.sleep_question());
+    let saved = state(&w);
+    assert_eq!(saved["needs"]["sleep"]["quiet"], true);
+    let mut copy = restore(&saved, None).unwrap();
+    for world in [&mut w, &mut copy] {
+        let at = world.elapsed_moves();
+        world.sleep(HOUR).unwrap();
+        assert!(!world.sleep_question());
+        assert_eq!(world.elapsed_moves() - at, u64::from(HOUR));
+    }
+    assert_eq!(state(&copy), state(&w));
+}
+
+/// An edited import is refused and not repaired: a calorie limit that the
+/// traits do not give, and sleep state in the rules of an earlier release.
+#[test]
+fn an_edited_import_is_refused() {
+    let raw = json!({"turn":100_000,"player":{"name":"Sleeper","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000,"traits":[],"last_sleep_check":99_940}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+    let plain = serde_json::to_value(save).unwrap();
+    let import = |value: &Value| {
+        let save: crt_core::BnSave = serde_json::from_value(value.clone()).unwrap();
+        blank(None).import_bn_save(&save).map(|_| ())
+    };
+    import(&plain).unwrap();
+    let mut fat = plain.clone();
+    fat["kcal_limit"] = 22_750.into();
+    fat["stored_kcal"] = 22_750.into();
+    assert!(import(&fat).is_err());
+    let mut old = plain.clone();
+    old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    assert!(import(&old).is_err());
+    old.as_object_mut().unwrap().remove("next_try");
+    import(&old).unwrap();
+}
+
+/// A real grenade far enough to do no harm wakes a sleeper when its fuse ends,
+/// and a deaf one sleeps on. The test throws it and goes to sleep.
+#[test]
+fn a_far_grenade_wakes_only_those_who_hear() {
+    let night = |traits: &[&str]| {
+        let row = ".".repeat(30);
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":[row, row],"fill_ter":"t_floor"})).unwrap();
+        let fresh = || {
+            let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            if !traits.is_empty() {
+                w.enable_mutations(traits).unwrap();
+            }
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w.seed_combat(42);
+            let grenade = w
+                .place_single_by_id(Point { x: 1, y: 0 }, "grenade")
+                .unwrap();
+            (w, grenade)
+        };
+        let (start, grenade) = fresh();
+        let mut value = state(&start);
+        value["needs"]["fatigue"] = 383.into();
+        let mut w = fresh().0;
+        w.restore_snapshot(&serde_json::from_value(value).unwrap(), |_| unreachable!())
+            .unwrap();
+        w.apply(Action::Pickup(grenade));
+        w.apply(Action::Throw {
+            id: grenade,
+            target: Point { x: 14, y: 0 },
+        });
+        assert!(w.active_explosives()[0].position.x > 8);
+        w.sleep(60 * SECOND).unwrap();
+        assert_eq!(w.damage_taken(), 0);
+        assert!(w.active_explosives().is_empty());
+        w.sleep_report().unwrap().ended
+    };
+    assert_eq!(night(&[]), Some(Wake::Noise));
+    assert_eq!(night(&["DEAF"]), Some(Wake::TimeUp));
 }
