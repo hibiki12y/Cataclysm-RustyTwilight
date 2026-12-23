@@ -118,7 +118,7 @@ def rank(k):
 
 
 def survey(s):
-    working = in_state(s, *WORKING)
+    working = in_state(s, *WORKING, "waiting")
     return plan.survey(merged(s), working - repairs(working), in_state(s, "parked", "blocked"))
 
 
@@ -293,8 +293,18 @@ PORT = (take_repair, take_review, take_fix, take_confirm, take_capture, take_bui
 SHORT = (take_task, take_repair, take_review, take_confirm, take_settle, take_second)
 
 
+def wake(s):
+    """Unparked packages go on when no package in work is in their way: another one may have started while they were parked."""
+    for k in sorted(in_state(s, "waiting"), key=rank):
+        working = in_state(s, *WORKING)
+        if k not in plan.pk or not plan.conflicts(k, working - repairs(working)):
+            p = s["packages"][k]
+            p["state"] = p.pop("was")
+
+
 def choose(s, m, run, place):
     """Take the next task for this place, or None."""
+    wake(s)
     track = s["runs"][run.rsplit(".", 1)[0]]
     if track["track"] == "trunk":
         # One place always stays free for the train, so that accepted packages never wait for an agent.
@@ -465,7 +475,7 @@ serious = lambda rows: [r for r in rows if r["severity"] in SERIOUS]
 
 def park(s, k, why, state="parked"):
     p = s["packages"].setdefault(k, {"state": "todo"})
-    if p["state"] not in ("parked", "blocked"):
+    if p["state"] not in ("parked", "blocked", "waiting"):
         p["was"] = p["state"]
     p |= {"state": state, "reason": why}
     event(state, id=k, why=why)
@@ -1021,7 +1031,7 @@ def main(argv):
             if cmd == "landed":
                 s["landed"] = sorted({*s["landed"], *rest})
             else:
-                for token in [t for t, l in s["leases"].items() if rest[0] in l["ids"] and l["role"] in ("build", "fix", "review")]:
+                for token in [t for t, l in s["leases"].items() if cmd == "park" and rest[0] in l["ids"] and l["role"] in ("build", "fix", "review")]:
                     drop_lease(s, token)
                 p = s["packages"].get(rest[0], {})
                 if cmd == "park":
@@ -1029,7 +1039,8 @@ def main(argv):
                 elif p.get("was") == "todo":
                     del s["packages"][rest[0]]
                 elif p.get("was"):
-                    p |= {"state": p.pop("was"), "round": 0, "tries": 0}
+                    p |= {"state": "waiting", "round": 0, "tries": 0}
+                    wake(s)
         return 0
     print(__doc__)
     return cmd != "help"

@@ -213,6 +213,25 @@ class Flow(unittest.TestCase):
         self.call("unpark", l["ids"][0])
         self.assertEqual(flow.load()["packages"][l["ids"][0]]["state"], "building")
 
+    def test_unpark_waits(self):
+        """While a package is parked, one that must stay apart from it may start. The parked one goes on only when that one is merged."""
+        self.begin()
+        a, b = next(p for p in plan.cfg["apart"] if set(p) <= set(plan.cfg["order"]))
+        state = lambda k: flow.load()["packages"][k]["state"]
+        with flow.change() as s:
+            s["packages"] = {a: {"state": "building"}, b: {"state": "building"}}
+            flow.park(s, a, "test")
+        self.call("unpark", a)
+        self.assertEqual(state(a), "waiting")
+        self.call("unpark", a)
+        with flow.change() as s:
+            s["packages"][b]["state"] = "merged"
+            flow.wake(s)
+        self.assertEqual(state(a), "building")
+        with flow.change() as s:
+            s["packages"] = {a: {"state": "waiting", "was": "fixing"}}
+            self.assertTrue(b in s["landed"] or flow.survey(s)[b], "no new package gets in its way")
+
     def test_silent_agent(self):
         """Without a sign of life for an hour somebody else gets the task. The late result is not used, but its agent's place goes on."""
         self.begin()
@@ -543,7 +562,14 @@ class Flow(unittest.TestCase):
                 for place in range(a["places"]):
                     heapq.heappush(beat, (self.now + place, len(held), a["run"], place))
         tracks()
-        steps = 0
+        steps, decided = 0, set()
+
+        def decide():  # the main session looks at the parked packages now and then
+            parked = sorted(flow.in_state(flow.load(), "parked"))
+            for k in parked:
+                self.call("unpark", k)
+            decided.update(parked)
+            return parked
         while beat:
             self.now, _, run, place = heapq.heappop(beat)
             if not restarted and self.now > 1798016400 + 9 * 3600:
@@ -555,7 +581,7 @@ class Flow(unittest.TestCase):
                 tracks()
                 continue
             l = held.pop((run, place), None)
-            wait = 900
+            wait = 1500
             if l and luck.random() > .04:  # else the agent died, and another one asks for the same place
                 got, code = self.finish(l, self.work(l, luck))
                 self.assertEqual(code, 0, got)
@@ -563,13 +589,21 @@ class Flow(unittest.TestCase):
                 steps += 1
                 if steps % 5 == 0:
                     self.invariants(flow.load())
+                if steps % 200 == 0:
+                    decide()
                 if got["state"] == "end":
+                    if not beat and decide():
+                        self.now += 1300  # until then "up" takes the tracks for living ones
+                        tracks()
                     continue
                 wait = 5 if got["state"] == "go" else 120
                 new = flow.holds(flow.load(), run, place)
             else:
                 out, _ = self.call("task", run, place)
                 if '"state": "end"' in out:
+                    if not beat and decide():
+                        self.now += 1300  # until then "up" takes the tracks for living ones
+                        tracks()
                     continue
                 new = flow.holds(flow.load(), run, place)
                 if new:
@@ -580,19 +614,15 @@ class Flow(unittest.TestCase):
             heapq.heappush(beat, (self.now + wait, steps, run, place))
         s = flow.load()
         left = {k: p["state"] for k, p in s["packages"].items() if p["state"] not in ("merged", "released")}
-        self.assertLessEqual(len(left), 6, "only packages with 3 dead or unlucky agents")
-        self.assertEqual(set(left.values()) - {"parked", "accepted"}, set(), "an accepted one waits for a parked one")
+        self.assertEqual(left, {})
         events = [json.loads(line) for line in (flow.RUN / "events.jsonl").read_text().splitlines()]
         when = {}
         for n, e in enumerate(events):
             if e["what"] == "merged" and not e["id"].startswith("r-"):
                 self.assertNotIn(e["id"], when, "merged twice")
                 when[e["id"]] = n, e["commit"]
-        stuck = {k for k in plan.cfg["order"] if k not in when}
         need = lambda k: set(plan.pk[k]["needs"]) | set(plan.pk[k].get("finish_after", []))
-        for k in stuck - set(left):
-            self.assertTrue(need(k) & (stuck | plan.status("hold")), k)
-        self.assertGreater(len(when), 230)
+        self.assertEqual({k for k in plan.cfg["order"] if k not in when}, {k for k in plan.cfg["order"] if need(k) & plan.status("hold")})
         for k, (n, commit) in when.items():
             for before in need(k) & set(plan.cfg["order"]):
                 self.assertTrue(when[before][0] < n or when[before][1] == commit, f"{before} must merge before {k}")
@@ -602,7 +632,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(len({json.dumps(r["ids"]) for r in s["releases"]}), len(s["releases"]))
         shipped = [k for r in s["releases"] for k in r["ids"]]
         self.assertEqual(len(shipped), len(set(shipped)), "each package is in one release")
-        print(f"\nsimulated: {len(when)} packages in {(self.now - 1798016400) / 3600:.0f} h, {len(left)} parked, {steps} agents, {s['dead']} died, {len(s['releases'])} releases")
+        print(f"\nsimulated: {len(when)} packages in {(self.now - 1798016400) / 3600:.0f} h, {len(decided)} were parked and decided, {steps} agents, {s['dead']} died, {len(s['releases'])} releases")
 
 
 if __name__ == "__main__":
