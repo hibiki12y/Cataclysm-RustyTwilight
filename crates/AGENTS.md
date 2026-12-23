@@ -716,8 +716,8 @@
   it reads to its own fingerprint. A spell effect opens with its wave in
   `Rite::since` and its rule below `world/magic/rites.rs`.
 - When a map changes its size or entrance, replay the recorded paths in
-  `crates/docs/*.keys` and the guide examples that visit it. No test reads
-  them. The whole Tacoma ranch broke the garage path this way.
+  `crates/docs/*.keys` and the guide examples that visit it. Tests
+  (`crt/tests/checkpoint/guides.rs`) read only some of them. The whole Tacoma ranch broke the garage path this way.
 - A front end changes a session only through `client::apply` and draws from
   `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
   sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read

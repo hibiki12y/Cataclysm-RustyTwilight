@@ -1438,7 +1438,7 @@ cargo run --quiet --locked -- --mission-info MISSION_KILL_JABBERWOCK
 
 ## 목장 차고에서 문 열고 닫기
 
-자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 남쪽 도로를 따라 동쪽으로 가다가 북쪽으로 올라가면 (89, 182)에 감독관이 있습니다. 감독관이 내준 166번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
+자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 남쪽 도로를 따라 동쪽으로 가다가 북쪽으로 올라가면 (89, 182)에 감독관이 있습니다. 감독관이 내준 198번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
 
 ```sh
 cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
