@@ -858,6 +858,7 @@ impl World<'_> {
             };
             let slice = self.until_condition_tick(slice);
             let slice = self.until_needs_tick(slice);
+            let slice = self.until_feature(slice);
             let slice = self.until_light_tick(slice);
             let slice = self.until_environment_tick(slice);
             let slice = self.until_revival(slice);

@@ -686,7 +686,8 @@
 - Give each new kind of state its one shared home instead of a new table:
   a monster in the slots of `world/actor_state.rs`, a resident in a row of
   `FEATURES` with the same name as its field in `Features`, a physical item
-  in `NativeItemState`. Each row brings its own wave and restore check.
+  in `NativeItemState`, and a whole subsystem with one state per game in a
+  line of `world/features.rs`. Each row brings its own wave and restore check.
 - A creature that appears during play, a change of a body's species and a
   revival need a cause in `BIRTHS` or `BODIES` in `lifecycle/births.rs`.
   Spawn number ranges live only in `RANGES` there and may never move.
