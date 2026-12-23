@@ -114,6 +114,9 @@ fn resolve<T: Clone>(
         .collect()
 }
 
+/// An id, whether it is abstract, its parent and the record.
+type Entry<'v> = (String, bool, Option<String>, &'v Value);
+
 impl Descriptions {
     pub(crate) fn load(layers: Layers) -> Result<Self> {
         let (rows, _) = layers.rows_and_base_len(&RECORDS)?;
@@ -121,7 +124,7 @@ impl Descriptions {
     }
 
     fn read(rows: &[Value]) -> Self {
-        let mut groups: [Vec<(String, bool, Option<String>, &Value)>; 5] = Default::default();
+        let mut groups: [Vec<Entry>; 5] = Default::default();
         for row in rows {
             let group = match row["type"].as_str() {
                 Some("terrain") => 0,
@@ -139,7 +142,9 @@ impl Descriptions {
         }
         let [terrain, furniture, monsters, items, fields] = groups;
         let own = |row: &Value, base: Option<&String>| {
-            row.get("description").and_then(text).or_else(|| base.cloned())
+            row.get("description")
+                .and_then(text)
+                .or_else(|| base.cloned())
         };
         let levels = |row: &Value, base: Option<&Vec<String>>| {
             let Some(levels) = row["intensity_levels"].as_array() else {
@@ -230,7 +235,9 @@ mod tests {
         assert_eq!(terrain["t_tuba"], "object");
         assert!(!terrain.contains_key("t_lost") && !terrain.contains_key("t_c"));
         assert_eq!(all.fields["fd_x"], ["thin", "thick", "thick"]);
-        let empty = Catalog::from_json(r#"{"type":"terrain","id":"t_a","name":"a","symbol":".","move_cost":2,"description":"x"}"#);
+        let empty = Catalog::from_json(
+            r#"{"type":"terrain","id":"t_a","name":"a","symbol":".","move_cost":2,"description":"x"}"#,
+        );
         if let Ok(empty) = empty {
             assert_eq!(empty.description(Described::Terrain, "t_a"), None);
         }

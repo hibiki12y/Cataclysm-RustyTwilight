@@ -1,1 +1,1102 @@
-//! Planned for the package `ui-look`.
+//! The look screen as list data. It shows what `World::gaze` shows and names
+//! it. Which rows exist never depends on the language.
+use std::collections::BTreeSet;
+
+use crt_core::{
+    look_verdict, Beside, Condition, Described, FieldKind, Figure, FigureKind, Gaze, ItemInstance,
+    Pace, PeekBlock, Point, Subject, Verdict, World, Wreckage,
+};
+
+use super::{
+    panels::{wrap, ListPanel, PanelRow},
+    Language, View,
+};
+use crate::{
+    controls::{
+        look::{place, Key, PANEL},
+        PanelMenu, Session,
+    },
+    mission::Mission,
+};
+
+/// Columns of a text on a detail page.
+const WIDTH: usize = 50;
+
+/// Every text of the data passes here, the one place for translations.
+fn data_text(text: Option<&str>) -> String {
+    text.unwrap_or_default().to_owned()
+}
+
+fn direction_name(language: Language, bearing: Option<crt_core::Direction>) -> &'static str {
+    use crt_core::Direction::*;
+    let (ko, en) = match bearing {
+        None => ("", ""),
+        Some(North) => ("북", "N"),
+        Some(NorthEast) => ("북동", "NE"),
+        Some(East) => ("동", "E"),
+        Some(SouthEast) => ("남동", "SE"),
+        Some(South) => ("남", "S"),
+        Some(SouthWest) => ("남서", "SW"),
+        Some(West) => ("서", "W"),
+        Some(NorthWest) => ("북서", "NW"),
+    };
+    language.text(ko, en)
+}
+
+fn condition_name(language: Language, condition: Condition) -> &'static str {
+    let (ko, en) = match condition {
+        Condition::Fine => ("멀쩡해 보임", "fine"),
+        Condition::Uninjured => ("다치지 않음", "uninjured"),
+        Condition::Light => ("가볍게 다침", "lightly injured"),
+        Condition::Moderate => ("다침", "moderately injured"),
+        Condition::Heavy => ("많이 다침", "heavily injured"),
+        Condition::Severe => ("심하게 다침", "severely injured"),
+        Condition::NearlyDead => ("죽기 직전", "nearly dead"),
+    };
+    language.text(ko, en)
+}
+
+fn pace_name(language: Language, pace: Pace) -> &'static str {
+    let (ko, en) = match pace {
+        Pace::Immobile => ("움직이지 못함", "immobile"),
+        Pace::Unknown => ("알 수 없음", "a creature"),
+        Pace::MuchFaster => ("훨씬 빠름", "much faster than you"),
+        Pace::Faster => ("빠름", "faster than you"),
+        Pace::SlightlyFaster => ("조금 빠름", "slightly faster than you"),
+        Pace::Equal => ("비슷함", "about as fast as you"),
+        Pace::SlightlySlower => ("조금 느림", "slightly slower than you"),
+        Pace::Slower => ("느림", "slower than you"),
+        Pace::MuchSlower => ("훨씬 느림", "much slower than you"),
+        Pace::Barely => ("거의 움직이지 않음", "barely moving"),
+    };
+    language.text(ko, en)
+}
+
+fn wreckage_name(language: Language, state: Wreckage) -> &'static str {
+    let (ko, en) = match state {
+        Wreckage::Perfect => ("완벽함", "perfect"),
+        Wreckage::LikeNew => ("새것 같음", "like new"),
+        Wreckage::Dented => ("찌그러짐", "dented"),
+        Wreckage::Battered => ("낡음", "battered"),
+        Wreckage::Wrecked => ("대파됨", "wrecked"),
+        Wreckage::Destroyed => ("파괴됨", "destroyed"),
+    };
+    language.text(ko, en)
+}
+
+/// BN `to_string_approx`: whole days, hours, minutes or seconds with a hedge.
+fn approx(language: Language, seconds: i64) -> String {
+    let clipped = |seconds: i64| {
+        let (n, ko, en) = match seconds {
+            86_400.. => (seconds / 86_400, "일", "day"),
+            3600.. => (seconds / 3600, "시간", "hour"),
+            60.. => (seconds / 60, "분", "minute"),
+            _ => (seconds, "초", "second"),
+        };
+        let plural = if n == 1 { "" } else { "s" };
+        language
+            .text(&format!("{n}{ko}"), &format!("{n} {en}{plural}"))
+            .to_owned()
+    };
+    let (divider, vicinity) = if seconds > 86_400 {
+        (86_400, 7200)
+    } else if seconds > 3600 {
+        (3600, 300)
+    } else {
+        (0, 0)
+    };
+    let about = |s| {
+        let t = clipped(s);
+        language
+            .text(&format!("약 {t}"), &format!("about {t}"))
+            .to_owned()
+    };
+    if divider == 0 {
+        return about(seconds);
+    }
+    let rest = seconds % divider;
+    if rest >= divider - vicinity {
+        about(seconds + divider)
+    } else if rest <= vicinity {
+        about(seconds)
+    } else if rest < divider / 2 {
+        let t = clipped(seconds);
+        language
+            .text(&format!("{t} 넘게"), &format!("more than {t}"))
+            .to_owned()
+    } else {
+        let t = clipped(seconds + divider);
+        language
+            .text(&format!("{t}이 안 되게"), &format!("less than {t}"))
+            .to_owned()
+    }
+}
+
+/// BN `get_fire_fuel_string`, for a fire in a `FIRE_CONTAINER`.
+pub(crate) fn fire_text(language: Language, intensity: u8, age: i64, survival: u8) -> String {
+    let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    let head = tr("여기에 불이 있습니다. ", "There is a fire here. ");
+    if intensity > 1 {
+        return head
+            + &tr(
+                "너무 크고 예측할 수 없어 얼마나 갈지 알 수 없습니다.",
+                "It's too big and unpredictable to evaluate how long it will last.",
+            );
+    }
+    let skill = i64::from(5u8.saturating_sub(survival));
+    let span = |rest: i64| {
+        let low = approx(language, rest - rest * skill / 5);
+        let high = approx(language, rest + rest * skill / 5);
+        (low.clone() == high, low, high)
+    };
+    let body = if age >= 0 {
+        if skill >= 4 {
+            tr(
+                "땔감을 더 넣지 않으면 곧 꺼집니다.",
+                "It's going to go out soon without extra fuel.",
+            )
+        } else {
+            let (one, low, high) = span(30 * 60 - age);
+            if one {
+                tr(
+                    &format!("땔감 없이 {low} 더 탈 수 있지만 먼저 꺼질 수도 있습니다."),
+                    &format!("Without extra fuel it might burn yet for maybe {low}, but might also go out sooner."),
+                )
+            } else {
+                tr(
+                    &format!("땔감 없이 {low}에서 {high} 더 탈 수 있지만 먼저 꺼질 수도 있습니다."),
+                    &format!("Without extra fuel it might burn yet for between {low} to {high}, but might also go out sooner."),
+                )
+            }
+        }
+    } else {
+        let rest = 30 * 60 - age;
+        if skill >= 4 {
+            if rest <= 3600 {
+                tr(
+                    "꽤 괜찮게 타고 있어 땔감 없이도 한동안 탈 것 같습니다.",
+                    "It's quite decent and looks like it'll burn for a bit without extra fuel.",
+                )
+            } else if rest <= 3 * 3600 {
+                tr(
+                    "튼튼해 보이며 땔감 없이 몇 시간은 탈 것입니다.",
+                    "It looks solid, and will burn for a few hours without extra fuel.",
+                )
+            } else {
+                tr("땔감이 아주 넉넉해 땔감 없이도 하루 가까이 탈 수 있습니다.", "It's very well supplied and even without extra fuel might burn for at least a part of a day.")
+            }
+        } else {
+            let (one, low, high) = span(rest);
+            if one {
+                tr(
+                    &format!("땔감 없이 {low} 동안 탑니다."),
+                    &format!("Without extra fuel it will burn for about {low}."),
+                )
+            } else {
+                tr(
+                    &format!("땔감 없이 {low}에서 {high} 동안 탑니다."),
+                    &format!("Without extra fuel it will burn for between {low} to {high}."),
+                )
+            }
+        }
+    };
+    head + &body
+}
+
+/// Items of one name and condition in view.
+struct Group {
+    key: (crt_core::Item, String, u8),
+    members: Vec<(ItemInstance, u16, Option<crt_core::Direction>)>,
+}
+
+struct Look<'w, 'a> {
+    view: View,
+    mission: &'w Mission<'a>,
+    gaze: Gaze<'w, 'a>,
+}
+
+impl<'w, 'a> Look<'w, 'a> {
+    fn world(&self) -> &'w World<'a> {
+        &self.mission.world
+    }
+
+    fn tr<'t>(&self, ko: &'t str, en: &'t str) -> &'t str {
+        self.view.language.text(ko, en)
+    }
+
+    fn damage(&self, it: ItemInstance) -> u8 {
+        let world = self.world();
+        world.weapon_condition(it.id).map_or_else(
+            || {
+                let profile = world.armor_profile(it.kind);
+                let damage = world.armor_damage(it.id);
+                profile.zip(damage).map_or(0, |(p, d)| p.damage_level(d))
+            },
+            |c| c.level,
+        )
+    }
+
+    fn name(&self, it: ItemInstance) -> String {
+        self.view.instance_name(self.mission, it).to_string()
+    }
+
+    fn wear(&self, level: u8) -> String {
+        if level == 0 {
+            String::new()
+        } else {
+            format!(" {} {level}", self.tr("손상", "wear"))
+        }
+    }
+
+    /// The rounds of ammunition, else one.
+    fn count(&self, it: ItemInstance) -> u32 {
+        self.world()
+            .loose_rounds(it.id)
+            .map_or(1, |n| u32::from(n).max(1))
+    }
+
+    /// A stable key without translation, so the rows match in both languages.
+    fn key(&self, it: ItemInstance) -> (crt_core::Item, String, u8) {
+        let plain = self.world().item_id(it.kind);
+        let name = self.view.own_name(self.world(), it.id, plain).to_string();
+        (it.kind, name, self.damage(it))
+    }
+
+    fn groups(&self) -> Vec<Group> {
+        let world = self.world();
+        let mut groups: Vec<Group> = Vec::new();
+        for s in world.items_in_view(&self.gaze) {
+            let Subject::Item(it) = s.what else { continue };
+            let key = self.key(it);
+            let member = (it, s.distance, s.bearing);
+            match groups.iter_mut().find(|g| g.key == key) {
+                Some(group) => group.members.push(member),
+                None => groups.push(Group {
+                    key,
+                    members: vec![member],
+                }),
+            }
+        }
+        groups
+    }
+
+    fn whereabouts(&self, distance: u16, bearing: Option<crt_core::Direction>) -> String {
+        format!(
+            "{distance}  {}",
+            direction_name(self.view.language, bearing)
+        )
+        .trim_end()
+        .to_owned()
+    }
+
+    fn item_row(&self, it: ItemInstance, cells: Vec<String>) -> PanelRow {
+        let catalog = self.world().map().catalog();
+        let id = self.world().item_id(it.kind);
+        let mut row = PanelRow::new(Key::Item(it.id).id(), cells);
+        row.detail = data_text(catalog.description(Described::Item, id));
+        row.terms = vec![id.to_owned()];
+        row
+    }
+
+    fn creature_row(&self, m: &crt_core::Monster<'a>, mut cells: Vec<String>) -> PanelRow {
+        let look = self.world().monster_look(&self.gaze, m);
+        let language = self.view.language;
+        cells.insert(2, condition_name(language, look.condition).to_owned());
+        let mut row = PanelRow::new(Key::Monster(self.world().monster_row_id(m)).id(), cells);
+        let catalog = self.world().map().catalog();
+        row.detail = data_text(catalog.description(Described::Monster, m.kind.id()));
+        row.terms = vec![m.kind.id().to_owned()];
+        row
+    }
+
+    fn name_of_monster(&self, m: &crt_core::Monster<'a>) -> String {
+        self.view.live_monster(self.mission, m).2.to_owned()
+    }
+
+    /// The list of everything in view.
+    fn everything(&self) -> Vec<PanelRow> {
+        let world = self.world();
+        let mut rows = Vec::new();
+        for s in world.creatures_in_view(&self.gaze) {
+            let place = self.whereabouts(s.distance, s.bearing);
+            let category = self.tr("생물", "Creature").to_owned();
+            match s.what {
+                Subject::Monster(m) => {
+                    rows.push(self.creature_row(m, vec![category, self.name_of_monster(m), place]))
+                }
+                Subject::Npc(n) => {
+                    let mood = if n.hostile {
+                        self.tr("적대", "Hostile")
+                    } else {
+                        self.tr("이웃", "Neighbor")
+                    };
+                    let cells = [category, n.name.clone(), mood.to_owned(), place];
+                    rows.push(PanelRow::new(Key::Npc(n.id).id(), cells));
+                }
+                _ => {}
+            }
+        }
+        for s in world.vehicles_in_view(&self.gaze) {
+            let Subject::Vehicle(v) = s.what else {
+                continue;
+            };
+            let cells = [
+                self.tr("차량", "Vehicle").to_owned(),
+                self.view.language.vehicle_name(v).to_owned(),
+                String::new(),
+                self.whereabouts(s.distance, s.bearing),
+            ];
+            rows.push(PanelRow::new(Key::Vehicle(v.id).id(), cells));
+        }
+        for group in self.groups() {
+            let (first, distance, bearing) = group.members[0];
+            let total: u32 = group.members.iter().map(|m| self.count(m.0)).sum();
+            let squares: BTreeSet<_> = group
+                .members
+                .iter()
+                .filter_map(|m| m.0.position.map(|p| (p.x, p.y)))
+                .collect();
+            let mut count = if total > 1 {
+                format!("×{total}")
+            } else {
+                String::new()
+            };
+            if squares.len() > 1 {
+                let n = squares.len();
+                count.push_str(self.tr(&format!(" ({n}칸)"), &format!(" ({n} squares)")));
+            }
+            let cells = vec![
+                self.tr("물품", "Item").to_owned(),
+                self.name(first) + &self.wear(group.key.2),
+                count,
+                self.whereabouts(distance, bearing),
+            ];
+            rows.push(self.item_row(first, cells));
+        }
+        rows
+    }
+
+    fn places(&self, id: u64) -> Vec<PanelRow> {
+        let Some(group) = self
+            .groups()
+            .into_iter()
+            .find(|g| g.members.iter().any(|m| m.0.id == id))
+        else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        let mut done = BTreeSet::new();
+        for &(it, distance, bearing) in &group.members {
+            let Some(at) = it.position else { continue };
+            if !done.insert((at.x, at.y)) {
+                continue;
+            }
+            let here = group.members.iter().filter(|m| m.0.position == Some(at));
+            let total: u32 = here.map(|m| self.count(m.0)).sum();
+            let cells = vec![
+                self.name(it) + &self.wear(group.key.2),
+                format!("×{total}"),
+                self.whereabouts(distance, bearing),
+            ];
+            rows.push(self.item_row(it, cells));
+        }
+        rows
+    }
+
+    fn ground(&self, at: Point) -> Option<(String, String)> {
+        let cell = self.world().map().at(at)?;
+        let catalog = self.world().map().catalog();
+        Some((
+            self.view.ground_name(cell.terrain).to_owned(),
+            data_text(catalog.description(Described::Terrain, &cell.terrain.id)),
+        ))
+    }
+
+    /// The names and texts of the single things of a seen square.
+    fn lines(&self, at: Point) -> Vec<(u8, Vec<String>, String)> {
+        let world = self.world();
+        let Some(cell) = world.map().at(at) else {
+            return Vec::new();
+        };
+        let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
+        if !self.gaze.sees(at) {
+            let mut detail = String::new();
+            let mut name = String::new();
+            if world.senses_enabled() {
+                if let Some(glyph) = world.remembered(at) {
+                    name = format!("{} {glyph}", tr("기억 속 지형", "Remembered terrain"));
+                }
+            } else if let Some((ground, text)) = self.ground(at) {
+                (name, detail) = (ground, text);
+            }
+            let cells = vec![
+                tr("보이지 않는 칸입니다.", "This square is out of sight."),
+                name,
+            ];
+            return vec![(0, cells, detail)];
+        }
+        let catalog = world.map().catalog();
+        let cost = world.look_cost(at).map_or_else(
+            || tr("지나갈 수 없음", "Impassable"),
+            |cost| {
+                let moves = u32::from(cost) * 50;
+                format!("{} {moves}", tr("이동 비용", "Move cost:"))
+            },
+        );
+        let mut lines = Vec::new();
+        let (name, detail) = self.ground(at).expect("a square on the map");
+        lines.push((0, vec![tr("지형", "Terrain"), name, cost], detail));
+        if let Some(furniture) = cell.furniture {
+            lines.push((
+                1,
+                vec![
+                    tr("가구", "Furniture"),
+                    self.view.ground_name(furniture).to_owned(),
+                ],
+                data_text(catalog.description(Described::Furniture, &furniture.id)),
+            ));
+        }
+        let annotated = world.annotated_map();
+        if let Some(sign) = annotated.and_then(|map| map.sign_at(at)) {
+            let text = if world.illiterate() {
+                "???".to_owned()
+            } else {
+                sign.read(None)
+            };
+            lines.push((2, vec![tr("표지판", "Sign:"), text.clone()], text));
+        }
+        let mut fields: Vec<_> = world.fields_at(at).collect();
+        fields.sort_unstable();
+        for (kind, level) in fields {
+            lines.push(self.field_line(at, kind, level));
+        }
+        if let Some(trap) = self.gaze.known_trap(at) {
+            let name = self.view.language.trap_name(trap).to_owned();
+            lines.push((3, vec![tr("함정", "Trap"), name.clone()], name));
+        }
+        if let Some(writing) = annotated.and_then(|map| map.graffiti_at(at)) {
+            // BN swaps the two words, and so does this.
+            let head = if cell.terrain.id == "t_grave_new" {
+                tr("낙서", "Graffiti:")
+            } else {
+                tr("새긴 글", "Inscription:")
+            };
+            let text = writing.read(None);
+            lines.push((5, vec![head, text.clone()], text));
+        }
+        if self.gaze.senses_items(at) {
+            let text = tr(
+                "무언가 있지만 알아볼 수 없습니다.",
+                "There is something, but you cannot tell what.",
+            );
+            lines.push((6, vec![text.clone()], text));
+        }
+        lines
+    }
+
+    fn field_line(&self, at: Point, kind: FieldKind, level: u8) -> (u8, Vec<String>, String) {
+        let world = self.world();
+        let catalog = world.map().catalog();
+        let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
+        let english = catalog
+            .field_level_name(kind.id(), level)
+            .map_or_else(|| format!("{kind:?} {level}"), str::to_owned);
+        let korean = format!("{} {level}단계", Language::Ko.field_name(kind));
+        let name = tr(&korean, &english);
+        let container = world.map().at(at).is_some_and(|c| {
+            c.terrain.flags.contains("FIRE_CONTAINER")
+                || c.furniture
+                    .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"))
+        });
+        let detail = if kind == FieldKind::Fire && container {
+            let age = world.signed_field_age_at(at, kind).unwrap_or(0);
+            fire_text(self.view.language, level, age, world.skill("survival"))
+        } else {
+            name.clone()
+        };
+        let place = FieldKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+        let line = u8::try_from(16 + place).unwrap_or(u8::MAX);
+        (line, vec![tr("지대", "Field"), name], detail)
+    }
+
+    fn square_rows(&self, at: Point) -> Vec<PanelRow> {
+        let world = self.world();
+        let mut rows: Vec<PanelRow> = Vec::new();
+        let mut lines = self.lines(at).into_iter().peekable();
+        let row = |(line, cells, detail): (u8, Vec<String>, String)| {
+            let mut row = PanelRow::new(Key::Line(at, line).id(), cells);
+            row.detail = detail;
+            row
+        };
+        // Terrain, furniture, sign, fields and trap, then what is on them.
+        while let Some(line) = lines.next_if(|l| !matches!(l.0, 5 | 6)) {
+            rows.push(row(line));
+        }
+        let seen = self.gaze.sees(at);
+        if seen {
+            for m in world.monsters().iter().filter(|m| m.position == at) {
+                if m.hp > 0 && self.gaze.sees_creature(m) {
+                    let category = self.tr("생물", "Creature").to_owned();
+                    let cells = vec![category, self.name_of_monster(m)];
+                    rows.push(self.creature_row(m, cells));
+                }
+            }
+            let residents = world
+                .npcs()
+                .filter(|n| n.alive() && n.zone == world.active_zone() && n.position == at);
+            for n in residents {
+                let cells = [self.tr("생물", "Creature").to_owned(), n.name.clone()];
+                let mut entry = PanelRow::new(Key::Npc(n.id).id(), cells);
+                // The page of this square is open already.
+                entry.enabled = false;
+                rows.push(entry);
+            }
+            for body in world.corpses().filter(|c| c.position == at) {
+                let cells = [self.tr("시체", "Corpse").to_owned(), body.monster.clone()];
+                let mut entry = PanelRow::new(Key::Body(body.slot).id(), cells);
+                let catalog = world.map().catalog();
+                entry.detail = data_text(catalog.description(Described::Monster, &body.monster));
+                entry.enabled = false;
+                rows.push(entry);
+            }
+            if let Some(v) = world.vehicle_at(at) {
+                let cells = [
+                    self.tr("차량", "Vehicle").to_owned(),
+                    self.view.language.vehicle_name(v).to_owned(),
+                ];
+                rows.push(PanelRow::new(Key::Vehicle(v.id).id(), cells));
+            }
+        }
+        if self.gaze.sees_items(at) {
+            // By name in English, so that both languages agree. The number
+            // counts objects, not rounds.
+            let mut groups: Vec<Group> = self.groups();
+            for group in &mut groups {
+                group.members.retain(|m| m.0.position == Some(at));
+            }
+            groups.retain(|g| !g.members.is_empty());
+            groups.sort_by(|a, b| (&a.key.1, a.key.2).cmp(&(&b.key.1, b.key.2)));
+            for group in groups {
+                let first = group.members[0].0;
+                let n = group.members.len();
+                let count = if n > 1 {
+                    format!("[{n}]")
+                } else {
+                    String::new()
+                };
+                let cells = vec![
+                    self.tr("물품", "Item").to_owned(),
+                    self.name(first) + &self.wear(group.key.2),
+                    count,
+                ];
+                rows.push(self.item_row(first, cells));
+            }
+        }
+        rows.extend(lines.map(row));
+        let near = at != world.player()
+            && at.x.abs_diff(world.player().x) <= 1
+            && at.y.abs_diff(world.player().y) <= 1;
+        let refusal = match world.peek_block(at) {
+            Some(PeekBlock::Shell) if near => Some(self.tr(
+                "등껍질 안에서는 엿볼 수 없습니다.",
+                "You cannot peek from inside your shell.",
+            )),
+            Some(PeekBlock::Riding) if near => Some(self.tr(
+                "탄 채로는 엿볼 수 없습니다.",
+                "You cannot peek while riding.",
+            )),
+            _ => None,
+        };
+        if let Some(text) = refusal {
+            let mut entry = PanelRow::new(Key::Text(0).id(), [text]);
+            entry.enabled = false;
+            rows.push(entry);
+        }
+        rows
+    }
+
+    fn text_rows(&self, paragraphs: &[String]) -> Vec<PanelRow> {
+        paragraphs
+            .iter()
+            .filter(|p| !p.is_empty())
+            .flat_map(|p| wrap(p, WIDTH))
+            .zip(0..)
+            .map(|(line, n)| PanelRow::new(Key::Text(n).id(), [line]))
+            .collect()
+    }
+
+    /// The text page of one thing. None when it cannot be seen any more.
+    fn detail(&self, key: Key) -> Option<(String, Vec<PanelRow>)> {
+        let world = self.world();
+        let catalog = world.map().catalog();
+        match key {
+            Key::Line(at, line) => {
+                let (_, cells, detail) = self.lines(at).into_iter().find(|l| l.0 == line)?;
+                let title = cells.get(1).unwrap_or(&cells[0]).clone();
+                Some((title, self.text_rows(&[detail])))
+            }
+            Key::Item(id) => {
+                let it = self.in_view(id).or_else(|| self.candidate(id, None))?;
+                let text = data_text(catalog.description(Described::Item, world.item_id(it.kind)));
+                let title = self.name(it) + &self.wear(self.damage(it));
+                Some((title, self.text_rows(&[text])))
+            }
+            Key::Monster(id) => {
+                let found = world.creatures_in_view(&self.gaze);
+                let m = found.iter().find_map(|s| match s.what {
+                    Subject::Monster(m) if s.id == id => Some(m),
+                    _ => None,
+                });
+                // The one on the square of the eyes is not in the list.
+                let m = m.or_else(|| {
+                    world
+                        .monsters()
+                        .iter()
+                        .find(|m| world.monster_row_id(m) == id && self.gaze.sees_creature(m))
+                })?;
+                let look = world.monster_look(&self.gaze, m);
+                let language = self.view.language;
+                let mut text = vec![
+                    data_text(catalog.description(Described::Monster, m.kind.id())),
+                    condition_name(language, look.condition).to_owned(),
+                    pace_name(language, look.pace).to_owned(),
+                ];
+                if let Some(attitude) = look.attitude {
+                    text.push(self.view.reaction(attitude).1.to_owned());
+                }
+                text.push(
+                    if look.sees_you {
+                        self.tr(
+                            "당신이 있는 곳을 볼 수 있습니다.",
+                            "Can see to your current location",
+                        )
+                    } else {
+                        self.tr(
+                            "당신이 있는 곳을 볼 수 없습니다.",
+                            "Can't see to your current location",
+                        )
+                    }
+                    .to_owned(),
+                );
+                Some((self.name_of_monster(m), self.text_rows(&text)))
+            }
+            Key::Vehicle(id) => {
+                let found = world.vehicles_in_view(&self.gaze);
+                let v = found.iter().find_map(|s| match s.what {
+                    Subject::Vehicle(v) if v.id == id => Some(v),
+                    _ => None,
+                })?;
+                let look = world.vehicle_look(id)?;
+                let mut text = vec![
+                    format!("[{}]", v.prototype),
+                    format!(
+                        "{}: {} {}",
+                        self.tr("속도", "Speed"),
+                        look.speed,
+                        self.tr("칸", "squares")
+                    ),
+                    format!(
+                        "{}: {}",
+                        self.tr("엔진", "Engine"),
+                        if look.engine {
+                            self.tr("켜짐", "on")
+                        } else {
+                            self.tr("꺼짐", "off")
+                        }
+                    ),
+                ];
+                if let Some(wheels) = look.wheels {
+                    text.push(
+                        if wheels {
+                            self.tr("바퀴가 충분합니다.", "This vehicle has enough wheels.")
+                        } else {
+                            self.tr(
+                                "바퀴가 충분하지 않습니다.",
+                                "This vehicle does not have enough wheels.",
+                            )
+                        }
+                        .to_owned(),
+                    );
+                }
+                text.push(format!(
+                    "{}: {}",
+                    self.tr("상태", "Status"),
+                    wreckage_name(self.view.language, look.state)
+                ));
+                if let Some((used, total)) = look.cargo_ml {
+                    text.push(format!(
+                        "{}: {:.2} / {:.2} L",
+                        self.tr("짐칸", "Cargo"),
+                        used as f64 / 1000.0,
+                        total as f64 / 1000.0
+                    ));
+                }
+                let title = self.view.language.vehicle_name(v).to_owned();
+                Some((title, self.text_rows(&text)))
+            }
+            _ => None,
+        }
+    }
+
+    fn in_view(&self, id: u64) -> Option<ItemInstance> {
+        self.world()
+            .items_in_view(&self.gaze)
+            .into_iter()
+            .find_map(|s| match s.what {
+                Subject::Item(it) if it.id == id => Some(it),
+                _ => None,
+            })
+    }
+
+    /// A candidate of the comparison. None as the scope means within reach.
+    fn candidate(&self, id: u64, scope: Option<Beside>) -> Option<ItemInstance> {
+        let scope = scope.unwrap_or(Beside::Reach);
+        self.world()
+            .comparable_items(&self.gaze, scope)
+            .into_iter()
+            .find(|it| it.id == id)
+    }
+
+    /// The scope of a comparison that starts with `first`.
+    fn scope(&self, pages: &[Key], first: u64) -> Beside {
+        if pages.contains(&Key::First) {
+            return Beside::Reach;
+        }
+        self.world()
+            .instance(first)
+            .and_then(|it| it.position)
+            .map_or(Beside::Reach, Beside::Square)
+    }
+
+    fn choices(&self, scope: Beside, without: Option<u64>) -> Vec<PanelRow> {
+        self.world()
+            .comparable_items(&self.gaze, scope)
+            .into_iter()
+            .filter(|it| Some(it.id) != without)
+            .map(|it| {
+                let place = if it.position.is_some() {
+                    self.tr("바닥", "Ground")
+                } else {
+                    self.tr("소지", "Carried")
+                };
+                let name = self.name(it) + &self.wear(self.damage(it));
+                let mut row = self.item_row(it, vec![name, place.to_owned()]);
+                row.id = Key::Compare(it.id).id();
+                row
+            })
+            .collect()
+    }
+
+    fn figure_name(&self, figure: &Figure) -> String {
+        use FigureKind::*;
+        let (ko, en) = match figure.kind {
+            Volume => ("부피", "Volume"),
+            Weight => ("무게", "Weight"),
+            Bash => ("타격", "Bash"),
+            Cut => ("절단", "Cut"),
+            Pierce => ("관통", "Pierce"),
+            Hurt(kind) => return format!("{kind:?}"),
+            MinReach => ("최소 거리", "Minimum range"),
+            MaxReach => ("최대 거리", "Maximum range"),
+            ToHit => ("명중 보정", "To-hit bonus"),
+            AttackMoves => ("공격 이동력", "Moves per attack"),
+            Stamina => ("지구력 소모", "Stamina cost"),
+            Storage => ("수납", "Storage"),
+            Coverage => ("덮는 비율", "Coverage"),
+            Encumbrance => ("거추장스러움", "Encumbrance"),
+            Warmth => ("보온", "Warmth"),
+            GuardBash => ("타격 방어", "Bash protection"),
+            GuardCut => ("절단 방어", "Cut protection"),
+            GuardBullet => ("총탄 방어", "Ballistic protection"),
+            GuardAcid => ("산 방어", "Acid protection"),
+            GuardFire => ("불 방어", "Fire protection"),
+            GuardEnvironment => ("환경 방어", "Environmental protection"),
+            ShotGun => ("총의 피해", "Ranged damage"),
+            ShotAmmo => ("탄의 피해", "Ammunition damage"),
+            ShotTotal => ("총 피해", "Total damage"),
+            Pellets => ("산탄 수", "Pellets"),
+            Range => ("최대 사거리", "Maximum range"),
+            PierceGun => ("총의 방어 관통", "Armor-pierce"),
+            PierceAmmo => ("탄의 방어 관통", "Ammo armor-pierce"),
+            PierceTotal => ("총 방어 관통", "Total armor-pierce"),
+            FactorGun => ("피해 배수", "Damage multiplier"),
+            FactorAmmo => ("탄 피해 배수", "Ammo multiplier"),
+            FactorTotal => ("총 피해 배수", "Total multiplier"),
+            DispersionGun => ("분산", "Dispersion"),
+            DispersionAmmo => ("탄 분산", "Ammo dispersion"),
+            DispersionTotal => ("총 분산", "Total dispersion"),
+            SightDispersion => ("조준기 분산", "Sight dispersion"),
+            Recoil => ("반동", "Effective recoil"),
+            Reload => ("장전 시간", "Reload time"),
+            ReloadRound => ("한 발 장전 시간", "Reload per round"),
+        };
+        self.tr(ko, en).to_owned()
+    }
+
+    fn value(figure: &Figure) -> String {
+        use FigureKind::*;
+        let v = figure.value;
+        match figure.kind {
+            Volume => format!("{v:.3} L"),
+            Weight => format!("{v:.2} kg"),
+            Storage => format!("{v:.2} L"),
+            FactorGun | FactorAmmo | FactorTotal => format!("{v:.2}"),
+            _ => format!("{v:.0}"),
+        }
+    }
+
+    fn comparison(&self, a: ItemInstance, b: ItemInstance) -> Vec<PanelRow> {
+        let world = self.world();
+        let (left, right) = (world.figures(a.id), world.figures(b.id));
+        // A sign for each row: rows have no colour of their own.
+        let mut table = Vec::new();
+        let mut used = vec![false; right.len()];
+        for figure in &left {
+            let partner = right.iter().enumerate().find(|(_, other)| {
+                look_verdict(figure, std::slice::from_ref(*other)) != Verdict::Alone
+                    && other.kind.plain() == figure.kind.plain()
+                    && (!figure.kind.plain() || other.kind == figure.kind)
+            });
+            let sign = match look_verdict(figure, &right) {
+                Verdict::Better => "<",
+                Verdict::Worse => ">",
+                Verdict::Equal => "=",
+                Verdict::Alone => "-",
+                Verdict::Plain => "",
+            };
+            let other = partner.map(|(n, other)| {
+                used[n] = true;
+                Self::value(other)
+            });
+            table.push((figure, Some(Self::value(figure)), other, sign));
+        }
+        for (figure, &done) in right.iter().zip(&used) {
+            if !done {
+                let sign = if figure.kind.plain() { "" } else { "-" };
+                table.push((figure, None, Some(Self::value(figure)), sign));
+            }
+        }
+        table
+            .into_iter()
+            .zip(0u8..)
+            .map(|((figure, left, right, sign), n)| {
+                let none = || "-".to_owned();
+                let cells = [
+                    self.figure_name(figure),
+                    left.unwrap_or_else(none),
+                    right.unwrap_or_else(none),
+                    sign.to_owned(),
+                ];
+                let mut row = PanelRow::new(Key::Figure(n).id(), cells);
+                row.detail = match sign {
+                    "<" => self.tr("왼쪽이 낫습니다.", "The left one is better."),
+                    ">" => self.tr("오른쪽이 낫습니다.", "The right one is better."),
+                    "=" => self.tr("같습니다.", "They are equal."),
+                    "-" => self.tr("한쪽에만 있습니다.", "Only one of them has it."),
+                    _ => "",
+                }
+                .to_owned();
+                row.detail = format!("A: {}  B: {}  {}", self.name(a), self.name(b), row.detail);
+                row
+            })
+            .collect()
+    }
+}
+
+/// The text of a page that shows a thing that cannot be seen any more.
+fn gone(language: Language) -> ListPanel {
+    ListPanel::new(PANEL.id, language.text("사라졌습니다.", "It is gone."))
+}
+
+pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    let mission = &game.mission;
+    let world = &mission.world;
+    let look = Look {
+        view: View {
+            language,
+            color: false,
+        },
+        mission,
+        gaze: world.gaze(),
+    };
+    let tr = |ko: &'static str, en: &'static str| language.text(ko, en);
+    let pages: Vec<_> = menu.pages.iter().filter_map(|p| Key::read(p.key)).collect();
+    if pages.len() != menu.pages.len() {
+        return gone(language);
+    }
+    let corner = if world.peeked().is_some() {
+        tr(" (엿보는 칸에서)", " (from the corner)")
+    } else {
+        ""
+    };
+    let selected = menu.row.and_then(Key::read);
+    let mut list = match pages.last().copied() {
+        None => {
+            let title = format!("{}{corner}", tr("둘러보기", "Look around"));
+            let mut list = ListPanel::new(PANEL.id, title);
+            list.rows = look.everything();
+            list.empty = list.rows.is_empty().then(|| {
+                tr(
+                    "보이는 물품, 생물, 차량이 없습니다.",
+                    "You see no items, creatures or vehicles.",
+                )
+                .to_owned()
+            });
+            list
+        }
+        Some(Key::Square(at)) => {
+            if world.map().at(at).is_none() {
+                return gone(language);
+            }
+            let from = look.gaze.from();
+            let title = if at == from {
+                tr("서 있는 칸", "Your square").to_owned()
+            } else {
+                let n = crt_core::look_distance(from, at);
+                let way = direction_name(language, crt_core::look_bearing(from, at));
+                language
+                    .text(&format!("{way} {n}칸"), &format!("{n} squares {way}"))
+                    .to_owned()
+            };
+            let mut list = ListPanel::new(PANEL.id, format!("{title}{corner}"));
+            list.rows = look.square_rows(at);
+            list
+        }
+        Some(Key::Places(id)) => {
+            let mut list = ListPanel::new(PANEL.id, tr("놓인 곳", "Places"));
+            list.rows = look.places(id);
+            if list.rows.is_empty() {
+                return gone(language);
+            }
+            list
+        }
+        Some(Key::First) => {
+            let title = tr("비교할 물품 고르기", "Choose an item to compare");
+            let mut list = ListPanel::new(PANEL.id, title);
+            list.rows = look.choices(Beside::Reach, None);
+            list.empty = list.rows.is_empty().then(|| {
+                tr("비교할 물품이 없습니다.", "There are no items to compare.").to_owned()
+            });
+            list
+        }
+        Some(Key::Compare(last)) => {
+            // The page before can be the first item of the comparison.
+            let first = pages.iter().rev().skip(1).find_map(|k| match *k {
+                Key::Compare(id) => Some(id),
+                _ => None,
+            });
+            let scope = look.scope(&pages, first.unwrap_or(last));
+            let item = |id| look.candidate(id, Some(scope));
+            match (first.map(item), item(last)) {
+                (None, Some(a)) => {
+                    let title = format!("{}: {}", tr("비교", "Compare"), look.name(a));
+                    let mut list = ListPanel::new(PANEL.id, title);
+                    list.rows = look.choices(scope, Some(a.id));
+                    list.empty = list.rows.is_empty().then(|| {
+                        tr("비교할 물품이 없습니다.", "There are no items to compare.").to_owned()
+                    });
+                    list
+                }
+                (Some(Some(a)), Some(b)) => {
+                    let title = format!("A: {}  B: {}", look.name(a), look.name(b));
+                    let mut list = ListPanel::new(PANEL.id, title);
+                    list.rows = look.comparison(a, b);
+                    list
+                }
+                _ => return gone(language),
+            }
+        }
+        Some(key) => {
+            let Some((title, rows)) = look.detail(key) else {
+                return gone(language);
+            };
+            let mut list = ListPanel::new(PANEL.id, title);
+            list.rows = rows;
+            list
+        }
+    };
+    offer(&mut list, &look, &pages, selected, language);
+    list
+}
+
+/// The actions of the page for the chosen row.
+fn offer(
+    list: &mut ListPanel,
+    look: &Look,
+    pages: &[Key],
+    selected: Option<Key>,
+    language: Language,
+) {
+    let tr = |ko: &'static str, en: &'static str| language.text(ko, en);
+    let world = look.world();
+    let (top, on_square) = match pages.last() {
+        None => (true, false),
+        Some(Key::Square(_)) => (false, true),
+        Some(Key::Places(_)) => (false, false),
+        Some(Key::First) => {
+            list.action('.', tr("고르기", "Choose"));
+            return;
+        }
+        Some(Key::Compare(_)) => {
+            if matches!(selected, Some(Key::Compare(_))) {
+                list.action('.', tr("비교", "Compare"));
+            }
+            return;
+        }
+        Some(_) => return,
+    };
+    let row = selected.filter(|key| list.rows.iter().any(|r| r.id == key.id()));
+    let shown = row.filter(|key| !matches!(key, Key::Text(_) | Key::Figure(_)));
+    if let Some(key) = shown {
+        list.action('.', tr("자세히", "Details"));
+        if matches!(key, Key::Item(_)) {
+            list.action('c', tr("비교", "Compare"));
+            if top {
+                list.action('n', tr("놓인 곳", "Places"));
+            }
+        }
+        if let Some(at) = place(world, key) {
+            if on_square {
+                list.action('l', tr("다른 칸", "Other square"));
+            } else {
+                list.action('m', tr("지도에서 보기", "Show on map"));
+            }
+            if world.peek_block(at).is_none() {
+                let moves = world.elapsed_cost(200);
+                let seconds = (moves + 50) / 100;
+                list.action(
+                    'e',
+                    language.text(
+                        &format!("엿보기 ({seconds}초)"),
+                        &format!("Peek ({seconds} s)"),
+                    ),
+                );
+            }
+        }
+    }
+    if top {
+        list.action('i', tr("소지품 비교", "Compare own items"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BN's fire sentence at the limits that BN uses: a skilled survivor
+    /// gets a range, an unskilled one a phrase, and a big fire no estimate.
+    #[test]
+    fn the_fire_sentence_follows_bn() {
+        let en = |intensity, age, skill| fire_text(Language::En, intensity, age, skill);
+        assert!(en(2, 0, 9).ends_with("how long it will last."));
+        assert!(en(1, 600, 0).ends_with("go out soon without extra fuel."));
+        // 1200 s left, no uncertainty at skill 5.
+        assert!(en(1, 600, 5).ends_with("maybe about 20 minutes, but might also go out sooner."));
+        // Skill 3: 2 / 5 of 1200 s either way.
+        assert!(en(1, 600, 3).contains("between about 12 minutes to about 28 minutes"));
+        assert!(en(1, -600, 0).contains("quite decent"));
+        assert!(en(1, -7200, 0).contains("looks solid"));
+        // Two and a half hours are half a step between whole hours.
+        assert!(en(1, -7200, 5).ends_with("for about less than 3 hours."));
+    }
+}

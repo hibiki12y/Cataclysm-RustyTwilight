@@ -34,7 +34,7 @@ impl Language {
         }
     }
 
-    fn vehicle_name(self, v: &Vehicle) -> &str {
+    pub(super) fn vehicle_name(self, v: &Vehicle) -> &str {
         if v.prototype == "none" {
             self.text("조립 차량", "Custom vehicle")
         } else {

@@ -409,6 +409,19 @@ impl<'a> World<'a> {
         self.peeked
     }
 
+    /// Where the monster with this spawn index stands.
+    pub fn monster_position(&self, id: u64) -> Option<Point> {
+        self.monsters()
+            .iter()
+            .find(|m| m.spawn_index as u64 == id && m.hp > 0)
+            .map(|m| m.position)
+    }
+
+    /// The id of a monster in the rows of a client.
+    pub fn monster_row_id(&self, m: &crate::Monster<'_>) -> u64 {
+        m.spawn_index as u64
+    }
+
     /// Build this once for a picture or a question, never once per square.
     pub fn gaze(&self) -> Gaze<'_, 'a> {
         let corner = self.peeked.map(|at| {
@@ -440,7 +453,7 @@ impl<'a> World<'a> {
             at,
             distance: distance(from, at),
             bearing: bearing(from, at),
-            rank: Some(rank).filter(|_| ranked),
+            rank: ranked.then_some(rank),
         };
         let monsters = self
             .monsters()
@@ -724,9 +737,9 @@ impl<'a> World<'a> {
             Beside::Square(at) => p == at,
         };
         let open = |p: Point| {
-            self.map.at(p).is_some_and(|cell| {
-                !has_flag(cell, "SEALED") || has_flag(cell, "LIQUIDCONT")
-            })
+            self.map
+                .at(p)
+                .is_some_and(|cell| !has_flag(cell, "SEALED") || has_flag(cell, "LIQUIDCONT"))
         };
         let mut found: Vec<_> = self
             .instances()
@@ -799,7 +812,11 @@ impl<'a> World<'a> {
         if let Some(stats) = self.armor_stats(item.kind).filter(|s| s.coverage > 0) {
             let fitted = self.armor_instance_stats(id).unwrap_or(stats);
             add(FigureKind::Coverage, false, f64::from(fitted.coverage));
-            add(FigureKind::Encumbrance, false, f64::from(fitted.encumbrance));
+            add(
+                FigureKind::Encumbrance,
+                false,
+                f64::from(fitted.encumbrance),
+            );
             add(FigureKind::Warmth, false, f64::from(def.warmth));
             if let Some(profile) = self.armor_profile(item.kind) {
                 let damage = if cargo {
@@ -968,7 +985,11 @@ impl<'a> World<'a> {
         }
         let (bare, loaded) = (gun.gun_dispersion(None), gun.gun_dispersion(Some(round)));
         add(DispersionGun, false, f64::from(bare));
-        add(DispersionAmmo, false, f64::from(loaded.saturating_sub(bare)));
+        add(
+            DispersionAmmo,
+            false,
+            f64::from(loaded.saturating_sub(bare)),
+        );
         add(DispersionTotal, false, f64::from(loaded));
         add(SightDispersion, false, f64::from(gun.sight_dispersion));
         if shot.recoil != 0 {
@@ -978,4 +999,3 @@ impl<'a> World<'a> {
         add(kind, false, f64::from(gun.reload_time.max(25)));
     }
 }
-

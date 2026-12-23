@@ -17,6 +17,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.stair_push.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
+        || game.panel().is_some_and(|menu| !menu.pages.is_empty())
     {
         Some('\u{1b}')
     } else {

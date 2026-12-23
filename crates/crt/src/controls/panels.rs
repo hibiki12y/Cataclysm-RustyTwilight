@@ -89,13 +89,42 @@ pub(crate) enum Step {
         text: String,
         limit: usize,
     },
-    #[cfg_attr(not(test), allow(dead_code))] // Until a list asks for one square.
     Square {
         from: Point,
     },
     Area {
         from: Point,
     },
+    /// Show another page of the same list. Free. 0 is not a page.
+    Page(u64),
+    /// Like `Changed`, but the map shows, with the cursor on this square.
+    ChangedSquare {
+        from: Point,
+    },
+}
+
+impl Step {
+    /// The step is recorded and committed.
+    fn changes(&self) -> bool {
+        matches!(self, Step::Changed | Step::ChangedSquare { .. })
+    }
+}
+
+/// Pages that a list can stack above its first one.
+const PAGE_LIMIT: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    /// What the page shows. The list checks it again each time.
+    pub key: u64,
+    /// The row that opened it, which Esc selects again. 0 for none.
+    #[serde(default, skip_serializing_if = "is_no_row")]
+    pub row: u64,
+}
+
+fn is_no_row(row: &u64) -> bool {
+    *row == NO_ROW
 }
 
 /// The state of the open list. It is saved like the other menus.
@@ -114,6 +143,9 @@ pub struct PanelMenu {
     /// The map stays visible while this is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<MapCursor>,
+    /// Pages opened above the first one, the last one is shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Page>,
 }
 
 /// An open text field. Every letter is text here, also Q, P, R, '.' and '/'.
@@ -204,6 +236,8 @@ impl PanelMenu {
                     && (!edit.is_filter() || edit.text == self.filter)
             })
             && self.cursor.map_or(true, |c| c.area || c.anchor.is_none())
+            && self.pages.len() <= PAGE_LIMIT
+            && self.pages.iter().all(|page| page.key != 0)
     }
 
     /// The rest needs the restored game.
@@ -270,7 +304,7 @@ impl Session<'_> {
         let def = self.listed(id)?;
         let step = (def.open)(self);
         ensure!(
-            !matches!(step, Step::Changed | Step::Close),
+            !step.changes() && !matches!(step, Step::Close | Step::Page(_)),
             "a list cannot act when it opens"
         );
         self.check(&step)?;
@@ -301,10 +335,11 @@ impl Session<'_> {
                     && plain_text(text, *limit),
                 "invalid text field {field}"
             ),
-            Step::Square { from } | Step::Area { from } => ensure!(
+            Step::Square { from } | Step::Area { from } | Step::ChangedSquare { from } => ensure!(
                 self.mission.world.map().at(*from).is_some(),
                 "the cursor starts outside the map"
             ),
+            Step::Page(key) => ensure!(*key != 0, "no such page"),
             Step::Changed | Step::Free | Step::Close => {}
         }
         Ok(())
@@ -336,6 +371,18 @@ impl Session<'_> {
             }
             Step::Square { from } => self.panel.cursor = Some(cursor(from, false)),
             Step::Area { from } => self.panel.cursor = Some(cursor(from, true)),
+            Step::Page(key) => {
+                // A page chosen on the map is the only one above the list.
+                let row = self.panel.row.take().unwrap_or(NO_ROW);
+                self.panel.pages.push(Page { key, row });
+                self.panel.filter.clear();
+            }
+            Step::ChangedSquare { from } => {
+                self.panel.pages.clear();
+                self.panel.row = None;
+                self.panel.filter.clear();
+                self.panel.cursor = Some(cursor(from, false));
+            }
         }
     }
 
@@ -394,9 +441,21 @@ impl Session<'_> {
     pub(crate) fn choose(&mut self, panel: &str, row: u64, deed: Deed) -> Result<()> {
         let (def, enabled) = self.shown(panel, row)?;
         ensure!(enabled, "this row cannot be chosen now");
+        let from_map = matches!(deed, Deed::Square(_));
         let step = self.perform(def, row, deed)?;
+        if matches!(step, Step::Page(_)) {
+            if from_map {
+                self.panel.pages.clear();
+                self.panel.row = None;
+            } else {
+                ensure!(self.panel.pages.len() < PAGE_LIMIT, "too many pages");
+                self.panel.row = Some(row).filter(|&row| row != 0);
+            }
+            self.follow(step);
+            return Ok(());
+        }
         let finished = self.panel().is_none();
-        if finished || step == Step::Changed && self.listed(panel).is_err() {
+        if finished || step.changes() && self.listed(panel).is_err() {
             self.cancel();
             return Ok(());
         }
@@ -408,6 +467,10 @@ impl Session<'_> {
         );
         self.panel.row = chosen.or(self.panel.row.filter(|_| !pending));
         let changed = step == Step::Changed;
+        if matches!(step, Step::ChangedSquare { .. }) {
+            self.follow(step);
+            return Ok(());
+        }
         self.follow(step);
         let gone = |row| !data::visible(self).contains(&row);
         if changed && self.panel.row.is_some_and(gone) {
@@ -438,7 +501,7 @@ impl Session<'_> {
             self.check(&step)?;
             Ok(step)
         });
-        if !matches!(step, Ok(Step::Changed)) {
+        if !step.as_ref().is_ok_and(Step::changes) {
             (self.mission, self.report, self.notice) = before;
             return step;
         }
@@ -462,7 +525,7 @@ impl Session<'_> {
             self.mission.phase = crate::mission::Phase::Dead;
             self.cancel();
         }
-        Ok(Step::Changed)
+        step
     }
 
     /// Repeat one recorded choice. No list is open afterwards, as after any
@@ -473,7 +536,7 @@ impl Session<'_> {
         let def = self.listed(&record.panel)?;
         self.cancel();
         let step = self.perform(def, record.row, record.deed)?;
-        ensure!(step == Step::Changed, "the recorded choice changed nothing");
+        ensure!(step.changes(), "the recorded choice changed nothing");
         Ok(())
     }
 
@@ -485,7 +548,13 @@ impl Session<'_> {
             return self.cursor_key(cursor, key);
         }
         match key {
-            '\u{1b}' => self.cancel(),
+            '\u{1b}' => match self.panel.pages.pop() {
+                Some(page) => {
+                    self.panel.row = Some(page.row).filter(|&row| row != NO_ROW);
+                    self.panel.filter.clear();
+                }
+                None => self.cancel(),
+            },
             '/' => {
                 self.panel.edit = Some(Edit {
                     field: FILTER.into(),

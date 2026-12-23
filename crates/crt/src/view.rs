@@ -21,7 +21,7 @@ mod homestead;
 mod inventory;
 mod items;
 mod layers;
-mod look;
+pub(crate) mod look;
 mod maintenance;
 pub(crate) mod marks;
 mod memorial;
@@ -380,12 +380,20 @@ impl View {
         }
     }
 
-    fn tile(&self, game: &Mission, pos: Point, cell: Cell, guided: bool, visible: bool) -> String {
+    fn tile(
+        &self,
+        game: &Mission,
+        pos: Point,
+        cell: Cell,
+        guided: bool,
+        gaze: &crt_core::Gaze,
+    ) -> String {
+        let visible = gaze.sees(pos);
         let player = game.world.player();
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if let Some(trap) = game.world.known_trap(pos).filter(|_| visible) {
+        if let Some(trap) = gaze.known_trap(pos).filter(|_| visible) {
             let glyph = if trap.symbol.width() == Some(1) {
                 trap.symbol
             } else {
@@ -405,6 +413,7 @@ impl View {
             return self.paint(MINT, '>');
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
+        let shown = gaze.sees_items(pos);
         match game.world.items_at(pos) {
             [(Item::Battery, _), ..] if !populated || game.sector_battery == Some(pos) => {
                 return self.paint(AMBER, '*')
@@ -412,9 +421,9 @@ impl View {
             _ if game.sector_gate() == Some(pos) => {
                 return self.paint(MINT, if game.in_sector() { '<' } else { 'H' })
             }
-            [_, _, ..] if visible => return self.paint(MINT, '&'),
-            [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
-            [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
+            [_, _, ..] if shown => return self.paint(MINT, '&'),
+            [(Item::Bandage, _)] if shown => return self.paint(MINT, '!'),
+            [(item, _)] if shown => return self.paint(WATER, self.item(game, *item).0),
             _ => {}
         }
         if visible && game.world.map().blood_at(pos).is_some() {
@@ -1635,6 +1644,15 @@ impl View {
             }
             (_, None) => self.sidebar(game),
         };
+        // The map shows what the eyes see, which after a peek is the view from
+        // the corner. The readout above stays with the survivor.
+        let gaze = game.world.gaze();
+        let glyphs: Vec<_> = game
+            .world
+            .monsters()
+            .iter()
+            .filter(|z| z.position != player && gaze.sees_creature(z))
+            .collect();
         let mut lines = Vec::new();
         let bodies: std::collections::HashSet<_> =
             game.world.corpses().map(|c| c.position).collect();
@@ -1643,11 +1661,11 @@ impl View {
             for x in left..left + width {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
-                let in_sight = game.world.can_see(pos);
+                let in_sight = gaze.sees(pos);
                 let hidden = game.world.senses_enabled() && !in_sight;
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                let monster = visible.iter().find(|m| m.position == pos);
+                let monster = glyphs.iter().find(|m| m.position == pos);
                 let resident = self.visible_npc(game, pos, in_sight);
                 let someone = monster.is_some() || resident.is_some();
                 let charge = pos != player
@@ -1708,7 +1726,7 @@ impl View {
                         valley::arrow(exit.direction),
                     ));
                 } else {
-                    row.push_str(&self.tile(game, pos, cell, guided, in_sight));
+                    row.push_str(&self.tile(game, pos, cell, guided, &gaze));
                 }
                 let blazing = marker.is_none()
                     && monster.is_some_and(|m| !self.color && on_fire(&game.world, m));
@@ -1719,9 +1737,7 @@ impl View {
                         && cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)
                         && (!game.world.senses_enabled()
-                            || pos
-                                .neighbor(Direction::East)
-                                .is_some_and(|p| game.world.can_see(p)))
+                            || pos.neighbor(Direction::East).is_some_and(|p| gaze.sees(p)))
                     {
                         row.push_str(&self.paint(DIM, '─'));
                     } else {

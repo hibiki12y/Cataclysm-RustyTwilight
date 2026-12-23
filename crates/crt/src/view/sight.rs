@@ -6,7 +6,7 @@
 //! also in a game without senses, where the whole terrain is known.
 use std::cell::RefCell;
 
-use crt_core::{Direction, Item, Point, World};
+use crt_core::{Direction, Gaze, Item, Point, World};
 
 use super::{
     campaign,
@@ -33,6 +33,8 @@ pub(super) struct Seen<'s, 'a> {
     /// One answer of `World::can_see` per square, row by row. Links ask for
     /// each square several times, and one answer can cost a line of sight.
     sight: Vec<bool>,
+    /// The eyes, at the corner after a peek.
+    gaze: Gaze<'s, 'a>,
     ids: RefCell<Ids>,
 }
 
@@ -40,13 +42,15 @@ impl<'s, 'a> Seen<'s, 'a> {
     pub fn new(game: &'s Session<'a>) -> Self {
         let world = &game.mission.world;
         let (width, height) = (world.map().width(), world.map().height());
+        let gaze = world.gaze();
         let sight = (0..height)
             .flat_map(|y| (0..width).map(move |x| Point { x, y }))
-            .map(|at| world.can_see(at))
+            .map(|at| gaze.sees(at))
             .collect();
         Self {
             game,
             sight,
+            gaze,
             ids: RefCell::default(),
         }
     }
@@ -155,11 +159,20 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .collect(),
             origin: at == v.origin,
         });
-        let items = world.items_at(at);
+        // The battery that the mission asks for shows also in a container.
+        let objective = matches!(world.items_at(at), [(Item::Battery, _), ..])
+            && (!super::mapgen_area(&self.game.mission)
+                || self.game.mission.sector_battery == Some(at));
+        let items = if objective || self.gaze.sees_items(at) {
+            world.items_at(at)
+        } else {
+            &[]
+        };
         Contents {
             item: items.first().map(|&(item, _)| self.item(item)),
             more_items: items.len() > 1,
-            trap: world
+            trap: self
+                .gaze
                 .known_trap(at)
                 .filter(|_| vehicle.is_none())
                 .map(|trap| Trap {
@@ -219,7 +232,7 @@ impl<'s, 'a> Seen<'s, 'a> {
         self.world()
             .monsters()
             .iter()
-            .filter(|m| self.sees(m.position))
+            .filter(|m| self.gaze.sees_creature(m))
             .map(move |m| Creature {
                 at: m.position,
                 id: self.id(m.kind.id()),

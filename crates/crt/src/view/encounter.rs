@@ -63,7 +63,7 @@ impl View {
         }
     }
 
-    fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
+    pub(super) fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
         let tr = |ko, en| self.language.text(ko, en);
         match mood {
             MonsterAttitude::Attack => (DANGER, tr("공격", "Attack")),

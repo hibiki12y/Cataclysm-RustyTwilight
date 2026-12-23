@@ -6,7 +6,7 @@ use super::{flames::on_fire, Mission, Point, View};
 /// Use the same priority as the terminal hazard marker. Never reveal
 /// fire or gas at a remembered square behind a wall or smoke plume.
 pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
-    if !world.can_see(pos) {
+    if !world.gaze().sees(pos) {
         return None;
     }
     world.shown_field(pos)
@@ -18,22 +18,10 @@ pub(crate) fn heading(d: crt_core::Direction) -> char {
 }
 
 impl View {
-    pub(crate) fn inspect(&self, mission: &Mission, pos: Point) -> String {
+    /// The short name of a terrain or furniture.
+    pub(super) fn ground_name<'a>(&self, obj: &'a crt_core::Definition) -> &'a str {
         let tr = |ko, en| self.language.text(ko, en);
-        let world = &mission.world;
-        let visible = world.can_see(pos);
-        if world.senses_enabled() && !visible {
-            return if let Some(ch) = world.remembered(pos) {
-                format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))
-            } else {
-                tr("보이지 않습니다.", "Out of sight").into()
-            };
-        }
-        let Some(cell) = world.map().at(pos) else {
-            return String::new();
-        };
-        let obj = cell.furniture.unwrap_or(cell.terrain);
-        let terrain = match obj.id.as_str() {
+        match obj.id.as_str() {
             "t_floor" => tr("바닥", "Floor"),
             "t_grass" => tr("풀밭", "Grass"),
             "t_dirt" => tr("흙길", "Dirt"),
@@ -47,9 +35,32 @@ impl View {
             "f_counter" => tr("조리대", "Counter"),
             "f_bookcase" => tr("책장", "Bookcase"),
             _ => &obj.name,
+        }
+    }
+
+    pub(crate) fn inspect(&self, mission: &Mission, pos: Point) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &mission.world;
+        let gaze = world.gaze();
+        let visible = gaze.sees(pos);
+        if world.senses_enabled() && !visible {
+            return if let Some(ch) = world.remembered(pos) {
+                format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))
+            } else {
+                tr("보이지 않습니다.", "Out of sight").into()
+            };
+        }
+        let Some(cell) = world.map().at(pos) else {
+            return String::new();
         };
+        let obj = cell.furniture.unwrap_or(cell.terrain);
+        let terrain = self.ground_name(obj);
         if visible {
-            if let Some(monster) = world.monsters().iter().find(|m| m.position == pos) {
+            let creature = world
+                .monsters()
+                .iter()
+                .find(|m| m.position == pos && gaze.sees_creature(m));
+            if let Some(monster) = creature {
                 return format!(
                     "{}  {} HP{}",
                     self.live_monster(mission, monster).2,
@@ -84,7 +95,7 @@ impl View {
                     v.prototype,
                     v.id
                 ))
-            } else if let Some(trap) = world.known_trap(pos) {
+            } else if let Some(trap) = gaze.known_trap(pos) {
                 let hint = if world.can_disarm_trap(pos) {
                     tr("  우클릭 해체 준비", "  Right-click to inspect")
                 } else {
@@ -98,6 +109,7 @@ impl View {
                 world
                     .items_at(pos)
                     .first()
+                    .filter(|_| gaze.sees_items(pos))
                     .map(|&(item, n)| format!("{terrain} / {} ×{n}", self.item(mission, item).1))
             };
             // A danger comes before everything else. A stain comes last, so
