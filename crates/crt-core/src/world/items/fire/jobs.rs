@@ -1,11 +1,12 @@
 //! BN's ACT_START_FIRE and finger lighter as jobs, what burns on a square and
 //! `try_fuel_fire`, which feeds a fire from a firewood source during work.
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{after_turn, sun_power, turns, Fuel},
+    random::Random,
     world::{
         gates,
         items::has_flag,
@@ -44,7 +45,7 @@ pub(in crate::world) const LIGHT: Job = Job {
     plan: |world, order| Ok(world.ignition(order)?.plan(world)),
     start: |world, work| world.start_ignition(work),
     pace: |_, work| {
-        if work.notes.is_null() {
+        if !work.notes.is_object() {
             // BN pays a short ignition from the moves of the survivor.
             Pace::Worker(100)
         } else {
@@ -88,7 +89,11 @@ pub(in crate::world) const FINGER: Job = Job {
     ..Job::PLAIN
 };
 
-/// [`Work::notes`] of a long ignition. A short one has none.
+/// [`Work::notes`] of a short ignition that pays at its end, because the
+/// payment takes the whole tool.
+const OWED: &str = "owed";
+
+/// [`Work::notes`] of a long ignition. A short one has none, or [`OWED`].
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Notes {
@@ -325,15 +330,29 @@ impl<'a> World<'a> {
         if !sunny || !sheltered || self.elevation() < 0 {
             return 0.;
         }
-        sun_power(self.sky_light())
+        sun_power(self.natural_light())
+    }
+
+    /// The daylight also in a game that has a calendar but no sense rules.
+    fn natural_light(&self) -> f32 {
+        match &self.environment {
+            Some(e) if self.senses.is_none() => {
+                let sky = e.calendar.at(self.elapsed_moves).light;
+                let weather = self.weather().map_or(0., |w| f32::from(w.light_modifier));
+                self.event_light(sky + weather)
+            }
+            _ => self.sky_light(),
+        }
     }
 
     /// Whether the tool has what one ignition takes: loaded rounds for a gun,
     /// charges for a tool.
     fn has_charges_to_light(&self, id: u64, def: &ItemDefinition) -> bool {
-        let kind = self.instance(id).expect("checked tool").kind;
-        if let Some(gun) = self.map.catalog().gun_stats(kind) {
-            let loaded = self.items.ammo.loads.get(&id);
+        if let Some(gun) = self.fitted_gun_stats(id) {
+            // BN `ammo_remaining` follows a detachable magazine.
+            let magazine = self.items.ammo.installed.get(&id);
+            let holder = magazine.map_or(id, |m| m.id);
+            let loaded = self.items.ammo.loads.get(&holder);
             return loaded.map_or(0, |load| load.rounds) >= gun.ammo_to_fire;
         }
         def.charges_per_use == 0
@@ -352,10 +371,18 @@ impl<'a> World<'a> {
         } else if def.count_by_charges {
             self.consume_material(id, 1);
         } else if def.charges_per_use > 0 {
-            if let Some((holder, _)) = self.power(id) {
-                self.drain(holder, def.charges_per_use);
+            // BN takes what is there and lights anyway.
+            if let Some((holder, level)) = self.power(id) {
+                self.drain(holder, def.charges_per_use.min(level));
             }
         }
+    }
+
+    /// Whether one ignition takes the whole tool away.
+    fn used_up_by_ignition(&self, id: u64) -> bool {
+        self.firestarter(id)
+            .is_some_and(|(def, _)| def.count_by_charges)
+            && self.pack_charges(id).map_or(true, |n| n <= 1)
     }
 
     /// BN `can_use` without the tool's place.
@@ -395,6 +422,7 @@ impl<'a> World<'a> {
 
     fn ignition(&self, order: &Order) -> Result<Ignition, Words> {
         let p = square(order)?;
+        self.fire_rules()?;
         let Some((tool, (def, rule))) = order.tool.and_then(|id| Some((id, self.firestarter(id)?)))
         else {
             return Err(no_firestarter());
@@ -441,11 +469,23 @@ impl<'a> World<'a> {
         })
     }
 
+    /// A game without an environment has no fields, so nothing can burn.
+    fn fire_rules(&self) -> Result<(), Words> {
+        self.environment.as_ref().map(drop).ok_or_else(|| {
+            Words::new("여기에는 불을 붙일 수 없습니다.", "You can't light a fire here.")
+        })
+    }
+
     fn start_ignition(&mut self, work: &mut Work) -> Result<()> {
         let ignition = self.ignition(&work.order)?;
         if ignition.instant {
-            // BN lights first and pays the moves afterwards.
-            self.spend_ignition(ignition.tool);
+            // BN lights first and pays the moves afterwards. A tool that the
+            // payment takes away has to serve until the work ends.
+            if self.used_up_by_ignition(ignition.tool) {
+                work.notes = OWED.into();
+            } else {
+                self.spend_ignition(ignition.tool);
+            }
             self.light_fire(ignition.target);
         } else {
             let left = ignition
@@ -462,7 +502,7 @@ impl<'a> World<'a> {
 
     /// BN `start_fire_do_turn`.
     fn ignition_turn(&mut self, work: &mut Work) -> Result<Flow> {
-        if work.notes.is_null() {
+        if !work.notes.is_object() {
             return Ok(Flow::Go);
         }
         let mut notes: Notes = serde_json::from_value(work.notes.clone())?;
@@ -475,18 +515,18 @@ impl<'a> World<'a> {
         if self.fuel_at(p).is_none() || tinder && !self.tinder_at(p) {
             self.try_fuel_fire(Some((p, tinder)));
             if self.fuel_at(p).is_none() {
-                return Ok(Flow::Stop(nothing_to_light()));
+                return Ok(Flow::Cancel(nothing_to_light()));
             }
         }
         if tinder && !self.tinder_at(p) {
-            return Ok(Flow::Stop(needs_tinder()));
+            return Ok(Flow::Cancel(needs_tinder()));
         }
         let Some(left) = notes.left else {
             return Ok(Flow::Go);
         };
         let light = self.lens_light();
         if light < 0.1 {
-            return Ok(Flow::Stop(Words::new(
+            return Ok(Flow::Cancel(Words::new(
                 "햇빛이 모자라 불 피우기를 그만둡니다.",
                 "There is not enough sunlight to start a fire now. You stop trying.",
             )));
@@ -504,7 +544,11 @@ impl<'a> World<'a> {
 
     /// BN `start_fire_finish`.
     fn finish_ignition(&mut self, work: &mut Work) -> Result<Finish> {
-        if !work.notes.is_null() {
+        if work.notes == OWED {
+            if let Some(tool) = work.order.tool {
+                self.spend_ignition(tool);
+            }
+        } else if work.notes.is_object() {
             let notes: Notes = serde_json::from_value(work.notes.clone())?;
             if let Some(tool) = work.order.tool {
                 self.spend_ignition(tool);
@@ -516,20 +560,29 @@ impl<'a> World<'a> {
     }
 
     fn check_ignition(&self, work: &Work) -> Result<()> {
+        let tool = work.order.tool.context("a fire is lit with a tool")?;
         ensure!(
-            matches!(work.order.target, Target::Square(_)) && work.order.tool.is_some(),
-            "a fire is lit on a square with a tool"
+            matches!(work.order.target, Target::Square(_)),
+            "a fire is lit on a square"
         );
-        if work.notes.is_null() {
+        if !work.notes.is_object() {
             ensure!(
-                work.total < 2 * MOVES_PER_TURN,
+                (work.notes.is_null() || work.notes == OWED) && work.total < 2 * MOVES_PER_TURN,
                 "a long ignition without its notes"
             );
             return Ok(());
         }
         let notes: Notes = serde_json::from_value(work.notes.clone())?;
         ensure!(
-            i32::try_from(notes.gain).is_ok_and(|n| n > 0)
+            work.total > 0 && work.total % MOVES_PER_TURN == 0,
+            "a long ignition takes whole turns"
+        );
+        // The tool may have turned into another item since.
+        let rule = self.firestarter(tool).map(|(_, rule)| rule);
+        ensure!(
+            notes.gain >= 2
+                && rule.map_or(true, |r| notes.gain <= r.gain(0))
+                && rule.map_or(true, |r| r.need_sunlight == notes.left.is_some())
                 && notes.left.map_or(true, |left| left > 0),
             "impossible ignition"
         );
@@ -538,6 +591,7 @@ impl<'a> World<'a> {
 
     fn finger_refusal(&self, order: &Order) -> Result<Point, Words> {
         let p = square(order)?;
+        self.fire_rules()?;
         let cost = self.map.catalog().bionic(LIGHTER).map(|b| b.activation_j);
         if !cost.is_some_and(|j| self.has_bionic(LIGHTER) && self.bionic_power_j() >= u64::from(j))
         {
@@ -567,28 +621,63 @@ impl<'a> World<'a> {
         self.in_wave(gates::ITEMS_FIRESTARTING) && self.jobs_enabled()
     }
 
-    /// The fastest way to light `p`: a tool, else the finger lighter. The
-    /// first reason to refuse if neither works.
+    /// The fastest way to light `p`: the tool of the paused work, else any
+    /// tool in reach, else the finger lighter. The first reason to refuse if
+    /// none works.
     fn quickest_fire(&self, p: Point) -> Result<(&'static str, Order, Plan), Words> {
-        let mut offers = self.work_offers(Worker::Survivor, &Target::Square(p));
-        offers.retain(|offer| [LIGHT.id, FINGER.id].contains(&offer.job.id));
-        let best = offers
-            .iter()
-            .filter_map(|offer| Some((offer, offer.plan.as_ref().ok()?)))
-            .min_by_key(|&(offer, plan)| (offer.job.id == FINGER.id, plan.moves, offer.order.tool));
-        if let Some((offer, plan)) = best {
-            return Ok((offer.job.id, offer.order.clone(), plan.clone()));
-        }
-        Err(offers
-            .into_iter()
-            .find_map(|offer| offer.plan.err())
-            .unwrap_or_else(|| {
-                if self.fuel_at(p).is_none() {
-                    nothing_to_light()
-                } else {
-                    no_firestarter()
+        let offers = self.work_offers(Worker::Survivor, &Target::Square(p));
+        let paused = self
+            .current_work()
+            .filter(|work| work.job == LIGHT.id && work.order.target == Target::Square(p))
+            .and_then(|work| work.order.tool);
+        let mut best: Option<((bool, u32, u64), Order, Plan)> = None;
+        let mut refused = None;
+        if let Some(offer) = offers.iter().find(|offer| offer.job.id == LIGHT.id) {
+            // The offer names one item of each kind, which can be an empty one.
+            let tools = self
+                .instances()
+                .filter(|it| it.position.map_or(true, |q| self.can_access_items(q)))
+                .filter(|it| self.firestarter(it.id).is_some());
+            for tool in tools.map(|it| it.id) {
+                let order = Order {
+                    tool: Some(tool),
+                    ..offer.order.clone()
+                };
+                match self.ignition(&order) {
+                    Ok(ignition) => {
+                        let plan = ignition.plan(self);
+                        // A short ignition runs at the speed of the survivor.
+                        let time = if ignition.instant {
+                            self.elapsed_cost(plan.moves)
+                        } else {
+                            plan.moves
+                        };
+                        let key = (Some(tool) != paused, time, tool);
+                        if best.as_ref().map_or(true, |(least, ..)| key < *least) {
+                            best = Some((key, order, plan));
+                        }
+                    }
+                    Err(why) => refused = refused.or(Some(why)),
                 }
-            }))
+            }
+        }
+        if let Some((_, order, plan)) = best {
+            return Ok((LIGHT.id, order, plan));
+        }
+        let finger = offers.into_iter().find(|offer| offer.job.id == FINGER.id);
+        if let Some(offer) = finger {
+            match offer.plan {
+                Ok(plan) => return Ok((FINGER.id, offer.order, plan)),
+                Err(why) => refused = refused.or(Some(why)),
+            }
+        }
+        Err(refused.unwrap_or_else(|| {
+            if self.fuel_at(p).is_none() {
+                nothing_to_light()
+            } else {
+                no_firestarter()
+            }
+        }))
     }
 
     /// What BN would say before lighting `p`: the time or a warning, or why
@@ -605,14 +694,24 @@ impl<'a> World<'a> {
         Ok(self.start_work(job, order, budget)?.end == WorkEnd::Finished)
     }
 
+    /// BN `map::clear_path` with a move cost of at least one: nothing
+    /// impassable stands between the two squares, a window neither.
+    fn clear_path(&self, from: Point, to: Point) -> bool {
+        from.line_to(to).filter(|&p| p != to).all(|p| {
+            self.map.at(p).is_some_and(|c| c.move_cost().is_some()) && !self.vehicle_obstacle(p)
+        })
+    }
+
     /// BN `find_refuel_spot_zone`, then `find_refuel_spot_trap`: items that
-    /// the survivor sees and can take, in a firewood zone or on a firewood
-    /// source.
+    /// the survivor can take, in a firewood zone or on a firewood source.
     fn refuel_spot(&self) -> Option<Point> {
         let usable = |&q: &Point| {
             !self.items_at(q).is_empty()
-                && self.map.at(q).is_some_and(|c| !has_flag(c, "SEALED"))
-                && self.sees(self.player, q)
+                && self
+                    .map
+                    .at(q)
+                    .is_some_and(|c| !has_flag(c, "SEALED") || has_flag(c, "LIQUIDCONT"))
+                && self.clear_path(self.player, q)
         };
         let zoned = |q: &Point| {
             self.zone_square(*q).is_some_and(|square| {
@@ -632,7 +731,7 @@ impl<'a> World<'a> {
             })
     }
 
-    /// The fuel that `item` would give a fire in one turn.
+    /// The fuel that a stack with `id` in it gives a fire in one turn.
     fn fuel_of(&self, id: u64, contained: bool) -> f32 {
         let data = self.map.catalog();
         let Some(def) = self
@@ -643,8 +742,21 @@ impl<'a> World<'a> {
         };
         let heat = data.scorch(def, 1, contained);
         heat.smothers.map_or(heat.fuel, |[low, high]| {
-            (heat.fuel - (low + high) as f32 / 2.) * heat.stack
+            // BN rolls how much the liquid takes off.
+            let drawn = Random(self.elapsed_moves ^ id.rotate_left(32)).next()
+                % u64::from(high - low + 1);
+            (heat.fuel - (u64::from(low) + drawn) as f32) * heat.stack
         })
+    }
+
+    /// The items of a square as BN stacks them.
+    fn piles(&self, p: Point) -> Vec<Vec<u64>> {
+        let pile: Vec<u64> = self
+            .instances()
+            .filter(|it| it.position == Some(p))
+            .map(|it| it.id)
+            .collect();
+        self.stacks(&pile).into_iter().map(|(_, ids)| ids).collect()
     }
 
     /// `map::free_volume`.
@@ -695,23 +807,31 @@ impl<'a> World<'a> {
         batch.position = Some(to);
         if let Some((all, n)) = split {
             let new_id = self.items.last_id + 1;
-            let Some(quantities) = self.items.quantities.get_mut(&batch.kind) else {
-                return;
-            };
-            let Some(total) = quantities.total.checked_add(1) else {
-                return;
-            };
-            quantities.total = total;
-            self.items.portions.insert(id, all - n);
-            self.items.portions.insert(new_id, n);
+            // A bandage pack counts its applications in the batch. Other
+            // kinds keep the charges of each pack apart.
+            if batch.kind == crate::Item::Bandage {
+                self.items.isolate(id).count -= n;
+                batch.count = n;
+                self.items.remove_ground(from, batch.kind, n);
+            } else {
+                let Some(quantities) = self.items.quantities.get_mut(&batch.kind) else {
+                    return;
+                };
+                let Some(total) = quantities.total.checked_add(1) else {
+                    return;
+                };
+                quantities.total = total;
+                self.items.portions.insert(id, all - n);
+                self.items.portions.insert(new_id, n);
+            }
             self.items.last_id = new_id;
             self.items.native.divide(id, new_id);
             self.items.batches.insert(new_id, batch);
         } else {
-            self.items.remove_ground(from, batch.kind, 1);
+            self.items.remove_ground(from, batch.kind, batch.count);
             self.items.batches.insert(id, batch);
         }
-        self.items.add_ground(to, batch.kind, 1);
+        self.items.add_ground(to, batch.kind, batch.count);
         self.invalidate_visibility();
     }
 
@@ -720,7 +840,7 @@ impl<'a> World<'a> {
     fn weakest_fire(&self) -> Option<Point> {
         let mut best: Option<(i64, Point)> = None;
         for p in around(self.player) {
-            if self.field_at(p, FieldKind::Fire) != 1 || !self.sees(self.player, p) {
+            if self.field_at(p, FieldKind::Fire) != 1 || !self.clear_path(self.player, p) {
                 continue;
             }
             if self
@@ -738,40 +858,52 @@ impl<'a> World<'a> {
         best.map(|(_, p)| p)
     }
 
-    /// What BN's `try_fuel_fire` would take from `spot` to the fire.
-    fn next_fuel(&self, spot: Point, fire: Point, starting: Option<bool>) -> Option<(u64, u64)> {
+    /// What BN's `try_fuel_fire` would take from `spot` to the fire: the
+    /// packs of one stack and the charges to move.
+    fn next_fuel(
+        &self,
+        spot: Point,
+        fire: Point,
+        starting: Option<bool>,
+    ) -> Option<(Vec<u64>, u64)> {
         let free = self.free_volume(fire);
+        let contained = self
+            .map
+            .at(fire)
+            .is_some_and(|c| has_flag(c, "FIRE_CONTAINER"));
         let mut tinder = None;
         let mut found = None;
-        for item in self.instances().filter(|it| it.position == Some(spot)) {
-            if self.liquid_fuel(item.id) || self.units_in(item.id, free) == 0 {
+        for ids in self.piles(spot) {
+            let id = ids[0];
+            if self.liquid_fuel(id) || self.units_in(id, free) == 0 {
                 continue;
             }
+            let is_tinder = self.instance(id).is_some_and(|it| self.tinder(it.kind));
             match starting {
                 Some(true) => {
-                    if self.tinder(item.kind) {
-                        return Some((item.id, 1));
+                    if is_tinder {
+                        return Some((ids, 1));
                     }
                     continue;
                 }
-                None if self.tinder(item.kind) => {
-                    tinder = Some(item.id);
+                None if is_tinder => {
+                    tinder = Some(ids);
                     continue;
                 }
                 _ => {}
             }
-            let contained = self
-                .map
-                .at(fire)
-                .is_some_and(|c| has_flag(c, "FIRE_CONTAINER"));
-            if self.fuel_of(item.id, contained) > 0. {
-                found = Some(item.id);
+            if self.fuel_of(id, contained) > 0. {
+                found = Some(ids);
                 break;
             }
         }
-        let id = found.or(tinder)?;
-        let charges = u64::from(self.pack_charges(id).unwrap_or(0));
-        Some((id, charges.min(self.units_in(id, free.min(250))).max(1)))
+        let ids = found.or(tinder)?;
+        let charges: u64 = ids
+            .iter()
+            .map(|&id| u64::from(self.pack_charges(id).unwrap_or(0)))
+            .sum();
+        let quantity = charges.min(self.units_in(ids[0], free.min(250))).max(1);
+        Some((ids, quantity))
     }
 
     fn can_bring_fuel(&self, p: Point, tinder: bool) -> bool {
@@ -796,24 +928,29 @@ impl<'a> World<'a> {
         let contained = has_flag(cell, "FIRE_CONTAINER");
         let age = self.signed_field_age_at(fire, FieldKind::Fire).unwrap_or(0);
         let mut burning = 0.;
-        let on_fire: Vec<u64> = self
-            .instances()
-            .filter(|it| it.position == Some(fire))
-            .map(|it| it.id)
-            .collect();
-        for id in on_fire {
-            burning += self.fuel_of(id, contained);
+        for ids in self.piles(fire) {
+            burning += self.fuel_of(ids[0], contained);
             // Too much: take fuel back before it becomes a firestorm.
-            if !contained && age < -2400 && burning > 1. && !self.liquid_fuel(id) {
-                self.shift_fuel(id, 0, spot);
+            if !contained && age < -2400 && burning > 1. && !self.liquid_fuel(ids[0]) {
+                for id in ids {
+                    self.shift_fuel(id, 0, spot);
+                }
                 return;
             }
         }
         if starting.is_none() && (burning >= 1. || age < 600) {
             return;
         }
-        if let Some((id, quantity)) = self.next_fuel(spot, fire, starting.map(|(_, t)| t)) {
-            self.shift_fuel(id, quantity, fire);
+        let Some((ids, mut left)) = self.next_fuel(spot, fire, starting.map(|(_, t)| t)) else {
+            return;
+        };
+        for id in ids {
+            if left == 0 {
+                break;
+            }
+            let part = left.min(u64::from(self.pack_charges(id).unwrap_or(1)));
+            self.shift_fuel(id, part, fire);
+            left -= part;
         }
     }
 
@@ -833,5 +970,31 @@ impl<'a> World<'a> {
             self.try_fuel_fire(None);
         }
         slice
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// BN rolls what a liquid takes off a fire, from 400 to 1200 a litre.
+    #[test]
+    fn a_liquid_smothers_by_a_roll() {
+        let data = crate::catalog::checkout::data();
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": [".."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let at = Point { x: 1, y: 0 };
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        for _ in 0..8 {
+            w.place_item_by_id(at, "water", 1).unwrap();
+        }
+        let rolls: BTreeSet<i64> = w
+            .instances()
+            .map(|it| w.fuel_of(it.id, false) as i64)
+            .collect();
+        assert!(rolls.len() > 1, "{rolls:?}");
+        assert!(rolls.iter().all(|&fuel| fuel < 0), "{rolls:?}");
     }
 }

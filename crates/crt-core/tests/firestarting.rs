@@ -1,8 +1,13 @@
 //! Lighting fires as BN's `firestarter_actor` and ACT_START_FIRE do. The
 //! times follow from the `moves` of each tool and the fuel on the square.
 use crt_core::{
-    character::CharacterProfile, Action, Calendar, Catalog, Direction, FieldKind::Fire, MapSpec,
-    Point, Survivor, UseRule, Wave, World,
+    character::CharacterProfile,
+    crafting::ItemWork,
+    mods::ModIndex,
+    work::{Target, Worker},
+    Action, Calendar, Catalog, Direction,
+    FieldKind::Fire,
+    MapSpec, Outcome, Point, Survivor, UseRule, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -32,6 +37,11 @@ struct Site {
     implants: Option<u64>,
     /// Walls on every side of [`HERE`] but the west one.
     pen: bool,
+    /// A window two squares west of [`HERE`].
+    window: bool,
+    /// No sense rules, or no environment at all.
+    senses: bool,
+    environment: bool,
 }
 
 impl Default for Site {
@@ -44,6 +54,9 @@ impl Default for Site {
             seed: 42,
             implants: None,
             pen: false,
+            window: false,
+            senses: true,
+            environment: true,
         }
     }
 }
@@ -60,10 +73,13 @@ fn build(site: &Site) -> World<'static> {
         rows[4] = ".....W...".into();
         rows[5] = "...WWW...".into();
     }
+    if site.window {
+        rows[4] = "..g......".into();
+    }
     let spec: MapSpec = serde_json::from_value(json!({
         "rows": rows,
         "fill_ter": site.ground,
-        "terrain": {".": site.ground, "f": site.ground, "W": "t_wall_wood"},
+        "terrain": {".": site.ground, "f": site.ground, "W": "t_wall_wood", "g": "t_window"},
         "furniture": furniture,
     }))
     .unwrap();
@@ -79,8 +95,12 @@ fn build(site: &Site) -> World<'static> {
     }
     let calendar = Calendar::new(0, site.hour, 14).unwrap();
     w.enable_settlement(calendar).unwrap();
-    w.enable_environment(calendar, site.seed).unwrap();
-    w.enable_senses(calendar).unwrap();
+    if site.environment {
+        w.enable_environment(calendar, site.seed).unwrap();
+    }
+    if site.senses {
+        w.enable_senses(calendar).unwrap();
+    }
     if let Some(power) = site.implants {
         w.enable_surgery(&["bio_power_storage", "bio_lighter"], power, 20)
             .unwrap();
@@ -371,7 +391,18 @@ fn a_saved_ignition_ends_like_one_run() {
     }
 }
 
-/// A saved record that the job cannot write is refused on restore.
+/// The record of the job in a snapshot.
+fn record(value: &mut Value) -> Option<&mut Value> {
+    match value {
+        Value::Object(map) if map.get("job") == Some(&json!("start_fire")) => Some(value),
+        Value::Object(map) => map.values_mut().find_map(record),
+        Value::Array(list) => list.iter_mut().find_map(record),
+        _ => None,
+    }
+}
+
+/// A saved record that the job cannot write is refused on restore. Each row
+/// breaks one thing of a good record.
 #[test]
 fn a_broken_record_is_refused() {
     let make = || {
@@ -383,18 +414,24 @@ fn a_broken_record_is_refused() {
     let mut w = make();
     assert!(!w.light_by_job(HERE, 300).unwrap());
     let good = saved(&w);
-    let text = good.to_string();
-    let notes = r#""notes":{"gain":13,"left":"#;
-    assert!(text.contains(notes), "{text}");
-    for bad in [
-        r#""notes":{"gain":13,"left":-1,"old":"#,
-        r#""notes":{"gain":0,"left":"#,
-        r#""notes":{"gain":13,"more":1,"left":"#,
+    let restore = |value: &Value| {
+        let snapshot = serde_json::from_value(value.clone()).unwrap();
+        make().restore_snapshot(&snapshot, |_| unreachable!())
+    };
+    restore(&good).unwrap();
+    let left = record(&mut good.clone()).unwrap()["notes"]["left"].clone();
+    for (key, bad) in [
+        ("notes", json!({"gain": 13, "left": -1})),
+        ("notes", json!({"gain": 0, "left": left})),
+        ("notes", json!({"gain": 14, "left": left})),
+        ("notes", json!({"gain": 13, "left": left, "more": 1})),
+        ("notes", json!({"gain": 13})),
+        ("notes", json!("owed")),
+        ("total", json!(850)),
     ] {
-        let snapshot = serde_json::from_str(&text.replace(notes, bad)).unwrap();
-        assert!(make()
-            .restore_snapshot(&snapshot, |_| unreachable!())
-            .is_err());
+        let mut broken = good.clone();
+        record(&mut broken).unwrap()[key] = bad.clone();
+        assert!(restore(&broken).is_err(), "{key} {bad}");
     }
 }
 
@@ -538,23 +575,285 @@ fn a_drill_takes_tinder_from_the_zone() {
 }
 
 /// BN moves a fire of intensity one with pushed furniture and keeps its age.
-/// A stronger fire stays, and an earlier campaign keeps both in place.
+/// A stronger fire stays, as do a fire under pulled furniture and every fire
+/// of an earlier campaign. Both commands of the player are used.
 #[test]
 fn pushed_furniture_takes_a_small_fire_along() {
-    let to = Point { x: 4, y: 3 };
-    for (wave, level, moved) in [
-        (Some(Wave::CURRENT), 1, true),
-        (Some(Wave::CURRENT), 2, false),
-        (Some(Wave::of_release("0.209.0").unwrap()), 1, false),
+    let east = Point { x: 5, y: 4 };
+    for (wave, level, pull, moved) in [
+        (Some(Wave::CURRENT), 1, false, true),
+        (Some(Wave::CURRENT), 2, false, false),
+        (Some(Wave::CURRENT), 1, true, false),
+        (Some(Wave::of_release("0.209.0").unwrap()), 1, false, false),
     ] {
         let mut w = build(&Site {
             furniture: Some("f_chair"),
             wave,
             ..Site::default()
         });
+        w.enable_mobility(0).unwrap();
         w.add_field(HERE, Fire, level).unwrap();
-        w.move_furniture(HERE, to).unwrap();
-        let there = (w.field_at(to, Fire) > 0, w.field_at(HERE, Fire) > 0);
-        assert_eq!(there, (moved, !moved), "{wave:?} {level}");
+        let before = fire(&w);
+        let to = if pull { ME } else { east };
+        if pull {
+            w.pull_furniture(Direction::East).unwrap();
+        } else {
+            w.push_furniture(Direction::East).unwrap();
+        }
+        let there = w.field_at(to, Fire) > 0;
+        let here = w.field_at(HERE, Fire) > 0;
+        // A strong fire spreads by itself, so only ask that it stays.
+        assert!(here != moved, "{wave:?} {level} {pull}");
+        assert!(there == moved || level > 1, "{wave:?} {level} {pull}");
+        if moved {
+            let age = w.signed_field_age_at(to, Fire).unwrap();
+            assert!((age - before.1).abs() <= 10, "{age} {before:?}");
+        }
+    }
+}
+
+/// The squares west of the survivor, where the firewood lies.
+const SOURCE: Point = Point { x: 2, y: 4 };
+
+/// A site with a firewood zone at [`SOURCE`] and a weak fire at [`HERE`] that
+/// is more than ten minutes old.
+fn old_fire(site: &Site) -> World<'static> {
+    let mut w = build(site);
+    w.add_field(HERE, Fire, 1).unwrap();
+    w.advance_time(601 * 100).unwrap();
+    w.add_loot_zone("SOURCE_FIREWOOD", SOURCE, SOURCE).unwrap();
+    w
+}
+
+fn charges(w: &World<'_>, p: Point, id: &str) -> u32 {
+    w.instances()
+        .filter(|it| it.position == Some(p) && w.item_id(it.kind) == id)
+        .map(|it| u32::from(w.pack_charges(it.id).unwrap_or(1)))
+        .sum()
+}
+
+/// A bandage pack counts its applications in another way than other stacks.
+/// Fed to a fire, whole or in part, none are lost or made, the game saves and
+/// loads, and the fire can burn them.
+#[test]
+fn bandages_move_as_fuel_whole_and_in_part() {
+    for (amount, left) in [(3, 0), (40, 31)] {
+        let mut w = old_fire(&Site::default());
+        w.place_item_by_id(SOURCE, "bandages", amount).unwrap();
+        // A quarter litre is nine bandages. The fire burns some at once.
+        w.advance_wait(100).unwrap();
+        assert_eq!(charges(&w, SOURCE, "bandages"), left, "{amount}");
+        let on_fire = charges(&w, HERE, "bandages");
+        assert!(on_fire <= 9, "{amount} {on_fire}");
+        let text = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+        let mut resumed = build(&Site::default());
+        resumed
+            .restore_snapshot(&serde_json::from_str(&text).unwrap(), |_| unreachable!())
+            .unwrap();
+        resumed.advance_wait(20 * 100).unwrap();
+        w.advance_wait(20 * 100).unwrap();
+        assert_eq!(saved(&resumed), saved(&w), "{amount}");
+        assert_eq!(charges(&resumed, SOURCE, "bandages"), left, "{amount}");
+    }
+}
+
+/// BN adds up the fuel of a stack once, however many packs CRT keeps of it.
+/// Two packs of splinters do not sustain the fire.
+#[test]
+fn packs_of_one_stack_count_once_as_fuel() {
+    let mut w = old_fire(&Site::default());
+    lie(&mut w, HERE, "splinter");
+    lie(&mut w, HERE, "splinter");
+    lie(&mut w, SOURCE, "2x4");
+    w.advance_wait(100).unwrap();
+    assert_eq!(held(&w, HERE, "2x4"), 1);
+}
+
+/// BN `clear_path`: fuel does not come through a window, which only lets the
+/// survivor see it.
+#[test]
+fn fuel_does_not_come_through_a_window() {
+    let behind = Point { x: 1, y: 4 };
+    let mut w = build(&Site {
+        window: true,
+        ..Site::default()
+    });
+    w.add_field(HERE, Fire, 1).unwrap();
+    w.advance_time(601 * 100).unwrap();
+    lie(&mut w, behind, "2x4");
+    w.add_loot_zone("SOURCE_FIREWOOD", behind, behind).unwrap();
+    w.advance_wait(5 * 100).unwrap();
+    assert_eq!(held(&w, behind, "2x4"), 1);
+}
+
+/// ACT_READ has `refuel_fires`: the reader of a book feeds the fire too.
+#[test]
+fn reading_a_book_feeds_the_fire() {
+    let recipes = data().recipe_catalog().unwrap();
+    let mut w = old_fire(&Site::default());
+    let book = w.place_single_by_id(Point { x: 3, y: 3 }, "cookbook").unwrap();
+    lie(&mut w, SOURCE, "2x4");
+    w.item_work(&recipes, book, ItemWork::Study).unwrap();
+    assert_eq!(held(&w, SOURCE, "2x4"), 0);
+}
+
+/// The menu of jobs names one tool of a kind. An empty lighter does not hide a
+/// full one.
+#[test]
+fn an_empty_tool_does_not_hide_a_full_one() {
+    let mut w = build(&Site::default());
+    let empty = carry(&mut w, "lighter");
+    w.set_initial_charge(empty, 0).unwrap();
+    let full = carry(&mut w, "lighter");
+    lie(&mut w, HERE, "stick");
+    assert!(w.light_by_job(HERE, ALL).unwrap());
+    assert_eq!(w.tool_charges(full), Some(19));
+}
+
+/// BN keeps the tool of the activity. An order with another tool starts the
+/// ignition anew, with the time of that tool.
+#[test]
+fn another_tool_starts_the_ignition_again() {
+    let mut w = build(&Site::default());
+    carry(&mut w, "lighter");
+    let matches = carry(&mut w, "matches");
+    lie(&mut w, HERE, "stick");
+    assert!(!w.light_by_job(HERE, 100).unwrap());
+    let offers = w.work_offers(Worker::Survivor, &Target::Square(HERE));
+    let mut order = offers[0].order.clone();
+    order.tool = Some(matches);
+    w.start_work("start_fire", order, ALL).unwrap();
+    assert_eq!((w.elapsed_moves(), fire(&w).0), (1100, 1));
+}
+
+/// BN cancels an ignition that lost its sun. Nothing is left to go on with,
+/// and no charge or practice comes of it.
+#[test]
+fn a_cancelled_ignition_cannot_be_finished() {
+    let refused = (6..90).find_map(|step| {
+        let mut w = build(&Site {
+            hour: 15,
+            ..sunny()
+        });
+        carry(&mut w, "magnifying_glass");
+        lie(&mut w, HERE, "stick");
+        w.advance_time(step * 300 * 100).unwrap();
+        match w.light_by_job(HERE, ALL) {
+            Ok(false) => Some(w),
+            _ => None,
+        }
+    });
+    let mut w = refused.expect("a lens that loses the sun");
+    assert!(w.current_work().is_none());
+    assert!(w.continue_work(ALL).is_err());
+    assert_eq!(fire(&w).0, 0);
+}
+
+/// The rounds of a flamethrower are in its tank. A full one lights and keeps
+/// them.
+#[test]
+fn a_loaded_flamethrower_lights_a_fire() {
+    let mut w = build(&Site::default());
+    w.seed_combat(42);
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    let gun = carry(&mut w, "flamethrower");
+    carry(&mut w, "pressurized_tank");
+    carry(&mut w, "flamethrower_fuel");
+    w.wield_starting_item(gun).unwrap();
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    let rounds = w.wielded_ranged().unwrap().rounds;
+    assert!(rounds > 0);
+    lie(&mut w, HERE, "stick");
+    assert!(w.light_by_job(HERE, ALL).unwrap());
+    assert_eq!(w.wielded_ranged().unwrap().rounds, rounds);
+}
+
+/// The only charge of a flame talisman of Arcana is the talisman. It burns up
+/// when the fire is lit, and the work still ends and takes its time.
+#[test]
+fn a_tool_that_the_ignition_uses_up_finishes_the_work() {
+    let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+    let catalog = ModIndex::discover(&mods)
+        .unwrap()
+        .resolve_existing(&["Arcana"])
+        .unwrap()
+        .load_with_maps()
+        .unwrap()
+        .0;
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": ["...."], "fill_ter": "t_floor"})).unwrap();
+    let mut w = World::new(spec.build(&catalog).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.set_survivor(Survivor::new(&catalog)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    let profile = CharacterProfile::valley(w.survivor().unwrap(), 15);
+    w.enable_training(&profile).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_environment(Calendar::default(), 1).unwrap();
+    let talisman = catalog.item_kind("flame_talisman").unwrap();
+    let id = w.give_starting_item(talisman).unwrap();
+    let to = Point { x: 1, y: 0 };
+    assert!(w.light_by_job(to, ALL).unwrap());
+    assert!(w.instance(id).is_none());
+    assert!(w.elapsed_moves() >= 5);
+    assert_eq!(w.field_at(to, Fire), 1);
+}
+
+/// Without sense rules the sky light comes from the calendar of the
+/// environment, so no lens works at night. Without an environment nothing can
+/// be lit and nothing is spent.
+#[test]
+fn a_game_without_sense_or_field_rules_lights_no_false_fire() {
+    let mut w = build(&Site {
+        hour: 0,
+        senses: false,
+        ..sunny()
+    });
+    carry(&mut w, "magnifying_glass");
+    lie(&mut w, HERE, "stick");
+    assert_eq!(
+        refusal(&mut w),
+        "You need direct sunlight to light a fire with this."
+    );
+    let mut w = build(&Site {
+        environment: false,
+        senses: false,
+        ..Site::default()
+    });
+    carry(&mut w, "matches");
+    lie(&mut w, HERE, "stick");
+    assert_eq!(refusal(&mut w), "You can't light a fire here.");
+}
+
+/// BN `has_fire` takes a lens in the sun as fire for a use action, and not
+/// under the open sky.
+#[test]
+fn a_lens_in_the_sun_is_fire_for_a_use_action() {
+    for (ground, lights) in [("t_rock_floor", true), ("t_dirt", false)] {
+        let mut w = build(&Site { ground, ..sunny() });
+        carry(&mut w, "magnifying_glass");
+        let torch = carry(&mut w, "torch");
+        assert_eq!(w.use_item(torch, 0).is_ok(), lights, "{ground}");
+    }
+}
+
+/// Tools are compared by the time that they take in the world. A lens lights
+/// this box at once with 167 moves of the survivor, a lit cigarette in two
+/// turns. A slow survivor needs longer for the lens than for the cigarette.
+#[test]
+fn the_quickest_tool_is_chosen_by_world_time() {
+    for heavy in [false, true] {
+        let mut w = build(&sunny());
+        carry(&mut w, "cig_lit");
+        carry(&mut w, "magnifying_glass");
+        lie(&mut w, HERE, "box_large");
+        while heavy && w.elapsed_cost(167) <= 200 {
+            carry(&mut w, "anvil");
+        }
+        let expected = u64::from(w.elapsed_cost(167)).min(200);
+        assert!(w.light_by_job(HERE, ALL).unwrap());
+        assert_eq!(w.elapsed_moves(), expected, "{heavy}");
     }
 }

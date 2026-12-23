@@ -1,6 +1,6 @@
 //! BN's `firestarter_actor` without the world: its parameters and formulas.
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -37,9 +37,12 @@ impl Firestarter {
         let need_sunlight = value
             .get("need_sunlight")
             .map_or(Ok(false), |v| v.as_bool().context("invalid need_sunlight"))?;
+        let moves_slow = number("moves_slow", moves.saturating_mul(10))?;
+        // The formulas add both and count in whole turns.
+        ensure!(i32::try_from(moves_slow).is_ok(), "invalid moves_slow");
         Ok(Self {
             moves,
-            moves_slow: number("moves_slow", moves.saturating_mul(10))?,
+            moves_slow,
             need_sunlight,
         })
     }
@@ -114,6 +117,8 @@ mod tests {
         assert_eq!(read(json!({"moves": 40})).unwrap(), tool(40, 400));
         assert!(read(json!({"moves": -1})).is_err());
         assert!(read(json!({"need_sunlight": 1})).is_err());
+        // The default slow time would not fit.
+        assert!(read(json!({"moves": 500_000_000})).is_err());
     }
 
     /// The time of BN for six tools, three fuels and survival 0 to 5, worked

@@ -428,6 +428,8 @@ enum Until<'f, W> {
     Landed,
     /// Work stops when the survivor is disturbed or this turns false.
     Idle(&'f dyn Fn(&W) -> bool),
+    /// As [`Until::Done`], for an activity during which BN refuels fires.
+    Fed,
     /// A wait stops at the first attack, blast or rising body.
     News,
     /// As [`Until::Idle`], for an activity during which BN refuels fires.
@@ -809,6 +811,12 @@ impl World<'_> {
         self.advance_interval(moves, Until::Done).map(drop)
     }
 
+    /// [`World::advance_time`] for one of BN's activities with
+    /// `refuel_fires` that nothing interrupts here.
+    pub(super) fn advance_fed_time(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, Until::Fed).map(drop)
+    }
+
     /// Let the time of an action pass and keep what it has already told.
     pub(super) fn advance_after(&mut self, moves: u32) -> Result<()> {
         self.advance_interval(moves, Until::Paid).map(drop)
@@ -867,7 +875,7 @@ impl World<'_> {
         };
         let landing = matches!(until, Until::Landed);
         // BN waits with `ACT_WAIT`, which refuels too.
-        let tends = matches!(until, Until::News | Until::Tending(_));
+        let tends = matches!(until, Until::Fed | Until::News | Until::Tending(_));
         let explosives = self.active_explosives().len();
         ensure!(self.hp > 0, "the survivor is dead");
         // A free mounted stair crossing still enters the landing square.

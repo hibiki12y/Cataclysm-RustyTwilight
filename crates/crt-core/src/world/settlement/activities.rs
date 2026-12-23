@@ -255,6 +255,9 @@ impl World<'_> {
         // observation of the new layout must come from the landing square.
         trial.leave_scent();
         trial.player = landing;
+        if !pull {
+            trial.carry_fire(from, to);
+        }
         trial.edit_site(to, b);
         trial.noise(to, 65, self.elapsed_moves);
         trial.move_with_effort(landing, 200 + self.movement_cost(step, diagonal, false));

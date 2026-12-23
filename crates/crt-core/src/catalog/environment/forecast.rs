@@ -297,6 +297,19 @@ impl Catalog {
         self.climate.types.get(id).is_some_and(|w| w.sunny)
     }
 
+    pub(crate) fn sunny_weathers(&self) -> Vec<&str> {
+        let types = self.climate.types.iter();
+        types
+            .filter(|(_, w)| w.sunny)
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cloud_over(&mut self, id: &str) {
+        self.climate.types.get_mut(id).expect("weather").sunny = false;
+    }
+
     pub(crate) fn storm_sky(&self, calendar: Calendar, seed: u64) -> StormSky<'_> {
         StormSky {
             catalog: self,
