@@ -394,16 +394,28 @@ impl<'a> World<'a> {
     // Character::bodyweight applies BN's fixed BMI of 25.
     pub(super) fn rider_size(&self) -> (i16, u64) {
         let height = u64::from(self.mounts.expect("mount rules").height);
+        let tall = match self.size_penalty() {
+            30 => height / 2,
+            15 => height * 3 / 4,
+            -10 => height * 3 / 2,
+            -20 => height * 2,
+            _ => height,
+        };
+        (self.size_penalty(), tall)
+    }
+
+    /// BN's size_melee_penalty of the survivor.
+    pub(super) fn size_penalty(&self) -> i16 {
         match self
             .mutations()
             .filter_map(|m| m.body_size.as_deref())
             .last()
         {
-            Some("TINY") => (30, height / 2),
-            Some("SMALL") => (15, height * 3 / 4),
-            Some("LARGE") => (-10, height * 3 / 2),
-            Some("HUGE") => (-20, height * 2),
-            _ => (0, height),
+            Some("TINY") => 30,
+            Some("SMALL") => 15,
+            Some("LARGE") => -10,
+            Some("HUGE") => -20,
+            _ => 0,
         }
     }
 

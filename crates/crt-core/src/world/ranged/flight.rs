@@ -76,6 +76,8 @@ struct Contact {
     total: f64,
     /// Only a hit under the graded rules has one.
     grade: Option<Grade>,
+    /// A monster used its uncanny dodge, which costs it moves.
+    uncanny: bool,
 }
 
 /// A resident is a medium creature, half a square.
@@ -93,6 +95,7 @@ fn resident_contact(id: u32, result: HitResult, miss: f64, grade: Option<Grade>)
         },
         total: miss,
         grade,
+        uncanny: false,
     }
 }
 
@@ -484,6 +487,7 @@ impl World<'_> {
                                 error: (1000.0 * own_error) as i32,
                                 total: own_error,
                                 grade: None,
+                                uncanny: false,
                             });
                             continue;
                         }
@@ -496,6 +500,19 @@ impl World<'_> {
                         }
                         missed
                     };
+                    // BN's uncanny dodge comes before the ordinary one.
+                    if missed < 1.0 && self.uncanny_draw(index, rolls) {
+                        flight.contacts.push(Contact {
+                            actor,
+                            result: HitResult::Dodge,
+                            size: size_thousandths,
+                            error: (1000.0 * missed * size) as i32,
+                            total: missed,
+                            grade: None,
+                            uncanny: true,
+                        });
+                        continue;
+                    }
                     let goodhit = missed + partial_dodge(self.shot_dodge(index), speed, rolls);
                     let mut contact = Contact {
                         actor,
@@ -504,6 +521,7 @@ impl World<'_> {
                         error: (1000.0 * goodhit * size) as i32,
                         total: goodhit,
                         grade: None,
+                        uncanny: false,
                     };
                     if goodhit < 1.0 {
                         let actor = &self.zombies[index];
@@ -522,7 +540,10 @@ impl World<'_> {
                     let size = self.target_size(index, wide);
                     let mut offset = if point == target { line.error } else { 0.0 };
                     let mut result = HitResult::Miss;
-                    if offset < size {
+                    let uncanny = offset < size && self.uncanny_draw(index, rolls);
+                    if uncanny {
+                        result = HitResult::Dodge;
+                    } else if offset < size {
                         let m = &self.zombies[index];
                         let dodge = self.monster_definition(m.kind).map_or(0., |def| {
                             self.monster_dodge(m, def.combat.dodge, self.elapsed_moves)
@@ -542,6 +563,7 @@ impl World<'_> {
                         error: (1000.0 * offset) as i32,
                         total: offset,
                         grade: None,
+                        uncanny,
                     }
                 }
             };
@@ -580,6 +602,7 @@ impl World<'_> {
                     error: (1000.0 * error) as i32,
                     total: error,
                     grade: None,
+                    uncanny: false,
                 });
             } else if let Some(id) = self.resident_in_line(from, target, target) {
                 flight
@@ -588,6 +611,26 @@ impl World<'_> {
             }
         }
         flight
+    }
+
+    /// The draw of an uncanny dodge from the dice of the flight.
+    fn uncanny_draw(&self, index: usize, rolls: &mut Random) -> bool {
+        let chance = self.uncanny_chance(index, self.elapsed_moves);
+        chance.is_some_and(|chance| rolls.uniform() < chance)
+    }
+
+    /// Charge the uncanny dodges of one flight, before a death among its
+    /// contacts moves the monsters.
+    fn charge_uncanny(&mut self, contacts: &[Contact]) {
+        for contact in contacts.iter().filter(|c| c.uncanny) {
+            let index = match contact.actor {
+                Target::Monster(slot) => self.monster_index(slot),
+                _ => None,
+            };
+            if let Some(index) = index {
+                self.pay_uncanny_dodge(index);
+            }
+        }
     }
 
     /// The gun and the round of a shot under the graded rules.
@@ -653,6 +696,7 @@ impl World<'_> {
         };
         let actor = &self.zombies[index];
         let mut report = AttackReport {
+            effects: Vec::new(),
             technique: None,
             trajectory: None,
             aimed_mount: None,
@@ -715,6 +759,7 @@ impl World<'_> {
         load: Load,
     ) {
         let mut report = AttackReport {
+            effects: Vec::new(),
             technique: None,
             trajectory: None,
             aimed_mount: None,
@@ -1002,6 +1047,7 @@ impl World<'_> {
                 &mut rolls,
             );
             self.ranged_state().rolls = rolls;
+            self.charge_uncanny(&flight.contacts);
             for contact in &flight.contacts {
                 hit |= contact.result == HitResult::Hit;
                 strikes.count(contact);
@@ -1112,6 +1158,7 @@ impl World<'_> {
             .item_definition(item.kind)
             .is_some_and(|def| def.flags.contains("NO_DAMAGE"));
         let mut strikes = Strikes::default();
+        self.charge_uncanny(&flight.contacts);
         for contact in &flight.contacts {
             strikes.count(contact);
             let units: &[DamageUnit] = if harmless && matches!(contact.actor, Target::Resident(_)) {

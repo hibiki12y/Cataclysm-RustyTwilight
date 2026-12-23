@@ -65,6 +65,9 @@ const PLAYED: &[(&str, u16)] = &[
     ("blind", gates::COMBAT_CONDITIONS),
     ("deaf", gates::COMBAT_CONDITIONS),
     ("corroding", gates::COMBAT_CONDITIONS),
+    ("venom_dmg", gates::COMBAT_CONTACT_ATTACKS),
+    ("venom_weaken", gates::COMBAT_CONTACT_ATTACKS),
+    ("grabbed", gates::COMBAT_CONTACT_ATTACKS),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.

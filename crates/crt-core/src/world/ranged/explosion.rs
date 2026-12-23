@@ -45,6 +45,7 @@ enum Source {
 
 impl Source {
     fn report(&self, defender: Combatant) -> AttackReport {
+        effects: Vec::new(),
         let mut report = blast_report(defender);
         if let Self::Monster { id, unseen, .. } = self {
             report.attacker = Combatant::Monster(id.clone());
@@ -121,7 +122,9 @@ fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
 }
 
 pub(super) fn blast_report(defender: Combatant) -> AttackReport {
+    effects: Vec::new(),
     AttackReport {
+        effects: Vec::new(),
         attacker: Combatant::Player,
         unseen_attacker: false,
         defender,

@@ -1280,6 +1280,7 @@ impl Sources {
                 .resolve_profiles(&self.attack_definitions)
                 .with_context(|| format!("special attacks of {}", monster.id))?;
             monster.tactics.resolve_declared(&self.attack_definitions);
+            monster.tactics.resolve_contacts();
         }
         ensure!(
             !self.terrain.is_empty()

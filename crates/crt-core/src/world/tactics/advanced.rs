@@ -158,7 +158,7 @@ impl World<'_> {
             SpecialAttack::Smash => {
                 range == 1
                     && self.boarded_vehicle().is_none()
-                    && (!def.tactics.smash_requires_grab || actor.timers.holding_until > now)
+                    && (!def.tactics.smash_requires_grab || self.grip_met(index, now))
             }
             _ => false,
         }

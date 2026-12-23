@@ -32,15 +32,19 @@ pub enum MonsterCondition {
     Paralyzed,
     Slimed,
     Corroding,
+    Poisoned,
+    BadlyPoisoned,
 }
 
 impl MonsterCondition {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Blind,
         Self::Deaf,
         Self::Paralyzed,
         Self::Slimed,
         Self::Corroding,
+        Self::Poisoned,
+        Self::BadlyPoisoned,
     ];
 
     /// The BN effect id.
@@ -51,6 +55,8 @@ impl MonsterCondition {
             Self::Paralyzed => "paralyzepoison",
             Self::Slimed => "slimed",
             Self::Corroding => "corroding",
+            Self::Poisoned => "poison",
+            Self::BadlyPoisoned => "badpoison",
         }
     }
 
@@ -58,6 +64,11 @@ impl MonsterCondition {
     /// a cache that is one turn longer.
     fn lingers(self) -> bool {
         self != Self::Deaf
+    }
+
+    /// Whether the contact attack rules added the state.
+    fn venom(self) -> bool {
+        matches!(self, Self::Poisoned | Self::BadlyPoisoned)
     }
 }
 
@@ -154,9 +165,12 @@ pub(super) struct Conditions {
 fn rules_hash(data: &Catalog) -> Result<u64> {
     let mut hash = Fingerprint::new();
     for kind in MonsterCondition::ALL {
-        let rule = data
-            .effect_rule(kind.effect())
-            .context("missing effect of a monster state")?;
+        let rule = data.effect_rule(kind.effect());
+        // A catalog without poisons has no monster that they could be on.
+        if kind.venom() && rule.is_none() {
+            continue;
+        }
+        let rule = rule.context("missing effect of a monster state")?;
         hash.record(&(rule, rule.fight()))?;
     }
     Ok(hash.finish())
@@ -182,7 +196,7 @@ impl ImportedConditions {
     ) -> Result<bool> {
         let Some(kind) = MonsterCondition::ALL
             .into_iter()
-            .find(|k| k.effect() == id && *k != MonsterCondition::Blind)
+            .find(|k| k.effect() == id && *k != MonsterCondition::Blind && !k.venom())
         else {
             return Ok(false);
         };
@@ -273,6 +287,10 @@ impl Slot for Conditions {
                 .ok()
                 .context("invalid monster condition")?;
             check(data, kind, seconds, row.level)?;
+            ensure!(
+                !kind.venom() || world.in_wave(gates::COMBAT_CONTACT_ATTACKS),
+                "invalid monster condition"
+            );
         }
         Ok(())
     }
@@ -505,7 +523,9 @@ impl World<'_> {
         match kind {
             MonsterCondition::Blind => !has("SEES"),
             MonsterCondition::Deaf => !has("HEARS"),
-            MonsterCondition::Paralyzed => {
+            MonsterCondition::Paralyzed
+            | MonsterCondition::Poisoned
+            | MonsterCondition::BadlyPoisoned => {
                 !has("WARM")
                     || !["flesh", "iflesh"]
                         .iter()
@@ -760,6 +780,22 @@ impl World<'_> {
                 }
             }
         }
+    }
+
+    /// The slots of the monsters that a poison acts on in the second `now`.
+    pub(super) fn poisoned_slots(&mut self, kind: MonsterCondition, now: u64) -> Vec<usize> {
+        let slots = self.affected_monsters(|m| m.condition_state().is_some());
+        slots
+            .into_iter()
+            .filter(|&slot| {
+                self.monster_index(slot).is_some_and(|i| {
+                    let state = self.zombies[i].condition_state();
+                    state
+                        .and_then(|c| c.rows.get(&kind))
+                        .is_some_and(|r| r.from < now && r.active(kind, now))
+                })
+            })
+            .collect()
     }
 
     /// The acid of one second on every corroding monster, before it acts.

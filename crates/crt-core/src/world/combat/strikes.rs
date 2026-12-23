@@ -480,7 +480,8 @@ impl<'a> World<'a> {
             + weapon.to_hit as f32
             + buffs.hit
             + f32::from(skill) / 3.
-            - self.combat_accuracy_penalty(now))
+            - self.combat_accuracy_penalty(now)
+            - self.timed_fight(now).hit)
             * (1.0 - torso as f32 / 100.).max(0.25)
     }
 
@@ -778,6 +779,12 @@ impl<'a> World<'a> {
             self.last_target = Some(kind);
             Outcome::Missed
         };
+        if outcome == Outcome::Hit && self.contacts_enabled() && used.empty {
+            let sharp = report.damage.iter().any(|row| {
+                row.dealt > 0 && matches!(row.kind, DamageType::Cut | DamageType::Stab)
+            });
+            self.poisonous_hit(self.zombies[index].spawn_index, sharp);
+        }
         if outcome == Outcome::Hit {
             if let Some(t) = technique.filter(|t| {
                 self.martial_selection_enabled()
@@ -945,9 +952,11 @@ impl<'a> World<'a> {
             + f32::from(self.skill("dodge"))
             + self.mutation_effects().dodge_modifier
             - self.mounted_dodge_penalty() as f32
-            - self.combat_accuracy_penalty(now))
+            - self.combat_accuracy_penalty(now)
+            - self.timed_fight(now).dodge)
         .max(0.)
-            * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
+            * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0)
+            * self.held_dodge(now);
         let state = self.combat_state();
         let turn = now / u64::from(MOVES_PER_TURN);
         if state.dodge_turn != turn {
@@ -956,6 +965,14 @@ impl<'a> World<'a> {
         }
         let spent = state.dodges.saturating_sub(buffs.dodges.max(0) as u32);
         (agility - 2.0 * spent as f32).max(0.0)
+    }
+
+    /// BN takes a quarter of the dodge for each monster that holds on.
+    fn held_dodge(&self, now: u64) -> f32 {
+        if !self.contacts_enabled() {
+            return 1.;
+        }
+        (1. - 0.25 * self.holders(now) as f32).max(0.)
     }
 
     /// An ally's blow uses creature armor and dodge. A kill belongs to
@@ -989,7 +1006,13 @@ impl<'a> World<'a> {
         let bash = self.roll_melee_dice(stats);
         if report.result == HitResult::Hit {
             let units = creature_damage(def, bash, disarmed);
+            let victim = self.zombies[enemy].spawn_index;
             self.resolve_creature_damage(enemy, report, super::Impact::ordinary(&units));
+            let venomous = def.filter(|_| self.contacts_enabled());
+            if let Some(def) = venomous {
+                let struck = self.struck_since(before);
+                self.venomous_ally_blow(def, struck, victim);
+            }
         } else {
             self.combat_state().record(report);
         }
@@ -1238,14 +1261,21 @@ impl<'a> World<'a> {
             let whole: u64 = units.iter().map(|u| u64::from(u.amount)).sum();
             whole * 100
         });
-        let dealt = self.resolve_incoming(
+        let struck = self.resolve_impact_struck(
             report,
             part,
-            units,
+            super::Impact::ordinary(&units),
             def.is_some_and(|d| d.flags.contains("BLEED")),
             profile.map(|p| p.armor_percent),
             guard,
         );
+        let dealt = struck.total;
+        let ordinary = matches!(special, None | Some(Grab));
+        if let Some(def) = def.filter(|_| ordinary && self.contacts_enabled()) {
+            let recorded = self.last_attack_index();
+            let taken = self.venomous_blow(def, struck, part, now);
+            self.note_effects(recorded, taken);
+        }
         if self.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS)
             && def.is_some_and(|d| d.flags.contains("IRRADIATED") && irradiates(d, special))
         {
@@ -1290,7 +1320,7 @@ impl<'a> World<'a> {
 
 /// BN irradiates after an ordinary melee attack and after a melee actor of
 /// JSON. The other attacks in C++ deal their damage by themselves.
-fn irradiates(def: &crate::MonsterDefinition, special: Option<crate::SpecialAttack>) -> bool {
+pub(super) fn irradiates(def: &crate::MonsterDefinition, special: Option<crate::SpecialAttack>) -> bool {
     use crate::SpecialAttack::*;
     let Some(special) = special else {
         return true;

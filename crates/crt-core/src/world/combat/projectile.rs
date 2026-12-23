@@ -454,6 +454,19 @@ impl World<'_> {
             {
                 defender = Target::Player;
             }
+            // BN's uncanny dodge comes before the ordinary one.
+            if let Target::Monster(slot) = defender {
+                let dodger = self.monster_index(slot);
+                if dodger.is_some_and(|i| self.uncanny_dodge(i, now)) {
+                    if p == shot.aim {
+                        report.defender = self.combatant(defender);
+                        report.attack_roll = (1000. * size) as i32;
+                        report.dodge_roll = (1000. * miss * size) as i32;
+                        report.result = HitResult::Dodge;
+                    }
+                    continue;
+                }
+            }
             let dodge = self.projectile_dodge(defender, now);
             let person = lined && matches!(defender, Target::Resident(_));
             let rng = &mut self.combat_state().rolls;

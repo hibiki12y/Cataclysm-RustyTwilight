@@ -201,6 +201,8 @@ pub struct MonsterDefinition {
     pub(crate) traits: traits::MonsterTraits,
     #[serde(skip)]
     pub tactics: super::Tactics,
+    #[serde(skip)]
+    pub(crate) blows: contact::BlowTraits,
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) lua_ai: super::mods::AiDefinition,
@@ -269,6 +271,7 @@ impl MonsterDefinition {
             pet_training: None,
             fear_triggers: BTreeSet::new(),
             traits: Default::default(),
+            blows: Default::default(),
             tactics: super::Tactics::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
@@ -386,6 +389,7 @@ impl MonsterDefinition {
         self.tactics.apply(record)?;
         self.tactics.declare(record);
         self.traits.apply(record)?;
+        self.blows.apply(record);
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);
         self.life.apply(record)?;

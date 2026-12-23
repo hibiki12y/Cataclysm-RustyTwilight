@@ -79,7 +79,10 @@ impl World<'_> {
         } else {
             0
         };
-        let can_owe = push || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
+        // Each uncanny dodge of a shot or of a contact costs moves.
+        let can_owe = push
+            || self.owes_for_uncanny(self.monster_definition(m.kind))
+            || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

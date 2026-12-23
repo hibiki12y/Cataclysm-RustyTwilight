@@ -284,7 +284,8 @@ impl World<'_> {
             + self.mutation_effects().dodge_modifier
             // The cached penalty still applies during forced_dismount.
             - self.mounted_dodge_penalty() as f32
-            - self.combat_accuracy_penalty(now))
+            - self.combat_accuracy_penalty(now)
+            - self.timed_fight(now).hit)
         .max(0.);
         dodge *= (s.stamina_ratio(self.stamina_max()) * 2.).min(1.);
         if self.grabbed() {

@@ -3,6 +3,36 @@
 use super::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, Impact,
 };
+/// What a blow brought through the defenses, before the hit points capped it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Struck {
+    pub(super) total: u32,
+    /// The part that cut or stabbed.
+    pub(super) sharp: u32,
+}
+
+impl Struck {
+    fn of(rows: &[DamageReport]) -> Self {
+        let sum = |sharp: bool| {
+            rows.iter()
+                .filter(|r| !sharp || matches!(r.kind, DamageType::Cut | DamageType::Stab))
+                .map(|r| u32::from(r.dealt))
+                .sum()
+        };
+        Self {
+            total: sum(false),
+            sharp: sum(true),
+        }
+    }
+}
+
+/// The armor share of one unit of a contact and its factor after armor.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ContactShare {
+    pub(super) armor_percent: u16,
+    pub(super) factor: f64,
+}
+
 use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side, World};
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
@@ -249,18 +279,60 @@ impl World<'_> {
     /// hit part had less hit points left.
     pub(super) fn resolve_impact(
         &mut self,
+        report: AttackReport,
+        part: BodyPart,
+        impact: Impact<'_>,
+        bleed_flag: bool,
+        armor_percent: Option<u16>,
+        guard: crate::world::martial::Guard,
+    ) -> u32 {
+        self.resolve_impact_struck(report, part, impact, bleed_flag, armor_percent, guard)
+            .total
+    }
+
+    /// The same, with what a venom asks: how much of it cut or stabbed.
+    pub(super) fn resolve_impact_struck(
+        &mut self,
+        report: AttackReport,
+        part: BodyPart,
+        impact: Impact<'_>,
+        bleed_flag: bool,
+        armor_percent: Option<u16>,
+        guard: crate::world::martial::Guard,
+    ) -> Struck {
+        self.resolve_units(report, part, impact, bleed_flag, armor_percent, guard, &[])
+    }
+
+    /// A contact attack of a monster. Each unit has its own armor share and a
+    /// factor that acts after the armor, and BN cuts the result to whole points.
+    pub(super) fn resolve_contact(
+        &mut self,
+        report: AttackReport,
+        part: BodyPart,
+        units: &[DamageUnit],
+        shares: &[ContactShare],
+    ) -> Struck {
+        let impact = Impact::ordinary(units);
+        self.resolve_units(report, part, impact, false, None, Default::default(), shares)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_units(
+        &mut self,
         mut report: AttackReport,
         part: BodyPart,
         impact: Impact<'_>,
         bleed_flag: bool,
         armor_percent: Option<u16>,
         mut guard: crate::world::martial::Guard,
-    ) -> u32 {
+        shares: &[ContactShare],
+    ) -> Struck {
         report.part = Some(part);
         let mut blocked = 0_u16;
         let buffs = self.current_bonuses();
-        for mut unit in impact.units.iter().copied() {
+        for (nth, mut unit) in impact.units.iter().copied().enumerate() {
             let mut raw = unit.amount;
+            let share = shares.get(nth);
             let hand = if report.retaliation && unit.kind == DamageType::Acid {
                 Some(if part == BodyPart::ArmL {
                     Side::Left
@@ -270,7 +342,8 @@ impl World<'_> {
             } else {
                 None
             };
-            let percent = armor_percent.unwrap_or_else(|| {
+            let percent = share.map(|s| s.armor_percent).or(armor_percent);
+            let percent = percent.unwrap_or_else(|| {
                 if let Some(shot) = impact.shot {
                     return shot.armor_percent(unit.kind);
                 }
@@ -291,6 +364,10 @@ impl World<'_> {
             self.shell_protect(part, &mut unit, percent);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
             unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
+            if let Some(share) = share {
+                let cut = |amount: u16| (f64::from(amount) * share.factor) as u16;
+                (raw, unit.amount) = (cut(raw), cut(unit.amount));
+            }
             let damage = DamageReport::mitigated(unit.kind, raw, unit.amount, impact.scale);
             blocked = blocked.saturating_add(damage.blocked);
             report.damage.push(damage);
@@ -304,10 +381,18 @@ impl World<'_> {
             report.damage.iter().map(|row| (row.kind, row.dealt)),
             bleed_flag,
         );
-        let through = report.damage.iter().map(|row| u32::from(row.dealt)).sum();
+        let struck = Struck::of(&report.damage);
         report.cap_damage(before);
         self.combat_state().record(report);
-        through
+        struck
+    }
+
+    /// What the blow recorded after `before` entries did, if there is one.
+    pub(super) fn struck_since(&mut self, before: usize) -> Struck {
+        let attacks = self.combat_state().report.as_ref();
+        attacks
+            .and_then(|log| log.attacks.get(before))
+            .map_or_else(Struck::default, |row| Struck::of(&row.damage))
     }
 
     fn insulated(&self) -> bool {
