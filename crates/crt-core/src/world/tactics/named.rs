@@ -38,7 +38,7 @@ use table::NAMED;
 /// The rule of one special attack.
 pub(in crate::world) struct NamedAttack {
     pub(in crate::world) handles: Handles,
-    /// The rule wave that brought it.
+    /// The gate of the package in `world::gates`.
     pub(in crate::world) wave: u16,
     /// Shown to the player. It stands here, not in the client, so that an
     /// attack is complete in one place.

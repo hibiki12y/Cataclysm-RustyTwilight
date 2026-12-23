@@ -50,7 +50,7 @@ const TABLES: &[&[&Job]] = &[worksite::JOBS, examine::JOBS, table::JOBS];
 pub struct Job {
     /// Saves name it, so it can never change.
     pub id: &'static str,
-    /// The wave whose games have the job. No job is older than wave 2, so
+    /// The gate of the package in `world::gates`. Jobs came with wave 3, so
     /// every entry sets it.
     pub wave: u16,
     /// Korean and English.

@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 
 /// The state of one subsystem. It is one per game, not per map or monster.
 pub(in crate::world) trait Subsystem {
-    /// The rule wave that brought the subsystem. Games with older rules
+    /// The gate of the package in `world::gates`. Games with older rules
     /// neither run [`Subsystem::pass`] nor load or save the state.
     fn wave() -> u16
     where

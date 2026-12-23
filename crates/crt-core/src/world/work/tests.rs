@@ -2,7 +2,7 @@ use anyhow::Context;
 use serde_json::json;
 
 use super::*;
-use crate::{Calendar, Cell, Map, Wave};
+use crate::{gates, Calendar, Cell, Map, Wave};
 
 const HOME: Point = Point { x: 1, y: 1 };
 const HEAP: Point = Point { x: 2, y: 1 };
@@ -10,7 +10,7 @@ const HEAP: Point = Point { x: 2, y: 1 };
 /// Clearing rubble, as a later package writes it: one entry and its functions.
 const CLEAR: Job = Job {
     id: "clear_rubble",
-    wave: 2,
+    wave: gates::F_SITE_WORK,
     name: ("잔해 치우기", "Clear rubble"),
     activities: &[Activity {
         id: "ACT_CLEAR_RUBBLE",
@@ -80,7 +80,7 @@ mod ground {
         /// loaded map.
         pub(in crate::world) const DIG: Job = Job {
             id: "dig",
-            wave: 2,
+            wave: gates::F_SITE_WORK,
             activities: &[Activity {
                 id: "ACT_DIG",
                 read: |_, worker, saved| {
@@ -357,11 +357,11 @@ fn an_order_is_saved_without_what_it_leaves_open() {
     assert_eq!(square, expected);
 }
 
-/// What is wrong with the wave or the name of an entry. Jobs came with wave 2.
+/// What is wrong with the wave or the name of an entry. Jobs came with wave 3.
 /// An entry that keeps the wave of [`Job::PLAIN`] would be open in campaigns of
-/// 0.207.0 and 0.208.0, which must play as before.
+/// earlier releases, which must play as before.
 fn flaw(job: &Job) -> Option<&'static str> {
-    if job.wave < 2 || !Wave::CURRENT.reaches(job.wave) {
+    if job.wave < 3 || !Wave::CURRENT.reaches(job.wave) {
         Some("wave")
     } else if job.name.0.is_empty() || job.name.1.is_empty() {
         Some("name")
