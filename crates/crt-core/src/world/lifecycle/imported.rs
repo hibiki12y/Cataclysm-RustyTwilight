@@ -357,6 +357,7 @@ impl World<'_> {
         if down {
             actor.timers.down_until = until;
         }
+        self.note_rising(at, def);
         Some(slot)
     }
 }

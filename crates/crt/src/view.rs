@@ -693,6 +693,17 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn action_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        if let Some(rising) = self.rising_line(game) {
+            // It can be why a work stopped. Name both if the row has room.
+            let mut line = format!("  {rising}");
+            let work = self.tactics_feedback(game, usize::from(cols).saturating_sub(2));
+            if let Some(work) = work.map(|text| format!("  {text}")) {
+                if line.width() + work.width() <= usize::from(cols) {
+                    line.push_str(&work);
+                }
+            }
+            return Some(self.paint(DANGER, fit_name(&line, usize::from(cols))));
+        }
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(format!("  {feedback}"));
         }

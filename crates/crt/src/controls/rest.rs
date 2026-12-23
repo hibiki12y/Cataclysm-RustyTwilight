@@ -1,5 +1,6 @@
 //! Longer waits use the normal simulation clock. Stop at the first
-//! attack, detonation, injury or death instead of skipping over it.
+//! attack, detonation, injury or death instead of skipping over it. From
+//! wave 2 they also stop when a body rises in sight.
 //!
 //! From wave 1 a survivor can also wait for something other than a time:
 //! until the stamina is full or until the weather changes. As in BN, a new
@@ -7,7 +8,8 @@
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, World, MOVES_PER_TURN,
+    BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, Rising, World,
+    MOVES_PER_TURN,
 };
 
 use super::{Mode, Session};
@@ -38,6 +40,7 @@ enum Halt {
     /// Names what took the health when no wound or enemy on the screen does.
     Hurt(Option<EnvironmentalHarm>),
     Wound,
+    Rising(Rising),
     /// An enemy stands within [`CLOSE`] squares.
     Close {
         survivor: bool,
@@ -65,6 +68,8 @@ impl Halt {
                 EnvironmentalHarm::Radiation => ("방사선으로 다쳤습니다.", "radiation hurt you."),
             },
             Self::Wound => ("상처가 나빠졌습니다.", "a wound got worse."),
+            Self::Rising(Rising::Corpse) => ("시체가 일어났습니다.", "a corpse rose."),
+            Self::Rising(Rising::Robot) => ("로봇이 일어섰습니다.", "a robot stood up."),
             Self::Close { survivor: false } => ("적이 가까이 있습니다.", "an enemy is close."),
             Self::Close { survivor: true } => (
                 "적대 생존자가 가까이 있습니다.",
@@ -288,13 +293,15 @@ impl Session<'_> {
             {
                 step = u64::from(step).min(fuse.saturating_sub(now).max(1)) as u32;
             }
-            world.advance_time(step)?;
+            world.advance_wait(step)?;
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
             } else if world.combat_report().is_some() {
                 Some(Halt::Fight)
             } else if world.damage_taken() > 0 {
                 Some(Halt::Hurt(world.environmental_harm()))
+            } else if let Some(body) = world.rising() {
+                Some(Halt::Rising(body))
             } else {
                 watch.as_mut().and_then(|w| w.danger(world))
             };

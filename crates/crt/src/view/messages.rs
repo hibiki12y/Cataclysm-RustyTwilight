@@ -139,6 +139,9 @@ fn events(session: &Session) -> Vec<Message> {
             .text("놀란 탈것에서 낙마", "Thrown by a spooked mount");
         Some(format!("{text}  -{} HP", fall.damage))
     }));
+    news.extend(both(Tone::Warn, |view| {
+        view.rising_line(game).map(str::to_owned)
+    }));
     news.extend(both(Tone::Warn, |view| view.special_attack(game)));
     news.extend(blows(game).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
