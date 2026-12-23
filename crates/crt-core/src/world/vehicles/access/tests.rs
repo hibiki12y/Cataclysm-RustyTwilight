@@ -375,3 +375,56 @@ fn a_slanted_wall_keeps_food_and_blows_apart() {
     }
     assert_ne!(w.npc(friend).unwrap().position, near);
 }
+
+/// Nobody on foot steps into a vehicle whose engine runs, neither the survivor
+/// nor a resident who follows him. Why: CRT opens walking into a running
+/// vehicle in a later package. How: the engine is switched on with nobody
+/// aboard, so that only the engine differs from a parked one.
+#[test]
+fn a_running_vehicle_is_not_stepped_into() {
+    for engine_on in [false, true] {
+        let mut w = world(None);
+        park(&mut w);
+        assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+        w.vehicle_mut(1).engine_on = engine_on;
+        let step = w.apply(Action::Step(North));
+        assert_eq!(step == Outcome::Blocked, engine_on, "{step:?}");
+
+        let mut w = world(None);
+        park(&mut w);
+        w.enable_mobility(0).unwrap();
+        let friend = people(&mut w);
+        assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+        w.player = Point { x: 10, y: 13 };
+        w.interact_npc(friend, NpcAction::Follow).unwrap();
+        w.player = SEAT;
+        w.vehicle_mut(1).engine_on = engine_on;
+        let mut entered = false;
+        for _ in 0..12 {
+            assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+            entered |= w.npc(friend).unwrap().position == DOOR;
+        }
+        assert_eq!(w.vehicle(1).unwrap().engine_on, engine_on);
+        assert_eq!(entered, !engine_on);
+    }
+}
+
+/// A resident in a doorway keeps the door open, and the refused key costs
+/// nothing. Why: BN's `can_close` counts every creature. How: the resident is
+/// put on an open door beside the survivor.
+#[test]
+fn a_resident_keeps_a_door_open() {
+    let mut w = world(None);
+    park(&mut w);
+    let friend = people(&mut w);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    w.npc_mut(friend).position = DOOR;
+    assert_eq!(
+        w.door_refusal(START, DOOR, false),
+        Some(DoorRefusal::Occupied(DOOR))
+    );
+    let before = w.elapsed_moves();
+    assert_eq!(w.apply(Action::Close(North)), Outcome::Blocked);
+    assert_eq!(w.elapsed_moves(), before);
+    assert_eq!(w.vehicle_door(DOOR), Some(true));
+}

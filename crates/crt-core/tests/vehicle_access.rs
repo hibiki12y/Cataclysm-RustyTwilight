@@ -1,5 +1,6 @@
 //! Vehicle doors and who on foot can be on a square of a vehicle.
 use crt_core::{
+    community::CommunityCatalog,
     vehicles::{DoorRefusal, VehicleAction::*, VehicleCatalog, VehicleWork},
     Action, BnSave, Calendar, Catalog, DamageType,
     Direction::{East, North, NorthEast, South, SouthEast, West},
@@ -506,8 +507,8 @@ fn standing_in_a_vehicle_has_the_roof_rules() {
 }
 
 /// A game without the rules keeps every vehicle square shut and writes no
-/// open state, and a save cannot smuggle one in. Why: released campaigns must
-/// replay and save the same bytes.
+/// open state. Why: released campaigns must replay and save the same bytes.
+/// How: the door keys and a step on a game without a wave.
 #[test]
 fn an_earlier_campaign_does_not_change() {
     let mut old = yard(p(10, 12), &[], false, "bus", East);
@@ -516,18 +517,181 @@ fn an_earlier_campaign_does_not_change() {
         refused(&mut old, action);
     }
     assert!(!String::from_utf8(bytes(&old)).unwrap().contains("\"open\""));
+}
 
+/// A save cannot smuggle in an open part: not on a part that is no door, and
+/// not into an earlier campaign. Why: only the check of the open state stands
+/// between a forged save and the rules. How: edit a real save and compare the
+/// reason of each refusal.
+#[test]
+fn a_forged_open_state_is_refused() {
+    let reason = |fresh: &mut World<'_>, saved: &Value| {
+        let saved = serde_json::from_value(saved.clone()).unwrap();
+        let error = fresh.restore_snapshot(&saved, |_| unreachable!());
+        format!("{:#}", error.err().unwrap())
+    };
     let mut w = bus(p(10, 12));
-    w.apply(Action::Open(North));
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
     let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
-    let text = saved.to_string();
-    assert!(text.contains("\"open\":true"));
-    // Only a door or a curtain can stand open.
-    let forged = text.replacen(r#""part":"t_frame""#, r#""open":true,"part":"t_frame""#, 1);
-    assert!(restore(&serde_json::from_str(&forged).unwrap()).is_err());
-    let mut earlier = saved.clone();
-    earlier["wave"] = Value::Null;
-    assert!(restore(&earlier).is_err());
+
+    let forged = saved.to_string().replacen(
+        r#""part":"t_frame""#,
+        r#""part":"t_frame","systems":{"open":true}"#,
+        1,
+    );
+    let mut fresh = bus(p(2, 2));
+    let error = reason(&mut fresh, &serde_json::from_str(&forged).unwrap());
+    assert!(
+        error.contains("only a door or a curtain can stand open"),
+        "{error}"
+    );
+
+    for release in [None, Some("0.207.0"), Some("0.208.0"), Some("0.209.0")] {
+        let earlier = || {
+            let mut w = ground(p(10, 12), &[]);
+            if let Some(release) = release {
+                w.enable_wave(Wave::of_release(release).unwrap()).unwrap();
+            }
+            w.enable_vehicles(garage(), Calendar::default()).unwrap();
+            w
+        };
+        let mut own = earlier();
+        own.spawn_vehicle("bus", p(10, 10), East, 0).unwrap();
+        // The save of that campaign loads, the open door in it does not.
+        let mut forged: Value = serde_json::from_slice(&bytes(&own)).unwrap();
+        earlier()
+            .restore_snapshot(
+                &serde_json::from_value(forged.clone()).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        forged["vehicles"] = saved["vehicles"].clone();
+        assert_ne!(forged["vehicles"], Value::Null);
+        let error = reason(&mut earlier(), &forged);
+        assert!(
+            error.contains("vehicle state open needs the rules of wave"),
+            "{release:?}: {error}"
+        );
+    }
+}
+
+/// A closed door, an open one, one with a drum installed after it and a free
+/// mount, each in a corridor without a way round: the foothold, the step, the
+/// door key, the route and the restore of the survivor and of a resident say
+/// the same. Why: they must share one passability rule. How: the vehicle of a
+/// saved game is moved under each of the two to try the restore.
+#[test]
+fn route_key_and_restore_agree_about_every_kind_of_square() {
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"friend","name_suffix":"friend","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let walls: Vec<Point> = (0..24).flat_map(|y| [p(9, y), p(11, y)]).collect();
+    let (from, square, goal) = (p(10, 9), p(10, 10), p(10, 12));
+    // The vehicle, its origin with the mount on `square`, whether the door is
+    // opened first and whether one can then stand there.
+    for (car, origin, open, stands) in [
+        ("porch", p(10, 9), false, false),
+        ("porch", p(10, 9), true, true),
+        ("drum_last", p(10, 10), true, false),
+        ("sealed", p(10, 10), false, true),
+    ] {
+        let game = || {
+            let mut w = ground(from, &walls);
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_vehicles(garage(), Calendar::default()).unwrap();
+            w.enable_community(&people).unwrap();
+            w.spawn_npc("friend", p(10, 20)).unwrap();
+            w
+        };
+        let car_there = |w: &mut World<'static>| {
+            w.spawn_vehicle(car, origin, East, 0).unwrap();
+        };
+
+        let mut w = game();
+        car_there(&mut w);
+        let door = w.vehicle_door(square);
+        let route = w.walking_route(goal).map(|r| r.squares);
+        // A closed door is passed after one step that opens it.
+        assert_eq!(
+            route,
+            match (car, door) {
+                ("drum_last", _) => None,
+                (_, Some(false)) => Some(vec![from, square, p(10, 11), goal]),
+                _ => Some(vec![square, p(10, 11), goal]),
+            },
+            "{car} closed"
+        );
+        let key = if door.is_some() {
+            Outcome::Opened
+        } else {
+            Outcome::Blocked
+        };
+        if open || door.is_none() {
+            assert_eq!(w.apply(Action::Open(South)), key, "{car}");
+            assert_eq!(
+                w.walking_route(goal).map(|r| r.squares),
+                stands.then(|| vec![square, p(10, 11), goal]),
+                "{car} open"
+            );
+        }
+        assert_eq!(w.foothold(square).is_some(), stands, "{car}");
+        if stands {
+            assert_eq!(w.apply(Action::Step(South)), Outcome::Moved, "{car}");
+        } else if open {
+            refused(&mut w, Action::Step(South));
+        } else {
+            assert_eq!(w.apply(Action::Step(South)), Outcome::Opened, "{car}");
+            assert_eq!(w.player(), from);
+        }
+
+        // The same square under the survivor and under the resident.
+        for resident in [false, true] {
+            let mut w = game();
+            // The vehicle of this save is away from both.
+            w.spawn_vehicle(car, p(3, origin.y), East, 0).unwrap();
+            if open {
+                let mut near = game();
+                car_there(&mut near);
+                assert_eq!(near.apply(Action::Open(South)), Outcome::Opened);
+                let near: Value = serde_json::from_slice(&bytes(&near)).unwrap();
+                let mut saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+                let parts = "/vehicles/vehicles/0/parts";
+                *saved.pointer_mut(parts).unwrap() = near.pointer(parts).unwrap().clone();
+                w = game();
+                w.spawn_vehicle(car, p(3, origin.y), East, 0).unwrap();
+                w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+                    .unwrap();
+            }
+            let at = if resident { p(10, 20) } else { from };
+            // Where the origin has to be for the mount to lie on `at`.
+            let under = p(at.x, at.y - (square.y - origin.y));
+            let mut saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+            let moved = saved.pointer_mut("/vehicles/vehicles/0/origin").unwrap();
+            *moved = serde_json::to_value(under).unwrap();
+            let mut fresh = game();
+            fresh.spawn_vehicle(car, p(3, origin.y), East, 0).unwrap();
+            let loaded =
+                fresh.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!());
+            match loaded {
+                Ok(()) => assert!(stands, "{car} {resident}: loaded"),
+                Err(error) => {
+                    let reason = if resident {
+                        "invalid or obstructed mount"
+                    } else {
+                        "vehicle overlaps player"
+                    };
+                    let error = format!("{error:#}");
+                    assert!(!stands && error.contains(reason), "{car}: {error}");
+                }
+            }
+        }
+    }
 }
 
 /// Taking the open door off a drum would shut the survivor in, so the work is
