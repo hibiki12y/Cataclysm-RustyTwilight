@@ -1,22 +1,33 @@
 //! The list of a whole conversation, played as a client plays it, with the
 //! residents of the data.
-use crt_core::{Direction, Survivor, Wave};
+use crt_core::{
+    community::{NpcAction, TalkReply, TalkTrial},
+    Direction, Survivor, Wave,
+};
+use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
+    checkpoint,
     client::{
         tests::{assert_same, checkout, encode, Table},
         Command, Input, Refused,
     },
     controls::{
-        panels::tests::{frames, reload},
-        Mode, Session,
+        panels::{
+            tests::{frames, reload},
+            After,
+        },
+        CommunityInput, Mode, Session,
     },
+    messages::Message,
     mission::{CampaignRules, Start},
     view::{
+        community::topics,
+        marks::Tone,
         panels::{current, rows, ListPanel},
         screen::plain,
-        Language,
+        Language, View,
     },
 };
 
@@ -140,14 +151,16 @@ fn a_trial_shows_its_chance() {
 fn a_result_is_told_with_its_chance() {
     let (mut game, id) = talk_with("cyborg_rescued");
     let view = game.mission.world.conversation(id).unwrap();
-    let chance = view.replies[1].trial.unwrap().1;
+    let (trial, chance) = view.replies[0].trial.unwrap();
+    assert_eq!(trial, TalkTrial::Persuade);
     let before = game.mission.world.elapsed_moves();
-    say(&mut game, "where it belongs.");
+    let first = list(&game, Language::En).rows[0].id;
+    game.pick("talk", first, '.').unwrap();
     assert!(game.mission.world.elapsed_moves() > before);
     let said = news(&game, Language::En);
-    let failed = said.contains("Intimidation failed");
-    assert!(failed || said.contains("Intimidation worked"), "{said}");
-    assert!(said.contains(&format!("({chance}%)")) || said.contains("Intimidation"));
+    let worked = format!("Persuasion worked ({chance}%)");
+    let failed = format!("Persuasion failed ({chance}%)");
+    assert!(said.contains(&worked) || said.contains(&failed), "{said}");
     assert!(game.commands().ends_with(":.}"), "{}", game.commands());
     let loaded = reload(&game);
     assert_same(&game, &loaded, "reload");
@@ -212,18 +225,26 @@ fn a_saved_talk_goes_on() {
         game.mission.world.conversation(id).unwrap().topic,
         "TALK_REFUGEE_Fatima_Welding"
     );
+    game.key('/').unwrap();
+    game.key('e').unwrap();
+    game.key('\n').unwrap();
     game.key('>').unwrap();
     game.key('>').unwrap();
     game.key('j').unwrap();
     assert!(game.panel().unwrap().read > 0);
+    assert_eq!(game.panel().unwrap().filter, "e");
+    assert!(list(&game, Language::En).rows[1].selected);
     let loaded = reload(&game);
     assert_same(&game, &loaded, "open list");
     assert_eq!(game.panel(), loaded.panel());
     assert_eq!(list(&game, Language::Ko), list(&loaded, Language::Ko));
 
-    game.key('\u{1b}').unwrap();
+    let mut loaded = loaded;
     let time = game.mission.world.elapsed_moves();
-    game.open_panel("talk").unwrap();
+    for game in [&mut game, &mut loaded] {
+        game.key('\u{1b}').unwrap();
+        game.open_panel("talk").unwrap();
+    }
     assert_eq!(game.mission.world.elapsed_moves(), time);
     assert_eq!(texts(&game), texts(&loaded));
     let (mut a, mut b) = (reload(&game), reload(&game));
@@ -352,6 +373,16 @@ fn pages_reach_every_reply() {
         table.press(Input::Left, &mut game);
         assert_eq!(chosen(&game), Some(page.start));
     }
+    for page in pages.iter().skip(1) {
+        table.press(Input::PageDown, &mut game);
+        assert_eq!(chosen(&game), Some(page.start));
+    }
+    table.press(Input::PageDown, &mut game);
+    assert_eq!(chosen(&game), Some(pages.last().unwrap().start));
+    for page in pages.iter().rev().skip(1) {
+        table.press(Input::PageUp, &mut game);
+        assert_eq!(chosen(&game), Some(page.start));
+    }
     assert_eq!(pages.iter().map(|p| p.len()).sum::<usize>(), ids.len());
     assert_eq!(game.commands(), before);
     for frame in frames(&game) {
@@ -449,4 +480,140 @@ fn an_earlier_campaign_has_no_talk_list() {
         assert!(game.commands().is_empty());
         assert_same(&game, &reload(&game), release);
     }
+}
+
+/// An ally with a lesson that one session did not finish, such as after a
+/// reply that pays a finished second mission with a lesson. CRT resumes a
+/// lesson from the first mission only, so the screen after the talk has to
+/// choose that one, or its save could not be loaded.
+#[test]
+fn a_lesson_after_a_talk_resumes_the_unfinished_one() {
+    let (mut game, ids) = talkers(CampaignRules::default(), &["refugee_UyenTran"]);
+    let id = ids[0];
+    let world = &mut game.mission.world;
+    world.interact_npc(id, NpcAction::Follow).unwrap();
+    world.interact_npc(id, NpcAction::Guard).unwrap();
+    let skill = world.teachable_skills(id).unwrap()[0].id.to_string();
+    world
+        .interact_npc(id, NpcAction::PrivateLesson { skill })
+        .unwrap();
+    assert!(world.pending_lesson(id).is_some());
+
+    game.show_after(After::Lessons { id, quest: Some(1) });
+    assert_eq!(game.community.input, CommunityInput::Train);
+    assert_eq!(game.community.quest_index, 0);
+    let loaded = reload(&game);
+    assert_same(&game, &loaded, "lesson screen");
+}
+
+/// A long line and a filter that finds no reply still fit the smallest
+/// screen, while the filter is typed and after Enter.
+#[test]
+fn a_filter_without_a_find_fits() {
+    let (mut game, _) = story();
+    game.key('/').unwrap();
+    for c in "zzzz".chars() {
+        game.key(c).unwrap();
+    }
+    for frame in frames(&game) {
+        assert!(frame.contains("Nothing found.") || frame.contains("찾은 항목이 없습니다."));
+    }
+    game.key('\n').unwrap();
+    frames(&game);
+}
+
+/// A report that is wider than its line stands above the list and takes
+/// lines from it. Reading on and turning pages must still reach every word of
+/// the line and of the replies on a 56x21 screen.
+#[test]
+fn a_long_report_hides_no_text() {
+    let (mut game, id) = story();
+    let report = "A very long piece of news about what happened. ".repeat(3);
+    game.tell(Message::new(Tone::Plain, &report, &report));
+    let view = game.mission.world.conversation(id).unwrap();
+    let screen = View {
+        language: Language::En,
+        color: false,
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let pages = list(&game, Language::En).passage.unwrap().pages;
+    for _ in &pages {
+        while game.panel().unwrap().read > 0 {
+            game.key('<').unwrap();
+        }
+        for _ in 0..=list(&game, Language::En).passage.unwrap().last {
+            let frame = screen.frame(&game, 56, 21);
+            assert!(frame.lines().count() <= 21, "{frame}");
+            seen.extend(frame.split_whitespace().map(str::to_owned));
+            game.key('>').unwrap();
+        }
+        game.key(']').unwrap();
+    }
+    let wanted = std::iter::once(&view.line).chain(view.replies.iter().map(|r| &r.text));
+    for word in wanted.flat_map(|text| text.split_whitespace()) {
+        assert!(seen.contains(word), "{word:?}");
+    }
+}
+
+/// A LIE reply shows its chance, and a reply that only leaves the player
+/// helpless asks for Y too. The engine offers no such replies to choose yet,
+/// so the rows are made from replies written by hand.
+#[test]
+fn a_lie_and_a_helpless_reply_have_their_rows() {
+    let (game, _) = talk_with("cyborg_rescued");
+    let world = &game.mission.world;
+    let reply = TalkReply {
+        text: "Trust me.".into(),
+        trial: Some((TalkTrial::Lie, 10)),
+        locked: None,
+        hostile: false,
+        helpless: true,
+    };
+    for (language, text, detail) in [
+        (Language::En, "[LIE 10%] Trust me.", "You will be helpless."),
+        (Language::Ko, "[거짓말 10%] Trust me.", "무방비가 됩니다."),
+    ] {
+        let row = topics::reply_row(world, language, &reply, 1);
+        assert_eq!(row.cells, [text]);
+        assert!(row.danger && row.enabled);
+        assert!(row.detail.starts_with(detail), "{}", row.detail);
+    }
+}
+
+/// BN chooses the first reply of every new topic, so Enter says it.
+#[test]
+fn a_new_topic_has_its_first_reply_chosen() {
+    let (mut game, _) = talk_with("refugee_FatimaalJadir");
+    for _ in 0..2 {
+        let first = list(&game, Language::En).rows[0].clone();
+        assert!(first.selected);
+        let before = game.commands().len();
+        game.key('.').unwrap();
+        assert!(game.commands().len() > before);
+    }
+}
+
+/// A save cannot say that the player read on in a list without a text.
+#[test]
+fn an_edited_read_position_is_refused() {
+    let (mut game, _) = talkers(CampaignRules::default(), &["evac_merchant"]);
+    game.open_panel("talk").unwrap();
+    let (data, maps) = checkout();
+    let load = |read: u64| {
+        let mut file: Value = serde_json::from_slice(&encode(&game)).unwrap();
+        file["game"]["panel"]["read"] = json!(read);
+        let bytes = checkpoint::signed(file).unwrap();
+        checkpoint::decode_with_maps(&bytes, data, maps)
+    };
+    assert!(load(0).is_ok());
+    assert!(load(5).is_err());
+}
+
+/// Fatima, at her long story about welding.
+fn story() -> (Session<'static>, u32) {
+    let (mut game, id) = talk_with("refugee_FatimaalJadir");
+    say(&mut game, "I'm just passing through.");
+    say(&mut game, "What's your story?");
+    say(&mut game, "is there a story there?");
+    (game, id)
 }

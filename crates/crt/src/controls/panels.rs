@@ -244,6 +244,8 @@ impl PanelMenu {
     fn fits(&self, game: &Session) -> bool {
         let map = game.mission.world.map();
         game.listed(&self.id).is_ok()
+            // Only a list with a text is read on.
+            && (self.read == 0 || game.paged(&self.id))
             && self.cursor.map_or(true, |cursor| {
                 map.at(cursor.at).is_some() && cursor.anchor.map_or(true, |at| map.at(at).is_some())
             })
@@ -489,7 +491,8 @@ impl Session<'_> {
         self.follow(step);
         let gone = |row| !data::visible(self).contains(&row);
         if changed && self.panel.row.is_some_and(gone) {
-            self.panel.row = Some(NO_ROW);
+            // BN chooses the first reply of each new topic of a talk.
+            self.panel.row = (!self.paged_list()).then_some(NO_ROW);
         }
     }
 

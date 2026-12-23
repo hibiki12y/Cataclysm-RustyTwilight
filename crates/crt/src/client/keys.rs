@@ -62,6 +62,11 @@ fn jump(key: Input, game: &Session) -> Option<Command> {
     if menu.edit.is_some() || menu.cursor.is_some() {
         return None;
     }
+    // BN turns the pages of a conversation with these keys.
+    if game.paged_list() && matches!(key, Input::PageUp | Input::PageDown) {
+        let key = if key == Input::PageUp { '[' } else { ']' };
+        return Some(Command::Key { key });
+    }
     let ids = panels::visible(game);
     let last = ids.len().checked_sub(1)?;
     let selected = panels::selected(game);

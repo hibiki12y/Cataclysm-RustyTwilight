@@ -114,6 +114,30 @@ pub(crate) fn partners<'a>(world: &'a World) -> impl Iterator<Item = &'a crt_cor
     CommunityMenu::neighbors(world).filter(move |npc| world.npc_in_reach(npc))
 }
 
+/// The row of one reply: its text, and why it is locked or dangerous.
+pub(crate) fn reply_row(world: &World, language: Language, reply: &TalkReply, id: u64) -> PanelRow {
+    let tr = |ko, en| language.text(ko, en);
+    let mut row = PanelRow::new(id, [reply_text(language, reply)]);
+    row.enabled = reply.locked.is_none();
+    row.danger = reply.hostile || reply.helpless;
+    if let Some(lock) = &reply.locked {
+        row.detail = lock_reason(world, language, lock);
+    } else if reply.hostile {
+        row.detail = tr(
+            "공격받을 수 있습니다. 그래도 말하려면 Y.",
+            "You may be attacked. Press Y to say it anyway.",
+        )
+        .into();
+    } else if reply.helpless {
+        row.detail = tr(
+            "무방비가 됩니다. 그래도 말하려면 Y.",
+            "You will be helpless. Press Y to say it anyway.",
+        )
+        .into();
+    }
+    row
+}
+
 pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
@@ -143,27 +167,7 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
         .replies
         .iter()
         .zip(ids)
-        .map(|(reply, row_id)| {
-            let mut row = PanelRow::new(row_id, [reply_text(language, reply)]);
-            row.enabled = reply.locked.is_none();
-            row.danger = reply.hostile || reply.helpless;
-            if let Some(lock) = &reply.locked {
-                row.detail = lock_reason(world, language, lock);
-            } else if reply.hostile {
-                row.detail = tr(
-                    "공격받을 수 있습니다. 그래도 말하려면 Y.",
-                    "You may be attacked. Press Y to say it anyway.",
-                )
-                .into();
-            } else if reply.helpless {
-                row.detail = tr(
-                    "무방비가 됩니다. 그래도 말하려면 Y.",
-                    "You will be helpless. Press Y to say it anyway.",
-                )
-                .into();
-            }
-            row
-        })
+        .map(|(reply, row_id)| reply_row(world, language, reply, row_id))
         .collect();
     list.action('.', tr("말하기", "Say it"));
     list.whole_action('x', tr("대화 끝내기", "End the talk"));

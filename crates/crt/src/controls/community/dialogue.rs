@@ -128,12 +128,16 @@ impl Session<'_> {
     /// Whether the open list has pages and a text to read on. It is asked for
     /// every key, so it does not build the list.
     pub(crate) fn paged_list(&self) -> bool {
-        self.panel().is_some_and(|menu| menu.id == TALK.id)
-            && self.mission.world.talking_to().is_some()
+        self.panel().is_some_and(|menu| self.paged(&menu.id))
+    }
+
+    /// Whether the list of this id has a text now.
+    pub(in crate::controls) fn paged(&self, id: &str) -> bool {
+        id == TALK.id && self.mission.world.talking_to().is_some()
     }
 
     /// The screen that follows the talk. Without it the map stays.
-    pub(in crate::controls) fn show_after(&mut self, after: After) {
+    pub(crate) fn show_after(&mut self, after: After) {
         let (id, quest) = match after {
             After::Map => return,
             After::Trade(id) => (id, None),
@@ -151,7 +155,10 @@ impl Session<'_> {
         if matches!(after, After::Trade(_)) {
             menu.input = CommunityInput::Buy;
         } else {
-            menu.quest_index = quest.unwrap_or(0);
+            // An unfinished lesson is resumed from the first mission, and a
+            // save refuses any other one.
+            let paid = quest.filter(|_| world.pending_lesson(id).is_none());
+            menu.quest_index = paid.unwrap_or(0);
             if quest.is_some() && menu.can_train(world, npc) {
                 menu.input = CommunityInput::Train;
             } else {

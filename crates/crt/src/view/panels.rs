@@ -237,7 +237,16 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         };
         let mut other = content(game, other)?;
         tidy(&mut other);
-        paginate(&mut list, &other);
+        // The rest of a long report stands above the rows and takes their
+        // lines. The keys need the same pages, so count it here.
+        let news = [Language::Ko, Language::En].map(|language| {
+            let view = View {
+                language,
+                color: false,
+            };
+            view.report_rest(game, SMALL.0).len() as u16
+        });
+        paginate(&mut list, &other, SMALL.1 - news[0].max(news[1]));
     }
     // Enter does not say a dangerous reply.
     if list.rows.iter().any(|row| row.selected && row.danger) {
@@ -341,13 +350,15 @@ fn free(height: u16, below: usize, detail: usize) -> usize {
 }
 
 /// Pages of whole rows for the smallest screen in both languages, and the
-/// height of the rows area there.
-fn pages(both: [&ListPanel; 2]) -> (Vec<Range<usize>>, usize) {
+/// height of the rows area there. The list has `lines` lines there.
+fn pages(both: [&ListPanel; 2], lines: u16) -> (Vec<Range<usize>>, usize) {
     let [a, b] = both.map(|list| measure(list, SMALL.0));
     let size = larger(a, &b);
-    let free = free(SMALL.1, size.actions, size.detail);
+    let free = free(lines, size.actions, size.detail);
     let all: usize = size.rows.iter().sum();
-    let fit = |text: usize| all.min(free.saturating_sub(text).max(6));
+    // One step of reading on must not be more than the text can show.
+    let least = free.saturating_sub(STEP).clamp(1, 6);
+    let fit = |text: usize| all.min(free.saturating_sub(text).max(least));
     let mut height = fit(size.text);
     if size.rows.iter().any(|&row| row > height) {
         height = fit(size.text.max(STEP));
@@ -377,8 +388,8 @@ fn tallest(pages: &[Range<usize>], rows: &[usize], height: usize) -> usize {
 
 /// Divide into pages, add the whole text of a selected reply that no page can
 /// hold to the passage, and find where reading on ends.
-fn paginate(list: &mut ListPanel, other: &ListPanel) {
-    let (pages, height) = pages([list, other]);
+fn paginate(list: &mut ListPanel, other: &ListPanel, lines: u16) {
+    let (pages, height) = pages([list, other], lines);
     let [a, b] = [&*list, other].map(|list| measure(list, SMALL.0));
     let mut size = larger(a, &b);
     let chosen = list.rows.iter().position(|row| row.selected);
@@ -393,8 +404,10 @@ fn paginate(list: &mut ListPanel, other: &ListPanel) {
             passage.paragraphs.push(text);
         }
     }
-    let rest = free(SMALL.1, size.actions, size.detail)
-        .saturating_sub(tallest(&pages, &size.rows, height));
+    // A filter without a find puts one line in the place of the rows.
+    let empty = usize::from(list.rows.is_empty());
+    let rest = free(lines, size.actions, size.detail)
+        .saturating_sub(tallest(&pages, &size.rows, height) + empty);
     let beyond = size.text.saturating_sub(rest);
     let last = beyond.div_ceil(STEP).min(usize::from(u16::MAX)) as u16;
     if let Some(passage) = &mut list.passage {
@@ -415,7 +428,8 @@ struct Layout {
 fn layout(list: &ListPanel, cols: u16, rows: u16, below: usize) -> Layout {
     let size = measure(list, cols);
     let passage = list.passage.as_ref().expect("a list with a passage");
-    let free = free(rows, below, size.detail);
+    let empty = usize::from(list.empty.is_some());
+    let free = free(rows, below, size.detail).saturating_sub(empty);
     let height = tallest(&passage.pages, &size.rows, passage.height).min(free.max(1));
     let room = free.saturating_sub(height);
     let first = (usize::from(passage.read) * STEP).min(size.text.saturating_sub(room));
@@ -934,7 +948,7 @@ mod tests {
         let mut list = paged(28, None);
         list.rows[0].selected = true;
         let other = list.clone();
-        paginate(&mut list, &other);
+        paginate(&mut list, &other, SMALL.1);
         let passage = list.passage.clone().unwrap();
         assert_eq!(passage.pages, [0..3, 3..6, 6..9, 9..12]);
         assert_eq!((passage.height, passage.last), (6, 4));
@@ -944,7 +958,7 @@ mod tests {
         let mut list = paged(1, None);
         list.rows[0].selected = true;
         let other = list.clone();
-        paginate(&mut list, &other);
+        paginate(&mut list, &other, SMALL.1);
         assert_eq!(list.passage.as_ref().unwrap().pages, [0..7, 7..12]);
         assert_eq!(list.passage.as_ref().unwrap().last, 0);
     }
@@ -957,7 +971,7 @@ mod tests {
         let mut list = paged(1, Some((1, 20)));
         list.rows[0].selected = true;
         let other = list.clone();
-        paginate(&mut list, &other);
+        paginate(&mut list, &other, SMALL.1);
         let passage = list.passage.clone().unwrap();
         assert_eq!(passage.pages, [0..1, 1..6, 6..11, 11..12]);
         assert_eq!((passage.height, passage.last), (10, 4));
