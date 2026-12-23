@@ -263,25 +263,26 @@ impl<'a> World<'a> {
 
     /// Charges in the tool itself, in the cell that a running tool holds, or
     /// in the best carried cell that fits it.
-    fn power(&self, id: u64) -> Option<(u64, u32)> {
+    pub(in crate::world) fn power(&self, id: u64) -> Option<(u64, u32)> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
-        let cells = &self
-            .item_definition(self.items.batch(id)?.1.kind)?
-            .tool_cells;
+        let cells = self.cells_of(self.item_definition(self.items.batch(id)?.1.kind)?);
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
-            .filter_map(|(cell, _)| Some((cell, self.battery(cell)?.charges)))
+            .filter_map(|(cell, _)| {
+                let level = self.battery(cell).map(|battery| battery.charges);
+                Some((cell, level.or_else(|| self.gas_level(cell))?))
+            })
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
     }
 
     /// Take charges that [`World::power`] has found.
-    fn drain(&mut self, holder: u64, charges: u32) -> bool {
+    pub(in crate::world) fn drain(&mut self, holder: u64, charges: u32) -> bool {
         if self.running_cell(holder).is_some_and(|(_, n)| n >= charges) {
             self.drain_running(holder, charges);
             return true;
@@ -289,6 +290,13 @@ impl<'a> World<'a> {
         if self.tool_charges(holder).is_some_and(|n| n >= charges) {
             self.spend_tool_charges(holder, charges);
             return true;
+        }
+        if let Some(level) = self.gas_level(holder) {
+            let enough = level >= charges;
+            if enough {
+                self.set_gas_level(holder, level - charges);
+            }
+            return enough;
         }
         self.change_battery(holder, charges, false).is_ok()
     }

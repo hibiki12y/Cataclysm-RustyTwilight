@@ -428,7 +428,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, GunModRules::Passive)
+        self.gun_with_parts(weapon, &equipped, GunModRules::Passive, &equipped)
     }
 
     /// Fit parts under advanced campaign rules without changing old callers.
@@ -439,7 +439,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, GunModRules::Advanced)
+        self.gun_with_parts(weapon, &equipped, GunModRules::Advanced, &equipped)
     }
 
     /// Test a new loadout, including mechanisms that supply firing modes.
@@ -450,7 +450,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, GunModRules::Burst)
+        self.gun_with_parts(weapon, &equipped, GunModRules::Burst, &equipped)
     }
 
     /// Include working seals, with all factory parts in their original slots.
@@ -461,7 +461,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, GunModRules::Reliability)
+        self.gun_with_parts(weapon, &equipped, GunModRules::Reliability, &equipped)
     }
 
     /// Fit a newly spawned weapon with consumable parts and its factory equipment.
@@ -472,16 +472,29 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, GunModRules::Wear)
+        self.gun_with_parts(weapon, &equipped, GunModRules::Wear, &equipped)
     }
 
     /// A saved or live weapon carries its detachable factory parts explicitly.
-    /// Do not regenerate parts removed before the checkpoint.
+    /// Do not regenerate parts removed before the checkpoint. A sawn barrel or
+    /// stock needs no mount, because BN makes it with a saw.
     pub(crate) fn assembled_gun(
         &self,
         weapon: Item,
         parts: &[Item],
         rules: GunModRules,
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        self.gun_with_parts(weapon, parts, rules, &[])
+    }
+
+    /// As [`Catalog::assembled_gun`], but the parts of `by_hand` must fit
+    /// their mounts, also a sawn one.
+    pub(crate) fn gun_with_parts(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+        rules: GunModRules,
+        by_hand: &[Item],
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         use GunModError::*;
         let advanced = rules >= GunModRules::Advanced;
@@ -519,9 +532,17 @@ impl Catalog {
             if !seen.insert(kind) {
                 return Err(Duplicate);
             }
+            let item = self.definition_for_item(kind).ok_or(Missing)?;
+            if matches!(item.id.as_str(), "barrel_small" | "stock_small") && !by_hand.contains(&kind)
+            {
+                if let Some(slots) = gun.mounts.slots.get_mut(&part.location) {
+                    *slots = slots.saturating_sub(1);
+                }
+                part.attach(&mut gun, item);
+                continue;
+            }
             let slots = gun.mounts.slots.get_mut(&part.location).ok_or(NoMount)?;
             *slots = slots.checked_sub(1).ok_or(MountFull)?;
-            let item = self.definition_for_item(kind).ok_or(Missing)?;
             if (!base.mounts.defaults.contains(&item.id) && !part.accepts(def, base, item))
                 || part
                     .blacklist
@@ -600,6 +621,7 @@ impl Catalog {
         gun: Item,
         parts: &[Item],
         base: (u64, u64),
+        exact: bool,
     ) -> (u64, u64) {
         let (mut weight, mut volume) = base;
         let (mut mass, mut size) = (0i64, 0i64);
@@ -613,7 +635,12 @@ impl Catalog {
                 volume = (volume as f64 * n) as u64;
             }
             mass = mass.saturating_add(part.integral_weight_mg.unwrap_or(def.weight_mg));
-            size = size.saturating_add(part.integral_volume_ml.unwrap_or(def.volume_ml));
+            let own = if exact && def.no_volume {
+                0
+            } else {
+                def.volume_ml
+            };
+            size = size.saturating_add(part.integral_volume_ml.unwrap_or(own));
             if def.id == "barrel_small" {
                 let ml = self.gun_stats(gun).expect("gun").mounts.barrel_ml;
                 size = size.saturating_sub(ml as i64);

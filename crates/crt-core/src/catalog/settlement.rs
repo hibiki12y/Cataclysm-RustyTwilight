@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{duration, Catalog};
+use super::{cutting::Cuts, duration, Catalog};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Seed {
@@ -196,6 +196,9 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    hacksaw: Option<Value>,
+    boltcut: Option<Value>,
+    oxytorch: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -212,10 +215,16 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// What a saw, bolt cutters and a torch do here. Bound by
+    /// `Catalog::cutting_hash`.
+    #[serde(skip)]
+    pub(crate) cuts: Cuts,
 }
 
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
+        // BN resets the blocks on every record.
+        self.cuts = Cuts::read(s.hacksaw.as_ref(), s.boltcut.as_ref(), s.oxytorch.as_ref());
         if let Some(grid) = &s.fluid_grid {
             self.tank_ml = (grid["role"] == "tank"
                 && grid["allow_input"] == true

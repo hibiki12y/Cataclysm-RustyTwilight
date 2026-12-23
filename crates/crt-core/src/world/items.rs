@@ -23,7 +23,7 @@ mod holsters;
 mod liquids;
 mod loot;
 mod marks;
-mod modifications;
+pub(in crate::world) mod modifications;
 mod native;
 mod nesting;
 mod overflow;

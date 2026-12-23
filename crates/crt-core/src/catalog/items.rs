@@ -199,6 +199,14 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// The welding tanks that a tool takes. Only from the wave of metal
+    /// cutting on do they power it.
+    #[serde(skip)]
+    pub(crate) gas_cells: BTreeSet<String>,
+    /// The type has no volume of its own. BN reads that of a fitted part
+    /// before it raises it to 1 ml.
+    #[serde(skip)]
+    pub(crate) no_volume: bool,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -1030,6 +1038,7 @@ impl Sources {
             // Determine weapon eligibility first. BN finalizes volume only after
             // inheritance, so zero-volume parents still allow relative changes.
             def.materials = loaded.materials;
+            def.no_volume = def.volume_ml <= 0;
             def.volume_ml = def.volume_ml.max(1);
             if let Some(container) = &mut def.container {
                 container.rigid = loaded.rigid.unwrap_or(true);
@@ -1395,6 +1404,16 @@ impl Loaded {
                 def.tool_cells = mags
                     .iter()
                     .filter(|m| m[0] == "battery")
+                    .filter_map(|m| m[1].as_array())
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+            }
+            if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.gas_cells = mags
+                    .iter()
+                    .filter(|m| m[0] == "weldgas")
                     .filter_map(|m| m[1].as_array())
                     .flatten()
                     .filter_map(Value::as_str)

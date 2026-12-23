@@ -354,6 +354,10 @@ impl World<'_> {
                         (d.tool_capacity, d.tool_initial, &d.tool_cells),
                         (&d.revert_to, &d.flags, active::refusal(d)),
                     ))?;
+                    let cells = self.cells_of(d);
+                    if d.tool_cells.is_empty() && !cells.is_empty() {
+                        hash.record(&("BN gas cells", cells))?;
+                    }
                 }
             }
             self.record_uses(kind, &mut hash)?;
@@ -647,7 +651,7 @@ impl World<'_> {
             self.active_tools_enabled()
                 && !installed
                 && active::is_tool(def)
-                && active::cannot_run(def).is_none()
+                && active::cannot_run(def, self.cells_of(def)).is_none()
                 && active::left_running(self.map.catalog(), self.item_id(kind)),
             "this item cannot run"
         );
@@ -745,7 +749,7 @@ impl World<'_> {
         let salvaged = self.death_effects_enabled();
         // A running tool holds the cell that powers it.
         let tool = data.definition_for_item(batch.kind).filter(|d| {
-            active::takes_cell(d)
+            active::takes_cell(d, self.cells_of(d))
                 && rec
                     .object
                     .native
@@ -758,16 +762,22 @@ impl World<'_> {
             !draws || rec.magazine.is_some(),
             "a running tool without its cell"
         );
+        // The gas of a tank in a running tool is saved as the load.
+        let mut load = rec.load.as_ref();
         if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
+            let gas = def.tool_cells.is_empty();
             ensure!(
-                batch.units() == 1 && rec.load.is_none() && rec.loose.is_none(),
+                batch.units() == 1 && (gas || rec.load.is_none()) && rec.loose.is_none(),
                 "unexpected ammunition state"
             );
             let cell = self.restore_object(mag, ids, true)?;
             ensure!(
-                def.tool_cells.contains(&mag.kind) && cell.stored_charges.is_some(),
+                self.cells_of(def).contains(&mag.kind) && cell.stored_charges.is_some() != gas,
                 "invalid cell of a running tool"
             );
+            if let Some((name, rounds)) = load.take() {
+                self.restore_gas(mag.id, cell.kind, name, *rounds)?;
+            }
             self.items.ammo.installed.insert(
                 id,
                 Installed {
@@ -777,7 +787,7 @@ impl World<'_> {
             );
         }
         let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
-        if rec_magazine.is_some() || rec.load.is_some() {
+        if rec_magazine.is_some() || load.is_some() {
             let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
                 (self.ranged_enabled() || salvaged && detached) && batch.units() == 1,
@@ -867,7 +877,7 @@ impl World<'_> {
                 },
             );
         }
-        if let Some((name, rounds)) = &rec.load {
+        if let Some((name, rounds)) = load {
             let ammo = resolve(data, name)?;
             let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
             let capacity = if let Some(gun) = gun {

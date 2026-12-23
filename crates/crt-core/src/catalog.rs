@@ -14,7 +14,7 @@ mod combat;
 mod construction;
 mod cover;
 mod creature_size;
-mod cutting;
+pub(crate) mod cutting;
 mod descriptions;
 mod dreams;
 mod effect_kinds;
@@ -783,7 +783,7 @@ fn unused_site_member(key: &str) -> bool {
     described(key)
         || matches!(
             key,
-            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
+            "deconstruct" | "harvest_by_season" | "pry"
         )
 }
 

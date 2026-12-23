@@ -198,10 +198,11 @@ impl World<'_> {
         if self.gun_mods_enabled()
             && (!parts.is_empty() || self.map.catalog().integral_mods(kind).next().is_some())
         {
-            (weight, volume) = self
-                .map
-                .catalog()
-                .fitted_dimensions(kind, parts, (weight, volume));
+            let exact = self.in_wave(crate::gates::ITEMS_METAL_CUTTING);
+            (weight, volume) =
+                self.map
+                    .catalog()
+                    .fitted_dimensions(kind, parts, (weight, volume), exact);
         }
         weight = weight.saturating_add(extra_weight);
         if let Some(load) = storage.loads.get(&holder) {

@@ -2,7 +2,7 @@
 //! and crafting history. A fitted magazine and its rounds have separate IDs.
 
 mod advanced;
-mod sawing;
+pub(in crate::world) mod sawing;
 pub use advanced::{GunModFailure, GunModKit, GunModOdds};
 
 use std::borrow::Cow;
@@ -180,7 +180,7 @@ impl<'a> World<'a> {
         } else {
             parts.push(kind);
             catalog
-                .assembled_gun(it.kind, &parts, self.gun_mod_rules())
+                .gun_with_parts(it.kind, &parts, self.gun_mod_rules(), &[kind])
                 .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level

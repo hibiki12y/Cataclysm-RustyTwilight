@@ -142,8 +142,21 @@ impl View {
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
+        let sawn = |part: &str| {
+            let data = world.map().catalog();
+            let kind = data.item_kind(part);
+            world.gun_mods(id).any(|(_, k)| Some(k) == kind)
+        };
+        let mut plain_name = plain.to_owned();
+        // BN puts both before the name, the barrel first.
+        if sawn("stock_small") {
+            plain_name.insert_str(0, self.language.text("개머리 자른 ", "pistol "));
+        }
+        if sawn("barrel_small") {
+            plain_name.insert_str(0, self.language.text("총열 자른 ", "sawn-off "));
+        }
         let mut item = ItemName {
-            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
+            name: label(world, id).unwrap_or(plain_name),
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
