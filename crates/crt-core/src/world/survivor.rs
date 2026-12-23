@@ -1,6 +1,6 @@
 //! Combat and stamina for a medium human with two arms and no special traits.
 
-use std::ops::RangeInclusive;
+use std::{fmt, ops::RangeInclusive};
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -141,6 +141,59 @@ impl Survivor {
         let strength = 0.75 + 1.0 / (2.0 + f32::from(self.strength) * 0.25);
         (((weight + arms * 2 + 50) as f32 * skill * strength) as u32).max(50)
     }
+}
+
+/// One of the four abilities of a survivor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ability {
+    Strength,
+    Dexterity,
+    Intelligence,
+    Perception,
+}
+
+/// A BN survivor with an ability that the game does not accept. The client
+/// words this refusal in the language of the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbilityOutOfRange {
+    pub ability: Ability,
+    pub value: i64,
+    pub min: u8,
+    pub max: u8,
+}
+
+impl fmt::Display for AbilityOutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self.ability {
+            Ability::Strength => "strength",
+            Ability::Dexterity => "dexterity",
+            Ability::Intelligence => "intelligence",
+            Ability::Perception => "perception",
+        };
+        let Self {
+            value, min, max, ..
+        } = self;
+        write!(f, "{name} must be from {min} to {max}, not {value}")
+    }
+}
+
+impl std::error::Error for AbilityOutOfRange {}
+
+/// Accept a value of any size, so that the refusal can name the ability.
+pub(super) fn check_ability(
+    ability: Ability,
+    value: i64,
+    range: &RangeInclusive<u8>,
+) -> Result<u8, AbilityOutOfRange> {
+    u8::try_from(value)
+        .ok()
+        .filter(|n| range.contains(n))
+        .ok_or(AbilityOutOfRange {
+            ability,
+            value,
+            min: *range.start(),
+            max: *range.end(),
+        })
 }
 
 fn stat_range(wide: bool) -> RangeInclusive<u8> {
