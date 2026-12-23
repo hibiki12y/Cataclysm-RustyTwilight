@@ -245,9 +245,10 @@ impl<'a> World<'a> {
     }
 
     /// The hash of the cover rules, for the binding of a checkpoint. `None`
-    /// in a game without them.
+    /// in a game without them, and with settlement rules, which carry the
+    /// hash themselves.
     pub fn cover_rules(&self) -> Result<Option<u64>> {
-        self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE)
+        (self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) && !self.settlement_enabled())
             .then(|| self.map.catalog().cover_hash(0))
             .transpose()
     }
