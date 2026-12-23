@@ -118,6 +118,10 @@ fn supports(terrain: &Definition) -> bool {
     terrain.flags.contains("SUPPORTS_ROOF")
 }
 
+fn same_furniture(a: Cell<'_>, b: Cell<'_>) -> bool {
+    a.furniture.map(|f| &f.id) == b.furniture.map(|f| &f.id)
+}
+
 fn stairs(cell: Cell<'_>) -> bool {
     has_flag(cell, "GOES_UP") || has_flag(cell, "GOES_DOWN")
 }
@@ -196,7 +200,8 @@ impl<'a> World<'a> {
         let carried = self.map.at(p).is_some_and(|c| supports(c.terrain));
         let drops = debris(bash, rolls);
         let i = index(&self.map, p);
-        self.site_mut().crops.remove(&i);
+        let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
+        self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
         if cell.terrain.cost > 0 {
             for (name, count) in drops {
@@ -627,12 +632,15 @@ impl<'a> World<'a> {
     }
 
     fn clear_away(&mut self, spot: &Spot, cell: Cell<'a>) {
+        let stands = self
+            .cell_at(spot)
+            .is_some_and(|old| same_furniture(old, cell));
         self.edit_floor(&spot.zone, spot.at, cell)
             .expect("visited floor");
         let i = index(&self.map, spot.at);
         let sites = &mut self.settlement.as_mut().expect("settlement").zones;
         let site = sites.get_mut(&spot.zone).expect("visited floor");
-        site.crops.remove(&i);
+        site.break_crop(i, stands);
     }
 
     /// BN `map::crush`. Draw only for those who are there.

@@ -3,6 +3,7 @@
 
 use super::{index, point, Site, World, SECOND};
 use crate::catalog::{Definition, Seed};
+use crate::world::gates;
 use crate::Point;
 use crate::{Calendar, Catalog, Map, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -111,7 +112,11 @@ pub(in crate::world) fn growable(data: &Catalog, furniture: &Definition) -> bool
         };
         let next = plant.next.as_deref().map(|id| data.furniture(id));
         let Some(following) = stage.after() else {
-            return !matches!(next, Some(None));
+            // The harvest must not leave a plant that has no seed.
+            return match next {
+                Some(next) => next.is_some_and(|f| !f.flags.contains("PLANT")),
+                None => true,
+            };
         };
         match next.flatten() {
             Some(next) if CropStage::of(next) == Some(following) => {
@@ -241,6 +246,17 @@ impl Site {
     }
 }
 
+impl Site {
+    /// Drop the crop of a square that breaks. BN keeps the seed under a plant
+    /// that is left standing, as on a floor that falls. A sown crop goes as
+    /// it always did.
+    pub(super) fn break_crop(&mut self, i: u32, stands: bool) {
+        if !(stands && self.crops.get(&i).is_some_and(|c| c.before.is_some())) {
+            self.crops.remove(&i);
+        }
+    }
+}
+
 impl World<'_> {
     pub fn crop_at(&self, p: Point) -> Option<&Crop> {
         self.map.at(p)?;
@@ -335,7 +351,11 @@ impl World<'_> {
                 .and_then(|d| d.seed.as_ref()),
         }
         .context("unknown seed")?;
-        ensure!(seed.fruit != "null", "this plant has no ordinary harvest");
+        // Released campaigns harvest such a plant like any other.
+        ensure!(
+            seed.fruit != "null" || !self.in_wave(gates::B_PLANTED_CROPS),
+            "this plant has no ordinary harvest"
+        );
         // An imported planter or rack stays behind after the harvest.
         let left = match crop.before {
             Some(_) => cell
@@ -493,11 +513,19 @@ mod tests {
             row("f_fast", "GROWTH_MATURE",
                 serde_json::json!({"transform":"f_ripe","growth_multiplier":2.0})),
             row("f_two", "GROWTH_SEED", to("f_good")),
+            {"type":"furniture","id":"f_both","name":"both","symbol":"#","move_cost_mod":0,
+             "flags":["PLANT","GROWTH_SEED","GROWTH_SEEDLING"],"plant_data":to("f_mature")},
+            row("f_again", "GROWTH_HARVEST", to("f_again")),
+            row("f_bush", "GROWTH_HARVEST", to("f_good")),
             {"type":"GENERIC","id":"part_seed","name":"part seed","symbol":",",
              "weight":"1 g","volume":"1 ml",
              "seed_data":{"plant_name":"x","fruit":"part_seed","grow":"1 day"}},
             {"type":"GENERIC","id":"part_child","copy-from":"part_seed","name":"child",
              "seed_data":{"harvest_inherit_flags":["HIDDEN_ITEM"]}},
+            {"type":"GENERIC","id":"slow_child","copy-from":"part_seed","name":"slow",
+             "seed_data":{"grow":"3 days"}},
+            {"type":"GENERIC","id":"other_child","copy-from":"slow_child","name":"other",
+             "seed_data":{"fruit":"part_child","fruit_div":2}},
         ]);
         let folder = std::env::temp_dir().join(format!("crt-crops-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -505,12 +533,21 @@ mod tests {
         let data = Catalog::load(&folder);
         std::fs::remove_dir_all(&folder).unwrap();
         let data = data.unwrap();
-        assert!(data.planted_seed("part_child").is_some());
+        let slot = |id| {
+            let seed = data.planted_seed(id).unwrap().1;
+            (seed.fruit.as_str(), seed.grow_seconds, seed.fruit_div)
+        };
+        // BN assigns each member of a child on the inherited slot.
+        assert_eq!(slot("part_child"), ("part_seed", 86_400, 1));
+        assert_eq!(slot("slow_child"), ("part_seed", 3 * 86_400, 1));
+        assert_eq!(slot("other_child"), ("part_child", 3 * 86_400, 2));
         let grows = |id| growable(&data, data.furniture(id).unwrap());
         for id in ["f_ripe", "f_mature", "f_good", "f_two"] {
             assert!(grows(id), "{id}");
         }
-        for id in ["f_skips", "f_loops", "f_lost", "f_fast"] {
+        for id in [
+            "f_skips", "f_loops", "f_lost", "f_fast", "f_both", "f_again", "f_bush",
+        ] {
             assert!(!grows(id), "{id}");
         }
     }
