@@ -1,5 +1,6 @@
 //! Seeded tiles, loose items and monster spawns from a single-level JSON mapgen object.
 
+pub mod annotations;
 mod convoy;
 mod encounters;
 mod firearms;

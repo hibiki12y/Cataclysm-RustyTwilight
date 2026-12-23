@@ -9,6 +9,7 @@ use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::annotations::Placed;
 use super::known::Known;
 use super::nested::Nest;
 use super::start::Fixture;
@@ -229,6 +230,9 @@ pub(crate) struct Palette {
     overlays: BTreeMap<String, Option<Vec<Nest>>>,
     #[serde(skip)]
     pub(super) fixtures: BTreeMap<String, Vec<Fixture>>,
+    /// Vehicles of the projected index. They never count against a map.
+    #[serde(skip)]
+    pub(super) placed: BTreeMap<String, Vec<Placed>>,
 }
 
 #[derive(Deserialize)]
@@ -441,6 +445,7 @@ struct Layers<'a> {
     spawns: Vec<Piece<'a>>,
     nests: Vec<&'a Nest>,
     fixtures: Vec<&'a Fixture>,
+    placed: Vec<&'a Placed>,
 }
 
 #[derive(Default)]
@@ -503,6 +508,9 @@ impl Palette {
                     reserve(fixtures.len())?;
                     out.keys.entry(key).or_default().fixtures.extend(fixtures);
                 }
+                for (key, placed) in &palette.placed {
+                    out.keys.entry(key).or_default().placed.extend(placed);
+                }
                 for (key, nests) in &palette.overlays {
                     if let Some(nests) = nests {
                         reserve(nests.len())?;
@@ -532,6 +540,12 @@ impl Placements<'_> {
         self.keys
             .get(key)
             .map_or(&[], |layers| layers.fixtures.as_slice())
+    }
+
+    pub(super) fn placed(&self, key: &str) -> &[&Placed] {
+        self.keys
+            .get(key)
+            .map_or(&[], |layers| layers.placed.as_slice())
     }
 
     pub(super) fn nests(&self, key: &str) -> &[&Nest] {

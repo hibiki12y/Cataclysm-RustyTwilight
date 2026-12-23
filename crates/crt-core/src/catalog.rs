@@ -946,6 +946,12 @@ impl Sources {
                 }
                 return Ok(());
             }
+            "snippet" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_snippets(text)?;
+                }
+                return Ok(());
+            }
             "mapgen" => {
                 if let Some(maps) = &mut self.maps {
                     maps.add(input, file, index)?;

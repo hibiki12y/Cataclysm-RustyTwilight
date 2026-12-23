@@ -126,6 +126,14 @@ impl MapLibrary {
         Ok(())
     }
 
+    /// Only the projected index keeps the text of signs.
+    pub(crate) fn add_snippets(&mut self, text: &str) -> Result<()> {
+        if let Some(index) = &mut self.starts {
+            index.nested.snippets.add(&serde_json::from_str(text)?);
+        }
+        Ok(())
+    }
+
     /// All files are read. The maps themselves are checked when they are used.
     pub(crate) fn finish(&mut self, catalog: &Catalog) {
         self.extended.finish(catalog, &self.sections);
@@ -352,6 +360,8 @@ impl MapLibrary {
         cropped
             .initial_fields
             .retain_mut(|field| inside(&mut field.position));
+        cropped.annotations = std::mem::take(&mut result.map.annotations)
+            .relocate(|mut p| inside(&mut p).then_some(p));
         result.map = cropped;
         Ok(())
     }

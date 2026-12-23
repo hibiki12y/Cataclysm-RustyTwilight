@@ -11,7 +11,7 @@ use super::{rooms, Template, MAX_DEPTH};
 use crate::mapgen::known::Known;
 use crate::mapgen::library::Body;
 use crate::mapgen::weights::Weighted;
-use crate::mapgen::{start, NamedPalette, Palette};
+use crate::mapgen::{annotations, start, NamedPalette, Palette};
 use crate::Catalog;
 
 pub(super) type Variants = Weighted<Template>;
@@ -37,6 +37,7 @@ pub(in crate::mapgen) struct Library {
     wing_ready: OnceLock<BTreeMap<String, Variants>>,
     /// Only the scenario projection has its own palettes.
     palettes: Option<Palettes>,
+    pub(in crate::mapgen) snippets: annotations::Snippets,
     /// The token of the catalog that belongs to these maps.
     owner: Option<Arc<()>>,
 }
@@ -234,6 +235,7 @@ impl Palettes {
             if let Ok(palette) = serde_json::from_value::<NamedPalette>(value) {
                 let (id, mut palette) = palette.into_parts();
                 palette.fixtures = fixtures.symbols;
+                palette.placed = fixtures.placed.symbols;
                 result.insert(id, palette);
             }
         }
