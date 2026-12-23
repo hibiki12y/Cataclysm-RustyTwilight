@@ -96,6 +96,41 @@ fn an_eyebot_in_view_is_told_in_both_languages() {
     assert!(!tells(&game));
 }
 
+/// Lists report in their own words and leave no plain outcome. Work through
+/// a list until an eyebot comes down in view. The row under the map and the
+/// message log must still tell of it, and the next action takes it away.
+#[test]
+fn an_action_with_its_own_report_still_tells_of_the_eyebot() {
+    let mut game = start(CampaignRules::default());
+    let logged = |game: &Session| {
+        let rows = game.history.rows();
+        rows.filter(|(_, entry)| entry.message.text(Language::En).trim() == NEWS.1)
+            .count()
+    };
+    let mut told = false;
+    for _ in 0..40 {
+        let world = &mut game.mission.world;
+        world.schedule_event(TimedEventKind::Wanted, 1800).unwrap();
+        for _ in 0..100 {
+            if !game.mission.world.event_queued(TimedEventKind::Wanted) {
+                break;
+            }
+            game.replay("{test-list:0:e}").unwrap();
+            assert_eq!(game.mission.last, None);
+        }
+        assert!(!game.mission.world.event_queued(TimedEventKind::Wanted));
+        if game.mission.world.timed_event_report().is_some() {
+            told = true;
+            break;
+        }
+    }
+    assert!(told);
+    assert!(tells(&game));
+    assert_eq!(logged(&game), 1);
+    game.key('.').unwrap();
+    assert!(!tells(&game));
+}
+
 /// A campaign of v0.208 has none of this. It refuses the search, and an hour
 /// of waiting leaves no trace of the new rules in its checkpoint.
 #[test]

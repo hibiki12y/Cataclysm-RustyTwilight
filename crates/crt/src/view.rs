@@ -657,7 +657,7 @@ impl View {
                 .gun_warning(game, cols)
                 .or_else(|| self.flame_line(game, cols))
                 .or_else(|| self.temporary_ally(game, cols))
-                .or_else(|| self.action_line(game, cols));
+                .or_else(|| self.action_line(session, cols));
             // Pursuers stay on this row for many steps. Leave them beside it.
             match (news, self.owned_ground(game, cols)) {
                 (Some(news), Some(owner))
@@ -692,7 +692,8 @@ impl View {
 
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
-    fn action_line(&self, game: &Mission, cols: u16) -> Option<String> {
+    fn action_line(&self, session: &Session, cols: u16) -> Option<String> {
+        let game = &session.mission;
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(format!("  {feedback}"));
         }
@@ -772,7 +773,7 @@ impl View {
         {
             // News of the action comes first. A storm is noted behind this line.
             return (!game.phase.finished())
-                .then(|| self.timed_event_line(game, cols))
+                .then(|| self.timed_event_line(session, cols))
                 .flatten();
         }
         let mut names = String::new();

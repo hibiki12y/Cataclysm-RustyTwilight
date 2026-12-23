@@ -191,7 +191,9 @@ fn events(session: &Session) -> Vec<Message> {
         .ranged_report()
         .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
-    news.extend(both(Tone::Danger, |view| view.timed_event_line(game, WIDE)));
+    news.extend(both(Tone::Danger, |view| {
+        view.timed_event_line(session, WIDE)
+    }));
     news.extend(both(Tone::Plain, |view| {
         let [line, _] = view.storm_news(session)?;
         Some(line)

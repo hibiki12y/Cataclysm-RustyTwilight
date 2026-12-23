@@ -473,7 +473,7 @@ impl View {
                     }
                 }
                 if world.last_weapon_wear().is_some() && lines.len() < 16 {
-                    lines.extend(self.action_line(game, cols));
+                    lines.extend(self.action_line(session, cols));
                 }
             }
             Some(CombatPage::Armor(events)) => {
