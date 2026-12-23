@@ -371,10 +371,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let load = || crate::Catalog::load_for_mission(&root).unwrap();
         let record = |data: &crate::Catalog| {
-            let spec: crate::MapSpec = serde_json::from_value(
-                serde_json::json!({"rows": ["."], "fill_ter": "t_floor"}),
-            )
-            .unwrap();
+            let spec: crate::MapSpec =
+                serde_json::from_value(serde_json::json!({"rows": ["."], "fill_ter": "t_floor"}))
+                    .unwrap();
             let at = crate::Point { x: 0, y: 0 };
             let mut w = World::new(spec.build(data).unwrap(), at).unwrap();
             w.enable_wave(Wave::CURRENT).unwrap();

@@ -472,7 +472,10 @@ impl<'a> World<'a> {
     /// A game without an environment has no fields, so nothing can burn.
     fn fire_rules(&self) -> Result<(), Words> {
         self.environment.as_ref().map(drop).ok_or_else(|| {
-            Words::new("여기에는 불을 붙일 수 없습니다.", "You can't light a fire here.")
+            Words::new(
+                "여기에는 불을 붙일 수 없습니다.",
+                "You can't light a fire here.",
+            )
         })
     }
 
@@ -743,8 +746,8 @@ impl<'a> World<'a> {
         let heat = data.scorch(def, 1, contained);
         heat.smothers.map_or(heat.fuel, |[low, high]| {
             // BN rolls how much the liquid takes off.
-            let drawn = Random(self.elapsed_moves ^ id.rotate_left(32)).next()
-                % u64::from(high - low + 1);
+            let drawn =
+                Random(self.elapsed_moves ^ id.rotate_left(32)).next() % u64::from(high - low + 1);
             (heat.fuel - (u64::from(low) + drawn) as f32) * heat.stack
         })
     }

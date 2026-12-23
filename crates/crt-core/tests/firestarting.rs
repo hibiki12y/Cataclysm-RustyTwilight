@@ -691,7 +691,9 @@ fn fuel_does_not_come_through_a_window() {
 fn reading_a_book_feeds_the_fire() {
     let recipes = data().recipe_catalog().unwrap();
     let mut w = old_fire(&Site::default());
-    let book = w.place_single_by_id(Point { x: 3, y: 3 }, "cookbook").unwrap();
+    let book = w
+        .place_single_by_id(Point { x: 3, y: 3 }, "cookbook")
+        .unwrap();
     lie(&mut w, SOURCE, "2x4");
     w.item_work(&recipes, book, ItemWork::Study).unwrap();
     assert_eq!(held(&w, SOURCE, "2x4"), 0);
