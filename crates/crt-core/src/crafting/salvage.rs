@@ -287,7 +287,7 @@ pub(crate) struct Loss {
 pub(crate) fn loss(skill: u8, dexterity: u8, damage_level: u8, rolls: &mut Random) -> Loss {
     let mut factor = 1.0_f32;
     let practice = rolls.below(6) as u32;
-    if 1 + rolls.below(10) <= u64::from(10_u8.saturating_sub(skill).max(5)) {
+    if rolls.below(10) < u64::from(10_u8.saturating_sub(skill).max(5)) {
         factor *= 0.95;
     }
     let dice: u64 = (0..3).map(|_| 1 + rolls.below(4)).sum();
@@ -308,8 +308,7 @@ mod tests {
     /// The weight of one unit of each product, from the real catalog.
     fn real(id: &str) -> Option<u64> {
         let data = crate::catalog::checkout::data();
-        data.item_definition(id)
-            .map(|d| d.weight_mg as u64)
+        data.item_definition(id).map(|d| d.weight_mg as u64)
     }
 
     fn table() -> &'static SalvageCatalog {
@@ -322,7 +321,10 @@ mod tests {
     #[test]
     fn only_34_materials_can_be_cut() {
         let t = table();
-        assert_eq!(t.materials.values().filter(|s| s.product.is_some()).count(), 38);
+        assert_eq!(
+            t.materials.values().filter(|s| s.product.is_some()).count(),
+            38
+        );
         let cuttable = t
             .materials
             .keys()
@@ -428,13 +430,22 @@ mod tests {
             json!({"type":"tool_quality","id":"SAW","salvagable_materials":[]}),
         ];
         let t = SalvageCatalog::build(&rows).unwrap();
-        assert_eq!(t.cuttable("cloth").unwrap().qualities, ["SAW".into()].into());
-        assert_eq!(t.cuttable("other").unwrap().qualities, ["FINE".into()].into());
+        assert_eq!(
+            t.cuttable("cloth").unwrap().qualities,
+            ["SAW".into()].into()
+        );
+        assert_eq!(
+            t.cuttable("other").unwrap().qualities,
+            ["FINE".into()].into()
+        );
         assert!(t.cuttable("child").is_none());
         assert_eq!(t.product("child"), Some("rag"));
-        assert_eq!(t.least_weight(["cloth", "other"].into_iter(), |id| {
-            (id == "rag").then_some(5)
-        }), Some(5));
+        assert_eq!(
+            t.least_weight(["cloth", "other"].into_iter(), |id| {
+                (id == "rag").then_some(5)
+            }),
+            Some(5)
+        );
         let lost = [json!({"type":"material","id":"a","copy-from":"b"})];
         assert!(SalvageCatalog::build(&lost).is_err());
     }

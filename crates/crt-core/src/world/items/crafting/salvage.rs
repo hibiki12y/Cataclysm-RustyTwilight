@@ -297,10 +297,9 @@ impl World<'_> {
             ));
         }
         let def = self.item_definition(it.kind)?;
-        let least = self.salvage_rules()?.least_weight(
-            def.materials.iter().map(String::as_str),
-            self.unit_weight(),
-        );
+        let least = self
+            .salvage_rules()?
+            .least_weight(def.materials.iter().map(String::as_str), self.unit_weight());
         if least.is_some_and(|least| self.dimensions(it).0 < least) {
             return Some(Words::new(
                 "너무 작아서 재료가 나오지 않습니다.",
@@ -322,8 +321,7 @@ impl World<'_> {
             || self.items.ammo.installed.contains_key(&id)
             || self.items.ammo.loads.contains_key(&id) && data.magazine_stats(kind).is_some()
             || self.battery(id).is_some_and(|b| b.charges > 0)
-            || !def.flags.contains("NO_UNLOAD")
-                && self.tool_charges(id).is_some_and(|n| n > 0)
+            || !def.flags.contains("NO_UNLOAD") && self.tool_charges(id).is_some_and(|n| n > 0)
     }
 
     /// Whether the products can be made.

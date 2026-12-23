@@ -255,7 +255,11 @@ fn worn_and_wielded_items_are_cut_after_a_warning() {
     }
     assert!(w.instance(jacket).unwrap().equipped && w.weapon_instance() == Some(bat));
     for (id, ko, en) in [
-        (jacket, "leather jacket (입고 있음)", "leather jacket (worn)"),
+        (
+            jacket,
+            "leather jacket (입고 있음)",
+            "leather jacket (worn)",
+        ),
         (bat, "baseball bat (들고 있음)", "baseball bat (wielded)"),
     ] {
         let offer = w
@@ -281,8 +285,15 @@ fn pile_in(data: &'static Catalog, wave: Wave) -> (World<'static>, World<'static
     let mut w = start_in(data, wave, 0, 12, floor());
     give(&mut w, "knife_butcher");
     give(&mut w, "hacksaw");
-    let ids = ["jeans", "sword_metal", "cudgel", "rag", "socks", "bottle_plastic"]
-        .map(|id| lay(&mut w, 1, id));
+    let ids = [
+        "jeans",
+        "sword_metal",
+        "cudgel",
+        "rag",
+        "socks",
+        "bottle_plastic",
+    ]
+    .map(|id| lay(&mut w, 1, id));
     w.place_liquid(ids[5], data.item_kind("water_clean").unwrap(), 1)
         .unwrap();
     let fresh = w.clone();
