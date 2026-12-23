@@ -446,11 +446,20 @@ fn a_burst_never_switches_rounds_midway() {
     resume_from(start(&s), &w);
 }
 
+/// The import as 0.209.0 wrote it, before shots passed cover.
+fn before_cover(s: &BnSave) -> BnSave {
+    let mut import = serde_json::to_value(s).unwrap();
+    crate::older::rewind(&mut import, "0.209.0");
+    serde_json::from_value(import).unwrap()
+}
+
 /// Sight and a clear projectile path are separate conditions. The glass
 /// wall transmits light. The open cardboard door admits the survivor.
+/// With the cover rules a gunner asks for sight only, so it shoots through
+/// the glass. A game of 0.209.0 does not.
 #[test]
 fn a_gunner_needs_both_sight_and_clearance() {
-    for (tile, furniture, can_see, can_pass) in [
+    let cases = [
         ("t_wall_glass", json!([]), true, false),
         (
             "t_grass",
@@ -460,23 +469,30 @@ fn a_gunner_needs_both_sight_and_clearance() {
         ),
         ("t_wall", json!([]), false, false),
         ("t_grass", json!([]), true, true),
-    ] {
+    ];
+    for ((tile, furniture, can_see, can_pass), older) in cases
+        .iter()
+        .flat_map(|row| [(row.clone(), false), (row.clone(), true)])
+    {
         let s = robot_drops::crowd_save(
             turret(false, 1),
             json!([["t_grass", 66], tile, ["t_grass", 77]]),
             furniture,
             json!([]),
         );
+        let s = if older { before_cover(&s) } else { s };
         let mut w = start(&s);
+        // Glass without cover values is nothing to a shot of the new rules.
+        let fires = can_see && (can_pass || !older);
         let target = actor(&w, LIGHT).position;
         let between = w.player().neighbor(East).unwrap();
         assert_eq!(w.map().sees(w.player(), target), can_see);
         assert_eq!(w.map().standing_cost(between).is_some(), can_pass);
         w.advance_time(100).unwrap();
-        assert_eq!(w.gun_aiming_at_survivor().is_some(), can_pass && can_see);
+        assert_eq!(w.gun_aiming_at_survivor().is_some(), fires);
         let mut w = resume_from(start(&s), &w);
         w.advance_time(200).unwrap();
-        if can_see && can_pass {
+        if fires {
             check_gun(&w, 0, 100, 0, 5000);
             assert_eq!(w.damage_taken(), 31);
         } else {

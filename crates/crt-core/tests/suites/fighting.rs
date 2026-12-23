@@ -15,6 +15,8 @@ mod combat_catalog;
 mod combat_effects;
 #[path = "../combat_rules.rs"]
 mod combat_rules;
+#[path = "../cover_damage.rs"]
+mod cover_damage;
 #[path = "../guard_order.rs"]
 mod guard_order;
 #[path = "../hand_armor.rs"]
