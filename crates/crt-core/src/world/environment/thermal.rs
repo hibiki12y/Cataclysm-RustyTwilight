@@ -1,8 +1,8 @@
 //! BN's temperature thresholds, clothing and wind protection, sampled on
 //! CRT's minute clock. Hands, feet and mouth have independent frost timers
 //! but share health with their corresponding arm, leg or head.
-use super::{ensure, Deserialize, Exposure, Result, Serialize, World};
-use crate::{random::Random, BodyPart, DamageType, Direction, FieldKind, Side};
+use super::{ensure, Deserialize, EnvironmentalHarm, Exposure, Result, Serialize, World};
+use crate::{random::Random, BodyPart, Direction, FieldKind, Side};
 use ThermalPart::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -389,12 +389,12 @@ impl World<'_> {
             if cold == 0 && hot == 0 && !p.recovering {
                 continue;
             }
-            let kind = if hot == 0 {
-                DamageType::Cold
+            let harm = if hot == 0 {
+                EnvironmentalHarm::Cold
             } else {
-                DamageType::Heat
+                EnvironmentalHarm::Heat
             };
-            if self.hazard_immune(kind) {
+            if self.hazard_immune(harm.kind()) {
                 continue;
             }
             drain += i32::from(cold.saturating_sub(1)) * 60 + i32::from(hot.saturating_sub(1)) * 30;
@@ -406,12 +406,7 @@ impl World<'_> {
             }
             let hurt = cold >= 2 && rng.below(200) < 60 || hot == 3 && rng.below(100) < 60;
             if hurt && self.hp > 0 {
-                if self.injuries.is_some() {
-                    self.receive_units(p.part.main(), [(kind, 1)], false);
-                } else {
-                    self.receive_damage(p.part.main(), 1, super::super::InjuryKind::Bash);
-                    self.reset_aim();
-                }
+                self.suffer(p.part.main(), harm, 1);
             }
         }
         if self.hp == 0 {

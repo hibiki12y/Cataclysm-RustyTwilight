@@ -6,7 +6,9 @@
 //! enemy in sight ends these two waits, and so does one that comes close.
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{BodyPart, MonsterAttitude, Outcome, PartHealth, Point, World, MOVES_PER_TURN};
+use crt_core::{
+    BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, World, MOVES_PER_TURN,
+};
 
 use super::{Mode, Session};
 use crate::{
@@ -33,7 +35,8 @@ const CLOSE: u16 = 5;
 enum Halt {
     Blast,
     Fight,
-    Hurt,
+    /// Names what took the health when no wound or enemy on the screen does.
+    Hurt(Option<EnvironmentalHarm>),
     Wound,
     /// An enemy stands within [`CLOSE`] squares.
     Close {
@@ -51,7 +54,16 @@ impl Halt {
         let (ko, en) = match self {
             Self::Blast => ("폭발이 일어났습니다.", "there was a blast."),
             Self::Fight => ("전투가 벌어졌습니다.", "a fight broke out."),
-            Self::Hurt => ("다쳤습니다.", "you were hurt."),
+            Self::Hurt(None) => ("다쳤습니다.", "you were hurt."),
+            Self::Hurt(Some(harm)) => match harm {
+                EnvironmentalHarm::Cold => ("추위로 다쳤습니다.", "the cold hurt you."),
+                EnvironmentalHarm::Heat => ("열기로 다쳤습니다.", "the heat hurt you."),
+                EnvironmentalHarm::Acid => ("산에 다쳤습니다.", "acid hurt you."),
+                EnvironmentalHarm::Electricity => ("전기에 다쳤습니다.", "electricity hurt you."),
+                EnvironmentalHarm::Smoke => ("연기로 다쳤습니다.", "smoke hurt you."),
+                EnvironmentalHarm::Poison => ("중독으로 다쳤습니다.", "poison hurt you."),
+                EnvironmentalHarm::Radiation => ("방사선으로 다쳤습니다.", "radiation hurt you."),
+            },
             Self::Wound => ("상처가 나빠졌습니다.", "a wound got worse."),
             Self::Close { survivor: false } => ("적이 가까이 있습니다.", "an enemy is close."),
             Self::Close { survivor: true } => (
@@ -282,7 +294,7 @@ impl Session<'_> {
             } else if world.combat_report().is_some() {
                 Some(Halt::Fight)
             } else if world.damage_taken() > 0 {
-                Some(Halt::Hurt)
+                Some(Halt::Hurt(world.environmental_harm()))
             } else {
                 watch.as_mut().and_then(|w| w.danger(world))
             };
@@ -299,9 +311,13 @@ impl Session<'_> {
         self.commands.truncate(self.committed);
         self.commands.extend(['~', key]);
         self.commit_commands();
-        // The older waits stop only at what the screen reports anyway, and
-        // earlier campaigns must keep the report of their last action.
-        if let Some(halt) = halt.filter(|_| watch.is_some() && !self.mission.phase.finished()) {
+        // The screen reports a blast, a fight and an open wound anyway, but
+        // not that the cold or an illness ended one of the older waits.
+        // Earlier campaigns must keep the report of their last action.
+        let told = |halt: &Halt| {
+            watch.is_some() || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
+        };
+        if let Some(halt) = halt.filter(|h| told(h) && !self.mission.phase.finished()) {
             self.tell(halt.message(waited));
         }
         Ok(())
@@ -516,7 +532,7 @@ mod tests {
             game.replay(&format!("~{key}")).unwrap();
             game.mission.world.elapsed_moves() - then
         };
-        let hurt = ("다쳤습니다.", "you were hurt.");
+        let hurt = ("연기로 다쳤습니다.", "smoke hurt you.");
         let close = ("적이 가까이 있습니다.", "an enemy is close.");
         let hostile = (
             "적대 생존자가 가까이 있습니다.",
@@ -563,6 +579,49 @@ mod tests {
         told(&game, None);
         game.replay("~#").unwrap();
         told(&game, None);
+    }
+
+    /// Freeze the survivor in icy air, then add bile to the square. The status
+    /// row shows a field and not the weather, so the message has to say that it
+    /// was the cold that ended the wait. An hour, which has no other reason to
+    /// stop early, must say so too. Earlier campaigns keep the plain report of
+    /// an hour, here in smoke.
+    #[test]
+    fn a_wait_names_the_cold_and_not_the_bile() {
+        for key in [WEATHER, '3'] {
+            let mut game = open(start(0));
+            let w = &mut game.mission.world;
+            let here = w.player();
+            while w.exposure().unwrap().parts.unwrap()[0].cold() < 2 {
+                w.add_field(here, FieldKind::ColdAir4, 3).unwrap();
+                w.advance_time(60 * MOVES_PER_TURN).unwrap();
+                assert!(w.elapsed_moves() < u64::from(1800 * MOVES_PER_TURN));
+            }
+            w.add_field(here, FieldKind::Bile, 3).unwrap();
+            let then = w.elapsed_moves();
+            game.replay(&format!("~{key}")).unwrap();
+            assert!(game.mission.world.damage_taken() > 0);
+            let time = seconds(game.mission.world.elapsed_moves() - then);
+            for game in [&game, &reload(&game)] {
+                each_screen(game, |language, frame| {
+                    assert!(frame.contains(language.text("담즙", "Bile")), "{frame}");
+                    let line = language.text(
+                        "대기 중단: 추위로 다쳤습니다.",
+                        "Wait stopped: the cold hurt you.",
+                    );
+                    assert!(frame.contains(&format!("{line}  {time} s")), "{frame}");
+                });
+            }
+        }
+        let mut old = open(Start {
+            campaign_rules: CampaignRules::DeathBlasts,
+            hazard: Some((FieldKind::Smoke, 2)),
+            ..start(0)
+        });
+        old.replay("~3").unwrap();
+        assert!(old.mission.world.damage_taken() > 0);
+        assert_eq!(old.report, None);
+        assert!(matches!(old.mission.last, Some((Outcome::Waited, _))));
     }
 
     /// F1 and the buttons of the window have to offer every row of the wait

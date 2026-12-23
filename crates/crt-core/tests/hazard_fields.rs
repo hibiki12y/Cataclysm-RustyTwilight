@@ -1,6 +1,6 @@
 //! Field damage must reach real creature HP, worn items and persisted clocks.
 use crt_core::{
-    Action, BodyPart, Calendar, Catalog, Direction,
+    Action, BodyPart, Calendar, Catalog, Direction, EnvironmentalHarm,
     FieldKind::{self, *},
     MapSpec, Outcome, Point, Posture, Survivor, ThermalPart, Wave, World,
 };
@@ -113,6 +113,31 @@ fn wear(w: &mut World<'_>, name: &str) -> u64 {
 fn apply(w: &mut World<'_>, kind: FieldKind, level: u8) {
     w.add_field(w.player(), kind, level).unwrap();
     w.advance_time(100).unwrap();
+}
+
+/// Each field that hurts on contact must be known as the cause. Acid also
+/// sticks to the skin, so it is still the cause on the clean square beside it.
+#[test]
+fn contact_damage_names_its_field() {
+    for (kind, harm) in [
+        (Acid, EnvironmentalHarm::Acid),
+        (Electricity, EnvironmentalHarm::Electricity),
+        (Fire, EnvironmentalHarm::Heat),
+    ] {
+        let mut w = game(data(), "...", 25, true);
+        apply(&mut w, kind, 3);
+        assert!(w.damage_taken() > 0, "{kind:?}");
+        assert_eq!(w.environmental_harm(), Some(harm));
+        if kind == Acid {
+            w.apply(Action::Step(Direction::East));
+            assert_eq!(w.field_at(w.player(), Acid), 0);
+            let burnt = (0..30).any(|_| {
+                w.advance_time(100).unwrap();
+                w.damage_taken() > 0
+            });
+            assert!(burnt && w.environmental_harm() == Some(harm));
+        }
+    }
 }
 
 /// A standing survivor only contacts acid through the feet. Wear one

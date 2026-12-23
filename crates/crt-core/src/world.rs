@@ -67,8 +67,8 @@ pub use dogs::{
     PetTrainingPreview, PetTrainingReport,
 };
 pub use environment::{
-    BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
-    RadiationReading, Scan, ThermalClothing, ThermalPart,
+    BodyTemperature, EnvironmentalHarm, EnvironmentalProtection, Exposure, FungalInfection,
+    RadiationProtection, RadiationReading, Scan, ThermalClothing, ThermalPart,
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
@@ -746,6 +746,7 @@ impl<'a> World<'a> {
         self.damage_dealt = 0;
         self.last_target = None;
         self.damage_taken = 0;
+        self.forget_environmental_harm();
         self.blocked_damage = 0;
         self.last_hit = None;
         self.last_pickups.clear();
