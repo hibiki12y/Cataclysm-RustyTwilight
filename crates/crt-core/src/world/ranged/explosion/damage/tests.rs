@@ -548,7 +548,11 @@ fn a_tank_killed_from_the_ground_loses_its_rounds() {
         assert!(w.zombies.is_empty());
         assert_eq!(count(&w, CENTER, "broken_uafv_xm246e1"), 1);
         let kept = if on_ground { 0 } else { 25 };
-        assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), kept, "{on_ground}");
+        assert_eq!(
+            count(&w, at(1, 0), "120mm_usable_heat"),
+            kept,
+            "{on_ground}"
+        );
         reload(&w, start());
     }
 }
