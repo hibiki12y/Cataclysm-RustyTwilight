@@ -212,4 +212,25 @@ mod tests {
             "A BN record has more than 8388608 JSON values"
         );
     }
+
+    /// What: the connected world has one byte budget. Why: many records, each
+    /// under its own cap, must not fill the memory. How: read one record of
+    /// 8 MiB again and again; the 33rd passes 256 MiB.
+    #[test]
+    fn all_records_together_have_a_byte_cap() {
+        let dir = std::env::temp_dir().join(format!("crt-total-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("save"), "{}").unwrap();
+        std::fs::write(dir.join("map"), vec![b' '; MAX_MAP_RECORD]).unwrap();
+        let mut source = super::super::source::Source::open(&dir.join("save")).unwrap();
+        for _ in 0..MAX_TOTAL / MAX_MAP_RECORD {
+            source.read("map").unwrap().unwrap();
+        }
+        let error = source.read("map").unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            error.downcast_ref::<LimitExceeded>().map(|e| e.limit),
+            Some(ImportLimit::TotalBytes)
+        );
+    }
 }

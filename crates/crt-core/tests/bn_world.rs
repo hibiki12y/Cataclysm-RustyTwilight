@@ -37,6 +37,8 @@ mod boarding;
 mod evolution;
 #[path = "bn_world/fungus.rs"]
 mod fungus;
+#[path = "bn_world/large_world.rs"]
+mod large_world;
 #[path = "bn_world/native_animals.rs"]
 mod native_animals;
 #[path = "bn_world/native_city.rs"]

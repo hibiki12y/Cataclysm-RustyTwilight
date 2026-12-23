@@ -290,7 +290,8 @@ mod tests {
         let spec: MapSpec =
             serde_json::from_value(json!({"rows":rows,"fill_ter":"t_dirt"})).unwrap();
         let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
+        // A later campaign holds more coins than a test can place.
+        w.enable_wave(Wave::of_release("0.209.0").unwrap()).unwrap();
         w.enable_lifecycle(seed).unwrap();
         w.enable_death_effects().unwrap();
         let coin = data().item_kind("coin").unwrap();

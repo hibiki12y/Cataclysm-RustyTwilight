@@ -298,3 +298,78 @@ fn death_during_treatment_freezes_inventory() {
     assert!(!w.consume(Bandage));
     assert_eq!((w.count(Bandage), w.elapsed_moves()), (1, 350));
 }
+
+/// What: totals past 65,535 behind the gate of this rule, and the ids they
+/// come from. Why: the total was 16 bits. How: two full squares are picked up,
+/// one battery is dropped by id, the game is restored, and a forged pickup
+/// report that is larger than a total may be is refused.
+#[test]
+fn a_new_campaign_counts_past_16_bits() {
+    let data = catalog(vec![pack(), battery()]).unwrap();
+    let mut w = world(&data);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let blank = w.clone();
+    w.place_item(p(1), Battery, u16::MAX).unwrap();
+    w.place_item(p(2), Battery, u16::MAX).unwrap();
+    w.place_item(p(3), Bandage, u16::MAX).unwrap();
+    for _ in 0..3 {
+        w.apply(Step(East));
+    }
+    assert_eq!(w.count(Battery), 131_070);
+    assert_eq!(w.count(Bandage), 65_535);
+    let id = w
+        .instances()
+        .find(|it| it.kind == Battery && it.position.is_none())
+        .unwrap()
+        .id;
+    let dropped = w.apply(Action::Drop {
+        id,
+        count: 1,
+        position: w.player(),
+    });
+    assert!(matches!(dropped, Outcome::Dropped(_)), "{dropped:?}");
+    assert_eq!(w.count(Battery), 131_069);
+    let snapshot = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let restore = |value: Value| {
+        let mut other = blank.clone();
+        other
+            .restore_snapshot(&serde_json::from_value(value)?, |_| unreachable!())
+            .map(|()| other)
+    };
+    assert_eq!(restore(snapshot).unwrap().count(Battery), 131_069);
+}
+
+/// What: an earlier campaign refuses a pickup report above 65,535. Why: the
+/// report now holds 32 bits, and only the new rule may use them. How: change
+/// the count in a snapshot and restore it.
+#[test]
+fn an_earlier_campaign_refuses_a_larger_pickup_report() {
+    let data = catalog(vec![pack()]).unwrap();
+    let mut w = world(&data);
+    let blank = w.clone();
+    w.place_item(p(1), Bandage, u16::MAX).unwrap();
+    w.apply(Step(East));
+    let mut snapshot = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let restore = |value: &Value| {
+        blank.clone().restore_snapshot(
+            &serde_json::from_value(value.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+    };
+    restore(&snapshot).unwrap();
+    fn forge(value: &mut Value) -> bool {
+        match value {
+            Value::Object(map) => {
+                if let Some(count) = map.get_mut("pickups").and_then(|p| p.pointer_mut("/0/1")) {
+                    *count = json!(65_536);
+                    return true;
+                }
+                map.values_mut().any(forge)
+            }
+            Value::Array(rows) => rows.iter_mut().any(forge),
+            _ => false,
+        }
+    }
+    assert!(forge(&mut snapshot));
+    assert!(restore(&snapshot).is_err());
+}

@@ -320,3 +320,39 @@ impl Searched<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: every import limit has a Korean text with its number. Why: the
+    /// title screen shows only this text. How: translate each limit; English
+    /// keeps the text of the core.
+    #[test]
+    fn every_import_limit_has_a_korean_text() {
+        use ImportLimit::*;
+        for (limit, max, number) in [
+            (SaveBytes, 32 << 20, "32 MiB"),
+            (RecordBytes, 8 << 20, "8 MiB"),
+            (TotalBytes, 256 << 20, "256 MiB"),
+            (RecordValues, 1 << 23, "8388608"),
+            (TileText, 16 << 20, "16 MiB"),
+            (ItemState, 4 << 20, "4 MiB"),
+            (WorldItems, 1 << 18, "262144"),
+            (ReadRecords, 1 << 19, "524288"),
+            (CarriedItems, 1 << 15, "32768"),
+            (Objects, 1 << 19, "524288"),
+            (Vehicles, 2048, "2048"),
+            (Residents, 2048, "2048"),
+            (Monsters, 1 << 15, "32768"),
+        ] {
+            let refused = LimitExceeded { limit, max };
+            let english = refused.to_string();
+            let korean = translate(refused.clone().into(), Language::Ko).to_string();
+            assert!(korean.contains(number) && !korean.ends_with('.'), "{korean}");
+            assert!(korean.contains("BN"), "{korean}");
+            let same = translate(refused.into(), Language::En).to_string();
+            assert_eq!(same, english);
+        }
+    }
+}

@@ -1915,6 +1915,38 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// What: the form of the file and its bound. Why: released saves are
+    /// pretty and must stay so; a large world has to fit and no text may grow
+    /// past its limit. How: small limits around one value.
+    #[test]
+    fn a_save_is_pretty_while_it_fits_and_compact_above() {
+        let value = serde_json::json!({"a":[1, 2, 3]});
+        let pretty = serde_json::to_vec_pretty(&value).unwrap();
+        let compact = serde_json::to_vec(&value).unwrap();
+        let (long, short) = (pretty.len() as u64, compact.len() as u64);
+        assert_eq!(file_text(&value, long, long).unwrap(), pretty);
+        assert_eq!(file_text(&value, long - 1, long).unwrap(), compact);
+        assert_eq!(file_text(&value, 0, short).unwrap(), compact);
+        let error = file_text(&value, 0, short - 1).unwrap_err();
+        assert_eq!(error.to_string(), "save file too large");
+        let mut out = Bounded {
+            bytes: Vec::new(),
+            max: 4,
+            full: false,
+        };
+        assert!(serde_json::to_writer(&mut out, &value).is_err());
+        assert!(out.full && out.bytes.len() <= 4);
+    }
+
+    /// What: the sum taken while writing. Why: stored checksums of earlier
+    /// releases must still match. How: compare with the sum of the whole text.
+    #[test]
+    fn the_running_checksum_equals_the_sum_of_the_text() {
+        let value = serde_json::json!({"world":["붕대", 131_070, {"x":null}]});
+        let text = serde_json::to_vec(&value).unwrap();
+        assert_eq!(checksum_of(&value).unwrap(), checksum(&text));
+    }
+
     /// Kill the prisoner, collect the loot and wait past the former 64 KiB limit.
     /// Restoring the snapshot must preserve elapsed time, actors and physical ids.
     #[test]
