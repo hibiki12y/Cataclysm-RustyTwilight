@@ -103,6 +103,18 @@ impl Language {
                 "Cannot be finished yet. Only taking down works.",
             ),
             "dismount first" => self.text("먼저 내리세요.", "Dismount first."),
+            "work would block the stairs" => self.text(
+                "계단이 없어지는 작업은 할 수 없습니다.",
+                "This would remove the stairs.",
+            ),
+            "work would block the entrance" => self.text(
+                "입구가 막히는 작업은 할 수 없습니다.",
+                "This would block the entrance.",
+            ),
+            "work would block the lower floor" => self.text(
+                "아래층이 막히는 작업은 할 수 없습니다.",
+                "This would block the lower floor.",
+            ),
             "return to the same building site or cancel" => self.text(
                 "건설 현장으로 돌아가거나 작업을 포기하세요.",
                 "Return to the building site or abandon the job.",

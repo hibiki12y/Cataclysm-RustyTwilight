@@ -371,6 +371,49 @@ fn a_chair_is_taken_apart_from_the_build_menu() {
     assert_eq!(replay.mission.homestead_report(), Some(&report));
 }
 
+/// The panel does not call a stair ready to take apart and names why, because
+/// the client refuses work that removes a way to another floor. Why: `.` did
+/// nothing under "Ready to take apart". How: select a wooden stair, read the
+/// panel before and after `.`, and see that no time passes.
+#[test]
+fn the_panel_names_why_a_stair_stays() {
+    let mut game = takedown_plot();
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".....", ".....", "...c.", ".....", "....."],
+        "fill_ter": "t_dirt",
+        "terrain": {"c": data.terrain("t_wood_stairs_down").unwrap().id}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let profile = game.mission.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    for name in ["crowbar", "screwdriver", "hammer", "saw"] {
+        world
+            .give_starting_item(data.item_kind(name).unwrap())
+            .unwrap();
+    }
+    game.mission.world = world;
+    let refused = |lang: Language, screen: &str| {
+        let text = lang.text(
+            "계단이 없어지는 작업은 할 수 없습니다.",
+            "This would remove the stairs.",
+        );
+        assert!(screen.contains(text), "{screen}");
+        let ready = lang.text("해체 가능", "Ready to take apart");
+        assert!(!screen.contains(ready), "{screen}");
+    };
+    game.replay("|6b").unwrap();
+    screens(&game, refused);
+    let elapsed = game.mission.world.elapsed_moves();
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    screens(&game, refused);
+}
+
 /// A construction that BN has and CRT cannot run is named instead of being
 /// missing without a word. Why: players look for the grave. How: filter for it.
 #[test]
