@@ -128,6 +128,14 @@ test('five deaths in a row end the track with "limit" and leave nothing running'
   assert.equal(s.doubles, 0)
 })
 
+test('a flow.py that fails at every call ends the track after a few agents', async () => {
+  for (const places of [1, 16]) {
+    const r = await run({ ...ARGS, places }, async () => ({ state: 'error', next: '', more: 0, note: 'Traceback' }))
+    assert.equal(r.reason, 'error')
+    assert.ok(r.agents <= ARGS.max_dead + places, `${r.agents} agents`)
+  }
+})
+
 test('while there is nothing to do only one place asks', async () => {
   let asked = 0, now = 0, most = 0
   const r = await run(ARGS, async ({ looks }) => {

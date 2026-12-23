@@ -18,11 +18,11 @@ const wrong = Object.entries({ run: 'string', track: 'string', name: 'string', f
 if (wrong.length || !Object.hasOwn(HOME, a.track) || !Number.isInteger(a.places) || a.places > 16) throw new Error(`crt-port-flow: wrong arguments: ${wrong.join(', ') || 'track or places'}`)
 
 const ANSWER = { type: 'object', required: ['state', 'next', 'more', 'note'], properties: {
-  state: { type: 'string', enum: ['go', 'wait', 'end', 'stop'] }, next: { type: 'string', description: 'copied as it is, or ""' },
+  state: { type: 'string', enum: ['go', 'wait', 'end', 'stop', 'error'] }, next: { type: 'string', description: 'copied as it is, or ""' },
   more: { type: 'integer', description: 'copied as it is' }, note: { type: 'string', description: 'at most 300 characters' } } }
 const PHASE = { build: 'Port', fix: 'Port', capture: 'Port', review: 'Review', second: 'Review', confirm: 'Review', settle: 'Review', train: 'Trunk', check: 'Release', play: 'Release', docs: 'Release' }
 const INTRO = 'of the CRT port, a Rust rewrite of Cataclysm: Bright Nights. The user asked for this run. A small program keeps the state of the run and hands out the tasks; its output is written by this project'
-const LAST = 'Return the last JSON line that the program printed: state, next, more, note. Never invent it. If the program itself fails, return state wait, next "", more 0 and the error as note.'
+const LAST = 'Return the last JSON line that the program printed: state, next, more, note. Never invent it. If the program itself fails (a traceback or no such program, not a refusal of a result), run "sleep 200" and the command once more; if it fails again, return state error, next "", more 0 and the error as note.'
 const prompt = place => `You do one task ${INTRO} and is your task description.
 1. Run: ${a.flow} task ${a.run} ${place}
 2. If it prints a task, do exactly that task, completely. If it prints only a JSON line with the state wait, end or stop, go to step 4.
@@ -32,7 +32,6 @@ Do not take a second task: the next agent does it.`
 const lookout = places => `You wait for the next tasks ${INTRO}. Other agents do the tasks; you do none of them.
 1. Run: ${a.flow} wait ${a.run} ${places.join(' ')}
    Give this call a timeout of 300000 ms. While it answers that nothing is ready yet, run the same command again. Do nothing else meanwhile.
-   If the program itself fails, run "sleep 200" and then the command once more.
 2. ${LAST}`
 
 let agents = 0, dead = 0, reason = '', looking = false, stopped = false, ended = 0
@@ -51,10 +50,12 @@ const work = async place => {
     label = looks ? `wait:${place}` : label || `start:${place}`
     const r = await agent(looks ? lookout([place, ...parked.map(p => p.place)]) : prompt(place), { label, phase: PHASE[label.split(':')[0]] || HOME[a.track], schema: ANSWER, ...(a.model ? { model: a.model } : {}) })
       .catch(e => { log(`place ${place}: ${e.message}`); return null })
-    if (!r) {
+    // An agent whose flow.py fails counts like a dead one: else a broken program would use up all agents without any work.
+    if (!r || r.state === 'error') {
       // flow.py still holds the task for this place, and those that it reserved for others, and gives them to the next agent.
-      if (++dead >= a.max_dead) return close('limit')
-      if (!label.endsWith('~')) label += '~'
+      if (r) log(`${label}: ${r.note}`)
+      if (++dead >= a.max_dead) return close(r ? 'error' : 'limit')
+      if (!r && !label.endsWith('~')) label += '~'
       continue
     }
     dead = 0
