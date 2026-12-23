@@ -422,7 +422,10 @@ impl MissionState {
                         || prospectus
                         || writ
                         || done
-                        || matches!(report.input, CommunityInput::Accept | CommunityInput::Buy)),
+                        || matches!(report.input, CommunityInput::Accept | CommunityInput::Buy)
+                        // A lesson that was paid in a trade of goods.
+                        || report.input == CommunityInput::PrivateLesson
+                            && crate::controls::deals(&game.world)),
                 "invalid community report"
             );
             game.campaign

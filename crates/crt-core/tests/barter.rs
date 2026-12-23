@@ -1,0 +1,386 @@
+//! Several goods traded at once, at the prices of BN.
+//!
+//! The resident has intelligence 0 and at least barter 5 and the survivor 8
+//! and 0, so by npc_trading::net_price_adjustment the resident sells at
+//! 0.05 * (0 - 8) + 2.0 = 1.6 and buys at 0.05 * (8 - 0) + 1.0 = 1.4.
+use crt_core::{
+    character::CharacterProfile,
+    community::{CommunityCatalog, Deal, NpcAction, Refusal},
+    Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor, Wave, World,
+};
+use serde_json::{json, Value};
+use std::{path::Path, sync::OnceLock};
+
+const ID: u32 = 1;
+const TUTOR: &str = "refugee_UyenTran";
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_with_maps(&root).unwrap().0
+    })
+}
+
+fn p(x: u16) -> Point {
+    Point { x, y: 0 }
+}
+
+/// A shopkeeper has the BN mission number 3.
+fn rules() -> &'static CommunityCatalog {
+    static RULES: OnceLock<CommunityCatalog> = OnceLock::new();
+    RULES.get_or_init(|| {
+        let person = |id: &str, mission: u8, chat: &str| {
+            json!({"type":"npc","id":id,"name_suffix":id,"class":"helper","faction":"camp",
+                   "gender":"female","mission_offered":"job","mission":mission,"chat":chat})
+        };
+        let gift = json!({"text":"gift","topic":"TALK_GUIDE","effect":"give_equipment"});
+        let lesson = json!({"text":"Teach me?","topic":"TALK_TRAIN","condition":{"and":[
+            "mission_has_generic_rewards",{"or":["npc_train_skills","npc_train_styles"]}]}});
+        let rows = vec![
+            json!({"type":"skill","id":"speech","name":"Speech"}),
+            json!({"type":"skill","id":"barter","name":"Barter"}),
+            json!({"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1,"power":5}),
+            json!({"type":"npc_class","id":"helper","name":"helper","job_description":"I help.",
+                   "bonus_int":{"constant":-20},"skills":[
+                       {"skill":"barter","level":{"constant":3}},
+                       {"skill":"speech","level":{"constant":6}}]}),
+            person("guide", 0, "TALK_GUIDE"),
+            person("keeper", 3, "TALK_GUIDE"),
+            json!({"type":"mission_definition","id":"job","name":"Rocks","value":14400,
+                   "difficulty":2,"goal":"MGOAL_FIND_ITEM","item":"rock","dialogue":{
+                   "describe":"I need help.","offer":"Bring me a rock.","accepted":"Thanks.",
+                   "rejected":"Pity.","advice":"Look around.","inquire":"Any luck?",
+                   "success":"A fine rock.","success_lie":"No rock.","failure":"Oh."}}),
+            json!({"type":"talk_topic","id":"TALK_MISSION_SUCCESS","responses":[lesson]}),
+            json!({"type":"talk_topic","id":"TALK_GUIDE","dynamic_line":"Hello.",
+                   "responses":[gift]}),
+        ];
+        CommunityCatalog::from_json(&Value::Array(rows).to_string()).unwrap()
+    })
+}
+
+fn yard() -> World<'static> {
+    let rows = vec![".........."; 2];
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor"})).unwrap();
+    World::new(spec.build(data()).unwrap(), p(0)).unwrap()
+}
+
+#[derive(Clone, Copy)]
+struct Setup {
+    npc: &'static str,
+    seed: u64,
+    wave: Wave,
+}
+
+impl Setup {
+    fn new(npc: &'static str) -> Self {
+        Self {
+            npc,
+            seed: 5,
+            wave: Wave::CURRENT,
+        }
+    }
+
+    fn start(self) -> World<'static> {
+        let mut w = yard();
+        w.enable_wave(self.wave).unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(data()), 0);
+        w.set_survivor(profile.survivor(data())).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_martial_arts(0, &[]).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        // The named tutor and her tuition come from the data of BN.
+        let catalog = if self.npc == TUTOR {
+            data().community_catalog().unwrap()
+        } else {
+            rules()
+        };
+        w.enable_community(catalog).unwrap();
+        assert_eq!(w.spawn_npc(self.npc, p(1)).unwrap(), ID);
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.enable_mission_payments(5).unwrap();
+        w.enable_mission_standing(5).unwrap();
+        w.enable_teacher_skills(self.seed).unwrap();
+        w.enable_mission_training().unwrap();
+        w.enable_style_training().unwrap();
+        w.enable_private_training().unwrap();
+        w
+    }
+
+    /// Save, load and check that nothing was lost.
+    fn resume(self, w: &World<'_>) -> World<'static> {
+        let state = state(w);
+        let mut loaded = self.start();
+        loaded
+            .restore_snapshot(&serde_json::from_value(state.clone()).unwrap(), |_| {
+                Ok(yard())
+            })
+            .unwrap();
+        assert_eq!(state, self::state(&loaded));
+        loaded
+    }
+}
+
+fn state(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+/// Carried items. They appear while the survivor steps aside.
+fn carry(w: &mut World<'_>, item: &str, count: usize) -> Vec<u64> {
+    assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+    let ids: Vec<_> = (0..count)
+        .map(|_| w.place_single_by_id(p(0), item).unwrap())
+        .collect();
+    w.apply(Action::Step(Direction::North));
+    ids
+}
+
+fn deal(give: &[u64], take: &[(&str, u16)]) -> Deal {
+    Deal {
+        give: give.iter().copied().collect(),
+        take: take.iter().map(|&(n, c)| (n.to_owned(), c)).collect(),
+        forgive: false,
+    }
+}
+
+fn barter(w: &mut World<'_>, deal: Deal) -> anyhow::Result<crt_core::community::NpcReport> {
+    w.interact_npc(ID, NpcAction::Barter { deal, lesson: None })
+}
+
+/// The first campaign seed with a resident that lends at least this much.
+/// BN draws altruism, which alone gives a stranger credit, from -10 to 10.
+fn lender(cents: i64) -> (Setup, World<'static>) {
+    (0..200)
+        .map(|seed| Setup {
+            seed,
+            ..Setup::new("guide")
+        })
+        .map(|s| (s, s.start()))
+        .find(|(_, w)| {
+            w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit >= cents
+        })
+        .expect("a generous resident")
+}
+
+/// Acceptance: the skill and intelligence differences price both sides as BN
+/// does. A charged cell counts its 300 charges (200 + 300 * 2 / 100 = 206) and
+/// a pack of 3 bandages is a third of 200. The old per-item prices agree.
+#[test]
+fn skill_and_intelligence_price_both_sides() {
+    let mut w = Setup::new("guide").start();
+    let knife = carry(&mut w, "knife_combat", 1)[0];
+    assert_eq!(w.npc_buy_price(ID, "light_disposable_cell"), Some(329));
+    assert_eq!(w.npc_buy_price(ID, "bandages"), Some(105));
+    assert_eq!(w.npc_sell_price(ID, knife), Some(1750));
+    let quote = w
+        .trade_quote(
+            ID,
+            &deal(&[knife], &[("light_disposable_cell", 1), ("bandages", 1)]),
+            0,
+        )
+        .unwrap();
+    assert_eq!((quote.given, quote.taken, quote.balance), (1750, 434, 1316));
+}
+
+/// Acceptance: several goods move both ways in one action, what the player
+/// owes stays as a debt within the credit limit, and a save keeps it. One cent
+/// more than the limit allows is refused without any change.
+#[test]
+fn several_goods_leave_a_debt_within_the_credit_limit() {
+    let (setup, mut w) = lender(500);
+    let hammer = carry(&mut w, "hammer", 1)[0];
+    let taken = [("light_disposable_cell", 1), ("bandages", 1)];
+    let before = state(&w);
+    let quote = w.trade_quote(ID, &deal(&[hammer], &taken), 0).unwrap();
+    assert_eq!((quote.given, quote.taken, quote.balance), (140, 434, -294));
+    assert!(quote.credit_limit >= 500);
+    let report = barter(&mut w, deal(&[hammer], &taken)).unwrap();
+    assert_eq!(report.received.len(), 2);
+    let npc = w.npc(ID).unwrap();
+    assert_eq!((npc.credit, npc.debt), (0, 294));
+    assert_eq!(npc.stock["hammer"], 1);
+    assert!(!npc.stock.contains_key("bandages") && w.instance(hammer).is_none());
+    assert_eq!(state(&setup.resume(&w)), state(&w));
+    assert_ne!(state(&w), before);
+
+    // A debt that no step of the history lent is forged.
+    let mut bad = state(&w);
+    let npcs = bad.pointer_mut("/community/npcs/0/debt").unwrap();
+    *npcs = json!(295);
+    let parsed = serde_json::from_value(bad).unwrap();
+    assert!(setup
+        .start()
+        .restore_snapshot(&parsed, |_| Ok(yard()))
+        .is_err());
+
+    let (_, mut w) = lender(500);
+    let limit = w.trade_quote(ID, &Deal::default(), 0).unwrap().credit_limit;
+    let debt = |w: &mut World<'_>, n: usize| {
+        let hammers = carry(w, "hammer", n);
+        w.trade_quote(ID, &deal(&hammers, &[("jerky", 2)]), 0)
+            .unwrap()
+    };
+    let jerky = debt(&mut w, 0).taken;
+    let none = state(&w);
+    let refused = jerky >= limit;
+    let result = barter(&mut w, deal(&[], &[("jerky", 2)]));
+    assert_eq!(result.is_err(), refused, "{jerky} {limit}");
+    if refused {
+        assert_eq!(state(&w), none);
+        let quote = w.trade_quote(ID, &deal(&[], &[("jerky", 2)]), 0).unwrap();
+        assert_eq!(quote.refusal, Some(Refusal::Credit(limit)));
+    }
+}
+
+/// Acceptance: a stranger owes nothing, so what the player overpays is lost,
+/// and only after `forgive`. No step enters the history.
+#[test]
+fn a_stranger_keeps_no_credit() {
+    let setup = Setup::new("guide");
+    let mut w = setup.start();
+    let knife = carry(&mut w, "knife_combat", 1)[0];
+    let offer = deal(&[knife], &[("bandages", 1)]);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!(quote.refusal, Some(Refusal::Surplus(0)));
+    assert_eq!(quote.settled, 0);
+    let before = state(&w);
+    assert!(barter(&mut w, offer.clone()).is_err());
+    assert_eq!(state(&w), before);
+    barter(
+        &mut w,
+        Deal {
+            forgive: true,
+            ..offer
+        },
+    )
+    .unwrap();
+    assert_eq!(w.npc(ID).unwrap().balance(), 0);
+    assert_eq!(w.npc(ID).unwrap().stock["knife_combat"], 1);
+    setup.resume(&w);
+}
+
+/// Acceptance: a resident that is no shopkeeper cannot carry more than its
+/// room (15 L for one born here, less its stock), so 9 bats of 1.75 L are
+/// refused and nothing moves. A shopkeeper has 5000 L and takes them.
+#[test]
+fn a_load_that_does_not_fit_is_refused() {
+    let bats = |npc| {
+        let mut w = Setup::new(npc).start();
+        let ids = carry(&mut w, "bat", 9);
+        let offer = Deal {
+            forgive: true,
+            ..deal(&ids, &[])
+        };
+        (w, offer)
+    };
+    let (mut w, offer) = bats("guide");
+    let before = state(&w);
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert_eq!(quote.refusal, Some(Refusal::Load));
+    assert!(barter(&mut w, offer.clone()).is_err());
+    assert_eq!(state(&w), before);
+    let mut fewer = offer;
+    fewer.give.pop_last();
+    barter(&mut w, fewer).unwrap();
+
+    let (mut w, offer) = bats("keeper");
+    let quote = w.trade_quote(ID, &offer, 0).unwrap();
+    assert!(quote.shopkeeper);
+    assert_eq!(quote.given, 9 * 1050);
+    barter(&mut w, offer).unwrap();
+}
+
+/// Acceptance: the tuition of a private lesson is paid with goods in the same
+/// action. The history holds the value of the goods, and a save replays it.
+#[test]
+fn goods_pay_for_a_private_lesson() {
+    let setup = Setup::new(TUTOR);
+    let mut w = setup.start();
+    let knives = carry(&mut w, "knife_combat", 3);
+    let offer = w.private_training(ID).expect("a teacher");
+    assert!(offer.chance.is_none() && offer.blocked.is_none());
+    let skill = w
+        .teachable_skills(ID)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.teacher > s.student)
+        .expect("a skill to learn")
+        .id
+        .to_owned();
+    let lesson = Box::new(NpcAction::PrivateLesson { skill });
+    let goods = Deal {
+        forgive: true,
+        ..deal(&knives, &[])
+    };
+    w.interact_npc(
+        ID,
+        NpcAction::Barter {
+            deal: goods,
+            lesson: Some(lesson),
+        },
+    )
+    .unwrap();
+    // A stranger keeps no credit for what the knives were worth beyond it.
+    assert_eq!(w.npc(ID).unwrap().balance(), 0);
+    assert!(w.training_accounts().unwrap()[&ID].spent > 0);
+    assert!(w.instance(knives[0]).is_none());
+    let text = state(&w).to_string();
+    assert!(text.contains("\"goods\":"), "{text}");
+    setup.resume(&w);
+}
+
+/// Acceptance: a resident that lends equipment gives one thing that it would
+/// sell, at the value of one unit of the pack, as a debt, and not again for
+/// three hours.
+#[test]
+fn lent_equipment_is_a_debt_at_its_value() {
+    let setup = Setup::new("guide");
+    let mut w = setup.start();
+    let stock = w.npc(ID).unwrap().stock.clone();
+    w.interact_npc(ID, NpcAction::Open).unwrap();
+    let gift = |w: &World<'_>| {
+        let view = w.conversation(ID).unwrap();
+        let index = view.replies.iter().position(|r| r.text == "gift").unwrap();
+        (index, view.replies[index].locked.clone())
+    };
+    let report = w.interact_npc(ID, NpcAction::Reply(gift(&w).0)).unwrap();
+    let name = w.item_id(w.instance(report.received[0]).unwrap().kind);
+    assert!(stock.contains_key(name));
+    let debt = w.npc(ID).unwrap().debt;
+    // The market values of one bandage, one jerky and the charged cell.
+    assert!(debt >= 22 && debt <= 4800, "{name} {debt}");
+    if name == "bandages" {
+        assert_eq!(debt, 22);
+    } else if name == "light_disposable_cell" {
+        assert_eq!(debt, 206);
+    }
+    let text = state(&w).to_string();
+    assert!(text.contains("asked_for_item"), "{text}");
+    setup.resume(&w);
+}
+
+/// An earlier campaign keeps its trade: the flat prices of a stranger (120%
+/// and 60% of the market price), no refusal of weight, and no deals.
+#[test]
+fn an_earlier_campaign_trades_as_before() {
+    let setup = Setup {
+        wave: Wave::of_release("0.209.0").unwrap(),
+        ..Setup::new("guide")
+    };
+    let mut w = setup.start();
+    let knife = carry(&mut w, "knife_combat", 1)[0];
+    let likes = w.reputation("camp").unwrap().likes;
+    let flat = |base: u32, percent: u32| (base * percent).div_ceil(100);
+    assert_eq!(likes, 2);
+    assert_eq!(w.npc_buy_price(ID, "light_disposable_cell"), Some(flat(200, 119)));
+    assert_eq!(w.npc_sell_price(ID, knife), Some(1250 * 61 / 100));
+    assert!(barter(&mut w, deal(&[knife], &[])).is_err());
+    w.interact_npc(ID, NpcAction::Sell(knife)).unwrap();
+    assert_eq!(w.npc(ID).unwrap().credit, 762);
+    setup.resume(&w);
+}

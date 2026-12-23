@@ -1,1 +1,347 @@
-//! Planned for the package `npc-trade-barter`.
+//! The exchange of several goods at once. The lists Buy and Sell are the two
+//! sides of one draft, and only the confirmed deal enters the history.
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Context, Result};
+use crt_core::{
+    community::{Deal, Npc, NpcAction, Quote, Refusal},
+    World,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{CommunityInput, CommunityMenu, CommunityReport, TradeRow};
+use crate::controls::Session;
+use crate::mission::{Mission, Phase};
+
+/// What the player has chosen so far.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Draft {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub take: BTreeMap<String, u16>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub give: BTreeSet<u64>,
+    /// The row of a private lesson that the goods pay for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<usize>,
+    /// The resident said that it will not owe all of it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub warned: bool,
+}
+
+impl Draft {
+    fn chosen(&self, row: &TradeRow) -> u16 {
+        match row.physical {
+            Some(id) => u16::from(self.give.contains(&id)),
+            None => self.take.get(&row.name).copied().unwrap_or(0),
+        }
+    }
+
+    fn set(&mut self, row: &TradeRow, amount: u16) {
+        match row.physical {
+            Some(id) if amount > 0 => {
+                self.give.insert(id);
+            }
+            Some(id) => {
+                self.give.remove(&id);
+            }
+            None if amount > 0 => {
+                self.take.insert(row.name.clone(), amount);
+            }
+            None => {
+                self.take.remove(&row.name);
+            }
+        }
+        self.warned = false;
+    }
+
+    fn deal(&self, forgive: bool) -> Deal {
+        Deal {
+            take: self.take.clone(),
+            give: self.give.clone(),
+            forgive,
+        }
+    }
+}
+
+/// Whether this game trades several goods at once.
+pub(crate) fn deals(world: &World) -> bool {
+    world.in_wave(crt_core::gates::NPC_TRADE_BARTER)
+}
+
+fn side(input: CommunityInput) -> bool {
+    matches!(input, CommunityInput::Buy | CommunityInput::Sell)
+}
+
+impl CommunityMenu {
+    /// Whether this is one of the two lists of a draft.
+    pub(crate) fn drafting(&self, world: &World) -> bool {
+        !self.field && side(self.input) && deals(world)
+    }
+
+    pub(crate) fn draft(&self) -> Draft {
+        self.deal.clone().unwrap_or_default()
+    }
+
+    /// The lesson rows as the private lesson screen lists them, with the
+    /// lesson that the draft pays for.
+    fn lesson_choice(&self, world: &World, npc: &Npc, row: usize) -> Option<(NpcAction, u32)> {
+        let menu = Self {
+            input: CommunityInput::PrivateLesson,
+            index: row,
+            ..self.clone()
+        };
+        let offer = menu.private_offer(world, npc)?;
+        if offer.chance.is_some() || offer.blocked.is_some() {
+            return None;
+        }
+        let list = menu.lessons(world, npc);
+        let fee = list.price(row, offer)?;
+        let action = if let Some(spell) = list.spells.get(row) {
+            NpcAction::PrivateSpell {
+                spell: spell.id.to_owned(),
+            }
+        } else if let Some(style) = list.style(row) {
+            NpcAction::PrivateStyle {
+                style: style.id.to_owned(),
+            }
+        } else {
+            NpcAction::PrivateLesson {
+                skill: list.skill(row)?.id.to_owned(),
+            }
+        };
+        Some((action, fee))
+    }
+
+    pub(crate) fn tuition(&self, world: &World, npc: &Npc) -> u32 {
+        let row = self.deal.as_ref().and_then(|d| d.lesson);
+        row.and_then(|row| self.lesson_choice(world, npc, row))
+            .map_or(0, |choice| choice.1)
+    }
+
+    /// The totals and limits of the draft, as the rules see them.
+    pub(crate) fn quote(&self, world: &World, npc: &Npc) -> Option<Quote> {
+        let deal = self.draft().deal(false);
+        world
+            .trade_quote(npc.id, &deal, self.tuition(world, npc))
+            .ok()
+    }
+
+    /// Both sides of the draft, each as its list shows it.
+    fn sides(&self, world: &World, npc: &Npc) -> [Vec<TradeRow>; 2] {
+        [CommunityInput::Buy, CommunityInput::Sell].map(|input| {
+            let menu = Self {
+                input,
+                ..self.clone()
+            };
+            menu.goods(world, npc)
+        })
+    }
+
+    pub(super) fn valid_draft(&self, world: &World, npc: &Npc) -> bool {
+        let Some(draft) = &self.deal else {
+            return true;
+        };
+        if !self.drafting(world) {
+            return false;
+        }
+        let [theirs, mine] = self.sides(world, npc);
+        draft.take.iter().all(|(name, &n)| {
+            n > 0
+                && theirs
+                    .iter()
+                    .any(|r| r.name == *name && u32::from(n) <= u32::from(r.quantity))
+        }) && draft
+            .give
+            .iter()
+            .all(|id| mine.iter().any(|r| r.physical == Some(*id)))
+            && draft
+                .lesson
+                .map_or(true, |row| self.lesson_choice(world, npc, row).is_some())
+            && (!draft.warned
+                || matches!(
+                    self.quote(world, npc).and_then(|q| q.refusal),
+                    Some(Refusal::Surplus(_))
+                ))
+    }
+
+    /// The keys that replay the confirmed deal, however it was chosen.
+    fn record(&self, world: &World, npc: &Npc, draft: &Draft) -> String {
+        let mut keys = format!("\"{}", "]".repeat(self.npc));
+        if let Some(row) = draft.lesson {
+            keys.push(CommunityInput::PrivateLesson.key());
+            keys.push_str(&"j".repeat(row));
+        }
+        let sides = self.sides(world, npc);
+        for (input, rows) in [CommunityInput::Buy, CommunityInput::Sell]
+            .into_iter()
+            .zip(sides)
+        {
+            // A lesson can only be left for the side of the resident.
+            if input == CommunityInput::Sell && draft.give.is_empty() {
+                continue;
+            }
+            keys.push(input.key());
+            let mut cursor = 0;
+            for (i, row) in rows.iter().enumerate() {
+                let amount = draft.chosen(row);
+                if amount > 0 {
+                    keys.push_str(&"j".repeat(i - cursor));
+                    keys.push_str(&amount.to_string());
+                    cursor = i;
+                }
+            }
+        }
+        keys.push_str(if draft.warned { ".." } else { "." });
+        keys
+    }
+}
+
+impl Mission<'_> {
+    /// Confirm the draft. Returns false if only the question about a lost
+    /// surplus was asked.
+    fn trade_draft(&mut self, menu: &mut CommunityMenu) -> Result<bool> {
+        let npc = menu.selected(&self.world).context("no adjacent survivor")?;
+        let id = npc.id;
+        let draft = menu.draft();
+        ensure!(
+            !draft.take.is_empty() || !draft.give.is_empty(),
+            "choose something to trade"
+        );
+        let quote = menu.quote(&self.world, npc);
+        if !draft.warned
+            && matches!(quote.and_then(|q| q.refusal), Some(Refusal::Surplus(_)))
+        {
+            menu.deal = Some(Draft {
+                warned: true,
+                ..draft
+            });
+            return Ok(false);
+        }
+        let lesson = match draft.lesson {
+            None => None,
+            Some(row) => Some(Box::new(
+                menu.lesson_choice(&self.world, npc, row)
+                    .context("no private lesson")?
+                    .0,
+            )),
+        };
+        ensure!(self.campaign.is_some(), "not a campaign");
+        let paid = lesson.is_some();
+        let deal = draft.deal(draft.warned);
+        let report = self
+            .world
+            .interact_npc(id, NpcAction::Barter { deal, lesson })?;
+        self.clear_work_reports();
+        let input = if paid {
+            CommunityInput::PrivateLesson
+        } else if report.received.is_empty() {
+            CommunityInput::Sell
+        } else {
+            CommunityInput::Buy
+        };
+        let message = if self.world.mission_variables().is_some() {
+            report.message
+        } else {
+            String::new()
+        };
+        self.campaign.as_mut().expect("campaign").community_report = Some(CommunityReport {
+            id: report.id,
+            input,
+            moves: report.elapsed,
+            received: report.received.len(),
+            learned: report.learned,
+            completed: report.completed,
+            claim: report.claim,
+            message,
+        });
+        self.last = None;
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        Ok(true)
+    }
+}
+
+impl Session<'_> {
+    /// A key in one of the two lists of a draft. None for a key that leaves
+    /// the trade, which drops the draft.
+    pub(super) fn draft_key(&mut self, key: char) -> Option<Result<()>> {
+        let world = &self.mission.world;
+        if !self.community.drafting(world) {
+            return None;
+        }
+        if !matches!(key, 'b' | 's' | 'j' | 'k' | 'l' | 'h' | '.' | '0'..='9') {
+            self.community.deal = None;
+            return None;
+        }
+        Some(self.edit_draft(key))
+    }
+
+    fn edit_draft(&mut self, key: char) -> Result<()> {
+        let world = &self.mission.world;
+        let menu = &mut self.community;
+        let npc = menu.selected(world).context("no adjacent survivor")?;
+        ensure!(world.npc_in_reach(npc), "move closer to interact");
+        menu.blocked = false;
+        let rows = menu.goods(world, npc);
+        match key {
+            'b' | 's' => {
+                menu.input = if key == 'b' {
+                    CommunityInput::Buy
+                } else {
+                    CommunityInput::Sell
+                };
+                menu.index = 0;
+                menu.typing = false;
+            }
+            'j' | 'k' => {
+                let len = rows.len().max(1);
+                menu.index = (menu.index + if key == 'k' { len - 1 } else { 1 }) % len;
+                menu.typing = false;
+            }
+            '.' => {
+                // The rows of the record are those before the trade.
+                let draft = menu.draft();
+                let keys = menu.record(world, npc, &draft);
+                match self.mission.trade_draft(&mut self.community) {
+                    Err(error) => {
+                        self.community.blocked = true;
+                        return Err(error);
+                    }
+                    Ok(false) => {}
+                    Ok(true) => {
+                        self.cancel();
+                        self.legacy_pickup = None;
+                        self.commands.truncate(self.committed);
+                        self.commands.push_str(&keys);
+                        self.commit_commands();
+                    }
+                }
+            }
+            _ => {
+                let row = rows.get(menu.index).context("no eligible items")?;
+                let mut draft = menu.draft();
+                let available = u32::from(row.quantity).min(u32::from(u16::MAX));
+                let available = if row.physical.is_some() { 1 } else { available };
+                let amount = match key {
+                    'l' => available,
+                    'h' => 0,
+                    _ => {
+                        let typed = if menu.typing {
+                            u32::from(draft.chosen(row))
+                        } else {
+                            0
+                        };
+                        let digit = key as u32 - '0' as u32;
+                        (typed * 10 + digit).min(available)
+                    }
+                };
+                draft.set(row, amount as u16);
+                menu.typing = key.is_ascii_digit();
+                menu.deal = (draft != Draft::default()).then_some(draft);
+            }
+        }
+        Ok(())
+    }
+}

@@ -9,6 +9,8 @@ enum Transfer {
     Sale,
     Report,
     Scenario,
+    /// A trade of the barter rules, which can also take the weapon in hand.
+    Barter,
 }
 
 impl World<'_> {
@@ -26,9 +28,9 @@ impl World<'_> {
         self.instance(id).is_some_and(|it| {
             // BN includes the primary weapon in a quest's crafting inventory.
             // With no pockets, picking up a trade writ puts it in the hand.
-            let in_hand = purpose == Transfer::Report
+            let in_hand = (purpose == Transfer::Barter
+                || purpose == Transfer::Report && self.mission_chains_enabled())
                 && self.weapon_instance() == Some(id)
-                && self.mission_chains_enabled()
                 && !self
                     .item_definition(it.kind)
                     .is_some_and(|d| d.flags.contains("NO_UNWIELD"));
@@ -49,11 +51,27 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn trader_item(&self, id: u64) -> Option<&str> {
+        self.whole_item(id, Transfer::Sale)
+    }
+
+    /// An item that a trade of several goods can move to a stock, which only
+    /// counts whole packs.
+    pub(in crate::world) fn barter_item(&self, id: u64) -> Option<&str> {
+        let name = self.whole_item(id, Transfer::Barter)?;
+        let item = self.instance(id)?;
+        let def = self.item_definition(item.kind)?;
+        (!def.liquid
+            && !def.flags.contains("NO_DROP")
+            && (!def.count_by_charges || item.count == def.default_charges))
+            .then_some(name)
+    }
+
+    fn whole_item(&self, id: u64, purpose: Transfer) -> Option<&str> {
         let item = self.instance(id)?;
         let batch = self.items.batch(id)?.1;
         let def = self.item_definition(item.kind)?;
         if item.position.is_some()
-            || !self.transferable(id, Transfer::Sale)
+            || !self.transferable(id, purpose)
             || batch.damage != 0
             || self
                 .food_for_npc(id)
@@ -71,6 +89,20 @@ impl World<'_> {
 
     pub(in crate::world) fn remove_sale(&mut self, id: u64) -> Result<()> {
         ensure!(self.trader_item(id).is_some(), "not an unworn whole item");
+        let count = self.items.isolate(id).count;
+        for _ in 0..count {
+            self.items.consume_one(id);
+        }
+        Ok(())
+    }
+
+    pub(in crate::world) fn remove_barter(&mut self, id: u64) -> Result<()> {
+        ensure!(self.barter_item(id).is_some(), "not a whole item");
+        if self.weapon_instance() == Some(id) {
+            self.items.equip_weapon(None);
+            self.reset_aim();
+            self.invalidate_visibility();
+        }
         let count = self.items.isolate(id).count;
         for _ in 0..count {
             self.items.consume_one(id);

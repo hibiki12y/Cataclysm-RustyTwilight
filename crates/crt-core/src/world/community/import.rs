@@ -140,7 +140,7 @@ impl World<'_> {
                 .get(&row.class)
                 .context("unknown BN NPC class")?
                 .clone();
-            class.shop = None;
+            let shop_class = class.shop.take().is_some();
             let instructor = row
                 .state
                 .as_ref()
@@ -204,6 +204,12 @@ impl World<'_> {
                 faction: row.faction.clone(),
                 hostile: row.hostile,
                 mission: row.job.as_ref().map(|(id, _)| id.clone()),
+                shopkeeper: row
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.instructor.as_ref())
+                    .is_some_and(|r| r.shopkeeper),
+                shop_class,
             };
             ensure!(
                 rules.templates.insert(key, template).is_none(),
@@ -300,6 +306,12 @@ pub(in crate::world) struct InstructorRecord {
     pub spells: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "super::is_zero")]
     pub asked_until: u64,
+    /// The personality of BN, which only the credit of a trade reads.
+    #[serde(skip_serializing_if = "super::is_zero")]
+    pub altruism: i8,
+    /// The BN mission number is SHOPKEEP.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shopkeeper: bool,
 }
 
 impl ResidentState {

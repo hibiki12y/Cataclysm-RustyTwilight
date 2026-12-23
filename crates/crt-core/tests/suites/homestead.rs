@@ -1,6 +1,8 @@
 //! Life after the first days: residents, missions, trade, homesteads, zones and vehicles.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../barter.rs"]
+mod barter;
 #[path = "../community.rs"]
 mod community;
 #[path = "../dialogue_topics.rs"]

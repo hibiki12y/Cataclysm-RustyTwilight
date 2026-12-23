@@ -80,6 +80,7 @@ pub use sites::ScenarioMission;
 pub(in crate::world) use terminal::ANALYZER_GUARD;
 pub use terminal::{Analyzer, AnalyzerResult};
 mod trade;
+pub use trade::{Deal, Quote, Refusal};
 mod turns;
 mod webs;
 mod work;

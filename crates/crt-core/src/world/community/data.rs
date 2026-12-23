@@ -77,6 +77,12 @@ pub struct NpcTemplate {
     pub faction: String,
     pub mission: Option<String>,
     pub hostile: bool,
+    /// The BN mission number of the template is SHOPKEEP.
+    #[serde(skip)]
+    pub(super) shopkeeper: bool,
+    /// An imported class lost its stock group, which also gives BN room.
+    #[serde(skip)]
+    pub(super) shop_class: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -93,6 +99,8 @@ pub struct Class {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Faction {
+    #[serde(skip)]
+    pub(super) currency: Option<String>,
     pub name: String,
     pub likes: i16,
     pub respect: i16,
@@ -692,6 +700,8 @@ impl CommunityCatalog {
                                 faction: text(&row["faction"]).into(),
                                 mission: optional_text(&row["mission_offered"]),
                                 hostile: row["attitude"] == 10,
+                                shopkeeper: row["mission"] == 3,
+                                shop_class: false,
                             },
                         )
                         .is_some()
@@ -722,6 +732,7 @@ impl CommunityCatalog {
                     .insert(
                         id.clone(),
                         Faction {
+                            currency: optional_text(&row["currency"]),
                             name: text(&row["name"]).into(),
                             likes: serde_json::from_value(row["likes_u"].clone())?,
                             respect: serde_json::from_value(row["respects_u"].clone())?,

@@ -26,6 +26,10 @@ pub(in crate::world::community) enum Booking {
         elapsed: u32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         resume: bool,
+        /// The value of the goods that were traded in the same action, less
+        /// what was lost. Without goods the fee comes from the credit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goods: Option<i64>,
     },
 }
 
@@ -79,6 +83,11 @@ impl TrainingAccount {
 pub(super) struct PrivateTraining {
     rules: u64,
     accounts: BTreeMap<u32, TrainingAccount>,
+}
+
+/// More than any two balances differ by is no value of goods.
+fn accounts_hold(goods: i64) -> bool {
+    goods.unsigned_abs() <= 2 * u64::from(u32::MAX)
 }
 
 impl Step {
@@ -214,13 +223,31 @@ impl EventState {
                     account.blocked_until = at.checked_add(HOUR).context("invalid cooldown")?;
                 }
             }
-            Booking::Start { price, resume, .. } => {
+            Booking::Start {
+                price,
+                resume,
+                goods,
+                ..
+            } => {
                 let choice = step.lesson.as_ref().context("missing subject")?;
                 ensure!(price == choice.price(free), "incorrect tuition");
-                n.credit = n
-                    .credit
-                    .checked_sub(price)
-                    .context("insufficient trade credit")?;
+                match goods {
+                    None => {
+                        n.credit = n
+                            .credit
+                            .checked_sub(price)
+                            .context("insufficient trade credit")?;
+                    }
+                    Some(goods) => {
+                        ensure!(
+                            price > 0 && !free && accounts_hold(goods),
+                            "invalid goods for tuition"
+                        );
+                        let balance = n.balance() + goods - i64::from(price);
+                        n.credit = u32::try_from(balance.max(0))?;
+                        n.debt = u32::try_from((-balance).max(0))?;
+                    }
+                }
                 account.spent = account
                     .spent
                     .checked_add(u64::from(price))
@@ -282,6 +309,12 @@ impl State {
         loans
             .map(|step| match step.phase {
                 Phase::Loan(amount) => u64::from(amount),
+                // Tuition that the goods did not cover can be a debt.
+                Phase::Private(Booking::Start {
+                    price,
+                    goods: Some(goods),
+                    ..
+                }) => u64::try_from(i64::from(price).saturating_sub(goods)).unwrap_or(0),
                 _ => 0,
             })
             .sum()
@@ -388,10 +421,21 @@ impl World<'_> {
         Ok(())
     }
 
+    /// What the instructor asks for this subject now.
+    pub(in crate::world::community) fn tuition_for(
+        &self,
+        id: u32,
+        subject: &Enrollment,
+    ) -> Result<u32> {
+        let offer = self.private_training(id).context("no private instructor")?;
+        Ok(subject.price(offer.free))
+    }
+
     pub(in crate::world::community) fn buy_lesson(
         &mut self,
         id: u32,
         subject: Enrollment,
+        goods: Option<i64>,
     ) -> Result<()> {
         let offer = self.private_training(id).context("no private instructor")?;
         ensure!(
@@ -406,6 +450,7 @@ impl World<'_> {
                 resume: self.pending_lesson(id).is_some(),
                 price,
                 elapsed: self.elapsed_cost(MOVES_PER_TURN),
+                goods,
             },
             Some(subject),
         )

@@ -128,6 +128,8 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         }
         Mode::Mobility if game.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
+        // Left and right would leave the resident and drop the draft.
+        Mode::Community if game.community.drafting(&game.mission.world) => ('k', 'h', 'j', 'l'),
         // The arrows drive, as on the map. K would switch every freezer.
         Mode::Vehicle if game.vehicle.input == VehicleInput::Drive => ('w', 'a', 's', 'd'),
         Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
