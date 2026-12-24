@@ -73,6 +73,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("fearparalyze", gates::COMBAT_CONTROL_ATTACKS),
     ("downed", gates::COMBAT_CONTROL_ATTACKS),
     ("nausea", gates::COMBAT_CONTROL_ATTACKS),
+    ("amigara", gates::COMBAT_BOSS_POWERS),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.

@@ -23,4 +23,8 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::control::BIO_OP_TAKEDOWN,
     &super::super::control::BIO_OP_BIOJUTSU,
     &super::super::control::BRANDISH,
+    &super::super::bosses::JACKSON,
+    &super::super::bosses::DANCE,
+    &super::super::bosses::DARKMAN,
+    &super::super::bosses::BREATHE,
 ];

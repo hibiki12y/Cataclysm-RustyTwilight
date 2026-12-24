@@ -147,6 +147,17 @@ impl World<'_> {
         excess: u32,
         blasts: &mut BlastQueue,
     ) -> bool {
+        self.remove_slain_monster_inner(index, credit, excess, blasts, true)
+    }
+
+    pub(super) fn remove_slain_monster_inner(
+        &mut self,
+        index: usize,
+        credit: KillCredit,
+        excess: u32,
+        blasts: &mut BlastQueue,
+        run_breathers: bool,
+    ) -> bool {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
         let actor = &self.zombies[index];
@@ -256,6 +267,7 @@ impl World<'_> {
             blasts.drop_after(slain.position, after);
         }
         self.place_offspring(offspring);
+        self.run_boss_death(&slain, credit, run_breathers);
         if let Some(mourning) = mourning {
             self.mourn(mourning);
         }
