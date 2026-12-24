@@ -3,6 +3,7 @@
 
 mod fire;
 mod kinds;
+pub(in crate::world::environment) use kinds::Clock;
 mod spill;
 
 use super::{

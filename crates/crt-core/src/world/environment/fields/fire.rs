@@ -575,7 +575,12 @@ impl<'a> World<'a> {
 
     /// One second of every fire among the tiles that held a field when the
     /// second began. `aged` is how far the other floors are settled.
-    pub(super) fn burn_second(&mut self, clock: &Clock, held: &[u32], aged: &mut u64) -> bool {
+    pub(in crate::world::environment) fn burn_second(
+        &mut self,
+        clock: &Clock,
+        held: &[u32],
+        aged: &mut u64,
+    ) -> bool {
         let mut changed = false;
         let mut piles = None;
         for &i in held {
