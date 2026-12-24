@@ -2,7 +2,7 @@
 //! the map, what it takes from the menu and what a save keeps of it.
 use crt_core::{
     Calendar, Catalog, CommandDenial, HackReport, MapLibrary, MissingCommand, PageText, Point,
-    TerminalReport, TimedEventKind, Wave, World,
+    Survivor, TerminalReport, TimedEventKind, Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -377,6 +377,7 @@ fn a_failed_hack_can_wake_the_fault() {
     );
     let prepare = || {
         let mut world = data.world();
+        world.set_survivor(Survivor::new(&data.data)).unwrap();
         world.enable_injuries().unwrap();
         world.enable_combat().unwrap();
         world
