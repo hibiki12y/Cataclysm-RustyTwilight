@@ -402,8 +402,21 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
             HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
             HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
         };
+    let shooting = world.in_wave(crate::gates::NPC_COMBAT_SHOOTING);
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
+        (Resident(_), Player) if shooting && shot => attack.part.is_some() == struck,
+        (Resident(_), Monster(_)) if shooting && shot => {
+            attack.part.is_none() && attack.block.is_none() && !attack.unseen_attacker
+        }
+        (Resident(a), Resident(b)) if shooting && shot => {
+            a != b
+                && attack.part.is_some() == struck
+                && attack
+                    .trajectory
+                    .as_ref()
+                    .is_some_and(|t| t.aim.is_some_and(|aim| aim != t.landing))
+        }
         (Resident(_), Player) if rolled => attack.part.is_some() == struck,
         (Resident(_), Monster(_)) if rolled => {
             attack.part.is_none() && attack.block.is_none() && !attack.unseen_attacker
@@ -438,6 +451,73 @@ fn validate_path(
     use crate::{AttackSource, HitResult};
     if attack.attacker == Combatant::Player {
         return world.validate_thrown_body(attack, trail);
+    }
+    if matches!(attack.attacker, Combatant::Resident(_)) {
+        ensure!(
+            world.in_wave(crate::gates::NPC_COMBAT_SHOOTING)
+                && attack.source == AttackSource::Projectile
+                && attack.spell.is_none()
+                && !attack.retaliation
+                && attack.weapon_attack.is_none()
+                && attack.technique.is_none()
+                && world.map.at(trail.origin).is_some(),
+            "invalid resident shot trajectory"
+        );
+        let gun = trail
+            .gun
+            .as_ref()
+            .context("missing resident gunshot record")?;
+        let aim = trail.aim.context("missing resident shot aim")?;
+        let data = world.map.catalog();
+        let weapon = resolve(data, &gun.weapon)?;
+        let ammo = resolve(data, &gun.ammo)?;
+        ensure!(
+            data.gun_stats(weapon).is_some()
+                && data.ammo_stats(ammo).is_some()
+                && !gun.attack.is_empty()
+                && gun.attack.len() <= 64,
+            "invalid resident firearm projectile"
+        );
+        let mut previous = trail.origin;
+        let mut before = previous;
+        for &p in &trail.path {
+            ensure!(
+                world.map.at(p).is_some()
+                    && previous.x.abs_diff(p.x).max(previous.y.abs_diff(p.y)) == 1,
+                "invalid attack path step"
+            );
+            before = previous;
+            previous = p;
+        }
+        ensure!(
+            trail.landing == previous || trail.landing == before,
+            "invalid landing position"
+        );
+        let origin = trail.origin;
+        let range = 60_u16;
+        let edge = origin.x == 0
+            || origin.y == 0
+            || origin.x + 1 == world.map.width()
+            || origin.y + 1 == world.map.height();
+        ensure!(
+            world.map.at(aim).is_some()
+                && aim != origin
+                && world.distance_to(origin, aim) <= range
+                && (1..=1000).contains(&attack.attack_roll)
+                && attack.dodge_roll >= 0
+                && (!trail.path.is_empty() || edge && attack.result == HitResult::Miss)
+                && trail.path.iter().enumerate().all(|(i, &p)| usize::from(
+                    origin.x.abs_diff(p.x).max(origin.y.abs_diff(p.y))
+                ) == i + 1
+                    && world.distance_to(origin, p) <= range)
+                && match attack.result {
+                    HitResult::Hit | HitResult::Critical => previous == trail.landing,
+                    HitResult::Miss => attack.damage.is_empty(),
+                    HitResult::Dodge => attack.damage.is_empty() && trail.path.contains(&aim),
+                },
+            "invalid projectile path"
+        );
+        return Ok(());
     }
     let Combatant::Monster(id) = &attack.attacker else {
         anyhow::bail!("missing trajectory source")

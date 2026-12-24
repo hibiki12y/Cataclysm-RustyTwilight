@@ -15,6 +15,7 @@ mod marksmanship;
 mod mounted;
 mod practice;
 mod projectile;
+pub(in crate::world) use projectile::ResidentShot;
 mod reactions;
 mod strikes;
 mod targets;

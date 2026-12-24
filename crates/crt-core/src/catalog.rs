@@ -1165,6 +1165,12 @@ impl Sources {
             "skill" | "ammo_effect" | "ammunition_type" => {
                 return self.items.ranged.add(&serde_json::from_str(text)?)
             }
+            "hit_range" => {
+                return self
+                    .items
+                    .ranged
+                    .add_hit_range(&serde_json::from_str(text)?, file)
+            }
             "body_part" => {
                 let record = serde_json::from_str(text)?;
                 self.hit_weights.add(&record)?;

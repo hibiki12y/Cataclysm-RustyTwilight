@@ -5,7 +5,7 @@ mod payloads;
 
 use super::{
     line_beyond,
-    marksmanship::{location, severity},
+    marksmanship::{grade, location, severity, Build, Marksman},
     stray_miss, AttackPath, AttackReport, AttackSource, Combatant, DamageReport, Gunshot,
     HitResult, Impact, Passed, Random, Reach, Target,
 };
@@ -16,11 +16,25 @@ use crate::{
     world::ranged::{
         angle,
         flight::{dodge_share, normal_dispersion, partial_dodge, person_avoid},
+        Dispersion,
     },
-    BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
-    MOVES_PER_TURN,
+    BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Item, Point, ShotStats,
+    SpecialAttack, World, MOVES_PER_TURN,
 };
 use SpecialAttack::{Acid, AcidAccurate, Boomer, SpitSap};
+
+pub(in crate::world) struct ResidentShot<'a> {
+    pub id: u32,
+    pub foe: Target,
+    pub aim: Point,
+    pub mode: &'a str,
+    pub weapon: Item,
+    pub ammo: Item,
+    pub stats: &'a ShotStats,
+    pub dispersion: Dispersion,
+    pub by: Marksman,
+    pub friends: &'a [Point],
+}
 
 enum Payload<'a> {
     Special {
@@ -32,6 +46,14 @@ enum Payload<'a> {
         round: &'a Round,
         friendly: bool,
     },
+    Resident {
+        label: Gunshot,
+        stats: &'a ShotStats,
+        no_crits: bool,
+        shooter: u32,
+        friends: &'a [Point],
+        by: Marksman,
+    },
 }
 
 struct Shot<'a> {
@@ -42,14 +64,14 @@ struct Shot<'a> {
     delta: f64,
     error: f64,
     size: f64,
-    defender: Target,
+    defender: Option<Target>,
 }
 
 impl Shot<'_> {
     fn special(&self) -> Option<SpecialAttack> {
         match self.payload {
             Payload::Special { kind, .. } => Some(kind),
-            Payload::Bullet { .. } => None,
+            Payload::Bullet { .. } | Payload::Resident { .. } => None,
         }
     }
 
@@ -57,7 +79,12 @@ impl Shot<'_> {
         match self.payload {
             Payload::Special { .. } => 10,
             Payload::Bullet { round, .. } => round.shot.speed,
+            Payload::Resident { stats, .. } => stats.speed,
         }
+    }
+
+    fn is_resident(&self) -> bool {
+        matches!(self.payload, Payload::Resident { .. })
     }
 
     fn miss(&self) -> f64 {
@@ -231,7 +258,7 @@ impl World<'_> {
             delta,
             error,
             size,
-            defender,
+            defender: Some(defender),
         }
     }
 
@@ -265,6 +292,101 @@ impl World<'_> {
     ) {
         let shot = self.aim_projectile(index, kind, now);
         self.trace_projectile(index, shot, now);
+    }
+
+    /// Fire one round (all pellets) from a resident at `shot.aim`.
+    /// Returns the landing square of the last pellet for recovery checks.
+    pub(in crate::world) fn fire_resident(
+        &mut self,
+        shot: &ResidentShot<'_>,
+        now: u64,
+    ) -> Option<Point> {
+        let origin = self.npc(shot.id)?.position;
+        let pellets = shot.stats.pellets.max(1);
+        let deviation = shot.dispersion.roll(&mut self.combat_state().rolls);
+        let label = Gunshot {
+            attack: shot.mode.to_owned(),
+            weapon: self.item_id(shot.weapon).to_owned(),
+            ammo: self.item_id(shot.ammo).to_owned(),
+        };
+        let mut last_landing = None;
+        for _ in 0..pellets {
+            if !self
+                .npc(shot.id)
+                .is_some_and(crate::world::community::Npc::alive)
+            {
+                break;
+            }
+            let spread = if pellets > 1 {
+                (2.0 * self.combat_state().rolls.uniform() - 1.0)
+                    * f64::from(shot.stats.half_angle).to_radians()
+            } else {
+                0.0
+            };
+            let delta = deviation + spread;
+            let distance = f64::from(self.distance_to(origin, shot.aim));
+            let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
+            let defender = self
+                .target_square(shot.foe)
+                .filter(|&p| p == shot.aim)
+                .map(|_| shot.foe);
+            let size = defender.map_or(0.1, |d| self.defender_size(d));
+            let flight_shot = Shot {
+                payload: Payload::Resident {
+                    label: label.clone(),
+                    stats: shot.stats,
+                    no_crits: false,
+                    shooter: shot.id,
+                    friends: shot.friends,
+                    by: shot.by,
+                },
+                origin,
+                aim: shot.aim,
+                range: shot.stats.range,
+                delta,
+                error,
+                size,
+                defender,
+            };
+            let mut rolls = self.combat_state().rolls;
+            let (steps, end) = flight_shot.squares(self, &mut rolls);
+            self.combat_state().rolls = rolls;
+            let path = AttackPath {
+                gun: Some(label.clone()),
+                origin,
+                aim: Some(shot.aim),
+                path: Vec::new(),
+                landing: origin,
+            };
+            let mut report = AttackReport::new(
+                Combatant::Resident(shot.id),
+                defender.map_or(Combatant::Player, |d| self.combatant(d)),
+                (size * 1000.0) as i32,
+                (error * 1000.0) as i32,
+            );
+            report.source = AttackSource::Projectile;
+            report.result = HitResult::Miss;
+            report.unseen_attacker = self.attacker_unseen(origin);
+            let landing =
+                self.fly_monster_shot(None, &flight_shot, path, report, (steps, end), now);
+            last_landing = Some(landing);
+        }
+        let chance = self
+            .map
+            .catalog()
+            .ammo_stats(shot.ammo)
+            .map_or(1, |a| a.dont_recover_one_in);
+        if pellets == 1
+            && !shot.stats.flight.no_recovery
+            && shot.stats.explosion.is_none()
+            && chance > 1
+            && self.combat_state().rolls.below(u64::from(chance)) != 0
+        {
+            if let Some(landing) = last_landing {
+                self.recover_projectile(landing, shot.ammo);
+            }
+        }
+        last_landing
     }
 
     pub(in crate::world) fn fire_cartridge(
@@ -324,7 +446,7 @@ impl World<'_> {
                 delta,
                 error,
                 size,
-                defender,
+                defender: Some(defender),
             },
             now,
         );
@@ -340,12 +462,13 @@ impl World<'_> {
         let (steps, end) = shot.squares(self, &mut rolls);
         self.combat_state().rolls = rolls;
         let path = AttackPath {
-            gun: match shot.payload {
+            gun: match &shot.payload {
                 Payload::Bullet { gun, round, .. } => Some(Gunshot {
                     attack: gun.id.clone(),
                     weapon: gun.weapon.clone(),
                     ammo: round.id.clone(),
                 }),
+                Payload::Resident { label, .. } => Some(label.clone()),
                 Payload::Special { .. } => None,
             },
             origin: shot.origin,
@@ -362,38 +485,41 @@ impl World<'_> {
         report.source = AttackSource::Projectile;
         report.result = HitResult::Miss;
         report.unseen_attacker = self.attacker_unseen(shot.origin);
-        report.defender = self.combatant(shot.defender);
+        let defender = shot.defender.expect("monster shot target");
+        report.defender = self.combatant(defender);
         let mounted = self
             .ridden_animal()
-            .is_some_and(|m| shot.defender == Target::Monster(m.spawn_index));
+            .is_some_and(|m| defender == Target::Monster(m.spawn_index));
         if let (true, Combatant::Monster(id)) = (mounted, &report.defender) {
             report.aimed_mount = Some(id.clone());
         }
-        self.fly_monster_shot(index, &shot, path, report, (steps, end), now);
+        self.fly_monster_shot(Some(index), &shot, path, report, (steps, end), now);
     }
 
     /// Carry the projectile along its squares and resolve what it meets.
     fn fly_monster_shot(
         &mut self,
-        index: usize,
+        index: Option<usize>,
         shot: &Shot<'_>,
         mut path: AttackPath,
         mut report: AttackReport,
         (steps, end): (Vec<Point>, Option<Point>),
         now: u64,
-    ) {
+    ) -> Point {
         let kind = shot.special();
         let mounted = self
             .ridden_animal()
-            .is_some_and(|m| shot.defender == Target::Monster(m.spawn_index));
+            .is_some_and(|m| shot.defender == Some(Target::Monster(m.spawn_index)));
         // The spray of a boomer is no projectile that loses anything to what
         // it crosses.
         let cover = kind != Some(Boomer) && self.in_wave(gates::COMBAT_COVER_DAMAGE);
         let lined = self.in_wave(COMBAT_LINE_OF_FIRE);
+        let is_resident = shot.is_resident();
         // Read before the flight: a blast can move the shooter in the list.
-        let side = self.side_of(&self.zombies[index]);
+        let side = index.map(|i| self.side_of(&self.zombies[i]));
         let mut energy = match shot.payload {
             Payload::Bullet { round, .. } => Energy::of_shot(&round.shot),
+            Payload::Resident { stats, .. } => Energy::of_shot(stats),
             Payload::Special { damage, .. } => Energy::of_units(
                 &[DamageUnit {
                     kind: DamageType::Acid,
@@ -411,11 +537,14 @@ impl World<'_> {
         let mut before = shot.origin;
         let mut reported = false;
         let friendly = matches!(shot.payload, Payload::Bullet { friendly: true, .. });
-        let at_vehicle = matches!(shot.defender, Target::Vehicle { .. });
+        let at_vehicle = matches!(shot.defender, Some(Target::Vehicle { .. }));
         // Vehicles stop every shot, and in earlier campaigns residents do too,
         // but only an aimed one hits them.
-        let stopper = matches!(shot.defender, Target::Resident(_) | Target::Vehicle { .. })
-            .then_some(shot.aim);
+        let stopper = matches!(
+            shot.defender,
+            Some(Target::Resident(_) | Target::Vehicle { .. })
+        )
+        .then_some(shot.aim);
         let mut contact = None;
         let mut bile = false;
         for (i, p) in steps.into_iter().enumerate() {
@@ -463,14 +592,26 @@ impl World<'_> {
             // From the cover rules on a death earlier on the line can leave
             // the aimed square to nobody, or to somebody else.
             let intended = p == shot.aim
-                && (!cover || at_vehicle || self.target_square(shot.defender) == Some(p));
+                && shot.defender.is_some_and(|defender| {
+                    !cover || at_vehicle || self.target_square(defender) == Some(p)
+                });
             let creature = if intended {
-                (!(cover && at_vehicle)).then(|| (shot.defender, shot.size, shot.miss()))
+                let defender = shot.defender.expect("intended target");
+                (!(cover && at_vehicle)).then(|| (defender, shot.size, shot.miss()))
             } else {
                 let other = match self.target_at(p) {
                     Some(other @ Target::Monster(_)) => Some(other),
+                    Some(other @ Target::Player) if is_resident => Some(other),
+                    Some(other @ Target::Resident(rid))
+                        if is_resident
+                            && !matches!(shot.payload, Payload::Resident { shooter, .. } if shooter == rid) =>
+                    {
+                        Some(other)
+                    }
                     Some(other @ Target::Resident(_))
-                        if lined && !(friendly && self.spared(shot.origin, p, shot.aim)) =>
+                        if !is_resident
+                            && lined
+                            && !(friendly && self.spared(shot.origin, p, shot.aim)) =>
                     {
                         Some(other)
                     }
@@ -489,11 +630,15 @@ impl World<'_> {
             };
             // BN passes an ally that stands next to the shooter and shoots
             // its square instead.
-            let ally = cover
-                && self.distance_to(shot.origin, p) <= 1
-                && matches!(creature, Some((Target::Monster(slot), ..))
-                    if self.monster_index(slot)
-                        .is_some_and(|i| self.side_of(&self.zombies[i]) == side));
+            let ally = if let Payload::Resident { friends, .. } = shot.payload {
+                self.distance_to(shot.origin, p) <= 1 && !intended && friends.contains(&p)
+            } else {
+                cover
+                    && self.distance_to(shot.origin, p) <= 1
+                    && matches!(creature, Some((Target::Monster(slot), ..))
+                        if self.monster_index(slot)
+                            .is_some_and(|i| Some(self.side_of(&self.zombies[i])) == side))
+            };
             match creature.filter(|&(_, _, miss)| miss < 1.0 && !ally) {
                 Some((mut defender, size, miss)) => {
                     if p == shot.aim
@@ -540,6 +685,7 @@ impl World<'_> {
                     hit.trajectory = Some(path.clone());
                     let base = match shot.payload {
                         Payload::Bullet { round, .. } => Some(energy.shot(&round.shot)),
+                        Payload::Resident { stats, .. } => Some(energy.shot(stats)),
                         Payload::Special { .. } => None,
                     };
                     let left = Some((base, energy.units()));
@@ -597,19 +743,21 @@ impl World<'_> {
         let landing = path.landing;
         if !reported {
             report.trajectory = Some(path);
+            let witnessed = !is_resident || !self.asleep() && !self.attacker_unseen(shot.origin);
             if let Some((defender, error)) = contact {
                 self.projectile_contact(shot, report, defender, error, now, None);
-            } else {
+            } else if witnessed && (!is_resident || shot.defender.is_some()) {
                 self.record_blow(report);
             }
         }
         // BN calls on_dodge after the bile, whether it lands or not.
-        if bile {
+        if let (true, Some(index)) = (bile, index) {
             self.dodge_bile(index, now);
         }
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);
         }
+        landing
     }
 
     /// Deliver a hit. From the cover rules on `now_left` is what the
@@ -636,10 +784,30 @@ impl World<'_> {
             Some((shot, units)) => (shot.as_ref(), Some(units)),
             None => (None, None),
         };
-        let (mut units, cartridge, no_crits) = match shot.payload {
+        let (mut units, cartridge, no_crits, resident_by) = match shot.payload {
             Payload::Bullet { gun, round, .. } => {
                 let cartridge = left_shot.unwrap_or(&round.shot);
-                (cartridge.damage.clone(), Some(cartridge), gun.no_crits)
+                (
+                    cartridge.damage.clone(),
+                    Some(cartridge),
+                    gun.no_crits,
+                    None,
+                )
+            }
+            Payload::Resident {
+                stats,
+                no_crits,
+                shooter,
+                by,
+                ..
+            } => {
+                let cartridge = left_shot.unwrap_or(stats);
+                (
+                    cartridge.damage.clone(),
+                    Some(cartridge),
+                    no_crits,
+                    Some((shooter, by)),
+                )
             }
             Payload::Special { damage, .. } => {
                 let amount = left_units.map_or(damage, |u| u.first().map_or(0, |u| u.amount));
@@ -651,21 +819,38 @@ impl World<'_> {
                     }],
                     None,
                     false,
+                    None,
                 )
             }
         };
-        let rules = WoundRules {
-            flat: kind == Some(AcidAccurate),
-            critical: cartridge.is_some(),
-            no_crits,
-            cap_all_limbs: matches!(defender, Target::Resident(_))
-                && self.in_wave(COMBAT_LINE_OF_FIRE),
+        let (part, scale, critical) = if let Some((_, by)) = resident_by {
+            let build = match defender {
+                Target::Monster(slot) => self.monster_index(slot).map_or_else(Build::person, |i| {
+                    let m = &self.zombies[i];
+                    Build::from_flags(|f| m.has_monster_flag(f))
+                }),
+                _ => Build::person(),
+            };
+            let g = grade(error, &by, &build, &mut self.combat_state().rolls);
+            let mut scale = g.severity;
+            if g.graze {
+                for unit in &mut units {
+                    unit.amount = (f64::from(unit.amount) * scale).round() as u16;
+                }
+                scale = 1.0;
+            }
+            (g.part, scale, g.critical)
+        } else {
+            let rules = WoundRules {
+                flat: kind == Some(AcidAccurate),
+                critical: cartridge.is_some(),
+                no_crits,
+                cap_all_limbs: matches!(defender, Target::Resident(_))
+                    && self.in_wave(COMBAT_LINE_OF_FIRE),
+            };
+            let w = wound(error, rules, &mut units, &mut self.combat_state().rolls);
+            (w.part, w.scale, w.critical)
         };
-        let Wound {
-            part,
-            scale,
-            critical,
-        } = wound(error, rules, &mut units, &mut self.combat_state().rolls);
         if critical {
             report.result = HitResult::Critical;
         }
@@ -689,6 +874,15 @@ impl World<'_> {
         };
         if let Some(slot) = slot {
             let i = self.monster_index(slot).expect("struck monster");
+            if let Some((shooter, _)) = resident_by {
+                self.monster_hit_units(i, &mut report, impact);
+                let passed = Passed::of(&report.damage);
+                let damage = report.impact_damage();
+                report.cap_damage(self.zombies[i].hp);
+                let witnessed = !self.asleep() && !self.attacker_unseen(shot.origin);
+                self.resident_hits_monster(shooter, i, report, damage, witnessed);
+                return Some(passed);
+            }
             let hp = self.zombies[i].hp;
             let passed = self.resolve_creature_damage(i, report, impact);
             if kind == Some(SpitSap) {
@@ -836,7 +1030,7 @@ mod tests {
                 delta: 0.5,
                 error: 10.0,
                 size: 1.0,
-                defender: Target::Player,
+                defender: Some(Target::Player),
             };
             let path = AttackPath {
                 gun: None,
@@ -848,7 +1042,7 @@ mod tests {
             let missed = AttackReport::incoming(w.zombies[0].kind, 1000, 10_000);
             let steps = origin.line_to(end).collect();
             w.enable_monster_tactics().unwrap();
-            w.fly_monster_shot(0, &shot, path, missed, (steps, Some(end)), 0);
+            w.fly_monster_shot(Some(0), &shot, path, missed, (steps, Some(end)), 0);
             let report = w.combat_report().unwrap().attacks.last().unwrap();
             over += u32::from(report.trajectory.as_ref().unwrap().landing.x > aim.x);
         }

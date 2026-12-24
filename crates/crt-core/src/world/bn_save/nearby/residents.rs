@@ -183,10 +183,27 @@ impl ResidentState {
             .as_array()
             .is_some_and(|traits| traits.iter().any(|t| t == "WEB_WALKER"))
             || n["mutations"].get("WEB_WALKER").is_some();
+        let recoil = if inventory.shooting {
+            match n.get("recoil") {
+                None => None,
+                Some(v) => {
+                    let value = v
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .context("invalid BN resident recoil")?;
+                    let aimed = 3_000_000_u32
+                        .saturating_sub((value.clamp(0.0, 3000.0) * 1000.0).round() as u32);
+                    (aimed > 0).then_some(aimed)
+                }
+            }
+        } else {
+            None
+        };
         let mut state = Self {
             webbed: body.webbed,
             flee_seconds: body.flee_seconds,
             fire_seconds: body.fire_seconds,
+            recoil,
             profile: body.profile,
             web_walker,
             // A plain int in BN. Temporary changes are kept apart.
@@ -252,5 +269,81 @@ impl ResidentState {
             }
         }
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::bn_save::nearby::{Budget, ImportLimit};
+    use serde_json::json;
+
+    fn read_recoil(raw: Value, shooting: bool) -> Result<Option<u32>> {
+        let data = crate::Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2}
+            ])
+            .to_string(),
+        )?;
+        let mut warnings = std::collections::BTreeSet::new();
+        let mut inv = Inventory {
+            turn: 0,
+            native_world: true,
+            cataclysm: 0,
+            data: &data,
+            warnings: &mut warnings,
+            items: Budget::new(ImportLimit::WorldItems),
+            read: Budget::new(ImportLimit::ReadRecords),
+            state_bytes: usize::MAX,
+            owner: None,
+            shooting,
+        };
+        let mut stock = BTreeMap::new();
+        let health = profile::health(
+            &json!({"hp_cur":[100,100,100,100,100,100],"hp_max":[100,100,100,100,100,100]}),
+        )?
+        .expect("alive");
+        let state = ResidentState::read(&raw, &mut inv, &mut stock, &health)?;
+        Ok(state.recoil)
+    }
+
+    /// Checks BN `recoil` import clamping and conversion to `aimed` under
+    /// `NPC_COMBAT_SHOOTING`, plus omission on earlier waves and rejection of
+    /// non-numeric values (#22, #23).
+    #[test]
+    fn imports_bn_recoil_only_in_shooting_wave() {
+        let base = |extra: Value| {
+            let mut v = json!({"stored_calories":17000,"inv":[]});
+            if let Some(obj) = extra.as_object() {
+                for (k, val) in obj {
+                    v[k] = val.clone();
+                }
+            }
+            v
+        };
+        assert_eq!(read_recoil(base(json!({})), true).unwrap(), None);
+        assert_eq!(
+            read_recoil(base(json!({"recoil": 0})), true).unwrap(),
+            Some(3_000_000)
+        );
+        assert_eq!(
+            read_recoil(base(json!({"recoil": 269.0891})), true).unwrap(),
+            Some(2_730_911)
+        );
+        assert_eq!(
+            read_recoil(base(json!({"recoil": 5000})), true).unwrap(),
+            None
+        );
+        assert_eq!(
+            read_recoil(base(json!({"recoil": -3})), true).unwrap(),
+            Some(3_000_000)
+        );
+        // Earlier wave ignores recoil completely.
+        assert_eq!(
+            read_recoil(base(json!({"recoil": 100})), false).unwrap(),
+            None
+        );
+        // Non-numeric recoil is rejected.
+        assert!(read_recoil(base(json!({"recoil": "bad"})), true).is_err());
     }
 }

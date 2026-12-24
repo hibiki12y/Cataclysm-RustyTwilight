@@ -49,6 +49,8 @@ mod melee_wear;
 mod monster_targets;
 #[path = "../npc_combat.rs"]
 mod npc_combat;
+#[path = "../npc_shooting.rs"]
+mod npc_shooting;
 #[path = "../ranged.rs"]
 mod ranged;
 #[path = "../ranged_catalog.rs"]

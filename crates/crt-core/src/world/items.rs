@@ -46,6 +46,7 @@ pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
 pub(in crate::world) use relocate::Spot;
 mod resident_guns;
+pub(in crate::world) use resident_guns::CargoSupply;
 pub(super) mod snapshot;
 mod tailoring;
 mod temperature;
@@ -423,7 +424,7 @@ impl Items {
     }
 
     /// Remove every per-id record of an item that has ended.
-    fn forget(&mut self, first: u64) {
+    pub(super) fn forget(&mut self, first: u64) {
         self.portions.remove(&first);
         for id in std::iter::once(first)
             .chain(self.ammo.installed.get(&first).map(|m| m.id))
@@ -470,6 +471,9 @@ pub(super) fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
 }
 
 impl World<'_> {
+    pub(in crate::world) fn last_item_id(&self) -> u64 {
+        self.items.last_id
+    }
     /// One kind of item over all maps. Before this package it had to fit in
     /// 16 bits.
     pub(in crate::world) fn quantity_limit(&self) -> u32 {

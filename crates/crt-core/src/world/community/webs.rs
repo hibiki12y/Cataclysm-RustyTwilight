@@ -59,6 +59,7 @@ impl World<'_> {
                 // Creature::add_effect replaces an existing explicit intensity.
                 // Only two live fields on the same square add their strengths.
                 self.npc_mut(id).webbed = level;
+                self.spoil_aim(id);
             }
         }
     }

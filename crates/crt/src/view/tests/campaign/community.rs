@@ -859,3 +859,80 @@ fn a_deal_shows_totals_limits_and_refusal() {
         assert!(words.contains(again), "{screen}");
     });
 }
+
+/// Checks resident shooting UI: a visible shot report shows gun, ammo, and
+/// path in both languages and sizes, and an unseen shooter hides gun and path.
+#[test]
+fn resident_shot_log_shows_and_hides_gun_and_path() {
+    use crt_core::{AttackPath, AttackSource, Combatant, Gunshot, HitResult};
+    let setup = |pos| {
+        let mut game = neighbors(&[]).mission;
+        game.world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        if game.world.injuries().is_none() {
+            game.world.enable_injuries().unwrap();
+        }
+        if !game.world.combat_enabled() {
+            game.world.enable_combat().unwrap();
+        }
+        game.world
+            .spawn_npc("NPC_evac_shelter_survivor", pos)
+            .unwrap();
+        game
+    };
+    for unseen in [false, true] {
+        let pos = neighbors(&[])
+            .mission
+            .world
+            .player()
+            .neighbor(Direction::East)
+            .unwrap();
+        let game = setup(pos);
+        let mut snap: serde_json::Value =
+            serde_json::to_value(game.world.snapshot().unwrap()).unwrap();
+        let aim = pos.neighbor(Direction::East).unwrap();
+        let report = serde_json::json!({
+            "attacker": Combatant::Resident(1),
+            "defender": Combatant::Player,
+            "attack_roll": 500,
+            "dodge_roll": 100,
+            "source": AttackSource::Projectile,
+            "result": HitResult::Hit,
+            "part": crt_core::BodyPart::Torso,
+            "retaliation": false,
+            "unseen_attacker": unseen,
+            "damage": [],
+            "trajectory": AttackPath {
+                gun: Some(Gunshot {
+                    attack: "DEFAULT".into(),
+                    weapon: "glock_19".into(),
+                    ammo: "9mm".into(),
+                }),
+                origin: pos,
+                aim: Some(aim),
+                path: vec![aim],
+                landing: aim,
+            },
+        });
+        snap["combat"]["report"] = serde_json::json!({"attacks": [report], "armor": []});
+        let mut fresh = setup(pos);
+        fresh
+            .world
+            .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+            .unwrap();
+        let mut session = Session::new(fresh);
+        session.key('?').unwrap();
+        screens(&session, |lang, screen| {
+            let gun_line = lang.text("총기", "Gun");
+            let path_line = lang.text("투사체 경로", "Shot path");
+            if unseen {
+                assert!(!screen.contains(gun_line), "{screen}");
+                assert!(!screen.contains(path_line), "{screen}");
+            } else {
+                assert!(screen.contains(gun_line), "{screen}");
+                assert!(screen.contains("glock_19"), "{screen}");
+                assert!(screen.contains("9mm"), "{screen}");
+                assert!(screen.contains(path_line), "{screen}");
+            }
+        });
+    }
+}

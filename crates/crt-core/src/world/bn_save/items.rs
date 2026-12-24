@@ -53,6 +53,8 @@ pub(super) struct Inventory<'a> {
     /// The name of the survivor, whose mark on fetched items CRT writes as
     /// its own. None leaves every mark as BN saved it.
     pub(super) owner: Option<&'a str>,
+    /// Whether this import targets `npc-combat-shooting` (reads BN `recoil`).
+    pub(super) shooting: bool,
 }
 
 /// One saved item together with the definitions every step asks for.

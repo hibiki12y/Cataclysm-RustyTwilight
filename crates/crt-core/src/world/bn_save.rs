@@ -477,6 +477,7 @@ impl BnSave {
             owner: wave
                 .reaches(super::gates::UI_LOOT_SORTING)
                 .then_some(player.name.as_str()),
+            shooting: wave.reaches(super::gates::NPC_COMBAT_SHOOTING),
         };
         let mut items = vec![];
         let mut cages = Vec::new();

@@ -324,6 +324,9 @@ pub(in crate::world) struct ResidentState {
     pub flee_seconds: u8,
     #[serde(default, skip_serializing_if = "super::is_zero")]
     pub fire_seconds: u8,
+    /// Imported BN `recoil` stored as `aimed` (3_000_000 - round(1000 * recoil)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recoil: Option<u32>,
     /// Health per body part, effects, implants, mutations and orders. See
     /// `body.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -382,6 +385,7 @@ impl ResidentState {
             }) && self.webbed <= 3
                 && self.flee_seconds <= 10
                 && self.fire_seconds <= 5
+                && self.recoil.map_or(true, |a| a <= 3_000_000)
                 && (1..=17500).contains(&self.stored_kcal)
                 && (0..=1_000_000).contains(&self.stomach_kcal)
                 && (-100..1200).contains(&self.thirst)
@@ -432,6 +436,15 @@ impl NpcGear {
 
 impl World<'_> {
     fn install_body(&mut self, id: u32, state: &ResidentState) -> Result<()> {
+        if let Some(aimed) = state.recoil.filter(|&a| a > 0) {
+            if self.in_wave(gates::NPC_COMBAT_SHOOTING) {
+                let held = self.npc(id).and_then(|n| n.gear.as_ref()?.weapon);
+                if held.is_some_and(|wid| self.cargo_gun(wid).is_some()) {
+                    let recoil = f64::from(3_000_000_u32.saturating_sub(aimed)) / 1000.0;
+                    self.set_resident_recoil(id, recoil);
+                }
+            }
+        }
         if state.profile.is_none() && state.flee_seconds == 0 && state.fire_seconds == 0 {
             return Ok(());
         }

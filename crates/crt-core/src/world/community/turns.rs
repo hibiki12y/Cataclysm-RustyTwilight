@@ -127,6 +127,7 @@ impl World<'_> {
     pub(in crate::world) fn yield_square(&mut self, target: Point) {
         if let Some(id) = self.npc_at(target).map(|n| n.id) {
             self.npc_mut(id).position = self.player;
+            self.spoil_aim(id);
             self.enter_resident_web(id);
         }
     }
@@ -362,6 +363,11 @@ impl World<'_> {
             // A dead passenger leaves the seat free.
             self.release_dead_riders();
         }
+        if self.resident(id).alive() {
+            if let Some(part) = report.part {
+                self.jolt(id, part);
+            }
+        }
         self.record_blow(report);
         lost
     }
@@ -414,6 +420,7 @@ impl World<'_> {
                 n.zone = zone;
                 n.moves = 0;
                 self.forget_move_debt(id);
+                self.spoil_aim(id);
             } else {
                 self.npc_mut(id).duty = Duty::Guard;
             }
@@ -519,7 +526,8 @@ impl World<'_> {
             let pace = self.pay_move_debt(id, pace);
             let moves = self.resident(id).moves.saturating_add(pace).min(5_000_000);
             self.npc_mut(id).moves = moves;
-            if moves < MOVES_PER_TURN {
+            let low = moves < MOVES_PER_TURN;
+            if low && !self.gun_ready(id) {
                 continue;
             }
             let actor = Actor {
@@ -527,10 +535,17 @@ impl World<'_> {
                 at,
                 strength: strength.saturating_add(might),
             };
+            if low {
+                let _ = (super::combat::COMBAT.act)(self, &actor);
+                continue;
+            }
             match FEATURES.iter().find_map(|f| (f.act)(self, &actor)) {
                 Some(Turn::Done) => {}
                 Some(Turn::Murder) => return,
-                None => self.npc_mut(id).moves = 0,
+                None => {
+                    self.idle_gun_work(id);
+                    self.npc_mut(id).moves = 0;
+                }
             }
         }
     }
@@ -638,14 +653,14 @@ impl World<'_> {
 
     /// A resident's blow that struck a monster: the kill is theirs, under the
     /// survivor's credit so that the sum of their kills stays within reach.
-    pub(super) fn resident_hits_monster(
+    pub(in crate::world) fn resident_hits_monster(
         &mut self,
         id: u32,
         index: usize,
         mut blow: AttackReport,
         damage: u32,
         witnessed: bool,
-    ) {
+    ) -> crate::world::combat::Passed {
         #[cfg(feature = "lua")]
         let maximum = self.zombies[index].max_hp();
         let mut blasts = Default::default();
@@ -658,6 +673,7 @@ impl World<'_> {
         if outcome == Outcome::Hit && self.resident_judges() {
             self.bleed_from_hit(index, &blow.damage);
         }
+        let passed = crate::world::combat::Passed::of(&blow.damage);
         if witnessed {
             self.record_blow(blow);
         }
@@ -668,6 +684,7 @@ impl World<'_> {
             #[cfg(feature = "lua")]
             self.lua_rpg_kill(maximum, Some(id));
         }
+        passed
     }
 
     pub(super) fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
@@ -702,6 +719,7 @@ impl World<'_> {
         if npc.webbed > 0 {
             let strength = npc.strength.saturating_add(self.companion_bonuses(id).1);
             self.npc_mut(id).moves -= MOVES_PER_TURN;
+            self.spoil_aim(id);
             self.struggle_resident_web(id, strength);
             return;
         }
@@ -712,6 +730,7 @@ impl World<'_> {
             || self.npc_at(step).is_some()
             || self.zombies.iter().any(|z| z.position == step)
         {
+            self.spoil_aim(id);
             self.npc_mut(id).moves = 0;
             return;
         }
@@ -723,6 +742,7 @@ impl World<'_> {
         };
         if let Some(cost) = cost {
             if !self.npc_can_enter(step) {
+                self.spoil_aim(id);
                 self.npc_mut(id).moves = 0;
                 return;
             }
@@ -730,18 +750,22 @@ impl World<'_> {
             if n.moves >= cost {
                 n.moves -= cost;
                 n.position = step;
+                self.spoil_aim(id);
                 self.enter_resident_web(id);
             }
         } else if doors && self.vehicle_at(step).is_some() {
+            self.spoil_aim(id);
             if self.move_door(from, step, true, Walker::Npc) {
                 self.npc_mut(id).moves -= OPEN_MOVES;
             } else {
                 self.npc_mut(id).moves = 0;
             }
         } else if !self.may_open(step, from) {
+            self.spoil_aim(id);
             self.npc_mut(id).moves = 0;
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
+            self.spoil_aim(id);
             self.npc_mut(id).moves -= MOVES_PER_TURN;
         }
     }

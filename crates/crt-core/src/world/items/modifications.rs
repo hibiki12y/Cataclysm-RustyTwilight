@@ -111,32 +111,49 @@ impl<'a> World<'a> {
 
     pub fn fitted_gun_stats(&self, id: u64) -> Option<Cow<'a, GunStats>> {
         let kind = self.items.batch(id)?.1.kind;
+        let level = self.weapon_condition(id).map_or(0, |w| w.level);
+        let mut gun = self.fitted_gun(id, kind, level)?;
+        if self.gun_mods_enabled()
+            && self.advanced_gun_mods_enabled()
+            && self.weapon_instance() == Some(id)
+            && self.gun_support_available()
+        {
+            let data = self.map.catalog();
+            let parts = self.mod_kinds(id);
+            for part in data.integral_mods(kind).chain(parts) {
+                if self
+                    .item_definition(part)
+                    .is_some_and(|d| d.flags.contains("BIPOD"))
+                {
+                    let handling = data.gun_mod_stats(part)?.handling;
+                    gun.to_mut().handling = gun.handling.saturating_add(handling);
+                }
+            }
+        }
+        Some(gun)
+    }
+
+    /// A gun's effective stats given its physical id, type and damage tier.
+    /// Works for cargo guns held by residents as well as survivor batches.
+    pub(in crate::world) fn fitted_gun(
+        &self,
+        id: u64,
+        kind: Item,
+        level: u8,
+    ) -> Option<Cow<'a, GunStats>> {
         let data = self.map.catalog();
         if !self.gun_mods_enabled() {
             return data.gun_stats(kind).map(Cow::Borrowed);
         }
         let parts = self.mod_kinds(id);
-        let advanced = self.advanced_gun_mods_enabled();
         let mut gun = self.assembled(kind, &parts).ok()?;
-        if advanced {
-            let level = self.weapon_condition(id).map_or(0, |w| w.level);
+        if self.advanced_gun_mods_enabled() {
             if level > 0 {
                 gun.to_mut().wear_level = level as i8;
             }
             // BN damage level -1: an accurized gun.
             if self.gun_upkeep() && self.garment_reinforced(id) {
                 gun.to_mut().wear_level = -1;
-            }
-            if self.weapon_instance() == Some(id) && self.gun_support_available() {
-                for part in data.integral_mods(kind).chain(parts) {
-                    if self
-                        .item_definition(part)
-                        .is_some_and(|d| d.flags.contains("BIPOD"))
-                    {
-                        let handling = data.gun_mod_stats(part)?.handling;
-                        gun.to_mut().handling = gun.handling.saturating_add(handling);
-                    }
-                }
             }
         }
         Some(gun)

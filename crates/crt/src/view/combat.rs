@@ -70,7 +70,8 @@ fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
 /// on a part, so a real roll of 0 against 0 shows its numbers.
 fn unrolled(attack: &AttackReport) -> bool {
     let resident = |who| matches!(who, &Combatant::Resident(_));
-    (resident(&attack.attacker) || resident(&attack.defender) && attack.part.is_none())
+    attack.source == AttackSource::Melee
+        && (resident(&attack.attacker) || resident(&attack.defender) && attack.part.is_none())
         && (attack.attack_roll, attack.dodge_roll) == (0, 0)
 }
 
@@ -130,13 +131,18 @@ impl View {
         if game.phase.finished() {
             return None;
         }
-        let gunner = game.world.gun_aiming_at_survivor()?;
-        let pos = gunner.position;
         let warning = self
             .language
             .text("적이 조준 중! 엄폐하세요", "Enemy aiming! Take cover");
-        let who = self.enemy(game, gunner.kind).2;
-        let text = format!("  {warning}  ({},{}) {who}", pos.x, pos.y);
+        if let Some(gunner) = game.world.gun_aiming_at_survivor() {
+            let pos = gunner.position;
+            let who = self.enemy(game, gunner.kind).2;
+            let text = format!("  {warning}  ({},{}) {who}", pos.x, pos.y);
+            return Some(self.paint(DANGER, fit_name(&text, usize::from(cols))));
+        }
+        let gunner = game.world.resident_aiming_at_survivor()?;
+        let pos = gunner.position;
+        let text = format!("  {warning}  ({},{}) {}", pos.x, pos.y, gunner.name);
         Some(self.paint(DANGER, fit_name(&text, usize::from(cols))))
     }
 
