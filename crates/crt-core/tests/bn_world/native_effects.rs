@@ -143,7 +143,7 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
     let one = pass_to(&mut world, 1);
     assert_eq!(has(&one, "lying_down"), Some(Some(0)));
     assert_eq!(has(&pass_to(&mut world, 2), "lying_down"), None);
-    let ten = pass_to(&mut world, 10);
+    let _ten = pass_to(&mut world, 10);
     assert_eq!(
         world
             .native_modifiers()
@@ -151,7 +151,13 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
             .map(|m| m.remaining_moves),
         Some(u64::from(30 * SECOND))
     );
-    assert_eq!(has(&ten, "took_flumed"), Some(Some(590)));
+    assert_eq!(
+        world
+            .native_modifiers()
+            .find(|m| m.id == "took_flumed")
+            .map(|m| m.remaining_moves),
+        Some(u64::from(590 * SECOND))
+    );
     assert_eq!(disinfected(&world), 3590);
     pass_to(&mut world, 31);
     assert_eq!(has(&pass_to(&mut world, 41), "grabbed"), None);

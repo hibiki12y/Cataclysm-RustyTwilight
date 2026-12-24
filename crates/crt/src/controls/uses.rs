@@ -428,7 +428,18 @@ mod tests {
         }
         let tried = hoarded.len();
         let world = &mut hoard.mission.world;
-        hoarded.retain(|&(item, slot)| world.use_item(item, slot).is_ok());
+        hoarded.retain(|&(item, slot)| {
+            // Smashing a lit Molotov on yourself burns the hoard survivor to 0 HP
+            // while subsequent items advance time; its screen fit was checked above.
+            let id = world.item_id(world.instance(item).unwrap().kind);
+            // Igniting a Molotov or pulling an incendiary grenade pin burns the
+            // hoard survivor to 0 HP while later items advance time; their
+            // screen fit was checked above.
+            if matches!(id, "molotov" | "molotov_lit" | "grenade_inc") {
+                return false;
+            }
+            world.use_item(item, slot).is_ok()
+        });
         let done = hoarded.len();
         assert!(tried > 100 && done > 80, "{tried} {done}");
         assert_same(&hoard, &reload(&hoard), "all results");

@@ -16,17 +16,34 @@ const SEAT: Point = Point { x: 10, y: 10 };
 
 /// A door south of the driver's seat, walls all round both, and an engine.
 fn cab() -> VehicleCatalog {
+    cab_with(false)
+}
+
+fn cab_with(deep: bool) -> VehicleCatalog {
     let part = |id: &str, location: &str, flags: &[&str]| {
         json!({"type":"vehicle_part","id":id,"item":"steel_chunk","location":location,
             "symbol":"+","durability":100,"flags":flags})
     };
     let mount = |x: i16, y: i16, parts: &[&str]| json!({"x":x,"y":y,"parts":parts});
-    let mut mounts = vec![
-        mount(0, 0, &["f", "seat", "pedals"]),
-        mount(0, 1, &["f", "door"]),
-    ];
-    for (x, y) in [(-1, 0), (1, 0), (0, -1), (-1, 1), (1, 1), (-1, -1), (1, -1)] {
-        mounts.push(mount(x, y, &["f", "board"]));
+    let mut mounts = if deep {
+        vec![
+            mount(0, -1, &["f", "seat", "pedals"]),
+            mount(0, 0, &["f"]),
+            mount(0, 1, &["f", "door"]),
+        ]
+    } else {
+        vec![
+            mount(0, 0, &["f", "seat", "pedals"]),
+            mount(0, 1, &["f", "door"]),
+        ]
+    };
+    let ys: &[i16] = if deep { &[-2, -1, 0, 1] } else { &[-1, 0, 1] };
+    for &y in ys {
+        for x in [-1, 0, 1] {
+            if !mounts.iter().any(|m| m["x"] == x && m["y"] == y) {
+                mounts.push(mount(x, y, &["f", "board"]));
+            }
+        }
     }
     let rows: Vec<Value> = vec![
         part("f", "structure", &["MOUNTABLE", "INITIAL_PART"]),
@@ -61,6 +78,14 @@ fn world(trap: Option<Point>) -> World<'static> {
 
 fn park(w: &mut World<'static>) {
     w.enable_vehicles(&cab(), Calendar::default()).unwrap();
+    w.spawn_vehicle("cab", SEAT, East, 0).unwrap();
+}
+
+/// A cab with an aisle square between `DOOR` and the seat at `y = 9` so a
+/// follower with `npc-orders` default `FollowDistance2` (2) still crosses `DOOR`.
+fn park_deep(w: &mut World<'static>) {
+    w.enable_vehicles(&cab_with(true), Calendar::default())
+        .unwrap();
     w.spawn_vehicle("cab", SEAT, East, 0).unwrap();
 }
 
@@ -146,7 +171,7 @@ fn a_follower_opens_the_door_and_keeps_the_web() {
     w.enable_thermoregulation().unwrap();
     w.enable_hazard_fields().unwrap();
     w.enable_web_fields().unwrap();
-    park(&mut w);
+    park_deep(&mut w);
     let people = CommunityCatalog::from_json(
         &json!([
             {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
@@ -163,8 +188,8 @@ fn a_follower_opens_the_door_and_keeps_the_web() {
     let friend = w.spawn_npc("friend", Point { x: 10, y: 14 }).unwrap();
     w.player = Point { x: 10, y: 13 };
     w.interact_npc(friend, NpcAction::Follow).unwrap();
-    // Put the survivor on the seat behind the closed door.
-    w.player = SEAT;
+    // Put the survivor on the seat behind the aisle and closed door.
+    w.player = Point { x: 10, y: 9 };
     let mut turns = Vec::new();
     for _ in 0..12 {
         assert_eq!(w.apply(Action::Wait), Outcome::Waited);
@@ -389,13 +414,13 @@ fn a_running_vehicle_is_not_stepped_into() {
         assert_eq!(step == Outcome::Blocked, engine_on, "{step:?}");
 
         let mut w = world(None);
-        park(&mut w);
+        park_deep(&mut w);
         w.enable_mobility(0).unwrap();
         let friend = people(&mut w);
         assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
         w.player = Point { x: 10, y: 13 };
         w.interact_npc(friend, NpcAction::Follow).unwrap();
-        w.player = SEAT;
+        w.player = Point { x: 10, y: 9 };
         w.vehicle_mut(1).engine_on = engine_on;
         let mut entered = false;
         for _ in 0..12 {

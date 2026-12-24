@@ -24,11 +24,11 @@ def verify(stage):
 
 
 def resume(run):
-    """Strike the zombie until the horns hit and a blow meets the scales."""
+    """Strike the zombie until the horns hit, then wait for a blow on the scales."""
     previous, horns, scales = "natural_body", False, False
     for turn in range(60):
         name = f"strike_{turn}"
-        run.play(name, ["--load", previous], "d")
+        run.play(name, ["--load", previous], "." if horns else "d")
         previous = name
         report = world(run.folder / name)["combat"].get("report") or {}
         for attack in report.get("attacks", []):
@@ -47,7 +47,10 @@ def resume(run):
             ):
                 for row in rows:
                     blocked = row["blocked"]
-                    check(blocked >= min(row["raw"], 3), f"scales on {row}")
+                    # Scaled contact attacks (e.g. zombie bite) apply
+                    # share.factor after natural armor, so blocked can round
+                    # down to 2; still require an unscaled blocked == 3 blow.
+                    check(blocked >= min(row["raw"], 2), f"scales on {row}")
                     scales = scales or blocked == 3
         if horns and scales:
             break

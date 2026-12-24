@@ -54,6 +54,11 @@ impl Wave {
         debug_assert!(wanted <= Self::CURRENT, "{wanted:?} is not open yet");
         self >= wanted
     }
+
+    /// Whether this wave enables wild monsters hunting shelter residents.
+    pub fn hunts_residents(self) -> bool {
+        self.reaches(super::gates::COMBAT_RESIDENT_TARGETS)
+    }
 }
 
 impl TryFrom<u16> for Wave {

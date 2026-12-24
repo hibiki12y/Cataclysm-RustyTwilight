@@ -388,6 +388,10 @@ impl World<'_> {
                 v.battery_j = next.vehicle(id).expect("active vehicle").battery_j;
             }
             ToggleLights if next.in_wave(crate::world::gates::B_VEHICLE_PARTS) => {
+                ensure!(
+                    !self.ignition_enabled() || !v.locked(),
+                    "no key: hotwire the vehicle first"
+                );
                 let powered = next.vehicle_network_charge_j(id).is_some_and(|j| j > 0);
                 v.switch_lamps(&data, powered)?;
             }

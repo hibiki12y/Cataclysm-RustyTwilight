@@ -1215,13 +1215,21 @@ impl<'a> Mission<'a> {
         let mut world = if let Some(save) = nearby {
             save.build_nearby_with_seed(catalog, seed)?
         } else {
-            let map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
+            let mut map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
                 region.generate_layered(catalog)?
             } else if homestead {
                 region.generate_homestead(catalog)?
             } else {
                 region.generate(catalog)?
             };
+            if options.campaign
+                && options
+                    .campaign_rules
+                    .wave()
+                    .is_some_and(crt_core::Wave::hunts_residents)
+            {
+                region.close_shelter_curtains(&mut map, catalog)?;
+            }
             let mut world = World::new(map, start)?;
             world.place_item(battery, Item::Battery, 1)?;
             world

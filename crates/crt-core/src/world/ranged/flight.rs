@@ -942,18 +942,20 @@ impl World<'_> {
                     continue;
                 }
             }
-            let total = shell.energy.total();
-            let aimed = shell.aimed && end == Some(p);
-            let met = self.shoot_square(from, p, &mut shell.energy, aimed, rolls);
-            CoverHit::keep(&mut flight.cover, met.cover);
-            let left = shell.energy.total();
-            moving = left > 0.0 || tags.no_damage && !self.shot_solid(p);
-            if left < total {
-                reach.tired(&mut shell.energy);
-            }
-            if !moving && self.shot_solid(p) && !self.shot_thin(p) {
-                spent = true;
-                break;
+            if !self.own_square(muzzle, p) {
+                let total = shell.energy.total();
+                let aimed = shell.aimed && end == Some(p);
+                let met = self.shoot_square(from, p, &mut shell.energy, aimed, rolls);
+                CoverHit::keep(&mut flight.cover, met.cover);
+                let left = shell.energy.total();
+                moving = left > 0.0 || tags.no_damage && !self.shot_solid(p);
+                if left < total {
+                    reach.tired(&mut shell.energy);
+                }
+                if !moving && self.shot_solid(p) && !self.shot_thin(p) {
+                    spent = true;
+                    break;
+                }
             }
         }
         if flight.landing != from && self.shot_solid(flight.landing) {

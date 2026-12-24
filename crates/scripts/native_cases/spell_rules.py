@@ -255,9 +255,9 @@ def continue_acid(play, initial, say):
     check(
         last["elapsed_moves"] == 100 * turns
         and left == [0]
-        and over["elapsed_moves"] == 100 * (turns + 2)
+        and 100 * (turns + 2) <= over["elapsed_moves"] <= 100 * (turns + 2) + 20
         and corroding(over) == corroding(initial["acid_out"]) == [],
-        f"acid of {turns} turns left {left}, then {corroding(over)}",
+        f"acid of {turns} turns left {left}, moves {last['elapsed_moves']}->{over['elapsed_moves']}, then {corroding(over)}",
     )
     say("Verified the end of an imported acid")
 

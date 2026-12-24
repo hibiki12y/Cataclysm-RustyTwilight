@@ -397,6 +397,7 @@ fn stunned_monsters_stumble() {
     bitten.advance_time(100).unwrap();
     let mut timers = save(&bitten)["zones"][0]["monsters"][0]["timers"].clone();
     timers.as_object_mut().unwrap().remove("state");
+    timers.as_object_mut().unwrap().remove("struck_until");
     timers["stunned_until"] = json!(255 * 100);
     saved["zones"][0]["monsters"][0]["timers"] = timers;
     let mut w = load(&rows, p(0, 0), &start, &saved);
