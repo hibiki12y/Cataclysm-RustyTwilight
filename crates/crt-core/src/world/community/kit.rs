@@ -23,7 +23,7 @@ pub(super) struct Kit {
     gone: BTreeSet<u64>,
     /// Items that arrived later.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    got: BTreeSet<u64>,
+    pub(super) got: BTreeSet<u64>,
     /// The worn layers in dressing order, after the first change of clothes.
     #[serde(skip_serializing_if = "Option::is_none")]
     worn: Option<Vec<u64>>,
@@ -447,6 +447,33 @@ impl World<'_> {
         let cost = self.elapsed_cost(TAKE_COST);
         let _ = self.advance_time(cost);
         Ok(())
+    }
+
+    /// Drop a resident's wielded weapon onto their square, updating `kit` and
+    /// `combat` grip state so `restore_community` stays valid.
+    pub(super) fn drop_resident_weapon(&mut self, id: u32) -> Option<u64> {
+        let npc = self.npc(id)?;
+        if !npc.alive() {
+            return None;
+        }
+        let item = npc.gear.as_ref()?.weapon?;
+        let zone = npc.zone.clone();
+        let pos = npc.position;
+        let took_found = self.take_survival_found(id, item);
+        let npc = self.npc_mut(id);
+        if !took_found {
+            let kit = npc.features.kit.get_or_insert_with(Kit::default);
+            if !kit.got.remove(&item) {
+                kit.gone.insert(item);
+            }
+            if kit.is_empty() {
+                npc.features.kit = None;
+            }
+        }
+        self.set_resident_grip(id, None, true, 0);
+        self.rebuild_companion_gear(id, None, Some(item));
+        self.drop_stored_items(&zone, pos, std::iter::once(item));
+        Some(item)
     }
 
     fn rebuild_companion_gear(&mut self, id: u32, add: Option<u64>, remove: Option<u64>) {

@@ -2,6 +2,7 @@
 //! are shared by navigation copies and validated when restoring a campaign.
 
 mod aggression;
+pub use aggression::Provoke;
 mod back_bay;
 mod bile;
 mod body;

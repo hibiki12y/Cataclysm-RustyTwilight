@@ -1,9 +1,23 @@
 //! A resident whom the survivor aims at turns hostile, hit or not, as in
 //! npc::make_angry.
 use super::{features::Feature, Duty, Reputation, World};
-use crate::{gates::COMBAT_LINE_OF_FIRE, Point};
-use anyhow::ensure;
+use crate::{
+    gates::{COMBAT_LINE_OF_FIRE, NPC_AGGRESSION},
+    Point,
+};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+
+/// Result of attempting to provoke/attack a resident.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Provoke {
+    /// The resident is neutral/friendly; ask the player to confirm first.
+    NeedsConfirm,
+    /// The resident was already hostile.
+    AlreadyHostile,
+    /// The resident turned hostile and faction reputation dropped.
+    Angered,
+}
 
 /// The survivor attacked this resident first.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -37,7 +51,7 @@ impl World<'_> {
     /// Turn a resident against the survivor, once. An ally leaves first and
     /// costs the survivor's own faction; anybody else costs theirs.
     pub(in crate::world) fn anger(&mut self, id: u32) {
-        if !self.in_wave(COMBAT_LINE_OF_FIRE) {
+        if !self.in_wave(COMBAT_LINE_OF_FIRE) && !self.in_wave(NPC_AGGRESSION) {
             return;
         }
         let Some(npc) = self.npc(id).filter(|n| n.alive() && !n.hostile) else {
@@ -66,6 +80,38 @@ impl World<'_> {
         npc.duty = Duty::Guard;
         npc.hostile = true;
         npc.features.grudge = Some(Grudge { since });
+    }
+
+    /// Attempt to attack/provoke a resident. Neutral or friendly residents
+    /// require `confirmed == true` before turning hostile and lowering faction
+    /// reputation.
+    pub fn provoke_npc(&mut self, id: u32, confirmed: bool) -> Result<Provoke> {
+        ensure!(
+            self.in_wave(NPC_AGGRESSION),
+            "attacking neutral residents requires a newer rule wave"
+        );
+        let npc = self.npc(id).context("unknown resident")?;
+        ensure!(npc.alive(), "resident is already dead");
+        if npc.hostile {
+            return Ok(Provoke::AlreadyHostile);
+        }
+        if !confirmed {
+            return Ok(Provoke::NeedsConfirm);
+        }
+        self.anger(id);
+        Ok(Provoke::Angered)
+    }
+
+    /// Disarm a resident: drop their wielded weapon onto their square and
+    /// prevent them from using it again.
+    pub fn disarm_resident(&mut self, id: u32) -> Result<Option<u64>> {
+        ensure!(
+            self.in_wave(NPC_AGGRESSION),
+            "disarming residents requires a newer rule wave"
+        );
+        let npc = self.npc(id).context("unknown resident")?;
+        ensure!(npc.alive(), "resident is already dead");
+        Ok(self.drop_resident_weapon(id))
     }
 
     /// BN knows one number for each standing: the one the player sees. The
