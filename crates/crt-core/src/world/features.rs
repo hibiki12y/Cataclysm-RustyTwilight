@@ -42,4 +42,5 @@ subsystems! {
     signs: super::worksite::interior::Signs,
     vats: super::settlement::processing::vats::Vats,
     atlas: super::atlas::Atlas,
+    cookers: super::settlement::processing::multicooker::Cookers,
 }

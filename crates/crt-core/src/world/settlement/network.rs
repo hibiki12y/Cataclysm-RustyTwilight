@@ -924,6 +924,18 @@ impl World<'_> {
         }
     }
 
+    /// As [`World::draw_native`], into the batteries.
+    pub(super) fn charge_native(&mut self, p: Point, amount: u64) {
+        let Some((_, root)) = self.grid_node(self.active_zone(), p) else {
+            return;
+        };
+        let mut grids = self.grids(self.elapsed_moves);
+        self.grid_transfer(&mut grids, root, amount, true);
+        if self.has_grid_links() {
+            self.reconcile_vehicle_power();
+        }
+    }
+
     /// Connected parked floors must advance now. Re-entering a dormant floor
     /// cannot generate the same energy again or consume the same fuel twice.
     pub(super) fn advance_networks(&mut self, start: u64) -> bool {

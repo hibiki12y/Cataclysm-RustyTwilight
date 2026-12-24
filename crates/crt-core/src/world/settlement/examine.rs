@@ -30,4 +30,7 @@ pub(in crate::world) const JOBS: &[&Job] = &[
     &super::processing::vats::CHECK,
     &super::processing::vats::DRAW,
     &super::processing::vats::DRINK,
+    &super::processing::multicooker::START,
+    &super::processing::multicooker::STOP,
+    &super::processing::multicooker::TAKE,
 ];
