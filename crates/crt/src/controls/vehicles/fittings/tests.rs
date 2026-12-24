@@ -66,6 +66,7 @@ fn yard(items: &[&str]) -> Mission<'static> {
     world.set_survivor(crt_core::Survivor::new(data)).unwrap();
     world.enable_injuries().unwrap();
     world.enable_combat().unwrap();
+    world.enable_settlement(calendar).unwrap();
     world.enable_monster_tactics().unwrap();
     world.enable_advanced_tactics().unwrap();
     world.enable_lifecycle(42).unwrap();
@@ -408,4 +409,93 @@ fn a_worn_belt_is_mended_from_the_list() {
     assert!(faults.is_none_or(|f| f.is_empty()));
     assert!(game.mission.world.elapsed_moves() > before);
     settled(&game);
+}
+
+/// What: the nearby-work list picks the lock of a car door. Why: a locked
+/// vehicle door had no way in. How: a saved car with locked doors, the list,
+/// and picks until one opens it.
+#[test]
+fn the_work_list_picks_a_car_door() {
+    let mut mission = yard(&["picklocks"]);
+    let player = mission.world.player();
+    mission
+        .world
+        .spawn_vehicle(
+            "car",
+            Point {
+                x: player.x + 8,
+                y: player.y,
+            },
+            Direction::East,
+            100,
+        )
+        .unwrap();
+    let mut saved = json!(mission.world.snapshot().unwrap());
+    let parts = saved["vehicles"]["vehicles"][0]["parts"]
+        .as_array_mut()
+        .unwrap();
+    for part in parts {
+        if part["part"].as_str().unwrap().starts_with("door") {
+            part["systems"]["locked"] = json!(true);
+        }
+    }
+    // The same car again, where one of its locked doors is beside the survivor.
+    let car = saved["vehicles"]["vehicles"][0].clone();
+    let mut door = None;
+    'places: for dx in -5i32..=5 {
+        for dy in -5i32..=5 {
+            let mut moved = saved.clone();
+            moved["vehicles"]["vehicles"][0] = car.clone();
+            moved["vehicles"]["vehicles"][0]["origin"] =
+                json!({"x":i32::from(player.x) + dx,"y":i32::from(player.y) + dy});
+            let mut next = mission.clone();
+            let moved = serde_json::from_value(moved).unwrap();
+            if next
+                .world
+                .restore_snapshot(&moved, |_| unreachable!())
+                .is_err()
+            {
+                continue;
+            }
+            let beside = (-1i32..=1)
+                .flat_map(|x| (-1i32..=1).map(move |y| (x, y)))
+                .map(|(x, y)| Point {
+                    x: (i32::from(player.x) + x) as u16,
+                    y: (i32::from(player.y) + y) as u16,
+                })
+                .find(|&at| next.world.vehicle_door_locked(at));
+            if let Some(at) = beside {
+                (mission, door) = (next, Some(at));
+                break 'places;
+            }
+        }
+    }
+    let door = door.expect("a door beside the survivor");
+    let mut game = Session::new(mission);
+    for attempt in 0.. {
+        game.key('\'').unwrap();
+        let list = panels::current(&game, Language::En).unwrap();
+        let pick = list
+            .rows
+            .iter()
+            .find(|row| row.cells.join(" ").contains("Pick the lock"))
+            .unwrap_or_else(|| panic!("no pick row"));
+        let command = Command::Choose {
+            panel: list.id.into(),
+            row: pick.id,
+            action: '.',
+        };
+        for frame in frames(&game) {
+            assert!(!frame.is_empty());
+        }
+        Table::new(&game).done(command, &mut game);
+        if !game.mission.world.vehicle_door_locked(door) {
+            break;
+        }
+        assert!(attempt < 40, "the lock never opens");
+        game.key('\u{1b}').unwrap();
+    }
+    let saved = json!(game.mission.world.snapshot().unwrap());
+    let copy = replayed(&game);
+    assert_eq!(json!(copy.mission.world.snapshot().unwrap()), saved);
 }

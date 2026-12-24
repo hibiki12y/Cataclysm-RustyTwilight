@@ -187,6 +187,17 @@ fn pickable(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point>
         .or_else(|| door_target(world, worker, target))
 }
 
+/// The square is beside the worker and free. A vehicle door is part of the
+/// vehicle that stands there, so only a creature is in its way.
+fn workable(world: &World<'_>, at: Point) -> bool {
+    world.work_square(at).is_ok()
+        || world.locked_vehicle_doors(at).is_some()
+            && world.player.x.abs_diff(at.x) <= 1
+            && world.player.y.abs_diff(at.y) <= 1
+            && world.npc_at(at).is_none()
+            && !world.zombies.iter().any(|m| m.position == at)
+}
+
 /// Open the lock and say what BN says. Returns the square.
 fn open_lock(
     world: &mut World<'_>,
@@ -255,7 +266,7 @@ fn plan_pick(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
         return Err(riding_refusal());
     }
     pickable(world, order.worker, &order.target)
-        .filter(|&at| world.work_square(at).is_ok())
+        .filter(|&at| workable(world, at))
         .ok_or_else(blocked_refusal)?;
     // The fingerpick only works through its own job.
     let tool = world.lockpick(order.tool).ok_or_else(|| {
@@ -359,7 +370,7 @@ fn read_lockpick(
 
 fn lock_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
     match pickable(world, work.order.worker, &work.order.target) {
-        Some(at) if world.work_square(at).is_ok() => Ok(()),
+        Some(at) if workable(world, at) => Ok(()),
         _ => Err(blocked_refusal()),
     }
 }

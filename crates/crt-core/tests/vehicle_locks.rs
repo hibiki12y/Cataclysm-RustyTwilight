@@ -2,11 +2,13 @@
 //! with linked panels, `NEEDS_WINDOW`/`DOOR_MOTOR` mount rules and previews,
 //! save/load round-trip, and earlier-wave invariance (`veh-door-fittings`).
 use crt_core::{
+    character::CharacterProfile,
     crafting::RecipeCatalog,
     vehicles::{
         DoorRefusal, MotorAction, MotorRefusal, VehicleAction::*, VehicleCatalog, VehicleWork,
         DOOR_MOTOR_COST_J,
     },
+    work::{Target, Worker},
     Calendar, Catalog,
     Direction::East,
     MapSpec, Point, Survivor, Wave, World,
@@ -303,4 +305,67 @@ fn door_motor_refuses_to_close_occupied_door() {
         Err(MotorRefusal::NotDriver)
     );
     let _ = motor_door;
+}
+
+/// What: the lock-picking job opens the locked door of a car, and leaves it
+/// locked without a tool. Why: picking a vehicle door was a rule that no job
+/// reached. How: lock a door through a saved game, offer the job on its
+/// square before and after a lockpick is in hand, and run it until it opens.
+#[test]
+fn the_lockpick_job_opens_a_locked_vehicle_door() {
+    let here = Point { x: 10, y: 12 };
+    let door_at = Point { x: 10, y: 11 };
+    let skilled = || {
+        let map = json!({"rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let survivor = Survivor::new(data());
+        let mut profile = CharacterProfile::valley(survivor, 0);
+        profile.skills.insert("mechanics".into(), 10);
+        w.set_survivor(profile.survivor(data())).unwrap();
+        w.enable_training(&profile).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        w.enable_settlement(noon).unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_senses(noon).unwrap();
+        w.enable_vehicles(garage(), noon).unwrap();
+        w
+    };
+    let mut parked = skilled();
+    let id = parked
+        .spawn_vehicle("sedan", Point { x: 10, y: 10 }, East, 50)
+        .unwrap();
+    let door = parked
+        .vehicle(id)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "t_door")
+        .unwrap();
+    let mut snap = serde_json::to_value(parked.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["parts"][door]["systems"]["locked"] = json!(true);
+    let mut locked = skilled();
+    locked
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let ready = |w: &World<'_>| {
+        w.work_offers(Worker::Survivor, &Target::Square(door_at))
+            .into_iter()
+            .find(|o| o.job.id == "pick_lock")
+            .and_then(|o| o.plan.ok().map(|_| o.order))
+    };
+    assert!(ready(&locked).is_none(), "no tool, no job");
+    locked
+        .give_starting_item(data().item_kind("picklocks").unwrap())
+        .unwrap();
+    let opened = (0..200).find_map(|seed| {
+        let mut w = locked.clone();
+        w.seed_combat(seed);
+        w.start_work("pick_lock", ready(&w)?, 2_000_000).unwrap();
+        (!w.vehicle_door_locked(door_at)).then_some(w)
+    });
+    let opened = opened.expect("some seed opens the lock");
+    assert!(opened.elapsed_moves() > locked.elapsed_moves());
 }
