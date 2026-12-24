@@ -111,6 +111,17 @@ impl Nearby {
                 .is_some_and(|pet| pet.rider);
             let state = self.actors.states.get(i);
             let clocks = save.in_wave(gates::B_MONSTER_CLOCKS);
+            if save.in_wave(gates::COMBAT_HALLUCINATIONS) && state.is_some_and(|s| s.hallucination)
+            {
+                let index = world.spawn_hallucination(id, *pos)?;
+                let actor = &mut world.zombies[index];
+                ensure!(
+                    (1..=actor.max_hp()).contains(hp),
+                    "invalid BN monster health"
+                );
+                actor.hp = *hp;
+                continue;
+            }
             let apply = |actor: &mut Monster<'a>| {
                 if let Some(state) = state {
                     state.apply(actor, data, clocks)?;

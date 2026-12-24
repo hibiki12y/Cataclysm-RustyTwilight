@@ -76,7 +76,14 @@ impl<'a> World<'a> {
         let mut blasts = crate::world::ranged::BlastQueue::default();
         for slot in slots {
             if let Some(index) = self.monster_index(slot) {
-                self.remove_slain_monster_inner(index, KillCredit::Other, 0, &mut blasts, false);
+                self.remove_slain_monster_inner(
+                    index,
+                    KillCredit::Other,
+                    0,
+                    &mut blasts,
+                    false,
+                    true,
+                );
             }
         }
         blasts.resolve(self);

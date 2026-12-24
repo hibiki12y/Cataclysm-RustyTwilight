@@ -745,7 +745,8 @@ impl World<'_> {
         let monsters: Vec<usize> = (0..self.zombies.len())
             .filter(|&i| {
                 let z = &self.zombies[i];
-                z.attitude(at) == MonsterAttitude::Attack
+                !z.is_hallucination()
+                    && z.attitude(at) == MonsterAttitude::Attack
                     && self.distance_to(at, z.position) <= AWARENESS
                     && self.resident_sees(id, z.position)
             })

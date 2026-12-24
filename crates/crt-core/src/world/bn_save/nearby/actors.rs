@@ -183,6 +183,7 @@ impl Nearby {
         journal: &mut super::Journal,
         inventory: &mut Inventory<'_>,
         hordes: bool,
+        keep_hallucinations: bool,
     ) -> Result<crate::world::settlement::Wiring> {
         let start = self.origin;
         let mut areas = std::iter::once(self)
@@ -360,7 +361,7 @@ impl Nearby {
             else {
                 continue;
             };
-            if m.dead || m.hallucination {
+            if m.dead || (m.hallucination && !keep_hallucinations) {
                 continue;
             }
             kept.take(1)?;
@@ -379,6 +380,7 @@ impl Nearby {
                     },
                 )?;
             }
+            state.hallucination = m.hallucination;
             if rider == Some(index) {
                 if let Some(gun) = inventory
                     .data

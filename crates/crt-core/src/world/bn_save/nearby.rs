@@ -678,6 +678,9 @@ impl BnSave {
             }
         }
         daylight::read(&mut source, data, &mut area, &mut floors)?;
+        let keep_hallucinations = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::gates::COMBAT_HALLUCINATIONS));
         save.wiring = Some(area.read_actors(
             &mut floors,
             &mut source,
@@ -685,6 +688,7 @@ impl BnSave {
             save.missions.as_mut().expect("new import"),
             &mut inventory,
             hordes,
+            keep_hallucinations,
         )?);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;

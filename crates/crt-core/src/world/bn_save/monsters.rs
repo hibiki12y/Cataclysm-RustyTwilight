@@ -120,6 +120,8 @@ pub(in crate::world) struct NativeMonster {
     pub(super) position: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) hallucination: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) spawn_center: Option<Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,6 +460,7 @@ impl RawMonster {
         let armor_index = slot(&self.armor_item);
         let storage_index = slot(&self.storage_item);
         let mut state = NativeMonster {
+            hallucination: false,
             inventory_count,
             armor_index,
             storage_index,

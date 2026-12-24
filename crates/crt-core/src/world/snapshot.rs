@@ -631,7 +631,11 @@ impl<'a> World<'a> {
                         && next.rescued_slot(&area.id) != Some(m.spawn_index)),
                 "a deactivated turret is still present"
             );
-            alive += zone.monsters.iter().filter(|m| m.summon.is_none()).count();
+            alive += zone
+                .monsters
+                .iter()
+                .filter(|m| m.summon.is_none() && !m.is_hallucination())
+                .count();
             if active {
                 next.zones.active = Some(area.id.clone());
                 next.map = zone.map;

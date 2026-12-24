@@ -50,6 +50,8 @@ struct Actor {
     spell_effects: Vec<crate::SpellStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     summon: Option<super::super::magic::Summon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hallucination: Option<super::super::hallucinations::Hallucination>,
     kind: Kind,
     rules: u64,
     position: Point,
@@ -115,6 +117,7 @@ impl Actor {
             timers: actor.timers.clone(),
             spell_effects: actor.spell_effects.clone(),
             summon: actor.summon.clone(),
+            hallucination: actor.hallucination.clone(),
             kind: Kind::save(actor.kind),
             rules: fingerprint(actor, data, combat, advanced)?,
             position: actor.position,
@@ -423,7 +426,11 @@ impl Area {
             "zone setup changed"
         );
         ensure!(
-            self.monsters.iter().filter(|a| a.summon.is_none()).count() + self.contained.len()
+            self.monsters
+                .iter()
+                .filter(|a| a.summon.is_none() && a.hallucination.is_none())
+                .count()
+                + self.contained.len()
                 <= initial.zombies.len(),
             "too many monsters"
         );
@@ -433,7 +440,7 @@ impl Area {
             self.paused_at,
             self.monsters
                 .iter()
-                .filter(|a| a.summon.is_none())
+                .filter(|a| a.summon.is_none() && a.hallucination.is_none())
                 .chain(self.contained.iter().map(|c| &c.actor))
                 .map(|a| a.slot),
         )?;
@@ -449,6 +456,10 @@ impl Area {
                         == (active && world.ridden_slot() == Some(actor.slot)),
                 "duplicate or unsorted monster"
             );
+            ensure!(
+                !(actor.summon.is_some() && actor.hallucination.is_some()),
+                "summon cannot be a hallucination"
+            );
             if let Some(summon) = &actor.summon {
                 let restored =
                     world.restore_summon(summon, actor.position, actor.slot, self.paused_at)?;
@@ -458,6 +469,22 @@ impl Area {
                         .last()
                         .map_or(true, |m| m.spawn_index < actor.slot),
                     "duplicate summoned slot"
+                );
+                initial.zombies.push(restored);
+            }
+            if let Some(hallu) = &actor.hallucination {
+                let restored = world.restore_hallucination(
+                    hallu,
+                    actor.position,
+                    actor.slot,
+                    self.paused_at,
+                )?;
+                ensure!(
+                    initial
+                        .zombies
+                        .last()
+                        .map_or(true, |m| m.spawn_index < actor.slot),
+                    "duplicate hallucination slot"
                 );
                 initial.zombies.push(restored);
             }
@@ -531,6 +558,7 @@ impl Area {
             ensure!(
                 saved.caught_at <= self.paused_at
                     && actor.summon.is_none()
+                    && actor.hallucination.is_none()
                     && actor.timers.webbed <= 3
                     && (actor.timers.webbed == 0 || world.web_fields_enabled())
                     && (actor.timers.foam_slow == 0 || world.combat_tools_enabled()),

@@ -34,6 +34,7 @@ impl<'a> Monster<'a> {
             spawn_index: slot,
             spell_effects: Vec::new(),
             summon: None,
+            hallucination: None,
             mission_pet: None,
             hub_turret: false,
             rescue_dog: false,

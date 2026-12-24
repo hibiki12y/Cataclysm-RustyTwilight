@@ -39,6 +39,8 @@ mod emp_machines;
 mod flash_and_gas;
 #[path = "../guard_order.rs"]
 mod guard_order;
+#[path = "../hallucinations.rs"]
+mod hallucinations;
 #[path = "../hand_armor.rs"]
 mod hand_armor;
 #[path = "../hand_armor_definitions.rs"]
