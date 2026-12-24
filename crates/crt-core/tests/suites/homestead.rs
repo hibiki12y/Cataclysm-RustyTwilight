@@ -9,6 +9,8 @@ mod building;
 mod community;
 #[path = "../deconstruct.rs"]
 mod deconstruct;
+#[path = "../deployables.rs"]
+mod deployables;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
 #[path = "../forage.rs"]

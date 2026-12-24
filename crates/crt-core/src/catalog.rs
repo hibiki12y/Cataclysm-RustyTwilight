@@ -93,8 +93,9 @@ pub use injury::{
 };
 pub(crate) use items::{after_turn, sun_power, turns, Fuel};
 pub use items::{
-    BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, Instrument, ItemDefinition,
-    SetTransform, SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
+    BatteryStats, ContainerStats, DeployTent, DrugUse, EffectDose, Firestarter, Instrument,
+    ItemDefinition, SetTransform, SetTransformed, SkillPractice, Transform, UseAction, UseActions,
+    UseRule,
 };
 pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};

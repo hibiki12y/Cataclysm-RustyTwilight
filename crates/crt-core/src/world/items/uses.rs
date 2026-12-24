@@ -73,6 +73,16 @@ const RULES: &[Rule] = &[
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
     },
+    Rule {
+        action: "deploy_furn",
+        wave: gates::ITEMS_DEPLOYABLES,
+        label: "Deploy",
+    },
+    Rule {
+        action: "deploy_tent",
+        wave: gates::ITEMS_DEPLOYABLES,
+        label: "Set up tent",
+    },
 ];
 
 /// One line of the use menu.
@@ -193,7 +203,10 @@ impl<'a> World<'a> {
             UseRule::SetTransform(rule) => self.set_transform(id, rule),
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
             // [`World::use_remedy`] performs these.
-            UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+            UseRule::Heal(_)
+            | UseRule::Cauterize(_)
+            | UseRule::DeployFurn { .. }
+            | UseRule::DeployTent(_) => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
