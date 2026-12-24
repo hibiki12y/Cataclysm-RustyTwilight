@@ -112,3 +112,57 @@ fn snapshot_round_trips_and_older_wave_rejects_stat_growth() {
         .restore_snapshot(&saved, |_| unreachable!("one zone"))
         .is_err());
 }
+
+/// Checks: upgrading `Perception` via `STATS_THROUGH_KILLS` actually raises
+/// `World::perception()` by `+1`. Why: S12 stat upgrades must affect live
+/// survivor stat queries, not only stored counters. How: enable growth, add
+/// 400 XP, upgrade `Perception`, and compare `w.perception()` before/after.
+#[test]
+fn perception_increases_after_upgrade() {
+    let mut w = world(Wave::CURRENT);
+    w.enable_stat_growth(None).unwrap();
+    let before = w.perception();
+    w.add_stat_growth_xp(400);
+    w.upgrade_stat(GrowableStat::Perception).unwrap();
+    assert_eq!(w.perception(), before + 1);
+}
+
+/// Checks: tampered `stat_growth` snapshots with `enabled: false` or
+/// `xp_coeff > MAX_XP_COEFF` are rejected, while an imported-style `overspent`
+/// state (`spent > total_levels`) remains valid. Why: `StatGrowth::validate`
+/// must refuse unreachable disabled/corrupt rows without breaking BN's
+/// `overspent` capture. How: edit the snapshot JSON and assert restore result.
+#[test]
+fn tampered_stat_growth_snapshot_is_rejected_and_overspent_allowed() {
+    let mut w = world(Wave::CURRENT);
+    w.enable_stat_growth(None).unwrap();
+    w.add_stat_growth_xp(400);
+    w.upgrade_stat(GrowableStat::Strength).unwrap();
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+    // enabled: false rejected.
+    let mut disabled = saved.clone();
+    disabled["training"]["stat_growth"]["enabled"] = json!(false);
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(disabled).unwrap();
+    assert!(world(Wave::CURRENT)
+        .restore_snapshot(&snap, |_| unreachable!("one zone"))
+        .is_err());
+
+    // xp_coeff > 1_000_000 rejected.
+    let mut bad_coeff = saved.clone();
+    bad_coeff["training"]["stat_growth"]["xp_coeff"] = json!(1_000_001);
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(bad_coeff).unwrap();
+    assert!(world(Wave::CURRENT)
+        .restore_snapshot(&snap, |_| unreachable!("one zone"))
+        .is_err());
+
+    // overspent (spent 2 > total_levels 1) allowed for BN import parity.
+    let mut overspent = saved;
+    overspent["training"]["stat_growth"]["dex_upgrade"] = json!(1);
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(overspent).unwrap();
+    let mut reloaded = world(Wave::CURRENT);
+    reloaded
+        .restore_snapshot(&snap, |_| unreachable!("one zone"))
+        .unwrap();
+    assert_eq!(reloaded.free_stat_points(), -1);
+}

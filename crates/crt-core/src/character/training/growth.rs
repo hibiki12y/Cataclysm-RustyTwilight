@@ -128,15 +128,13 @@ impl StatGrowth {
     }
 
     /// Validate restored `StatGrowth` bounds and invariants.
+    /// Allows `spent() > total_levels()` for imported BN `overspent` saves.
     pub fn validate(&self) -> Result<()> {
+        ensure!(self.enabled, "disabled stat growth must be omitted");
         ensure!(
             self.xp_coeff <= MAX_XP_COEFF,
             "invalid stat growth xp_coeff {}",
             self.xp_coeff
-        );
-        ensure!(
-            self.enabled || (self.kill_xp == 0 && self.spent() == 0),
-            "disabled stat growth cannot hold experience or upgrades"
         );
         Ok(())
     }

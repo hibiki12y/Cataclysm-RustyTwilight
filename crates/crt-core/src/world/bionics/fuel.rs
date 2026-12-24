@@ -19,7 +19,9 @@ impl World<'_> {
         let base = self.mutation_modifiers().strength.apply(base, limit);
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 0).min(limit);
-        let bonus = self.native_bonus(|e| e.strength) + self.relic_stat("STRENGTH", base)
+        let bonus = self.native_bonus(|e| e.strength)
+            + self.relic_stat("STRENGTH", base)
+            + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Strength))
             - self.fungal_strength_penalty();
         if !self.surgery_enabled() {
             return if bonus == 0 {

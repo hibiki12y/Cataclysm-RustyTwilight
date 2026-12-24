@@ -86,7 +86,9 @@ impl World<'_> {
                 .catalog()
                 .monster_definition(id)
                 .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
-            self.record_kill_xp(difficulty, base);
+            if credit == KillCredit::Survivor {
+                self.record_kill_xp(difficulty, base);
+            }
             #[cfg(feature = "lua")]
             if let Some(session) = self.lua_session.as_mut() {
                 session.notify_committed(crate::mods::Event::Killed(id, difficulty, base));
