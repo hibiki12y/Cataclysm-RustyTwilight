@@ -128,6 +128,12 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
     describe("bottle water", carried.contents.front());
 
     const auto spot = who.bub_pos() + point(2, 2);
+    for (const auto& p : here.points_in_radius(spot, 3)) {
+        if (p != who.bub_pos()) {
+            here.ter_set(p, ter_id("t_dirt"));
+            here.furn_set(p, furn_id("f_null"));
+        }
+    }
     auto* const veh = here.add_vehicle(vproto_id("none"), spot, 0_degrees, 0, 0);
     REQUIRE(veh != nullptr);
     const auto add_tank = [&](int x) -> int {
