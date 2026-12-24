@@ -111,9 +111,13 @@ fn build_world<'a>(
 fn a_switch_closes_no_creature_in_rock() {
     let data = temple_data();
     let rows = ["1rr.......", ".........."];
-    let mut w = build_world(&data, &rows, Point { x: 1, y: 0 }, Some(Wave::CURRENT));
-    w.spawn_monster(Point { x: 2, y: 0 }, "mon_dermatik")
-        .unwrap();
+    let start = || {
+        let mut w = build_world(&data, &rows, Point { x: 1, y: 0 }, Some(Wave::CURRENT));
+        w.spawn_monster(Point { x: 2, y: 0 }, "mon_dermatik")
+            .unwrap();
+        w
+    };
+    let mut w = start();
     assert_eq!(w.flip_temple_switch(Point { x: 0, y: 0 }).unwrap(), 1);
     let id = |x| w.map().at(Point { x, y: 0 }).unwrap().terrain.id.clone();
     assert_eq!(
@@ -121,7 +125,7 @@ fn a_switch_closes_no_creature_in_rock() {
         ("t_floor_red", "t_rock_red")
     );
     assert_ne!(w.monsters()[0].position, Point { x: 2, y: 0 });
-    let mut copy = build_world(&data, &rows, Point { x: 1, y: 0 }, Some(Wave::CURRENT));
+    let mut copy = start();
     copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
 }
