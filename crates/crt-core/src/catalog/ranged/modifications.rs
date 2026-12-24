@@ -724,6 +724,11 @@ impl Catalog {
         }
         for &kind in parts {
             let part = self.gun_mod_stats(kind).ok_or(Missing)?;
+            // BN does not check a fitted part again. A power part needs no mount.
+            if self.ups_part(weapon, kind) {
+                part.attach(&mut gun, self.definition_for_item(kind).ok_or(Missing)?);
+                continue;
+            }
             if !(part.supported
                 || advanced && part.difficult
                 || burst && part.adds_firing_modes()

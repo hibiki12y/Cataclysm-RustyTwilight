@@ -390,6 +390,7 @@ impl World<'_> {
             self.map
                 .catalog()
                 .gun_stats(weapon)
+                .or_else(|| self.ups_gun(weapon))
                 .or_else(|| self.mech_gun().map(|(_, gun)| gun))
                 .expect("gun")
                 .sight_dispersion,
@@ -508,7 +509,11 @@ impl World<'_> {
         {
             return Err(Outcome::HandsBusy);
         }
-        if weapon_id != 0 && !gun.integral() && !gun.reload_and_shoot && current.magazine.is_none()
+        if weapon_id != 0
+            && !gun.integral()
+            && !gun.reload_and_shoot
+            && current.magazine.is_none()
+            && !self.fires_power(weapon_id, gun)
         {
             return Err(Outcome::NoMagazine);
         }
@@ -533,7 +538,7 @@ impl World<'_> {
         } else {
             (0, 0)
         };
-        let stats = if weapon_id == 0 {
+        let stats = if weapon_id == 0 || self.fires_power(weapon_id, gun) {
             gun.powered_shot()
         } else {
             catalog
@@ -567,6 +572,7 @@ impl World<'_> {
         } else {
             requested.min(current.rounds / gun.ammo_to_fire)
         };
+        let shots = self.ups_shot_limit(weapon_id, shots)?;
         let mut move_cost = stats.fire_time.saturating_add(reload_cost);
         if self.burst_fire_enabled() {
             let (minimum, reduction) = gun.attack_time;

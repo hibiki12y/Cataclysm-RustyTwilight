@@ -1345,8 +1345,8 @@ impl View {
                     "Installation failed. Gun destroyed.",
                 ),
             },
+            Outcome::NoAmmo => self.shot_error(&game.world, outcome),
             Outcome::GunModBlocked(_)
-            | Outcome::NoAmmo
             | Outcome::NoMagazine
             | Outcome::MagazineFull
             | Outcome::NoGun
@@ -2136,7 +2136,7 @@ impl View {
                 lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
             }
             lines.push(if let Some(sight) = &sight {
-                self.aim_hint(sight)
+                self.aim_hint(&game.world, sight)
             } else if let Some(cursor) = session.map_cursor() {
                 self.cursor_hint(game, cursor.at, cols)
             } else if session.mode == Mode::Move {

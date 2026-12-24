@@ -42,6 +42,8 @@ mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
+#[cfg(test)]
+mod powered_tests;
 mod profile;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
@@ -1535,7 +1537,12 @@ impl World<'_> {
         {
             return WeaponStats::melee(self.item_definition(item)?, false).ok();
         }
-        if self.ranged_enabled() && self.map.catalog().gun_stats(item).is_some() {
+        let gun = self
+            .map
+            .catalog()
+            .gun_stats(item)
+            .or_else(|| self.ups_gun(item));
+        if self.ranged_enabled() && gun.is_some() {
             let def = self.item_definition(item)?;
             return WeaponStats::melee(def, def.weight_mg == 0 && def.volume_ml == 0).ok();
         }

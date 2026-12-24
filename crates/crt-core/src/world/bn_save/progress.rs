@@ -194,7 +194,10 @@ impl Progress {
         for module in input.my_bionics {
             ensure!(valid_id(&module.id), "invalid BN implant id");
             let Some(b) = data.bionic(&module.id).filter(|b| {
-                data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
+                data.bionic_support(b, Some(wave))
+                    || b.food_parasite_immune
+                    || b.taste_blocker()
+                    || ups_bionic(b, wave)
             }) else {
                 warnings.insert("Unsupported bionic modules were omitted.".into());
                 continue;
@@ -221,7 +224,9 @@ impl Progress {
             if switch && module.powered && module.charge > 0 {
                 result.startup.insert(module.id.clone());
             }
-            if module.powered && (data.surgical_switch(b) || b.taste_blocker() || switch) {
+            if module.powered
+                && (data.surgical_switch(b) || b.taste_blocker() || switch || ups_bionic(b, wave))
+            {
                 result.active.insert(module.id.clone());
             } else if module.powered || module.ammo_count != 0 {
                 warnings.insert("Some bionic activation or ammunition states were reset.".into());
@@ -443,4 +448,9 @@ impl BnSave {
             .flat_map(|p| &p.recipes)
             .map(String::as_str)
     }
+}
+
+/// The Unified Power System, which `enable_bionics` allows by the same rule.
+fn ups_bionic(b: &crate::Bionic, wave: crate::Wave) -> bool {
+    b.id == "bio_ups" && wave.reaches(crate::world::gates::ITEMS_UPS)
 }

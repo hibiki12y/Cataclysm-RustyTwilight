@@ -335,7 +335,10 @@ impl Inventory<'_> {
             self.read_battery(&row, &mut gear)?;
             return Ok(gear);
         }
-        if self.data.gun_stats(row.kind).is_some() || self.data.magazine_stats(row.kind).is_some() {
+        if self.data.gun_stats(row.kind).is_some()
+            || self.data.magazine_stats(row.kind).is_some()
+            || self.ups_row(row.kind)
+        {
             self.read_firearm(&row, &mut gear)?;
             return Ok(gear);
         }
@@ -432,6 +435,12 @@ impl Inventory<'_> {
                 );
                 continue;
             }
+            if self.data.ups_part(row.kind, kind) && self.ups_row(row.kind) {
+                let part = self.item(child, None, row.depth + 1)?;
+                mods.push(kind);
+                gear.gun_mods.push(part);
+                continue;
+            }
             if self.data.gun_stats(row.kind).is_some()
                 && self.data.gun_mod_stats(kind).is_some_and(|m| {
                     m.supported
@@ -453,6 +462,10 @@ impl Inventory<'_> {
         Ok(mods)
     }
 
+    fn ups_row(&self, kind: Item) -> bool {
+        Wave::CURRENT.reaches(gates::ITEMS_GUN_AUXILIARY_UPS) && self.data.ups_gun(kind).is_some()
+    }
+
     fn integral_part(&self, row: &Row<'_>, kind: Item) -> bool {
         self.data.integral_mods(row.kind).any(|part| part == kind)
     }
@@ -463,7 +476,12 @@ impl Inventory<'_> {
     fn read_firearm(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         let data = self.data;
         let mods = self.read_gun_mods(row, gear)?;
-        let configured = data.assembled_gun(row.kind, &mods, crate::catalog::GunModRules::Wear);
+        let rules = crate::catalog::GunModRules::Wear;
+        let configured = if self.ups_row(row.kind) {
+            data.assembled_mounted(row.kind, &mods, rules)
+        } else {
+            data.assembled_gun(row.kind, &mods, rules)
+        };
         ensure!(
             mods.is_empty() || configured.is_ok(),
             "incompatible BN gun modifications"
@@ -664,7 +682,8 @@ impl Inventory<'_> {
             unlubricated: faults.contains("fault_gun_unlubricated"),
             spent: faults.contains("fault_gun_chamber_spent"),
         };
-        if state != crate::GunCondition::default() {
+        // CRT keeps no wear for a UPS gun.
+        if state != crate::GunCondition::default() && !self.ups_row(row.kind) {
             state.validate(gun.reliability, wear::upkeep())?;
             gear.gun_condition = Some(state);
         }
