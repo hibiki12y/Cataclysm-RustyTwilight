@@ -17,6 +17,8 @@ mod dialogue_topics;
 mod fluid_network;
 #[path = "../forage.rs"]
 mod forage;
+#[path = "../interior.rs"]
+mod interior;
 #[path = "../locks.rs"]
 mod locks;
 #[path = "../loot_sorting.rs"]
