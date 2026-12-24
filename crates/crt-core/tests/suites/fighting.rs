@@ -31,6 +31,8 @@ mod contact_attacks;
 mod cover_damage;
 #[path = "../deployers.rs"]
 mod deployers;
+#[path = "../disabling_ammo.rs"]
+mod disabling_ammo;
 #[path = "../emp_machines.rs"]
 mod emp_machines;
 #[path = "../flash_and_gas.rs"]
