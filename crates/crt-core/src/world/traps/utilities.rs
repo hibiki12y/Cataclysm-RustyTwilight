@@ -270,7 +270,7 @@ impl World<'_> {
             if charges > 0 {
                 let first = !acidic && self.contents(id).is_none();
                 if self.add_liquid(id, kind, charges).is_ok() && first {
-                    self.check_funnel_water(id);
+                    self.check_funnel_water_with(id, rng.as_deref_mut());
                 }
             }
         }

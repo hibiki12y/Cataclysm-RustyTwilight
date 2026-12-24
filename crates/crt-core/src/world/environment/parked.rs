@@ -90,10 +90,23 @@ impl World<'_> {
             std::mem::replace(&mut e.here, saved)
         };
 
-        let _ = self.on_floor(zone, |w| {
+        let result = self.on_floor(zone, |w| {
             let start_sec = from / SECOND;
             let end_sec = target / SECOND;
-            let mut aged = end_sec;
+            let start_min = from / MINUTE;
+            let end_min = target / MINUTE;
+            let has_fields = w
+                .environment
+                .as_ref()
+                .is_some_and(|e| !e.here.cells.is_empty());
+            if !has_fields {
+                for minute in (start_min + 1)..=end_min {
+                    let weather = w.map.catalog().weather_at(calendar, seed, minute * MINUTE);
+                    let mut rain_rng = Random(zseed ^ 0x6675_6e6e_656c_7300 ^ minute);
+                    w.collect_rain_with(&weather, Some(&mut rain_rng));
+                }
+                return Ok(());
+            }
             for sec in (start_sec + 1)..=end_sec {
                 if fuel {
                     let has_fire = w.environment.as_ref().is_some_and(|e| {
@@ -125,7 +138,7 @@ impl World<'_> {
                             .keys()
                             .copied()
                             .collect();
-                        w.burn_second(&clock, &held, &mut aged);
+                        w.burn_second_local(&clock, &held);
                     }
                 }
                 if sec % 60 == 0 {
@@ -144,7 +157,9 @@ impl World<'_> {
         let e = self.environment.as_mut().expect("enabled");
         let updated = std::mem::replace(&mut e.here, parked_fields);
         e.parked.insert(zone.into(), updated);
-        e.parked_at.insert(zone.into(), target);
+        if result.is_ok() {
+            e.parked_at.insert(zone.into(), target);
+        }
     }
 
     /// Catch up a parked zone completely before the player enters it (bounded

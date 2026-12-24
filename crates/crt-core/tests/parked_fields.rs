@@ -164,6 +164,61 @@ fn parked_funnel_collects_rain() {
     assert_eq!(w.apply(Action::Wait), Outcome::Waited);
 }
 
+/// What: parked-zone rain collection (including the first drop entering an
+/// empty funnel container with water sources enabled) and parked fire do not
+/// mutate the active zone's `environment.rolls`, `traps.utilities.rain`, or
+/// `water_sources.rolls`.
+/// Why: acceptance criterion #4 requires parked simulation to keep the active
+/// zone's RNG streams strictly unchanged.
+/// How: compare snapshot RNG states between a world with an active fire and
+/// funnel in `"valley"` vs an empty `"valley"`, both parked while in `"other"`.
+#[test]
+fn parked_rain_and_fire_do_not_perturb_active_rng() {
+    let data = catalog();
+    let seed = 8; // Rainy hour in the checkout.
+
+    let mut plain = base_world(data, Wave::CURRENT, seed);
+    plain.enable_needs().unwrap();
+    plain.enable_food_temperature().unwrap();
+    plain.enable_water_sources(seed).unwrap();
+    plain
+        .enter_zone_at("other", Some(empty_zone(data)), p(0, 0))
+        .unwrap();
+    plain.advance_time(60 * 6000).unwrap();
+
+    let mut busy = base_world(data, Wave::CURRENT, seed);
+    busy.enable_needs().unwrap();
+    busy.enable_food_temperature().unwrap();
+    busy.enable_water_sources(seed).unwrap();
+    busy.place_field(p(2, 2), "fd_fire", 3).unwrap();
+    let jug = busy.place_single_by_id(p(1, 0), "jerrycan").unwrap();
+    let tool = busy.place_single_by_id(p(1, 0), "metal_funnel").unwrap();
+    assert!(matches!(
+        busy.apply(Action::Pickup(tool)),
+        Outcome::PickedUp(_)
+    ));
+    busy.deploy_trap(p(1, 0), tool, false).unwrap();
+    busy.enter_zone_at("other", Some(empty_zone(data)), p(0, 0))
+        .unwrap();
+    busy.advance_time(60 * 6000).unwrap();
+
+    let plain_snap = serde_json::to_value(plain.snapshot().unwrap()).unwrap();
+    let busy_snap = serde_json::to_value(busy.snapshot().unwrap()).unwrap();
+    assert_eq!(
+        busy_snap["environment"]["rolls"],
+        plain_snap["environment"]["rolls"]
+    );
+    assert_eq!(
+        busy_snap["traps"]["utilities"]["rain"],
+        plain_snap["traps"]["utilities"]["rain"]
+    );
+    assert_eq!(busy_snap["water_sources"], plain_snap["water_sources"]);
+
+    // Confirm the parked funnel actually collected rainwater during the run.
+    busy.enter_zone_at("valley", None, p(0, 0)).unwrap();
+    assert!(busy.contents(jug).is_some());
+}
+
 /// What: an earlier release wave (`0.209.0`) omits `parked_at` from snapshots
 /// and rejects a snapshot containing tampered `parked_at`.
 /// Why: released saves must stay unchanged.
