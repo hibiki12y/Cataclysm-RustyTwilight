@@ -93,6 +93,20 @@ impl World<'_> {
             .map_or(0, |d| d.time_freeze_moves)
     }
 
+    /// The shield of a BN save.
+    pub(in crate::world) fn import_shield(&mut self, stored: u64, slowed: u8) -> Result<()> {
+        let state = DefenseState {
+            ads_stored_j: stored,
+            ads_hit_timer: slowed,
+            time_freeze_moves: 0,
+        };
+        state.validate(self.wave())?;
+        if let Some(b) = &mut self.bionics {
+            b.defense = Some(state);
+        }
+        Ok(())
+    }
+
     /// Activate `bio_time_freeze` (`src/bionics.cpp:797-807`): grants moves
     /// proportional to bionic power (1 move per kJ, finite and non-negative),
     /// draining the bionic reserve to zero.

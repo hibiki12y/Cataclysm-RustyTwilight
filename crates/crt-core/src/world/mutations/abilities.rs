@@ -10,6 +10,12 @@ use std::collections::BTreeMap;
 
 const TURN: u64 = MOVES_PER_TURN as u64;
 
+/// The first payment at or after `from` of a power that pays at `due` and
+/// then every `period` turns.
+fn next_due(due: u64, from: u64, period: u64) -> u64 {
+    due + from.saturating_sub(due).div_ceil(period) * period
+}
+
 impl Mutations {
     pub(super) fn validate_powers(
         &self,
@@ -95,7 +101,43 @@ impl<'a> World<'a> {
         );
         let state = self.mutations.as_mut().expect("enabled");
         state.rules = data.mutation_power_hash()?;
-        state.powered = Some(BTreeMap::new());
+        // What a BN save left on goes on from the first turn.
+        let web = self.environment.is_some();
+        state.powered = Some(
+            state
+                .resumed
+                .keys()
+                .filter(|id| web || id.as_str() != "WEB_WEAVER")
+                .map(|id| (id.clone(), 0))
+                .collect(),
+        );
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+    /// Keep what a BN save left switched on. The powers with upkeep wait for
+    /// [`World::enable_mutation_powers`].
+    pub(in crate::world) fn import_powers(&mut self, powers: &BTreeMap<String, u32>) -> Result<()> {
+        if powers.is_empty() {
+            return Ok(());
+        }
+        let data = self.map.catalog();
+        let state = self.mutations.as_mut().context("mutation rules disabled")?;
+        for (id, &charge) in powers {
+            // The trait may have been left out of the import.
+            if !state.active.contains(id) {
+                continue;
+            }
+            match data.mutation(id).and_then(|m| m.power.as_ref()) {
+                Some(power) if power.toggle() => {
+                    let last = u64::from(power.cost.time).saturating_sub(1);
+                    state
+                        .resumed
+                        .insert(id.clone(), u64::from(charge).min(last) + 1);
+                }
+                _ => state.body_powers.resume(id),
+            }
+        }
         Ok(())
     }
     pub fn mutation_powers_enabled(&self) -> bool {
@@ -126,8 +168,12 @@ impl<'a> World<'a> {
         if interval == 0 {
             return None;
         }
-        let turns = (self.elapsed_moves / TURN) - (since / TURN);
-        Some((interval - turns % interval) * TURN - self.elapsed_moves % TURN)
+        let now = self.elapsed_moves / TURN;
+        let next = match self.mutations.as_ref()?.resumed.get(id) {
+            Some(&due) => next_due(due, now + 1, interval),
+            None => now + interval - (now - since / TURN) % interval,
+        };
+        Some((next - now) * TURN - self.elapsed_moves % TURN)
     }
     fn can_power(&self, power: &MutationPower) -> bool {
         let c = &power.cost;
@@ -227,13 +273,10 @@ impl<'a> World<'a> {
         Ok(())
     }
     fn switch_mutation(&mut self, id: &str, on: bool) {
-        let powers = self
-            .mutations
-            .as_mut()
-            .expect("enabled")
-            .powered
-            .as_mut()
-            .expect("enabled");
+        let state = self.mutations.as_mut().expect("enabled");
+        // A switch starts a new interval.
+        state.resumed.remove(id);
+        let powers = state.powered.as_mut().expect("enabled");
         if on {
             powers.insert(id.into(), self.elapsed_moves);
         } else {
@@ -286,7 +329,11 @@ impl<'a> World<'a> {
             let period = u64::from(power.cost.time);
             let mut last = end;
             if period > 0 {
-                let mut due = first + (period - (first - since) % period) % period;
+                let resumed = self.mutations.as_ref().and_then(|s| s.resumed.get(&id));
+                let mut due = match resumed {
+                    Some(&due) => next_due(due, first, period),
+                    None => first + (period - (first - since) % period) % period,
+                };
                 while due <= end {
                     if self.can_power(power) {
                         self.pay_mutation(power, true)

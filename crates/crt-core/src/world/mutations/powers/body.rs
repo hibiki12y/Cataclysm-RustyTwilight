@@ -157,6 +157,13 @@ impl BodyState {
             && self.rolls.is_none()
     }
 
+    /// A power that a BN save left switched on.
+    pub(in crate::world) fn resume(&mut self, id: &str) {
+        if BodyPower::ALL.iter().any(|p| p.id() == id) {
+            self.on.insert(id.into());
+        }
+    }
+
     pub(in crate::world) fn changes(&self) -> &[u64] {
         &self.changes
     }
