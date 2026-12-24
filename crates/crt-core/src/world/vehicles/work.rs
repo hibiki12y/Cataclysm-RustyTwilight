@@ -73,6 +73,10 @@ impl World<'_> {
     ) -> Result<VehicleReport> {
         use VehicleWork::*;
         ensure!(!self.grabbed(), "break the grab first");
+        ensure!(
+            !self.conjured_vehicle(id),
+            "a conjured vehicle cannot be worked on"
+        );
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         ensure!(
             self.hp > 0

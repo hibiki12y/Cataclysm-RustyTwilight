@@ -84,7 +84,7 @@ impl Rite {
             | Self::Explosion
             | Self::Map
             | Self::Bash
-            | Self::Vehicle(_) => None,
+            | Self::Vehicle(_) => Some(crate::world::gates::SM_SPELL_WORLD),
         }
     }
 

@@ -199,6 +199,7 @@ impl World<'_> {
             let racked = v.systems.racked.is_some() || gone;
             if let Some(item) = v.folded_item {
                 // Fire leaves the record of a burnt package.
+                let gone = gone || item == NO_PACKAGE && self.dismissed_vehicle(v.id);
                 let burnt = item == NO_PACKAGE && (self.burns_fuel() || gone);
                 ensure!(
                     (burnt || v.converts_to.is_some() || packages.remove(&item))
@@ -246,7 +247,9 @@ impl World<'_> {
                 ensure!(p.hp <= d.durability, "invalid vehicle part health");
                 if packed {
                     ensure!(
-                        (v.converts_to.is_some() || d.flags.contains("FOLDABLE"))
+                        (v.converts_to.is_some()
+                            || d.flags.contains("FOLDABLE")
+                            || self.dismissed_vehicle(v.id))
                             && map.at(at).is_some(),
                         "invalid packed part"
                     );

@@ -23,6 +23,7 @@ mod damage;
 pub use damage::BrokenPart;
 pub(in crate::world) use damage::PartShot;
 mod data;
+mod dismiss;
 mod drive;
 mod farming;
 mod faults;

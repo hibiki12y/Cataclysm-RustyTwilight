@@ -44,4 +44,5 @@ subsystems! {
     atlas: super::atlas::Atlas,
     cookers: super::settlement::processing::multicooker::Cookers,
     fluid_fixtures: super::settlement::fluid::fixtures::Fixtures,
+    conjured: super::magic::Conjured,
 }

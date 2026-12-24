@@ -23,6 +23,7 @@ use anyhow::{ensure, Context, Result};
 pub use effects::SpellStatus;
 pub(super) use progression::level_for_experience;
 pub use progression::SpellProgress;
+pub(in crate::world) use rites::Conjured;
 pub use rites::SpellReach;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -47,6 +48,12 @@ pub(super) struct Magic {
     creations: BTreeMap<u64, SpellStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terrain: BTreeMap<String, Vec<terrain::Alteration>>,
+    /// The gate that the current translocation goes to.
+    #[serde(skip)]
+    gate: Option<crate::TranslocatorLocation>,
+    /// A silent bash makes no noise.
+    #[serde(skip)]
+    quiet: bool,
 }
 
 /// The six practice options for a spell the survivor already knows.
@@ -196,6 +203,8 @@ impl<'a> World<'a> {
             allies: BTreeMap::new(),
             creations: BTreeMap::new(),
             terrain: BTreeMap::new(),
+            gate: None,
+            quiet: false,
             rolls: Random(self.combat.0 ^ 0x6d61_6769_635f_726e),
         };
         if data.spell_progression() {
@@ -703,7 +712,7 @@ impl<'a> World<'a> {
 
     fn resolve_effect(
         &mut self,
-        spell: &Spell,
+        spell: &'a Spell,
         cast: SpellPreview,
         power: i32,
         result: &mut SpellReport,

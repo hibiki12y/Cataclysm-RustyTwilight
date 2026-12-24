@@ -90,11 +90,7 @@ impl World<'_> {
             return Words::new("물이 부족합니다.", "Not enough water to wash.");
         };
         let stored = self.network_water(omt);
-        let (need, clean, regular) = (
-            litres(needed),
-            litres(stored.clean),
-            litres(stored.regular),
-        );
+        let (need, clean, regular) = (litres(needed), litres(stored.clean), litres(stored.regular));
         Words::new(
             &format!("물 {need}L 필요. 깨끗한 물 {clean}L, 물 {regular}L."),
             &format!("Need {need} L: {clean} L clean, {regular} L regular."),
