@@ -315,3 +315,105 @@ fn spell_lessons_ui_keeps_the_original_work_after_independent_study() {
         }
     }
 }
+
+/// The magic data with a MAGUS class that locks out another. No shipped
+/// class does that, so a small pack stands in for the teachers' classes.
+fn locking_data() -> &'static (Catalog, MapLibrary) {
+    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let (mut data, maps) = Catalog::load_with_start_maps(&root.join("json")).unwrap();
+        powers().load(&mut data, &root.join("json"), None).unwrap();
+        let pack = std::env::temp_dir().join(format!("crt-class-lock-{}", std::process::id()));
+        std::fs::create_dir_all(pack.join("traits")).unwrap();
+        std::fs::write(
+            pack.join("traits/classes.json"),
+            json!([{"type":"mutation","id":"MAGUS","name":"Magus","cancels":["ANIMIST"]},
+                   {"type":"mutation","id":"ANIMIST","name":"Animist"}])
+            .to_string(),
+        )
+        .unwrap();
+        data.enable_spell_teachers(&pack).unwrap();
+        std::fs::remove_dir_all(pack).unwrap();
+        (data, maps)
+    })
+}
+
+fn locking_tutor(activity: bool) -> Session<'static> {
+    imported_with_catalog(
+        CampaignRules::SpellTraining,
+        locking_data(),
+        powers(),
+        |player, npc| {
+            npc["chatbin"]["first_topic"] = json!("TALK_REFUGEE_Uyen_1");
+            npc["op_of_u"] = json!({"owed":500});
+            npc["magic"] = json!({"mana":700,"spellbook":[{"id":"phase_door","xp":0}]});
+            player["magic"] = json!({"mana":700,"spellbook":[]});
+            if activity {
+                player["activity"] = json!({
+                    "type":"ACT_TRAIN", "index":2, "name":"phase_door", "actor":null,
+                    "moves_total":1_080_000, "moves_left":21, "values":[1]
+                });
+            }
+        },
+    )
+}
+
+fn locking_reload(run: &Session<'_>) -> Session<'static> {
+    let (data, maps) = locking_data();
+    let bytes = checkpoint::encode(data, run).unwrap();
+    let copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(copy.community_info(), run.community_info());
+    copy
+}
+
+/// A lesson that makes a class asks first. N costs nothing, the open
+/// question survives a save, and the keys with Y replay to the same game.
+/// Cover a paid lesson (W) and an imported one in progress (Z).
+#[test]
+fn spell_lessons_ui_asks_before_a_class_locks_out_another() {
+    for (activity, open) in [(false, "\"w"), (true, "\"z")] {
+        let mut run = locking_tutor(activity);
+        run.replay(open).unwrap();
+        let before = crate::report(&run.mission);
+        run.key('.').unwrap();
+        assert_eq!(crate::report(&run.mission), before);
+        let info = run.community_info();
+        assert_eq!(
+            info["confirm_class"],
+            json!({"class":"Magus","locks_out":["Animist"]})
+        );
+        let mut run = locking_reload(&run);
+        panel(
+            &run,
+            &[
+                (
+                    "이 주문을 배우면 다음 클래스가 됩니다:",
+                    "Learning this spell makes you this class:",
+                ),
+                ("Magus", "Magus"),
+                ("Animist", "Animist"),
+                (
+                    "Y 배우기   N 취소 (비용 없음)",
+                    "Y learn   N cancel (no cost)",
+                ),
+            ],
+        );
+        assert!(run.key('j').is_err());
+        run.key('n').unwrap();
+        assert_eq!(crate::report(&run.mission), before);
+        assert!(run.community_info().get("confirm_class").is_none());
+        run.key('.').unwrap();
+        run.key('y').unwrap();
+        let w = &run.mission.world;
+        if activity {
+            assert!(w.has_mutation("MAGUS"));
+        } else {
+            assert_eq!(w.npc(1).unwrap().credit, 100);
+            assert!(w.pending_lesson(1).is_some());
+        }
+        let mut again = locking_tutor(activity);
+        again.replay(run.commands()).unwrap();
+        assert_eq!(crate::report(&again.mission), crate::report(&run.mission));
+    }
+}

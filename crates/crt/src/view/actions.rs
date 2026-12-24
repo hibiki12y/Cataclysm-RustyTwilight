@@ -600,6 +600,9 @@ impl Language {
                 }
                 actions
             }
+            Mode::Community if game.community.confirm => {
+                vec![('y', tr("배우기", "Learn")), ('n', tr("취소", "Cancel"))]
+            }
             Mode::Community if game.community.field => {
                 let mut actions = vec![('.', self.field_action(mission))];
                 if mission.choosing_cat_direction() {

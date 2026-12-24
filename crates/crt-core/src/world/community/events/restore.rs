@@ -73,6 +73,7 @@ impl State {
         training: Option<&crate::character::Training>,
         initial_training: Option<&crate::character::Training>,
         data: &crate::Catalog,
+        class_lessons: bool,
     ) -> Result<()> {
         ensure!(
             self.events.is_some() == c.state.events.is_some(),
@@ -191,7 +192,8 @@ impl State {
                     lesson.matches_spell_class(
                         data,
                         replay.spell_training.as_ref(),
-                        initial_training
+                        initial_training,
+                        class_lessons,
                     ),
                     "unavailable spell class"
                 );

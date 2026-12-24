@@ -97,7 +97,7 @@ fn native_spell_checks_the_same_class_conflicts_as_the_menu() {
     let data = custom_classes();
     let files = books(json!([{"id":"phase_door","xp":4881}]), json!([]));
     for (known, traits, allowed) in [
-        (false, json!([]), false),
+        (false, json!([]), true),
         (false, json!(["MAGUS"]), true),
         (true, json!(["ANIMIST"]), false),
         (true, json!(["DEFT"]), false),

@@ -139,6 +139,9 @@ pub struct CommunityMenu {
     pub input: CommunityInput,
     pub index: usize,
     typing: bool,
+    /// The lesson makes the survivor a class and waits for Y or N.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) confirm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) deal: Option<Draft>,
     #[serde(skip)]
@@ -438,6 +441,34 @@ impl CommunityMenu {
         })
     }
 
+    /// The class of the lesson that '.' would start, and what it locks out.
+    pub(crate) fn lockout<'a>(
+        &self,
+        world: &'a World,
+        npc: &Npc,
+    ) -> Option<(&'a str, Vec<&'a str>)> {
+        use CommunityInput::{PrivateLesson, Train};
+        if self.field {
+            return None;
+        }
+        if self.input == Train && world.pending_lesson(npc.id).is_some() {
+            return world.lesson_lockout(npc.id);
+        }
+        let (menu, row) = match self.deal.as_ref().and_then(|d| d.lesson) {
+            Some(row) if self.drafting(world) => {
+                let menu = Self {
+                    input: PrivateLesson,
+                    ..self.clone()
+                };
+                (menu, row)
+            }
+            _ if matches!(self.input, Train | PrivateLesson) => (self.clone(), self.index),
+            _ => return None,
+        };
+        let spell = menu.lessons(world, npc).spells.get(row)?.id;
+        world.spell_class_lockout(spell)
+    }
+
     fn len(&self, game: &Mission, npc: &Npc) -> usize {
         let world = &game.world;
         if self.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
@@ -596,6 +627,9 @@ impl CommunityMenu {
             return false;
         }
         if !self.valid_draft(world, npc) {
+            return false;
+        }
+        if self.confirm && self.lockout(world, npc).is_none() {
             return false;
         }
         let len = self.len(game, npc);
@@ -799,6 +833,20 @@ impl Session<'_> {
             self.cancel();
             return Ok(());
         }
+        // The answer to the class question confirms or drops the lesson.
+        let key = if self.community.confirm {
+            ensure!(matches!(key, 'y' | 'n' | '"'), "confirm the lesson first");
+            match key {
+                'y' => '.',
+                'n' => {
+                    self.community.confirm = false;
+                    return Ok(());
+                }
+                _ => key,
+            }
+        } else {
+            key
+        };
         if let Some(result) = self.draft_key(key) {
             return result;
         }
@@ -931,6 +979,18 @@ impl Session<'_> {
                     self.cancel();
                     return Ok(());
                 }
+                // Ask only for a lesson that can start, so that a refusal
+                // for money or a condition shows first.
+                if !menu.confirm && menu.lockout(world, npc).is_some() {
+                    let action = menu.action(&self.mission, npc)?;
+                    let mut trial = world.clone();
+                    if let Err(error) = trial.interact_npc_quest(npc.id, menu.quest_index, action) {
+                        menu.blocked = true;
+                        return Err(error);
+                    }
+                    menu.confirm = true;
+                    return Ok(());
+                }
                 if let Err(error) = self.mission.interact(menu) {
                     menu.blocked = true;
                     return Err(error);
@@ -947,6 +1007,9 @@ impl Session<'_> {
                     command.push_str(&(menu.index + 1).to_string());
                 }
                 command.push('.');
+                if menu.confirm {
+                    command.push('y');
+                }
                 self.cancel();
                 if continuing_dave && !self.mission.phase.finished() {
                     let world = &self.mission.world;
@@ -1261,6 +1324,9 @@ impl Session<'_> {
             let private = menu.private_offer(world, npc);
             if let Some(offer) = private {
                 info["private_training"] = json!(offer);
+            }
+            if let Some((class, locked)) = menu.lockout(world, npc).filter(|_| menu.confirm) {
+                info["confirm_class"] = json!({"class":class,"locks_out":locked});
             }
             if menu.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
                 let lesson = world.pending_lesson(npc.id).expect("pending");

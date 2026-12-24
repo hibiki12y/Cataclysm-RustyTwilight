@@ -296,6 +296,7 @@ impl World<'_> {
             self.training(),
             initial,
             self.map.catalog(),
+            self.in_wave(super::super::gates::NPC_CLASS_LESSON),
         )?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())
