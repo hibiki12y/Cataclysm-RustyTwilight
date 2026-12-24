@@ -135,6 +135,7 @@ impl RawVehicle {
             Some([x, y] | [x, y, 0]) => (*x, *y),
             _ => anyhow::bail!("invalid or multi-level BN vehicle pivot"),
         };
+        let engine_on = self.motion.engine_on;
         let mut result = Parked {
             identity,
             motion: self.motion,
@@ -311,7 +312,14 @@ impl RawVehicle {
                 .insert("A vehicle label without a part was omitted.".into());
         }
         let locked = result.motion.is_locked;
-        links::read(self.links, [px, py], locked, &mut result, inventory)?;
+        links::read(
+            self.links,
+            [px, py],
+            locked,
+            engine_on,
+            &mut result,
+            inventory,
+        )?;
         inventory.warnings.insert(
             "Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.".into(),
         );

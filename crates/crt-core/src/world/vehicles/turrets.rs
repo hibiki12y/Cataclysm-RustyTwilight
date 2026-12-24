@@ -11,9 +11,12 @@ use super::{
     systems::{Case, System},
     BrokenPart, Vehicle, VehiclePart, World,
 };
-use crate::{world::gates, GunStats, Item, Outcome, Point};
+use crate::{
+    fingerprint::Fingerprint, random::Random, world::gates, GunStats, Item, Outcome, Point,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::borrow::Cow;
 
 /// What one turret part keeps once it was used.
@@ -450,6 +453,88 @@ impl<'a> World<'a> {
         });
     }
 
+    /// BN `place_spawn_items`: the turrets of a new vehicle come with the
+    /// ammunition of its blueprint (`ammo`, `ammo_types`, `ammo_qty`). Each
+    /// turret draws from a stream of its own.
+    pub(super) fn stock_turrets(&mut self, ids: &[u32], seed: u64) -> Result<()> {
+        if !self.turrets_enabled() || !self.in_wave(gates::VEH_LOOT) {
+            return Ok(());
+        }
+        let data = self
+            .fleet
+            .as_ref()
+            .context("vehicles disabled")?
+            .data
+            .clone();
+        for &id in ids {
+            let v = self
+                .vehicle(id)
+                .context("missing generated vehicle")?
+                .clone();
+            let Some(prototype) = data.prototypes().get(&v.prototype) else {
+                continue;
+            };
+            for mount in &prototype.parts {
+                let chance = mount.extra.get::<u64>("ammo")?.unwrap_or(0);
+                if chance == 0 {
+                    continue;
+                }
+                let Some(at) = self
+                    .vehicle_turrets(id)
+                    .into_iter()
+                    .find(|t| v.parts[t.part].offset == mount.offset)
+                else {
+                    continue;
+                };
+                let mut hash = Fingerprint::new();
+                hash.record(&(
+                    "turret ammo",
+                    seed,
+                    &v.zone,
+                    &v.prototype,
+                    v.origin,
+                    v.facing,
+                    mount.offset,
+                ))?;
+                let mut rng = Random(hash.finish());
+                if rng.below(100) >= chance {
+                    continue;
+                }
+                let types = match mount.extra.get::<Value>("ammo_types")? {
+                    Some(Value::String(one)) => vec![one],
+                    Some(many) => serde_json::from_value(many)?,
+                    None => Vec::new(),
+                };
+                let gun = self.turret_gun(at).ok().context("no turret gun")?;
+                let chosen = if types.is_empty() {
+                    gun.stats.default_ammo.clone()
+                } else {
+                    Some(types[rng.below(types.len() as u64) as usize].clone())
+                };
+                let catalog = self.map.catalog();
+                let Some(round) = chosen.and_then(|name| catalog.item_kind(&name)) else {
+                    continue;
+                };
+                // Without a quantity BN fills the gun.
+                let count = match mount.extra.get::<[i64; 2]>("ammo_qty")? {
+                    Some([low, high]) if low >= 0 && high >= low => {
+                        (low as u64 + rng.below((high - low) as u64 + 1)).min(u16::MAX.into())
+                            as u16
+                    }
+                    _ => u16::MAX,
+                };
+                let fits = !gun.tanks
+                    && catalog
+                        .ammo_stats(round)
+                        .is_some_and(|a| gun.stats.accepts_ammo(a));
+                if fits && count > 0 {
+                    self.load_turret(at, round, count)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Put a carried gun into an unused turret, with whatever it holds.
     // Until the vehicle import (`b-vehicle-contents`) calls it.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -469,8 +554,6 @@ impl<'a> World<'a> {
     /// takes at most its capacity; a gun that uses magazines keeps the one it
     /// has, or gets its default one, or the smallest that holds `count`, else
     /// the largest. Returns the rounds that went in.
-    // Until the vehicle import (`b-vehicle-contents`) calls it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::world) fn load_turret(
         &mut self,
         at: TurretRef,

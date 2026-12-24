@@ -644,8 +644,19 @@ fn stop_for_obstacle(world: &mut World<'_>, id: u32, mut v: Vehicle, second: u64
     world.noise(origin, ALERT_NOISE, second * u64::from(MOVES_PER_TURN));
 }
 
+/// What a BN save says about the driving of one vehicle.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(in crate::world) struct BnAutopilot {
+    /// BN `is_following`: it keeps after its owner.
+    pub follow: bool,
+    /// 0 takes BN's distance for the size of the vehicle.
+    pub follow_distance: u16,
+    /// BN `cruise_velocity` with `cruise_on`, or 0.
+    pub cruise_velocity: i32,
+}
+
 /// Autopilot parameters imported from a BN save (`b-vehicle-parts`).
-#[allow(dead_code)]
 pub(in crate::world) struct ImportedAutopilot {
     pub engine_on: bool,
     pub cruise: Option<i8>,
@@ -868,8 +879,57 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Let the vehicles of a BN save go on as they drove there. BN runs a
+    /// following vehicle only while its engine runs, and cruise only under a
+    /// driver. A vehicle without what that needs stays parked.
+    pub(in crate::world) fn import_bn_autopilots(
+        &mut self,
+        saved: &[(u32, bool, BnAutopilot)],
+    ) -> Result<()> {
+        if !self.cruise_enabled() {
+            return Ok(());
+        }
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        for &(id, engine_was_on, record) in saved {
+            let Some(v) = self.vehicle(id) else {
+                continue;
+            };
+            let follow = record.follow
+                && engine_was_on
+                && v.has_autopilot(&data)
+                && v.source(&data, 2).is_some();
+            // Only the boarded vehicle has kept its engine by now.
+            let cruise = (!follow && v.engine_on && record.cruise_velocity != 0)
+                .then(|| {
+                    let catalog = self.map.catalog();
+                    v.native_speed(&data, catalog, record.cruise_velocity)
+                })
+                .filter(|&speed| speed != 0)
+                .map(|speed| speed.clamp(-2, 4));
+            if !follow && cruise.is_none() {
+                continue;
+            }
+            let engine_on = follow || v.engine_on;
+            self.import_autopilot(
+                id,
+                ImportedAutopilot {
+                    engine_on,
+                    cruise,
+                    mode: if follow {
+                        AutopilotMode::Follow
+                    } else {
+                        AutopilotMode::Off
+                    },
+                    follow_distance: record.follow_distance,
+                    patrol_zone: None,
+                    target: None,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     /// Restore autopilot state imported from a BN save (`b-vehicle-parts`).
-    #[allow(dead_code)]
     pub(in crate::world) fn import_autopilot(
         &mut self,
         id: u32,

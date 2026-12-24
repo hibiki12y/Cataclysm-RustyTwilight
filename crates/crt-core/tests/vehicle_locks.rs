@@ -10,7 +10,7 @@ use crt_core::{
     },
     work::{Target, Worker},
     Calendar, Catalog,
-    Direction::East,
+    Direction::{self, East},
     MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::json;
@@ -368,6 +368,72 @@ fn the_lockpick_job_opens_a_locked_vehicle_door() {
     });
     let opened = opened.expect("some seed opens the lock");
     assert!(opened.elapsed_moves() > locked.elapsed_moves());
+}
+
+/// What: a loud attempt at a car door rings the alarm of the car, a quiet one
+/// does not. Why: BN calls the attention of everybody only for a loud pick.
+/// How: a car of BN's data, which has an alarm and a charged battery, with a
+/// door locked through a saved game, and one run of the job for each seed.
+#[test]
+fn a_loud_pick_sets_off_the_car_alarm() {
+    let noon = Calendar::new(0, 12, 14).unwrap();
+    let cars = data().vehicle_catalog().unwrap();
+    let world = |here| {
+        let map = json!({"rows": vec![".".repeat(30); 30], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_settlement(noon).unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_senses(noon).unwrap();
+        w.enable_vehicles(cars, noon).unwrap();
+        w
+    };
+    let parked = |here| {
+        let mut w = world(here);
+        let id = w
+            .spawn_vehicle("car", Point { x: 12, y: 12 }, East, 50)
+            .unwrap();
+        (w, id)
+    };
+    let (seen, id) = parked(Point { x: 1, y: 1 });
+    let car = seen.vehicle(id).unwrap();
+    let (door, door_at, here) = car
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.part.starts_with("door"))
+        .find_map(|(i, p)| {
+            let at = car.position(p.offset)?;
+            let mut around = Direction::ALL.into_iter().filter_map(|d| at.neighbor(d));
+            let here = around.find(|&p| seen.vehicle_at(p).is_none())?;
+            Some((i, at, here))
+        })
+        .unwrap();
+    let mut snap = serde_json::to_value(parked(here).0.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["parts"][door]["systems"]["locked"] = json!(true);
+    let mut locked = world(here);
+    locked
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+    locked
+        .give_starting_item(data().item_kind("picklocks").unwrap())
+        .unwrap();
+    let mut rang = [0, 0];
+    for seed in 0..60 {
+        let mut w = locked.clone();
+        w.seed_combat(seed);
+        let order = w
+            .work_offers(Worker::Survivor, &Target::Square(door_at))
+            .into_iter()
+            .find(|o| o.job.id == "pick_lock" && o.plan.is_ok())
+            .unwrap()
+            .order;
+        w.start_work("pick_lock", order, 2_000_000).unwrap();
+        rang[usize::from(w.vehicle(id).unwrap().alarm())] += 1;
+    }
+    assert!(rang[0] > 0 && rang[1] > 0, "quiet and loud: {rang:?}");
 }
 
 /// What: the Fingerpick implant opens the locked door of a car. Why: the menu

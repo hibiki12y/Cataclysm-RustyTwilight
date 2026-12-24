@@ -371,5 +371,6 @@ impl World<'_> {
             self.fleet = Some(fleet);
         }
         self.pass_vehicle_systems(start);
+        self.settle_vehicle_grab();
     }
 }

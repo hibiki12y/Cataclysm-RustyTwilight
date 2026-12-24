@@ -70,6 +70,7 @@ mod security;
 pub(in crate::world) use security::HOTWIRE;
 pub use security::{Disarm, Hit, Security};
 mod shove;
+pub(in crate::world) use autopilot::BnAutopilot;
 pub use shove::{ShoveRefusal, VehicleGrab};
 mod stains;
 mod systems;

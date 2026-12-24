@@ -397,7 +397,13 @@ impl BnSave {
         if let Some(seats) = &mut boarding {
             seats.renumber(&moved);
         }
+        let autopilots: Vec<_> = links
+            .iter()
+            .zip(&fleet)
+            .filter_map(|((_, r), v)| Some((v.id, r.engine_on, r.autopilot?)))
+            .collect();
         w.import_bn_fleet(fleet, boarding.as_ref())?;
+        w.import_bn_autopilots(&autopilots)?;
         w.import_grid_entries();
         let cooled = !coolers.is_empty();
         w.switch_on_grid_coolers(coolers);

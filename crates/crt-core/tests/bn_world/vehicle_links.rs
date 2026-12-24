@@ -275,3 +275,58 @@ fn a_passenger_keeps_the_seat_of_a_parked_car() {
     let rider = w.npcs().find(|n| n.template == "bn_resident_2").unwrap();
     assert_eq!(rider.position, Point { x: 68, y: 64 });
 }
+
+/// A car that BN saved while it followed its owner, with the engine on.
+fn following(engine_on: bool) -> Value {
+    let mut car = vehicle(
+        8,
+        4,
+        vec![
+            frame(0, 0),
+            frame(1, 0),
+            part("seat", "seat", 0, 0),
+            part("controls", "vehicle_controls", 0, 0),
+            part("controls_electronic", "electronics_controls", 0, 0),
+            part("programmable_autopilot", "programmable_autopilot", 1, 0),
+            part("wheel_mount_medium", "wheel_mount_medium", 0, 0),
+            part("wheel_mount_medium", "wheel_mount_medium", 1, 0),
+            part("wheel", "wheel", 0, 0),
+            part("wheel", "wheel", 1, 0),
+            {
+                let mut engine = part("engine_electric", "motor", 1, 0);
+                engine["base"] = json!({"typeid":"motor"});
+                engine
+            },
+            {
+                let mut cell = part("storage_battery", "storage_battery", 0, 0);
+                cell["ammo_amount"] = json!(1000);
+                cell["base"] = json!({"typeid":"storage_battery","charges":1000,
+                    "curammo":"battery"});
+                cell
+            },
+        ],
+    );
+    car["is_following"] = json!(true);
+    car["follow_distance"] = json!(9);
+    car["engine_on"] = json!(engine_on);
+    car
+}
+
+/// BN keeps `is_following` with its distance. The import turns the autopilot
+/// on again, so the car goes on after the survivor, also after a resume. With
+/// the engine off it stays parked.
+#[test]
+fn a_following_car_from_bn_goes_on() {
+    use crt_core::vehicles::AutopilotMode;
+    for (engine_on, mode) in [(true, AutopilotMode::Follow), (false, AutopilotMode::Off)] {
+        let files = source(vec![following(engine_on)]);
+        let save = files.load().unwrap();
+        let w = game(&save);
+        assert_eq!(w.vehicle_autopilot_mode(1), mode, "{engine_on}");
+        let w = resume(&save, &w);
+        assert_eq!(w.vehicle_autopilot_mode(1), mode, "{engine_on}");
+        if engine_on {
+            assert!(w.vehicle(1).unwrap().engine_on);
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! and, with `PUSH_VEH`, shove a light vehicle aside (BN `monmove.cpp`,
 //! `bash_at`, `group_bash_skill`, `move_to` and `shove_vehicle`).
 use super::{Point, World, Zombie};
+use crate::world::vehicles::ShoveRefusal;
 use crate::{gates, random::Random, AttackReport, Combatant, DamageReport, DamageType, Distance};
 
 const TAG: u64 = 0x6d6f_6e73_7665_6869;
@@ -249,6 +250,32 @@ impl World<'_> {
                 .vehicle_at(actor.position)
                 .is_some_and(|v| v.speed != 0)
             && self.mount_has(actor.position, "BOARDABLE")
+    }
+
+    /// BN `walk_move` makes a mech shove the vehicle in its way, by the
+    /// limits of a monster of its size.
+    pub(in crate::world) fn mech_push(
+        &mut self,
+        id: u32,
+        by: (i8, i8),
+    ) -> Result<(), ShoveRefusal> {
+        let index = self.ridden_index().ok_or(ShoveRefusal::Disabled)?;
+        let actor = &self.zombies[index];
+        if !actor.has_monster_flag("PUSH_VEH") {
+            return Err(ShoveRefusal::Disabled);
+        }
+        let mass = self.shoved_mass(id).ok_or(ShoveRefusal::Blocked)?;
+        let push = self
+            .monster_definition(actor.kind)
+            .and_then(|d| Push::of(d.combat.size_penalty, mass))
+            .ok_or(ShoveRefusal::MechTooWeak)?;
+        let mut rolls = self.vehicle_rolls(index, self.elapsed_moves, 1);
+        if !self.nudge_vehicle(id, by) {
+            return Err(ShoveRefusal::Blocked);
+        }
+        self.zombies[index].charge_moves(push.moves(mass));
+        self.scratch_vehicle(id, push.percent.min(PERCENT), &mut rolls);
+        Ok(())
     }
 
     /// BN `execute_action` shoves before it moves. As in BN the monster acts

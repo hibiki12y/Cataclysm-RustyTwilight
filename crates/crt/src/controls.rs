@@ -677,6 +677,7 @@ impl<'a> Session<'a> {
             if outcome == Outcome::Blocked {
                 if let Some(message) = door_warning(&self.mission.world, action)
                     .or_else(|| seat_warning(&self.mission.world, action))
+                    .or_else(|| vehicles::grab::warning(&self.mission.world, action))
                 {
                     self.tell(message);
                 }
@@ -1290,6 +1291,10 @@ impl<'a> Session<'a> {
                 if let Some(message) = self.safe_mode.check_step(&self.mission.world) {
                     self.tell(message);
                     self.remember();
+                    return Ok(());
+                }
+                if self.mission.world.mech_would_push(direction) {
+                    self.mech_push(key, direction);
                     return Ok(());
                 }
                 Action::Step(direction)

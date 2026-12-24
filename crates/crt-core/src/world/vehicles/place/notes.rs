@@ -181,6 +181,7 @@ impl World<'_> {
             }
             fleet.state.vehicles.push(v);
         }
+        self.stock_turrets(made, seed)?;
         for &id in &cond_locks {
             self.apply_condition_lock(id, true);
         }

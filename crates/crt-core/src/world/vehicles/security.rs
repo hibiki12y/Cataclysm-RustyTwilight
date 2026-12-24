@@ -334,9 +334,8 @@ impl World<'_> {
         })
     }
 
-    /// Inner helper shared with `w-locks`: sets off a working alarm without
-    /// requiring the vehicle to be locked.
-    #[allow(dead_code)]
+    /// Sets off a working alarm without requiring the vehicle to be locked,
+    /// for a loud lock pick. BN never rings it for mere damage.
     pub(in crate::world) fn set_off_alarm(&mut self, id: u32) -> bool {
         if !self.ignition_enabled() {
             return false;
