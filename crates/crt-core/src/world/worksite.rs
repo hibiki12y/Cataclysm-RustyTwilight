@@ -10,7 +10,7 @@ pub(in crate::world) mod interior;
 mod ledge;
 pub(in crate::world) mod locks;
 mod logging;
-mod machines;
+pub(in crate::world) mod machines;
 mod marloss;
 mod payment;
 pub use payment::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};
@@ -56,4 +56,11 @@ pub(super) const JOBS: &[&Job] = &[
     &interior::PEEPHOLE,
     &interior::CURTAIN_PEEK,
     &interior::CURTAIN_TEAR,
+    &machines::NANOFAB,
+    &machines::NANOFORGE,
+    &machines::VAT_START,
+    &machines::VAT_CANCEL,
+    &machines::VAT_TAKE,
+    &machines::EGG_SACK,
+    &machines::GENOME,
 ];

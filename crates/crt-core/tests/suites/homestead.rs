@@ -25,6 +25,8 @@ mod locks;
 mod loot_sorting;
 #[path = "../machine_payment.rs"]
 mod machine_payment;
+#[path = "../machines.rs"]
+mod machines;
 #[path = "../metal_cutting.rs"]
 mod metal_cutting;
 #[path = "../monster_vehicles.rs"]
