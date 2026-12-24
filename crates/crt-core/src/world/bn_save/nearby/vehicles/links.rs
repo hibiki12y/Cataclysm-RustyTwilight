@@ -2,7 +2,10 @@
 //! `world::vehicles::links`.
 use super::super::{Abs, Nearby};
 use super::{Inventory, Parked, Point};
-use crate::world::{loot_zones::LootZone, vehicles::VehicleLinks};
+use crate::world::{
+    loot_zones::LootZone,
+    vehicles::{BnAutopilot, VehicleLinks},
+};
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::Value;
@@ -32,6 +35,11 @@ pub(super) struct Raw {
     summon_time_limit: Option<i64>,
     zones: Vec<Value>,
     other_tow_point: Option<Abs>,
+    is_following: bool,
+    follow_distance: Option<i64>,
+    /// BN writes `true` for a new vehicle.
+    cruise_on: Option<bool>,
+    cruise_velocity: i32,
 }
 
 /// The members of BN `vehicle_part` that only this module reads.
@@ -62,12 +70,29 @@ pub(super) fn read(
     raw: Raw,
     [px, py]: [i16; 2],
     locked: bool,
+    engine_on: bool,
     parked: &mut Parked,
     inventory: &mut Inventory<'_>,
 ) -> Result<()> {
     parked.links.alarm = raw.is_alarm_on;
     parked.links.locked = locked;
     parked.links.summon = raw.summon_time_limit;
+    let cruise_velocity = if raw.cruise_on.unwrap_or(true) {
+        raw.cruise_velocity
+    } else {
+        0
+    };
+    if raw.is_following || cruise_velocity != 0 {
+        parked.links.engine_on = engine_on;
+        parked.links.autopilot = Some(BnAutopilot {
+            follow: raw.is_following,
+            follow_distance: raw
+                .follow_distance
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or(0),
+            cruise_velocity,
+        });
+    }
     parked.tow_point = raw.other_tow_point.filter(|&p| p != [0; 3]);
     if raw.zones.is_empty() {
         return Ok(());
