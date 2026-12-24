@@ -345,7 +345,10 @@ impl World<'_> {
             let id = towed.id;
             *self.vehicle_mut(id) = towed;
         }
+        let old_zone = self.active_zone().to_owned();
         self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
+        self.carry_harnessed_crossing(&old_zone, &mut next)?;
+        *self.vehicle_mut(v.id) = next.clone();
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);
         if let Some((name, seed, world_seed)) = population {

@@ -210,14 +210,19 @@ fn within_reach(world: &World<'_>, vehicle_id: u32, dest: crate::Point) -> bool 
         <= 1
 }
 
-fn carry_harnessed(
-    world: &mut World<'_>,
-    vehicle: &mut Vehicle,
-    _ride: &mut Ride<'_>,
-    step: Step,
-) -> Result<()> {
-    if step == Step::Crossing {
-        let mut crossed = Vec::new();
+impl World<'_> {
+    /// Move every animal hitched to `vehicle` from `old_zone` into the active
+    /// destination zone using `lifecycle.migrate`, keeping `world.zombies`
+    /// sorted by `spawn_index` (matching `world/mounts/travel.rs`).
+    pub(super) fn carry_harnessed_crossing(
+        &mut self,
+        old_zone: &str,
+        vehicle: &mut Vehicle,
+    ) -> Result<()> {
+        if !self.in_wave(gates::VEH_HARNESS) {
+            return Ok(());
+        }
+        let dest_zone = self.active_zone().to_owned();
         for idx in 0..vehicle.parts.len() {
             let (old_spawn, hp, offset) = {
                 let part = &vehicle.parts[idx];
@@ -233,41 +238,47 @@ fn carry_harnessed(
             let Some(dest) = vehicle.position(offset) else {
                 continue;
             };
-            if let Some(animal) = world
-                .zombies
-                .iter_mut()
-                .find(|m| m.spawn_index == old_spawn && m.hp > 0)
-            {
-                animal.position = dest;
-                continue;
-            }
-            let mut found = None;
-            for parked in world.zones.parked.values_mut() {
-                if let Some(pos) = parked
+            let found = self.zones.parked.get_mut(old_zone).and_then(|parked| {
+                let pos = parked
                     .monsters
                     .iter()
-                    .position(|m| m.spawn_index == old_spawn && m.hp > 0)
-                {
-                    found = Some(std::sync::Arc::make_mut(parked).monsters.swap_remove(pos));
-                    break;
-                }
-            }
-            if let Some(mut animal) = found {
-                let next_spawn = world
-                    .zombies
-                    .iter()
-                    .map(|m| m.spawn_index)
-                    .max()
-                    .map_or(old_spawn, |m| m.saturating_add(1));
-                animal.spawn_index = next_spawn;
-                animal.position = dest;
-                vehicle.parts[idx].systems.harness = Some(next_spawn);
-                crossed.push(animal);
-            } else {
+                    .position(|m| m.spawn_index == old_spawn && m.hp > 0)?;
+                Some(std::sync::Arc::make_mut(parked).monsters.swap_remove(pos))
+            });
+            let Some(mut animal) = found else {
                 vehicle.parts[idx].systems.harness = None;
-            }
+                continue;
+            };
+            self.lifecycle
+                .as_mut()
+                .context("missing migration state")?
+                .migrate(old_zone, &dest_zone, &mut animal);
+            let slot = animal.spawn_index;
+            let place = self.zombies.partition_point(|m| m.spawn_index < slot);
+            ensure!(
+                !self
+                    .zombies
+                    .get(place)
+                    .is_some_and(|m| m.spawn_index == slot),
+                "occupied animal slot {slot}"
+            );
+            animal.position = dest;
+            self.zombies.insert(place, animal);
+            vehicle.parts[idx].systems.harness = Some(slot);
         }
-        world.zombies.extend(crossed);
+        Ok(())
+    }
+}
+
+fn carry_harnessed(
+    world: &mut World<'_>,
+    vehicle: &mut Vehicle,
+    _ride: &mut Ride<'_>,
+    step: Step,
+) -> Result<()> {
+    if step == Step::Crossing {
+        // Handled explicitly in `transfer_vehicle` via `carry_harnessed_crossing`
+        // with the exact departed zone id.
         return Ok(());
     }
     let moves: Vec<(usize, crate::Point)> = vehicle
