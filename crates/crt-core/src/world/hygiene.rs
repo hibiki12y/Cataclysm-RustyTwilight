@@ -171,6 +171,11 @@ fn choose_water(
     source: Source,
     needed: u32,
 ) -> Option<&'static str> {
+    if source == Source::Fixture {
+        if let Some(omt) = world.wash_network(pos) {
+            return world.network_wash_liquid(omt, needed);
+        }
+    }
     if available_liquid(world, pos, source, "water_clean") >= needed {
         Some("water_clean")
     } else if available_liquid(world, pos, source, "water") >= needed {
@@ -191,6 +196,11 @@ fn drain_tank_part(part: &mut crate::world::vehicles::VehiclePart, amount: u32) 
 }
 
 fn drain_liquid(world: &mut World<'_>, pos: Point, source: Source, liquid: &str, mut amount: u32) {
+    if source == Source::Fixture {
+        if let Some(omt) = world.wash_network(pos) {
+            return world.drain_wash_network(omt, liquid, amount);
+        }
+    }
     match source {
         Source::Vehicle => {
             let Some(vehicle_id) = world.vehicle_at(pos).map(|v| v.id) else {
@@ -233,6 +243,9 @@ fn drain_liquid(world: &mut World<'_>, pos: Point, source: Source, liquid: &str,
 }
 
 fn available_power(world: &World<'_>, pos: Point, source: Source) -> u32 {
+    if source == Source::Fixture && world.wash_network(pos).is_some() {
+        return world.wash_grid_kj(pos);
+    }
     match source {
         Source::Vehicle => {
             let Some(vehicle) = world.vehicle_at(pos) else {
@@ -253,6 +266,11 @@ fn available_power(world: &World<'_>, pos: Point, source: Source) -> u32 {
 }
 
 fn drain_power(world: &mut World<'_>, pos: Point, source: Source, mut amount: u32) {
+    if source == Source::Fixture && world.wash_network(pos).is_some() {
+        // `wash_start` has checked the energy.
+        let _ = world.draw_wash_grid(pos, amount);
+        return;
+    }
     match source {
         Source::Vehicle => {
             let Some(vehicle_id) = world.vehicle_at(pos).map(|v| v.id) else {
@@ -428,7 +446,7 @@ fn wash_plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
         ));
     }
     if choose_water(world, world.player, source, mode.water_charges()).is_none() {
-        return Err(Words::new("물이 부족합니다.", "Not enough water to wash."));
+        return Err(world.wash_water_shortage(world.player, mode.water_charges()));
     }
     if warm && available_power(world, world.player, source) < mode.power_cost() {
         return Err(Words::new(
