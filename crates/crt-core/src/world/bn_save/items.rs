@@ -48,6 +48,8 @@ pub(super) struct Inventory<'a> {
     pub(super) native_world: bool,
     /// Whether `gates::ANIMAL_CARRIER_IMPORT` allows non-quest animal carriers.
     pub(super) carriers_enabled: bool,
+    /// Whether `gates::B_ACTIVE_TOOLS` imports running tools and non-food timers.
+    pub(super) active_tools_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,

@@ -1492,6 +1492,7 @@ mod named_tests {
             data: data(),
             native_world: true,
             carriers_enabled: false,
+            active_tools_enabled: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,

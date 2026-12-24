@@ -57,6 +57,12 @@ impl NativeStates {
         states.filter_map(|(&id, state)| state.running.map(|_| id))
     }
 
+    /// The ids of items with a remaining non-food timer, in order.
+    pub(super) fn ids_with_counter(&self) -> impl Iterator<Item = u64> + '_ {
+        let states = self.0.iter();
+        states.filter_map(|(&id, state)| state.counter.map(|_| id))
+    }
+
     pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
         self.0.insert(id, Arc::new(state));
     }

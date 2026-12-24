@@ -1,0 +1,171 @@
+//! Running tools and non-food timers imported from BN saves
+//! (`tests/rusty_twilight/active_tool_test.cpp`): active tools keep their
+//! running state and remaining charges, non-food `item_counter` timers count
+//! down from their saved value and end once, and unsupported active tools
+//! preserve their state with a warning naming the tool.
+
+use super::*;
+use crt_core::{Action, Outcome};
+
+fn save_with_pack(pack: Value) -> BnSave {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid": "backpack"}]);
+        s["player"]["inv"] = pack;
+    });
+    files.load().unwrap()
+}
+
+fn one(w: &World, kind: &str) -> u64 {
+    let found: Vec<_> = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == kind)
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(found.len(), 1, "{kind}: {found:?}");
+    found[0]
+}
+
+fn snapshot_json(w: &World) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn resume(save: &BnSave, w: &World) -> World<'static> {
+    let mut next = layered(save);
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(snapshot_json(&next), snapshot_json(w));
+    next
+}
+
+/// Checks that imported running tools (`flashlight_on` with a battery cell and
+/// `torch_lit` with `turns_active`) keep their running state and remaining
+/// charge, survive snapshot round-trip, and drain over time.
+#[test]
+fn running_tools_import_active_with_charges_and_ticks() {
+    let pack = json!([
+        {
+            "typeid": "flashlight_on",
+            "active": true,
+            "contents": [
+                { "typeid": "light_battery_cell", "charges": 100 }
+            ]
+        },
+        {
+            "typeid": "torch_lit",
+            "active": true,
+            "charges": 5,
+            "turns_active": 7
+        }
+    ]);
+    let save = save_with_pack(pack);
+    let mut w = layered(&save);
+    let flash = one(&w, "flashlight_on");
+    let torch = one(&w, "torch_lit");
+    assert!(w.tool_running(flash), "flashlight_on should import running");
+    assert!(w.tool_running(torch), "torch_lit should import running");
+    assert_eq!(w.running_charges(flash), Some(100));
+    assert_eq!(w.running_charges(torch), Some(5));
+    assert_eq!(w.item_state(torch).and_then(|s| s.running), Some(7));
+
+    let again = resume(&save, &w);
+    assert!(again.tool_running(flash));
+    assert!(again.tool_running(torch));
+
+    // Advance 20 seconds: torch (turns_per_charge 20, turns_active 7) hits 27 > 20 and spends 1 charge.
+    for _ in 0..20 {
+        assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    }
+    assert_eq!(w.running_charges(torch), Some(4));
+}
+
+/// Checks that imported non-food `item_counter` timers count down from their
+/// saved remaining seconds, survive snapshot round-trip, and clear once on
+/// expiry.
+#[test]
+fn non_food_timer_counts_down_and_ends_once() {
+    let pack = json!([
+        {
+            "typeid": "towel_wet",
+            "active": true,
+            "item_counter": 5
+        },
+        {
+            "typeid": "cig_lit",
+            "active": true,
+            "item_counter": 12
+        }
+    ]);
+    let save = save_with_pack(pack);
+    let mut w = layered(&save);
+    let towel = one(&w, "towel_wet");
+    let cig = one(&w, "cig_lit");
+    assert_eq!(w.item_counter(towel), Some(5));
+    assert_eq!(w.item_counter(cig), Some(12));
+
+    for _ in 0..3 {
+        assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    }
+    assert_eq!(w.item_counter(towel), Some(2));
+    assert_eq!(w.item_counter(cig), Some(9));
+    let again = resume(&save, &w);
+    assert_eq!(again.item_counter(towel), Some(2));
+    assert_eq!(again.item_counter(cig), Some(9));
+
+    for _ in 0..4 {
+        assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    }
+    assert_eq!(w.item_counter(towel), None);
+    assert!(
+        w.item_state(towel).is_none(),
+        "empty item state must be dropped after timer expiry"
+    );
+    assert_eq!(w.item_counter(cig), Some(5));
+}
+
+/// Checks that active tools without a CRT rule preserve their state and record
+/// a warning containing the tool's name.
+#[test]
+fn unsupported_active_tool_preserves_state_and_warns_by_name() {
+    let pack = json!([
+        {
+            "typeid": "radio_on",
+            "active": true,
+            "contents": [
+                { "typeid": "light_battery_cell", "charges": 50 }
+            ]
+        },
+        {
+            "typeid": "noise_emitter_on",
+            "active": true,
+            "contents": [
+                { "typeid": "light_battery_cell", "charges": 50 }
+            ]
+        }
+    ]);
+    let save = save_with_pack(pack);
+    let warnings = save
+        .warnings()
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        warnings.contains("radio"),
+        "expected warning naming radio: {warnings}"
+    );
+    assert!(
+        warnings.contains("noise emitter"),
+        "expected warning naming noise emitter: {warnings}"
+    );
+    let w = layered(&save);
+    assert_eq!(
+        w.item_id(w.instance(one(&w, "radio_on")).unwrap().kind),
+        "radio_on"
+    );
+    assert_eq!(
+        w.item_id(w.instance(one(&w, "noise_emitter_on")).unwrap().kind),
+        "noise_emitter_on"
+    );
+}
