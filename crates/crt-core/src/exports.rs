@@ -370,6 +370,8 @@ pub use crate::world::TransferPlace;
 pub use crate::world::TransferReport;
 pub use crate::world::TransferStays;
 pub use crate::world::TransferWhat;
+pub use crate::world::Translocator;
+pub use crate::world::TranslocatorLocation;
 pub use crate::world::TrapBlock;
 pub use crate::world::TrapChoice;
 pub use crate::world::TrapEffect;

@@ -29,4 +29,5 @@ subsystems! {
     broken_weapon: super::items::Breakage,
     haul: super::items::Haul,
     diet: super::consumption::history::History,
+    translocators: super::translocation::Translocators,
 }
