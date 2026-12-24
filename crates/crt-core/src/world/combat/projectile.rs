@@ -690,20 +690,32 @@ impl World<'_> {
         if let Some(slot) = slot {
             let i = self.monster_index(slot).expect("struck monster");
             let hp = self.zombies[i].hp;
+            let origin = (!report.retaliation)
+                .then(|| {
+                    super::reactions::HitOrigin::from_attacker(
+                        self,
+                        &report.attacker,
+                        report.trajectory.as_ref().map(|t| t.origin),
+                    )
+                })
+                .flatten();
             let passed = self.resolve_creature_damage(i, report, impact);
-            if kind == Some(SpitSap) {
-                if let Some(m) = self
-                    .zombies
-                    .get_mut(i)
-                    .filter(|m| m.spawn_index == slot && m.hp < hp)
-                {
-                    let duration = u64::from(hp - m.hp) * u64::from(MOVES_PER_TURN);
+            let dealt = if let Some(m) = self.zombies.get_mut(i).filter(|m| m.spawn_index == slot) {
+                let dealt = u32::from(hp.saturating_sub(m.hp));
+                if kind == Some(SpitSap) && dealt > 0 {
+                    let duration = u64::from(dealt) * u64::from(MOVES_PER_TURN);
                     m.timers.sap_until = m
                         .sap_until()
                         .max(now)
                         .saturating_add(duration)
                         .min(now.saturating_add(1800 * u64::from(MOVES_PER_TURN)));
                 }
+                dealt
+            } else {
+                0
+            };
+            if let Some(origin) = origin {
+                self.monster_hit_reaction(slot, origin, dealt, true, now);
             }
             return Some(passed);
         }
