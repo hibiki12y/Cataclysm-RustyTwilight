@@ -10,9 +10,16 @@ STAGES = ("visions", "struck", "beside_wasp")
 def checkpoint_monsters(stage):
     world = json.loads(stage.slot.read_bytes())["game"]["state"]["world"]
     monsters = []
-    for zone in world.get("zones", {}).values():
+    for zone in world.get("zones", []):
         monsters.extend(zone.get("monsters", []))
     return monsters
+
+
+def monster_id(monster):
+    kind = monster.get("kind")
+    if isinstance(kind, dict):
+        return kind.get("id")
+    return kind
 
 
 def verify(stage):
@@ -25,6 +32,6 @@ def verify(stage):
         check(stage.report.get("kills", 0) == 0, f"{name}: hallucination must not add kill count")
     elif name == "beside_wasp":
         check(
-            any(m.get("kind") == "mon_wasp" for m in monsters),
+            any(monster_id(m) == "mon_wasp" for m in monsters),
             f"{name}: expected mon_wasp alongside hallucination",
         )
