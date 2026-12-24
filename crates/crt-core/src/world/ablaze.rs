@@ -66,17 +66,12 @@ impl World<'_> {
 
     /// BN `Creature::deal_damage_handle_type`, `DT_HEAT`: a hot blow sets the
     /// part alight with a chance of the damage in a hundred, for 1 to 3 s.
-    pub fn maybe_ignite_from_heat(
+    fn maybe_ignite_from_heat(
         &mut self,
         part: BodyPart,
-        heat_damage: u32,
-        seed: u64,
+        damage: u32,
+        rolls: &mut Random,
     ) -> Result<bool> {
-        self.check_ablaze_wave()?;
-        self.ignite_by_heat(part, heat_damage, &mut Random(seed))
-    }
-
-    fn ignite_by_heat(&mut self, part: BodyPart, damage: u32, rolls: &mut Random) -> Result<bool> {
         // BN rng( 0, 100 ) has both ends.
         if damage == 0 || rolls.below(101) >= u64::from(damage) {
             return Ok(false);
@@ -99,10 +94,10 @@ impl World<'_> {
         }
         let dealt = u32::from(dealt);
         let lit = if let Some(rolls) = rolls {
-            self.ignite_by_heat(part, dealt, rolls)
+            self.maybe_ignite_from_heat(part, dealt, rolls)
         } else {
             let mut rolls = self.combat_state().armor;
-            let lit = self.ignite_by_heat(part, dealt, &mut rolls);
+            let lit = self.maybe_ignite_from_heat(part, dealt, &mut rolls);
             self.combat_state().armor = rolls;
             lit
         };
@@ -279,36 +274,6 @@ impl World<'_> {
             }
         }
         Ok(cleared)
-    }
-
-    /// Burn the outermost worn garment covering `part` after `heat_damage >= 1`,
-    /// as a hot blow does on its way through the armor. Returns the turns of
-    /// fuel that it gave off, which also set the part alight.
-    pub fn burn_outer_clothing(&mut self, part: BodyPart, heat_damage: u32) -> Result<u32> {
-        self.check_ablaze_wave()?;
-        if heat_damage == 0 {
-            return Ok(0);
-        }
-        let shield = self.shield_side();
-        let mut layers: Vec<_> = self
-            .worn_armor_ids()
-            .filter_map(|id| {
-                let kind = self.instance(id)?.kind;
-                let layer = self.armor_profile(kind)?.layer;
-                self.armor_stats(kind)
-                    .is_some_and(|a| a.covers_on(part, shield))
-                    .then_some((id, kind, layer))
-            })
-            .collect();
-        self.sort_by_worn_order(&mut layers, |&(id, _, layer)| (id, layer));
-        let Some(&(id, kind, _)) = layers.last() else {
-            return Ok(0);
-        };
-        let mut rolls = self.combat_state().armor;
-        let burnt = self.burn_garment(id, kind, &mut rolls);
-        self.combat_state().armor = rolls;
-        self.catch_fire(part, burnt.fuel);
-        Ok(burnt.fuel)
     }
 }
 
