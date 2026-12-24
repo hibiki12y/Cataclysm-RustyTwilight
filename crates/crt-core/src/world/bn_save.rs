@@ -844,7 +844,7 @@ impl BnSave {
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())
                         && item.robot.as_ref().map_or(true, |r| save.native_robot_items
-                            && depth == 0
+                            && (depth == 0 || save.in_wave(super::gates::ROBOT_CONTAINED_ITEMS))
                             && r.valid()
                             && item.damage.is_none()
                             && item.container.is_none()

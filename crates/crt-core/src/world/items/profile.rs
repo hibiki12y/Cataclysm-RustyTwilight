@@ -514,7 +514,7 @@ impl Outfit {
             // rules. BnSave::validate and the snapshot then require them.
             ensure!(
                 (world.robot_item_state_enabled() || world.items.native_inventory)
-                    && depth == 0
+                    && (depth == 0 || world.in_wave(crate::gates::ROBOT_CONTAINED_ITEMS))
                     && gear.count == 1
                     && gear.container.is_none()
                     && gear.damage.is_none()

@@ -856,6 +856,11 @@ impl World<'_> {
                 !self.tool_running(child.object.id),
                 "a running tool cannot be inside another item"
             );
+            ensure!(
+                child.object.robot.is_none() || self.in_wave(crate::gates::ROBOT_CONTAINED_ITEMS),
+                "robot item inside container needs wave {}",
+                crate::gates::ROBOT_CONTAINED_ITEMS
+            );
             // A nested item is not in the pocket.
             self.items
                 .quantities

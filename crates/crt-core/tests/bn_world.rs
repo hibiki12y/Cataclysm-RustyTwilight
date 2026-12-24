@@ -114,6 +114,8 @@ mod native_work;
 mod native_zones;
 #[path = "bn_world/private_training.rs"]
 mod private_training;
+#[path = "bn_world/robot_containers.rs"]
+mod robot_containers;
 #[path = "bn_world/spell_teachers.rs"]
 mod spell_teachers;
 #[path = "bn_world/stat_range.rs"]
