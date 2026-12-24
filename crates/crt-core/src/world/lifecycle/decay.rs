@@ -75,11 +75,18 @@ impl Corpse {
         }
     }
 
-    pub(super) fn validate_age(&self, now: u64, rots: bool, temperature: bool) -> Result<()> {
+    pub(super) fn validate_age(
+        &self,
+        now: u64,
+        rots: bool,
+        temperature: bool,
+        rots_from: u64,
+    ) -> Result<()> {
         ensure!(self.died_at <= now, "future death");
         let exact = self.exact_age().unwrap_or(u128::from(self.rot_remainder));
         let hottest = crate::FoodStorage::Ambient.at(41., false).rot_per_hour;
-        let most = |rate| self.most_rot(self.died_at, now, rate);
+        let from = self.died_at.max(rots_from);
+        let most = |rate| self.most_rot(from, now, rate);
         ensure!(
             rots == self.age_seconds.is_some()
                 && (rots || self.rot_remainder == 0)

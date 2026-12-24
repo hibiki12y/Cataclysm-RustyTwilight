@@ -309,11 +309,24 @@ impl World<'_> {
                     }),
                     "invalid water in a corpse"
                 );
+                ensure!(
+                    c.burnt == 0
+                        || (self.zombify_corpses_enabled()
+                            && def.map_or(true, |d| {
+                                u64::from(c.burnt) < (d.volume_ml / 250).max(1) * 3
+                            })),
+                    "invalid burn damage in a corpse"
+                );
                 let rots = s.decay_rules.is_some()
                     && def.is_some_and(|d| initial.map.catalog().corpse_shelf_seconds(d) > 0);
                 // Actors stop at paused_at, but a parked body keeps aging
                 // with the global weather clock until the save is taken.
-                c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
+                c.validate_age(
+                    self.elapsed_moves,
+                    rots,
+                    self.food_temperature_enabled(),
+                    f.rots_from,
+                )?;
                 let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));
                 c.check_damage(s.yield_rules.is_some(), nogib)?;
                 ensure!(

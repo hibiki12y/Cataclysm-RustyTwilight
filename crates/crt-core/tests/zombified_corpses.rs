@@ -187,3 +187,78 @@ fn older_wave_keeps_zombify_and_burn_disabled() {
     let json = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     assert!(!json.to_string().contains("\"burnt\""));
 }
+
+/// Snapshot round-trips preserve partial `burnt` and accept `SCORCHED` on a
+/// pulped corpse, while rejecting tampered `burnt` on earlier waves or
+/// `burnt >= 3 * legacy_volume` on the current wave.
+#[test]
+fn burnt_snapshot_round_trip_and_tamper_rejection() {
+    let fresh = fresh_yard(Wave::CURRENT);
+    let mut partial = fresh.clone();
+    kill_feral(&mut partial);
+    let zone = partial.active_zone().to_owned();
+    let slot = partial.corpses().next().unwrap().slot;
+    assert_eq!(
+        partial.burn_corpse(&zone, slot, 30).unwrap(),
+        BurnResult::Unchanged
+    );
+    let snap = partial.snapshot().unwrap();
+    let mut restored = fresh.clone();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.corpses().next().unwrap().burnt, 30);
+
+    // Tampered `burnt >= 3 * legacy_volume` (750) is rejected.
+    let mut raw = serde_json::to_value(&snap).unwrap();
+    for v in raw["lifecycle"]["zones"][&zone]["changed"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        if v.get("remains").is_some_and(|r| !r.is_null()) {
+            v["remains"]["burnt"] = json!(750);
+        }
+    }
+    let bad: crt_core::WorldSnapshot = serde_json::from_value(raw).unwrap();
+    let mut target = fresh.clone();
+    assert!(target.restore_snapshot(&bad, |_| unreachable!()).is_err());
+
+    // `SCORCHED` on a pulped corpse round-trips cleanly.
+    let mut pulped = fresh.clone();
+    kill_feral(&mut pulped);
+    let pslot = pulped.corpses().next().unwrap().slot;
+    pulped.pulp_corpse(pslot).unwrap();
+    assert_eq!(
+        pulped.burn_corpse(&zone, pslot, 60).unwrap(),
+        BurnResult::Turned
+    );
+    let psnap = pulped.snapshot().unwrap();
+    let mut prestored = fresh;
+    prestored
+        .restore_snapshot(&psnap, |_| unreachable!())
+        .unwrap();
+    let c = prestored.corpses().next().unwrap();
+    assert_eq!(c.monster, "scorched");
+    assert!(c.pulped);
+
+    // Earlier wave (`0.209.0`) rejects any non-zero `burnt`.
+    let old_fresh = fresh_yard(older());
+    let mut old = old_fresh.clone();
+    kill_feral(&mut old);
+    let mut old_raw = serde_json::to_value(old.snapshot().unwrap()).unwrap();
+    for v in old_raw["lifecycle"]["zones"][&zone]["changed"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        if v.get("remains").is_some_and(|r| !r.is_null()) {
+            v["remains"]["burnt"] = json!(10);
+        }
+    }
+    let old_bad: crt_core::WorldSnapshot = serde_json::from_value(old_raw).unwrap();
+    let mut old_target = old_fresh;
+    assert!(old_target
+        .restore_snapshot(&old_bad, |_| unreachable!())
+        .is_err());
+}
