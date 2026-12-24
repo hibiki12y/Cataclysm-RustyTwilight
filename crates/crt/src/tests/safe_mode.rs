@@ -191,6 +191,13 @@ fn safe_mode_panel_wave_gate_persistence_and_layout() {
         .and_then(|bytes| checkpoint::decode_with_maps(&bytes, data, maps))
         .is_err());
 
+    // Reject non-empty safe_mode tampered into an earlier-wave (Mission::new) save.
+    let mut old_json: Value = serde_json::from_slice(&encode(&old)).unwrap();
+    old_json["game"]["state"]["safe_mode"] = json!({ "enabled": true });
+    assert!(checkpoint::signed(old_json)
+        .and_then(|bytes| checkpoint::decode_with_maps(&bytes, data, maps))
+        .is_err());
+
     // Delete the rule and clear ignored entries.
     restored
         .safe_mode
@@ -207,4 +214,94 @@ fn safe_mode_panel_wave_gate_persistence_and_layout() {
     assert!(restored.safe_mode.rules.is_empty());
     // Ensure a Mission constructed directly still builds cleanly.
     let _ = Mission::new(data).unwrap();
+}
+
+/// Checks that ignored enemies are keyed by stable `spawn_index` rather than
+/// their vector offset: killing the first of two same-named zombies must not
+/// silence safe mode for the second.
+#[test]
+fn safe_mode_ignores_by_spawn_index_not_vector_offset() {
+    let (data, _) = checkout();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": [".......", ".......", "......."],
+        "fill_ter": "t_floor"
+    }))
+    .unwrap();
+    let mut world = crt_core::World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world
+        .spawn_zombie(
+            Point { x: 2, y: 1 },
+            ZombieStats {
+                hp: 1,
+                speed: 100,
+                vision_night: 10,
+                melee_dice: 1,
+                melee_dice_sides: 1,
+                attack_cost: 100,
+            },
+        )
+        .unwrap();
+    world
+        .spawn_zombie(
+            Point { x: 4, y: 1 },
+            ZombieStats {
+                hp: 20,
+                speed: 100,
+                vision_night: 10,
+                melee_dice: 1,
+                melee_dice_sides: 2,
+                attack_cost: 100,
+            },
+        )
+        .unwrap();
+    let mut session = new_game();
+    session.mission.world = world;
+    let first_spawn = session.mission.world.monsters()[0].spawn_index();
+    let second_spawn = session.mission.world.monsters()[1].spawn_index();
+    assert_ne!(first_spawn, second_spawn);
+
+    session.safe_mode.enabled = true;
+    // First move blocks on zombie 0 and records its spawn_index.
+    let before = session.mission.world.elapsed_moves();
+    session.key('d').unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), before);
+    assert_eq!(session.safe_mode.ignored.len(), 1);
+    assert_eq!(
+        session.safe_mode.ignored.iter().next().unwrap().index,
+        first_spawn
+    );
+
+    // Kill the first zombie directly so the second shifts into vector index 0
+    // before safe mode has seen it.
+    for _ in 0..8 {
+        if session
+            .mission
+            .world
+            .monsters()
+            .iter()
+            .all(|m| m.spawn_index() != first_spawn || m.hp == 0)
+        {
+            break;
+        }
+        session
+            .mission
+            .world
+            .apply(crt_core::Action::Step(crt_core::Direction::East));
+    }
+    assert_eq!(session.mission.world.monsters().len(), 1);
+    assert_eq!(
+        session.mission.world.monsters()[0].spawn_index(),
+        second_spawn
+    );
+
+    // Even at vector index 0, the second zombie still triggers safe mode.
+    let before_second = session.mission.world.elapsed_moves();
+    session.key('d').unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), before_second);
+    assert!(session
+        .safe_mode
+        .ignored
+        .iter()
+        .any(|entry| entry.index == second_spawn));
 }

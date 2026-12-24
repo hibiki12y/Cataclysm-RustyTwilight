@@ -597,6 +597,11 @@ impl MissionState {
         session.announced = self.notice.clone();
         session.notice = self.notice.clone().map(Notice::Kept);
         session.history = self.messages.restore(now)?;
+        ensure!(
+            self.safe_mode.is_empty()
+                || session.mission.world.in_wave(crt_core::gates::UI_SAFE_MODE),
+            "safe mode requires newer rules"
+        );
         session.safe_mode = self.safe_mode.restore()?;
         session.restore_commands(&saved.actions, self.committed)
     }

@@ -210,6 +210,11 @@ impl Monster<'_> {
     pub fn death_loot(&self) -> &[(Item, u16)] {
         &self.loot
     }
+
+    /// Stable spawn slot on this map, unaffected when earlier monsters leave.
+    pub fn spawn_index(&self) -> usize {
+        self.spawn_index
+    }
 }
 
 fn proximity(p: Point, origin: Point) -> (u16, u32, u16, u16) {

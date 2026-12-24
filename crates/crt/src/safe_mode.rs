@@ -277,7 +277,7 @@ impl SafeMode {
         }
         let zone = world.active_zone();
         let player = world.player();
-        for (index, monster) in world.monsters().iter().enumerate() {
+        for monster in world.monsters() {
             if monster.hp == 0 || !world.can_see(monster.position) {
                 continue;
             }
@@ -291,7 +291,7 @@ impl SafeMode {
             let key = IgnoredMonster {
                 zone: zone.to_owned(),
                 name: name.to_owned(),
-                index,
+                index: monster.spawn_index(),
             };
             if self.ignored.contains(&key) {
                 continue;
