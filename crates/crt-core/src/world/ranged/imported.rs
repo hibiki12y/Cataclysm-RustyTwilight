@@ -28,6 +28,14 @@ impl Catalog {
 }
 
 impl World<'_> {
+    /// The blast of a lit item in this campaign, with that of its payload.
+    fn lit_blast(&self, item: Item) -> Option<ExplosionStats> {
+        match self.payload_tool(item) {
+            Some(tool) if self.map.catalog().lit_payload(item) => Some(tool.preview()),
+            _ => self.map.catalog().lit_explosive(item),
+        }
+    }
+
     /// The blast of this tool, with the seconds that are left on a burning
     /// fuse in place of the fuse of a new one.
     pub fn charge_stats(&self, id: u64) -> Option<ExplosionStats> {
@@ -79,7 +87,7 @@ impl World<'_> {
             .filter(|&(id, _)| !self.fuse_burning(id))
             .filter_map(|(id, fuse)| {
                 let item = self.instance(id)?;
-                let blast = self.map.catalog().lit_explosive(item.kind)?;
+                let blast = self.lit_blast(item.kind)?;
                 Some((item, ExplosionStats { fuse, ..blast }))
             })
             .collect();
@@ -197,7 +205,7 @@ impl World<'_> {
         self.in_wave(2)
             && fuse > 0
             && known
-            && self.map.catalog().lit_explosive(item)
+            && self.lit_blast(item)
                 == Some(ExplosionStats {
                     fuse: 0,
                     ..bomb.stats

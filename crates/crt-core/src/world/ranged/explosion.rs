@@ -246,7 +246,7 @@ impl World<'_> {
         }
     }
 
-    fn detonate_tool(
+    pub(super) fn detonate_tool(
         &mut self,
         id: &str,
         at: Point,
@@ -254,6 +254,15 @@ impl World<'_> {
         now: u64,
         on_ground: bool,
     ) {
+        // Two bombs of one kind on one square draw their own cloud.
+        let bomb = super::flash::Bomb {
+            source: super::flash::BombSource::Survivor,
+            salt: self.active_explosives().len() as u64,
+            on_ground,
+        };
+        if self.detonate_payload(id, at, bomb, now) {
+            return;
+        }
         let catalog = self.map.catalog();
         let pulse = catalog
             .item_kind(id)
