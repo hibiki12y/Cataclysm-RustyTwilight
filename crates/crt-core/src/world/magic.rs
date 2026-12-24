@@ -463,7 +463,12 @@ impl<'a> World<'a> {
                 self.senses_enabled() && (spell.targets.contains("ground") || target == self.player)
             }
             SpellEffect::Rite => {
-                self.in_wave(crate::gates::SM_SPELL_BODY) && self.spell_accepts(spell, target)
+                spell
+                    .rite
+                    .as_ref()
+                    .and_then(crate::Rite::since)
+                    .is_some_and(|wave| self.in_wave(wave))
+                    && self.spell_accepts(spell, target)
             }
         };
         ensure!(valid, "invalid target for {id}");

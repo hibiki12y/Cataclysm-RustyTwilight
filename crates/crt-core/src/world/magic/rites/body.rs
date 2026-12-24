@@ -66,7 +66,10 @@ impl World<'_> {
             }
             Rite::Morale(kind) => {
                 for &at in cells {
-                    if matches!(self.occupant(at), Some(Occupant::Caster)) && duration_seconds > 0 {
+                    if matches!(self.occupant(at), Some(Occupant::Caster))
+                        && self.elapsed_moves > 0
+                        && duration_seconds > 0
+                    {
                         let gain = MoraleGain {
                             kind,
                             subject: MoraleSubject::None,
@@ -76,7 +79,7 @@ impl World<'_> {
                             fades: duration_seconds / 10,
                             capped: false,
                         };
-                        let _ = self.add_morale(&gain);
+                        self.add_morale(&gain)?;
                     }
                 }
             }
@@ -86,7 +89,7 @@ impl World<'_> {
                     Flash {
                         spares_survivor: *spares_caster,
                     },
-                    0,
+                    self.elapsed_moves,
                     self.elapsed_moves,
                 );
             }
@@ -94,7 +97,8 @@ impl World<'_> {
                 for &at in cells {
                     if let Some(Occupant::Monster(index)) = self.occupant(at) {
                         let m = &mut self.zombies[index];
-                        if m.attitude(self.player) != MonsterAttitude::Friend
+                        if m.hp > 0
+                            && m.attitude(self.player) != MonsterAttitude::Friend
                             && i32::from(m.hp) <= power
                         {
                             m.timers.friendly_until =

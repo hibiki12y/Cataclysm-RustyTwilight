@@ -174,6 +174,31 @@ fn charm_monster_respects_hp_persists_and_expires() {
         resumed.monsters()[0].attitude(HOME),
         MonsterAttitude::Friend
     );
+
+    // Tampered snapshot with an unbounded friendly_until is rejected.
+    fn tamper_friendly_until(v: &mut Value, target: u64) -> bool {
+        match v {
+            Value::Object(map) => {
+                if map.contains_key("friendly_until") {
+                    map.insert("friendly_until".to_owned(), json!(target));
+                    return true;
+                }
+                map.values_mut()
+                    .any(|child| tamper_friendly_until(child, target))
+            }
+            Value::Array(items) => items
+                .iter_mut()
+                .any(|child| tamper_friendly_until(child, target)),
+            _ => false,
+        }
+    }
+    let mut tampered: Value = serde_json::to_value(&snap).unwrap();
+    assert!(tamper_friendly_until(&mut tampered, u64::MAX));
+    let parsed: crt_core::WorldSnapshot = serde_json::from_value(tampered).unwrap();
+    let mut fresh = world(Wave::CURRENT);
+    fresh.enable_monster_tactics().unwrap();
+    fresh.spawn_monster(FOE, "mon_zombie").unwrap();
+    assert!(fresh.restore_snapshot(&parsed, |_| unreachable!()).is_err());
 }
 
 /// `mod_moves` changes a monster's move credit, `morale` adds a morale entry,
@@ -184,9 +209,22 @@ fn mod_moves_morale_vomit_and_flashbang_work() {
     let mut w = world(Wave::CURRENT);
     w.enable_monster_tactics().unwrap();
     w.spawn_monster(FOE, "mon_zombie").unwrap();
+    let before_json: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let credit_before = before_json["zones"][0]["actors"][0]["credit"]
+        .as_u64()
+        .unwrap_or(0);
     w.cast_spell("test_moves", FOE).unwrap();
+    let after_json: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let credit_after = after_json["zones"][0]["actors"][0]["credit"]
+        .as_u64()
+        .unwrap_or(0);
+    assert_eq!(credit_after, credit_before.saturating_sub(200));
+    w.advance_time(MOVES_PER_TURN).unwrap();
     w.cast_spell("test_morale", HOME).unwrap();
+    let stomach_before = w.needs().unwrap().stomach_kcal;
     w.cast_spell("test_vomit", HOME).unwrap();
+    assert!(w.needs().unwrap().stomach_kcal <= stomach_before);
+    assert_eq!(w.needs().unwrap().stomach_kcal, 0);
     w.cast_spell("test_flash", FOE).unwrap();
 }
 
@@ -196,5 +234,7 @@ fn mutate_uses_existing_progression_rules() {
     let mut w = world(Wave::CURRENT);
     w.enable_mutations(&[]).unwrap();
     w.enable_mutation_progression().unwrap();
+    assert_eq!(w.mutations().count(), 0);
     w.cast_spell("test_mutate", HOME).unwrap();
+    assert!(w.mutations().count() > 0);
 }
