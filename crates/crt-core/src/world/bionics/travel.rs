@@ -42,7 +42,10 @@ impl World<'_> {
             "cannot run this bionic"
         );
         ensure!(self.has_bionic("bio_teleport"), "missing bio_teleport");
-        ensure!(!self.is_riding(), "cannot teleport while mounted");
+        ensure!(
+            !self.is_riding() && self.boarded_vehicle().is_none(),
+            "cannot teleport while mounted or in a vehicle"
+        );
         let b = self
             .map
             .catalog()
@@ -102,6 +105,10 @@ impl World<'_> {
         ensure!(
             self.has_bionic("bio_probability_travel"),
             "missing bio_probability_travel"
+        );
+        ensure!(
+            !self.is_riding() && self.boarded_vehicle().is_none(),
+            "cannot phase while mounted or in a vehicle"
         );
         let b = self
             .map

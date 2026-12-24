@@ -194,6 +194,39 @@ fn teleport_and_probability_travel_respect_obstacles_and_power() {
         .all(|m| m.position != tp || m.attitude(tp) == MonsterAttitude::Friend));
 }
 
+/// Both `bio_teleport` and `bio_probability_travel` refuse while the
+/// survivor is riding a mount or boarded in a vehicle without spending power.
+#[test]
+fn teleport_and_probability_travel_refuse_while_boarded() {
+    let mut rows = vec!["........................."; 15];
+    rows[7] = "..........###............";
+    let mut w = yard(&rows, Point { x: 9, y: 7 }, &[]);
+    w.enable_vehicles(catalog().vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    w.enable_bionics(
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_teleport",
+            "bio_probability_travel",
+        ],
+        600_000,
+    )
+    .unwrap();
+    w.spawn_vehicle("bicycle", Point { x: 9, y: 8 }, Direction::East, 100)
+        .unwrap();
+    w.apply(Action::Step(Direction::South));
+    w.vehicle_action(1, crt_core::vehicles::VehicleAction::Board)
+        .unwrap();
+
+    let before = (w.player(), w.bionic_power_j());
+    assert!(w.bionic_teleport().is_err());
+    assert!(w.probability_travel(Direction::East).is_err());
+    assert_eq!((w.player(), w.bionic_power_j()), before);
+    assert!(w.boarded_vehicle().is_some());
+}
+
 /// `bio_magnet` pulls iron/steel items within range 10, leaves non-metallic
 /// and out-of-range items alone, and preserves exact item IDs and counts.
 #[test]
