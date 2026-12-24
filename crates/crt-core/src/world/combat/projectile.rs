@@ -43,6 +43,7 @@ struct Shot<'a> {
     error: f64,
     size: f64,
     defender: Target,
+    retaliation: bool,
 }
 
 impl Shot<'_> {
@@ -232,6 +233,7 @@ impl World<'_> {
             error,
             size,
             defender,
+            retaliation: false,
         }
     }
 
@@ -293,6 +295,35 @@ impl World<'_> {
         ordinal: u16,
         now: u64,
     ) {
+        self.fire_at_inner(index, defender, gun, round, ordinal, now, false, 0);
+    }
+
+    /// Fire a `RETURN_FIRE` blind shot marked as `retaliation` so it cannot
+    /// recursively trigger another monster's `RETURN_FIRE`.
+    pub(in crate::world) fn fire_retaliation(
+        &mut self,
+        index: usize,
+        defender: Target,
+        gun: &Firearm,
+        round: &Round,
+        now: u64,
+        extra_dispersion: u16,
+    ) {
+        self.fire_at_inner(index, defender, gun, round, 0, now, true, extra_dispersion);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fire_at_inner(
+        &mut self,
+        index: usize,
+        defender: Target,
+        gun: &Firearm,
+        round: &Round,
+        ordinal: u16,
+        now: u64,
+        retaliation: bool,
+        extra_dispersion: u16,
+    ) {
         let Some(aim) = self.target_square(defender) else {
             return;
         };
@@ -301,9 +332,11 @@ impl World<'_> {
         let friendly = actor.attitude(self.player) == crate::MonsterAttitude::Friend;
         let size = self.defender_size(defender);
         let weather = self.weather().map_or(0., |w| f64::from(w.ranged_penalty));
+        let mut shot_stats = round.shot.clone();
+        shot_stats.dispersion = shot_stats.dispersion.saturating_add(extra_dispersion);
         let delta = crate::world::ranged::flight::gun_deviation(
             gun,
-            &round.shot,
+            &shot_stats,
             ordinal,
             weather,
             &mut self.combat_state().rolls,
@@ -325,6 +358,7 @@ impl World<'_> {
                 error,
                 size,
                 defender,
+                retaliation,
             },
             now,
         );
@@ -361,6 +395,7 @@ impl World<'_> {
         );
         report.source = AttackSource::Projectile;
         report.result = HitResult::Miss;
+        report.retaliation = shot.retaliation;
         report.unseen_attacker = self.attacker_unseen(shot.origin);
         report.defender = self.combatant(shot.defender);
         let mounted = self
@@ -849,6 +884,7 @@ mod tests {
                 error: 10.0,
                 size: 1.0,
                 defender: Target::Player,
+                retaliation: false,
             };
             let path = AttackPath {
                 gun: None,

@@ -12,6 +12,8 @@ use crate::{world::gates, MonsterAttitude, Point, World};
 const REVENGE_RANGE: u16 = 40;
 /// Alert sound volume emitted when a monster engages return fire.
 const RETURN_FIRE_VOLUME: u8 = 80;
+/// Blind-fire dispersion added by BN `mdefense::return_fire`.
+const BLIND_FIRE_DISPERSION: u16 = 150;
 
 /// Describes the attacker that struck a monster, for `special_when_hit` reactions.
 #[derive(Clone, Copy, Debug)]
@@ -135,7 +137,7 @@ impl World<'_> {
         }
         self.zombies[index].set_ammunition(updated);
         self.monster_noise(kind, actor_pos, RETURN_FIRE_VOLUME, now);
-        self.fire_at(index, defender, gun, round, 0, now);
+        self.fire_retaliation(index, defender, gun, round, now, BLIND_FIRE_DISPERSION);
     }
 
     /// BN `mdefense::revenge_aggro`: rally friendly allies within 40 squares
@@ -210,7 +212,13 @@ mod tests {
                     {"type":"MONSTER","id":"mon_commander","name":"commander","default_faction":"zombie","speed":100,"hp":50,"aggression":10,"morale":20,"special_when_hit":["REVENGE_AGGRO",100]},
                     {"type":"MONSTER","id":"mon_ally","name":"ally","default_faction":"zombie","speed":100,"hp":50,"aggression":0,"morale":0},
                     {"type":"MONSTER","id":"mon_other","name":"other","default_faction":"robot","speed":100,"hp":50,"aggression":0,"morale":0},
-                    {"type":"MONSTER","id":"mon_turret_rf","name":"rf turret","default_faction":"bot","speed":100,"hp":50,"special_when_hit":["RETURN_FIRE",100]}
+                    {"type":"MONSTER","id":"mon_turret_rf","name":"rf turret","default_faction":"bot","speed":100,"hp":50,"vision_day":0,"vision_night":0,"special_when_hit":["RETURN_FIRE",100],"starting_ammo":{"9mm":5},"special_attacks":[{"type":"gun","cooldown":1,"gun_type":"rf_gun","ammo_type":["9mm"],"move_cost":150,"ranges":[[0,16,"SINGLE"]]}]},
+                    {"type":"MONSTER","id":"mon_turret_rf_seen","name":"rf turret seen","default_faction":"bot","speed":100,"hp":50,"vision_day":20,"vision_night":20,"flags":["SEES"],"special_when_hit":["RETURN_FIRE",100],"starting_ammo":{"9mm":5},"special_attacks":[{"type":"gun","cooldown":1,"gun_type":"rf_gun","ammo_type":["9mm"],"move_cost":150,"ranges":[[0,16,"SINGLE"]]}]},
+                    {"type":"ammunition_type","id":"9mm","name":"9mm","default":"9mm"},
+                    {"type":"GUN","id":"rf_gun","name":"rf gun","skill":"pistol","ammo":"9mm","clip_size":10,"range":16,"dispersion":10,"recoil":30,"reload":80,"weight":"1 kg","volume":"1 L"},
+                    {"type":"AMMO","id":"9mm","name":"9mm","ammo_type":"9mm","range":16,"damage":{"damage_type":"bullet","amount":10},"dispersion":10,"recoil":120,"count":10,"weight":"10 g","volume":"10 ml"},
+                    {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,"autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h","base_wind_season_variation":100,"temperature_noise_amplitude":0,"temperature_daily_amplitude":0,"weather_types":["clear"]},
+                    {"type":"weather_type","id":"clear","precip":"none"}
                 ])
                 .to_string(),
             )
@@ -316,5 +324,116 @@ mod tests {
         let ally_kind = w.zombies[ally_idx].kind;
         let ally_def = w.monster_definition(ally_kind).unwrap();
         assert_eq!(w.zombies[ally_idx].anger_and_morale(ally_def), (0, 0));
+    }
+
+    fn gun_world() -> World<'static> {
+        let mut w = world(Wave::CURRENT, &["........"]);
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        let calendar = crate::Calendar::new(0, 12, 14).unwrap();
+        w.enable_environment(calendar, 1).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_animal_mounts(175).unwrap();
+        w
+    }
+
+    /// `RETURN_FIRE` spends 1 round, emits volume-80 alert noise, marks the
+    /// attack `retaliation == true` so two `RETURN_FIRE` monsters never recurse
+    /// into each other, and skips when seen, zero damage, or dead.
+    #[test]
+    fn return_fire_shoots_back_without_recursion_and_respects_sight_and_damage() {
+        let mut w = gun_world();
+        w.spawn_monster(TARGET, "mon_turret_rf").unwrap();
+        let turret = w.zombies.last().unwrap().spawn_index;
+        let origin = HitOrigin {
+            at: HERE,
+            is_player: true,
+            target: Some(Target::Player),
+        };
+
+        // Zero damage does not return fire.
+        w.monster_hit_reaction(turret, origin, 0, true, 0);
+        let idx = w.monster_index(turret).unwrap();
+        assert_eq!(w.zombies[idx].ammunition().get("9mm").copied(), Some(5));
+
+        // Damaging shot from unseen attacker returns fire once with retaliation = true.
+        let idx = w.monster_index(turret).unwrap();
+        let firearms = w.firearms(&w.zombies[idx]);
+        let ammo_before = w.zombies[idx].ammunition().into_owned();
+        let sees = w.sees_actor_at(&w.zombies[idx], origin.at, 100, 0);
+        w.monster_hit_reaction(turret, origin, 5, true, 0);
+        let idx = w.monster_index(turret).unwrap();
+        let def = w.monster_definition(w.zombies[idx].kind).unwrap();
+        let gun_kind = data().item_kind("rf_gun");
+        let gun_stats = gun_kind.and_then(|k| data().gun_stats(k));
+        let ammo_kind = data().item_kind("9mm");
+        let shot = gun_stats
+            .zip(ammo_kind)
+            .and_then(|(g, a)| data().configured_shot(g, a, 16));
+        assert_eq!(
+            w.zombies[idx].ammunition().get("9mm").copied(),
+            Some(4),
+            "firearms={} def_guns={} gun_stats={} shot={} ammo={ammo_before:?} sees={sees}",
+            firearms.len(),
+            def.guns.len(),
+            gun_stats.is_some(),
+            shot.is_some(),
+        );
+        let last = w
+            .combat_state()
+            .report
+            .as_ref()
+            .unwrap()
+            .attacks
+            .last()
+            .unwrap();
+        assert!(last.retaliation);
+
+        // Seen attacker does not trigger return fire.
+        w.spawn_monster(Point { x: 5, y: 0 }, "mon_turret_rf_seen")
+            .unwrap();
+        let seen = w.zombies.last().unwrap().spawn_index;
+        w.monster_hit_reaction(seen, origin, 5, true, 0);
+        let seen_idx = w.monster_index(seen).unwrap();
+        assert_eq!(
+            w.zombies[seen_idx].ammunition().get("9mm").copied(),
+            Some(5)
+        );
+
+        // Dead monster does not trigger return fire.
+        w.monster_hit_reaction(9999, origin, 5, true, 0);
+
+        // Two unseen RETURN_FIRE monsters shooting each other do not recurse.
+        let mut duel = gun_world();
+        duel.spawn_monster(Point { x: 1, y: 0 }, "mon_turret_rf")
+            .unwrap();
+        let a = duel.zombies.last().unwrap().spawn_index;
+        duel.spawn_monster(Point { x: 6, y: 0 }, "mon_turret_rf")
+            .unwrap();
+        let b = duel.zombies.last().unwrap().spawn_index;
+        let from_b = HitOrigin {
+            at: Point { x: 6, y: 0 },
+            is_player: false,
+            target: Some(Target::Monster(b)),
+        };
+        duel.monster_hit_reaction(a, from_b, 5, true, 0);
+        let a_idx = duel.monster_index(a).unwrap();
+        let b_idx = duel.monster_index(b).unwrap();
+        assert_eq!(
+            duel.zombies[a_idx].ammunition().get("9mm").copied(),
+            Some(4)
+        );
+        assert_eq!(
+            duel.zombies[b_idx].ammunition().get("9mm").copied(),
+            Some(5)
+        );
     }
 }
