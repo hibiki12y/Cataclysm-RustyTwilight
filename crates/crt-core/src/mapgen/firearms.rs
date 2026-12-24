@@ -8,6 +8,7 @@ pub struct FoundFirearm {
     pub(crate) modifiers: Vec<GunModifier>,
 }
 
+#[derive(Clone)]
 pub(super) struct Loot {
     pub(super) id: String,
     pub(super) count: u32,
