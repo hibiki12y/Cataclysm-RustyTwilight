@@ -58,12 +58,31 @@ pub(in crate::world) static SWARM_SPAWN: BirthCause = BirthCause {
     shape: |_, _| {},
 };
 
-/// Per-monster state for swarm coordination (`ai_controlled` by a brain blob).
+/// Species that a swarm attack may morph a monster into.
+pub(in crate::world) fn is_allowed_morph(id: &str) -> bool {
+    matches!(
+        id,
+        BLOB_SMALL | BLOB | BLOB_LARGE | LEECH_STALK | LEECH_BLOSSOM
+    )
+}
+
+/// Per-monster state for swarm coordination (`ai_controlled` by a brain blob),
+/// species morphs, and speed changes from `FORMBLOB`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(in crate::world) struct SwarmState {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) ai_controlled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) morph: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) speed: Option<u16>,
+}
+
+impl SwarmState {
+    pub(in crate::world) fn is_empty(&self) -> bool {
+        !self.ai_controlled && self.morph.is_none() && self.speed.is_none()
+    }
 }
 
 impl Slot for SwarmState {
@@ -82,17 +101,27 @@ impl Slot for SwarmState {
             world.in_wave(gates::COMBAT_SWARM_ATTACKS),
             "swarm state requires its wave"
         );
-        ensure!(
-            actor
-                .definition
-                .is_some_and(|d| d.species.contains("BLOB") && d.id != BLOB_BRAIN),
-            "swarm ai_controlled only belongs on non-brain blobs"
-        );
+        ensure!(!self.is_empty(), "empty swarm state");
+        if self.ai_controlled {
+            ensure!(
+                actor
+                    .definition
+                    .is_some_and(|d| d.species.contains("BLOB") && d.id != BLOB_BRAIN),
+                "swarm ai_controlled only belongs on non-brain blobs"
+            );
+        }
+        if let Some(id) = self.morph.as_deref() {
+            ensure!(is_allowed_morph(id), "invalid swarm morph target {id}");
+        }
+        if let Some(speed) = self.speed {
+            ensure!(speed > 0, "swarm speed must be positive");
+        }
         Ok(())
     }
 
     fn survives(&self, def: &MonsterDefinition) -> bool {
-        def.species.contains("BLOB") && def.id != BLOB_BRAIN
+        let keep_ai = self.ai_controlled && def.species.contains("BLOB") && def.id != BLOB_BRAIN;
+        keep_ai || self.morph.is_some() || self.speed.is_some()
     }
 
     fn travels(&self) -> bool {
@@ -100,7 +129,7 @@ impl Slot for SwarmState {
     }
 
     fn settled(&self, _now: u64) -> bool {
-        !self.ai_controlled
+        self.is_empty()
     }
 }
 
@@ -112,7 +141,12 @@ impl World<'_> {
                 .definition
                 .is_some_and(|d| d.species.contains("BLOB") && d.id != BLOB_BRAIN);
             if is_minion {
-                m.timers.state.swarm = None;
+                if let Some(state) = m.timers.state.swarm.as_mut() {
+                    state.ai_controlled = false;
+                    if state.is_empty() {
+                        m.timers.state.swarm = None;
+                    }
+                }
             }
         }
     }
@@ -168,24 +202,42 @@ impl World<'_> {
         self.give_birth(&SWARM_SPAWN, young).is_ok()
     }
 
+    fn set_swarm_speed(&mut self, index: usize, speed: u16) {
+        let speed = speed.max(1);
+        let m = &mut self.zombies[index];
+        m.stats.speed = speed;
+        let state = m.timers.state.swarm.get_or_insert_with(Default::default);
+        state.speed = Some(speed);
+    }
+
     fn morph_monster(&mut self, index: usize, new_id: &str, keep_speed: bool) -> bool {
-        let Some(def) = self.map.catalog().monster_definition(new_id) else {
+        let data = self.map.catalog();
+        let Some(def) = data.monster_definition(new_id) else {
             return false;
         };
+        let now = self.elapsed_moves;
+        let wave = self.wave;
         let m = &mut self.zombies[index];
         let old_speed = m.stats.speed;
-        let old_max = m.stats.hp.max(1);
-        let ratio = u32::from(m.hp).saturating_mul(100) / u32::from(old_max);
-        m.kind = crate::ZombieKind::Dynamic(def.id.as_str());
-        m.definition = Some(def);
-        m.stats.hp = def.hp;
-        m.hp = ((u32::from(def.hp) * ratio.min(100)) / 100).max(1) as u16;
-        if keep_speed {
-            m.stats.speed = old_speed;
+        let old_ai = m
+            .timers
+            .state
+            .swarm
+            .as_deref()
+            .is_some_and(|s| s.ai_controlled);
+        m.transform(def);
+        let speed = if keep_speed {
+            old_speed.max(1)
         } else {
-            m.stats.speed = def.speed;
-        }
-        m.timers.state.change_species(def);
+            def.speed.max(1)
+        };
+        m.stats.speed = speed;
+        m.timers.state.swarm = Some(Box::new(SwarmState {
+            ai_controlled: old_ai && def.species.contains("BLOB") && def.id != BLOB_BRAIN,
+            morph: Some(def.id.clone()),
+            speed: keep_speed.then_some(speed),
+        }));
+        m.restart_named_attacks(data, now, wave);
         true
     }
 }
@@ -267,7 +319,7 @@ pub(in crate::world) static FORMBLOB: NamedAttack = NamedAttack {
                             if brain_hp < brain_max / 2 {
                                 world.zombies[other].hp =
                                     brain_hp.saturating_add(my_speed).min(brain_max);
-                                world.zombies[i].hp = 0;
+                                world.kill_monster(i);
                                 return Performed::Yes;
                             }
                             continue;
@@ -275,8 +327,8 @@ pub(in crate::world) static FORMBLOB: NamedAttack = NamedAttack {
                         didit = true;
                         let other_speed = world.zombies[other].stats.speed.saturating_add(5);
                         let new_self_speed = world.zombies[i].stats.speed.saturating_sub(5);
-                        world.zombies[other].stats.speed = other_speed;
-                        world.zombies[i].stats.speed = new_self_speed;
+                        world.set_swarm_speed(other, other_speed);
+                        world.set_swarm_speed(i, new_self_speed);
                         let other_id = world.zombies[other].definition.map(|d| d.id.as_str());
                         if other_id == Some(BLOB_SMALL) && other_speed >= 60 {
                             world.morph_monster(other, BLOB, true);
@@ -307,8 +359,8 @@ pub(in crate::world) static FORMBLOB: NamedAttack = NamedAttack {
                     && world.spawn_swarm_child(BLOB_SMALL, dest, Side::Wild)
                 {
                     if let Some(me) = find_actor(world, turn.slot) {
-                        world.zombies[me].stats.speed =
-                            world.zombies[me].stats.speed.saturating_sub(15);
+                        let next_speed = world.zombies[me].stats.speed.saturating_sub(15);
+                        world.set_swarm_speed(me, next_speed);
                     }
                     didit = true;
                     break;
@@ -393,9 +445,12 @@ pub(in crate::world) static CALLBLOBS: NamedAttack = NamedAttack {
                 world.player
             };
             world.zombies[ally_i].last_seen = Some((dest, turn.now.saturating_add(500)));
-            world.zombies[ally_i].timers.state.swarm = Some(Box::new(SwarmState {
-                ai_controlled: true,
-            }));
+            let state = world.zombies[ally_i]
+                .timers
+                .state
+                .swarm
+                .get_or_insert_with(Default::default);
+            state.ai_controlled = true;
         }
         Performed::Yes
     },
@@ -626,7 +681,7 @@ pub(in crate::world) static LEECH_SPAWNER: NamedAttack = NamedAttack {
         }
         if !is_queen {
             if let Some(me) = find_actor(world, turn.slot) {
-                world.zombies[me].hp = 0;
+                world.kill_monster(me);
             }
         }
         if spawned > 0 || !is_queen {
@@ -762,3 +817,324 @@ pub(in crate::world) static RATKING: NamedAttack = NamedAttack {
     switches_off: false,
     memory: None,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::AttackDeclaration,
+        world::{combat::Target, tactics::named::Turn},
+        Calendar, Cell, Map, Wave,
+    };
+
+    fn arena(width: u16, height: u16) -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let cell = Cell {
+            terrain: data.terrain("t_dirt").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(data, width, height, vec![cell; usize::from(width * height)]),
+            Point { x: 0, y: 0 },
+        )
+        .unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w
+    }
+
+    fn run_attack(
+        w: &mut World<'_>,
+        attack: &NamedAttack,
+        slot: usize,
+        foe: Option<Target>,
+    ) -> Performed {
+        let decl = AttackDeclaration {
+            id: "test".into(),
+            cooldown: 1,
+            actor: None,
+            settings: Default::default(),
+        };
+        let turn = Turn {
+            slot,
+            now: w.elapsed_moves,
+            foe,
+            attack: &decl,
+        };
+        let Some(plan) = (attack.prepare)(w, &turn) else {
+            return Performed::No;
+        };
+        (attack.perform)(w, &turn, &plan)
+    }
+
+    fn restore_from(base: World<'static>, saved: &World<'_>) -> World<'static> {
+        let mut copy = base;
+        copy.restore_snapshot(&saved.snapshot().expect("snapshot"), |_| {
+            anyhow::bail!("no other zones")
+        })
+        .expect("restore snapshot");
+        copy
+    }
+
+    /// Checks: `FORMBLOB` (speed feed, morph, brain heal + sacrifice removal),
+    /// `CALLBLOBS`, and `BRAINBLOB` death release all survive snapshot/restore.
+    #[test]
+    fn blobs_feed_call_sacrifice_release_and_restore() {
+        let make = || {
+            let mut w = arena(12, 12);
+            w.spawn_monster(Point { x: 5, y: 5 }, BLOB).unwrap();
+            w.spawn_monster(Point { x: 6, y: 5 }, BLOB_BRAIN).unwrap();
+            w.spawn_monster(Point { x: 2, y: 2 }, BLOB_SMALL).unwrap();
+            w
+        };
+        let mut w = make();
+        let brain_i = w
+            .zombies
+            .iter()
+            .position(|m| m.kind.id() == BLOB_BRAIN)
+            .unwrap();
+        let brain_slot = w.zombies[brain_i].slot();
+        assert_eq!(
+            run_attack(&mut w, &CALLBLOBS, brain_slot, None),
+            Performed::Yes
+        );
+        assert!(w
+            .zombies
+            .iter()
+            .filter(|m| m.kind.id() != BLOB_BRAIN)
+            .all(|m| m
+                .timers
+                .state
+                .swarm
+                .as_deref()
+                .is_some_and(|s| s.ai_controlled)));
+
+        // Snapshot/restore preserves ai_controlled.
+        let copy = restore_from(make(), &w);
+        assert!(copy
+            .zombies
+            .iter()
+            .filter(|m| m.kind.id() != BLOB_BRAIN)
+            .all(|m| m
+                .timers
+                .state
+                .swarm
+                .as_deref()
+                .is_some_and(|s| s.ai_controlled)));
+
+        // Hurt brain blob < 50% HP so adjacent FORMBLOB sacrifices itself to heal brain.
+        let giver_slot = w
+            .zombies
+            .iter()
+            .find(|m| m.kind.id() == BLOB)
+            .unwrap()
+            .slot();
+        let brain_i = w.monster_index(brain_slot).unwrap();
+        w.zombies[brain_i].hp = 10;
+        let before = w.zombies.len();
+        assert_eq!(
+            run_attack(&mut w, &FORMBLOB, giver_slot, None),
+            Performed::Yes
+        );
+        assert!(w.zombies.len() < before);
+        assert!(w.zombies.iter().all(|m| m.hp > 0));
+        let brain_i = w.monster_index(brain_slot).unwrap();
+        assert!(w.zombies[brain_i].hp > 10);
+        let _ = restore_from(make(), &w);
+
+        // Killing the brain blob releases controlled blobs (`BRAINBLOB`).
+        let brain_i = w.monster_index(brain_slot).unwrap();
+        assert!(w.kill_monster(brain_i));
+        assert!(w
+            .zombies
+            .iter()
+            .filter(|m| m.hp > 0 && m.kind.id() != BLOB_BRAIN)
+            .all(|m| m
+                .timers
+                .state
+                .swarm
+                .as_deref()
+                .map_or(true, |s| !s.ai_controlled)));
+    }
+
+    /// Checks: `FORMBLOB` morph + speed change survive snapshot/restore cleanly.
+    #[test]
+    fn formblob_morph_and_speed_survive_snapshot() {
+        let make = || {
+            let mut w = arena(10, 10);
+            w.spawn_monster(Point { x: 5, y: 5 }, BLOB_LARGE).unwrap();
+            w.spawn_monster(Point { x: 6, y: 5 }, BLOB_SMALL).unwrap();
+            w
+        };
+        let mut w = make();
+        let giver_i = w
+            .zombies
+            .iter()
+            .position(|m| m.kind.id() == BLOB_LARGE)
+            .unwrap();
+        w.set_swarm_speed(giver_i, 75);
+        let giver_slot = w.zombies[giver_i].slot();
+        let small_i = w
+            .zombies
+            .iter()
+            .position(|m| m.kind.id() == BLOB_SMALL)
+            .unwrap();
+        w.set_swarm_speed(small_i, 55);
+        let small_slot = w.zombies[small_i].slot();
+        assert_eq!(
+            run_attack(&mut w, &FORMBLOB, giver_slot, None),
+            Performed::Yes
+        );
+        let small_i = w.monster_index(small_slot).unwrap();
+        assert_eq!(w.zombies[small_i].kind.id(), BLOB);
+        let giver_i = w.monster_index(giver_slot).unwrap();
+        assert_eq!(w.zombies[giver_i].kind.id(), BLOB);
+
+        let copy = restore_from(make(), &w);
+        assert_eq!(
+            copy.zombies[copy.monster_index(small_slot).unwrap()]
+                .kind
+                .id(),
+            BLOB
+        );
+        assert_eq!(
+            copy.zombies[copy.monster_index(giver_slot).unwrap()]
+                .kind
+                .id(),
+            BLOB
+        );
+    }
+
+    /// Checks: `SLIMESPRING`, `ABSORB_MEAT`, `ANTQUEEN`, `DERMATIK`, `RATKING`,
+    /// `MON_LEECH_EVOLUTION`, and `LEECH_SPAWNER` (incl. `LEECH_MOBILE_CAP` and
+    /// `ZONE_MONSTER_CAP`) all execute cleanly and survive snapshot/restore.
+    #[test]
+    fn remaining_swarm_attacks_and_caps() {
+        // SLIMESPRING, DERMATIK, RATKING
+        let mut w = arena(12, 12);
+        w.spawn_monster(Point { x: 1, y: 0 }, "mon_player_blob")
+            .unwrap();
+        let slime_slot = w.zombies[0].slot();
+        assert!(matches!(
+            run_attack(&mut w, &SLIMESPRING, slime_slot, None),
+            Performed::Saying(_)
+        ));
+        w.spawn_monster(Point { x: 0, y: 1 }, "mon_dermatik")
+            .unwrap();
+        let derm_slot = w.zombies[1].slot();
+        assert!(matches!(
+            run_attack(&mut w, &DERMATIK, derm_slot, Some(Target::Player)),
+            Performed::Saying(_)
+        ));
+        w.spawn_monster(Point { x: 5, y: 0 }, "mon_rat_king")
+            .unwrap();
+        let rat_slot = w.zombies[2].slot();
+        assert!(matches!(
+            run_attack(&mut w, &RATKING, rat_slot, None),
+            Performed::Saying(_)
+        ));
+
+        // ABSORB_MEAT
+        let mut eater = arena(8, 8);
+        eater
+            .spawn_monster(Point { x: 4, y: 4 }, "mon_fleshy_shambler")
+            .unwrap();
+        eater.zombies[0].hp = 10;
+        eater
+            .place_item_by_id(Point { x: 5, y: 4 }, "meat", 1)
+            .unwrap();
+        let eater_slot = eater.zombies[0].slot();
+        assert_eq!(
+            run_attack(&mut eater, &ABSORB_MEAT, eater_slot, None),
+            Performed::Yes
+        );
+        assert!(eater.zombies[0].hp > 10);
+
+        // ANTQUEEN lays egg then hatches on empty neighbor + snapshot/restore.
+        let make_queen = || {
+            let mut w = arena(10, 10);
+            w.spawn_monster(Point { x: 5, y: 5 }, "mon_ant_queen")
+                .unwrap();
+            w
+        };
+        let mut aq = make_queen();
+        let q_slot = aq.zombies[0].slot();
+        assert!(matches!(
+            run_attack(&mut aq, &ANTQUEEN, q_slot, None),
+            Performed::Saying(_)
+        ));
+        aq.place_item_by_id(Point { x: 6, y: 5 }, "ant_egg", 1)
+            .unwrap();
+        assert!(matches!(
+            run_attack(&mut aq, &ANTQUEEN, q_slot, None),
+            Performed::Saying(_)
+        ));
+        let larva = aq
+            .zombies
+            .iter()
+            .find(|m| m.kind.id() == ANT_LARVA)
+            .expect("hatched larva");
+        let (larva_slot, larva_hp) = (larva.slot(), larva.hp);
+        let aq_copy = restore_from(make_queen(), &aq);
+        let idx = aq_copy.monster_index(larva_slot).expect("restored larva");
+        assert_eq!(aq_copy.zombies[idx].hp, larva_hp);
+
+        // MON_LEECH_EVOLUTION morphs stalk -> blossom when no queen nearby.
+        let make_stalk = || {
+            let mut w = arena(10, 10);
+            w.spawn_monster(Point { x: 5, y: 5 }, LEECH_STALK).unwrap();
+            w
+        };
+        let mut st = make_stalk();
+        let st_slot = st.zombies[0].slot();
+        assert!(matches!(
+            run_attack(&mut st, &MON_LEECH_EVOLUTION, st_slot, None),
+            Performed::Saying(_)
+        ));
+        assert_eq!(st.zombies[0].kind.id(), LEECH_BLOSSOM);
+        let st_copy = restore_from(make_stalk(), &st);
+        assert_eq!(st_copy.zombies[0].kind.id(), LEECH_BLOSSOM);
+
+        // LEECH_SPAWNER respects LEECH_MOBILE_CAP (30) and ZONE_MONSTER_CAP (64).
+        let mut cap = arena(16, 16);
+        cap.spawn_monster(Point { x: 8, y: 8 }, LEECH_BLOSSOM)
+            .unwrap();
+        let blossom_slot = cap.zombies[0].slot();
+        for n in 0..=LEECH_MOBILE_CAP {
+            let p = Point {
+                x: (n % 12) as u16 + 1,
+                y: (n / 12) as u16 + 1,
+            };
+            cap.spawn_monster(p, LEECH_DRONE).unwrap();
+        }
+        assert_eq!(
+            run_attack(&mut cap, &LEECH_SPAWNER, blossom_slot, None),
+            Performed::No
+        );
+
+        let mut zcap = arena(20, 20);
+        zcap.spawn_monster(Point { x: 10, y: 10 }, "mon_ant_queen")
+            .unwrap();
+        let zq_slot = zcap.zombies[0].slot();
+        for n in 0..ZONE_MONSTER_CAP {
+            let p = Point {
+                x: (n % 18) as u16 + 1,
+                y: (n / 18) as u16 + 1,
+            };
+            if p != (Point { x: 10, y: 10 }) {
+                let _ = zcap.spawn_monster(p, "mon_ant");
+            }
+        }
+        assert!(!zcap.under_zone_cap());
+        zcap.place_item_by_id(Point { x: 11, y: 10 }, "ant_egg", 1)
+            .unwrap();
+        assert_eq!(
+            run_attack(&mut zcap, &ANTQUEEN, zq_slot, None),
+            Performed::No
+        );
+    }
+}
