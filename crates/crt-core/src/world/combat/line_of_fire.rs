@@ -513,7 +513,11 @@ mod tests {
             hurt += u32::from(lost > 0);
             for report in on_resident(&w) {
                 if report.result == HitResult::Hit || report.result == HitResult::Critical {
-                    assert!(report.part.is_some() && report.dodge_roll >= 200);
+                    assert!(
+                        report.part.is_some()
+                            && (w.in_wave(crate::world::gates::COMBAT_GUN_TARGETS)
+                                || report.dodge_roll >= 200)
+                    );
                     let landing = report.trajectory.unwrap().landing;
                     assert!([before, w.npc(1).unwrap().position].contains(&landing));
                 }

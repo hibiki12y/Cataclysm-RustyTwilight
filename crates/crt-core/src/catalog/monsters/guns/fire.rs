@@ -30,6 +30,8 @@ pub(crate) struct Firearm {
     pub(crate) dexterity: u8,
     pub(crate) perception: u8,
     pub(crate) skill: u16,
+    #[serde(skip)]
+    pub(crate) target_moving_vehicles: bool,
     modes: Vec<Mode>,
     pub(crate) rounds: Vec<Round>,
 }
@@ -38,6 +40,8 @@ pub(crate) struct Firearm {
 pub(crate) struct Aim {
     pub(crate) player: bool,
     pub(crate) monster: bool,
+    #[serde(skip)]
+    pub(crate) npc: bool,
     pub(crate) cost: u16,
     pub(crate) duration: u16,
     pub(crate) extend: i16,
@@ -91,6 +95,8 @@ pub(super) struct Definition {
     targeting_volume: Option<String>,
     require_targeting_player: bool,
     require_targeting_monster: bool,
+    require_targeting_npc: bool,
+    target_moving_vehicles: bool,
     no_crits: bool,
     fake_dex: u8,
     fake_str: u8,
@@ -110,6 +116,8 @@ impl Default for Definition {
             targeting_volume: None,
             require_targeting_player: true,
             require_targeting_monster: false,
+            require_targeting_npc: false,
+            target_moving_vehicles: false,
             no_crits: false,
             fake_dex: 8,
             fake_str: 16,
@@ -204,6 +212,7 @@ impl GunAttack {
         let aim = Aim {
             player: spec.require_targeting_player,
             monster: spec.require_targeting_monster,
+            npc: spec.require_targeting_npc,
             cost: spec.targeting_cost,
             duration: spec.targeting_timeout,
             extend: spec.targeting_timeout_extend,
@@ -224,6 +233,7 @@ impl GunAttack {
             dexterity: spec.fake_dex,
             perception: spec.fake_per,
             skill: skill("gun", 4) + skill(&gun.skill, 8),
+            target_moving_vehicles: spec.target_moving_vehicles,
             modes,
             rounds,
         }))

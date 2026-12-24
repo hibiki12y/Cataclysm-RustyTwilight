@@ -511,6 +511,27 @@ impl World<'_> {
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
         self.vehicle_in_zone(self.active_zone(), p)
     }
+    #[cfg(test)]
+    pub(in crate::world) fn set_vehicle_speed(&mut self, id: u32, speed: i8) {
+        if let Some(fleet) = &mut self.fleet {
+            if let Some(v) = fleet.state.vehicles.iter_mut().find(|v| v.id == id) {
+                v.speed = speed;
+            }
+        }
+    }
+    pub(in crate::world) fn is_vehicle_controls(&self, v: &Vehicle, part_idx: usize) -> bool {
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        v.parts.get(part_idx).is_some_and(|p| {
+            p.hp > 0
+                && fleet
+                    .data
+                    .parts()
+                    .get(&p.part)
+                    .is_some_and(|def| def.flags.contains("CONTROLS"))
+        })
+    }
     pub(super) fn vehicle_in_zone(&self, zone: &str, p: Point) -> Option<&Vehicle> {
         self.vehicles().find(|v| v.zone == zone && v.occupies(p))
     }
