@@ -88,7 +88,11 @@ fn examine_hooks_receive_real_monster_spend_time_and_block() {
         game.add_hook("on_monster_get_examine_menu_entries", function(params)
             assert(params.monster.id == "mon_bot")
             return {
-                { id = "inspect_bot", text = "Inspect " .. params.monster.name, hotkey = "i" }
+                { menu_id = "inspect_bot", menu_label = "Inspect " .. params.monster.name, hotkey = "i" },
+                { menu_id = "z_last", menu_label = "Zzz inspect" },
+                { menu_id = "bad_missing_label" },
+                { menu_id = "bad\nctrl", menu_label = "Ignored" },
+                { id = "wrong_key", text = "Ignored" }
             }
         end)
         game.add_hook("on_monster_examine_menu_entry", function(params)
@@ -104,10 +108,13 @@ fn examine_hooks_receive_real_monster_spend_time_and_block() {
 
     assert!(w.try_monster_interaction(slot).unwrap());
     let entries = w.monster_examine_entries(slot).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].id, "inspect_bot");
-    assert_eq!(entries[0].text, "Inspect robot");
-    assert_eq!(entries[0].hotkey, Some('i'));
+    assert_eq!(entries.len(), 2);
+    // Sorted descending by menu_label per BN src/monexamine.cpp:692-694.
+    assert_eq!(entries[0].id, "z_last");
+    assert_eq!(entries[0].text, "Zzz inspect");
+    assert_eq!(entries[1].id, "inspect_bot");
+    assert_eq!(entries[1].text, "Inspect robot");
+    assert_eq!(entries[1].hotkey, Some('i'));
 
     let before = w.elapsed_moves();
     let outcome = w.run_monster_examine_entry(slot, "inspect_bot").unwrap();
@@ -128,20 +135,23 @@ fn examine_hooks_receive_real_monster_spend_time_and_block() {
         .is_err());
 }
 
-/// Returning `false` from `on_try_monster_interaction` blocks opening the menu,
-/// and a Lua error leaves the world and `elapsed_moves()` unchanged.
+/// Returning `false`, `{ allowed = false }`, or setting
+/// `params.results.allowed = false` from `on_try_monster_interaction` blocks
+/// opening the menu, and a Lua error leaves the world and `elapsed_moves()`
+/// unchanged.
 #[test]
 fn examine_hook_block_and_error_preserve_state() {
-    let block_fx = Fixture::new(
-        r#"
-        game.add_hook("on_try_monster_interaction", function(params)
-            return false
-        end)
-        "#,
-    );
-    let mut blocked = block_fx.world(Wave::CURRENT);
-    let slot = 0;
-    assert!(!blocked.try_monster_interaction(slot).unwrap());
+    for body in [
+        "return false",
+        "return { allowed = false }",
+        "params.results.allowed = false",
+    ] {
+        let block_fx = Fixture::new(&format!(
+            "game.add_hook(\"on_try_monster_interaction\", function(params) {body} end)"
+        ));
+        let mut blocked = block_fx.world(Wave::CURRENT);
+        assert!(!blocked.try_monster_interaction(0).unwrap(), "{body}");
+    }
 
     let err_fx = Fixture::new(
         r#"

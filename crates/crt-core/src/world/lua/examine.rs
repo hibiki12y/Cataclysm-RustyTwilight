@@ -26,7 +26,7 @@ impl World<'_> {
                 .definition
                 .map_or_else(|| m.kind.id().to_owned(), |d| d.name.clone()),
             hp: m.hp,
-            max_hp: m.stats.hp,
+            max_hp: m.max_hp(),
             x: i32::from(m.position.x),
             y: i32::from(m.position.y),
             friendly: m.attitude(self.player) == MonsterAttitude::Friend,

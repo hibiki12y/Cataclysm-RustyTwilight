@@ -37,7 +37,7 @@ pub struct ExamineEntry {
 /// Result of running `on_monster_examine_menu_entry` for a chosen row.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExamineOutcome {
-    /// BN moves spent via `avatar:mod_moves(-n)` or `params.moves`.
+    /// BN moves spent via `avatar:mod_moves(-n)`.
     pub moves: u32,
     pub messages: Vec<String>,
 }
@@ -74,6 +74,7 @@ fn make_params<'a>(lua: &'a Lua, monster: &MonsterRef) -> mlua::Result<Table<'a>
     mon.raw_set("attitude", monster.attitude.as_str())?;
     params.raw_set("avatar", avatar)?;
     params.raw_set("monster", mon)?;
+    params.raw_set("results", lua.create_table()?)?;
     Ok(params)
 }
 
@@ -90,10 +91,10 @@ fn read_entries(mod_id: &str, value: Value<'_>) -> Result<Vec<ExamineEntry>> {
         let Ok(Value::Table(row)) = table.raw_get::<_, Value>(idx) else {
             continue;
         };
-        let Ok(id) = row.raw_get::<_, String>("id") else {
+        let Ok(id) = row.raw_get::<_, String>("menu_id") else {
             continue;
         };
-        let Ok(text) = row.raw_get::<_, String>("text") else {
+        let Ok(text) = row.raw_get::<_, String>("menu_label") else {
             continue;
         };
         if id.is_empty() || id.len() > MAX_ENTRY_ID || id.chars().any(char::is_control) {
@@ -125,8 +126,9 @@ impl Session {
         p.house_remote() || p.civilians() || p.rpg() || p.ebook() || p.device_mod()
     }
 
-    /// Run `on_try_monster_interaction`. Returning `false` blocks opening the
-    /// monster examine menu. Errors leave `self.storage` untouched.
+    /// Run `on_try_monster_interaction`. Returning `false`, `{ allowed = false }`,
+    /// or setting `params.results.allowed = false` blocks opening the monster
+    /// examine menu. Errors leave `self.storage` untouched.
     pub(crate) fn try_monster_interaction(&mut self, monster: &MonsterRef) -> Result<bool> {
         let hook = "on_try_monster_interaction";
         if !self.calls.hears(hook) {
@@ -147,7 +149,18 @@ impl Session {
             for f in checked(callbacks(&lua, hook))? {
                 let res: Value =
                     checked(f.call(params.clone())).with_context(|| format!("{} {hook}", p.id))?;
-                if matches!(res, Value::Boolean(false)) {
+                let refused = match res {
+                    Value::Boolean(false) => true,
+                    Value::Table(ref t) => {
+                        matches!(t.raw_get::<_, Option<bool>>("allowed"), Ok(Some(false)))
+                    }
+                    _ => false,
+                } || params
+                    .raw_get::<_, Table>("results")
+                    .ok()
+                    .and_then(|r| r.raw_get::<_, Option<bool>>("allowed").ok().flatten())
+                    == Some(false);
+                if refused {
                     allowed = false;
                     break;
                 }
@@ -190,6 +203,12 @@ impl Session {
                 out.extend(read_entries(&p.id, value)?);
             }
         }
+        out.sort_by(|a, b| {
+            b.text
+                .cmp(&a.text)
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.mod_id.cmp(&b.mod_id))
+        });
         Ok(out)
     }
 
