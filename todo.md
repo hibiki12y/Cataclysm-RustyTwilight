@@ -2052,7 +2052,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 합친 묶음에서 아직 하지 않은 것이다. 56×21과 80×24 화면은 이 묶음들에서 확인하지 않았다.
 
-- `items-construction-levels-ramps`(일부만): 건설 메뉴에 경사로와 계단이 없다. 지도나 가져오기로 놓인 경사로만 걸어서 오르내린다. 탑승, 몬스터, 차량의 경사로 이동도 없다.
+- `items-construction-levels-ramps`: 탑승, 몬스터, 차량의 경사로 이동이 없다. 걸어서만 오르내린다.
 - `w-console-actions`(일부만): 피난민 센터 의뢰(`emerg_ref_center`), SRCF 승강기, 공명 폭포와 미사일 해체, 방사선원 추출의 확인 창, 표본·조사기 명령의 시험.
 - `sm-vitamins`: 구토 때 위의 비타민 비우기, 효과 메시지, 출혈로 잃는 철분, 뿌리 변이의 비타민, 재료 합산, 대화·Lua 조회.
 - `items-fermenters-vats`, `items-fermenters-mill`: 모드가 추가한 양조와 케그, 케그 배관, 발효통에서 바로 마시기, BN에서 돌던 맷돌과 훈연대 가져오기.
@@ -2067,9 +2067,6 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - `npc-class-lesson`: 물품으로 내는 수업의 확인 화면 시험.
 - `lua-core-events-others`: 점액 구덩이 지형을 세계 생성에 연결, 목록 선택이나 대화 도중에 죽을 때의 사망 장치, 주민의 미니 로즈.
 - `lua-data-tables-mapgen`: Lua 모드의 `mapgen_functions` 실행. 지금은 세션을 시작할 때 함수 이름만 알린다.
-
-- `sm-spell-world`(일부만, 다시 열었다): 규칙은 있지만 클라이언트에 이동 장치를 등록하고 고르는 화면이 없어 `translocate` 주문을 쓸 수 없다(`cast_translocation`을 부르는 곳이 없음). 소환 차량이 사라질 때의 메시지와 한·영 문구도 없다.
-- `w-fluid-fixtures`: 용기로 탱크에 부은 액체는 예전 스프링클러 저장소(`supply_sprinkler`)로 들어가서 배관망의 설비가 쓰지 못한다. 망의 물은 펌프와 빗물받이에서만 온다.
 
 아래는 담당 에이전트의 마지막 보고에서 옮긴 것이며, 코드로 다시 확인하지 않았다.
 
@@ -2089,77 +2086,30 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 게임에서 부르지 않는 규칙
 
-`crates/crt-core/src/world/`에 규칙과 시험이 있지만 화면과 턴 처리에서 부르는 곳이 없다. 이름 검색으로 찾은 148개이며, 합친 묶음이라도 이 동작은 게임에서 쓸 수 없다. 다른 경로로 같은 일을 하는 함수도 섞여 있을 수 있으므로, 연결하기 전에 하나씩 확인한다.
+규칙과 시험만 있고 게임에서 부르지 않던 함수 148개를 v0.210.0에서 정리했다. 화면과 턴 처리에 연결했고, 다른 경로와 겹치거나 게임에 도달할 수 없는 것은 지웠다. 아래 둘은 앞선 기능이 없어 아직 연결하지 못했다.
 
-- `ablaze.rs`: `maybe_ignite_from_heat`, `douse_flames_turn`, `extinguish_in_water`, `burn_outer_clothing`
-- `backlog.rs`: `assign_backlog`, `resume_backlog`, `resume_any_backlog`, `clear_backlog`
-- `bionics/defense.rs`: `activate_time_freeze`, `ads_absorb`, `try_uncanny_dodge`
-- `bionics/travel.rs`: `bionic_teleport`, `probability_travel`, `magnet_pull`
-- `bionics/weapons.rs`: `fire_bionic_weapon`, `bionic_flashbang`, `bionic_shockwave`, `tick_bio_cqb`
-- `community/aggression.rs`: `provoke_npc`, `disarm_resident`
-- `community/collapse.rs`: `collapse_mission_support`
-- `community/field.rs`: `interact_field`
-- `community/interactions.rs`: `npc_buy_item`
-- `community/lift.rs`: `move_lift_vehicles`
-- `community/outfit.rs`: `clear_npc_gear`
-- `community/talk/progress.rs`: `start_source_mission`, `complete_source_mission`
-- `conditions.rs`: `release_monster`, `entangle_survivor`
-- `dogs/feeding.rs`: `offer_resident_pet_food`
-- `exercise.rs`: `set_skill_rust`, `apply_skill_rust_hours`, `exercise_with_item`, `exercise_with_furniture`
-- `fishing/traps.rs`: `resume_fish_trap`
-- `hallucinations.rs`: `vanish_hallucination`, `tick_hallucinations`
-- `instruments.rs`: `set_alarm`
-- `items/active/emitters.rs`: `start_emitter`
-- `items/auto_pickup.rs`: `add_pickup_rule`, `remove_pickup_rule`
-- `items/clothing_mods.rs`: `install_clothing_mod`, `remove_clothing_mod`, `practice_sewing`
-- `items/combat_tools.rs`: `activate_ehandcuffs`
-- `items/firing/auxiliary.rs`: `select_auxiliary`, `load_auxiliary`, `unload_auxiliary`
-- `items/holsters.rs`: `holster_item`, `draw_holstered`, `load_bandolier`, `unload_bandolier`
-- `items/marks.rs`: `set_item_letter`
-- `items/radio/car.rs`: `load_rc_car`, `unload_rc_car`, `turn_on_rc_car`, `turn_off_rc_car`, `drive_rc_car`
-- `items/radio.rs`: `install_radio_mod`, `emit_radio_signal`
-- `items/ups.rs`: `toggle_ups_charging`, `charge_ups_device`, `advance_solarpack`
-- `items/uses/heating.rs`: `heat_food`
-- `items/uses/media.rs`: `wipe_camera_photos`
-- `items/uses/personal.rs`: `use_towel`, `draw_blood`
-- `items/uses/surface.rs`: `use_mop`, `inscribe_item`, `inscribe_tile`, `paint_tile`, `place_ladder`
-- `items/uses/transform.rs`: `light_item`
-- `lifecycle/deployment.rs`: `trigger_radio_robot`
-- `lifecycle/zombify.rs`: `burn_corpse`
-- `lua/character.rs`: `lua_on_control_npc`
-- `lua/creature.rs`: `lua_allow_monster_evolve`
-- `lua/tables.rs`: `lua_examine`, `lua_activity`, `lua_dialogue_fn`, `lua_recipe`, `lua_spell`, `lua_mutation`
-- `lua/world.rs`: `lua_elevator_try_use`
-- `magic/rites/world.rs`: `cast_translocation`
-- `mobility/diving.rs`: `use_dive_tank`, `use_oxygen_bottle`
-- `mutations/powers/spawn.rs`: `fire_barbs`, `spawn_slime`, `slime_on_damage`
-- `ranged/disabling_ammo.rs`: `apply_disabling_ammo_effects`, `apply_net_tangle_aoe`
-- `recreation.rs`: `start_play_game`, `start_portable_game`, `start_meditate`, `toggle_instrument`, `toggle_music_player`, `recreation_step`
-- `settlement/construction/levels.rs`: `build_stairs`
-- `settlement/construction/ramps.rs`: `build_ramp`
-- `settlement/construction/special.rs`: `done_mark_firewood`, `done_mark_practice_target`, `done_window_curtains`, `done_extract_maybe_revert_to_dirt`, `done_trunk_plank`, `done_grave`
-- `settlement/deployables.rs`: `deploy_furniture`
-- `settlement/fluid/network.rs`: `fluid_add_connection`, `fluid_remove_connection`, `fluid_assign_tank_liquid`, `fluid_unassign_tank_liquid`
-- `settlement/processing/furnaces.rs`: `compact_metal`
-- `statistics/goals.rs`: `evaluate_achievements`
-- `suffer/traits.rs`: `record_fire_started`
-- `tactics/speech.rs`: `monster_parrot`, `monster_photograph`
-- `translocation.rs`: `register_translocator`, `unregister_translocator`
-- `vehicles/access/locks.rs`: `pick_vehicle_door`
-- `vehicles/animals.rs`: `use_vehicle_carrier`
-- `vehicles/autodrive.rs`: `start_autodrive`, `cancel_autodrive`, `step_autodrive_with_frontier`
-- `vehicles/autopilot.rs`: `import_autopilot`
-- `vehicles/comfort.rs`: `toggle_vehicle_comfort`
-- `vehicles/farming.rs`: `toggle_vehicle_farming`
-- `vehicles/faults.rs`: `set_vehicle_part_fault`, `mend_vehicle_engine_fault`
-- `vehicles/harness.rs`: `harness_animal`, `unharness_animal`
-- `vehicles/rack.rs`: `use_bike_rack`
-- `vehicles/security.rs`: `set_off_alarm`
-- `vehicles/shove.rs`: `release_vehicle_grab`, `grab_vehicle`, `shove_grabbed_vehicle`, `mech_shove_vehicle`
-- `vehicles/turrets/auto.rs`: `set_turret_auto_fire`
-- `vehicles/turrets.rs`: `load_turret`
-- `worksite/interior.rs`: `toggle_curtains`, `toggle_lights`, `write_sign`, `play_slot_machine`
-- `worksite/payment.rs`: `use_atm`, `buy_vending`, `set_pump_fuel`, `pay_gas_pump`, `dispense_gas`, `refund_gas_pump`
+- `items/ups.rs`의 `advance_solarpack`: 태양광 배낭을 펴고 접는 동작과 케이블 충전 장치(`bio_cable`)가 먼저 있어야 한다.
+- `lua/character.rs`의 `lua_on_control_npc`: 동료를 직접 조종하는 기능(`N09:control`)이 먼저 있어야 한다.
+
+연결하면서 남긴 BN과의 차이다. 담당 에이전트의 보고에서 옮겼으며, 모두를 코드로 다시 확인하지는 않았다.
+
+- 생체 장치: 내장 총의 명중 판정·탄약 효과·소음, 레일건의 번개, 격투 CQB의 유파 선택, 자석에 끌린 물품의 피해, 순간이동의 겹침 피해와 닻, 충격파가 사람을 피해 가는 점, ADS의 알림.
+- 생체 장치와 전력: 총열을 비우는 시간이 100으로 고정되어 있고, 보조 총열은 장전할 때 저절로 고른다.
+- 총과 특수탄: 그물이나 볼라에 맞은 주민은 넘어지지 않는다. 독, 빈백, 마비탄은 생존자와 주민에게 특수 효과가 없다. 몬스터가 쏜 그물은 물품을 남기지 않는다. 순수 타격 피해의 볼라탄은 몬스터 총이 쏘지 못한다.
+- 불: 방어구를 맞힌 공격, 접촉, 불이 아닌 열은 옷만 태우고 몸에 불을 붙이지 않는다. BN 저장에서 온 시체는 타서 없어지지만 다른 몬스터로 바뀌지 않는다. 소이 수류탄과 손가락 라이터로 불을 낸 기록은 게임 안에서 시험하지 않았다.
+- 물품 관리: 알람의 다시 울림, 소리를 못 듣는 생존자에게 알람이 말없이 꺼지는 점, 더러워진 수건의 상태, 산성 피가 채혈 도구를 망가뜨리는 점, 잠수 탱크를 바꾸는 시간.
+- 장비: `holster`, `sheath`, `quiver` 등 가리는 부위를 읽지 못해 입을 수 없는 종류가 있다. 탄띠는 들어가는 만큼 한꺼번에 채우고, 재장전할 때 거기서 꺼내지 않으며, 바닥에서 채우지 못한다. 옷 개조는 주민의 옷과 바닥 깔개에 효과가 없다. 자동 줍기 규칙은 영어 이름이나 ID로만 맞춘다. 즐겨찾기 표시는 화면이 없다.
+- 표면 도구와 무선: 칠은 바닥에만 하고 색은 쓸 때 고른다. 물품에 적은 메모는 새기는 화면에서만 보인다. 전자 수갑을 채우는 체포에 선택지와 회피가 없다. 무선 신호로 로봇을 켜는 조건에 맞는 BN 물품이 없어 규칙 시험으로만 확인했다.
+- 여가와 운동: 휴대용 게임기의 미니게임, 스마트폰과 노트북의 음악, 연주가 저절로 멈추거나 기술이 녹슬 때의 알림, BN에서 진행 중인 음악·게임·명상과 마지막 연습 시각 가져오기. 휴대용 게임기, 명상, 운동 가구는 규칙 시험만 있다.
+- 액체 설비: 액체별 용량과 자동 채우기, 탱크에서 바로 마시거나 뜨기, 부서지거나 옮긴 탱크의 옛 지정이 새 탱크에 남는 점, 섞을 때 묻지 않고 경고만 하는 점.
+- 상점과 설비: 주유소를 만드는 지도 생성이 없어 직접 놓은 지도에서만 쓴다. 표지판과 스위치도 같다. 주유기에서 차량에 바로 넣지 못한다. 문맹이 글을 못 읽는 규칙, 부서진 표지판의 글, 확인 질문이 없다.
+- 건설: 계단과 경사로는 이웃 층을 먼저 가 봐야 짓는다. 용암 질문은 늘 아니요로 답한다. 통나무 널빤지는 20분 작업이 아니라 바로 나온다. 땅과 바위를 판 계단은 화면 시험이 없다. `done_extract_maybe_revert_to_dirt`는 쓰는 데이터가 없어 시험하지 않았다.
+- 차량 장치: 고장 수리는 중간에 멈출 수 없다. 동물을 맨 채 달리는 화면 시험과 고장이 속도에 주는 영향의 확인이 없다.
+- 차량 이동: 순찰 자동 조종은 가져오지 않는다. 끌기에 실패해도 손을 놓지 않고, 힘이 모자란 시도에 시간이 들지 않는다. 자동 주행은 명령 하나로 끝까지 가므로 키로 멈출 수 없다(적, 부상, 충돌에는 멈춘다).
+- 주민과 의뢰: 주민의 물품 훔치기, 단말기에서 시작하는 의뢰. 대화로 의뢰를 받으면 그 주민의 원래 의뢰는 대화로만 받는다. 허브 승강기는 차량만 옮기고, 물품과 생물과 사람이 탄 차량은 옮기지 않는다.
+- 몬스터와 변이: 아이봇이 아군으로 표시한 대상을 구분하지 않는다. 앵무새 로봇의 비명 갈래가 없다. 가시 발사(`BARBS`)는 명중과 방어 판정 없이 피해 6을 준다. 환각으로 나타나는 주민과 환각 단계의 화면 효과·메시지 일부가 없다.
+- 업적: 이름이 데이터의 영어 그대로이다. 시작 기술로 이미 이룬 업적은 알림 없이 목록에만 나온다.
+- Lua: 활동이 한 행동 안에서 끝난다. 제작법에 `craft` 객체가 없다. 주문은 생존자만 쓴다. 진화 대상 바꾸기를 무시한다. 시작 특성은 `on_gain`을 부르지 않는다. 가구에 걸어 들어가도 살펴보기를 부르지 않는다. `on_loss`와 BN에서 가져온 몬스터의 진화 함수는 시험하지 않았다.
 
 ### 전투와 몬스터
 
@@ -2290,11 +2240,11 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - CRT 가져오기는 음수 손상을 버리고 보강을 지운다.
 - [x] **I12** [분할 방어구, 파워 아머와 장갑판](src/item_factory.cpp)을 착용할 수 있게 한다. CRT는 이런 물품을 일반 전리품으로 둔다.
   - v0.210.0까지 합친 부분: 부위별 값이 다른 분할 방어구와 부담 효과(`items-encumbrance-effects`), Train 7(`items-power-armor`).
-- [ ] **I13** [건설](src/construction.cpp)의 남은 부분을 이식한다.
+- [x] **I13** [건설](src/construction.cpp)의 남은 부분을 이식한다.
   - 대상: 가구·지형 537개의 해체, 다층 건설, 지붕 지지, 계단과 경사로, `done_*`·`pre_special` 특수 처리, `post_flags` 49개와 `deny_flags` 3개.
   - 함께 할 것: 건설 부산물(`byproducts` 94개), 팔 수 있는 땅 조건(`needs_diggable` 16개), 어두운 곳에서의 건설 제한(`dark_craftable` 96개).
   - CRT: 특수 처리가 있는 건설은 읽지 않는다. 부산물, 두 조건과 플래그는 알림 없이 무시한다.
-  - v0.210.0까지 합친 부분: 가구와 지형 해체, 건설 부산물과 조건 플래그. 남은 묶음: `items-construction-special`, `items-construction-levels-support`, `items-construction-levels-stairs`, `items-construction-levels-ramps`, `items-work-helpers`.
+  - v0.210.0까지 합친 부분: 가구와 지형 해체, 건설 부산물과 조건 플래그, 특수 처리가 있는 건설, 지붕 지지, 계단과 경사로, 작업 도우미. 남은 차이는 [게임에서 부르지 않는 규칙](#게임에서-부르지-않는-규칙)에 적었다.
 - [ ] **I14** [유물](src/relic.cpp) 효과(`relic_data` 47개)와 legacy artifact를 이식한다. CRT는 재충전 방식만 읽는다.
   - v0.210.0까지 합친 부분: 유물의 지속 수치. 남은 묶음: `items-relic-active`, `items-relic-passive-grants`.
 - [x] **I16** 보조 총열 사격과 전력을 쓰는 총기를 이식한다. CRT는 하부 총열의 장착만 판정하고, UPS 총기는 제외하거나 가져오기에서 거부한다.
@@ -2440,10 +2390,11 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 마법, 변이와 생체 장치
 
-- [ ] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
+- [x] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
   - 지원 범위: 기본 데이터와 Magical Nights의 288개 중 184개이다. 웨이브 1 이전의 캠페인은 180개를 유지한다.
   - 없는 효과: `charm_monster`, `timed_event`, `translocate`, `summon_vehicle`, `flashbang`, `explosion`, `mod_moves`, `morale`, `mutate`, `bash`, `vomit`, `map`. 정의는 읽고 검증하지만 실행하지 않는다.
   - 함정 주문의 `onfire`, `heavysnare`, `emp`와 AEA_BUGS의 `pet` 효과도 없다.
+  - v0.210.0까지 합친 부분: 위의 없는 효과 12개(`sm-spell-body`, `sm-spell-world`). 함정 주문의 세 효과와 AEA_BUGS의 `pet`이 되는지는 확인하지 않았다.
 - [x] **M02** 가져오기에서 빠지는 [생체 모듈과 변이 상태](crates/crt-core/src/world/bn_save/progress.rs)를 읽는다.
   - CRT: 지원하는 장치의 켜짐, 발전기의 시동·자동 시작 값과 연료는 읽는다.
   - 지원하지 않는 모듈은 버리고, 장치 탄약과 나머지 작동 상태는 초기화한다. 변이는 이름만 남기고 켜짐과 타이머를 초기화한다.

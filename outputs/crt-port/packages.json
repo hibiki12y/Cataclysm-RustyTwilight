@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 79,
+ "merged_waves": 80,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -5545,7 +5545,7 @@
   },
   "sm-spell-world": {
    "title": "지형, 차량과 세계에 작용하는 주문",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M01:world"
@@ -17595,7 +17595,7 @@
   },
   "items-construction-levels-ramps": {
    "title": "Ramps",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:levels.ramps"
