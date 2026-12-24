@@ -386,8 +386,11 @@ fn a_shield_keeps_a_heavy_creature_out_of_a_wielded_carrier() {
     w.apply(Action::ToggleInstance(ids[0]));
     assert_eq!(w.weapon_instance(), Some(ids[0]));
     assert!(w.hands_restricted());
+    // The dog has walked while the hands were busy.
+    w.zombies[0].position = EAST;
     assert_eq!(denial(&w, ids[0]), Some(CarrierDenial::TwoHanded));
     w.apply(Action::ToggleInstance(ids[0]));
+    w.zombies[0].position = EAST;
     assert!(w.carrier_targets(ids[0]).is_ok());
 }
 

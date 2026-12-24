@@ -708,7 +708,9 @@ fn blood_filter_ends_the_imported_drugs() {
     let listed = |w: &World| -> BTreeSet<String> {
         let dormant = w.dormant_effects().map(|e| e.id.to_owned());
         let moods = w.training().unwrap().morale_sources().into_iter();
+        let timed = w.native_modifiers().map(|m| m.id.to_owned());
         dormant
+            .chain(timed)
             .chain(moods.filter_map(|m| match m.subject {
                 MoraleSubject::Effect(id) => Some(id),
                 _ => None,
@@ -818,8 +820,8 @@ fn a_gross_taste_lowers_the_mood_more() {
 fn a_shut_down_sleeper_sleeps_through_blows() {
     let slept = |ids: &[&str]| {
         let mut w = game(ids, 0);
-        // Stay up, so that rest does not end the sleep.
-        wait(&mut w, 16 * 3600);
+        // Stay up, so that sleep comes at once and rest does not end it.
+        wait(&mut w, 34 * 3600);
         dose(&mut w, "formication", 20_000, Some("torso"));
         let (start, hp) = (w.elapsed_moves(), w.hp());
         w.sleep(15_000 * SECOND).unwrap();

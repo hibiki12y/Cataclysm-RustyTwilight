@@ -501,6 +501,10 @@ fn only_a_game_with_burning_fuel_accepts_a_changed_delivery() {
     let new = f.load().unwrap();
     let mut old = serde_json::to_value(&new).unwrap();
     old["wave"] = json!(crt_core::Wave::of_release("0.209.0").unwrap());
+    // That release read no sleep state from a BN save.
+    for key in ["kcal_limit", "next_try", "cough_until"] {
+        old.as_object_mut().unwrap().remove(key);
+    }
     let old: BnSave = serde_json::from_value(old).unwrap();
     for (s, accepted) in [(&new, true), (&old, false)] {
         let mut w = game(s);
