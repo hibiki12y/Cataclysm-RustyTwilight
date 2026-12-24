@@ -190,6 +190,10 @@ fn forced_friendship(item: &ItemDefinition, state: &RobotItemState) -> Option<bo
 }
 
 impl Birth {
+    pub(super) fn is_non_manual(&self) -> bool {
+        self.mode != DeployMode::Manual
+    }
+
     fn template<'a>(
         &self,
         data: &'a Catalog,
@@ -207,10 +211,10 @@ impl Birth {
             self.mode == DeployMode::Radio,
         )
         .context("unknown robot deployment")?;
-        let effective_diff = if self.override_monster.is_some() {
-            rule.difficulty.saturating_mul(999)
+        let effective_diff: u32 = if self.override_monster.is_some() {
+            u32::from(rule.difficulty) * 999
         } else {
-            rule.difficulty
+            u32::from(rule.difficulty)
         };
         ensure!(
             u64::from(self.skill) <= 10 * rule.skills.len() as u64
@@ -568,6 +572,7 @@ impl<'a> World<'a> {
             return Ok(0);
         };
         let mut times = BTreeSet::new();
+        let mut count = 0usize;
         for (id, pop) in &life.zones {
             if pop.deployments.is_empty() {
                 continue;
@@ -579,23 +584,27 @@ impl<'a> World<'a> {
             let zone = maps.get_mut(id.as_str()).context("unknown robot origin")?;
             let mut earliest = pop.arrived;
             for (i, birth) in pop.deployments.iter().enumerate() {
-                let allow_same_tile =
-                    birth.mode != DeployMode::Manual && birth.center == birth.position;
+                let manual = birth.mode == DeployMode::Manual;
+                let allow_same_tile = !manual && birth.center == birth.position;
                 let dist_ok = super::distance(birth.center, birth.position) == 1 || allow_same_tile;
+                let time_ok = if manual {
+                    (earliest..self.elapsed_moves).contains(&birth.at) && times.insert(birth.at)
+                } else {
+                    (earliest..=self.elapsed_moves).contains(&birth.at)
+                };
                 ensure!(
-                    (birth.mode == DeployMode::Manual
-                        || self.in_wave(crate::world::gates::ROBOT_DEPLOY))
+                    (manual || self.in_wave(crate::world::gates::ROBOT_DEPLOY))
                         && (birth.override_monster.is_none()
                             || self.in_wave(crate::world::gates::ROBOT_DEPLOY))
-                        && (earliest..self.elapsed_moves).contains(&birth.at)
-                        && times.insert(birth.at)
+                        && time_ok
                         && zone.map.at(birth.center).is_some()
                         && zone.map.at(birth.position).is_some()
                         && dist_ok
                         && self.stat_range().contains(&birth.intelligence),
                     "invalid robot origin"
                 );
-                earliest = birth.at + 1;
+                earliest = if manual { birth.at + 1 } else { birth.at };
+                count += 1;
                 ids.spent(birth.item, last)?;
                 let slot = FIRST + i;
                 let actor = birth.template(zone.map.catalog(), id, slot, life.seed)?;
@@ -607,6 +616,6 @@ impl<'a> World<'a> {
                 zone.zombies.insert(row, actor);
             }
         }
-        Ok(times.len())
+        Ok(count)
     }
 }

@@ -807,8 +807,7 @@ fn thrown_robot_activates_on_landing_and_stays_when_blocked() {
     let bot = ids(&w, "bot_haulerbot")[0];
     let target = w.player();
     let deployed = w.deploy_thrown_robot(bot, target).unwrap().unwrap();
-    // `throw_item` advances the clock after landing; mirror that here.
-    w.apply(Action::Wait);
+    // Round-trips cleanly even immediately after deployment (at == elapsed_moves).
     assert!(w.instance(bot).is_none());
     assert!(w
         .monsters()
@@ -870,4 +869,76 @@ fn embryo_override_deploys_without_revert_to_itype() {
         .monsters()
         .iter()
         .any(|m| m.kind.id() == "mon_zombie" && m.deployed_robot()));
+}
+
+/// Checks `trigger_radio_robot` (non-`RADIO_MOD` refusal) and verifies that a
+/// tampered `0.209.0` snapshot carrying non-`Manual` `mode` or
+/// `override_monster` is rejected on restore.
+#[test]
+fn radio_robot_guard_and_legacy_wave_rejection() {
+    let s = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot = ids(&w, "bot_haulerbot")[0];
+    // Non-RADIO_MOD robot refuses radio trigger.
+    assert_eq!(w.trigger_radio_robot(bot, 1).unwrap(), None);
+    assert!(w.instance(bot).is_some());
+
+    // Tampered 0.209.0 snapshot with non-Manual mode is rejected.
+    let thrown = w.deploy_thrown_robot(bot, w.player()).unwrap().unwrap();
+    assert!(w.instance(bot).is_none());
+    assert!(w
+        .monsters()
+        .iter()
+        .any(|m| m.position == thrown.position && m.deployed_robot()));
+    let mut saved = state(&w);
+    saved["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
+    let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
+    let first = zones.values_mut().next().unwrap();
+    first["deployments"][0]["mode"] = json!("thrown");
+    assert!(reloading(&s)
+        .restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
+            unreachable!()
+        })
+        .is_err());
+
+    // Tampered 0.209.0 snapshot with override_monster is rejected.
+    let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
+    let first = zones.values_mut().next().unwrap();
+    first["deployments"][0]["mode"] = json!("manual");
+    first["deployments"][0]["override_monster"] = json!("mon_zombie");
+    assert!(reloading(&s)
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .is_err());
+}
+
+/// Two thrown robot deployments at the exact same `elapsed_moves` survive
+/// `restore_snapshot()` without colliding on `birth.at`.
+#[test]
+fn two_same_turn_non_manual_deployments_restore_cleanly() {
+    let s = yard(
+        json!([{"typeid":"bot_haulerbot"},{"typeid":"bot_haulerbot"}]),
+        json!([]),
+    );
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bots = ids(&w, "bot_haulerbot");
+    let before = w.elapsed_moves();
+    let a = w.deploy_thrown_robot(bots[0], w.player()).unwrap().unwrap();
+    let b = w.deploy_thrown_robot(bots[1], w.player()).unwrap().unwrap();
+    assert_eq!(w.elapsed_moves(), before);
+    assert_ne!(a.position, b.position);
+
+    let mut resumed = reloading(&s);
+    resumed.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let snap: WorldSnapshot = serde_json::from_value(state(&w)).unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(
+        resumed
+            .monsters()
+            .iter()
+            .filter(|m| m.deployed_robot())
+            .count(),
+        2
+    );
 }
