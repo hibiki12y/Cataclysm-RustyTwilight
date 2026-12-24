@@ -150,6 +150,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Saved controls were locked, damaged or unavailable. The survivor starts as a passenger.", "저장된 조종 장치가 잠겼거나 부서졌거나 쓸 수 없습니다. 생존자는 승객으로 시작합니다."),
     ("Saved vehicle engine turned off. No usable driver or drive power.", "저장된 차량의 엔진을 껐습니다. 운전할 사람이나 구동력이 없습니다."),
     ("Saved vehicle velocity {} cm/s converts to {} squares per second after rounding and land speed limits. Unsupported motion stops.", "저장된 차량 속도 {} cm/s는 반올림과 육상 속도 한도를 거쳐 초당 {}칸이 됩니다. 지원하지 않는 움직임은 멈춥니다."),
+    ("The world option {} is read, but it has no effect here.", "월드 옵션 {}을 읽었지만 여기서는 적용되지 않습니다."),
 ];
 
 /// Warnings of earlier releases, which their saves still show.

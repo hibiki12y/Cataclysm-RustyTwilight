@@ -87,16 +87,19 @@ impl NativeOptions {
                 }
             }
         }
-        let hundredths = |name: &str, scale: f64| {
-            options
-                .number(name)
-                .filter(|n| n.is_finite() && *n >= 0.)
-                .map(|n| (n * scale).round().min(f64::from(u16::MAX)) as u16)
+        let scaled = |name: &str, scale: f64, default: u16, limit: u16| -> Result<u16> {
+            let Some(n) = options.number(name) else {
+                return Ok(default);
+            };
+            ensure!(n.is_finite() && n >= 0., "invalid BN world option {name}");
+            let value = (n * scale).round();
+            ensure!(value <= f64::from(limit), "invalid BN world option {name}");
+            Ok(value as u16)
         };
         let mut read = Self::default();
-        read.rot = hundredths("ROT_RATE", 100.).unwrap_or(read.rot);
-        read.construction = hundredths("CONSTRUCTION_SCALING", 1.).unwrap_or(read.construction);
-        read.crafting = hundredths("CRAFTING_SPEED_MULT", 1.).unwrap_or(read.crafting);
+        read.rot = scaled("ROT_RATE", 100., read.rot, 10_000)?;
+        read.construction = scaled("CONSTRUCTION_SCALING", 1., read.construction, 1000)?;
+        read.crafting = scaled("CRAFTING_SPEED_MULT", 1., read.crafting, 1000)?;
         read.eternal = options
             .bool("ETERNAL_SEASON")
             .filter(|eternal| *eternal)

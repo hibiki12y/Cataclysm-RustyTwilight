@@ -144,3 +144,58 @@ fn rot_rate_scales_food_spoilage() {
     assert!(fast_age.abs_diff(age * 2) <= 1);
     assert_eq!(hour("0.00"), (0, 0));
 }
+
+/// An earlier-wave save cannot carry non-default world options, while
+/// removing the omitted default field keeps it valid.
+#[test]
+fn earlier_wave_rejects_non_default_world_options() {
+    let (save, _) = load(&[row("ROT_RATE", "0.50")]);
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
+    assert!(old.validate().is_err());
+    raw["missions"]["evolution"]
+        .as_object_mut()
+        .unwrap()
+        .remove("options");
+    let clean: BnSave = serde_json::from_value(raw).unwrap();
+    clean.validate().unwrap();
+}
+
+/// Negative or out-of-range numeric world options fail load instead of
+/// falling back to the default.
+#[test]
+fn negative_and_out_of_range_world_options_are_rejected() {
+    for (name, value) in [
+        ("ROT_RATE", "-1"),
+        ("CONSTRUCTION_SCALING", "-1"),
+        ("CRAFTING_SPEED_MULT", "-1"),
+        ("CONSTRUCTION_SCALING", "1001"),
+        ("CRAFTING_SPEED_MULT", "1001"),
+    ] {
+        let f = Files::new();
+        actors(&f, json!([]));
+        write_options(&f, json!([row(name, value)]));
+        assert!(f.load().is_err(), "{name}={value} should be rejected");
+    }
+}
+
+/// With ROT_RATE = 0 and no food temperature clock, a rotting corpse keeps
+/// zero age after time passes and restores cleanly from a snapshot.
+#[test]
+fn zero_rot_rate_keeps_corpse_age_zero_across_restore() {
+    let f = Files::new();
+    actors(&f, json!([]));
+    write_options(&f, json!([row("ROT_RATE", "0.00")]));
+    let save = f.load().unwrap();
+    let mut w = tactical(&save);
+    w.enable_corpse_decay().unwrap();
+    w.advance_time(3600 * crt_core::MOVES_PER_TURN).unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let mut resumed = tactical(&save);
+    resumed.enable_corpse_decay().unwrap();
+    resumed
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert!(resumed.corpses().all(|c| c.age_seconds.unwrap_or(0) == 0));
+}

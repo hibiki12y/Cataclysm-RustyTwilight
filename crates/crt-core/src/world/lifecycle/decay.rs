@@ -58,9 +58,9 @@ impl Corpse {
     }
 
     /// Set the age of a body that starts to rot at `now`, as if it had rotted
-    /// since its death at the plain rate.
-    pub(super) fn start_rot(&mut self, now: u64) {
-        let exact = self.most_rot(self.died_at, now, 3600);
+    /// since its death at the world's plain `rate` (rot seconds an hour).
+    pub(super) fn start_rot(&mut self, now: u64, rate: u32) {
+        let exact = self.most_rot(self.died_at, now, u128::from(rate));
         let second = SCALE * 4;
         self.age_seconds = Some((exact / second) as u64);
         self.rot_remainder = (exact % second / (4 / self.grain().1)) as u32;
@@ -87,22 +87,15 @@ impl Corpse {
         let exact = self.exact_age().unwrap_or(u128::from(self.rot_remainder));
         let hottest = options.rot_rate(crate::FoodStorage::Ambient.at(41., false).rot_per_hour);
         let most = |rate| self.most_rot(self.died_at, now, rate);
-        // A body starts to rot at the plain rate, so a world with another
-        // rate has no single exact age without temperatures.
-        let plain = if options.is_default() {
-            most(3600)
-        } else {
-            most(u128::from(options.rot_rate(3600)).max(3600))
-        };
+        // Every corpse in a world without food temperatures rots at the
+        // world's plain rate, so default rot matches 3600 and zero rot is 0.
+        let plain = most(u128::from(options.rot_rate(3600)));
         ensure!(
             rots == self.age_seconds.is_some()
                 && (rots || self.rot_remainder == 0)
                 && u128::from(self.rot_remainder) < self.remainder_limit()
                 && exact <= most(hottest.into())
-                && (!rots
-                    || temperature
-                    || (options.is_default() && exact == plain)
-                    || (!options.is_default() && exact <= plain))
+                && (!rots || temperature || exact == plain)
                 && !self.rotted_away(),
             "invalid corpse age"
         );
