@@ -65,6 +65,8 @@ mod site_floors;
 mod start_sites;
 #[path = "../storm.rs"]
 mod storm;
+#[path = "../temple.rs"]
+mod temple;
 #[path = "../timed_events.rs"]
 mod timed_events;
 #[path = "../trap_maps.rs"]
