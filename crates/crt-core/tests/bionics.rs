@@ -262,6 +262,8 @@ fn reject_altered_bionics() {
     }
 }
 
+#[path = "bionics/combat.rs"]
+mod combat;
 #[path = "bionics/surgery.rs"]
 mod surgery;
 #[path = "bionics/survival.rs"]

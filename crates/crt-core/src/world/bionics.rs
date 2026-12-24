@@ -54,6 +54,9 @@ pub(super) struct Bionics {
     /// The blood filter has run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     filtered: bool,
+    /// Optional `bio_ads` / `bio_time_freeze` combat implant state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    defense: Option<defense::DefenseState>,
 }
 
 impl Bionics {
@@ -62,6 +65,9 @@ impl Bionics {
     }
 
     fn validate(&mut self, data: &Catalog) -> Result<()> {
+        if let Some(def) = self.defense {
+            def.validate(self.wave)?;
+        }
         (self.capacity, self.slots) = Self::check_modules(
             data,
             &self.installed,
@@ -102,6 +108,8 @@ impl Bionics {
                     || senses::supported_in_wave(&b.id, wave)
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
+                    || weapons::supported_in_wave(&b.id, wave)
+                    || defense::supported_in_wave(&b.id, wave)
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -149,6 +157,8 @@ impl Bionics {
                     || senses::switch_in_wave(&b.id, wave)
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
+                    || weapons::switch_in_wave(&b.id, wave)
+                    || defense::switch_in_wave(&b.id, wave)
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -277,6 +287,7 @@ impl<'a> World<'a> {
             support: None,
             sign: None,
             filtered: false,
+            defense: None,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
             power: power_j,
@@ -396,6 +407,9 @@ impl<'a> World<'a> {
             || (b.id == "bio_ups"
                 && self.bionics_enabled()
                 && self.in_wave(crate::world::gates::ITEMS_UPS))
+            || (self.bionics_enabled()
+                && (weapons::switch_in_wave(&b.id, self.wave())
+                    || defense::switch_in_wave(&b.id, self.wave())))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
