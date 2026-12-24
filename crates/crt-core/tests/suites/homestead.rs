@@ -41,6 +41,8 @@ mod settlement;
 mod vehicle_access;
 #[path = "../vehicle_animals.rs"]
 mod vehicle_animals;
+#[path = "../vehicle_autodrive.rs"]
+mod vehicle_autodrive;
 #[path = "../vehicle_autopilot.rs"]
 mod vehicle_autopilot;
 #[path = "../vehicle_generators.rs"]
