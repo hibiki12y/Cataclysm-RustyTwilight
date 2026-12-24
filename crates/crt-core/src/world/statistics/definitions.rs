@@ -166,7 +166,7 @@ impl Happening {
             ),
             Self::Healed { amount } => (
                 "character_heals_damage",
-                vec![who, ("damage", Number(i64::from(*amount)))],
+                vec![who, ("damage", Number(*amount))],
             ),
             Self::Headshot => ("character_gets_headshot", vec![who]),
             Self::WokeUp => ("character_wakes_up", vec![who]),

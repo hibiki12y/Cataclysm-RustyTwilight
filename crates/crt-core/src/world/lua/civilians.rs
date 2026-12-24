@@ -25,7 +25,7 @@ impl World<'_> {
             .lua_session
             .as_ref()
             .is_some_and(Session::has_civilians)
-            || !self.corpses().any(|c| !c.pulped)
+            || !self.corpses().any(|c| !c.spent())
         {
             return BTreeMap::new();
         }
@@ -55,7 +55,7 @@ impl World<'_> {
                 let Ok(Some(body)) = self.body_mut(slot) else {
                     return;
                 };
-                if body.pulped
+                if body.spent()
                     || from.x.abs_diff(body.position.x) > 1
                     || from.y.abs_diff(body.position.y) > 1
                 {
@@ -65,7 +65,7 @@ impl World<'_> {
                 self.zombies[index].credit = self.zombies[index].credit.saturating_sub(10_000);
             }
             CivilianTurn::Approach(to) => {
-                if self.corpses().any(|c| !c.pulped && c.position == to) {
+                if self.corpses().any(|c| !c.spent() && c.position == to) {
                     if let Some((p, cost)) = self.pursuit_step(actor, to) {
                         // Friendly actors reset their unused credit every turn.
                         // Limit a requested step to one ten-second interval.

@@ -166,10 +166,11 @@ impl World<'_> {
     pub fn tool_charges(&self, id: u64) -> Option<u32> {
         let (_, batch) = self.items.batch(id)?;
         let def = self.item_definition(batch.kind)?;
-        (def.tool_capacity > 0).then(|| {
+        let capacity = self.tool_capacity(id);
+        (capacity > 0).then(|| {
             batch
                 .stored_charges
-                .unwrap_or(def.tool_initial.min(def.tool_capacity))
+                .unwrap_or(def.tool_initial.min(capacity))
         })
     }
 
@@ -303,6 +304,8 @@ impl Outfit {
             && gear.container.is_none()
             && gear.contents.is_empty()
             && gear.water_poison.is_none()
+            && gear.water_marks.is_none()
+            && !gear.native.as_ref().is_some_and(|s| s.tainted())
             && gear.mission_uid.is_none()
             && gear.damage.is_none()
             && gear.ammo.is_none()
@@ -380,7 +383,7 @@ impl Outfit {
         }
         if let Some(poison) = gear.water_poison {
             ensure!(
-                gear.valid_water_poison(poison),
+                gear.valid_water_poison(poison, world.in_wave(crate::world::gates::B_TAINTED_FOOD)),
                 "invalid starting water contamination"
             );
         }
@@ -391,23 +394,39 @@ impl Outfit {
             );
         }
         if gear.shield_side.is_some() {
+            let splint = data.splint(kind).is_some() && world.in_wave(crate::gates::SM_TREATMENT);
             ensure!(
-                world.shield_gear
+                (splint || world.shield_gear && data.shield_gear(kind).is_some())
                     && depth == 0
                     && gear.count == 1
                     && gear.flags.is_empty()
-                    && gear.container.is_none()
-                    && data.shield_gear(kind).is_some(),
+                    && gear.container.is_none(),
                 "invalid starting shield side"
             );
         }
-        if let Some(a) = gear.alterations {
+        // An accurized gun of the save needs no garment sizing.
+        let gun = world.gun_upkeep()
+            && data
+                .definition_for_item(kind)
+                .is_some_and(|d| d.kind == "GUN");
+        // A world without tailoring cannot keep a reinforcement.
+        let alterations = gear
+            .alterations
+            .filter(|a| !a.reinforced || gun || world.tailoring_enabled());
+        if let Some(a) = alterations {
+            // With a liquid in it, the reinforcement is that of the vessel.
+            let holder = gear.container.as_deref().map(resolve).transpose()?;
+            let kind = holder.unwrap_or(kind);
+            // A reinforced weapon, of which a pack of sticks can hold many.
+            let weapon = a.reinforced && world.can_reinforce_weapon(kind);
             ensure!(
-                world.garment_sizing_enabled()
-                    && gear.count == 1
-                    && gear.container.is_none()
-                    && !a.reinforced
-                    && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
+                if weapon {
+                    !a.fitted && a.size.is_none() && gear.damage.is_none()
+                } else {
+                    (gun && a.reinforced || world.garment_sizing_enabled() && !a.reinforced)
+                        && gear.count == 1
+                        && holder.is_none()
+                } && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
                 "invalid native garment size or fit"
             );
         }
@@ -455,7 +474,7 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = data.assembled_gun(kind, &parts, world.gun_mod_rules());
+        let configured = world.assembled(kind, &parts);
         if !parts.is_empty() {
             ensure!(
                 world.gun_mods_enabled()
@@ -476,6 +495,7 @@ impl Outfit {
                     .ok()
                     .context("condition without a gun")?
                     .reliability,
+                world.gun_upkeep(),
             )?;
         }
         if let Some(mode) = &gear.fire_mode {
@@ -525,6 +545,11 @@ impl Outfit {
             let outer = vessel
                 .map(|v| self.insert(world, v, 1, gear, true))
                 .transpose()?;
+            let held = gear.container.as_ref().and(outer);
+            if let (Some(host), Some(a)) = (held, alterations) {
+                world.items.isolate(host);
+                world.items.alterations.insert(host, a);
+            }
             if let Some(host) = outer.filter(|_| gear.container.is_some()) {
                 issue_state(world, host, gear.native.as_ref())?;
             }
@@ -548,7 +573,8 @@ impl Outfit {
                     u16::try_from(uses)?,
                     opened,
                 )?);
-                world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
+                let (poison, marks) = gear.liquid_taint();
+                world.taint_liquid(host, poison, marks);
                 world.items.isolate(host).born_at =
                     -i128::from(gear.rot_seconds.unwrap_or_default())
                         * i128::from(crate::MOVES_PER_TURN);
@@ -564,7 +590,8 @@ impl Outfit {
                         loop {
                             let n = u16::try_from(remaining).map_or(capacity, |n| n.min(capacity));
                             self.issued.liquids.push(world.place_liquid(host, kind, n)?);
-                            world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
+                            let (poison, marks) = gear.liquid_taint();
+                            world.taint_liquid(host, poison, marks);
                             if let Some(seconds) = gear.rot_seconds {
                                 world.items.isolate(host).born_at =
                                     -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
@@ -613,7 +640,7 @@ impl Outfit {
                     world.items.expiring_filters.push(id);
                 }
             }
-            if let Some(a) = gear.alterations {
+            if let Some(a) = alterations.filter(|_| gear.container.is_none()) {
                 world.items.isolate(id);
                 world.items.alterations.insert(id, a);
             }
@@ -642,10 +669,12 @@ impl Outfit {
                     } else {
                         0
                     });
+                let stack =
+                    def.stackable && world.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS);
                 ensure!(
                     count == 1
-                        && gear.count == 1
-                        && !def.count_by_charges
+                        && (gear.count == 1 || stack)
+                        && (!def.count_by_charges || stack)
                         && outer.is_none()
                         && (1..=max).contains(&damage),
                     "invalid starting item wear"
@@ -667,7 +696,9 @@ impl Outfit {
                         && part.shield_side.is_none()
                         && part.gas_mask.is_none()
                         && part.rot_seconds.is_none()
-                        && part.water_poison.is_none(),
+                        && part.water_poison.is_none()
+                        && part.water_marks.is_none()
+                        && !part.alterations.is_some_and(|a| a.reinforced),
                     "invalid nested gun modification"
                 );
                 let holder = world.insert_items(kind, 1, None)?;
@@ -683,6 +714,20 @@ impl Outfit {
                     world.items.isolate(holder).damage = damage;
                 }
                 issue_state(world, holder, part.native.as_ref())?;
+                let sturdy = part
+                    .alterations
+                    .filter(|a| a.reinforced && world.tailoring_enabled());
+                if let Some(a) = sturdy {
+                    ensure!(
+                        !a.fitted
+                            && a.size.is_none()
+                            && part.damage.is_none()
+                            && world.can_reinforce_weapon(kind),
+                        "invalid gunmod reinforcement"
+                    );
+                    world.items.isolate(holder);
+                    world.items.alterations.insert(holder, a);
+                }
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
             }
@@ -712,8 +757,9 @@ impl Outfit {
                     world.items.isolate(id).stored_charges = Some(level.min(cell.capacity));
                 }
             } else if def.tool_capacity > 0 {
-                if let Some(level) = gear.charges {
-                    world.items.isolate(id).stored_charges = Some(level.min(def.tool_capacity));
+                let capacity = world.tool_capacity(id);
+                if let Some(level) = gear.charges.filter(|_| capacity > 0) {
+                    world.items.isolate(id).stored_charges = Some(level.min(capacity));
                 }
             } else if kind != Item::Bandage && def.count_by_charges {
                 let mut left = uses;
@@ -729,6 +775,14 @@ impl Outfit {
                     if left > 0 {
                         pack = self.insert(world, kind, 1, gear, false)?;
                         world.items.native.divide(id, pack);
+                        // BN keeps one wear value for the whole stack.
+                        if let Some(damage) = gear.damage {
+                            world.items.isolate(pack).damage = damage;
+                        }
+                        if let Some(a) = alterations {
+                            world.items.isolate(pack);
+                            world.items.alterations.insert(pack, a);
+                        }
                     }
                 }
             } else if let Some(round) = ammo {
@@ -751,6 +805,9 @@ impl Outfit {
             // The inventory models liquid and magazines as nested items. A
             // sleeve, belt, attachment or other solid remains usable separately.
             for child in &gear.contents {
+                if world.fit_starting_toolmod(id, kind, child)? {
+                    continue;
+                }
                 // BN stores a mission file inside its digital medium. Keep
                 // the medium's physical ID when the drive is moved or dropped.
                 if let Some(files) = world.items.analysis_files.as_mut().filter(|_| {
@@ -782,7 +839,38 @@ impl Outfit {
                         .or_default()
                         .push((uid, file, kind));
                 } else {
+                    let first = self.candidates.len();
                     self.place(world, child, depth + 1)?;
+                    self.keep_inside(world, id, def, child, first)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep the objects of a BN row, from `first` on, inside their holder.
+    fn keep_inside(
+        &mut self,
+        world: &mut World<'_>,
+        holder: u64,
+        def: &crate::ItemDefinition,
+        row: &StartingItem,
+        first: usize,
+    ) -> Result<()> {
+        let data = world.map.catalog();
+        let inner = data
+            .item_definition(&row.id)
+            .context("missing nested item")?;
+        if world.items.native_inventory
+            && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT)
+            && super::nesting::stays_inside(def, inner, row)
+        {
+            // These include what already left a holder further down.
+            for own in self.candidates.split_off(first) {
+                if world.bound_outside(own.item.id) {
+                    self.candidates.push(own);
+                } else {
+                    world.nest_starting_item(holder, own.item.id)?;
                 }
             }
         }
@@ -813,6 +901,26 @@ impl Outfit {
             ))
         });
         let mut load = world.load();
+        // Splints are no armor. Each limb takes one.
+        for c in self.candidates.iter().filter(|c| c.wear) {
+            let splint = world.map.catalog().splint(c.item.kind);
+            let splint = splint.filter(|_| world.in_wave(crate::gates::SM_TREATMENT));
+            let (Some(splint), Some(side)) = (splint, c.shield_side) else {
+                continue;
+            };
+            let limb = match (splint.arm, side) {
+                (true, crate::Side::Left) => crate::BodyPart::ArmL,
+                (true, crate::Side::Right) => crate::BodyPart::ArmR,
+                (false, crate::Side::Left) => crate::BodyPart::LegL,
+                (false, crate::Side::Right) => crate::BodyPart::LegR,
+            };
+            let weight = world.dimensions(c.item).0;
+            if !world.splinted(limb) && load.can_lift(weight, false) {
+                world.collect(c.item);
+                world.items.worn = world.items.worn.splinted_with(c.item.id, limb);
+                load.weight_mg += weight;
+            }
+        }
         for (it, stats, side) in armor {
             let weight = world.dimensions(it).0;
             if world.free_armor_slot(it.kind, stats)

@@ -9,7 +9,8 @@ pub(super) use births::{BirthCause, Newborn};
 pub(super) use offspring::Side;
 mod breeding;
 pub(super) use breeding::State as Breeding;
-mod butchery;
+pub(in crate::world) mod butchery;
+pub use butchery::Carved;
 mod catches;
 mod decay;
 mod deployment;
@@ -78,6 +79,25 @@ pub struct Corpse {
     /// The last hit tore the body apart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gibbed: bool,
+    /// What butchering has done to it.
+    #[serde(
+        default,
+        deserialize_with = "cut_body",
+        skip_serializing_if = "Carved::is_empty"
+    )]
+    carved: Carved,
+    /// Charges of water that an implant left in the body. `None` means that
+    /// none was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_left: Option<u16>,
+}
+
+fn cut_body<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Carved, D::Error> {
+    let carved = Carved::deserialize(from)?;
+    if carved.is_empty() {
+        return Err(serde::de::Error::custom("an empty record of cuts"));
+    }
+    Ok(carved)
 }
 
 fn no_damage(n: &u16) -> bool {
@@ -88,6 +108,22 @@ impl Corpse {
     /// BN's item::damage_level(4), from 0 for a sound body to 4.
     pub fn damage_level(&self) -> u8 {
         yields::damage_level(self.damage.into())
+    }
+
+    /// What butchering has done to the body.
+    pub fn carved(&self) -> &Carved {
+        &self.carved
+    }
+
+    /// A body that is pulped or cut never gets up again.
+    pub fn can_rise(&self) -> bool {
+        !self.pulped && self.carved.is_empty()
+    }
+
+    /// The mod Civilians is done with a body that is pulped or badly
+    /// dressed.
+    pub fn spent(&self) -> bool {
+        self.pulped || self.carved.badly_dressed()
     }
 
     /// Pulping hits a body until its damage is the maximum.
@@ -285,6 +321,7 @@ impl<'a> Monster<'a> {
         let friendly_until = self.timers.friendly_until;
         let burning_until = self.timers.burning_until;
         let care = self.timers.care;
+        let held = self.timers.held;
         let leash = self.timers.leash;
         let nickname = self.timers.nickname.take();
         let bag = self.timers.bag.take();
@@ -308,6 +345,7 @@ impl<'a> Monster<'a> {
             self.timers.burning_until = burning_until;
         }
         self.timers.care = care;
+        self.timers.held = held;
         self.timers.leash = leash;
         self.timers.nickname = nickname;
         self.timers.bag = bag;
@@ -460,7 +498,8 @@ impl World<'_> {
             .then(|| self.map.catalog().yield_hash())
             .transpose()?;
         let mut start = Population::new(0);
-        start.bodies = self.adopt_bodies(seed, yields);
+        let cuts = yields && self.butchery_data();
+        start.bodies = self.adopt_bodies(seed, yields, cuts);
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
             native_evolution: None,
@@ -554,9 +593,13 @@ impl World<'_> {
     }
 
     pub fn corpses(&self) -> impl Iterator<Item = &Corpse> {
+        self.corpses_of(self.active_zone())
+    }
+
+    fn corpses_of(&self, zone: &str) -> impl Iterator<Item = &Corpse> {
         self.lifecycle
             .as_ref()
-            .and_then(|s| s.zones.get(self.active_zone()))
+            .and_then(|s| s.zones.get(zone))
             .into_iter()
             .flat_map(|p| {
                 let own = p.changed.values().map(|life| &life.remains);
@@ -602,7 +645,8 @@ impl World<'_> {
             .find(|m| m.spawn_index < SlotRange::Births.start())
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
-            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
+            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1))
+            .max(self.after_contained_slot());
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))
@@ -658,12 +702,14 @@ impl World<'_> {
             died_at: now,
             revive_at,
             pulped,
+            carved: Carved::default(),
             damage,
             gibbed,
             age_seconds: (s.decay_rules.is_some()
                 && def.is_some_and(|d| self.map.catalog().corpse_shelf_seconds(d) > 0))
             .then_some(0),
             rot_remainder: 0,
+            water_left: None,
         });
     }
 
@@ -719,7 +765,9 @@ impl World<'_> {
         let now = self.elapsed_moves;
         let population = s.zones.entry(self.active_zone().into()).or_insert_with(|| {
             let mut new = Population::new(now);
-            new.bodies = self.adopt_bodies(s.seed, s.yield_rules.is_some());
+            let yields = s.yield_rules.is_some();
+            let cuts = yields && self.butchery_data();
+            new.bodies = self.adopt_bodies(s.seed, yields, cuts);
             new
         });
         population.revive(self, now);

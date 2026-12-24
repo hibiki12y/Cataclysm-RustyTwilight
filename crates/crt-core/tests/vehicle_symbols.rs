@@ -431,10 +431,11 @@ fn a_refusal_for_a_creature_breaks_nothing() {
     assert_eq!(terrain(&w, p(7, 5)), "wall");
 }
 
-/// The survivor or a monster on a square of the request stops it, and the wall of the same
-/// request stays whole. CRT refuses this before anything breaks.
+/// The survivor on a square of the request stops it, and the wall of the same request stays
+/// whole: CRT refuses this before anything breaks. A monster steps aside, because BN spawns the
+/// monsters of a tile after its vehicles.
 #[test]
-fn a_creature_in_the_way_stops_the_vehicle() {
+fn the_survivor_stops_the_vehicle_and_a_monster_steps_aside() {
     let monster = json!({"type":"MONSTER","id":"mon_test","name":"test","symbol":"z",
         "hp":10,"speed":100,"volume":"1 L","weight":"1 kg"});
     let d = load(json!([
@@ -456,9 +457,17 @@ fn a_creature_in_the_way_stops_the_vehicle() {
         w.enable_vehicles(d.vehicles(), Calendar::default())
             .unwrap();
         w.populate_vehicle_sections(None, 1).unwrap();
-        let free = player == p(0, 0) && monster.is_none();
+        let free = player == p(0, 0);
         assert_eq!(all(&w).len(), usize::from(free), "{player:?} {monster:?}");
         assert_eq!(terrain(&w, p(7, 5)), if free { "t_dirt" } else { "wall" });
+        if let Some(from) = monster {
+            let at = w.monsters()[0].position;
+            assert!(!all(&w)[0].occupies(at), "{at:?}");
+            assert!(
+                at.x.abs_diff(from.x).max(at.y.abs_diff(from.y)) <= 3,
+                "{at:?}"
+            );
+        }
     }
 }
 

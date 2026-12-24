@@ -2,6 +2,7 @@
 //! BN interprets numeric spoilage values in hours, and strings as durations.
 
 mod details;
+pub(crate) use details::DietTraits;
 pub use details::FoodDetails;
 pub(super) use details::Nutrition;
 

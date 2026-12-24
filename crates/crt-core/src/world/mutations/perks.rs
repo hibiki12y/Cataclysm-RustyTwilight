@@ -61,6 +61,9 @@ impl World<'_> {
         self.mutation_physical_armor(kind)
     }
     pub(in crate::world) fn mending_rate(&self) -> f32 {
+        if self.dressing_care().is_some() {
+            return self.trait_mending();
+        }
         #[cfg(feature = "lua")]
         if let Some(bonus) = self
             .selected_rpg_mutations()

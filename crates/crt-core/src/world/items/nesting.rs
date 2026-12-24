@@ -6,13 +6,16 @@
 
 use std::collections::BTreeMap;
 
-use super::Batch;
-use crate::ItemDefinition;
+use super::{Batch, World};
+use crate::{gates, ItemDefinition, Point};
 
 mod actions;
+mod cells;
+mod import;
 mod reach;
 
 pub use actions::{NestReport, NestedItem};
+pub(in crate::world) use import::stays_inside;
 
 /// Every item inside another is below this level. The outermost item is at 0.
 pub(super) const MAX_LEVEL: usize = 24;
@@ -81,6 +84,19 @@ pub(super) fn refuses_solids(def: &ItemDefinition) -> Option<NestDenial> {
 /// A bucket spills its contents when somebody picks it up.
 pub(super) fn is_bucket(def: &ItemDefinition) -> bool {
     def.container.is_some_and(|s| s.watertight && !s.seals) && def.unseals_into.is_none()
+}
+
+impl World<'_> {
+    /// BN spills the solids of a bucket when it is picked up or loaded
+    /// (item::on_pickup, vehicle::add_item).
+    pub(in crate::world) fn spill_bucket(&mut self, id: u64, at: Point) {
+        let bucket = (self.instance(id))
+            .and_then(|it| self.item_definition(it.kind))
+            .is_some_and(is_bucket);
+        if bucket && self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES) {
+            self.spill(id, at);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -167,6 +183,29 @@ impl Nests {
                 None => return false,
             }
         }
+    }
+
+    /// The same table for items whose ids all rose by `offset`: the items,
+    /// their parents and the liquid in each nested vessel.
+    pub(super) fn shifted(mut self, offset: u64) -> Self {
+        let raise = |(id, mut nested): (u64, Nested)| {
+            nested.parent += offset;
+            if let Some(liquid) = &mut nested.batch.contents {
+                liquid.id += offset;
+            }
+            (id + offset, nested)
+        };
+        self.items = self.items.into_iter().map(raise).collect();
+        self.inside = (self.inside.into_iter())
+            .map(|(parent, list)| (parent + offset, list.iter().map(|id| id + offset).collect()))
+            .collect();
+        self
+    }
+
+    /// Take over the table of another map. The ids of the two are disjoint.
+    pub(super) fn extend(&mut self, other: Self) {
+        self.items.extend(other.items);
+        self.inside.extend(other.inside);
     }
 
     pub(super) fn batches(&self) -> impl Iterator<Item = (u64, &Batch)> {

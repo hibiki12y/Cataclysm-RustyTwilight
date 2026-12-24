@@ -11,7 +11,7 @@ use crt_core::{
 use serde_json::{json, Value};
 
 #[path = "common/older.rs"]
-mod older;
+pub(crate) mod older;
 
 const START: Point = Point { x: 0, y: 0 };
 const SUPPLIES: Point = Point { x: 1, y: 0 };

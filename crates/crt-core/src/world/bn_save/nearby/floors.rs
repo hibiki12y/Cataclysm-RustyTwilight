@@ -8,6 +8,7 @@ use super::{
 use crate::{
     overmap::{levels::closest, Vertical},
     vehicles::Vehicle,
+    world::{gates, Monster},
     MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -26,6 +27,7 @@ impl Nearby {
         save: &BnSave,
         seed: u64,
     ) -> Result<World<'a>> {
+        let data = map.catalog();
         let mut world = World::new(map, at)?;
         world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
@@ -58,16 +60,26 @@ impl Nearby {
                 .get(i)
                 .and_then(|m| m.pet)
                 .is_some_and(|pet| pet.rider);
-            let index = world.spawn_native_monster(*pos, id, ridden)?;
-            let actor = &mut world.zombies[index];
-            if let Some(state) = self.actors.states.get(i) {
-                state.apply(actor, world.map.catalog())?;
-                if *hp > actor.max_hp() {
-                    if let Some(maximum) = state.fragment_health(actor) {
-                        actor.stats.hp = maximum;
+            let state = self.actors.states.get(i);
+            let apply = |actor: &mut Monster<'a>| {
+                if let Some(state) = state {
+                    state.apply(actor, data)?;
+                    if *hp > actor.max_hp() {
+                        if let Some(maximum) = state.fragment_health(actor) {
+                            actor.stats.hp = maximum;
+                        }
                     }
                 }
-            }
+                Ok(())
+            };
+            let index = if save.in_wave(gates::COMBAT_MONSTER_GAIT) {
+                world.spawn_saved_monster(*pos, id, ridden, apply)?
+            } else {
+                let index = world.spawn_native_monster(*pos, id, ridden)?;
+                apply(&mut world.zombies[index])?;
+                index
+            };
+            let actor = &mut world.zombies[index];
             ensure!(
                 (1..=actor.max_hp()).contains(hp),
                 "invalid BN monster health"
@@ -204,7 +216,7 @@ impl BnSave {
                 record.validate(area, self.position.context("missing driver position")?)?;
             }
             for car in &area.fleet {
-                car.validate_tanks(self.turn)?;
+                car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
                     "unexpected BN ownership"
@@ -283,6 +295,7 @@ impl BnSave {
             .collect::<Vec<_>>();
         w.enable_bn_residents(&rows, self.missions.as_ref(), self)?;
         let mut fleet = vec![];
+        let mut coolers = vec![];
         for (idx, area) in self.native_areas().enumerate() {
             let id = name(area.origin, start.origin);
             let begin = fleet.len();
@@ -291,7 +304,7 @@ impl BnSave {
                 vehicle.zone = id.clone();
                 fleet.push(vehicle);
             }
-            area.materialize_cables(w, &mut fleet[begin..])?;
+            coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
             if idx > 0 {
                 let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
                 // No arrival square is specified. Importing the zone neither
@@ -308,8 +321,32 @@ impl BnSave {
         }
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet, start.boarding.as_ref())?;
+        w.import_grid_entries();
+        let cooled = !coolers.is_empty();
+        w.switch_on_grid_coolers(coolers);
         if let Some(wiring) = &self.wiring {
-            w.enable_native_networks(wiring)?;
+            // Forest halves the wind of a turbine.
+            let forest = self
+                .native_areas()
+                .flat_map(|area| {
+                    let [x, y, z] = area.origin;
+                    area.actors
+                        .labels
+                        .iter()
+                        .filter(|(_, id)| matches!(id.as_str(), "forest" | "forest_water"))
+                        .map(move |(&i, _)| {
+                            [
+                                x.div_euclid(24) + i32::from(i % 5),
+                                y.div_euclid(24) + i32::from(i / 5),
+                                z,
+                            ]
+                        })
+                })
+                .collect();
+            w.enable_native_networks(wiring, forest)?;
+        }
+        if cooled {
+            w.reconcile_vehicle_power();
         }
         if self.includes_floors() {
             w.validate_native_floors()?;
@@ -425,6 +462,7 @@ impl<'a> World<'a> {
             let cost = self.elapsed_cost(MOVES_PER_TURN);
             next.enter_zone_at(&id, None, at)?;
             next.advance_time(cost)?;
+            next.follow_trail();
         }
         *self = next;
         Ok(())

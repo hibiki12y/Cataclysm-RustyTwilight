@@ -25,7 +25,7 @@ pub use misfit::{OptionFault, OptionMisfit, Wanted};
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
 /// and the spawn rates of items are named in `mapgen::spawn_rates`.
-const APPLIED: [&str; 15] = [
+const APPLIED: [&str; 16] = [
     "DISABLE_ROBOT_RESPONSE",
     "DISPERSION_PER_GUN_DAMAGE",
     "GUN_DISPERSION_DIVIDER",
@@ -41,6 +41,7 @@ const APPLIED: [&str; 15] = [
     "PLAYER_HUNGER_RATE",
     "PLAYER_MAX_STAMINA",
     "PLAYER_THIRST_RATE",
+    "RESTOCK_DELAY_MULT",
 ];
 
 /// Data and mods set these, but no BN code reads them.

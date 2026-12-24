@@ -249,6 +249,7 @@ fn the_attacks_of_allies_are_not_the_survivor_kills() {
     assert_eq!(own_kills(&w), (1, 0), "companion");
 
     let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.animal_followers = true;
     w.spawn_monster(Point { x: 1, y: 0 }, "mon_dog").unwrap();
     w.zombies[0].set_allegiance(crate::world::mounts::Allegiance {
         friendly: true,
@@ -257,11 +258,10 @@ fn the_attacks_of_allies_are_not_the_survivor_kills() {
     });
     zombie_at(&mut w, 2, "mon_zombie");
     for _ in 0..30 {
-        if w.kills() == 0 {
-            w.zombies[0].credit = 1000;
-            let now = w.elapsed_moves;
-            w.advance_ally(0, now);
+        if w.kills() > 0 {
+            break;
         }
+        w.apply(Action::Wait);
     }
     assert_eq!(own_kills(&w), (1, 0), "tamed dog");
 
@@ -286,6 +286,9 @@ fn deaths_without_a_source_are_not_the_survivor_kills() {
     let far = Point { x: 4, y: 0 };
 
     let mut w = yard(data, ".........", 0, Wave::CURRENT);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
     zombie_at(&mut w, 4, "mon_zombie");
     w.trap_blast(far, pressure, 0, None);
     assert_eq!(own_kills(&w), (1, 0), "trap");
@@ -294,8 +297,16 @@ fn deaths_without_a_source_are_not_the_survivor_kills() {
     assert_eq!(own_kills(&w), (2, 1), "charge");
 
     for (by_charge, people) in [(false, 0), (true, 1)] {
-        let (mut w, id) = with_resident(data);
-        let at = Point { x: 1, y: 0 };
+        let mut w = yard(data, ".........", 0, Wave::CURRENT);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_settlement(crate::Calendar::new(0, 12, 30).unwrap())
+            .unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        let at = Point { x: 4, y: 0 };
+        let id = w.spawn_npc("NPC_evac_shelter_survivor", at).unwrap();
         for _ in 0..20 {
             if w.npc(id).unwrap().alive() {
                 if by_charge {
@@ -312,17 +323,28 @@ fn deaths_without_a_source_are_not_the_survivor_kills() {
     let mut w = yard(data, ".....", 0, Wave::CURRENT);
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_robot_pulses(42).unwrap();
     zombie_at(&mut w, 3, "mon_eyebot");
     let radii = crate::PulseRadii {
         emp: Some(3),
-        ..Default::default()
+        scrambler: None,
     };
     for _ in 0..50 {
-        w.apply_pulses(Point { x: 3, y: 0 }, radii, 0);
+        w.apply_pulses(Point { x: 3, y: 0 }, radii, 0, false);
     }
     assert_eq!(own_kills(&w), (1, 0), "emp");
 
-    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    static EXTENDED: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+    let magic = EXTENDED.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let pack = root.join("mods/MagicalNights");
+        let mut catalog = Catalog::load(&root.join("json")).unwrap();
+        catalog.load_spells(&pack.join("Spells")).unwrap();
+        catalog.enable_spell_effects(&pack).unwrap();
+        catalog
+    });
+    let mut w = yard(magic, ".....", 0, Wave::CURRENT);
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
     w.enable_magic(12, &[]).unwrap();
@@ -348,30 +370,167 @@ fn deaths_without_a_source_are_not_the_survivor_kills() {
 #[test]
 fn a_thrown_stone_kills_a_person_and_can_hit_the_head() {
     let data = checkout();
-    let (mut w, id) = with_resident(data);
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":[".....","....."],"fill_ter":"t_dirt"})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), HOME).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let mut survivor = Survivor::new(data);
+    survivor.strength = 20;
+    survivor.dexterity = 20;
+    w.set_survivor(survivor).unwrap();
+    let profile = crate::character::CharacterProfile::valley(survivor, 15);
+    w.enable_training(&profile).unwrap();
+    assert!(w.practice("throw", 1_000_000, 10) > 0);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    let id = w
+        .spawn_npc("NPC_evac_shelter_survivor", Point { x: 1, y: 0 })
+        .unwrap();
+    w.npc_mut(id).hp = 12;
     w.enable_ranged().unwrap();
     w.seed_combat(42);
     let rock = data.item_kind("rock").unwrap();
+    let pile = Point { x: 0, y: 1 };
     for _ in 0..200 {
         if !w.npc(id).unwrap().alive() {
             break;
         }
-        w.place_item(w.player(), rock, 1).unwrap();
+        w.place_item(pile, rock, 1).unwrap();
         let stone = w
             .instances()
-            .find(|i| i.kind == rock && i.position == Some(w.player()))
+            .find(|i| i.kind == rock && i.position == Some(pile))
             .unwrap()
             .id;
-        w.apply(Action::Pickup(stone));
+        let picked = w.apply(Action::Pickup(stone));
+        assert!(matches!(picked, Outcome::PickedUp(_)), "{picked:?}");
         let at = w.npc(id).unwrap().position;
-        w.apply(Action::Throw {
+        let thrown = w.apply(Action::Throw {
             id: stone,
             target: at,
         });
+        assert_eq!(
+            thrown,
+            Outcome::Thrown,
+            "hp={} player={:?} at={at:?} npc_hp={}",
+            w.hp(),
+            w.player(),
+            w.npc(id).unwrap().hp
+        );
     }
     assert!(!w.npc(id).unwrap().alive());
     let name = w.npc(id).unwrap().name.clone();
     let people: Vec<_> = w.statistics().unwrap().people().collect();
     assert_eq!(people, [(name.as_str(), 1)]);
+    // Keep throwing at a slow sturdy zombie until a throw scores a headshot.
+    let target = Point { x: 2, y: 0 };
+    w.spawn_monster(target, "mon_zombie").unwrap();
+    let z = w.zombies.len() - 1;
+    w.zombies[z].hp = 500;
+    w.zombies[z].stats.speed = 1;
+    for _ in 0..50 {
+        if value(&w, "avatar_num_headshots") > 0 {
+            break;
+        }
+        w.place_item(pile, rock, 1).unwrap();
+        let stone = w
+            .instances()
+            .find(|i| i.kind == rock && i.position == Some(pile))
+            .unwrap()
+            .id;
+        assert!(matches!(
+            w.apply(Action::Pickup(stone)),
+            Outcome::PickedUp(_)
+        ));
+        let at = w.zombies[0].position;
+        assert_eq!(
+            w.apply(Action::Throw {
+                id: stone,
+                target: at,
+            }),
+            Outcome::Thrown
+        );
+    }
     assert!(value(&w, "avatar_num_headshots") > 0);
+}
+
+/// What: a resident who dies of a gunshot. Why: BN records
+/// `character_kills_character` for every person whom the survivor kills by
+/// shooting. How: load a Glock 19 with 9mm rounds and shoot a resident until
+/// they die, asserting their name is recorded once.
+#[test]
+fn a_shot_kills_a_person_and_records_it() {
+    let data = checkout();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":[".....","....."],"fill_ter":"t_dirt"})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), HOME).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    let id = w
+        .spawn_npc("NPC_evac_shelter_survivor", Point { x: 3, y: 0 })
+        .unwrap();
+    w.enable_ranged().unwrap();
+    w.seed_combat(42);
+    let ammo_spot = Point { x: 0, y: 1 };
+    let ids =
+        ["glock_19", "glockmag", "9mm"].map(|item| w.place_single_by_id(ammo_spot, item).unwrap());
+    for item in ids {
+        w.apply(Action::Pickup(item));
+    }
+    w.apply(Action::ToggleInstance(ids[0]));
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    let at = w.npc(id).unwrap().position;
+    for _ in 0..15 {
+        if !w.npc(id).unwrap().alive() {
+            break;
+        }
+        let outcome = w.apply(Action::Shoot(at));
+        if outcome == Outcome::NoAmmo {
+            break;
+        }
+        assert_eq!(outcome, Outcome::Fired);
+    }
+    assert!(!w.npc(id).unwrap().alive());
+    let name = w.npc(id).unwrap().name.clone();
+    let people: Vec<_> = w.statistics().unwrap().people().collect();
+    assert_eq!(people, [(name.as_str(), 1)]);
+}
+
+/// What: healing and bleeding under the `sm-treatment` care clock. Why:
+/// `tick_care` and `apply_heal` replaced the older bandage and tick paths, so
+/// they must also emit `Healed` and `Hurt`. How: advance a bleeding wound
+/// until HP drops, then advance a bandaged wound across a regeneration step.
+#[test]
+fn care_rules_record_healing_and_damage() {
+    let data = checkout();
+    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_combat().unwrap();
+    assert!(w.treats_wounds());
+    w.receive_damage(BodyPart::ArmL, 20, InjuryKind::Cut);
+    let hurt_before = value(&w, "avatar_damage_taken");
+    assert!(hurt_before > 0);
+    let arm = w.injuries.as_mut().unwrap().import_part(BodyPart::ArmL);
+    arm.bleeding = 5;
+    arm.bleed_seconds = 600;
+    w.advance_time(60_000).unwrap();
+    let after_bleed = value(&w, "avatar_damage_taken");
+    assert!(after_bleed > hurt_before);
+    let arm = w.injuries.as_mut().unwrap().import_part(BodyPart::ArmL);
+    arm.bleeding = 0;
+    arm.bleed_seconds = 0;
+    w.place_item(Point { x: 1, y: 0 }, Item::Bandage, 1)
+        .unwrap();
+    w.apply(Action::Step(Direction::East));
+    assert_eq!(w.apply(Action::Treat(BodyPart::ArmL)), Outcome::Bandaged);
+    let after_bandage = value(&w, "avatar_damage_healed");
+    // Advance across a full day so both medicine and midnight healing fire.
+    w.advance_time(8_640_000).unwrap();
+    assert!(value(&w, "avatar_damage_healed") > after_bandage);
 }

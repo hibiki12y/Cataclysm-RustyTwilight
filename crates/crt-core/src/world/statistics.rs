@@ -68,7 +68,7 @@ impl World<'_> {
     }
 
     /// The movement mode of the next step.
-    pub(in crate::world) fn gait(&self) -> Gait {
+    pub(in crate::world) fn move_gait(&self) -> Gait {
         if self.running {
             return Gait::Run;
         }

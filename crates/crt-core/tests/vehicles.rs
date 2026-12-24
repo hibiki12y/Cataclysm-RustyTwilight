@@ -1329,3 +1329,23 @@ fn food_temperature_follows_cargo_through_a_parked_zone() {
     assert_ne!(age, w.elapsed_moves() / 100);
     resume(make(), &w);
 }
+
+/// Taking the controls puts the survivor aboard, and nothing is hauled there.
+#[test]
+fn boarding_a_vehicle_ends_a_haul() {
+    let mut w = game();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let id = spawn(&mut w, "bicycle", 0);
+    let kind = w.map().catalog().item_kind("rock").unwrap();
+    let rock = w.give_starting_item(kind).unwrap();
+    let here = w.player();
+    w.apply(Action::Drop {
+        id: rock,
+        count: 1,
+        position: here,
+    });
+    assert!(w.toggle_haul().unwrap(), "{:?}", w.haul_check());
+    start(&mut w, id);
+    assert!(w.boarded_vehicle().is_some());
+    assert!(!w.hauling());
+}

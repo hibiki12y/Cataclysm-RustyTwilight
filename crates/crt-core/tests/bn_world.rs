@@ -39,6 +39,8 @@ mod evolution;
 mod fungus;
 #[path = "bn_world/large_world.rs"]
 mod large_world;
+#[path = "bn_world/native_active_tiles.rs"]
+mod native_active_tiles;
 #[path = "bn_world/native_activities.rs"]
 mod native_activities;
 #[path = "bn_world/native_animals.rs"]
@@ -57,14 +59,20 @@ mod native_dogs;
 mod native_effects;
 #[path = "bn_world/native_explosives.rs"]
 mod native_explosives;
+#[path = "bn_world/native_forage.rs"]
+mod native_forage;
 #[path = "bn_world/native_items.rs"]
 mod native_items;
 #[path = "bn_world/native_packs.rs"]
 mod native_packs;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
+#[path = "bn_world/native_residents.rs"]
+mod native_residents;
 #[path = "bn_world/native_spawns.rs"]
 mod native_spawns;
+#[path = "bn_world/native_taint.rs"]
+mod native_taint;
 #[path = "bn_world/native_tiles.rs"]
 mod native_tiles;
 #[path = "bn_world/native_tracker.rs"]
@@ -411,13 +419,16 @@ fn native_fields_and_storage_are_live_after_reload() {
         .unwrap();
     assert_eq!(resumed.grid(), w.grid());
     for world in [&mut w, &mut resumed] {
-        world.advance_time(6000).unwrap();
+        // The zombie of the save would kill the survivor within a minute,
+        // and time ends with that blow.
+        world.advance_time(3000).unwrap();
+        assert!(world.hp() > 0);
         let age = world
             .signed_field_age_at(Point { x: 66, y: 66 }, Fire)
             .unwrap();
         // As in BN, the wooden floor under the fire gives 2 s of fuel one
         // second in three, and in the others the fire ages by 10 per level.
-        assert_eq!(age, 771);
+        assert_eq!(age, 441);
     }
     assert_eq!(
         serde_json::to_value(w.snapshot().unwrap()).unwrap(),
@@ -1964,7 +1975,13 @@ fn native_power_validation_keeps_old_zones_and_rejects_forged_banks() {
         );
         assert_eq!(fresh.grid(), w.grid());
     }
+    // An import from before the records of active tiles has one balance.
     let mut old = serde_json::to_value(&save).unwrap();
+    rewind(&mut old, "0.206.0");
+    old["nearby"]["conditions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("devices");
     old.as_object_mut().unwrap().remove("wiring");
     let legacy = layered(&serde_json::from_value(old).unwrap());
     assert!(!legacy.has_native_networks());
@@ -1994,6 +2011,25 @@ fn native_power_station_charges_only_ground_cells_on_its_own_square() {
     let mut top: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     let cell = |n| json!({"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":n}]}});
     top[0]["items"] = json!([6, 5, [cell(99), cell(40)], 7, 5, [cell(13)]]);
+    // The charger is up to date. With an old clock the import pays at once.
+    files.map(&top);
+    {
+        let mut late = top.clone();
+        late[0]["active_furniture"][1][1]["last_updated"] = json!(0);
+        files.map(&late);
+        let save = files.load().unwrap();
+        let w = layered(&save);
+        // The 123 seconds of the saved clock cost 73 kJ. BN takes all of
+        // it from the grid for the first cell. The others get nothing.
+        assert_eq!(w.grid().unwrap().stored_kj, 776 - 73);
+        let mut levels = w
+            .instances()
+            .filter_map(|it| Some(w.battery(it.id)?.charges))
+            .collect::<Vec<_>>();
+        levels.sort_unstable();
+        assert!(levels.contains(&40) && !levels.contains(&99), "{levels:?}");
+    }
+    top[0]["active_furniture"][1][1]["last_updated"] = json!(123);
     files.map(&top);
     let save = files.load().unwrap();
     let mut w = layered(&save);
@@ -2701,4 +2737,65 @@ fn imported_monster_states_start_at_the_turn_of_the_save() {
         assert!(files.load().is_err(), "{id}");
         raw[0]["effects"].as_object_mut().unwrap().remove(id);
     }
+}
+
+/// BN counts a guard of an old save as a companion, and companions get no
+/// goods. The import keeps the saved goods, and with the company known to the
+/// campaign the shop stays as it is after a whole delay.
+#[test]
+fn a_guarding_companion_of_an_old_save_keeps_its_goods() {
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["myclass"] = json!("NC_HUNTER");
+        n["my_fac"] = json!("tacoma_commune");
+        n["faction_api_ver"] = json!(1);
+        n["mission"] = json!(6);
+    });
+    let save = files.load().unwrap();
+    let mut w = start(&save);
+    let goods = [("hammer".to_owned(), 1)].into();
+    assert_eq!(w.npc(1).unwrap().stock, goods);
+    w.enable_mission_events(Some(&save)).unwrap();
+    w.enable_mission_rewards().unwrap();
+    w.enable_mission_payments(42).unwrap();
+    w.enable_mission_standing(42).unwrap();
+    w.enable_scripted_rewards().unwrap();
+    w.enable_companion_rewards(Some(&save)).unwrap();
+    assert_eq!(w.restock_in(1), None);
+    w.advance_time(25_920_000).unwrap();
+    assert_eq!(w.npc(1).unwrap().stock, goods);
+}
+
+/// An imported shopkeeper keeps the shop of the class in games of this
+/// release. A save without a restock time is due at once, as in BN, and the
+/// clock survives a reload. An import of an earlier release still sells only
+/// the goods of the save.
+#[test]
+fn an_imported_shopkeeper_has_a_shop_only_under_the_new_rules() {
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["myclass"] = json!("NC_HUNTER");
+        n["my_fac"] = json!("tacoma_commune");
+    });
+    let save = files.load().unwrap();
+    let mut w = start(&save);
+    let stock = w.npc(1).unwrap().stock.clone();
+    assert!(!stock.contains_key("hammer"), "{stock:?}");
+    assert!(stock.contains_key("FMCNote"), "{stock:?}");
+    assert_eq!(w.restock_in(1), Some(25_920_000));
+    w.advance_time(100).unwrap();
+    let saved = w.snapshot().unwrap();
+    let mut copy = start(&save);
+    copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(copy.npc(1), w.npc(1));
+    assert_eq!(copy.restock_in(1), Some(25_919_900));
+
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let w = start(&old);
+    assert_eq!(w.npc(1).unwrap().stock, [("hammer".to_owned(), 1)].into());
+    assert_eq!(w.restock_in(1), None);
+    let saved = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert!(!saved.contains("restock"));
 }

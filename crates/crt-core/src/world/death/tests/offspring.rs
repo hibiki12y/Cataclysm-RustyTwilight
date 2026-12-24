@@ -161,7 +161,7 @@ fn a_blast_cannot_hit_the_actors_it_just_created() {
         w
     };
     let mut w = setup();
-    w.blast_with_rider(
+    w.trap_blast(
         SITE,
         ExplosionStats {
             damage: 500,

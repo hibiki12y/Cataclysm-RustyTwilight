@@ -333,6 +333,7 @@ impl<'a> World<'a> {
         state.progression = Some(Vec::new());
         state.update(data);
         self.resize_mutation_health();
+        self.resize_reserve();
         Ok(())
     }
     pub fn mutation_progression(&self) -> bool {
@@ -412,6 +413,7 @@ impl<'a> World<'a> {
         }
         next.remove_liquid_portions(id, 1);
         next.resize_mutation_health();
+        next.resize_reserve();
         next.displace_mutation_gear();
         next.spell_pain(-change.pain);
         next.adjust_morale(change.morale);

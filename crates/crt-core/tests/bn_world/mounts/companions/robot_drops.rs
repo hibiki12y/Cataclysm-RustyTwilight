@@ -551,7 +551,10 @@ fn a_loose_bn_robot_item_imports_its_state() {
         friendly: true,
         ..Default::default()
     };
-    assert_eq!(states, [Some(expected.clone()), None, None]);
+    assert_eq!(states, [Some(expected.clone()), None]);
+    let pack = ids(&w, "backpack")[0];
+    let packed: Vec<_> = w.nested(pack).map(|it| w.item_id(it.kind)).collect();
+    assert_eq!(packed, ["bot_turret_light"]);
     let w = reloaded(&s, &w);
     assert_eq!(
         w.robot_item(ids(&w, "bot_turret_light")[0]),

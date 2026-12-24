@@ -7,6 +7,8 @@ mod active_tools;
 mod batteries;
 #[path = "../battery_definitions.rs"]
 mod battery_definitions;
+#[path = "../bulk_transfer.rs"]
+mod bulk_transfer;
 #[path = "../carry.rs"]
 mod carry;
 #[path = "../container_definitions.rs"]
@@ -15,6 +17,8 @@ mod container_definitions;
 mod crafting;
 #[path = "../filled_weapon.rs"]
 mod filled_weapon;
+#[path = "../firestarting.rs"]
+mod firestarting;
 #[path = "../food_temperature.rs"]
 mod food_temperature;
 #[path = "../gear.rs"]
@@ -23,6 +27,8 @@ mod gear;
 mod gear_catalog;
 #[path = "../gun_mods.rs"]
 mod gun_mods;
+#[path = "../hauling.rs"]
+mod hauling;
 #[path = "../instances.rs"]
 mod instances;
 #[path = "../item_definitions.rs"]
@@ -43,5 +49,7 @@ mod nesting;
 mod relic_passives;
 #[path = "../split_armor.rs"]
 mod split_armor;
+#[path = "../toolmods.rs"]
+mod toolmods;
 #[path = "../transfer.rs"]
 mod transfer;

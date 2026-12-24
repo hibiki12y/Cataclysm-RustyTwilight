@@ -1332,7 +1332,7 @@ impl<'d> World<'d> {
 
     /// Somebody who joined the player or lives in a camp, as in npc::is_ally.
     /// Guard duty does not end that. An escort for one mission never joined.
-    pub(super) fn is_ally(&self, npc: &Npc) -> bool {
+    pub(in crate::world) fn is_ally(&self, npc: &Npc) -> bool {
         let state = self.community.as_ref().map(|c| &c.state);
         npc.alive()
             && !npc.hostile
@@ -1622,7 +1622,8 @@ impl<'d> World<'d> {
         }
     }
 
-    /// A mission settled outside the talk leaves its topics behind.
+    /// A mission settled outside the talk leaves its topics behind, and
+    /// nobody goes on talking to the dead or to an enemy.
     pub(super) fn drop_mission_talk(&mut self, id: u32) {
         if self.conversing(id) {
             self.talk_mut(id).open.clear();
@@ -1654,7 +1655,7 @@ impl<'d> World<'d> {
         c.state.talk.get_or_insert_with(Memory::default)
     }
 
-    fn talk_rolls(&mut self) -> &mut Random {
+    pub(super) fn talk_rolls(&mut self) -> &mut Random {
         let c = self.community.as_ref().expect("enabled");
         let seed = c.teacher_seed.unwrap_or(self.combat.0) ^ 0x7461_6c6b_5f72_6e67;
         let rng = &mut self.talk_memory_mut().rng;

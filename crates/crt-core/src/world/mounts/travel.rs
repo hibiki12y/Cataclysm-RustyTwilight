@@ -143,7 +143,7 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         let mut mount = next.zombies.remove(i);
         next.release_mount();
-        let (from, gait) = (self.elevation(), next.gait());
+        let (from, gait) = (self.elevation(), next.move_gait());
         next.place_in_zone(id, destination, arrival)?;
         next.lifecycle
             .as_mut()

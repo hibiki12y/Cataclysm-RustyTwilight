@@ -2,6 +2,8 @@
 
 mod remedy;
 
+pub use remedy::{Cauterize, Chance, Heal, Leavings, Splint, Strength};
+
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -171,6 +173,78 @@ impl Default for Bandaged {
     }
 }
 
+/// The numbers of the two dressing effects. They are not part of
+/// [`InjuryRules`], because older games bind those.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DressingRules {
+    bandaged: Bandaged,
+    disinfected: Bandaged,
+}
+
+/// Seconds of one level of a dressing and its longest time. BN gives both
+/// effects the same numbers.
+impl DressingRules {
+    pub fn duration(&self, level: i32, disinfect: bool) -> u32 {
+        let effect = self.effect(disinfect);
+        let level = u32::try_from(level).unwrap_or(0);
+        let seconds = effect.factor.saturating_mul(level);
+        match effect.max_seconds {
+            0 => seconds,
+            max => seconds.min(max),
+        }
+    }
+
+    /// The longest time that a save can hold.
+    pub fn max_seconds(&self, disinfect: bool) -> u32 {
+        match self.effect(disinfect).max_seconds {
+            0 => u32::MAX,
+            max => max,
+        }
+    }
+
+    /// The strength of an effect with this much time left.
+    pub fn intensity(&self, disinfect: bool, seconds: u32) -> u32 {
+        let effect = self.effect(disinfect);
+        (seconds / effect.factor)
+            .saturating_add(1)
+            .min(u32::from(effect.maximum))
+    }
+
+    fn effect(&self, disinfect: bool) -> Bandaged {
+        if disinfect {
+            self.disinfected
+        } else {
+            self.bandaged
+        }
+    }
+
+    fn one(&self, disinfect: bool, part: BodyPart, seconds: u32) -> u32 {
+        let effect = self.effect(disinfect);
+        let intensity = self
+            .intensity(disinfect, seconds)
+            .min(u32::from(effect.effective)) as u16;
+        let percent = match part.main() {
+            BodyPart::Head => effect.head.at(intensity),
+            BodyPart::Torso => effect.torso.at(intensity),
+            _ => 100,
+        };
+        effect.rate.at(intensity).saturating_mul(percent)
+    }
+
+    /// Hundredths of HP per day from the bandage and the disinfection on one
+    /// part. A time of zero counts as the last second of the effect. Both
+    /// together heal twice as fast as their sum.
+    pub fn rate_x100(&self, part: BodyPart, bandage: Option<u32>, disinfect: Option<u32>) -> u32 {
+        let of = |second, left: Option<u32>| left.map_or(0, |s| self.one(second, part, s));
+        let sum = of(false, bandage).saturating_add(of(true, disinfect));
+        if bandage.is_some() && disinfect.is_some() {
+            sum.saturating_mul(2)
+        } else {
+            sum
+        }
+    }
+}
+
 fn seconds(value: &Value) -> Result<u32> {
     if let Some(n) = value.as_u64() {
         return u32::try_from(n).context("effect duration out of range");
@@ -235,6 +309,7 @@ fn optional_count<T: TryFrom<u64> + Default>(record: &Value, key: &str) -> Resul
 pub(super) struct Sources {
     pub(super) rules: InjuryRules,
     bandaged: Option<Bandaged>,
+    disinfected: Option<Bandaged>,
     seen_bleed: bool,
     #[cfg(feature = "lua")]
     pub(super) damaged_soul: bool,
@@ -305,17 +380,22 @@ impl Sources {
                 self.rules.bleed_decay_seconds = optional_count(record, "int_decay_tick")?;
                 self.rules.bleed_max_seconds = duration()?;
             }
-            Some("bandaged") => {
-                ensure!(self.bandaged.is_none(), "duplicate bandaged effect");
+            Some(id @ ("bandaged" | "disinfected")) => {
+                let slot = if id == "bandaged" {
+                    &self.bandaged
+                } else {
+                    &self.disinfected
+                };
+                ensure!(slot.is_none(), "duplicate {id} effect");
                 let factor =
-                    seconds(&record["int_dur_factor"]).context("bandaged int_dur_factor")?;
+                    seconds(&record["int_dur_factor"]).context("dressing int_dur_factor")?;
                 ensure!(factor > 0, "zero bandaged int_dur_factor");
                 let maximum = maximum()?;
                 let effective = match optional_count(record, "max_effective_intensity")? {
                     0 => maximum,
                     n => n,
                 };
-                self.bandaged = Some(Bandaged {
+                let read = Bandaged {
                     factor,
                     max_seconds: duration()?,
                     maximum,
@@ -323,11 +403,23 @@ impl Sources {
                     rate: Modifier::read(record, "healing_rate")?,
                     head: Modifier::read(record, "healing_head")?,
                     torso: Modifier::read(record, "healing_torso")?,
-                });
+                };
+                if id == "bandaged" {
+                    self.bandaged = Some(read);
+                } else {
+                    self.disinfected = Some(read);
+                }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    pub(super) fn dressings(&self) -> DressingRules {
+        DressingRules {
+            bandaged: self.bandaged.unwrap_or_default(),
+            disinfected: self.disinfected.unwrap_or_default(),
+        }
     }
 
     /// Item inheritance is finalized after all effects have been collected.

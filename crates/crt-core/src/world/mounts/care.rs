@@ -18,6 +18,15 @@ pub(in crate::world) struct Care {
     pub(in crate::world) tack_removed: bool,
 }
 
+impl Care {
+    /// The time inside a carrier does not use up a meal.
+    pub(in crate::world) fn postpone(&mut self, caught: u64, by: u64) {
+        if self.fed_until > caught {
+            self.fed_until = self.fed_until.saturating_add(by);
+        }
+    }
+}
+
 /// A view of this animal for the current survivor. Food and tack are
 /// selected in physical placement order, just as in the action itself.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -79,11 +88,12 @@ impl Monster<'_> {
             .as_ref()
             .and_then(|n| n.well_fed)
             .unwrap_or_default();
-        self.timers
-            .care
-            .unwrap_or_default()
-            .fed_until
-            .max(u64::from(native) * u64::from(MOVES_PER_TURN))
+        // The imported time stood still inside a carrier.
+        let native = match u64::from(native) * u64::from(MOVES_PER_TURN) {
+            0 => 0,
+            end => end + self.timers.held,
+        };
+        self.timers.care.unwrap_or_default().fed_until.max(native)
     }
 }
 
@@ -249,6 +259,7 @@ impl World<'_> {
             .zombies
             .iter()
             .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+            .chain(self.contained_creatures())
         {
             let Some(care) = m.timers.care else { continue };
             ensure!(

@@ -33,6 +33,18 @@ impl World<'_> {
         actor: &crate::Monster<'_>,
         p: crate::Point,
     ) -> bool {
+        let gait = self.in_wave(crate::world::gates::COMBAT_MONSTER_GAIT);
+        let companion = gait || self.native_pet_push_enabled() && actor.friendly_animal();
+        self.avoids_field_as(actor, p, companion)
+    }
+
+    /// `own` also reads the flags under the `PATH_` names of the data.
+    pub(in crate::world) fn avoids_field_as(
+        &self,
+        actor: &crate::Monster<'_>,
+        p: crate::Point,
+        own: bool,
+    ) -> bool {
         let mut fields = self.fields_at(p).peekable();
         if fields.peek().is_none() {
             return false;
@@ -45,12 +57,11 @@ impl World<'_> {
         };
         // BN serializes MF_AVOID_* as PATH_AVOID_*. Keep older campaigns'
         // movement rules and also honor individual flags on new companions.
-        let companion = self.native_pet_push_enabled() && actor.friendly_animal();
-        let flag = |id: &str| def.flags.contains(id) || companion && actor.has_monster_flag(id);
-        let complex = flag("AVOID_DANGER_2") || companion && flag("PATH_AVOID_DANGER_2");
-        let simple = complex || flag("AVOID_DANGER_1") || companion && flag("PATH_AVOID_DANGER_1");
+        let flag = |id: &str| def.flags.contains(id) || own && actor.has_monster_flag(id);
+        let complex = flag("AVOID_DANGER_2") || own && flag("PATH_AVOID_DANGER_2");
+        let simple = complex || flag("AVOID_DANGER_1") || own && flag("PATH_AVOID_DANGER_1");
         fields.any(|(kind, n)| match kind {
-            FieldKind::Fire => simple || flag("AVOID_FIRE") || companion && flag("PATH_AVOID_FIRE"),
+            FieldKind::Fire => simple || flag("AVOID_FIRE") || own && flag("PATH_AVOID_FIRE"),
             FieldKind::Electricity => simple,
             _ if !complex
                 || !self.map.catalog().climate.fields[&kind].dangerous[usize::from(n - 1)] =>

@@ -46,15 +46,17 @@ impl World<'_> {
         let Some(fleet) = &self.fleet else { return };
         let mut sight = VehicleSight::default();
         for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
-            let lit = v.lights_on && fleet.state.supplied(v);
+            let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
+            sight.opaque.extend(
+                (0..v.parts.len())
+                    .filter(|&i| v.hides(&fleet.data, i))
+                    .filter_map(|i| v.position(v.parts[i].offset)),
+            );
             for (part, def) in v.working(&fleet.data) {
                 let Some(at) = v.position(part.offset) else {
                     continue;
                 };
-                if def.flags.contains("OPAQUE") {
-                    sight.opaque.insert(at);
-                }
                 if lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT")) {
                     sight.lamps.push(Lamp {
                         at,
@@ -91,31 +93,24 @@ impl World<'_> {
 }
 
 impl World<'_> {
+    /// In a vehicle and under cover on all sides.
     pub(in crate::world) fn inside_vehicle(&self) -> bool {
-        self.boarded_vehicle().is_some() && self.inside_at(self.player)
+        self.in_vehicle()
+            && self
+                .boarded_vehicle()
+                .or_else(|| self.vehicle_at(self.player))
+                .is_some_and(|v| self.vehicle_cover(v, self.player))
     }
 
-    /// vehicle::refresh_insides checks the four neighboring mounts in
-    /// vehicle coordinates. A broken roof or side leaves the tile exposed.
+    /// A square of a vehicle on this floor that is under cover on all sides.
     pub(in crate::world) fn inside_at(&self, p: Point) -> bool {
-        let Some(v) = self.vehicle_at(p) else {
-            return false;
-        };
-        let data = &self.fleet.as_ref().expect("a vehicle").data;
-        let Some([x, y]) = v.working(data).find_map(|(part, d)| {
-            (d.flags.contains("ROOF") && v.position(part.offset) == Some(p)).then_some(part.offset)
-        }) else {
-            return false;
-        };
-        [[1, 0], [-1, 0], [0, 1], [0, -1]]
-            .into_iter()
-            .all(|[dx, dy]| {
-                v.working(data).any(|(part, d)| {
-                    i32::from(part.offset[0]) == i32::from(x) + dx
-                        && i32::from(part.offset[1]) == i32::from(y) + dy
-                        && (d.flags.contains("ROOF") || d.flags.contains("OBSTACLE"))
-                })
-            })
+        self.vehicle_at(p).is_some_and(|v| self.vehicle_cover(v, p))
+    }
+
+    /// Out of the weather. BN asks no boardable part for that, only cover.
+    pub(in crate::world) fn under_vehicle_cover(&self) -> bool {
+        self.inside_vehicle()
+            || self.in_wave(crate::world::gates::VEH_ACCESS_DOORS) && self.inside_at(self.player)
     }
 
     /// The tile of the part that holds the stowed item `id` on this floor, and

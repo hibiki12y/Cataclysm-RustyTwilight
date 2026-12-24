@@ -326,8 +326,5 @@ fn a_crossed_threshold_is_recorded() {
         .map(|(event, n)| (event.clone(), n))
         .collect();
     let category = "BEAST".to_owned();
-    assert_eq!(
-        crossed,
-        [(crt_core::Happening::Threshold { category }, 1)]
-    );
+    assert_eq!(crossed, [(crt_core::Happening::Threshold { category }, 1)]);
 }

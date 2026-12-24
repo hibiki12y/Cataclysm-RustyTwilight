@@ -92,6 +92,40 @@ fn partial_milking_keeps_the_remaining_milk_and_the_selected_vessel() {
     assert_eq!(milk.charges + copy.livestock(East).unwrap().charges, 7);
 }
 
+/// Fire can burn the bottle that was chosen for the milk while the work
+/// goes on. The test lights the tile of that bottle, then stops in the middle
+/// of the work or runs to its end. The job must lose the choice, the save must
+/// load, and the milk must still go into the other bottle.
+#[test]
+fn milking_goes_on_after_fire_burns_the_chosen_vessel() {
+    let mut raw = pen("mon_sheep", json!([{"typeid":"bottle_plastic"}]));
+    raw["active_monsters"][0]["ammo"] = json!({"milk_raw":3});
+    let s = native(raw).unwrap();
+    for turns in [10, u32::MAX] {
+        let mut w = game(&s);
+        let spare = w.livestock(East).unwrap().vessels[0].id;
+        let at = w.player().neighbor(crt_core::Direction::North).unwrap();
+        w.place_item_by_id(at, "bottle_plastic", 1).unwrap();
+        let chosen = ids(&w, "bottle_plastic")
+            .into_iter()
+            .find(|&id| id != spare)
+            .unwrap();
+        w.add_field(at, crt_core::FieldKind::Fire, 1).unwrap();
+        w.start_animal_work(East, AnimalProduct::Milk, Some(chosen))
+            .unwrap();
+        let report = w.continue_animal_work(turns).unwrap();
+        assert!(w.instance(chosen).is_none());
+        assert!(!report.finished && !report.interrupted);
+        assert_eq!(report.vessel, None);
+        assert_eq!(w.animal_work().unwrap().vessel, None);
+        let mut w = resume(&s, &w);
+        w.select_milk_vessel(spare).unwrap();
+        assert!(w.continue_animal_work(u32::MAX).unwrap().finished);
+        assert!(w.contents(spare).is_some());
+        resume(&s, &w);
+    }
+}
+
 /// A strict one-day boundary and a well-fed odd yield catch inclusive
 /// comparisons and truncation. Check the transition on both sides of a save.
 #[test]
@@ -753,7 +787,7 @@ fn assisted_throw_consumes_three_charges_instead_of_stamina() {
 /// statistics do not.
 #[test]
 fn a_mech_kill_is_not_the_pilot_kill() {
-    let s = native(frame("mon_mech_lifter", 500_000)).unwrap();
+    let s = native(frame("mon_mech_lifter", 90_001)).unwrap();
     let mut w = game(&s);
     assert!(w.piloting_mech());
     let at = w.player().neighbor(East).unwrap();
@@ -765,7 +799,7 @@ fn a_mech_kill_is_not_the_pilot_kill() {
         let zombie = w
             .monsters()
             .iter()
-            .find(|m| w.ridden_animal().unwrap().spawn_index != m.spawn_index);
+            .find(|m| w.ridden_animal().unwrap().slot() != m.slot());
         let to = zombie.unwrap().position;
         let dir = crt_core::Direction::ALL
             .into_iter()
@@ -776,4 +810,73 @@ fn a_mech_kill_is_not_the_pilot_kill() {
     assert_eq!(w.kills(), 1);
     let statistics = w.statistics().expect("statistics of a new game");
     assert_eq!(statistics.kills().count(), 0);
+}
+
+/// A pilot's mech strikes, so the pilot learns nothing from the blows: BN
+/// Character::melee_attack returns before it trains. Step into a zombie
+/// until a blow is logged and compare all skills.
+#[test]
+fn a_mech_pilot_learns_nothing_from_the_frames_blows() {
+    let mut raw = frame("mon_mech_combat", 90001);
+    raw["active_monsters"].as_array_mut().unwrap().push(json!(
+        {"typeid":"mon_zombie","hp":80,"pos_abs":[-6,-7,0],"speed":1,"moves":0}
+    ));
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    let before = w.training().unwrap().clone();
+    assert!(w.piloting_mech());
+    assert_ne!(w.apply(Action::Step(East)), Outcome::Blocked);
+    let log = &w.combat_report().unwrap().attacks;
+    assert!(log
+        .iter()
+        .any(|a| a.attacker == Combatant::Monster("mon_mech_combat".into())));
+    let after = w.training().unwrap();
+    assert_eq!(after.practice, before.practice);
+    assert_eq!(after.skills, before.skills);
+    assert!(after.skill_gains().is_empty());
+}
+
+/// BN's `sheared` is an effect, so the wool of an imported sheep does not grow
+/// back while the sheep is in a carrier.
+#[test]
+fn an_imported_wool_cooldown_stands_still_in_a_carrier() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let mods = crt_core::mods::ModIndex::discover(&root).unwrap();
+        mods.resolve(&["DinoMod"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap()
+    });
+    CATALOG.with(|c| c.set(Some(data)));
+    let mut raw = pen("mon_sheep", json!([{"typeid":"shears"}]));
+    raw["active_monsters"][0]["effects"]["sheared"] = effect("sheared", 1);
+    raw["active_monsters"][0]["effects"]["sheared"]["12"]["duration"] = json!(1000);
+    let s = native(raw).unwrap();
+    let fresh = || {
+        let mut w = game(&s);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let kind = data.item_kind("dino_carrier").unwrap();
+        let carrier = w.give_starting_item(kind).unwrap();
+        (w, carrier)
+    };
+    let (mut w, carrier) = fresh();
+    let at = w.monsters()[0].position;
+    let slot = w
+        .item_uses()
+        .into_iter()
+        .find(|u| u.item == carrier)
+        .unwrap()
+        .slot;
+    // A frightened sheep may avoid the carrier.
+    while w.use_item_at(carrier, slot, at).unwrap().outcome != crt_core::CarrierOutcome::Caught {}
+    let left = 1000 - w.elapsed_moves() / 100;
+    w.advance_time(50_000).unwrap();
+    w.use_item_at(carrier, slot, at).unwrap();
+    assert_eq!(w.livestock(East).unwrap().sheared_seconds, left);
+    let saved = w.snapshot().unwrap();
+    let mut back = fresh().0;
+    back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(back.livestock(East).unwrap().sheared_seconds, left);
 }

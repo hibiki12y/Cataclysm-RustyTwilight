@@ -1,9 +1,10 @@
 //! Contact effects use the global campaign clock. Changing maps never freezes
 //! a wound or transfers a grapple to a different monster.
 use super::{distance, MonsterDefinition, Point, SpecialAttack, World, SECOND};
+use crate::world::gates;
 use crate::{
     catalog::{Affliction, AttackProfile},
-    BodyPart, Catalog, DamageType, Direction,
+    AttackReport, BodyPart, Catalog, Combatant, DamageType, Direction,
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,15 @@ impl Affliction {
 }
 
 impl CombatCondition {
+    /// BN `bio_spasm` knocks its owner down for ten turns.
+    pub(in crate::world) fn spasm_seconds(self) -> u16 {
+        if self == Downed {
+            10
+        } else {
+            0
+        }
+    }
+
     /// The bile of a dying boomer lasts longer than its spray.
     pub(in crate::world) fn burst_seconds(self) -> u16 {
         match self {
@@ -92,6 +102,7 @@ impl CombatEffects {
         let water = world.water_sources_enabled();
         let fungus = world.fungal_infections_enabled();
         let bursts = world.in_wave(1);
+        let spasms = world.in_wave(gates::SM_BIONIC_SURVIVAL);
         ensure!(
             !self.inhaled_poison || (fungus && self.conditions.contains_key(&Poisoned)),
             "invalid gas exposure"
@@ -112,7 +123,18 @@ impl CombatEffects {
                 u64::from(
                     kind.max_seconds(data, world.native_mount_fear_enabled())
                         .max(if water && kind == Poisoned { 4 * 60 } else { 0 })
-                        .max(if bursts { kind.burst_seconds() } else { 0 }),
+                        .max(if bursts { kind.burst_seconds() } else { 0 })
+                        // A thrown survivor lies for up to 1 + 3 seconds.
+                        .max(
+                            if kind == Downed
+                                && world.in_wave(super::super::gates::COMBAT_KNOCKBACK)
+                            {
+                                4
+                            } else {
+                                0
+                            },
+                        )
+                        .max(if spasms { kind.spasm_seconds() } else { 0 }),
                 ) * SECOND
             };
             ensure!(
@@ -149,6 +171,7 @@ impl World<'_> {
         mount_fear: bool,
     ) -> Result<()> {
         let bursts = self.in_wave(1);
+        let spasms = self.in_wave(gates::SM_BIONIC_SURVIVAL);
         ensure!(
             self.elapsed_moves == 0
                 && self
@@ -158,7 +181,8 @@ impl World<'_> {
                     && *n
                         <= kind
                             .max_seconds(self.map.catalog(), mount_fear)
-                            .max(if bursts { kind.burst_seconds() } else { 0 })),
+                            .max(if bursts { kind.burst_seconds() } else { 0 })
+                            .max(if spasms { kind.spasm_seconds() } else { 0 })),
             "invalid imported BN combat conditions"
         );
         for (&kind, &seconds) in conditions {
@@ -327,6 +351,15 @@ impl World<'_> {
         }
         if let Some(needs) = &mut self.needs {
             needs.sickness_seconds = 0;
+        }
+    }
+    /// The poisons that BN's blood filter removes. Weakness and food
+    /// poisoning stay.
+    pub(in crate::world) fn clear_filtered_poison(&mut self) {
+        if let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) {
+            effects.conditions.remove(&Poisoned);
+            effects.conditions.remove(&BadlyPoisoned);
+            effects.inhaled_poison = false;
         }
     }
     pub(in crate::world) fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
@@ -508,7 +541,15 @@ impl World<'_> {
             _ => {}
         }
         let slot = self.zombies[index].spawn_index;
-        if !self.monster_strike(index, now, Some(kind)) || self.hp == 0 {
+        // BN mattack::grab returns at once for a monster that already holds:
+        // no roll, no dodge and no lesson. grab_drag then drags.
+        let held = self.zombies[index].timers.holding_until > now;
+        if kind == GrabDrag && held && self.combat_practice_enabled() {
+            let kind = self.zombies[index].kind.id().to_owned();
+            let mut report = AttackReport::landed(Combatant::Monster(kind), Combatant::Player);
+            report.unseen_attacker = self.attacker_unseen(from);
+            self.record_blow(report);
+        } else if !self.monster_strike(index, now, Some(kind)) || self.hp == 0 {
             return;
         }
         if kind == Boomer {
@@ -520,6 +561,24 @@ impl World<'_> {
             m.spawn_index == slot && m.position == from && m.disabled_until() <= now
         }) {
             return;
+        }
+        // BN grab_drag takes hold, then strikes and then drags. A counter to
+        // that blow can end the attack.
+        let mut index = index;
+        // One that already holds does not take hold again, so no blow follows.
+        if kind == GrabDrag && !held && self.combat_practice_enabled() {
+            self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
+            self.running = false;
+            self.reset_aim();
+            self.blow_after_grab(slot, now);
+            let held = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index);
+            let Some(found) = held.ok().filter(|&i| {
+                let m = &self.zombies[i];
+                self.hp > 0 && m.position == from && m.disabled_until() <= now
+            }) else {
+                return;
+            };
+            index = found;
         }
         if profile.force > 0 {
             self.knock_player_back(from, profile.force);
@@ -578,6 +637,10 @@ impl World<'_> {
         }
         if distance(self.player, self.zombies[index].position) == 1 {
             self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
+            // mattack::grab ends a haul. A ranged pull alone does not.
+            if kind == GrabDrag {
+                self.stop_haul();
+            }
         }
         self.running = false;
         self.reset_aim();

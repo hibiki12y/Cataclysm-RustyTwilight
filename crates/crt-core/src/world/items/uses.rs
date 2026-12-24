@@ -20,11 +20,11 @@ mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{Item, World};
+use super::{has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{gates, items::active::ToolEffect},
-    UseAction, UseActions, UseRule,
+    world::{carriers, gates, items::active::ToolEffect},
+    BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 
 /// One action type of BN that has a rule here.
@@ -51,6 +51,21 @@ const RULES: &[Rule] = &[
         action: "set_transformed",
         wave: gates::ITEMS_ACTIVE_TOOLS,
         label: "Activate",
+    },
+    Rule {
+        action: "heal",
+        wave: gates::SM_TREATMENT,
+        label: "Heal",
+    },
+    Rule {
+        action: "cauterize",
+        wave: gates::SM_TREATMENT,
+        label: "Cauterize",
+    },
+    Rule {
+        action: carriers::CAPTURE,
+        wave: gates::ANIMAL_CARRIER,
+        label: "Capture/place",
     },
 ];
 
@@ -96,8 +111,15 @@ pub enum UseDenial {
     Conjured,
     /// A part of a set that only its main piece switches.
     MainPiece,
+    /// A carrier for a creature.
+    Carrier(CarrierDenial),
     /// The running tool would do something that CRT cannot do yet.
     Unsupported(ToolEffect),
+    Mounted,
+    /// Nothing bleeds and nothing is bitten.
+    NoWound,
+    NoPartHelped,
+    Incompatible,
 }
 
 /// What a use did to the item.
@@ -107,6 +129,8 @@ pub struct UseReport {
     pub after: Item,
     /// BN moves, before the speed of the survivor.
     pub moves: u32,
+    /// What a remedy did to a body part.
+    pub care: Option<CareReport>,
 }
 
 /// The world after the use, before its time passes.
@@ -116,14 +140,16 @@ struct Used<'a> {
 }
 
 impl<'a> World<'a> {
-    fn uses_of(&self, kind: Item) -> Option<&'a UseActions> {
+    pub(in crate::world) fn uses_of(&self, kind: Item) -> Option<&'a UseActions> {
         Some(&self.map.catalog().definition_for_item(kind)?.uses)
     }
 
     fn use_rule(&self, action: &UseAction) -> Option<&'static Rule> {
-        RULES
-            .iter()
-            .find(|rule| rule.action == action.action && self.in_wave(rule.wave))
+        RULES.iter().find(|rule| {
+            rule.action == action.action
+                && self.in_wave(rule.wave)
+                && (rule.action != carriers::CAPTURE || self.carriers_possible())
+        })
     }
 
     /// Whether an item that was `origin` can be `kind` now, because uses change
@@ -154,7 +180,9 @@ impl<'a> World<'a> {
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
             UseRule::SetTransform(rule) => self.set_transform(id, rule),
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
-            UseRule::Untyped | UseRule::Invalid(_) => None,
+            // [`World::use_remedy`] performs these.
+            UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+            UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
 
@@ -194,37 +222,95 @@ impl<'a> World<'a> {
     /// ids. One that is impossible now says why.
     pub fn item_uses(&self) -> Vec<ItemUse<'a>> {
         let carried = self.items.batches().filter(|(_, b)| b.position.is_none());
-        carried
+        let mut uses: Vec<_> = carried
             .flat_map(|(item, batch)| {
-                let uses = self.uses_of(batch.kind).into_iter().flatten().enumerate();
-                uses.filter_map(move |(slot, (_, action))| {
+                let own = self.uses_of(batch.kind).into_iter().flatten().enumerate();
+                let own = own.map(move |(slot, (_, action))| (batch.kind, slot, action));
+                // A remedy in a bottle is used from the bottle.
+                let liquid = batch.contents.map(|c| c.kind);
+                let liquid = liquid.into_iter().flat_map(move |kind| {
+                    let uses = self.uses_of(kind).into_iter().flatten().enumerate();
+                    uses.filter(|(_, (_, a))| matches!(a.rule, UseRule::Heal(_)))
+                        .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
+                });
+                own.chain(liquid).filter_map(move |(kind, slot, action)| {
                     let rule = self.use_rule(action)?;
+                    let denial = if is_remedy(action) {
+                        self.remedy_denial(item, kind, action).err()
+                    } else if action.action == carriers::CAPTURE {
+                        // A carrier needs a square, so nothing is tried here.
+                        self.carrier_targets(item).err().map(UseDenial::Carrier)
+                    } else {
+                        self.attempt(item, action)?.err()
+                    };
                     Some(ItemUse {
                         item,
-                        kind: batch.kind,
-                        count: batch.count,
+                        kind,
+                        // A bottle gives one dose for each charge in it.
+                        count: match batch.contents {
+                            Some(liquid) if slot >= LIQUID_SLOT => liquid.charges,
+                            _ => batch.count,
+                        },
                         equipped: self.items.equipped(item),
                         slot,
                         action,
                         label: action.label.as_deref().unwrap_or(rule.label),
-                        denial: self.attempt(item, action)?.err(),
-                        one_way: self.one_way(batch.kind, action),
+                        denial,
+                        one_way: self.one_way(kind, action),
                     })
                 })
             })
-            .collect()
+            .collect();
+        for (slot, (kind, action)) in self.remedy_implants().into_iter().enumerate() {
+            let Some(rule) = self.use_rule(action) else {
+                continue;
+            };
+            uses.push(ItemUse {
+                item: 0,
+                kind,
+                count: 1,
+                equipped: false,
+                slot,
+                action,
+                label: action.label.as_deref().unwrap_or(rule.label),
+                denial: self.remedy_denial(0, kind, action).err(),
+                one_way: false,
+            });
+        }
+        uses
     }
 
     /// Use one carried item. A refusal changes nothing. `item_uses` gives the
     /// reason for it.
     pub fn use_item(&mut self, id: u64, slot: usize) -> Result<UseReport> {
+        self.use_item_on(id, slot, None)
+    }
+
+    /// As [`World::use_item`], with the body part that a remedy treats. None
+    /// takes the part of [`World::remedy_choice`].
+    pub fn use_item_on(
+        &mut self,
+        id: u64,
+        slot: usize,
+        part: Option<BodyPart>,
+    ) -> Result<UseReport> {
         ensure!(self.hp > 0, "only the living use items");
         ensure!(
             !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
             "stop the vehicle first"
         );
+        if id != 0 {
+            let item = self.instance(id).context("no such item")?;
+            ensure!(item.position.is_none(), "pick the item up first");
+        }
+        let remedy = self
+            .use_action(id, slot)
+            .is_some_and(|(_, a)| is_remedy(a) && self.use_rule(a).is_some());
+        if remedy {
+            return self.use_remedy(id, slot, part);
+        }
+        ensure!(part.is_none(), "this use treats no body part");
         let item = self.instance(id).context("no such item")?;
-        ensure!(item.position.is_none(), "pick the item up first");
         let action = self
             .uses_of(item.kind)
             .and_then(|uses| uses.values().nth(slot))
@@ -254,8 +340,21 @@ impl<'a> World<'a> {
     pub(super) fn record_uses(&self, kind: Item, hash: &mut Fingerprint) -> Result<()> {
         for (key, action) in self.uses_of(kind).into_iter().flatten() {
             let usable = !matches!(action.rule, UseRule::Invalid(_));
-            if usable && self.use_rule(action).is_some() {
+            // A firestarter has no line in the use menu, but a job reads it.
+            let job = matches!(action.rule, UseRule::Firestarter(_))
+                && self.in_wave(gates::ITEMS_FIRESTARTING);
+            if usable && (job || self.use_rule(action).is_some()) {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
+                if action.action == carriers::CAPTURE {
+                    let def = self.map.catalog().definition_for_item(kind);
+                    let capacity = def.and_then(|def| def.creature_capacity);
+                    hash.record(&("creature capacity", capacity))?;
+                }
+            }
+            // A lens also reads which weathers have a strong sun.
+            if job && matches!(action.rule, UseRule::Firestarter(rule) if rule.need_sunlight) {
+                let sunny = self.map.catalog().sunny_weathers();
+                hash.record(&("BN lens weather", sunny))?;
             }
         }
         Ok(())
@@ -263,25 +362,67 @@ impl<'a> World<'a> {
 
     /// Charges in the tool itself, in the cell that a running tool holds, or
     /// in the best carried cell that fits it.
-    fn power(&self, id: u64) -> Option<(u64, u32)> {
+    pub(in crate::world) fn power(&self, id: u64) -> Option<(u64, u32)> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }
+        self.items.batch(id)?;
+        self.power_from(id, self.tool_cells(id)?)
+    }
+
+    /// The same with the given cell types, for tools whose cells BN extends
+    /// by `reloads_like`.
+    pub(in crate::world) fn power_from(
+        &self,
+        id: u64,
+        cells: &std::collections::BTreeSet<String>,
+    ) -> Option<(u64, u32)> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
-        let cells = &self
-            .item_definition(self.items.batch(id)?.1.kind)?
-            .tool_cells;
+        // The cells inside go first, as BN has no other ones.
+        if let Some(inner) = self.inner_power(id, cells, 1) {
+            return Some(inner);
+        }
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
-            .filter_map(|(cell, _)| Some((cell, self.battery(cell)?.charges)))
+            .filter_map(|(cell, _)| {
+                let level = self.battery(cell).map(|battery| battery.charges);
+                Some((cell, level.or_else(|| self.gas_level(cell))?))
+            })
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
     }
 
+    /// BN `bash_items` on an item on `at` that shatters: its liquid and its
+    /// contents stay on the square. Poison in the liquid is lost.
+    pub(in crate::world) fn shatter(&mut self, id: u64, at: Point) {
+        self.open_vessel(id);
+        let liquid = self
+            .items
+            .batch(id)
+            .and_then(|(_, batch)| Some((batch.contents?, batch.born_at, batch.rot_delta)));
+        let gone = self
+            .map
+            .at(at)
+            .is_some_and(|c| has_flag(c, "DESTROY_ITEM") || has_flag(c, "SWIMMABLE"));
+        self.spill(id, at);
+        self.dismiss_item(id);
+        if let Some((liquid, born_at, rot_delta)) = liquid.filter(|_| !gone) {
+            // A liquid that cannot lie loose is gone with its vessel.
+            let packs = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
+            // BN moves the content itself, so it keeps what warmth and cold
+            // did to its age.
+            for id in packs.into_iter().flatten() {
+                if let Some(batch) = self.items.batches.get_mut(&id) {
+                    batch.rot_delta = rot_delta;
+                }
+            }
+        }
+    }
+
     /// Take charges that [`World::power`] has found.
-    fn drain(&mut self, holder: u64, charges: u32) -> bool {
+    pub(in crate::world) fn drain(&mut self, holder: u64, charges: u32) -> bool {
         if self.running_cell(holder).is_some_and(|(_, n)| n >= charges) {
             self.drain_running(holder, charges);
             return true;
@@ -290,13 +431,13 @@ impl<'a> World<'a> {
             self.spend_tool_charges(holder, charges);
             return true;
         }
-        self.change_battery(holder, charges, false).is_ok()
+        self.draw_cell(holder, charges)
     }
 
     /// Character::has_fire and use_fire in one step. Only the first kind of
     /// source that is there counts, even if it is empty. False means that
     /// there was no fire, and nothing was spent.
-    fn take_fire(&mut self, charges: u32) -> bool {
+    pub(in crate::world) fn take_fire(&mut self, charges: u32) -> bool {
         let carried = |flag: &str| -> Vec<u64> {
             let items = self.instances().filter(|it| it.position.is_none());
             items
@@ -334,12 +475,44 @@ impl<'a> World<'a> {
         cost.is_some()
     }
 
+    /// `used_up_item` of a remedy, before the used item is taken away: into
+    /// the pockets if weight and volume allow it, else on the ground. An
+    /// unknown id leaves nothing.
+    pub(in crate::world) fn leave_behind(&mut self, leaves: &Leavings, used: u64) -> Result<()> {
+        let data = self.map.catalog();
+        let Some(kind) = data.item_kind(&leaves.id) else {
+            return Ok(());
+        };
+        let born_at = self.items.batch(used).map_or(0, |(_, b)| b.born_at);
+        for _ in 0..leaves.quantity {
+            let dangerous = self.dangerous_pickups;
+            let fits = self.can_lift(kind, 1, dangerous) && self.can_store(kind, 1, dangerous);
+            let position = (!fits && self.can_drop_at(self.player)).then_some(self.player);
+            let new = self.insert_items(kind, 1, position)?;
+            let def = self.item_definition(kind);
+            if def.is_some_and(|d| d.count_by_charges) {
+                let charges = u16::try_from(leaves.charges).unwrap_or(u16::MAX).max(1);
+                self.set_conjured_count(new, charges);
+            }
+            self.items.isolate(new).born_at = born_at;
+        }
+        Ok(())
+    }
+
     /// A tool without charges must work without the sun. The catalog knows no
     /// moves for the others.
     fn strike_light(&mut self, id: u64, charges: u32) -> bool {
         let kind = self.items.batch(id).expect("carried tool").1.kind;
         let def = self.item_definition(kind).expect("checked tool");
-        if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+        if self
+            .battery_cells(id)
+            .map_or(true, |cells| cells.is_empty())
+            && self.tool_capacity(id) == 0
+        {
+            // BN `Character::has_fire` asks `can_use`, also for a lens.
+            if self.in_wave(gates::ITEMS_FIRESTARTING) {
+                return self.fire_tool_ready(id);
+            }
             return def.firestarter_moves.is_some();
         }
         self.power(id)
@@ -347,10 +520,40 @@ impl<'a> World<'a> {
     }
 }
 
+/// The first slot of the actions of a liquid.
+use crate::world::injuries::remedies::LIQUID_SLOT;
+
+fn is_remedy(action: &UseAction) -> bool {
+    matches!(action.rule, UseRule::Heal(_) | UseRule::Cauterize(_))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Wave;
+
+    /// A save names the rules that its work reads. A lens reads which weathers
+    /// have a strong sun, so a change of that data changes the fingerprint.
+    #[test]
+    fn a_lens_binds_the_sunny_weathers() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let load = || crate::Catalog::load_for_mission(&root).unwrap();
+        let record = |data: &crate::Catalog| {
+            let spec: crate::MapSpec =
+                serde_json::from_value(serde_json::json!({"rows": ["."], "fill_ter": "t_floor"}))
+                    .unwrap();
+            let at = crate::Point { x: 0, y: 0 };
+            let mut w = World::new(spec.build(data).unwrap(), at).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            let mut hash = Fingerprint::new();
+            let lens = data.item_kind("magnifying_glass").unwrap();
+            w.record_uses(lens, &mut hash).unwrap();
+            hash.finish()
+        };
+        let (data, mut cloudy) = (load(), load());
+        cloudy.cloud_over("clear");
+        assert_ne!(record(&data), record(&cloudy));
+    }
 
     /// Two rules for one action would hide each other, and a rule of a wave
     /// that is not open could never be used.

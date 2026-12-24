@@ -295,6 +295,7 @@ impl World<'_> {
                 continue;
             }
             for creature in self.blast_creatures(p, contact) {
+                let mark = queue.after.len();
                 self.blast_creature(creature, p, &source, queue, &mut victims, |armor| {
                     let dealt = armor.map_or(stats.fragment_damage, |(a, immune)| {
                         if immune {
@@ -305,6 +306,7 @@ impl World<'_> {
                     });
                     (stats.fragment_type, stats.fragment_damage, dealt)
                 });
+                queue.settle(self, frame, now, mark);
             }
             if frame.rider == Some(p) && self.hp > 0 && self.combat_enabled() {
                 for part in BodyPart::MAIN {
@@ -342,6 +344,7 @@ impl World<'_> {
                 }
                 let size = self.blast_size(creature);
                 let raw = wave(stats, d, size);
+                let mark = queue.after.len();
                 self.blast_creature(creature, p, &source, queue, &mut victims, |armor| {
                     let dealt = armor.map_or(raw, |(a, immune)| {
                         let stopped = if full_armor {
@@ -358,6 +361,7 @@ impl World<'_> {
                     (DamageType::Bash, raw, dealt)
                 });
                 self.record_victim(creature, &mut victims);
+                queue.settle(self, frame, now, mark);
             }
             if frame.rider == Some(p) && self.hp > 0 {
                 self.blast_survivor(&source, wave(stats, d, 0), &mut rng);
@@ -381,7 +385,9 @@ impl World<'_> {
         for creature in victims.open.keys().copied().collect::<Vec<_>>() {
             self.record_victim(creature, &mut victims);
         }
+        let mark = queue.after.len();
         self.deal_in(hurts, queue);
+        queue.settle(self, frame, now, mark);
         let burnt = fire.iter().any(|&(p, _)| p == self.player);
         self.place_field_area(FieldKind::Smoke, smoke);
         self.place_field_area(FieldKind::Fire, fire);
@@ -673,7 +679,7 @@ impl World<'_> {
                 continue;
             };
             // An occupied carrier and a folded vehicle have records of their own.
-            if self.caged_cat(id).is_some() || self.holds_folded_vehicle(id) {
+            if self.holds_animal(id) || self.holds_folded_vehicle(id) {
                 continue;
             }
             let lit = self.lit_charge(id);
@@ -796,7 +802,7 @@ impl World<'_> {
                 .is_some_and(|t| t.shatters);
             if !shatters
                 || self.lit_charge(id).is_some()
-                || self.caged_cat(id).is_some()
+                || self.holds_animal(id)
                 || self.holds_folded_vehicle(id)
                 || rng.below(2) != 0
             {

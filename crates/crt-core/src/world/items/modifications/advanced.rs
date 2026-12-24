@@ -103,23 +103,29 @@ impl World<'_> {
                 GunModKit::Gunsmith => ("large_repairkit", 25, 3),
             };
             let carried = || self.instances().filter(|it| it.position.is_none());
-            let kit = carried()
-                .find(|it| self.item_id(it.kind) == tool)
-                .ok_or(missing)?;
+            let kits = || carried().filter(|it| self.item_id(it.kind) == tool);
+            kits().next().ok_or(missing)?;
             // The BN kits take a medium cell. CRT imports these detachable
-            // cells as separate physical objects. Prefer integral tool power
-            // on data sets that provide a charged tool instead.
-            let source = if self.tool_charges(kit.id).is_some_and(|c| c >= charges) {
-                kit.id
-            } else {
-                carried()
-                    .find(|it| {
+            // cells as separate physical objects. A kit with its own power
+            // goes first, and any carried kit serves, as the BN player picks.
+            let own = kits().find_map(|kit| {
+                let integral = self.tool_charges(kit.id).is_some_and(|c| c >= charges);
+                integral
+                    .then_some(kit.id)
+                    .or_else(|| self.inner_cell(kit.id, charges))
+            });
+            let loose = || {
+                let cell = carried().find(|it| {
+                    let fits = if self.toolmods_enabled() {
+                        kits().any(|kit| self.tool_takes(kit.id, it.kind))
+                    } else {
                         self.item_id(it.kind) == "medium_battery_cell"
-                            && self.battery(it.id).is_some_and(|b| b.charges >= charges)
-                    })
-                    .ok_or(missing)?
-                    .id
+                    };
+                    fits && self.battery(it.id).is_some_and(|b| b.charges >= charges)
+                });
+                cell.map(|it| it.id)
             };
+            let source = own.or_else(loose).ok_or(missing)?;
             odds.source = Some(source);
             odds.charges = charges;
             odds.success = odds.success.saturating_mul(scale).min(100);
@@ -133,7 +139,10 @@ impl World<'_> {
         weapon: u64,
         odds: GunModOdds,
     ) -> Option<GunModFailure> {
-        if let Some(id) = odds.source {
+        if let Some(cell) = odds.source.filter(|&id| self.is_nested(id)) {
+            let paid = self.draw_cell(cell, odds.charges);
+            debug_assert!(paid, "checked power");
+        } else if let Some(id) = odds.source {
             let before = self
                 .tool_charges(id)
                 .or_else(|| self.battery(id).map(|b| b.charges))
@@ -150,7 +159,7 @@ impl World<'_> {
         if rolls.below(101) > u64::from(odds.damage) {
             return Some(GunModFailure::Unchanged);
         }
-        Some(match self.damage_weapon(weapon) {
+        Some(match self.wear_weapon(weapon, false) {
             Some(true) => GunModFailure::Destroyed,
             Some(false) => GunModFailure::Damaged,
             None => GunModFailure::Unchanged,
@@ -216,8 +225,7 @@ impl World<'_> {
                 )
                 .any(|p| {
                     self.map.at(p).is_some_and(|cell| {
-                        let passable =
-                            cell.move_cost().is_some() && !self.vehicle_mount_flag(p, "OBSTACLE");
+                        let passable = cell.move_cost().is_some() && !self.vehicle_obstacle(p);
                         super::super::has_flag(cell, "MOUNTABLE")
                             && (passable || self.low_obstacle(p))
                             || passable && self.vehicle_mount_flag(p, "MOUNTABLE")

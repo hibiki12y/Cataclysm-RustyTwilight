@@ -132,15 +132,23 @@ impl World<'_> {
                 last_id = id;
                 id
             };
-            let item = if bag.next_if_eq(&delivered).is_some() {
+            let stored = bag.next_if_eq(&delivered).is_some();
+            // Fire can consume a delivery on the floor while the queue waits.
+            let exposed = !stored && self.burns_fuel();
+            let item = if stored {
                 self.cargo_item(delivered)
             } else {
-                self.instance(delivered)
-                    .filter(|it| it.position == Some(source.at))
+                match self.instance(delivered) {
+                    None if exposed => continue,
+                    found => found.filter(|it| it.position == Some(source.at)),
+                }
             };
             ensure!(
-                item.is_some_and(|it| it.kind == original.kind
-                    && self.pack_charges_for(it).unwrap_or(it.count) == entry.quantity),
+                item.is_some_and(|it| {
+                    let left = self.pack_charges_for(it).unwrap_or(it.count);
+                    it.kind == original.kind
+                        && (left == entry.quantity || exposed && left < entry.quantity)
+                }),
                 "changed BN stash delivery"
             );
         }

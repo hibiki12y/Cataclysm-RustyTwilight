@@ -5,7 +5,7 @@
 use serde::Serialize;
 use unicode_width::UnicodeWidthStr;
 
-use super::{panels, View};
+use super::{fit_name, panels, View};
 use crate::{
     client::Command,
     controls::{Mode, Session, VehicleInput},
@@ -75,7 +75,10 @@ pub(crate) fn scrollable(game: &Session) -> bool {
         return false;
     }
     if game.mode.item_list() {
-        return game.menu.power.is_none() && !game.menu.aiming && !game.menu.deploying;
+        return game.menu.power.is_none()
+            && !game.menu.aiming
+            && !game.menu.deploying
+            && !game.menu.confirm_meal;
     }
     match game.mode {
         Mode::Character | Mode::Homestead => true,
@@ -287,6 +290,23 @@ impl View {
     fn assemble(&self, game: &Session, size: (u16, u16), draw_map: bool) -> Screen {
         let raw = self.frame_content(game, size.0, size.1, draw_map);
         let mut screen = Screen::parse(&raw, game, size);
+        // One place for every screen, over whatever the notice row showed.
+        if let Some(Some(kind)) = game.refused {
+            let (tone, text) = self.refusal(kind);
+            let painted = self.paint(tone.ink(), fit_name(&text, usize::from(size.0)));
+            screen.notice = spans(&painted).0.pop();
+            // The Lua start menu has no notice row of its own. Keep the frame
+            // within the terminal height if options still fill it.
+            if game.start_menu_visible() {
+                let used = 1
+                    + usize::from(screen.objective.is_some())
+                    + usize::from(screen.notice.is_some());
+                let room = usize::from(size.1).saturating_sub(used);
+                if screen.body.len() > room {
+                    screen.body.truncate(room);
+                }
+            }
+        }
         // The rows of a list already know what they are and what they send.
         let made = self.list_rows(game, size.0, size.1);
         for (row, made) in screen.body.iter_mut().zip(made.into_iter().flatten()) {

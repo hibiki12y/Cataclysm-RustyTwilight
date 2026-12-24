@@ -5,13 +5,14 @@ mod burning;
 pub(super) use burning::{burn_moves, MAX_FIRE};
 mod bursts;
 mod clouds;
-pub(super) use clouds::BURST_DAZE;
+pub(super) use clouds::{seeps_through, BURST_DAZE};
 mod flames;
 mod salvage;
 #[cfg(test)]
 mod tests;
 mod vines;
 use super::{ranged::BlastQueue, Monster, Outcome, World};
+use bursts::Burst;
 pub use flames::{FlameDeath, FlameOutcome};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -158,7 +159,12 @@ impl World<'_> {
         let Ok(offspring) = self.prepare_offspring(actor) else {
             return false;
         };
-        let salvage = self.wreck_drops(actor, excess);
+        let mut salvage = self.wreck_drops(actor, excess);
+        let burst = self.death_burst(actor);
+        // The wreck and its rounds come after the blast of an exploding death.
+        let late = matches!(burst, Burst::Pressure(..))
+            && self.blast_damage_enabled()
+            && !blasts.drops_first;
         let armed = self.advanced_tactics_enabled() && actor.armed();
         let stored = actor.stored_pet_items().collect::<Vec<_>>();
         let cargo = actor
@@ -178,8 +184,22 @@ impl World<'_> {
         if armed {
             loot.extend_from_slice(&actor.held);
         }
+        let position = actor.position;
+        let mut after = Vec::new();
+        if late {
+            // A death that cannot place them must not happen at all.
+            let previous = self.items.clone();
+            let fits = self
+                .drop_monster_items(position, &[], &[], &salvage)
+                .is_ok();
+            self.items = previous;
+            if !fits {
+                return false;
+            }
+            after = std::mem::take(&mut salvage);
+        }
         if self
-            .drop_monster_items(actor.position, &loot, &cargo, &salvage)
+            .drop_monster_items(position, &loot, &cargo, &salvage)
             .is_err()
         {
             return false;
@@ -189,7 +209,6 @@ impl World<'_> {
             self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());
         }
         let player_kill = credit != KillCredit::Other;
-        let burst = self.death_burst(&self.zombies[index]);
         let consumed = burst.consumes_body();
         self.record_death(index, player_kill, consumed, excess);
         let slain = self.zombies.remove(index);
@@ -216,6 +235,9 @@ impl World<'_> {
         self.splatter_death(&slain, excess, consumed);
         self.discard_processors(&slain);
         self.release_burst(&slain, burst, blasts);
+        if !after.is_empty() {
+            blasts.drop_after(slain.position, after);
+        }
         self.place_offspring(offspring);
         true
     }

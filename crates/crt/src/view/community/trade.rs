@@ -1,1 +1,208 @@
-//! Planned for the package `npc-trade-barter`.
+//! The screen of a draft: totals and limits from the rules, then one side.
+use super::super::{fit_name, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::nested_mark;
+use crate::controls::{CommunityMenu, Session};
+use crt_core::community::{Npc, Refusal};
+use unicode_width::UnicodeWidthStr;
+
+/// Break at spaces, so that no part of a refusal is cut off.
+fn fold(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.width() + 1 + word.width() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
+impl View {
+    pub(super) fn draft_panel(
+        &self,
+        session: &Session,
+        npc: &Npc,
+        cols: u16,
+        rows: u16,
+    ) -> Vec<String> {
+        let menu: &CommunityMenu = &session.community;
+        let world = &session.mission.world;
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let balance = npc.balance();
+        // The frame has its title, place and vitals above this panel.
+        let rows = usize::from(rows).saturating_sub(3);
+        let mut lines = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}   {}   {}",
+                    tr("생존자", "SURVIVORS"),
+                    lang.topic(menu.input),
+                    tr("일시 정지", "PAUSED")
+                )),
+            ),
+            self.paint(
+                MINT,
+                line(&format!(
+                    "{}   {} {balance}¢",
+                    npc.name,
+                    tr("잔액", "Credit")
+                )),
+            ),
+            self.paint(DIM, line(&"─".repeat(width.min(72)))),
+        ];
+        let draft = menu.draft();
+        let empty = draft.take.is_empty() && draft.give.is_empty();
+        let mut refusal = Vec::new();
+        if let Some(quote) = menu.quote(world, npc) {
+            if quote.cost > 0 {
+                lines.push(line(&format!(
+                    "{} {}¢",
+                    tr("수업료", "Tuition"),
+                    quote.cost
+                )));
+            }
+            if quote.free {
+                lines.push(line(tr("자유 교환", "Free exchange")));
+            } else {
+                lines.push(line(&format!(
+                    "{} {}¢   {} {}¢   {} {:+}¢",
+                    tr("받음", "You take"),
+                    quote.taken,
+                    tr("줌", "You give"),
+                    quote.given,
+                    tr("거래 후", "After"),
+                    quote.settled
+                )));
+                lines.push(line(&format!(
+                    "{} {}¢   {} {}¢",
+                    tr("외상 한도", "Trust limit"),
+                    quote.credit_limit,
+                    tr("갚을 한도", "Can owe you"),
+                    quote.willing
+                )));
+            }
+            if !quote.shopkeeper {
+                lines.push(line(&format!(
+                    "{} {:.1} L  {:.1} kg",
+                    tr("여유", "Room"),
+                    quote.room_ml as f64 / 1000.0,
+                    quote.room_mg as f64 / 1_000_000.0
+                )));
+            }
+            let text = match quote.refusal.filter(|_| !empty || quote.cost > 0) {
+                None => None,
+                Some(Refusal::Offer) => Some(
+                    tr(
+                        "그 정도로는 부족합니다. 더 내놓으세요.",
+                        "You'll need to offer me more than that.",
+                    )
+                    .to_owned(),
+                ),
+                Some(Refusal::Credit(n)) => Some(
+                    lang.text(
+                        &format!("외상은 {n}¢까지만 됩니다."),
+                        &format!("Sorry, I'm only willing to extend you {n}¢ in credit."),
+                    )
+                    .to_owned(),
+                ),
+                Some(Refusal::Load) => Some(
+                    lang.text(
+                        &format!("{}은(는) 그만큼 들 수 없습니다.", npc.name),
+                        &format!("{} can't carry all that.", npc.name),
+                    )
+                    .to_owned(),
+                ),
+                Some(Refusal::Surplus(n)) => {
+                    let ask = if draft.warned {
+                        tr("거래하려면 .을 다시 누르세요.", "Press . again to trade.")
+                    } else {
+                        ""
+                    };
+                    Some(
+                        format!(
+                            "{} {ask}",
+                            lang.text(
+                                &format!("{n}¢까지만 갚을 수 있습니다. 나머지는 사라집니다."),
+                                &format!(
+                                    "The most I'm willing to owe you is {n}¢. The rest is lost."
+                                ),
+                            )
+                        )
+                        .trim_end()
+                        .to_owned(),
+                    )
+                }
+            };
+            if let Some(text) = text {
+                refusal = fold(&text, width);
+            }
+        }
+        // Leave three rows for the goods and three for the lines below.
+        let limit = rows.saturating_sub(lines.len() + refusal.len() + 5).max(1);
+        for text in self.unsold(menu, world, npc.id, width, limit) {
+            lines.push(self.paint(DIM, line(&text)));
+        }
+        let buys = menu.input == crate::controls::CommunityInput::Buy;
+        if let Some(left) = world.restock_in(npc.id).filter(|_| buys) {
+            lines.push(self.paint(DIM, line(&lang.next_delivery(left))));
+        }
+        let goods = menu.goods(world, npc);
+        // The refusal, the hint and the close line stay below the list.
+        let space = rows.saturating_sub(lines.len() + refusal.len() + 2).max(1);
+        if goods.is_empty() {
+            lines.push(line(tr("거래할 물품이 없습니다.", "No eligible items.")));
+        }
+        let start = menu.index / space * space;
+        for (i, row) in goods.iter().enumerate().skip(start).take(space) {
+            let (marker, color) = if i == menu.index {
+                ('>', AMBER)
+            } else {
+                (' ', WATER)
+            };
+            let (chosen, id, name) = match row.physical {
+                Some(id) => {
+                    let mut name = self.own_name(world, id, &row.name).to_string();
+                    if world.weapon_instance() == Some(id) {
+                        name = format!("{name} {}", tr("(손에 듦)", "(in hand)"));
+                    }
+                    (u16::from(draft.give.contains(&id)), format!("#{id} "), name)
+                }
+                None => (
+                    draft.take.get(&row.name).copied().unwrap_or(0),
+                    String::new(),
+                    row.name.clone(),
+                ),
+            };
+            let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
+            // What a sale takes along with a container.
+            let inside = (row.physical).map_or(String::new(), |n| nested_mark(lang, world, n));
+            lines.push(self.paint(
+                color,
+                line(&format!(
+                    "{marker} {} [{chosen}]  {price}{id}×{}  {name}{inside}",
+                    i + 1,
+                    row.quantity
+                )),
+            ));
+        }
+        for text in refusal {
+            lines.push(self.paint(DANGER, line(&text)));
+        }
+        lines.push(line(tr(
+            "B/S 전환  숫자 수량  L 전부  H 없음  . 확정",
+            "B/S side  0-9 amount  L all  H none  . confirm",
+        )));
+        lines.push(line(tr(
+            "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
+            "\" / Esc back   P save   R restart   Q quit",
+        )));
+        lines
+    }
+}
