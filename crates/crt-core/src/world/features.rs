@@ -36,4 +36,5 @@ subsystems! {
     devices: super::devices::Devices,
     perks: super::perks::Perks,
     pickup_rules: super::items::auto_pickup::Rules,
+    addictions: super::addiction::Addictions,
 }

@@ -1,6 +1,8 @@
 //! The survivor: character, needs, warmth, movement, senses, skills, mutations, bionics and spells.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../addiction.rs"]
+mod addiction;
 #[path = "../ailments.rs"]
 mod ailments;
 #[path = "../arcana.rs"]
