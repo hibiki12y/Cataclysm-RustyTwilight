@@ -712,12 +712,12 @@ impl BnSave {
             let areas = std::iter::once(&area).chain(&floors);
             f.finish(areas, inventory.warnings)
         });
-        let position =
-            area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
-        if save
+        let links = save
             .wave
-            .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS))
-        {
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS));
+        let position =
+            area.resolve_boarding(&mut floors, &body["player"], player, links, &mut inventory)?;
+        if links {
             let corner = vehicles::bubble_corner(&body);
             for current in std::iter::once(&mut area).chain(&mut floors) {
                 current.join_vehicle_links(corner, &mut inventory)?;

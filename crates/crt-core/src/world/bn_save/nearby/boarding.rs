@@ -109,6 +109,7 @@ impl Nearby {
         floors: &mut [Nearby],
         player: &Value,
         position: Abs,
+        keep_seated: bool,
         inventory: &mut Inventory<'_>,
     ) -> Result<Abs> {
         let aboard = player["in_vehicle"] == true;
@@ -184,7 +185,8 @@ impl Nearby {
                     .iter()
                     .position(|n| n.id == id)
                     .context("unknown BN occupant")?;
-                if area.stands(area.actors.residents[i].position, inventory)? {
+                let at = area.actors.residents[i].position;
+                if area.stands(at, inventory)? || keep_seated && area.seated(at, inventory)? {
                     standing += usize::from(claimed.contains(&id));
                     continue;
                 }
