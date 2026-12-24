@@ -776,6 +776,12 @@ impl Catalog {
         self.items.armor.get(&item).copied()
     }
 
+    /// Power armor. A campaign asks [`crate::World::armor_stats`], which
+    /// knows its rule wave.
+    pub(crate) fn powered_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.powered.get(&item).copied()
+    }
+
     /// Maximum damage absorbed by the item on a covered hit.
     pub fn armor_protection(&self, item: Item) -> Option<u16> {
         self.armor_stats(item).map(|armor| armor.protection)

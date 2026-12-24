@@ -271,7 +271,7 @@ impl World<'_> {
                 Some((id, item, coverage, self.armor_profile(item)?))
             })
             .collect();
-        layers.sort_by_key(|(_, _, _, profile)| profile.layer);
+        self.sort_by_worn_order(&mut layers, |&(id, _, _, profile)| (id, profile.layer));
         for (id, item, coverage, profile) in layers.into_iter().rev() {
             let before = unit.amount;
             added = added.saturating_add(self.relic_item_armor(id, unit));

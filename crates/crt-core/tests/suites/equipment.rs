@@ -49,6 +49,8 @@ mod liquids;
 mod loot;
 #[path = "../nesting.rs"]
 mod nesting;
+#[path = "../power_armor.rs"]
+mod power_armor;
 #[path = "../relic_passives.rs"]
 mod relic_passives;
 #[path = "../running_effects.rs"]

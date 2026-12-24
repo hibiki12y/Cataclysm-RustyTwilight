@@ -506,6 +506,10 @@ impl ArmorStats {
         {
             return Ok(None);
         }
+        Self::from_portions(record, portions)
+    }
+
+    fn from_portions(record: &Value, portions: &Value) -> Result<Option<Self>> {
         let Some(protection) = record
             .get("material_thickness")
             .map_or(Some(0), Value::as_u64)
@@ -531,6 +535,45 @@ impl ArmorStats {
             suit_contact: [false, false, portions.covers(CoverPart::Mouth)],
             portions: Some(portions),
         }))
+    }
+
+    /// Power armor frames, plating, externals and mods. They may cover hands,
+    /// feet and mouth, which are contacts like those of a sealed suit. BN's
+    /// sided `arm_either` and `leg_either` are the left limb here.
+    pub(super) fn powered(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        let power = def
+            .flags
+            .iter()
+            .any(|f| f.starts_with("POWERARMOR_") && f != "POWERARMOR_COMPATIBLE");
+        if !power || !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
+            return Ok(None);
+        }
+        if let Some(portions) = record.get("armor_portion_data") {
+            return Self::from_portions(record, portions);
+        }
+        let Ok(mut parts) = string_set(&record["covers"]) else {
+            return Ok(None);
+        };
+        for [either, left] in [["arm_either", "arm_l"], ["leg_either", "leg_l"]] {
+            if parts.remove(either) {
+                parts.insert(left.into());
+            }
+        }
+        let contact = ["hands", "feet", "mouth"].map(|id| parts.contains(id));
+        parts.retain(|p| !matches!(p.as_str(), "hands" | "feet" | "mouth"));
+        let mut record = record.clone();
+        record["covers"] = serde_json::to_value(parts)?;
+        if record["material_thickness"].as_u64().unwrap_or(0) == 0 {
+            record["material_thickness"] = 1.into();
+        }
+        if record.get("coverage").is_none() {
+            record["coverage"] = 0.into();
+        }
+        let mut armor = Self::from_fields(&record, None)?;
+        if let Some(stats) = &mut armor {
+            stats.suit_contact = contact;
+        }
+        Ok(armor)
     }
 
     pub(super) fn read(item: Item, def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {

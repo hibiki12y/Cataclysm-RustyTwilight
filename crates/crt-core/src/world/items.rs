@@ -65,6 +65,7 @@ pub use wear::GunModDamage;
 mod zones;
 
 pub use ammunition::RangedWeaponState;
+pub use armor::WearDenial;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
 pub use crafting::{Breakage, BrokenPart, PartFate};
@@ -1120,6 +1121,7 @@ impl World<'_> {
                 } else if self
                     .armor_stats(kind)
                     .is_some_and(|armor| self.free_armor_slot(kind, armor))
+                    && self.wear_denial_of(kind).is_none()
                 {
                     Outcome::Worn(kind)
                 } else {
@@ -1374,6 +1376,9 @@ impl World<'_> {
                 Outcome::Worn(kind)
             }
         } else if let Some(stats) = self.armor_stats(kind) {
+            if self.power_armor_blocks(id, item.equipped) {
+                return Outcome::Blocked;
+            }
             let worn = if item.equipped {
                 self.items.worn.without(id)
             } else {
@@ -1571,6 +1576,9 @@ impl World<'_> {
             || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
         {
             return Some(ArmorStats::badge());
+        }
+        if let Some((stats, _)) = self.powered_armor(item) {
+            return Some(stats);
         }
         if let Some(stats) = self.dive_tank_armor(item) {
             return Some(stats);
