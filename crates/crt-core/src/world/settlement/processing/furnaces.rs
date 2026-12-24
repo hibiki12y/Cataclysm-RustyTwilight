@@ -8,6 +8,7 @@ use anyhow::{bail, ensure, Context, Result};
 
 use super::{ProcessingBatch, ProcessingKind};
 use crate::random::Random;
+use crate::work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker};
 use crate::world::{gates, World};
 use crate::{Point, MOVES_PER_TURN};
 
@@ -148,32 +149,251 @@ impl World<'_> {
         }
         Ok(Some((batch.kind, batch.product_charges)))
     }
+}
 
-    /// Compact `metal_weight_mg` of pure metal into items of
-    /// `output_item_weight_mg` using BN's `rng(6, 9) / 10` recovery factor and
-    /// emitting a volume-80 compactor sound.
-    pub fn compact_metal(
-        &mut self,
-        at: Point,
-        metal_weight_mg: u64,
-        output_item_weight_mg: u64,
-    ) -> Result<u32> {
-        ensure!(self.furnaces_enabled(), "compactor is not enabled");
-        ensure!(self.map.at(at).is_some(), "compactor tile out of bounds");
-        ensure!(metal_weight_mg > 0, "no metal to compact");
-        ensure!(output_item_weight_mg > 0, "invalid output weight");
+/// One thing that the compactor at `at` can do with what lies on it.
+struct Press {
+    material: String,
+    /// The first output that BN tries, an index into the outputs.
+    first: usize,
+    /// The ids and weight of the load.
+    load: Vec<u64>,
+    weight_mg: u64,
+}
+
+fn is_compactor(world: &World<'_>, at: Point) -> bool {
+    world.map().at(at).is_some_and(|cell| {
+        cell.terrain.id == "t_recycler" || cell.furniture.is_some_and(|f| f.id == "f_recycler")
+    })
+}
+
+fn pick_of(material: &str, first: usize) -> String {
+    format!("{material}/{first}")
+}
+
+fn unit_weight_mg(world: &World<'_>, id: &str) -> u64 {
+    let data = world.map().catalog();
+    data.item_kind(id)
+        .and_then(|kind| world.item_definition(kind))
+        .map_or(0, |def| def.weight_for(1))
+}
+
+/// BN `recycle_compactor`: everything on the square has to be of the chosen
+/// metal or of one that it takes along, and no vessel may hold anything.
+fn press_load(world: &World<'_>, at: Point, pick: &str) -> Result<Press, Words> {
+    let (material, first) = pick
+        .split_once('/')
+        .and_then(|(m, n)| Some((m, n.parse::<usize>().ok()?)))
+        .ok_or_else(|| Words::new("압착기가 비어 있습니다.", "The compactor is empty."))?;
+    let data = world.map().catalog();
+    let (_, metal) = data
+        .compactions()
+        .find(|&(id, _)| id == material)
+        .ok_or_else(|| Words::new("압착할 수 없는 금속입니다.", "Not a metal to compact."))?;
+    let name = &metal.name;
+    let mut load = Vec::new();
+    let mut weight_mg = 0_u64;
+    for item in world.instances().filter(|it| it.position == Some(at)) {
+        let Some(def) = world.item_definition(item.kind) else {
+            continue;
+        };
+        let pure = !def.materials.is_empty()
+            && def
+                .materials
+                .iter()
+                .all(|m| m == material || metal.accepts.contains(m));
+        if !pure {
+            let what = &def.name;
+            return Err(Words::new(
+                format!("{what}이(가) 순수한 {name}이(가) 아닙니다."),
+                format!("{what} is not made purely of {name}."),
+            ));
+        }
+        if world.contents(item.id).is_some() {
+            let what = &def.name;
+            return Err(Words::new(
+                format!("{what}의 내용물을 먼저 비우세요."),
+                format!("Empty the {what} first."),
+            ));
+        }
+        weight_mg += def.weight_for(world.pack_charges(item.id).unwrap_or(1));
+        load.push(item.id);
+    }
+    if weight_mg == 0 {
+        return Err(Words::new(
+            format!("압착기에 {name} 물건이 없습니다."),
+            format!("There is no {name} in the compactor."),
+        ));
+    }
+    Ok(Press {
+        material: material.to_owned(),
+        first,
+        load,
+        weight_mg,
+    })
+}
+
+fn plan_press(world: &World<'_>, order: &Order) -> Result<(Point, Press), Words> {
+    let Target::Square(at) = order.target else {
+        return Err(Words::new("압착기가 없습니다.", "No compactor there."));
+    };
+    if !is_adjacent(world.player(), at) || !is_compactor(world, at) {
+        return Err(Words::new("압착기가 없습니다.", "No compactor there."));
+    }
+    let press = press_load(world, at, &order.pick)?;
+    Ok((at, press))
+}
+
+/// Examine job to press the metal that lies on a compactor, BN
+/// `iexamine::recycle_compactor`.
+pub(in crate::world::settlement) const COMPACT: Job = Job {
+    id: "compactor_press",
+    wave: gates::ITEMS_FURNACES_KILNS,
+    name: ("금속 압착", "Compact metal"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| {
+        let (Worker::Survivor, &Target::Square(at)) = (worker, target) else {
+            return Vec::new();
+        };
+        if !is_adjacent(world.player(), at) || !is_compactor(world, at) {
+            return Vec::new();
+        }
+        let data = world.map().catalog();
+        let mut choices = Vec::new();
+        for (material, metal) in data.compactions() {
+            if press_load(world, at, &pick_of(material, 0)).is_err() {
+                continue;
+            }
+            for (first, out) in metal.into.iter().enumerate() {
+                let item = data
+                    .item_kind(out)
+                    .and_then(|kind| world.item_definition(kind));
+                let name = item.map_or(out.as_str(), |def| def.name.as_str());
+                choices.push(Choice {
+                    pick: pick_of(material, first),
+                    label: Some(Words::new(
+                        format!("{name} ({})", metal.name),
+                        format!("{name} ({})", metal.name),
+                    )),
+                    ..Choice::default()
+                });
+            }
+        }
+        // A load that no metal takes still shows the reason to refuse.
+        if choices.is_empty() {
+            choices.push(Choice::default());
+        }
+        choices
+    },
+    plan: |world, order| {
+        let Target::Square(at) = order.target else {
+            return Err(Words::new("압착기가 없습니다.", "No compactor there."));
+        };
+        if order.pick.is_empty() {
+            let data = world.map().catalog();
+            let first = data.compactions().next().map(|(id, _)| pick_of(id, 0));
+            press_load(world, at, first.as_deref().unwrap_or_default())?;
+        }
+        let (_, press) = plan_press(world, order)?;
+        let data = world.map().catalog();
+        let out = data
+            .compactions()
+            .find(|&(id, _)| id == press.material)
+            .and_then(|(_, metal)| metal.into.get(press.first));
+        let Some(out) = out else {
+            return Err(Words::new("만들 것이 없습니다.", "Nothing to make."));
+        };
+        // BN shows the number for its mean recovery of 8 in 10.
+        let about = press.weight_mg * 8 / 10 / unit_weight_mg(world, out).max(1);
+        Ok(Plan {
+            moves: 0,
+            note: Some(Words::new(
+                format!("약 {about}개"),
+                format!("about {about}"),
+            )),
+        })
+    },
+    ready: |world, work| plan_press(world, &work.order).map(drop),
+    check: |_, work| {
+        ensure!(
+            work.notes.is_null()
+                && work.order.answer == Answer::None
+                && matches!(work.order.target, Target::Square(_))
+                && work.total == 0,
+            "impossible record of {}",
+            work.job
+        );
+        Ok(())
+    },
+    finish: |world, work| {
+        let (at, press) = match plan_press(world, &work.order) {
+            Ok(ok) => ok,
+            Err(words) => {
+                return Ok(Finish {
+                    said: vec![words],
+                    next: None,
+                });
+            }
+        };
+        let said = world.compact_load(at, press)?;
+        Ok(Finish { said, next: None })
+    },
+    ..Job::PLAIN
+};
+
+impl World<'_> {
+    /// Take the load and put down BN's `rng(6, 9) / 10` of its weight, in the
+    /// largest pieces first from the chosen one.
+    fn compact_load(&mut self, at: Point, press: Press) -> Result<Vec<Words>> {
+        let data = self.map.catalog();
+        let (_, metal) = data
+            .compactions()
+            .find(|&(id, _)| id == press.material)
+            .context("unknown compactor metal")?;
         let seed = self
             .environment
             .as_ref()
             .map_or(0, |e| e.seed)
             .wrapping_add(self.elapsed_moves.rotate_left(13));
         let factor = 6 + Random(seed ^ u64::from(at.x) << 16 ^ u64::from(at.y)).below(4);
-        let recovered_mg = metal_weight_mg.saturating_mul(factor) / 10;
-        let count = u32::try_from(recovered_mg / output_item_weight_mg).unwrap_or(u32::MAX);
+        let mut left = press.weight_mg.saturating_mul(factor) / 10;
+        for id in press.load {
+            self.dismiss_item(id);
+        }
         if self.senses_enabled() {
             let _ = self.emit_sound(at, COMPACTOR_NOISE);
         }
-        Ok(count)
+        let mut made = Vec::new();
+        for (index, out) in metal.into.iter().enumerate().skip(press.first) {
+            let weight = unit_weight_mg(self, out);
+            if weight == 0 {
+                continue;
+            }
+            let count = left / weight;
+            left -= count * weight;
+            if count > 0 {
+                let kind = data
+                    .item_kind(out)
+                    .with_context(|| format!("unknown item {out}"))?;
+                let count = u16::try_from(count).unwrap_or(u16::MAX);
+                self.place_ground_stack(at, kind, count)?;
+                made.push(index);
+            }
+        }
+        let name = &metal.name;
+        Ok(if made.is_empty() {
+            vec![Words::new(
+                format!("압착기가 전부 갈았습니다. 건질 {name}이(가) 없습니다."),
+                format!("The compactor chews it all up. No {name} to process."),
+            )]
+        } else if made[0] != press.first {
+            vec![Words::new(
+                format!("{name}이(가) 모자라 작은 조각만 나왔습니다."),
+                format!("Insufficient {name}. Smaller pieces come out."),
+            )]
+        } else {
+            vec![Words::new("덜컹! 압착했습니다.", "Ka-klunk! Compacted.")]
+        })
     }
 }
 
@@ -544,26 +764,79 @@ mod tests {
         assert!(fresh.features.processing.is_none());
     }
 
-    #[test]
-    fn compactor_recovers_bn_ratio_and_emits_sound() {
-        let (_, mut w) = world_with(&["...", "...", "..."], Point { x: 1, y: 1 }, Wave::CURRENT);
+    fn compactor(wave: Wave, load: &[(&str, u16)]) -> (World<'static>, Point) {
+        let (_, mut w) = world_with(&["...", "...", "..."], Point { x: 1, y: 1 }, wave);
+        let data = w.map().catalog();
         let at = Point { x: 2, y: 1 };
-        let count = w.compact_metal(at, 10_000_000, 100_000).unwrap();
-        assert!((60..=90).contains(&count), "unexpected count: {count}");
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_settlement(Calendar::new(0, 8, 91).unwrap())
+            .unwrap();
+        let mut cell = w.map().at(at).unwrap();
+        cell.furniture = data.furniture("f_recycler");
+        w.edit_site(at, cell);
+        for &(id, count) in load {
+            w.place_ground_stack(at, data.item_kind(id).unwrap(), count)
+                .unwrap();
+        }
+        (w, at)
+    }
+
+    fn offers(w: &World<'_>) -> Vec<crate::work::Offer> {
+        w.nearby_offers()
+            .into_iter()
+            .filter(|o| o.job.id == "compactor_press")
+            .collect()
+    }
+
+    fn weight(w: &World<'_>, at: Point) -> u64 {
+        w.instances()
+            .filter(|it| it.position == Some(at))
+            .map(|it| w.item_definition(it.kind).unwrap().weight_for(1))
+            .sum()
+    }
+
+    /// What: BN presses the whole load into 6 to 9 tenths of its weight, the
+    /// largest pieces first, with a loud noise. How: start the offered job on
+    /// scrap steel and weigh the square before and after.
+    #[test]
+    fn compactor_presses_a_steel_load() {
+        let (mut w, at) = compactor(Wave::CURRENT, &[("scrap", 40)]);
+        let before = weight(&w, at);
+        let offer = offers(&w)
+            .into_iter()
+            .find(|o| o.order.pick == "steel/0")
+            .unwrap();
+        assert!(offer.plan.is_ok(), "{:?}", offer.plan);
+        w.start_work(offer.job.id, offer.order, 1000).unwrap();
+        let after = weight(&w, at);
+        let lump = w
+            .item_definition(w.map().catalog().item_kind("steel_lump").unwrap())
+            .unwrap()
+            .weight_for(1);
+        assert!(after <= before * 9 / 10, "{after} of {before}");
+        assert!(after + lump > before * 6 / 10, "{after} of {before}");
         assert!(w.sound_at(at) > 0);
+    }
+
+    /// What: a thing of another material stops the press before anything is
+    /// taken. How: put wood with the steel and ask for the offer.
+    #[test]
+    fn compactor_refuses_a_mixed_load() {
+        let (w, at) = compactor(Wave::CURRENT, &[("scrap", 4), ("2x4", 1)]);
+        let before = weight(&w, at);
+        let offers = offers(&w);
+        assert!(!offers.is_empty());
+        assert!(offers.iter().all(|o| o.plan.is_err()));
+        assert_eq!(weight(&w, at), before);
     }
 
     #[test]
     fn pre_wave_rejects_furnace_and_compactor() {
-        let (_, mut old) = world_with(
-            &["..."],
-            Point { x: 0, y: 0 },
-            Wave::of_release("0.209.0").unwrap(),
-        );
+        let (mut old, _) = compactor(Wave::of_release("0.209.0").unwrap(), &[("scrap", 4)]);
         assert!(old
             .start_furnace(Point { x: 1, y: 0 }, ProcessingKind::Kiln, 5_000)
             .is_err());
-        assert!(old.compact_metal(Point { x: 1, y: 0 }, 1000, 100).is_err());
+        assert!(offers(&old).is_empty());
     }
 
     #[test]

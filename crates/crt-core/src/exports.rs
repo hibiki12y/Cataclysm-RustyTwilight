@@ -27,6 +27,7 @@ pub use crate::catalog::BodySite;
 pub use crate::catalog::BuildRules;
 pub use crate::catalog::BuildSpecial;
 pub use crate::catalog::Catalog;
+pub use crate::catalog::Compaction;
 pub use crate::catalog::Comparison;
 pub use crate::catalog::Construction;
 pub use crate::catalog::ContainerStats;

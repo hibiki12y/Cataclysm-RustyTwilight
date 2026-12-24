@@ -304,3 +304,36 @@ fn an_older_game_offers_none_of_them() {
     let new = plot(("t", "t_floor"), 0, &[]);
     assert!(new.special_builds().count() > 10);
 }
+
+/// What: the metal compactor is in the nearby work list and presses what lies
+/// on it. How: pick the lump of steel row with the keys, then save and load.
+#[test]
+fn the_nearby_work_list_presses_metal_in_a_compactor() {
+    let scraps = vec![serde_json::json!({"typeid":"scrap"}); 400];
+    let mut game = imported("t_floor", Some("f_recycler"), &scraps);
+    game.key('\'').unwrap();
+    // The work list has its own key line, so `shows` does not fit it.
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            let name = language.text("금속 압착", "Compact metal");
+            assert!(screen.contains(name), "{screen}");
+            assert!(screen.contains("lump"), "{screen}");
+        }
+    }
+    game.replay("/lump of steel\n.").unwrap();
+    let game = resumed(&game);
+    let (data, _) = populated_catalog();
+    let at = |id: &str| {
+        let kind = data.item_kind(id).unwrap();
+        game.mission
+            .world
+            .items_at(WEST)
+            .iter()
+            .filter(|&&(k, _)| k == kind)
+            .map(|&(_, n)| n)
+            .sum::<u32>()
+    };
+    assert!(at("steel_lump") > 0);
+    assert!(at("scrap") < 400);
+}
