@@ -45,6 +45,14 @@ def native_food(stage, report, source):
     )
 
 
+def toward(report):
+    """The keys that feed the dog on the square where it stands now."""
+    x, y = report["player"]
+    (dog,) = stair_dogs(report)
+    at = dog["position"]
+    return f"_{'789456123'[3 * (at[1] - y + 1) + at[0] - x + 1]}w]."
+
+
 def continue_food(play, initial, folder):
     """Resume the second-serving question and compare both ends of the bond scale."""
 
@@ -75,12 +83,14 @@ def continue_food(play, initial, folder):
             )
 
     wrong = "_6w."
-    feed = "_6w]."
     refused = play("wrong", ["--load", "before"], wrong)
     compare_meal("refused", refused, 100)
+    # The wild dog may take a step while the survivor waits.
+    feed = toward(refused)
     tamed = play("fed", ["--load", "wrong"], feed)
     compare_meal("tamed", tamed, 200)
-    pending = play("question", ["--load", "fed"], feed)
+    second = toward(tamed)
+    pending = play("question", ["--load", "fed"], second)
     check(
         pending["mobility"]["feed"]["confirm"]
         and pending["elapsed_moves"] == 200
@@ -89,17 +99,18 @@ def continue_food(play, initial, folder):
     )
     declined = play("no", ["--load", "question"], "n")
     compare_meal("declined", declined, 300)
-    again = play("again", ["--load", "no"], feed + ".")
+    third = toward(declined)
+    again = play("again", ["--load", "no"], third + ".")
     compare_meal("refreshed", again, 400)
     check(
-        play("nonstop", ["--load", "before"], wrong + feed + feed + "n" + feed + ".")
+        play("nonstop", ["--load", "before"], wrong + feed + second + "n" + third + ".")
         == again
         and (folder / "nonstop").read_bytes() == (folder / "again").read_bytes(),
         "resumed meals and bonding roll",
     )
-    bonded = play("owner", ["--load", "trusted"], feed)
+    bonded = play("owner", ["--load", "trusted"], toward(initial["trusted"]))
     compare_meal("bonded", bonded, 100)
-    last = play("final", ["--load", "owner"], feed + ".")
+    last = play("final", ["--load", "owner"], toward(bonded) + ".")
     compare_meal("last", last, 200)
 
 

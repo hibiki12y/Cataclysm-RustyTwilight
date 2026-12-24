@@ -60,11 +60,13 @@ def continue_death_spawns(play, initial, say):
         brood = result["monsters"]
         sites = {tuple(m["position"]) for m in brood}
         bodies = result["tactics"]["corpses"]
+        reach = 2 if stage == "rats" else 1
         check(
             parent["hp"] == result["kills"] == 1
             and len(sites) == len(brood) == len(native["monsters"])
-            and ((x, y) in sites or stage == "glob")
-            and all(abs(px - x) <= 1 and abs(py - y) <= 1 for px, py in sites)
+            # Rats may stumble one step in the time that the blow took.
+            and ((x, y) in sites or stage in ("glob", "rats"))
+            and all(max(abs(px - x), abs(py - y)) <= reach for px, py in sites)
             and all(m["offspring"] and m["hp"] == m["max_hp"] for m in brood)
             and len(bodies) == int(stage == "nymphs")
             and all(b["monster"] == parent["id"] for b in bodies)

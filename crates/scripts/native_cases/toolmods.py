@@ -7,7 +7,7 @@ from native_shared.common import check
 STAGES = ("toolmods",)
 GFX = True
 
-MODS = {
+FITTED = {
     "battery_ups",
     "magazine_battery_heavy_mod",
     "magazine_battery_medium_mod",
@@ -38,7 +38,7 @@ def bn_mods(source, cells):
         mods = [
             (child["typeid"], "IRREMOVABLE" in child.get("item_tags", []))
             for child in contents
-            if child["typeid"] in MODS
+            if child["typeid"] in FITTED
         ]
         if mods:
             found.append((item["typeid"], mods))
@@ -72,6 +72,6 @@ def verify(stage):
     world = json.loads(stage.slot.read_bytes())["game"]["state"]["world"]
     tools, loose = crt_mods(world)
     check(tools == expected, f"CRT tool mods {tools}, BN {expected}")
-    check(not MODS.intersection(loose), f"mods left loose: {loose}")
+    check(not FITTED.intersection(loose), f"mods left loose: {loose}")
     check(loose.count("medium_battery_cell") == 1, f"the flashlight cell: {loose}")
     return expected
