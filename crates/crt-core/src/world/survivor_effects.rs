@@ -122,6 +122,9 @@ impl World<'_> {
         (1..)
             .zip(list.into_iter().flatten())
             .filter_map(move |(key, e)| {
+                if self.filtered_out(&e.id) {
+                    return None;
+                }
                 let remaining_seconds = e.left(now)?;
                 let kind = data.effect_type(&e.id);
                 // As BN, the level follows the time that passes. A permanent

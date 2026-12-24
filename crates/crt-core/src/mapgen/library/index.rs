@@ -10,6 +10,8 @@ use anyhow::{Context, Result};
 use super::source::Body;
 use super::{nested, Section, Targets};
 use crate::mapgen::known::Known;
+use crate::mapgen::neighbors::{Around, Neighbors};
+use crate::overmap::SECTOR_SIZE;
 use crate::{Catalog, GeneratedMap, MapSpec, Point};
 
 #[derive(Debug)]
@@ -101,6 +103,13 @@ impl Index {
         }
     }
 
+    pub(super) fn ruled() -> Self {
+        Self {
+            nested: nested::Library::ruled(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn candidates(&self) -> impl Iterator<Item = &str> {
         self.sections.keys().map(String::as_str)
     }
@@ -163,8 +172,8 @@ impl Index {
     }
 
     fn check(&self, entry: &Extra, catalog: &Catalog) -> Option<State> {
-        let projected = self.nested.projected();
-        let mut spec = nested::Template::read(entry.body.value(), Some(entry.size), projected)?;
+        let mode = self.nested.mode();
+        let mut spec = nested::Template::read_as(entry.body.value(), Some(entry.size), mode)?;
         if spec.size() != entry.size {
             return None;
         }
@@ -258,6 +267,35 @@ impl Index {
         };
         self.nested
             .generate(spec, catalog, seed)
+            .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
+    }
+
+    /// Draw a record between the neighbors of `around`, the members of its own grid among
+    /// them. See `nested::Library::generate_ruled`.
+    pub(super) fn generate_ruled<'a>(
+        &self,
+        record: usize,
+        catalog: &'a Catalog,
+        seed: u64,
+        around: &Neighbors,
+        turns: u16,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        let entry = &self.extra[record];
+        let (State::Supported(spec) | State::Special(spec)) = self.state(record, catalog) else {
+            anyhow::bail!("unsupported map record");
+        };
+        let side = i32::from(SECTOR_SIZE);
+        let grid = entry
+            .locations
+            .iter()
+            .map(|(id, at)| {
+                let at = (i32::from(at.x) / side, i32::from(at.y) / side);
+                (at, id.as_str())
+            })
+            .collect();
+        let around = Around::new(around, grid);
+        self.nested
+            .generate_ruled(spec, catalog, seed, &around, turns)
             .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
     }
 }

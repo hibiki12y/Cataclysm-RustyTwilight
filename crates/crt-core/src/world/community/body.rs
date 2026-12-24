@@ -19,7 +19,7 @@ use std::{
 };
 
 /// The body parts of BN in the order of its numbers, and the whole body.
-const PARTS: [&str; 13] = [
+pub(super) const PARTS: [&str; 13] = [
     "torso", "head", "eyes", "mouth", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r",
     "foot_l", "foot_r", "num_bp",
 ];
@@ -308,13 +308,13 @@ impl Parts {
 }
 
 impl Affliction {
-    fn age(&self, now: u64) -> u64 {
+    pub(super) fn age(&self, now: u64) -> u64 {
         now.saturating_sub(self.start) / u64::from(MOVES_PER_TURN)
     }
 
     /// BN removes an effect in the turn after its count reached zero, also a
     /// permanent one that starts there.
-    fn lasts(&self, now: u64) -> bool {
+    pub(super) fn lasts(&self, now: u64) -> bool {
         (self.permanent && self.seconds > 0) || self.age(now) <= u64::from(self.seconds)
     }
 
@@ -386,10 +386,31 @@ impl Npc {
         parts.map_or_else(|| self.max_hp(), |parts| parts.0[part.main_index()].max)
     }
 
+    /// Seconds left of an effect on a main part, zero without it.
+    pub(in crate::world) fn wound(&self, effect: &str, part: BodyPart, now: u64) -> u32 {
+        let rows = self.profile().into_iter().flat_map(|p| &p.afflictions);
+        rows.filter(|a| a.id == effect && a.part == PARTS[part_number(part)] && a.lasts(now))
+            .map(|a| a.left(now).unwrap_or(a.seconds).max(1))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// A resident without rules of their own follows the defaults of BN.
     pub fn rules(&self) -> Cow<'_, Rules> {
         let own = self.profile().and_then(|p| p.rules.as_ref());
         own.map_or_else(Cow::default, Cow::Borrowed)
+    }
+}
+
+/// The place of a main part in [`PARTS`].
+fn part_number(part: BodyPart) -> usize {
+    match part.main() {
+        BodyPart::Head => 1,
+        BodyPart::ArmL => 4,
+        BodyPart::ArmR => 5,
+        BodyPart::LegL => 8,
+        BodyPart::LegR => 9,
+        _ => 0,
     }
 }
 
@@ -402,6 +423,8 @@ pub(super) const PROFILE: Feature = Feature {
 };
 
 /// Nothing here changes but the health of the parts and the effects that end.
+/// Where residents defend, a fight also gives parts to who had none, and
+/// starts, adds to and counts down bleeding.
 fn check(case: &Case<'_, '_>) -> Result<()> {
     let (npc, now) = (case.npc, case.world.elapsed_moves);
     let saved = npc.profile();
@@ -410,7 +433,14 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         ensure!(known.is_some(), "unknown resident effect {}", a.id);
     }
     let start = case.start.filter(|_| npc.alive()).and_then(Npc::profile);
-    let expected = start.and_then(|p| p.remaining(now));
+    let cured = npc.features.survival.as_ref().map(|s| s.cured());
+    let expected = start.and_then(|p| {
+        let mut p = p.clone();
+        p.afflictions
+            .retain(|a| !cured.is_some_and(|c| c.contains(&(a.id.clone(), a.part.clone()))));
+        p.remaining(now)
+    });
+    let fought = case.world.residents_defend() && npc.alive();
     let valid = match (saved, &expected) {
         (None, None) => true,
         (Some(saved), Some(start)) => {
@@ -424,10 +454,16 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                             .all(|(a, b)| a.1.max == b.1.max)
                         && npc.hp == parts.vital(npc.max_hp())
                 }
-                _ => false,
+                (Some(parts), None) => fought && new_parts(parts, npc),
+                (None, Some(_)) => false,
+            };
+            let effects = if fought {
+                same_effects(saved, start, now)
+            } else {
+                saved.afflictions == start.afflictions
             };
             health
-                && saved.afflictions == start.afflictions
+                && effects
                 && saved.implants == start.implants
                 && saved.power == start.power
                 && saved.mutations == start.mutations
@@ -436,10 +472,69 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 && saved.restock == start.restock
                 && saved.errand == start.errand
         }
+        // A fight made this profile: parts and maybe bleeding.
+        (Some(saved), None) if fought => {
+            let empty = Profile {
+                parts: saved.parts.clone(),
+                afflictions: saved.afflictions.clone(),
+                ..Profile::default()
+            };
+            saved.parts.as_ref().is_some_and(|p| new_parts(p, npc))
+                && *saved == empty
+                && same_effects(saved, &Profile::default(), now)
+        }
         _ => false,
     };
     ensure!(valid, "invalid resident profile");
     Ok(())
+}
+
+/// Parts that a blow gave to a resident who had one number of health.
+fn new_parts(parts: &Parts, npc: &Npc) -> bool {
+    parts.valid()
+        && parts.iter().all(|(_, p)| p.max == npc.max_hp())
+        && npc.hp == parts.vital(npc.max_hp())
+}
+
+/// All effects but bleeding are those of the start. A bleed of the start stays
+/// until its end with at least its level; a new one is on a main part.
+fn same_effects(saved: &Profile, start: &Profile, now: u64) -> bool {
+    let turn = u64::from(MOVES_PER_TURN);
+    let other = |p: &Profile| -> Vec<Affliction> {
+        let others = p.afflictions.iter().filter(|a| a.id != "bleed");
+        others.cloned().collect()
+    };
+    let bleeding = |p: &'_ Profile| -> Vec<Affliction> {
+        let bleeds = p.afflictions.iter().filter(|a| a.id == "bleed");
+        bleeds.cloned().collect()
+    };
+    let (have, had) = (bleeding(saved), bleeding(start));
+    let end = |a: &Affliction| a.start / turn + u64::from(a.seconds);
+    other(saved) == other(start)
+        && saved
+            .afflictions
+            .windows(2)
+            .all(|a| (&a[0].id, &a[0].part) < (&a[1].id, &a[1].part))
+        && have.iter().all(|a| {
+            let first = had.iter().find(|b| b.part == a.part);
+            let level =
+                (1..=3).contains(&a.intensity) || first.is_some_and(|b| b.intensity == a.intensity);
+            let main = BodyPart::MAIN.iter().any(|p| p.id() == a.part);
+            (main || first.is_some())
+                && level
+                && (a.seconds <= i32::MAX as u32 || first.is_some_and(|b| a.seconds <= b.seconds))
+                && a.start <= now
+                && a.lasts(now)
+                && (!a.permanent || first.is_some_and(|b| b.permanent))
+        })
+        && had.iter().all(|b| {
+            have.iter().any(|a| {
+                a.part == b.part
+                    && a.permanent == b.permanent
+                    && a.intensity >= b.intensity.min(3)
+                    && (a.permanent && a.seconds >= b.seconds || !a.permanent && end(a) >= end(b))
+            })
+        })
 }
 
 impl World<'_> {
@@ -459,8 +554,71 @@ impl World<'_> {
         }
         if !n.alive() {
             n.features.profile = None;
+            n.features.defense = None;
+            self.release_resident_gear(id);
+        } else {
+            self.resident_harmed(id, part, damage);
+        }
+    }
+
+    /// Heal one part of a living resident. Without health per part it is the
+    /// single number, which stands for the torso.
+    pub(in crate::world) fn heal_part(&mut self, id: u32, part: BodyPart, amount: u16) {
+        let n = self.npc_mut(id);
+        let scale = n.max_hp();
+        let profile = n.features.profile.as_deref_mut();
+        match profile.and_then(|p| p.parts.as_mut()) {
+            Some(parts) => {
+                let pool = &mut parts.0[part.main_index()];
+                pool.hp = pool.hp.saturating_add(amount).min(pool.max);
+                pool.broken &= pool.hp < pool.max;
+                n.hp = parts.vital(scale);
+            }
+            None if part.main() == BodyPart::Torso => {
+                n.hp = n.hp.saturating_add(amount).min(scale.max(n.hp));
+            }
+            None => {}
+        }
+    }
+
+    /// BN `hurtall` of rot: every part loses the same, and no dressing.
+    pub(in crate::world) fn rot_resident(&mut self, id: u32, amount: u16) {
+        let n = self.npc_mut(id);
+        let scale = n.max_hp();
+        let profile = n.features.profile.as_deref_mut();
+        match profile.and_then(|p| p.parts.as_mut()) {
+            Some(parts) => {
+                for part in BodyPart::MAIN {
+                    parts.hurt(part, amount);
+                }
+                n.hp = parts.vital(scale);
+            }
+            None => n.hp = n.hp.saturating_sub(amount),
+        }
+        if !n.alive() {
+            n.features.profile = None;
             self.release_resident_gear(id);
         }
+    }
+
+    /// Take away an effect of one main part. Returns when the longest of them
+    /// was read and the name of the part.
+    pub(in crate::world) fn remove_affliction(
+        &mut self,
+        id: u32,
+        effect: &str,
+        part: BodyPart,
+    ) -> Option<(u64, String)> {
+        let name = PARTS[part_number(part)];
+        let npc = self.npc_mut(id);
+        let profile = npc.features.profile.as_deref_mut()?;
+        let found = |a: &Affliction| a.id == effect && a.part == name;
+        let start = profile.afflictions.iter().find(|a| found(a))?.start;
+        profile.afflictions.retain(|a| !found(a));
+        if *profile == Profile::default() {
+            npc.features.profile = None;
+        }
+        Some((start, name.to_owned()))
     }
 
     /// Returns the health gained, on the best healed part.
@@ -522,7 +680,29 @@ impl World<'_> {
             }
         }
         check_values(&profile, data)?;
+        // In games with resident recovery the two dressings are state of
+        // their own.
+        let mut dressings = Vec::new();
+        if self.in_wave(gates::NPC_SURVIVAL) {
+            profile.afflictions.retain(|a| {
+                let disinfect = match a.id.as_str() {
+                    "bandaged" => false,
+                    "disinfected" => true,
+                    _ => return true,
+                };
+                let part = BodyPart::MAIN
+                    .into_iter()
+                    .find(|&p| PARTS[part_number(p)] == a.part);
+                if let Some(part) = part {
+                    dressings.push((part, disinfect, a.seconds));
+                }
+                false
+            });
+        }
         if profile == Profile::default() {
+            for (part, disinfect, seconds) in dressings {
+                self.keep_dressing(id, part, disinfect, seconds);
+            }
             return Ok(());
         }
         let npc = self.npc_mut(id);
@@ -530,6 +710,9 @@ impl World<'_> {
             npc.hp = parts.vital(npc.max_hp());
         }
         npc.features.profile = Some(Box::new(profile));
+        for (part, disinfect, seconds) in dressings {
+            self.keep_dressing(id, part, disinfect, seconds);
+        }
         Ok(())
     }
 
@@ -550,22 +733,34 @@ impl World<'_> {
         let now = self.elapsed_moves;
         let profile = self.npc(id).and_then(Npc::profile);
         let afflictions = profile.into_iter().flat_map(|p| &p.afflictions);
-        afflictions
-            .filter(|a| a.lasts(now))
-            .filter_map(|a| {
-                let kind = self.map.catalog().effect_kind(&a.id)?;
-                let level = a.level(kind, now);
-                Some(ResidentEffect {
-                    id: &a.id,
-                    part: &a.part,
-                    seconds: a.left(now),
-                    level,
-                    name: kind.name(level),
-                    single_name: kind.names.len() == 1,
-                    rated: kind.rated,
-                })
+        let dressings = self.dressing_effects(id).into_iter();
+        let dressings = dressings.filter_map(|(second, part, seconds, level)| {
+            let id = if second { "disinfected" } else { "bandaged" };
+            let kind = self.map.catalog().effect_kind(id)?;
+            Some(ResidentEffect {
+                id,
+                part: PARTS[part_number(part)],
+                seconds: Some(seconds),
+                level,
+                name: kind.name(level),
+                single_name: kind.names.len() == 1,
+                rated: kind.rated,
             })
-            .collect()
+        });
+        let others = afflictions.filter(|a| a.lasts(now)).filter_map(|a| {
+            let kind = self.map.catalog().effect_kind(&a.id)?;
+            let level = a.level(kind, now);
+            Some(ResidentEffect {
+                id: &a.id,
+                part: &a.part,
+                seconds: a.left(now),
+                level,
+                name: kind.name(level),
+                single_name: kind.names.len() == 1,
+                rated: kind.rated,
+            })
+        });
+        dressings.chain(others).collect()
     }
 }
 

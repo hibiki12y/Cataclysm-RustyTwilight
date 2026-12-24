@@ -4,7 +4,9 @@ mod blast;
 mod character;
 mod community;
 mod crafting;
+mod diet;
 mod flames;
+mod healing;
 mod homestead;
 mod item_names;
 mod levels;
@@ -14,6 +16,7 @@ mod native_animals;
 mod native_city;
 mod native_construction;
 mod native_followups;
+mod native_grid_cables;
 mod native_horde;
 mod native_packs;
 mod native_residents;
@@ -465,6 +468,7 @@ fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
         Session::new(
             Start {
                 campaign: true,
+                campaign_rules: CampaignRules::pinned(),
                 wandering_hordes: true,
                 seed: Some(42),
                 survivor: Some(Survivor::new(data)),

@@ -14,7 +14,9 @@ use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::known::Known;
+use super::neighbors::{Around, Condition, Neighbors};
 use super::paint::{index, points, rotate, Canvas, Paint, Size, Tile};
+use super::predecessor::Ground;
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::start::{self, Fixture};
 use super::weights::{weighted_ids, Weighted};
@@ -22,6 +24,7 @@ use super::{annotations, palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 pub(super) use chunks::Library;
 use chunks::Lookup;
+pub(super) use update::Update;
 
 const MAX_DEPTH: usize = 16;
 
@@ -37,6 +40,18 @@ pub(super) struct Nest {
     repeat: Option<Range>,
     #[serde(rename = "//")]
     _comment: Option<String>,
+    /// BN's neighbor conditions, which only the maps of the new rules read.
+    #[serde(skip)]
+    when: Option<Box<Condition>>,
+}
+
+/// Which records a template may be. The maps of games without the new rules keep theirs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Mode {
+    Plain,
+    Start,
+    /// The start projection with neighbor conditions, predecessors and all field kinds.
+    Ruled,
 }
 
 impl Nest {
@@ -61,8 +76,9 @@ impl Nest {
                 .is_some_and(|v| clip || (v <= limit && end % SECTOR_SIZE + length <= SECTOR_SIZE))
         };
         let (min, max) = self.rotation.unwrap_or(Range::Fixed(0)).bounds();
+        let otherwise = self.when.as_ref().and_then(|w| w.otherwise());
         max <= 4
-            && self.chunks.values().all(|id| {
+            && (self.chunks.values().chain(otherwise.into_iter().flatten())).all(|id| {
                 id == "null"
                     || chunks(id).is_some_and(|variants| {
                         variants.values().all(|v| {
@@ -96,24 +112,59 @@ pub(super) struct Template {
     radiation: Vec<super::radiation::Stroke>,
     pub(super) clip: bool,
     damage: Vec<rooms::Damage>,
+    /// The builtin ground that the record draws on top of.
+    ground: Option<Ground>,
+    /// BN `ERASE_ALL_BEFORE_PLACING_TERRAIN`.
+    erase: bool,
+    /// A record of the new rules, whose chunks may reach past the map.
+    ruled: bool,
 }
 
 impl Template {
     /// Extract the extra layers before decoding the ordinary MapSpec. Keeping
     /// them separate preserves the strict standalone format used in missions.
-    pub(super) fn read(mut value: Value, root_size: Option<Size>, projected: bool) -> Option<Self> {
+    pub(super) fn read(value: Value, root_size: Option<Size>, projected: bool) -> Option<Self> {
+        let mode = if projected { Mode::Start } else { Mode::Plain };
+        Self::read_as(value, root_size, mode)
+    }
+
+    pub(super) fn read_as(mut value: Value, root_size: Option<Size>, mode: Mode) -> Option<Self> {
+        let projected = mode != Mode::Plain;
         let radiation = if projected {
             super::radiation::take(&mut value)?
         } else {
             Vec::new()
         };
         let fixtures = if projected {
-            start::project(&mut value)?
+            start::project(&mut value, mode == Mode::Ruled)?
         } else {
             Default::default()
         };
         let object = value.as_object_mut()?;
         object.remove("//");
+        let mut ground = None;
+        let mut erase = false;
+        let mut conditions = Vec::new();
+        if mode == Mode::Ruled {
+            if let Some(id) = object.remove("predecessor_mapgen") {
+                ground = Some(Ground::named(id.as_str()?)?);
+            }
+            if let Some(flags) = object.remove("flags") {
+                let flags: Vec<String> = serde_json::from_value(flags).ok()?;
+                if flags
+                    .iter()
+                    .any(|f| f != "ERASE_ALL_BEFORE_PLACING_TERRAIN")
+                {
+                    return None;
+                }
+                erase = !flags.is_empty();
+            }
+            if let Some(nests) = object.get_mut("place_nested").and_then(Value::as_array_mut) {
+                for nest in nests {
+                    conditions.push(Condition::take(nest.as_object_mut()?)?);
+                }
+            }
+        }
         let declared = object.remove("mapgensize");
         if root_size.is_some() != declared.is_none()
             || root_size.is_none() && object.contains_key("fill_ter")
@@ -139,7 +190,10 @@ impl Template {
                 ops.insert(name.to_owned(), layer);
             }
         }
-        let ops: Operations = serde_json::from_value(Value::Object(ops)).ok()?;
+        let mut ops: Operations = serde_json::from_value(Value::Object(ops)).ok()?;
+        for (nest, when) in ops.place_nested.iter_mut().zip(conditions) {
+            nest.when = when.map(Box::new);
+        }
         if !projected && ops.paint.has_traps() {
             return None;
         }
@@ -161,7 +215,9 @@ impl Template {
         } else if has_rows {
             spec.dimensions().ok()?
         } else {
-            spec.fill_ter.as_ref()?;
+            if ground.is_none() {
+                spec.fill_ter.as_ref()?;
+            }
             root_size?
         };
         if has_rows
@@ -174,6 +230,7 @@ impl Template {
             return None;
         }
         spec.palette.fixtures = fixtures.symbols;
+        spec.palette.removals = fixtures.removals;
         spec.palette.placed = fixtures.placed.symbols;
         Some(Self {
             size,
@@ -182,8 +239,12 @@ impl Template {
             fixtures: fixtures.coordinates,
             placed: fixtures.placed.coordinates,
             radiation,
-            clip: false,
+            // BN drops what a chunk places past the map, so the new rules do too.
+            clip: mode == Mode::Ruled,
+            ruled: mode == Mode::Ruled,
             damage: Vec::new(),
+            ground,
+            erase,
         })
     }
 
@@ -217,6 +278,11 @@ impl Template {
         let Some(keys) = self.spec.palette.all_overlays(palettes) else {
             return false;
         };
+        if self.ground.is_some_and(|ground| {
+            self.size != (SECTOR_SIZE, SECTOR_SIZE) || ground.check(catalog).is_err()
+        }) {
+            return false;
+        }
         if self
             .fixtures
             .iter()
@@ -254,7 +320,7 @@ impl Template {
                     if !rules.as_ref().is_some_and(|rules| {
                         rules
                             .iter()
-                            .all(|rule| rule.fits(Some(at), self.size, chunks, false))
+                            .all(|rule| rule.fits(Some(at), self.size, chunks, self.ruled))
                     }) {
                         return false;
                     }
@@ -287,7 +353,22 @@ impl Library {
         catalog: &'a Catalog,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
-        self.generate_with(root, catalog, seed, &|id| self.chunk(catalog, id))
+        let lookup = |id: &str| self.chunk(catalog, id);
+        self.generate_with(root, catalog, seed, &lookup, None)
+    }
+
+    /// Draw with the new rules: the record lies `turns` quarter turns from the way it was
+    /// written, between the neighbors of `around`. The result's turns include `turns`.
+    pub(super) fn generate_ruled<'a>(
+        &self,
+        root: &Template,
+        catalog: &'a Catalog,
+        seed: u64,
+        around: &Around,
+        turns: u16,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        let lookup = |id: &str| self.chunk(catalog, id);
+        self.generate_with(root, catalog, seed, &lookup, Some((around, turns)))
     }
 
     pub(super) fn generate_wing<'a>(
@@ -308,7 +389,7 @@ impl Library {
             root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
-        self.generate_with(&root, catalog, seed, &wing)
+        self.generate_with(&root, catalog, seed, &wing, None)
     }
 
     fn generate_with<'a: 'b, 'b>(
@@ -317,6 +398,7 @@ impl Library {
         catalog: &'a Catalog,
         seed: u64,
         chunks: &'b Lookup<'b>,
+        place: Option<(&'b Around<'b>, u16)>,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
@@ -338,6 +420,12 @@ impl Library {
             streams: Streams::new(seed),
             rolls: SpawnRolls::default(),
             budget: 1 << 20,
+            place: Placing {
+                around: place.map(|p| p.0),
+                section: place.map(|p| p.0.section((0, 0))).unwrap_or_default(),
+                erase: root.erase,
+                cleared: Vec::new(),
+            },
         };
         run.reserve(area)?;
         let mut canvas = Canvas {
@@ -358,7 +446,47 @@ impl Library {
                 area
             ],
         };
+        // A record with a ground turns by its own stream, so that the ground can be drawn
+        // toward the true neighbors before the record turns with it.
+        let early = root.ground.map(|_| {
+            let mut rng = Random(seed ^ 0x7475_726e_0000_0001);
+            root.ops.rotation.unwrap_or(Range::Fixed(0)).pick(&mut rng)
+        });
+        let outer = place.map_or(0, |p| p.1);
+        let mut ground_items = 0;
+        if let Some(ground) = root.ground {
+            let turns = (early.unwrap_or(0) + outer) % 4;
+            let mut base = Canvas {
+                catalog,
+                size: root.size,
+                tiles: canvas.tiles.clone(),
+            };
+            let mut rng = Random(seed ^ 0x6772_6f75_6e64_0001);
+            ground.draw(&mut base, &run.place.section, &mut rng, &mut run.rolls)?;
+            // The caller turns the whole map, the ground with it. Turn it back here.
+            let back = (4 - turns) % 4;
+            for (p, tile) in points(root.size).zip(base.tiles) {
+                canvas.tiles[index(rotate(p, root.size, back), root.size.0)] = tile;
+            }
+            ground_items = run.rolls.spawns.len();
+            for spawn in &mut run.rolls.spawns {
+                spawn.position = rotate(spawn.position, root.size, back);
+            }
+        }
         run.apply(root, &mut canvas)?;
+        // BN removes the items of the ground under a new wall or a cleared square.
+        let mut at = 0;
+        run.rolls.spawns.retain(|spawn| {
+            at += 1;
+            if at > ground_items {
+                return true;
+            }
+            let tile = &canvas.tiles[index(spawn.position, root.size.0)];
+            !run.place.cleared.contains(&spawn.position)
+                && !tile
+                    .terrain
+                    .is_some_and(|t| t.flags.contains("WALL") && !t.flags.contains("PLACE_ITEM"))
+        });
         let traps = points(canvas.size)
             .zip(&canvas.tiles)
             .filter(|(_, tile)| !tile.terrain.is_some_and(|t| t.trap.is_some()))
@@ -399,17 +527,20 @@ impl Library {
             .retain(|s| catalog.spawn_enabled(s.kind, &s.id));
         map.resolve_region(&mut run.rng);
         map.annotate(Point { x: 0, y: 0 }, run.notes.finish());
-        let turns = root
-            .ops
-            .rotation
-            .unwrap_or(Range::Fixed(0))
-            .pick(&mut run.rng);
+        let turns = match early {
+            Some(turns) => turns,
+            None => root
+                .ops
+                .rotation
+                .unwrap_or(Range::Fixed(0))
+                .pick(&mut run.rng),
+        };
         Ok((
             GeneratedMap {
                 map,
                 spawns: run.rolls.spawns,
             },
-            turns,
+            (turns + outer) % 4,
         ))
     }
 }
@@ -427,6 +558,19 @@ struct Run<'a> {
     streams: Streams,
     rolls: SpawnRolls,
     budget: usize,
+    place: Placing<'a>,
+}
+
+/// What only the maps of the new rules keep while they are drawn.
+#[derive(Default)]
+struct Placing<'a> {
+    /// The neighbors of the sections.
+    around: Option<&'a Around<'a>>,
+    /// Those of the section that the current nested map lies in.
+    section: Neighbors,
+    erase: bool,
+    /// Squares of the whole map that the record cleared.
+    cleared: Vec<Point>,
 }
 
 impl Run<'_> {
@@ -463,6 +607,14 @@ impl Run<'_> {
             points(canvas.size).zip(spec.rows.iter().flat_map(|row| row.graphemes(true)))
         {
             let tile = &mut canvas.tiles[index(at, width)];
+            // BN removes before it paints; a chunk's squares are not the map's.
+            if palette.removes(key) || self.place.erase && palette.paints_terrain(key) {
+                tile.furniture = None;
+                tile.trap = None;
+                if self.depth == 0 {
+                    self.place.cleared.push(at);
+                }
+            }
             palette.paint_terrain(
                 catalog,
                 key,
@@ -533,6 +685,15 @@ impl Run<'_> {
         nests.extend(template.ops.place_nested.iter().map(|n| (None, n)));
         for (at, rule) in nests {
             let (x, y) = rule.position(at).context("invalid nested location")?;
+            let around = self.place.around.filter(|_| self.depth == 0);
+            if let Some(around) = around {
+                let section = |axis: Range| i32::from(axis.bounds().0 / SECTOR_SIZE);
+                self.place.section = around.section((section(x), section(y)));
+            }
+            let chunks = match &rule.when {
+                Some(when) => when.select(&self.place.section, &rule.chunks),
+                None => Some(&rule.chunks),
+            };
             let repeat = rule
                 .repeat
                 .unwrap_or(Range::Fixed(1))
@@ -540,7 +701,8 @@ impl Run<'_> {
                 .max(1);
             self.reserve(usize::from(repeat))?;
             for _ in 0..repeat {
-                let id = rule.chunks.pick(&mut self.rng);
+                let Some(chunks) = chunks else { continue };
+                let id = chunks.pick(&mut self.rng);
                 if id == "null" {
                     continue;
                 }

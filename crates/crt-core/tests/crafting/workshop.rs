@@ -287,3 +287,5 @@ fn nested_recipes_keep_the_spike_but_never_refund_the_tape() {
 
 #[path = "tailoring.rs"]
 mod tailoring;
+#[path = "weapons.rs"]
+mod weapons;

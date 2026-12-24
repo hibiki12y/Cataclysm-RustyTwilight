@@ -8,8 +8,18 @@ use crate::controls::{devices, Session, VehicleInput, VehicleMenu};
 use crate::mission::Mission;
 use crt_core::{
     vehicles::{Cooling, Vehicle},
-    World,
+    World, MOVES_PER_TURN,
 };
+
+/// The words behind the name of a container with solids, for every level.
+pub(super) fn nested_mark(lang: Language, world: &World, id: u64) -> String {
+    let count = world.nested(id).count();
+    if count == 0 {
+        return String::new();
+    }
+    let (ko, en) = (format!(" 내용물 {count}개"), format!(" {count} items"));
+    lang.text(&ko, &en).to_owned()
+}
 
 impl Language {
     fn vehicle_tab(self, input: VehicleInput) -> &'static str {
@@ -73,6 +83,22 @@ impl Language {
         status
     }
 
+    /// The watts of each generator, as BN's vehicle screen shows them.
+    fn power_sources(self, world: &World, id: u32) -> Option<String> {
+        let now = world.vehicle_power_sources(id)?;
+        let parts = [
+            (self.text("태양", "Solar"), now.solar),
+            (self.text("풍력", "Wind"), now.wind),
+            (self.text("수차", "Water"), now.water_wheel),
+            (self.text("원자로", "Reactor"), now.reactor),
+        ]
+        .into_iter()
+        .filter_map(|(name, watts)| Some(format!("{name} {}W", watts?)))
+        .collect::<Vec<_>>();
+        // No heading: all four with their watts must fit in 56 columns.
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
         let engine = if v.engine_on {
@@ -121,6 +147,27 @@ impl View {
         let world = &game.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
+        // A backfire of the last action, on any vehicle of this map.
+        let banged = game.last.is_some_and(|(_, cost)| {
+            let start = world.elapsed_moves().saturating_sub(cost);
+            world
+                .vehicles()
+                .filter(|v| v.zone == world.active_zone())
+                .filter_map(|v| world.vehicle_backfire(v.id))
+                .any(|second| second * u64::from(MOVES_PER_TURN) > start)
+        });
+        let bang = || {
+            fit_name(
+                &format!(
+                    "{key}{}",
+                    tr(
+                        "역화! 엔진에서 큰 폭음이 났습니다",
+                        "Backfire! A loud bang from the engine",
+                    )
+                ),
+                width,
+            )
+        };
         if let Some(report) = game.vehicle_report() {
             let v = world.vehicle(report.id)?;
             let time = seconds(report.moves);
@@ -152,6 +199,9 @@ impl View {
                     tr("충돌", "Collision"),
                     arrow(v.facing)
                 ));
+            }
+            if banged {
+                return Some(bang());
             }
             if report.input == VehicleInput::Drive && report.produced > 0 {
                 return Some(fit_name(
@@ -198,8 +248,13 @@ impl View {
                     (true, 0) => tr("견인줄 연결", "Tow line attached"),
                     (true, _) => tr("견인줄 회수", "Tow line recovered"),
                 };
+                let other = if cable.other == v.id {
+                    tr("전력망", "grid").into()
+                } else {
+                    format!("#{}", cable.other)
+                };
                 return Some(fit_name(
-                    &format!("{key}{action}  #{} ↔ #{}   {time}s", v.id, cable.other),
+                    &format!("{key}{action}  #{} ↔ {other}   {time}s", v.id),
                     width,
                 ));
             }
@@ -225,6 +280,9 @@ impl View {
                     width,
                 ));
             }
+        }
+        if banged {
+            return Some(bang());
         }
         if let Some(v) = world.boarded_vehicle().filter(|_| place != Place::Log) {
             return Some(fit_name(
@@ -389,11 +447,14 @@ impl View {
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
+            let sources = lang.power_sources(world, v.id);
+            let sources = sources.map(|text| line(&text));
             if world.wheel_hit().is_some_and(|hit| hit.vehicle == v.id) {
                 if let Some(text) = self.vehicle_feedback(game, width) {
                     lines[4] = self.paint(RUST, line(&text));
                 }
             }
+            lines.extend(sources);
             if world.passenger_only() {
                 lines.push(self.paint(AMBER, line(tr("B 하차   L 조명", "B exit   L lights"))));
             } else {
@@ -625,16 +686,25 @@ impl View {
                         (true, true) => tr("견인 해제", "Untow"),
                         (true, false) => tr("견인", "Tow"),
                     };
-                    row(
-                        i,
+                    let text = if choice.other == v.id {
+                        format!("{action} {}  {}", tr("전력망", "grid"), choice.cable)
+                    } else {
                         format!(
                             "{action} #{}  {}/{}  {}",
                             choice.other, choice.distance, choice.reach, choice.cable
-                        ),
-                    );
+                        )
+                    };
+                    row(i, text);
                 }
                 if let Some(choice) = options.get(menu.index) {
-                    if let Some(other) = world.vehicle(choice.other) {
+                    if choice.other == v.id {
+                        lines.push(line(&match world.grid_cable_energy(choice.item) {
+                            Some((stored, capacity)) => {
+                                format!("{} {stored}/{capacity} kJ", tr("전력망", "Grid"))
+                            }
+                            None => tr("전력망 없음", "No grid").into(),
+                        }));
+                    } else if let Some(other) = world.vehicle(choice.other) {
                         let name = other
                             .identity
                             .as_ref()
@@ -684,6 +754,10 @@ impl View {
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
                     let name = self.line_name(game, *it);
+                    let liquid = world.contents(id).or_else(|| world.cargo_contents(id));
+                    let liquid = liquid.map_or_else(String::new, |liquid| {
+                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
+                    });
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
                             .food
@@ -691,19 +765,19 @@ impl View {
                             .map(|f| format!(" {}s", f.age_seconds))
                             .unwrap_or_default();
                         format!(
-                            "  #{} {} {}°C{age}",
+                            "{liquid}  #{} {} {}°C{age}",
                             h.part + 1,
                             h.name,
                             h.temperature.temperature_c
                         )
                     } else if let Some(cell) = world.battery(id) {
                         format!(" {}/{} kJ", cell.charges, cell.capacity)
-                    } else if let Some(liquid) = world.contents(id) {
-                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
                     } else {
-                        String::new()
+                        liquid
                     };
-                    row(i, format!("#{id}  {name}{detail}"));
+                    // Before the hold text, which is cut first.
+                    let mark = nested_mark(lang, world, id);
+                    row(i, format!("#{id}  {name}{mark}{detail}"));
                 }
                 if items.is_empty() {
                     empty_transfer = menu.input.transfer();

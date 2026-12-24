@@ -17,6 +17,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.stair_push.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
+        || game.panel().is_some_and(|menu| !menu.pages.is_empty())
     {
         Some('\u{1b}')
     } else {
@@ -133,6 +134,8 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         }
         Mode::Mobility if game.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
+        // Left and right would leave the resident and drop the draft.
+        Mode::Community if game.community.drafting(&game.mission.world) => ('k', 'h', 'j', 'l'),
         // The arrows drive, as on the map. K would switch every freezer.
         Mode::Vehicle if game.vehicle.input == VehicleInput::Drive => ('w', 'a', 's', 'd'),
         Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
@@ -217,6 +220,11 @@ mod tests {
         ("tactics", "k[j].-", |g| g.mode = Mode::Tactics),
         ("powers", "k[j].<", |g| g.mode = Mode::Powers),
         ("community", "k[j].-", |g| g.mode = Mode::Community),
+        // Left and right choose amounts and never leave the resident.
+        ("trade list", "khjl.-", |g| {
+            g.mode = Mode::Community;
+            g.community.input = crate::controls::CommunityInput::Sell;
+        }),
         ("field talk", "k[j].-", |g| {
             g.mode = Mode::Community;
             g.community.field = true;

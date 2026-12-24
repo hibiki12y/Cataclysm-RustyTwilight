@@ -85,6 +85,27 @@ impl<'a> Monster<'a> {
 }
 
 impl Monster<'_> {
+    /// Whether the creature belongs to the survivor, what BN marks with a
+    /// `friendly` value or the pet effect. A wild monster whose faction likes
+    /// people does not.
+    pub(super) fn on_survivors_side(&self) -> bool {
+        if self.timers.friendly_until.is_some() {
+            return true;
+        }
+        if self.hub_turret && self.kind.id() == "mon_robofac_turret_light" {
+            return self.hp >= self.stats.hp;
+        }
+        self.pledged() || self.bn_friendly()
+    }
+
+    /// Sides that never turn on the survivor again.
+    fn pledged(&self) -> bool {
+        self.mission_pet.is_some()
+            || self.is_rescue_dog()
+            || self.tamed_by_feeding()
+            || self.summon.as_ref().is_some_and(|s| s.friendly())
+    }
+
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
         if self.timers.friendly_until.is_some() {
@@ -97,12 +118,12 @@ impl Monster<'_> {
                 MonsterAttitude::Friend
             };
         }
-        if self.mission_pet.is_some()
-            || self.is_rescue_dog()
-            || self.tamed_by_feeding()
-            || self.summon.as_ref().is_some_and(|s| s.friendly())
-        {
+        if self.pledged() {
             return MonsterAttitude::Friend;
+        }
+        // A monster that has just attacked keeps away. A friend stays a friend.
+        if self.retreat_until().is_some() && !self.bn_friendly() {
+            return MonsterAttitude::Flee;
         }
         // Permanent hostile summons must not inherit a neutral base faction.
         if self.summon_until() == Some(u64::MAX) {
@@ -127,12 +148,11 @@ impl Monster<'_> {
                 .x
                 .abs_diff(self.position.x)
                 .max(player.y.abs_diff(self.position.y));
+            if super::mood::nether_attack(def, false) {
+                return MonsterAttitude::Attack;
+            }
             // A card swipe or payment changes only the friendly flag.
-            let mood = crate::attitude::Mood {
-                friendly: self.bn_friendly(),
-                ..self.native.as_ref().map(|n| n.mood).unwrap_or_default()
-            };
-            def.reaction_with_mood(self.hp, distance, mood)
+            def.reaction_with_mood(self.hp, distance, self.mood())
         })
     }
 
@@ -231,6 +251,27 @@ impl<'a> World<'a> {
         ridden: bool,
     ) -> Result<usize> {
         self.spawn_defined(position, combat_definition(self.map.catalog(), id)?, ridden)
+    }
+
+    /// A monster of a BN save. Its own flags decide where it may be, so
+    /// `apply` gives it the saved state before the square is tested.
+    pub(super) fn spawn_saved_monster(
+        &mut self,
+        position: Point,
+        id: &str,
+        ridden: bool,
+        apply: impl FnOnce(&mut Monster<'a>) -> Result<()>,
+    ) -> Result<usize> {
+        let def = combat_definition(self.map.catalog(), id)?;
+        let mut rolls = self.drop_rolls;
+        let seed = rolls.next();
+        let data = self.map.catalog();
+        let mut actor = Monster::spawned(self.next_monster_slot(), position, def, data, seed)?;
+        apply(&mut actor)?;
+        let footing = self.map.perch(position);
+        let index = self.insert_monster_at(actor, ridden, footing)?;
+        self.drop_rolls = rolls;
+        Ok(index)
     }
 
     fn spawn_defined(

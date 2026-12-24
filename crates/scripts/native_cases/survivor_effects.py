@@ -13,7 +13,8 @@ PERMANENT = ("beartrap", "dermatik")
 # turn from the lack of sleep, which this capture never does.
 # BN adds visuals while the hallucinations last. CRT has a rule for that
 # effect, so it is one of the timed effects and not in this list.
-PLAYING = ("took_prozac", "sleep_deprived", "visuals")
+# A dressing goes with the wounds, and the haze of exhaustion runs in play.
+PLAYING = ("took_prozac", "sleep_deprived", "visuals", "disinfected", "hallu")
 
 
 def kept(report):

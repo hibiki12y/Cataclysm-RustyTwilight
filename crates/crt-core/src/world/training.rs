@@ -1,6 +1,8 @@
 //! Connect paid actions and the world clock to character progression.
 use super::{ailments::SavedAilments, Outcome, World, MOVES_PER_TURN};
-use crate::character::{CharacterProfile, Ledger, MoodRules, MoraleGain, Training};
+use crate::character::{
+    CharacterProfile, Ledger, MoodRules, MoraleGain, Predator, SkillGain, Training,
+};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -35,10 +37,32 @@ impl World<'_> {
         if self.lua_session.as_ref().is_some_and(|s| s.no_practice) {
             return 0;
         }
+        let new_rule = self.in_wave(super::gates::COMBAT_WEAPON_PRACTICE);
+        let predator = new_rule.then(|| {
+            let has = |flag| self.mutations().any(|m| m.traits.flags.contains(flag));
+            Predator {
+                two: has("PRED2"),
+                three: has("PRED3"),
+                four: has("PRED4"),
+            }
+        });
         let Some(training) = &mut self.training else {
             return 0;
         };
-        let earned = training.gain(skill, amount, cap);
+        // A further skill would make a save that cannot be read again.
+        if new_rule && training.skills.len() >= 4096 && !training.skills.contains_key(skill) {
+            return 0;
+        }
+        let level = training.level(skill);
+        let earned = training.gain_as(skill, amount, cap, predator);
+        let now = training.level(skill);
+        if new_rule && now > level {
+            training.gains.push(SkillGain {
+                skill: skill.to_owned(),
+                level: now,
+                trivial: now > cap,
+            });
+        }
         if skill == "melee" {
             self.survivor.as_mut().expect("training survivor").melee = training.level("melee");
         }
@@ -103,6 +127,7 @@ impl World<'_> {
         initial: &Training,
         elapsed: u64,
         ailments: Option<&SavedAilments>,
+        filtered: bool,
     ) -> Result<()> {
         let rules = MoodRules {
             data: self.map.catalog(),
@@ -112,6 +137,11 @@ impl World<'_> {
             fungicide: self.fungal_infections_enabled(),
             pet_play: self.native_pet_play_enabled(),
             doses: ailments.map(|saved| saved.doses().collect()),
+            purged: if filtered {
+                &super::bionics::FILTERED
+            } else {
+                &[]
+            },
         };
         if let Some(valid) = saved.mood_follows(initial, &rules) {
             ensure!(valid, "invalid mood entries");
@@ -200,12 +230,15 @@ impl World<'_> {
         training.advance_ledger(now - last_taste, turn - last_turn);
         match result {
             Outcome::Missed | Outcome::Hit | Outcome::Killed => {
-                let points = match result {
-                    Outcome::Missed => 4,
-                    Outcome::Hit => 12,
-                    _ => 20,
-                };
-                self.practice("melee", points, 10);
+                // Combat practice has its lessons in the blow itself.
+                if !self.combat_practice_enabled() {
+                    let points = match result {
+                        Outcome::Missed => 4,
+                        Outcome::Hit => 12,
+                        _ => 20,
+                    };
+                    self.practice("melee", points, 10);
+                }
                 if result == Outcome::Killed {
                     self.adjust_morale(3);
                 }
@@ -226,11 +259,13 @@ impl World<'_> {
             Outcome::Thrown => {
                 self.practice("throw", 8, 10);
             }
-            Outcome::Bandaged => {
+            // A remedy practises by itself, and BN gives no morale for it.
+            Outcome::Bandaged if self.dressing_care().is_none() => {
                 self.practice("firstaid", 20, 8);
                 self.adjust_morale(1);
             }
-            Outcome::Consumed(item) => {
+            // A meal of the diet rules has its own mood entries.
+            Outcome::Consumed(item) if !self.diet_applies(item) => {
                 if let Some(food) = self.map.catalog().food_stats(item) {
                     let gain = if food.contamination > 0 || food.unsafe_to_eat {
                         -4

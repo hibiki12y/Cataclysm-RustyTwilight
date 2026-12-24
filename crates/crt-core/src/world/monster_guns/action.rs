@@ -61,6 +61,12 @@ impl<'a> World<'a> {
                     && (attitude != Friend || !self.protected_square(p))
             })
         };
+        // Another monster that is nearer takes the gun off the survivor.
+        if let Some(quarry) = self.quarry(index, now) {
+            let prey = quarry.hunted().map(|slot| self.monster_index(slot));
+            let target = candidate(Some(&self.zombies[prey.flatten()?]))?.1;
+            return clear(&target).then_some(target);
+        }
         if attitude == Friend {
             // Rule out distant enemies before lighting or tracing a line.
             // Stop at the nearest safe target, using spawn order to break ties.
@@ -136,7 +142,7 @@ impl<'a> World<'a> {
             return false;
         };
         let actor = &mut self.zombies[index];
-        let origin = actor.position;
+        let (origin, kind) = (actor.position, actor.kind);
         actor.timers.guns.entry(gun.id.clone()).or_default().start(
             gun,
             now,
@@ -154,7 +160,7 @@ impl<'a> World<'a> {
             }
         };
         if volume > 0 {
-            self.noise(origin, volume, now);
+            self.monster_noise(kind, origin, volume, now);
         }
         true
     }

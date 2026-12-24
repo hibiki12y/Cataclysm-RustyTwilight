@@ -74,8 +74,12 @@ impl<'a> World<'a> {
                 .filter(|s| s.autolearn_melee.is_some_and(|level| level <= melee))
                 .map(|s| s.id.clone()),
         );
+        let mut rules = data.art_hash()?;
+        if self.in_wave(super::gates::COMBAT_KNOCKBACK) {
+            rules = data.knockback_hash(rules)?;
+        }
         self.arts = Some(Arts {
-            rules: data.art_hash()?,
+            rules,
             requirements: None,
             selection: None,
             blocking: None,
@@ -147,7 +151,7 @@ impl<'a> World<'a> {
         let start = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
-        self.advance_activity(moves)?;
+        self.advance_tending_activity(moves)?;
         let learned = self.hp > 0
             && self.damage_taken == 0
             && self.blocked_damage == 0
@@ -504,10 +508,7 @@ impl<'a> World<'a> {
         arts.last_counter = Some(t.id.clone());
         self.advance_stamina(outcome, 0, 0, load, false);
         if matches!(outcome, Outcome::Killed | Outcome::Hit) {
-            self.contact_retaliation();
-            if !self.force_unarmed() {
-                self.wear_after_strike();
-            }
+            self.after_blow(false, !self.force_unarmed());
         }
     }
 

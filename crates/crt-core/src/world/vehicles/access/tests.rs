@@ -1,0 +1,430 @@
+//! What the doors need from inside the crate: a monster or a resident on a
+//! chosen vehicle square and a trap under one.
+use super::*;
+use crate::{
+    catalog::checkout::data as catalog,
+    community::{CommunityCatalog, NpcAction},
+    Action, Calendar, Cell,
+    Direction::{East, North, South},
+    Outcome, Survivor, TrapPlacement, Wave,
+};
+use serde_json::{json, Value};
+
+const START: Point = Point { x: 10, y: 12 };
+const DOOR: Point = Point { x: 10, y: 11 };
+const SEAT: Point = Point { x: 10, y: 10 };
+
+/// A door south of the driver's seat, walls all round both, and an engine.
+fn cab() -> VehicleCatalog {
+    let part = |id: &str, location: &str, flags: &[&str]| {
+        json!({"type":"vehicle_part","id":id,"item":"steel_chunk","location":location,
+            "symbol":"+","durability":100,"flags":flags})
+    };
+    let mount = |x: i16, y: i16, parts: &[&str]| json!({"x":x,"y":y,"parts":parts});
+    let mut mounts = vec![
+        mount(0, 0, &["f", "seat", "pedals"]),
+        mount(0, 1, &["f", "door"]),
+    ];
+    for (x, y) in [(-1, 0), (1, 0), (0, -1), (-1, 1), (1, 1), (-1, -1), (1, -1)] {
+        mounts.push(mount(x, y, &["f", "board"]));
+    }
+    let rows: Vec<Value> = vec![
+        part("f", "structure", &["MOUNTABLE", "INITIAL_PART"]),
+        part("seat", "center", &["SEAT", "BOARDABLE", "CONTROLS"]),
+        part("door", "center", &["OBSTACLE", "OPENABLE", "BOARDABLE"]),
+        part("board", "center", &["OBSTACLE"]),
+        json!({"type":"vehicle_part","id":"pedals","item":"steel_chunk","location":"engine_block",
+            "symbol":"+","durability":100,"flags":["ENGINE"],"power":1,"fuel_type":"muscle"}),
+        json!({"type":"vehicle","id":"cab","name":"cab","parts":mounts}),
+    ];
+    VehicleCatalog::from_json(&json!(rows).to_string()).unwrap()
+}
+
+fn world(trap: Option<Point>) -> World<'static> {
+    let data = catalog();
+    let floor = Cell {
+        terrain: data.terrain("t_floor").unwrap(),
+        furniture: None,
+    };
+    let mut map = Map::from_cells(data, 24, 24, vec![floor; 24 * 24]);
+    if let Some(position) = trap {
+        map.initial_traps.push(TrapPlacement {
+            position,
+            id: "tr_nailboard",
+        });
+    }
+    let mut w = World::new(map, START).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w
+}
+
+fn park(w: &mut World<'static>) {
+    w.enable_vehicles(&cab(), Calendar::default()).unwrap();
+    w.spawn_vehicle("cab", SEAT, East, 0).unwrap();
+}
+
+/// A monster put on the far side of the vehicle and then moved to `at`.
+fn monster_on(w: &mut World<'static>, at: Point) {
+    w.spawn_monster(Point { x: 2, y: 2 }, "mon_zombie").unwrap();
+    w.zombies.last_mut().unwrap().position = at;
+}
+
+/// A monster on a door keeps it open, and one on the driver's seat stops
+/// boarding and starting. Why: two would share a square, or a drive would
+/// collide with its own occupant.
+#[test]
+fn creatures_on_a_door_or_a_seat_are_refused() {
+    let mut w = world(None);
+    park(&mut w);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    monster_on(&mut w, DOOR);
+    assert_eq!(
+        w.door_refusal(START, DOOR, false),
+        Some(DoorRefusal::Occupied(DOOR))
+    );
+    assert_eq!(w.apply(Action::Close(North)), Outcome::Blocked);
+    assert_eq!(w.vehicle_door(DOOR), Some(true));
+
+    w.zombies.last_mut().unwrap().position = SEAT;
+    let refusal = w.vehicle_action(1, crate::vehicles::VehicleAction::Board);
+    assert_eq!(
+        refusal.unwrap_err().to_string(),
+        "someone is in the driver's seat"
+    );
+    assert!(w.boarded_vehicle().is_none());
+
+    // From the seat, the engine does not start while somebody is in the door.
+    w.zombies.clear();
+    for _ in 0..2 {
+        assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    }
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Board)
+        .unwrap();
+    monster_on(&mut w, DOOR);
+    let refusal = w.vehicle_action(1, crate::vehicles::VehicleAction::Start);
+    assert_eq!(
+        refusal.unwrap_err().to_string(),
+        "someone is standing in the vehicle"
+    );
+    w.zombies.clear();
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Start)
+        .unwrap();
+}
+
+/// No trap under a vehicle goes off beneath somebody on foot in it, and the
+/// route does not go round it. Why: BN's `mapbuffer` disarms what a vehicle
+/// covers for whoever is aboard.
+#[test]
+fn a_trap_under_a_vehicle_does_not_go_off() {
+    let mut w = world(Some(DOOR));
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_traps(7).unwrap();
+    park(&mut w);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    let hp = w.hp();
+    assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    assert_eq!(w.player(), DOOR);
+    assert!(w.in_vehicle());
+    // Nothing warns of it either, so a walk does not stop before it.
+    assert!(w.known_traps().any(|(p, _)| p == DOOR));
+    assert!(!w.trap_on_the_way(DOOR));
+    assert_eq!((w.hp(), w.trap_event().map(|e| e.outcome)), (hp, None));
+    assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);
+}
+
+/// A resident who follows opens the closed door, which takes a turn, walks in
+/// and sits on no web. Why: BN's residents open what blocks them and are
+/// aboard on a boardable square.
+#[test]
+fn a_follower_opens_the_door_and_keeps_the_web() {
+    let mut w = world(None);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(Calendar::default(), 9).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    park(&mut w);
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"friend","name_suffix":"friend","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    w.enable_community(&people).unwrap();
+    w.enable_resident_webs().unwrap();
+    // A web in the doorway, which a resident on foot elsewhere would tear.
+    w.add_field(DOOR, crate::FieldKind::Web, 2).unwrap();
+    let friend = w.spawn_npc("friend", Point { x: 10, y: 14 }).unwrap();
+    w.player = Point { x: 10, y: 13 };
+    w.interact_npc(friend, NpcAction::Follow).unwrap();
+    // Put the survivor on the seat behind the closed door.
+    w.player = SEAT;
+    let mut turns = Vec::new();
+    for _ in 0..12 {
+        assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+        turns.push((w.npc(friend).unwrap().position, w.vehicle_door(DOOR)));
+    }
+    let opened = turns
+        .iter()
+        .position(|t| t.1 == Some(true))
+        .expect("opened");
+    // Opening takes the turn: he is still outside.
+    assert_ne!(turns[opened].0, DOOR);
+    assert!(turns[opened..].iter().any(|t| t.0 == DOOR), "{turns:?}");
+    assert!(w.npc_in_vehicle(friend));
+    assert_eq!(w.npc(friend).unwrap().webbed, 0);
+}
+
+fn people(w: &mut World<'static>) -> u32 {
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"friend","name_suffix":"friend","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    w.enable_community(&people).unwrap();
+    w.spawn_npc("friend", Point { x: 10, y: 14 }).unwrap()
+}
+
+/// A made-up vehicle of one kind of mount list at `SEAT`.
+fn rig(w: &mut World<'static>, mounts: &[(i16, i16, &[&str])]) {
+    let part = |id: &str, location: &str, flags: &[&str]| {
+        json!({"type":"vehicle_part","id":id,"item":"steel_chunk","location":location,
+            "symbol":"+","durability":100,"flags":flags})
+    };
+    let mounts: Vec<Value> = mounts
+        .iter()
+        .map(|(x, y, parts)| json!({"x":x,"y":y,"parts":parts}))
+        .collect();
+    let rows = json!([
+        part("f", "structure", &["MOUNTABLE", "INITIAL_PART"]),
+        part("seat", "center", &["SEAT", "BOARDABLE"]),
+        part("door", "center", &["OBSTACLE", "OPENABLE", "BOARDABLE"]),
+        part("drum", "", &["OBSTACLE"]),
+        part("board", "center", &["OBSTACLE"]),
+        part("roof", "roof", &["ROOF"]),
+        part("bin", "on_cargo", &["CARGO"]),
+        {"type":"vehicle","id":"rig","name":"rig","parts":mounts}
+    ]);
+    let data = VehicleCatalog::from_json(&rows.to_string()).unwrap();
+    w.enable_vehicles(&data, Calendar::default()).unwrap();
+    w.spawn_vehicle("rig", SEAT, East, 0).unwrap();
+}
+
+/// The doors of a rolling vehicle open and close. Why: BN's door keys ask for
+/// no speed.
+#[test]
+fn a_rolling_vehicle_still_works_its_doors() {
+    let mut w = world(None);
+    park(&mut w);
+    w.vehicle_mut(1).speed = 10;
+    assert_eq!(w.door_refusal(START, DOOR, true), None);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    assert_eq!(w.apply(Action::Close(North)), Outcome::Closed);
+}
+
+/// A broken door excuses a blocked mount only if it could have let somebody
+/// in. Why: a drum installed after it blocks whether it is open or not.
+#[test]
+fn only_a_door_that_could_open_the_mount_is_an_excuse() {
+    for (parts, excuse) in [
+        (["f", "drum", "door"], true),
+        (["f", "door", "drum"], false),
+    ] {
+        let mut w = world(None);
+        rig(&mut w, &[(0, 0, &parts)]);
+        let mut v = w.vehicle(1).unwrap().clone();
+        let door = v.parts.iter().position(|p| p.part == "door").unwrap();
+        v.parts[door].hp = 0;
+        assert_eq!(
+            v.left_behind_a_door(w.parts_data(), [0, 0]),
+            excuse,
+            "{parts:?}"
+        );
+    }
+}
+
+/// A broken part installed last takes the cover away, and a covered mount
+/// without a boardable part keeps the weather off but is no cabin. Why: BN
+/// asks the last part of the square, and its weather asks only for cover.
+#[test]
+fn cover_follows_the_last_part_and_needs_nothing_to_board() {
+    let board: &[&str] = &["f", "board"];
+    for middle in [["f", "seat", "roof", "bin"], ["f", "bin", "roof", "bin"]] {
+        let mut w = world(None);
+        rig(
+            &mut w,
+            &[
+                (0, 0, &middle),
+                (1, 0, board),
+                (-1, 0, board),
+                (0, 1, board),
+                (0, -1, board),
+            ],
+        );
+        w.player = SEAT;
+        let seat = middle[1] == "seat";
+        assert_eq!(w.inside_vehicle(), seat);
+        assert!(w.under_vehicle_cover());
+        let last = w
+            .vehicle(1)
+            .unwrap()
+            .parts
+            .iter()
+            .rposition(|p| p.offset == [0, 0])
+            .unwrap();
+        w.vehicle_mut(1).parts[last].hp = 0;
+        assert!(!w.under_vehicle_cover());
+        assert!(!w.inside_vehicle());
+    }
+}
+
+/// A save with a monster in the door of a vehicle whose engine runs is
+/// refused. Why: the walk that lets it stand there needs a parked one.
+#[test]
+fn a_monster_on_a_running_vehicle_is_refused() {
+    let mut w = world(None);
+    park(&mut w);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    for _ in 0..2 {
+        assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
+    }
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Board)
+        .unwrap();
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Start)
+        .unwrap();
+    monster_on(&mut w, DOOR);
+    let mut fresh = world(None);
+    park(&mut fresh);
+    monster_on(&mut fresh, DOOR);
+    let error = fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("overlaps a monster"),
+        "{error:#}"
+    );
+}
+
+/// Without the doors a follower gets the nearest seat also where a monster
+/// sits, and with them he does not. Why: released campaigns replay unchanged.
+#[test]
+fn an_old_campaign_keeps_the_seat_order() {
+    for (new, seated) in [(false, true), (true, false)] {
+        let mut w = world(None);
+        if !new {
+            w = World::new(w.map.clone(), START).unwrap();
+            w.set_survivor(Survivor::new(catalog())).unwrap();
+        }
+        rig(&mut w, &[(0, 0, &["f", "seat"])]);
+        let friend = people(&mut w);
+        w.npc_mut(friend).duty = crate::community::Duty::Follow;
+        w.npc_mut(friend).position = DOOR;
+        monster_on(&mut w, SEAT);
+        let v = w.vehicle(1).unwrap().clone();
+        let data = w.parts_data().clone();
+        w.board_followers(&v, &data);
+        assert_eq!(w.is_vehicle_passenger(friend), seated, "{new}");
+    }
+}
+
+/// A forager sees no food through a slanted wall, and a hostile resident
+/// behind one walks round instead of standing still. Why: BN reaches nothing
+/// through it.
+#[test]
+fn a_slanted_wall_keeps_food_and_blows_apart() {
+    let mut w = world(None);
+    let board: &[&str] = &["f", "board"];
+    rig(
+        &mut w,
+        &[(0, 0, board), (1, 0, board), (1, 1, &["f", "seat"])],
+    );
+    w.vehicle_mut(1).facing = crate::Direction::SouthEast;
+    let (near, far) = (Point { x: 10, y: 11 }, Point { x: 11, y: 10 });
+    assert!(w.vehicle_wall(near, far));
+    let friend = people(&mut w);
+    w.npc_mut(friend).position = near;
+    let base = Point { x: 2, y: 2 };
+    let food = |at| std::collections::HashMap::from([(at, 7)]);
+    let found = w.forage_step(near, base, &food(far));
+    assert_ne!(found, Some((near, Some(7))));
+    let open = Point { x: 9, y: 10 };
+    assert_eq!(
+        w.forage_step(near, base, &food(open)),
+        Some((near, Some(7)))
+    );
+    w.player = far;
+    w.npc_mut(friend).hostile = true;
+    for _ in 0..8 {
+        w.apply(Action::Wait);
+    }
+    assert_ne!(w.npc(friend).unwrap().position, near);
+}
+
+/// Nobody on foot steps into a vehicle whose engine runs, neither the survivor
+/// nor a resident who follows him. Why: CRT opens walking into a running
+/// vehicle in a later package. How: the engine is switched on with nobody
+/// aboard, so that only the engine differs from a parked one.
+#[test]
+fn a_running_vehicle_is_not_stepped_into() {
+    for engine_on in [false, true] {
+        let mut w = world(None);
+        park(&mut w);
+        assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+        w.vehicle_mut(1).engine_on = engine_on;
+        let step = w.apply(Action::Step(North));
+        assert_eq!(step == Outcome::Blocked, engine_on, "{step:?}");
+
+        let mut w = world(None);
+        park(&mut w);
+        w.enable_mobility(0).unwrap();
+        let friend = people(&mut w);
+        assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+        w.player = Point { x: 10, y: 13 };
+        w.interact_npc(friend, NpcAction::Follow).unwrap();
+        w.player = SEAT;
+        w.vehicle_mut(1).engine_on = engine_on;
+        let mut entered = false;
+        for _ in 0..12 {
+            assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+            entered |= w.npc(friend).unwrap().position == DOOR;
+        }
+        assert_eq!(w.vehicle(1).unwrap().engine_on, engine_on);
+        assert_eq!(entered, !engine_on);
+    }
+}
+
+/// A resident in a doorway keeps the door open, and the refused key costs
+/// nothing. Why: BN's `can_close` counts every creature. How: the resident is
+/// put on an open door beside the survivor.
+#[test]
+fn a_resident_keeps_a_door_open() {
+    let mut w = world(None);
+    park(&mut w);
+    let friend = people(&mut w);
+    assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
+    w.npc_mut(friend).position = DOOR;
+    assert_eq!(
+        w.door_refusal(START, DOOR, false),
+        Some(DoorRefusal::Occupied(DOOR))
+    );
+    let before = w.elapsed_moves();
+    assert_eq!(w.apply(Action::Close(North)), Outcome::Blocked);
+    assert_eq!(w.elapsed_moves(), before);
+    assert_eq!(w.vehicle_door(DOOR), Some(true));
+}

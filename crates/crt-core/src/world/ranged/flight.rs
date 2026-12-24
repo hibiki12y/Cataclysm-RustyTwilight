@@ -756,7 +756,10 @@ impl World<'_> {
                     shot: stats,
                 },
             );
-            if self.damage_monster(index, &mut report, &mut blasts) == Outcome::Blocked {
+            let hit = self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+                world.damage_monster(index, &mut report, &mut blasts)
+            });
+            if hit == Outcome::Blocked {
                 for row in &mut report.damage {
                     row.dealt = 0;
                 }

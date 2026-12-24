@@ -1,5 +1,6 @@
 use std::io::{self, IsTerminal, Write};
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -16,10 +17,34 @@ use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
 use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
 
-/// F1 is a local overlay. Opening, paging or canceling does not touch the
-/// session. Only a confirmed selection sends a command.
+/// A row of an overlay. Without a command it opens the list of actions.
+struct Entry {
+    key: String,
+    label: String,
+    pick: Option<Command>,
+}
+
+impl From<ActionItem> for Entry {
+    fn from(item: ActionItem) -> Self {
+        // A list without a key of its own opens from here.
+        let key = match item.key {
+            Some('\u{8}') => '←',
+            Some(key) => key.to_ascii_uppercase(),
+            None => ' ',
+        };
+        Self {
+            key: key.into(),
+            label: item.label,
+            pick: Some(item.pick),
+        }
+    }
+}
+
+/// F1 and the main menu are local overlays. Opening, paging or canceling does
+/// not touch the session. Only a confirmed selection sends a command.
 struct Actions {
-    entries: Vec<ActionItem>,
+    title: &'static str,
+    entries: Vec<Entry>,
     index: usize,
 }
 
@@ -40,7 +65,44 @@ impl Actions {
                 pick: Command::Key { key: '.' },
             });
         }
-        Self { entries, index: 0 }
+        Self {
+            title: language.text("F1   행동 선택", "F1   CHOOSE AN ACTION"),
+            entries: entries.into_iter().map(Entry::from).collect(),
+            index: 0,
+        }
+    }
+
+    /// The menu that BN opens with Esc on the map, with the entries that exist
+    /// here.
+    fn main(language: Language) -> Self {
+        let entry = |key: &str, ko, en, pick| Entry {
+            key: key.into(),
+            label: language.text(ko, en).into(),
+            pick,
+        };
+        Self {
+            title: language.text("Esc   메인 메뉴", "Esc   MAIN MENU"),
+            entries: vec![
+                entry("F1", "행동 목록", "Action menu", None),
+                entry("P", "저장", "Save", Some(Command::Save {})),
+                entry(
+                    " ",
+                    "저장하고 종료",
+                    "Save and quit",
+                    Some(Command::SaveQuit {}),
+                ),
+            ],
+            index: 0,
+        }
+    }
+
+    /// None when nothing can be done now.
+    fn list(language: Language, session: &Session) -> Option<Self> {
+        Some(Self::new(language, session)).filter(|menu| !menu.entries.is_empty())
+    }
+
+    fn is_main(&self) -> bool {
+        self.entries.iter().any(|entry| entry.pick.is_none())
     }
 
     fn page(rows: u16) -> usize {
@@ -52,23 +114,18 @@ impl Actions {
         let start = self.index / page * page;
         let mut lines = vec![
             format!(
-                "  F1   {}   {}/{}",
-                language.text("행동 선택", "CHOOSE AN ACTION"),
+                "  {}   {}/{}",
+                self.title,
                 self.index + 1,
                 self.entries.len()
             ),
             String::new(),
         ];
         for (i, item) in self.entries.iter().enumerate().skip(start).take(page) {
-            // A list without a key of its own opens from here.
-            let key = match item.key {
-                Some('\u{8}') => '←',
-                Some(key) => key.to_ascii_uppercase(),
-                None => ' ',
-            };
             lines.push(format!(
-                "  {}   {key}    {}",
+                "  {}   {:<2}   {}",
                 if i == self.index { '>' } else { ' ' },
+                item.key,
                 item.label
             ));
         }
@@ -126,7 +183,7 @@ fn too_small((cols, rows): (u16, u16)) -> bool {
     cols < MIN_COLS || rows < MIN_ROWS
 }
 
-/// What a key asks of the game. None means that it changed the F1 overlay
+/// What a key asks of the game. None means that it changed the overlay
 /// or nothing at all.
 fn request(
     key: KeyEvent,
@@ -145,10 +202,11 @@ fn request(
         return Some(keys::answer(input(key.code).filter(|_| plain)));
     }
     if key.code == KeyCode::F(1) && !small {
-        *actions = if actions.is_some() {
+        let open = actions.as_ref().is_some_and(|menu| !menu.is_main());
+        *actions = if open {
             None
         } else {
-            Some(Actions::new(language, session)).filter(|menu| !menu.entries.is_empty())
+            Actions::list(language, session)
         };
         return None;
     }
@@ -161,8 +219,15 @@ fn request(
             KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
             KeyCode::Enter if !small => {
                 let cmd = menu.entries[menu.index].pick.clone();
+                *actions = match cmd {
+                    Some(_) => None,
+                    None => Actions::list(language, session),
+                };
+                cmd
+            }
+            KeyCode::Char('p' | 'P') if menu.is_main() => {
                 *actions = None;
-                Some(cmd)
+                Some(Command::Save {})
             }
             code => {
                 menu.navigate(code, size.1);
@@ -289,10 +354,28 @@ impl Keyboard {
     }
 }
 
-struct Screen;
+struct Screen {
+    /// The terminal, in case the watcher has put a socket in place of stdin.
+    #[cfg(unix)]
+    stdin: std::os::fd::OwnedFd,
+}
+
+impl Screen {
+    fn open() -> io::Result<Self> {
+        #[cfg(unix)]
+        let stdin = rustix::io::dup(io::stdin())?;
+        terminal::enable_raw_mode()?;
+        Ok(Self {
+            #[cfg(unix)]
+            stdin,
+        })
+    }
+}
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = rustix::stdio::dup2_stdin(&self.stdin);
         let _ = execute!(
             io::stdout(),
             ResetColor,
@@ -304,30 +387,110 @@ impl Drop for Screen {
     }
 }
 
-/// A terminal can go away without a hang-up signal, when the game has no
-/// controlling terminal. Reading it then never ends and takes a whole core,
-/// so end the program. Nothing is left to restore or to show.
-fn watch_terminal() {
-    if !io::stdin().is_terminal() {
-        return;
-    }
-    thread::spawn(|| loop {
-        thread::sleep(Duration::from_secs(1));
-        // A terminal that was hung up does not answer as one any more.
-        if !io::stdin().is_terminal() {
-            std::process::exit(1);
-        }
-    });
+/// Set when the terminal is gone or a hang-up asks the game to end.
+type HangUp = Arc<AtomicBool>;
+
+/// How often a loss of the terminal is looked for.
+const TICK: Duration = Duration::from_millis(100);
+
+/// Let each read of the terminal return after a tenth of a second without a
+/// byte. Inside a key sequence that is unfinished or unknown, crossterm reads
+/// on until a key is complete. A read that waits for ever does not see the
+/// socket that replaces stdin.
+#[cfg(unix)]
+fn end_each_read() -> io::Result<()> {
+    use rustix::termios::{tcgetattr, tcsetattr, OptionalActions, SpecialCodeIndex};
+
+    let mut mode = tcgetattr(io::stdin())?;
+    mode.special_codes[SpecialCodeIndex::VMIN] = 0;
+    mode.special_codes[SpecialCodeIndex::VTIME] = 1;
+    tcsetattr(io::stdin(), OptionalActions::Now, &mode)?;
+    Ok(())
 }
 
+/// Return after `limit` in a row in which no command ran.
+#[cfg(unix)]
+fn idle_for(busy: &AtomicBool, limit: Duration) {
+    let mut since = Instant::now();
+    while since.elapsed() < limit {
+        std::thread::sleep(TICK);
+        if busy.load(Ordering::Relaxed) {
+            since = Instant::now();
+        }
+    }
+}
+
+/// A terminal can go away without a hang-up signal, when the game has no
+/// controlling terminal. The reader of crossterm then repeats an empty read
+/// for ever. If that holds the game, give it an idle socket to read instead,
+/// so that it gets back to its loop and saves. `busy` is set while a command
+/// runs, which may take any time.
+#[cfg(unix)]
+fn watch_terminal(busy: Arc<AtomicBool>) -> io::Result<HangUp> {
+    use std::os::unix::net::UnixStream;
+    use std::thread;
+
+    let lost = HangUp::default();
+    signal_hook::flag::register(signal_hook::consts::SIGHUP, Arc::clone(&lost))?;
+    end_each_read()?;
+    let (idle, open) = UnixStream::pair()?;
+    idle.set_nonblocking(true)?;
+    let seen = Arc::clone(&lost);
+    thread::spawn(move || {
+        // A terminal that was hung up does not answer as one any more.
+        while !seen.load(Ordering::Relaxed) && io::stdin().is_terminal() {
+            thread::sleep(TICK);
+        }
+        seen.store(true, Ordering::Relaxed);
+        // The game usually sees the loss itself and puts the terminal back.
+        thread::sleep(Duration::from_millis(500));
+        let _ = rustix::stdio::dup2_stdin(&idle);
+        // The last resort, for a game that is stuck outside its commands.
+        idle_for(&busy, Duration::from_secs(60));
+        drop(open);
+        std::process::exit(1);
+    });
+    Ok(lost)
+}
+
+#[cfg(not(unix))]
+fn watch_terminal(_busy: Arc<AtomicBool>) -> io::Result<HangUp> {
+    Ok(HangUp::default())
+}
+
+/// The next event, or none when the terminal is lost. Never wait for long in
+/// crossterm, which cannot tell.
+fn next_event(lost: &AtomicBool) -> io::Result<Option<Event>> {
+    while !lost.load(Ordering::Relaxed) {
+        if event::poll(TICK)? {
+            return event::read().map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// Play until Q or until the terminal is lost. The caller saves after both,
+/// and also after an error.
 pub(crate) fn play<'a>(
     session: &mut Session<'a>,
     view: View,
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
-    terminal::enable_raw_mode()?;
-    let _screen = Screen;
-    watch_terminal();
+    match interact(session, view, storage) {
+        // Reading or writing a lost terminal fails. That is no other error.
+        Err(_) if !io::stdin().is_terminal() => Ok(()),
+        ended => ended,
+    }
+}
+
+fn interact<'a>(
+    session: &mut Session<'a>,
+    view: View,
+    storage: &mut Storage<'a, '_>,
+) -> io::Result<()> {
+    let _screen = Screen::open()?;
+    let busy = Arc::new(AtomicBool::new(false));
+    let lost = watch_terminal(Arc::clone(&busy))?;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
@@ -353,7 +516,10 @@ pub(crate) fn play<'a>(
         let ready = Instant::now();
         let event = match keyboard.ahead.take() {
             Some(event) => event,
-            None => event::read()?,
+            None => match next_event(&lost)? {
+                Some(event) => event,
+                None => break,
+            },
         };
         let Event::Key(key) = event else {
             continue;
@@ -363,14 +529,21 @@ pub(crate) fn play<'a>(
         let Some(cmd) = keyboard.command(key, waited, next, session, view.language, size)? else {
             continue;
         };
-        // A refused key shows nothing in live play. Replays report it as an error.
+        // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
             slots: &mut slots,
             walk: &mut walk,
             storage: &mut *storage,
         };
-        if matches!(client::apply(cmd, session, desk), Reply::Quit) {
-            break;
+        busy.store(true, Ordering::Relaxed);
+        let reply = client::apply(cmd, session, desk);
+        busy.store(false, Ordering::Relaxed);
+        match reply {
+            Reply::Quit => break,
+            Reply::Menu if !too_small(size) => {
+                keyboard.actions = Some(Actions::main(view.language));
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -380,6 +553,22 @@ pub(crate) fn play<'a>(
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// What it checks: the last resort of a lost terminal does not end the
+    /// game while a command runs, however long it takes. Why: a long wait in a
+    /// large world would be lost without a save. How: give the wait a short
+    /// limit and see that it ends only after the command is over.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_command_holds_off_the_last_resort() {
+        let busy = Arc::new(AtomicBool::new(true));
+        let seen = Arc::clone(&busy);
+        let wait = std::thread::spawn(move || idle_for(&seen, Duration::from_millis(300)));
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!wait.is_finished());
+        busy.store(false, Ordering::Relaxed);
+        wait.join().unwrap();
+    }
 
     /// The session key that a real terminal key stands for, if any.
     fn session_key(session: &Session, code: KeyCode) -> Option<char> {
@@ -437,6 +626,49 @@ mod tests {
             assert!(!press(&mut game, KeyCode::Char(answer), none, SIZE));
         }
         assert!(encode(&game) == fresh);
+    }
+
+    /// Esc closes the main menu again, F1 and its first row open the list of
+    /// actions, and P and the other rows send their command. Every frame fits
+    /// the smallest screen. None of the keys reaches the game.
+    #[test]
+    fn the_main_menu_leads_to_actions_saving_and_quitting() {
+        const SIZE: (u16, u16) = (MIN_COLS, MIN_ROWS);
+        let game = crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        for language in [Language::Ko, Language::En] {
+            for (keys, sent) in [
+                (vec![KeyCode::Esc], None),
+                (vec![KeyCode::Char('w')], None),
+                (vec![KeyCode::Char('p')], Some(Command::Save {})),
+                (vec![KeyCode::Char('Q')], Some(Command::Quit {})),
+                (vec![KeyCode::Down, KeyCode::Enter], Some(Command::Save {})),
+                (
+                    vec![KeyCode::Up, KeyCode::Enter],
+                    Some(Command::SaveQuit {}),
+                ),
+                (vec![KeyCode::Enter], None),
+                (vec![KeyCode::F(1)], None),
+            ] {
+                let mut menu = Some(Actions::main(language));
+                let frame = menu.as_ref().unwrap().frame(language, MIN_ROWS);
+                assert!(frame.lines().count() <= usize::from(MIN_ROWS));
+                let wide = |line: &str| line.width() > usize::from(MIN_COLS);
+                assert!(!frame.lines().any(wide), "{frame}");
+                let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+                let last = keys
+                    .iter()
+                    .map(|&code| request(press(code), &mut menu, &game, language, SIZE))
+                    .last();
+                assert_eq!(last, Some(sent.clone()), "{keys:?}");
+                let left = menu.map(|menu| menu.is_main());
+                let expected = match keys[0] {
+                    KeyCode::Char('w' | 'Q') => Some(true),
+                    KeyCode::Enter | KeyCode::F(1) => Some(false),
+                    _ => None,
+                };
+                assert_eq!(left, expected, "{keys:?}");
+            }
+        }
     }
 
     /// Open the question over a pet menu, whose own Esc is held back while the
@@ -690,8 +922,8 @@ mod tests {
         session.key(';').unwrap();
         for language in [Language::Ko, Language::En] {
             let mut actions = Actions::new(language, &session);
-            assert_eq!(actions.entries[0].key, Some('e'));
-            assert_eq!(actions.entries[0].pick, Command::Key { key: 'e' });
+            assert_eq!(actions.entries[0].key, "E");
+            assert_eq!(actions.entries[0].pick, Some(Command::Key { key: 'e' }));
             actions.navigate(KeyCode::Up, MIN_ROWS);
             assert_eq!(actions.index, actions.entries.len() - 1);
             actions.navigate(KeyCode::Down, MIN_ROWS);

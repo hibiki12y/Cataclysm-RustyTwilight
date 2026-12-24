@@ -782,12 +782,12 @@ fn the_pace_is_told_once_until_something_else_happens() {
     let food = squares.find_map(|p| start.world.place_single_by_id(p, "apple").ok());
     let food = food.unwrap();
     let mut game = Session::new(start);
-    game.replay(&format!(",{food}!")).unwrap();
+    game.replay(&format!(",{food}!.")).unwrap();
     let eaten = texts(&game, Language::En);
     assert_eq!(eaten.len(), 1);
     for (record, told) in [("!!", &run), ("!!!", &walk), ("!!", &run)] {
         game.key('!').unwrap();
-        assert_eq!(game.commands(), format!(",{food}{record}"));
+        assert_eq!(game.commands(), format!(",{food}!.{}", &record[1..]));
         assert_eq!(
             texts(&game, Language::En),
             [told, &eaten[0]].map(Clone::clone)
@@ -875,5 +875,287 @@ fn a_cut_message_is_written_out_once() {
             !frame.lines().any(|line| line.trim_end().ends_with('·')),
             "{frame}"
         );
+    }
+}
+
+/// A level that a fight gives is told in both languages, with BN's second
+/// note when the lesson was already too simple. Stop melee one point short of
+/// its next level, stand a zombie beside the survivor and strike it with the
+/// direction key until the news is in the message log.
+#[test]
+fn a_new_level_from_practice_is_told() {
+    let mut game = game();
+    let world = &mut game.mission.world;
+    let level = world.training().unwrap().level("melee");
+    let needed = 100 * u32::from(level + 1).pow(2);
+    for _ in 0..100 {
+        let has = world.training().unwrap().practice.get("melee").copied();
+        world.practice("melee", needed - 1 - has.unwrap_or(0), 10);
+    }
+    let at = world.player();
+    let keys = [
+        (Direction::East, "6"),
+        (Direction::West, "4"),
+        (Direction::North, "8"),
+        (Direction::South, "2"),
+    ];
+    let key = keys
+        .into_iter()
+        .find(|&(dir, _)| {
+            at.neighbor(dir)
+                .is_some_and(|p| world.spawn_monster(p, "mon_zombie_brute").is_ok())
+        })
+        .expect("a free square")
+        .1;
+    let mut table = Table::new(&game);
+    for _ in 0..20 {
+        if game.mission.world.training().unwrap().level("melee") > level {
+            break;
+        }
+        table.type_keys(key, &mut game);
+    }
+    let next = level + 1;
+    for (language, wanted) in [
+        (
+            Language::Ko,
+            format!("근접 전투 기술 레벨이 {next}(으)로 올랐습니다!"),
+        ),
+        (
+            Language::En,
+            format!("Your skill in Melee has increased to {next}!"),
+        ),
+    ] {
+        let told = texts(&game, language);
+        assert!(told.iter().any(|(text, _)| *text == wanted), "{told:?}");
+    }
+    table.type_keys("\\", &mut game);
+    assert_eq!(game.panel().unwrap().id, ID);
+    let [ko, ko_wide, en, en_wide] = frames(&game);
+    for frame in [ko, ko_wide] {
+        assert!(frame.contains("근접 전투 기술 레벨이"), "{frame}");
+    }
+    for frame in [en, en_wide] {
+        assert!(frame.contains("Your skill in Melee"), "{frame}");
+    }
+}
+
+/// The news of a level that was already too simple to practise has BN's note.
+#[test]
+fn a_trivial_lesson_is_told() {
+    let mut game = game();
+    game.mission.world.clear_action_feedback();
+    assert!(game.mission.world.practice("dodge", 1000, 0) > 0);
+    let news = crate::view::messages::news(&game, true, false);
+    for (language, wanted) in [
+        (
+            Language::Ko,
+            [
+                "회피 기술 레벨이 1(으)로 올랐습니다!",
+                "이 수준의 회피 연습은 이제 너무 쉽습니다.",
+            ],
+        ),
+        (
+            Language::En,
+            [
+                "Your skill in Dodging has increased to 1!",
+                "You feel that Dodging tasks of this level are becoming trivial.",
+            ],
+        ),
+    ] {
+        let texts: Vec<_> = news.iter().map(|it| it.text(language)).collect();
+        for text in wanted {
+            assert!(texts.contains(&text), "{texts:?}");
+        }
+    }
+}
+
+/// What: a meal of a resident in sight is told in Korean and English, and the
+/// message list shows it at both supported sizes. Why: BN prints what an NPC
+/// eats. How: find the five minutes in which a camper first eats, go back to
+/// one second before and wait that second as the player would.
+#[test]
+fn a_meal_of_a_resident_reaches_the_messages() {
+    let tick = 300 * MOVES_PER_TURN;
+    let mut game = campaign(CampaignRules::default(), None);
+    let world = &mut game.mission.world;
+    let near = Direction::ALL.map(|way| world.player().neighbor(way));
+    let id = near
+        .into_iter()
+        .flatten()
+        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .expect("a free square beside the player");
+    let name = world.npc(id).unwrap().name.clone();
+    let mut before = world.clone();
+    for _ in 0..600 {
+        before = world.clone();
+        world.advance_time(tick).unwrap();
+        if world.resident_deeds().iter().any(|deed| deed.who == id) {
+            break;
+        }
+    }
+    assert!(
+        world.resident_deeds().iter().any(|deed| deed.who == id),
+        "no meal by {name} in two days: {:?}",
+        world.resident_deeds()
+    );
+    let passed = before.elapsed_moves() % u64::from(tick);
+    before
+        .advance_time(tick - passed as u32 - MOVES_PER_TURN)
+        .unwrap();
+    game.mission.world = before;
+    let mut table = Table::new(&game);
+    table.type_keys(".", &mut game);
+    let said = |language| {
+        let rows = texts(&game, language);
+        let meal = rows.into_iter().find(|(text, _)| text.starts_with(&name));
+        meal.unwrap_or_else(|| panic!("{:?}", texts(&game, language)))
+            .0
+    };
+    assert!(
+        said(Language::En).contains(" eats a "),
+        "{}",
+        said(Language::En)
+    );
+    assert!(
+        said(Language::Ko).ends_with("먹습니다."),
+        "{}",
+        said(Language::Ko)
+    );
+    table.done(open(), &mut game);
+    for frame in frames(&game) {
+        assert!(frame.contains(&name), "{frame}");
+    }
+}
+
+/// What: every resident deed variant renders in Korean and English with the
+/// expected tone, and the message list fits 56x21 and 80x24. Why: BN prints
+/// care, eating, painkillers and pickup lines for nearby residents. How: call
+/// the message formatter directly for each variant, including a real pickup
+/// with a long item name, and render the message list at both sizes.
+#[test]
+fn all_resident_deed_messages_render_in_both_languages() {
+    use crt_core::community::{Deed, ResidentDeed};
+    let mut game = campaign(CampaignRules::default(), None);
+    let data = game.mission.world.map().catalog();
+    let bandage = data.item_kind("bandages").unwrap();
+    let jerky = data.item_kind("jerky").unwrap();
+    let aspirin = data.item_kind("aspirin").unwrap();
+    let coin = data.item_kind("light_disposable_cell").unwrap();
+    let player = game.mission.world.player();
+    let mut placed = Direction::ALL
+        .into_iter()
+        .filter_map(|way| player.neighbor(way))
+        .filter_map(|at| game.mission.world.spawn_npc("survivor_camper", at).ok());
+    let first = placed.next().expect("a free square beside the player");
+    let second = placed
+        .next()
+        .expect("a second free square beside the player");
+    let who = game.mission.world.npc(first).unwrap().name.clone();
+    let other = game.mission.world.npc(second).unwrap().name.clone();
+    let cases = vec![
+        (
+            Deed::Treats {
+                patient: Some(first),
+                item: bandage,
+            },
+            Tone::Good,
+            format!("{who}: "),
+            format!("{who} applies a "),
+        ),
+        (
+            Deed::Treats {
+                patient: Some(second),
+                item: bandage,
+            },
+            Tone::Good,
+            format!("{who}이(가) {other}을(를) 치료합니다."),
+            format!("{who} heals {other}."),
+        ),
+        (
+            Deed::Treats {
+                patient: None,
+                item: bandage,
+            },
+            Tone::Good,
+            format!("{who}이(가) 당신을 치료합니다."),
+            format!("{who} heals you."),
+        ),
+        (
+            Deed::Coming {
+                patient: Some(second),
+            },
+            Tone::Good,
+            format!("{who}: \"가만히 있어, {other}. 지금 갈게.\""),
+            format!("{who}: \"Hold still {other}, I'm coming to help you.\""),
+        ),
+        (
+            Deed::Coming { patient: None },
+            Tone::Good,
+            format!("{who}: \"가만히 있어, 너. 지금 갈게.\""),
+            format!("{who}: \"Hold still you, I'm coming to help you.\""),
+        ),
+        (
+            Deed::Eats { item: jerky },
+            Tone::Plain,
+            format!("{who}이(가) "),
+            format!("{who} eats a "),
+        ),
+        (
+            Deed::Medicates { item: aspirin },
+            Tone::Plain,
+            format!("{who}이(가) "),
+            format!("{who} takes some "),
+        ),
+        (
+            Deed::Wants { item: coin },
+            Tone::Plain,
+            format!("{who}: \"잠깐, 저 "),
+            format!("{who}: \"Hold on, I want to pick up that "),
+        ),
+        (
+            Deed::Takes { items: vec![coin] },
+            Tone::Plain,
+            format!("{who}이(가) "),
+            format!("{who} picks up a "),
+        ),
+        (
+            Deed::Takes {
+                items: vec![coin, jerky],
+            },
+            Tone::Plain,
+            "과(와) ".to_string(),
+            " and a ".to_string(),
+        ),
+        (
+            Deed::Takes {
+                items: vec![coin, jerky, aspirin],
+            },
+            Tone::Plain,
+            format!("{who}이(가) 물품 여러 개를 줍습니다."),
+            format!("{who} picks up several items."),
+        ),
+    ];
+    for (act, tone, ko_part, en_part) in cases {
+        let view_ko = View {
+            language: Language::Ko,
+            color: false,
+        };
+        let view_en = View {
+            language: Language::En,
+            color: false,
+        };
+        let deed = ResidentDeed { who: first, act };
+        let ko = view_ko.resident_deed(&game.mission, &deed).unwrap();
+        let en = view_en.resident_deed(&game.mission, &deed).unwrap();
+        assert!(ko.contains(&ko_part), "{ko:?} missing {ko_part:?}");
+        assert!(en.contains(&en_part), "{en:?} missing {en_part:?}");
+        let msg = Message::new(tone, ko.trim(), en.trim());
+        assert_eq!(msg.tone(), tone);
+        game.history.push(game.mission.world.elapsed_moves(), msg);
+    }
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    for frame in frames(&game) {
+        assert!(frame.contains(&who), "{frame}");
     }
 }

@@ -207,21 +207,26 @@ impl World<'_> {
         };
         if self.hp == 0
             || item.position.is_some_and(|p| !self.can_access_items(p))
-            || !self.water_sources_enabled() && self.contents(id).is_some_and(|s| s.poison > 0)
+            || !self.water_sources_enabled() && self.taint_of(id).0 > 0
         {
             return Outcome::Blocked;
         }
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
-        self.serving_preview(Serving {
+        self.serving_preview(self.serving_of(id, food.kind, &food))
+    }
+
+    fn serving_of(&self, id: u64, kind: Item, food: &FoodState) -> Serving {
+        Serving {
             item: Some(id),
-            kind: food.kind,
+            kind,
             stats: food.stats,
             freshness: food.freshness,
             age_seconds: food.age_seconds,
-            poison: self.contents(id).map_or(0, |s| s.poison),
-        })
+            poison: super::serving_poison(self.taint_of(id).0),
+            marks: self.marks_of(id, kind),
+        }
     }
 
     fn serving_preview(&self, serving: Serving) -> Outcome {
@@ -237,14 +242,7 @@ impl World<'_> {
         };
         let mut needs = self.needs()?.clone();
         let food = self.food(id)?;
-        let serving = Serving {
-            item: Some(id),
-            kind,
-            stats: food.stats,
-            freshness: food.freshness,
-            age_seconds: food.age_seconds,
-            poison: self.contents(id).map_or(0, |s| s.poison),
-        };
+        let serving = self.diet_serving(self.serving_of(id, kind, &food));
         self.preview_before(&serving, &mut needs);
         if self.fungicide(kind) {
             self.absorb_fungicide(&mut needs, food.stats);
@@ -275,6 +273,7 @@ impl World<'_> {
 
     fn fungicide_taste(&self, kind: Item) -> Option<TasteCost> {
         let (_, fun) = self.item_definition(kind)?.fungicide?;
+        let fun = fun.saturating_add(self.implant_food_fun());
         if fun >= 0 || !self.fungal_infections_enabled() {
             return None;
         }
@@ -324,23 +323,26 @@ impl World<'_> {
         Some(self.elapsed_cost(self.consume_moves(kind)))
     }
 
-    pub(in crate::world) fn consume_food(&mut self, id: u64) -> Result<Item, Outcome> {
+    /// `consent` accepts the warnings of the meal.
+    pub(in crate::world) fn consume_food(
+        &mut self,
+        id: u64,
+        consent: bool,
+    ) -> Result<Item, Outcome> {
         let result = self.consume_preview(id);
         let Outcome::Consumed(kind) = result else {
             return Err(result);
         };
         let food = self.food(id).expect("checked serving");
-        let serving = Serving {
-            item: Some(id),
-            kind,
-            stats: food.stats,
-            freshness: food.freshness,
-            age_seconds: food.age_seconds,
-            poison: self.contents(id).map_or(0, |s| s.poison),
-        };
+        let serving = self.serving_of(id, kind, &food);
+        if !consent && !self.diet_warnings(&serving).is_empty() {
+            return Err(Outcome::MealNeedsConsent);
+        }
         self.use_before_eating(&serving)?;
+        let meal = self.meal_plan(&serving);
         self.remove_portion(id, food);
         self.swallow(&serving);
+        self.finish_meal(meal);
         Ok(kind)
     }
 
@@ -352,13 +354,17 @@ impl World<'_> {
             && stats.drink
             && self.item_definition(kind)?.liquid
             && self.needs().is_some()
-            && self.serving_preview(Serving::fresh(kind, stats, 0)) == Outcome::Consumed(kind))
+            && self.serving_preview(Serving::fresh(kind, stats, 0)) == Outcome::Consumed(kind)
+            && self.diet_drinks_unasked(&Serving::fresh(kind, stats, 0)))
         .then_some(stats)
     }
 
     /// A serving without an instance, such as milk straight from the animal.
     pub(in crate::world) fn ingest_serving(&mut self, kind: Item, stats: FoodStats, poison: u8) {
-        self.swallow(&Serving::fresh(kind, stats, poison));
+        let serving = Serving::fresh(kind, stats, poison);
+        let meal = self.meal_plan(&serving);
+        self.swallow(&serving);
+        self.finish_meal(meal);
     }
 
     fn swallow(&mut self, serving: &Serving) {
@@ -383,6 +389,7 @@ impl World<'_> {
             self.cure_fungus();
             return;
         }
+        let serving = &self.diet_serving(*serving);
         self.effects_before(serving);
         self.digest(serving);
         self.effects_after(serving);

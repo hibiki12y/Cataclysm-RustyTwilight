@@ -1,5 +1,8 @@
 //! Populated BN maps can be explored alone or entered from the timed valley.
-use crt_core::{community::Npc, Item, Monster, MonsterAttitude, Point, ZombieKind};
+use crt_core::{
+    community::{Npc, ResidentMood},
+    Item, Monster, MonsterAttitude, Point, World, ZombieKind,
+};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
@@ -63,7 +66,7 @@ impl View {
         }
     }
 
-    fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
+    pub(super) fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
         let tr = |ko, en| self.language.text(ko, en);
         match mood {
             MonsterAttitude::Attack => (DANGER, tr("공격", "Attack")),
@@ -137,13 +140,17 @@ impl View {
     }
 
     /// A resident who attacks the survivor, with the sign of the map.
-    fn resident_threat(&self, npc: &Npc) -> Threat {
+    fn resident_threat(&self, world: &World, npc: &Npc) -> Threat {
+        let state = match world.resident_mood(npc.id) {
+            Some(ResidentMood::Fleeing(_)) => self.language.text("도주", "Fleeing"),
+            _ => self.language.text("적대", "Hostile"),
+        };
         Threat {
             at: npc.position,
             tint: DANGER,
             glyph: 'X',
             name: npc.name.clone(),
-            state: format!("{}   HP {}", self.language.text("적대", "Hostile"), npc.hp),
+            state: format!("{state}   HP {}", npc.hp),
         }
     }
 
@@ -254,7 +261,7 @@ impl View {
             let mut threats: Vec<_> = monster
                 .map(|m| self.monster_threat(game, m))
                 .into_iter()
-                .chain(resident.map(|n| self.resident_threat(n)))
+                .chain(resident.map(|n| self.resident_threat(world, n)))
                 .collect();
             threats.sort_by_key(|t| far(t.at));
             if let [threat] = &threats[..] {
@@ -284,7 +291,10 @@ impl View {
             }
         }
         let unplaced = world.unplaced_monsters();
-        if unplaced > 0 {
+        // On the ground of a region, BN drops what a map extra crowds out without a word.
+        let region =
+            game.region_kind() != crt_core::overmap::RegionKind::Valley && world.elevation() == 0;
+        if unplaced > 0 && !region {
             labels.push(self.paint(AMBER, format!("{} {unplaced}", tr("미배치", "Unplaced"))));
         }
         labels
@@ -354,7 +364,7 @@ impl View {
             }
         }
         if let Some(needs) = world.needs() {
-            lines.extend(self.needs_inventory(needs, width));
+            lines.extend(self.needs_inventory(needs, world, width));
         }
         let mut carried = world
             .instances()

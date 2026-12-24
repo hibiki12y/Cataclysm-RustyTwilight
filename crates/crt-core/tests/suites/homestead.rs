@@ -1,6 +1,8 @@
 //! Life after the first days: residents, missions, trade, homesteads, zones and vehicles.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../barter.rs"]
+mod barter;
 #[path = "../building.rs"]
 mod building;
 #[path = "../community.rs"]
@@ -9,8 +11,26 @@ mod community;
 mod deconstruct;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../forage.rs"]
+mod forage;
+#[path = "../locks.rs"]
+mod locks;
+#[path = "../loot_sorting.rs"]
+mod loot_sorting;
+#[path = "../metal_cutting.rs"]
+mod metal_cutting;
+#[path = "../nested_moves.rs"]
+mod nested_moves;
 #[path = "../settlement.rs"]
 mod settlement;
+#[path = "../vehicle_access.rs"]
+mod vehicle_access;
+#[path = "../vehicle_generators.rs"]
+mod vehicle_generators;
+#[path = "../vehicle_loot.rs"]
+mod vehicle_loot;
+#[path = "../vehicle_noise.rs"]
+mod vehicle_noise;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]
@@ -21,5 +41,7 @@ mod vehicle_towing;
 mod vehicle_turrets;
 #[path = "../vehicles.rs"]
 mod vehicles;
+#[path = "../worksite.rs"]
+mod worksite;
 #[path = "../zones.rs"]
 mod zones;

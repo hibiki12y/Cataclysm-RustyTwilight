@@ -167,8 +167,10 @@ impl World<'_> {
             volume = volume.saturating_add(d.folded_ml);
             if let Some(id) = &part.fuel {
                 let fuel = self.map.catalog().item_definition(id)?;
-                mass =
-                    mass.saturating_add(fuel.weight_for(1).saturating_mul(u64::from(part.charges)));
+                let each = super::generators::charges_per_item(id);
+                mass = mass.saturating_add(
+                    fuel.weight_for(1).saturating_mul(u64::from(part.charges)) / each,
+                );
             }
         }
         Some((mass, volume.max(1)))

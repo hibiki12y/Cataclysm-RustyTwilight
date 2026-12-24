@@ -5,11 +5,16 @@ pub(crate) mod events;
 use super::{ModInfo, ScriptsChanged};
 use crate::{fingerprint::Fingerprint, world::STATS, Catalog};
 use anyhow::{ensure, Context, Result};
+use events::registry;
 use mlua::{
     ChunkMode, Error, Function, HookTriggers, Lua, LuaOptions, StdLib, Table, UserData,
     UserDataMethods, Value,
 };
-use std::{cell::Cell, collections::BTreeSet, io::Read};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+};
 
 const SCRIPT_SIZE: usize = 1024 * 1024;
 const MAX_MODS: usize = 32;
@@ -19,6 +24,8 @@ const MAX_SPEED_BONUS: i16 = 1000;
 #[derive(Clone, Debug)]
 struct Program {
     hooks: BTreeSet<String>,
+    /// Priority and origin of each function, for the order over all mods.
+    entries: BTreeMap<String, Vec<registry::Entry>>,
     iuse: BTreeSet<String>,
     ai: BTreeSet<String>,
     id: String,
@@ -111,12 +118,7 @@ impl Catalog {
             }
             program.iuse = events::item_actions(&lua)?;
             program.ai = events::validate_ai(&lua, self, &mut claimed, program.drone_mod())?;
-            for &name in events::HOOKS {
-                let hooks: Table = checked(lua.named_registry_value(name))?;
-                if hooks.raw_len() != 0 {
-                    program.hooks.insert(name.into());
-                }
-            }
+            checked(program.register(&lua))?;
             ensure!(
                 !program
                     .hooks
@@ -223,10 +225,22 @@ impl Program {
         Ok(Self {
             id: info.id.clone(),
             hooks: BTreeSet::new(),
+            entries: BTreeMap::new(),
             iuse: BTreeSet::new(),
             ai: BTreeSet::new(),
             scripts,
         })
+    }
+    /// Keep what the startup scripts registered.
+    fn register(&mut self, lua: &Lua) -> mlua::Result<()> {
+        for hook in events::HOOKS {
+            let entries = registry::entries(lua, hook.name)?;
+            if !entries.is_empty() {
+                self.hooks.insert(hook.name.into());
+                self.entries.insert(hook.name.into(), entries);
+            }
+        }
+        Ok(())
     }
     fn start(&self) -> Result<Lua> {
         let lua = checked(sandbox(&self.id))?;
@@ -236,10 +250,12 @@ impl Program {
         }
         if self.rpg() {
             events::rpg::start(&lua, self)?;
+            checked(registry::sync(&lua))?;
             return Ok(lua);
         }
         if self.drone_mod() {
             events::drones::start(&lua, self)?;
+            checked(registry::sync(&lua))?;
             return Ok(lua);
         }
         if self.callback_test() {
@@ -270,11 +286,13 @@ impl Program {
                 checked(events::prepare_ui(&lua))?;
                 events::item_actions(&lua)?;
             }
+            checked(lua.set_named_registry_value("crt.hook_phase", registry::phase(name)))?;
             checked(
                 lua.load(text)
                     .set_mode(ChunkMode::Text)
                     .set_name(format!("{}/{}", self.id, name))
-                    .exec(),
+                    .exec()
+                    .and_then(|()| registry::sync(&lua)),
             )
             .with_context(|| format!("{}/{}", self.id, name))?;
         }
@@ -362,14 +380,17 @@ impl UserData for Character {
     }
 }
 
+/// Call the hooks of one mod, in the order of their priority.
 fn dispatch<'a>(lua: &'a Lua, name: &str, params: Table<'a>) -> mlua::Result<()> {
     let hooks: Table = lua.named_registry_value(name)?;
-    let count = hooks.raw_len();
-    for index in 1..=count {
-        let hook: Function = hooks.raw_get(index)?;
+    // A hook that adds hooks does not change this run.
+    let hooks = hooks
+        .sequence_values::<Function>()
+        .collect::<mlua::Result<Vec<_>>>()?;
+    for hook in hooks {
         hook.call::<_, ()>(params.clone())?;
     }
-    Ok(())
+    registry::sync(lua)
 }
 
 fn sandbox(id: &str) -> mlua::Result<Lua> {
@@ -442,22 +463,7 @@ fn sandbox(id: &str) -> mlua::Result<Lua> {
             game.raw_set(key, table)?;
         }
         events::install(&lua)?;
-        for &hook in events::HOOKS {
-            lua.set_named_registry_value(hook, lua.create_table()?)?;
-        }
-        game.raw_set(
-            "add_hook",
-            lua.create_function(|lua, (name, hook): (String, Function)| {
-                if !events::HOOKS.contains(&name.as_str()) {
-                    return Err(Error::runtime(format!("unsupported Lua hook {name}")));
-                }
-                let hooks: Table = lua.named_registry_value(&name)?;
-                if hooks.raw_len() >= MAX_HOOKS {
-                    return Err(Error::runtime("too many Lua hooks"));
-                }
-                hooks.raw_push(hook)
-            })?,
-        )?;
+        registry::install(&lua, &game)?;
         lua.set_named_registry_value("crt.conditions", lua.create_table()?)?;
         game.raw_set(
             "add_lua_condition",

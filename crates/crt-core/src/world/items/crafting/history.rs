@@ -2,8 +2,10 @@
 //! charge-counted output may merge with another stack, so BN skips it.
 use super::{own_state::OwnState, World};
 use crate::{
+    character::StartingItem,
     crafting::{Consumption, Recipe, RecipeCatalog, Usage},
-    Item, Point,
+    world::{gates, Marks},
+    Catalog, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,20 @@ pub(super) struct Part {
 }
 
 impl Part {
+    /// The poison and flags that this ingredient can hand to a product. BN
+    /// asks its own flags and those of its type.
+    pub(super) fn taint(&self, data: &Catalog) -> (i32, Marks) {
+        let (poison, mut marks) = self
+            .own
+            .as_ref()
+            .map_or_else(Default::default, |own| own.taint());
+        if let Some(def) = data.item_definition(&self.kind) {
+            marks.hidden_poison |= def.flags.contains("HIDDEN_POISON");
+            marks.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
+        }
+        (poison, marks)
+    }
+
     pub(super) fn plain(kind: String, count: u32) -> Self {
         Self {
             kind,
@@ -52,6 +68,85 @@ impl Part {
             own: None,
         }
     }
+    /// Whether the records that this part and its own parts name are kept.
+    pub(super) fn sound_media(&self, w: &World) -> bool {
+        let own = self.own.as_ref().and_then(|own| own.medium_origin());
+        let mut prior = self.prior.iter().flat_map(|h| h.parts.iter().flatten());
+        own.map_or(true, |origin| w.keeps_records(origin)) && prior.all(|p| p.sound_media(w))
+    }
+
+    /// Take `count` charges of this stack as a part of their own.
+    pub(super) fn split(&mut self, count: u32) -> Self {
+        self.count -= count;
+        Self {
+            count,
+            ..self.clone()
+        }
+    }
+    /// The parts that one row of an unfinished item stands for. None when a
+    /// job cannot hold the row: it has something inside it, or a state that
+    /// an ingredient may not have.
+    pub(super) fn from_gear(world: &World<'_>, gear: &StartingItem) -> Option<Vec<Self>> {
+        let empty = gear.container.is_none()
+            && gear.contents.is_empty()
+            && gear.ammo.is_none()
+            && gear.magazine.is_none()
+            && gear.gun_mods.is_empty()
+            && gear.mission_uid.is_none();
+        let plain_state = gear.native.as_ref().map_or(true, |s| {
+            s.conjured.is_none()
+                && s.fuse.is_none()
+                && s.magazine.is_none()
+                && s.corpse.is_none()
+                && s.craft.is_none()
+                && s.running.is_none()
+        });
+        if !empty || !plain_state || gear.count == 0 {
+            return None;
+        }
+        let data = world.map().catalog();
+        let kind = data.item_kind(&gear.id)?;
+        let def = data.definition_for_item(kind)?;
+        let spoils = data.food_stats(kind).is_some_and(|s| s.spoils_seconds > 0);
+        let mut part = Self::plain(gear.id.clone(), 1);
+        part.age_seconds = (spoils && world.ingredient_age_enabled())
+            .then(|| u64::from(gear.rot_seconds.unwrap_or(0)));
+        part.own = OwnState::of_gear(gear);
+        if !def.count_by_charges {
+            part.damage = gear.damage.unwrap_or(0).min(world.damage_limit(kind));
+            part.charges = gear.charges.and_then(|n| match def.battery {
+                Some(cell) => Some(n.min(cell.capacity)),
+                None => (def.tool_capacity > 0).then(|| n.min(def.tool_capacity)),
+            });
+            part.alterations = gear
+                .alterations
+                .filter(|&a| world.valid_alterations(kind, part.damage, a));
+        }
+        // Before the copies, so that a refused state is not copied first.
+        if let Some(own) = &part.own {
+            own.validate(world, kind, part.charges).ok()?;
+        }
+        let mut parts = Vec::new();
+        if def.count_by_charges {
+            let each = gear
+                .charges
+                .unwrap_or(u32::from(def.default_charges.max(1)));
+            let mut left = gear.count.checked_mul(each).filter(|&n| n > 0)?;
+            while left > 0 {
+                let count = left.min(u32::from(u16::MAX));
+                parts.push(Self {
+                    count,
+                    ..part.clone()
+                });
+                left -= count;
+            }
+        } else {
+            let copies = u16::try_from(gear.count).ok()?;
+            parts.resize(usize::from(copies), part);
+        }
+        Some(parts)
+    }
+
     pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
         let start = ids.len();
         world.make_aged_product(
@@ -112,7 +207,16 @@ impl Part {
         let lifetime = data
             .food_stats(kind)
             .map(|s| s.spoils_seconds)
-            .filter(|&seconds| seconds > 0 && w.ingredient_age_enabled());
+            .filter(|&seconds| seconds > 0 && w.ingredient_age_enabled())
+            // An unfinished item of BN can hold rotten food. A clamp would
+            // make it fresh again when it comes back.
+            .map(|seconds| {
+                if w.in_wave(gates::B_CRAFT_IN_PROGRESS_RESUME) {
+                    i32::MAX as u64
+                } else {
+                    seconds
+                }
+            });
         for part in group {
             ensure!(
                 match (lifetime, part.age_seconds) {
@@ -126,7 +230,11 @@ impl Part {
                 part.kind == first.kind
                     && part.recoverable == first.recoverable
                     && part.count > 0
-                    && if def.count_by_charges {
+                    && if def.count_by_charges
+                        && !(def.stackable
+                            && part.count == 1
+                            && w.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                    {
                         part.count <= u32::from(u16::MAX)
                             && part.damage == 0
                             && part.charges.is_none()
@@ -198,6 +306,36 @@ impl History {
             Part::validate_group(group, w, recipes, depth + 1)?;
         }
         Ok(())
+    }
+
+    /// The inputs as BN stores them: a whole object, or one stack for all
+    /// charges of a component group. `UNRECOVERABLE` inputs are included.
+    pub(super) fn pieces(&self, w: &World) -> Vec<Vec<Part>> {
+        let mut pieces = Vec::new();
+        for group in &self.parts {
+            let stacked = group.first().is_some_and(|p| {
+                w.map()
+                    .catalog()
+                    .item_definition(&p.kind)
+                    .is_some_and(|d| d.count_by_charges)
+            });
+            if stacked {
+                pieces.push(group.clone());
+            } else {
+                pieces.extend(group.iter().map(|p| vec![p.clone()]));
+            }
+        }
+        pieces
+    }
+
+    /// Every input kind of this craft and of the crafts inside it.
+    pub(super) fn kinds<'a>(&'a self, names: &mut Vec<&'a str>) {
+        for part in self.parts.iter().flatten() {
+            names.push(&part.kind);
+            if let Some(prior) = &part.prior {
+                prior.kinds(names);
+            }
+        }
     }
 
     pub(super) fn recoverable(&self, w: &World) -> Vec<Part> {
@@ -301,7 +439,25 @@ impl World<'_> {
         part.recoverable = used.recoverable;
         part.age_seconds = self.ingredient_rot(used).map(|rot| rot.seconds);
         // Liquids never come back.
-        part.own = self.own_state(used.id).filter(|_| !def.liquid);
+        part.own = if def.liquid {
+            // Only the hidden flags of a liquid pass on.
+            OwnState::of_taint(self.taint_of(used.id))
+                .filter(|_| self.in_wave(crate::world::gates::B_TAINTED_FOOD))
+        } else {
+            self.own_state(used.id)
+        };
+        // BN keeps the wear of a stack that stays one object, such as a stick.
+        let worn_stack = def.stackable
+            && used.count == 1
+            && self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS);
+        if worn_stack {
+            let (_, source) = self
+                .items
+                .batch(used.id)
+                .context("missing physical input")?;
+            part.damage = source.damage;
+            part.alterations = self.items.alterations.get(&used.id).copied();
+        }
         if !def.count_by_charges {
             let (_, source) = self
                 .items

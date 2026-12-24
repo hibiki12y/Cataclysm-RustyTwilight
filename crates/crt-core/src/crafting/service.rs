@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemWork {
     Dismantle,
@@ -37,6 +37,9 @@ pub struct WorkReport {
     /// What taking the item apart taught about its recipe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lesson: Option<super::Lesson>,
+    /// A firearm repair by a kit, which has no `repair` chance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gun_repair: Option<super::GunRepairResult>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -202,6 +205,12 @@ pub(crate) struct RepairChoice<'a> {
 }
 
 impl RecipeCatalog {
+    /// Whether a repair with this tool can take this many moves.
+    pub(crate) fn repair_takes(&self, tool: &str, moves: u32) -> bool {
+        let actors = self.tools.repairs.get(tool);
+        actors.is_some_and(|actors| actors.iter().any(|a| a.moves == moves))
+    }
+
     /// The original item override wins over the easiest recipe. Only when
     /// neither exists does BN consult the repairs_like item.
     pub fn repair_base<'a>(&'a self, id: &'a str) -> &'a str {

@@ -241,6 +241,7 @@ impl<'a> World<'a> {
                 continue;
             }
             let at = m.position;
+            let attacker = crate::Combatant::Monster(m.kind.id().to_owned());
             let distance = |p: Point| at.x.abs_diff(p.x).max(at.y.abs_diff(p.y));
             let threat = self
                 .zombies
@@ -259,7 +260,8 @@ impl<'a> World<'a> {
                     let stats = m.stats;
                     if stats.melee_dice > 0 && stats.melee_dice_sides > 0 {
                         let damage = self.roll_melee_dice(stats);
-                        self.hurt_monster(enemy, damage);
+                        let by = self.culprit(&attacker);
+                        self.land_blow(enemy, by, |world| world.hurt_monster(enemy, damage));
                     }
                 }
                 continue;

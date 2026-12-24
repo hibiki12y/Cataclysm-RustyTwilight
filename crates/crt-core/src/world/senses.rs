@@ -4,6 +4,7 @@
 
 mod creatures;
 mod field;
+mod footfalls;
 mod hearing;
 mod passages;
 mod passive;
@@ -49,8 +50,19 @@ struct Noise {
     position: Point,
     volume: u8,
     at: u64,
+    /// The faction of the monster that made it, for the mood of those that
+    /// hear it. Only written with those rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maker: Option<String>,
     #[serde(skip)]
     field: Arc<Field>,
+}
+
+/// A noise as one square heard it.
+pub(super) struct Heard {
+    pub volume: u8,
+    pub emitted: u8,
+    pub maker: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -59,6 +71,9 @@ struct Trace {
     memory: BTreeMap<u32, char>,
     trail: BTreeMap<u32, u64>,
     sounds: Vec<Noise>,
+    /// Steps and doors of monsters that the survivor heard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<footfalls::Footfall>,
 }
 
 #[derive(Clone, Debug)]
@@ -438,11 +453,16 @@ impl World<'_> {
     }
 
     fn daylight(&self) -> u8 {
-        self.senses.as_ref().map_or(100, |s| {
+        self.sky_light().max(1.) as u8
+    }
+
+    /// BN `natural_light_level` above ground, before it is cut for sight.
+    pub(in crate::world) fn sky_light(&self) -> f32 {
+        self.senses.as_ref().map_or(100., |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
             let sky = self.lightning_glow().map_or(sky, |glow| sky.max(glow));
             let light = sky + self.weather().map_or(0., |w| f32::from(w.light_modifier));
-            self.event_light(light).max(1.) as u8
+            self.event_light(light)
         })
     }
 
@@ -514,7 +534,8 @@ impl World<'_> {
     }
 
     pub fn sound_at(&self, p: Point) -> u8 {
-        self.senses
+        let sound = self
+            .senses
             .as_ref()
             .and_then(|s| s.heard(p, self.elapsed_moves))
             .map_or(0, |(v, _)| {
@@ -523,7 +544,13 @@ impl World<'_> {
                 } else {
                     v
                 }
-            })
+            });
+        // A footfall already went through the survivor's ears.
+        if p == self.player {
+            sound.max(self.loudest_footfall())
+        } else {
+            sound
+        }
     }
 
     fn scaled_scent(&self, raw: u8) -> u8 {
@@ -553,7 +580,47 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The noises that began in this span of moves and reached the square.
+    pub(super) fn heard_between(&self, p: Point, from: u64, to: u64) -> Vec<Heard> {
+        let Some(s) = &self.senses else {
+            return Vec::new();
+        };
+        s.here
+            .sounds
+            .iter()
+            .filter(|n| n.at >= from && n.at < to)
+            .filter_map(|n| {
+                Some(Heard {
+                    volume: *n.field.get(&p)?,
+                    emitted: n.volume,
+                    maker: n.maker.clone(),
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
+        self.record_noise(position, volume, at, None);
+    }
+
+    /// A noise that a monster of this kind made, for the mood of those that
+    /// hear it.
+    pub(super) fn monster_noise(
+        &mut self,
+        kind: crate::ZombieKind<'_>,
+        position: Point,
+        volume: u8,
+        at: u64,
+    ) {
+        let maker = self
+            .mood_enabled()
+            .then(|| self.monster_definition(kind))
+            .flatten()
+            .map(|d| d.default_faction.clone());
+        self.record_noise(position, volume, at, maker);
+    }
+
+    fn record_noise(&mut self, position: Point, volume: u8, at: u64, maker: Option<String>) {
         let Some(s) = &mut self.senses else { return };
         let volume = volume.saturating_sub(
             self.environment
@@ -565,14 +632,16 @@ impl World<'_> {
             return;
         }
         let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
+        let bedside = field.get(&self.player).copied().unwrap_or(0);
         s.here.record(Noise {
             position,
             volume,
             at,
+            maker: maker.clone(),
             field: Arc::clone(&field),
         });
         if s.layered && volume > passages::STAIR_LOSS {
-            self.pass_sound(&field, at);
+            self.pass_sound(&field, at, maker.as_deref());
         }
         if volume >= 110 {
             self.signal_hordes(position, volume, at);
@@ -580,6 +649,7 @@ impl World<'_> {
         if volume >= 95 && self.advanced_tactics_enabled() {
             self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
         }
+        self.noise_at_bed(bedside, at);
     }
 
     pub(super) fn leave_scent(&mut self) {
@@ -771,6 +841,55 @@ impl World<'_> {
             && !self.has_spell_effect("invisibility")
             && !self.bionic_active("bio_cloak")
             && self.sees_actor_at(actor, self.player, self.survivor_visibility(), now)
+    }
+
+    /// What a resident sees: a neighbour always, else by the light on the
+    /// square, as far as the weather and the view allow. A blinded one sees
+    /// only neighbours.
+    pub(super) fn resident_sees(&self, id: u32, target: Point) -> bool {
+        let Some(npc) = self.npc(id) else {
+            return false;
+        };
+        let pos = npc.position;
+        let d = distance(pos, target);
+        if d <= 1 {
+            return true;
+        }
+        if self.blind_resident(npc) || d > VIEW {
+            return false;
+        }
+        let survivor = target == self.player;
+        if survivor
+            && (self.native_invisible_at(self.elapsed_moves) != 0
+                || self.has_spell_effect("invisibility")
+                || self.bionic_active("bio_cloak"))
+        {
+            return false;
+        }
+        let visibility = if survivor && self.rpg_traits_enabled() {
+            self.survivor_visibility()
+        } else {
+            100
+        };
+        let light = self.senses.as_ref().map_or(100, |s| {
+            s.light(
+                &self.map,
+                target,
+                self.ambient_light(),
+                self.environment.as_ref(),
+                self.fleet.as_ref().map(|f| &f.sight),
+                &self.sight(),
+            )
+            .min(100)
+        });
+        let range = u32::from(2 + u16::from(light) * (VIEW - 2) / 100) * visibility / 100;
+        let penalty = self.weather().map_or(1., |w| w.sight_penalty);
+        (d <= 2 || f32::from(d) * penalty <= range as f32)
+            && self.sees(pos, target)
+            && self
+                .environment
+                .as_ref()
+                .map_or(true, |e| e.unobscured(&self.map, pos, target))
     }
 
     /// Use the light on the target square. Only the survivor has a

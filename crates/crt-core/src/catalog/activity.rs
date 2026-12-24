@@ -1,7 +1,7 @@
 //! What BN's `activity_type` records say about a timed job: how it is
 //! interrupted and, with `complex_moves`, what makes it faster or slower.
 //! The loader follows `activity_type::load`. Members that no rule of CRT
-//! reads are left out: `bench` and `max_assistants` among them.
+//! reads are left out: `max_assistants` among them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +36,8 @@ pub(crate) struct ActivityRule {
 /// crafting, is empty: the activity names its own needs.
 #[derive(Debug, Default)]
 pub(crate) struct PaceRule {
+    /// The load of a workbench slows the work, see `World::best_bench`.
+    pub bench: bool,
     pub speed: bool,
     pub light: bool,
     pub morale: bool,
@@ -90,6 +92,7 @@ fn read(row: &Value) -> Result<ActivityRule> {
     let pace = match row.get("complex_moves") {
         None => None,
         Some(moves) => Some(PaceRule {
+            bench: flag(moves, "bench", false),
             speed: flag(moves, "speed", false),
             light: flag(moves, "light", false),
             morale: flag(moves, "morale", false),

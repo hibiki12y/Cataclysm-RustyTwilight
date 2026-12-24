@@ -71,6 +71,7 @@ impl World<'_> {
             let enemy = self.zombies[i].position;
             if at.x.abs_diff(enemy.x).max(at.y.abs_diff(enemy.y)) <= 1 {
                 let stats = ally.melee_stats();
+                let attacker = crate::Combatant::Monster(ally.kind.id().to_owned());
                 if !self.zombies[index].spend(u32::from(stats.attack_cost).max(1)) {
                     return false;
                 }
@@ -78,15 +79,18 @@ impl World<'_> {
                     self.ally_strike(index, i, now);
                 } else {
                     let damage = self.roll_melee_dice(stats);
-                    if temporary {
-                        self.apply_monster_hit(
-                            i,
-                            u32::from(damage),
-                            super::death::KillCredit::Other,
-                        );
-                    } else {
-                        self.hurt_monster(i, damage);
-                    }
+                    let by = self.culprit(&attacker);
+                    self.land_blow(i, by, |world| {
+                        if temporary {
+                            world.apply_monster_hit(
+                                i,
+                                u32::from(damage),
+                                super::death::KillCredit::Other,
+                            )
+                        } else {
+                            world.hurt_monster(i, damage)
+                        }
+                    });
                 }
                 return true;
             }
@@ -117,8 +121,7 @@ impl World<'_> {
                 if !self.zombies[index].spend(cost) {
                     return false;
                 }
-                self.zombies[index].position = next;
-                self.on_monster_trap(index, now);
+                self.arrive_monster(index, next, now);
                 return true;
             }
         }

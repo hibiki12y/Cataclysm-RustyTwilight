@@ -7,6 +7,7 @@ mod disabling_ammo;
 mod explosion;
 pub(in crate::world) use explosion::{BlastQueue, Contact, Frame};
 mod flash;
+pub use flash::BombSource;
 pub(super) mod flight;
 mod imported;
 mod incendiaries;
@@ -212,6 +213,9 @@ impl World<'_> {
 
     /// Only throw-activated tools use a fuse. Explosive cartridges detonate on firing.
     pub fn explosion_stats(&self, item: Item) -> Option<ExplosionStats> {
+        if let Some(tool) = self.payload_tool(item) {
+            return Some(tool.preview());
+        }
         if self.robot_pulses_enabled() {
             if let Some(tool) = self.map.catalog().pulse_tool(item) {
                 return Some(tool.preview());

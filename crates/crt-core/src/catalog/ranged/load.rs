@@ -119,6 +119,7 @@ pub(in crate::catalog) struct Items {
     /// None stands for gas, a flash and other effects that CRT lacks.
     pub(super) timed: BTreeMap<Item, Option<ExplosionStats>>,
     pub(super) pulses: super::pulses::Pulses,
+    pub(super) payloads: super::payloads::Payloads,
     pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
     pub(super) fiery_rounds: BTreeSet<Item>,
     /// What sets each item off, until the item loader has its materials.
@@ -505,6 +506,14 @@ impl Items {
                 }
             }
             "TOOL" => {
+                self.payloads.follow(item, data);
+                if let Some(action) = super::payloads::explosion_action(data) {
+                    let blast = ExplosionStats::read(&action["explosion"])
+                        .ok()
+                        .flatten()
+                        .or_else(|| ExplosionStats::legacy(&action["explosion"]));
+                    self.payloads.add(item, def, action, blast);
+                }
                 let action = &data["use_action"];
                 if action["type"] == "explosion" {
                     let pressure = ExplosionStats::read(&action["explosion"])?;
@@ -641,6 +650,7 @@ impl Items {
     }
 
     pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>) {
+        self.payloads.finish(kinds);
         for (item, id, fuse) in self.transforms.drain(..) {
             let Some(&active) = kinds.get(&id) else {
                 continue;
