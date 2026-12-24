@@ -293,6 +293,7 @@ impl View {
         } else {
             match world.consume_preview(id) {
                 Outcome::Spoiled => tr("섭취 불가", "Spoiled").into(),
+                Outcome::Dirty => tr("흙투성이", "Dirty").into(),
                 Outcome::MealRefused(refusal) => {
                     let (ko, en) = refusal_words(refusal);
                     tr(ko, en).into()

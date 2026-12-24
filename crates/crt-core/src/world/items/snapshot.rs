@@ -59,6 +59,8 @@ struct Object {
     liquid: Option<(u64, String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     water_poison: Option<u8>,
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    water_marks: crate::Marks,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charges: Option<u32>,
     #[serde(
@@ -458,6 +460,7 @@ impl World<'_> {
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
             water_poison: batch.contents.map(|s| s.poison).filter(|&n| n > 0),
+            water_marks: batch.contents.map(|s| s.marks).unwrap_or_default(),
             liquid: batch
                 .contents
                 .map(|l| (l.id, self.item_id(l.kind).to_owned(), l.charges)),
@@ -604,12 +607,21 @@ impl World<'_> {
         if let Some(n) = obj.water_poison {
             ensure!(
                 self.water_sources_enabled()
-                    && obj.liquid.as_ref().is_some_and(|(_, name, _)| (1
-                        ..=super::max_water_poison(name))
-                        .contains(&n)),
+                    && obj
+                        .liquid
+                        .as_ref()
+                        .is_some_and(|(_, name, _)| (1..=super::max_water_poison(name))
+                            .contains(&n)
+                            || n > 0 && self.in_wave(crate::world::gates::B_TAINTED_FOOD)),
                 "invalid water contamination"
             );
         }
+        ensure!(
+            (obj.water_marks.is_none() || obj.liquid.is_some())
+                && (obj.water_marks.is_none() && !obj.native.as_ref().is_some_and(|s| s.tainted())
+                    || self.in_wave(crate::world::gates::B_TAINTED_FOOD)),
+            "invalid taint"
+        );
         if let Some((id, name, charges)) = &obj.liquid {
             let host = def.context("missing container")?;
             let slot = host.container.context("liquid without a container")?;
@@ -634,6 +646,7 @@ impl World<'_> {
                 kind: liquid,
                 charges: *charges,
                 poison: obj.water_poison.unwrap_or(0),
+                marks: obj.water_marks,
             });
         }
         if batch.born_at < 0 {

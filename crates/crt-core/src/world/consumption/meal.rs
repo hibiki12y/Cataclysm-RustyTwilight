@@ -353,6 +353,7 @@ impl World<'_> {
             freshness: food.freshness,
             age_seconds: food.age_seconds,
             poison: 0,
+            marks: Default::default(),
         };
         let (taste, plan) = self.plan(&serving, false)?;
         let eaten_serving = self.diet_serving(serving);
@@ -385,7 +386,7 @@ impl World<'_> {
     /// BN `will_eat` for a resident: whether one refuses this serving. `has`
     /// and `traits` are the mutations of the resident. `room` is the energy
     /// and thirst that the body still takes.
-    pub(in crate::world) fn resident_refuses(
+    pub(in crate::world) fn diet_refuses(
         &self,
         serving: &Serving,
         traits: &[&crate::Mutation],

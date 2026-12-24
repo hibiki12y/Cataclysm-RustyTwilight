@@ -341,8 +341,12 @@ impl World<'_> {
                 if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
                     return;
                 }
-                let damage = self.roll_melee_dice(stats);
-                self.hurt_npc(id, damage);
+                if self.residents_defend() {
+                    self.strike_resident(index, id, now);
+                } else {
+                    let damage = self.roll_melee_dice(stats);
+                    self.hurt_npc(id, damage);
+                }
                 self.start_retreat(slot, now);
                 continue;
             }

@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 3,
+ "merged_waves": 4,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -11838,7 +11838,7 @@
   },
   "npc-defense": {
    "title": "주민이 공격받을 때의 회피, 부위 방어구와 출혈",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N07"

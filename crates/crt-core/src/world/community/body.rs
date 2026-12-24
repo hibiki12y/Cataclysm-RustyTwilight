@@ -19,7 +19,7 @@ use std::{
 };
 
 /// The body parts of BN in the order of its numbers, and the whole body.
-const PARTS: [&str; 13] = [
+pub(super) const PARTS: [&str; 13] = [
     "torso", "head", "eyes", "mouth", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r",
     "foot_l", "foot_r", "num_bp",
 ];
@@ -308,13 +308,13 @@ impl Parts {
 }
 
 impl Affliction {
-    fn age(&self, now: u64) -> u64 {
+    pub(super) fn age(&self, now: u64) -> u64 {
         now.saturating_sub(self.start) / u64::from(MOVES_PER_TURN)
     }
 
     /// BN removes an effect in the turn after its count reached zero, also a
     /// permanent one that starts there.
-    fn lasts(&self, now: u64) -> bool {
+    pub(super) fn lasts(&self, now: u64) -> bool {
         (self.permanent && self.seconds > 0) || self.age(now) <= u64::from(self.seconds)
     }
 
@@ -423,6 +423,8 @@ pub(super) const PROFILE: Feature = Feature {
 };
 
 /// Nothing here changes but the health of the parts and the effects that end.
+/// Where residents defend, a fight also gives parts to who had none, and
+/// starts, adds to and counts down bleeding.
 fn check(case: &Case<'_, '_>) -> Result<()> {
     let (npc, now) = (case.npc, case.world.elapsed_moves);
     let saved = npc.profile();
@@ -438,6 +440,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             .retain(|a| !cured.is_some_and(|c| c.contains(&(a.id.clone(), a.part.clone()))));
         p.remaining(now)
     });
+    let fought = case.world.residents_defend() && npc.alive();
     let valid = match (saved, &expected) {
         (None, None) => true,
         (Some(saved), Some(start)) => {
@@ -451,10 +454,16 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                             .all(|(a, b)| a.1.max == b.1.max)
                         && npc.hp == parts.vital(npc.max_hp())
                 }
-                _ => false,
+                (Some(parts), None) => fought && new_parts(parts, npc),
+                (None, Some(_)) => false,
+            };
+            let effects = if fought {
+                same_effects(saved, start, now)
+            } else {
+                saved.afflictions == start.afflictions
             };
             health
-                && saved.afflictions == start.afflictions
+                && effects
                 && saved.implants == start.implants
                 && saved.power == start.power
                 && saved.mutations == start.mutations
@@ -463,10 +472,69 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 && saved.restock == start.restock
                 && saved.errand == start.errand
         }
+        // A fight made this profile: parts and maybe bleeding.
+        (Some(saved), None) if fought => {
+            let empty = Profile {
+                parts: saved.parts.clone(),
+                afflictions: saved.afflictions.clone(),
+                ..Profile::default()
+            };
+            saved.parts.as_ref().is_some_and(|p| new_parts(p, npc))
+                && *saved == empty
+                && same_effects(saved, &Profile::default(), now)
+        }
         _ => false,
     };
     ensure!(valid, "invalid resident profile");
     Ok(())
+}
+
+/// Parts that a blow gave to a resident who had one number of health.
+fn new_parts(parts: &Parts, npc: &Npc) -> bool {
+    parts.valid()
+        && parts.iter().all(|(_, p)| p.max == npc.max_hp())
+        && npc.hp == parts.vital(npc.max_hp())
+}
+
+/// All effects but bleeding are those of the start. A bleed of the start stays
+/// until its end with at least its level; a new one is on a main part.
+fn same_effects(saved: &Profile, start: &Profile, now: u64) -> bool {
+    let turn = u64::from(MOVES_PER_TURN);
+    let other = |p: &Profile| -> Vec<Affliction> {
+        let others = p.afflictions.iter().filter(|a| a.id != "bleed");
+        others.cloned().collect()
+    };
+    let bleeding = |p: &'_ Profile| -> Vec<Affliction> {
+        let bleeds = p.afflictions.iter().filter(|a| a.id == "bleed");
+        bleeds.cloned().collect()
+    };
+    let (have, had) = (bleeding(saved), bleeding(start));
+    let end = |a: &Affliction| a.start / turn + u64::from(a.seconds);
+    other(saved) == other(start)
+        && saved
+            .afflictions
+            .windows(2)
+            .all(|a| (&a[0].id, &a[0].part) < (&a[1].id, &a[1].part))
+        && have.iter().all(|a| {
+            let first = had.iter().find(|b| b.part == a.part);
+            let level =
+                (1..=3).contains(&a.intensity) || first.is_some_and(|b| b.intensity == a.intensity);
+            let main = BodyPart::MAIN.iter().any(|p| p.id() == a.part);
+            (main || first.is_some())
+                && level
+                && (a.seconds <= i32::MAX as u32 || first.is_some_and(|b| a.seconds <= b.seconds))
+                && a.start <= now
+                && a.lasts(now)
+                && (!a.permanent || first.is_some_and(|b| b.permanent))
+        })
+        && had.iter().all(|b| {
+            have.iter().any(|a| {
+                a.part == b.part
+                    && a.permanent == b.permanent
+                    && a.intensity >= b.intensity.min(3)
+                    && (a.permanent && a.seconds >= b.seconds || !a.permanent && end(a) >= end(b))
+            })
+        })
 }
 
 impl World<'_> {
@@ -486,6 +554,7 @@ impl World<'_> {
         }
         if !n.alive() {
             n.features.profile = None;
+            n.features.defense = None;
             self.release_resident_gear(id);
         } else {
             self.resident_harmed(id, part, damage);

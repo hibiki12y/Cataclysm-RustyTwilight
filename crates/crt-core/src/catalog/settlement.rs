@@ -16,6 +16,12 @@ pub struct Seed {
     pub byproducts: Vec<String>,
     pub spawn_seeds: bool,
     pub fruit_div: u16,
+    /// The hidden flags of the seed that its fruit and seeds keep.
+    #[serde(skip_serializing)]
+    pub inherit_flags: Vec<String>,
+    /// Whether they keep its poison.
+    #[serde(skip_serializing)]
+    pub inherit_poison: bool,
 }
 
 impl Seed {
@@ -65,6 +71,17 @@ impl Seed {
                 .or_else(|| base.map(|base| base.spawn_seeds))
                 .unwrap_or(true),
             fruit_div,
+            inherit_flags: match v.get("harvest_inherit_flags") {
+                None => base.map_or_else(Vec::new, |base| base.inherit_flags.clone()),
+                Some(list) => {
+                    serde_json::from_value(list.clone()).context("invalid inherited seed flags")?
+                }
+            },
+            inherit_poison: v
+                .get("harvest_inherit_poison")
+                .and_then(Value::as_bool)
+                .or_else(|| base.map(|base| base.inherit_poison))
+                .unwrap_or(false),
         })
     }
 }

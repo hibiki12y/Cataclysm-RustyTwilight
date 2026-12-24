@@ -4,8 +4,8 @@ use super::{own_state::OwnState, World};
 use crate::{
     character::StartingItem,
     crafting::{Consumption, Recipe, RecipeCatalog, Usage},
-    world::gates,
-    Item, Point,
+    world::{gates, Marks},
+    Catalog, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,20 @@ pub(super) struct Part {
 }
 
 impl Part {
+    /// The poison and flags that this ingredient can hand to a product. BN
+    /// asks its own flags and those of its type.
+    pub(super) fn taint(&self, data: &Catalog) -> (i32, Marks) {
+        let (poison, mut marks) = self
+            .own
+            .as_ref()
+            .map_or_else(Default::default, |own| own.taint());
+        if let Some(def) = data.item_definition(&self.kind) {
+            marks.hidden_poison |= def.flags.contains("HIDDEN_POISON");
+            marks.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
+        }
+        (poison, marks)
+    }
+
     pub(super) fn plain(kind: String, count: u32) -> Self {
         Self {
             kind,
@@ -425,7 +439,13 @@ impl World<'_> {
         part.recoverable = used.recoverable;
         part.age_seconds = self.ingredient_rot(used).map(|rot| rot.seconds);
         // Liquids never come back.
-        part.own = self.own_state(used.id).filter(|_| !def.liquid);
+        part.own = if def.liquid {
+            // Only the hidden flags of a liquid pass on.
+            OwnState::of_taint(self.taint_of(used.id))
+                .filter(|_| self.in_wave(crate::world::gates::B_TAINTED_FOOD))
+        } else {
+            self.own_state(used.id)
+        };
         // BN keeps the wear of a stack that stays one object, such as a stick.
         let worn_stack = def.stackable
             && used.count == 1

@@ -408,3 +408,95 @@ fn care_part_priority_and_dressing_spoilage() {
     assert_eq!(row.left(false, w.elapsed_moves), None);
     assert_eq!(row.left(true, w.elapsed_moves), Some(64_800));
 }
+
+/// What: a resident refuses dirty or poisoned carried meals while still
+/// eating a clean one. Why: BN `b-tainted-food` forbids residents from taking
+/// dirty or poisoned food. How: taint one carried ration as dirty and another
+/// as poisoned, verify neither is chosen, then confirm a clean ration is eaten.
+#[test]
+fn a_resident_refuses_dirty_and_poisoned_meals() {
+    let mut w = camp(Some(Wave::CURRENT));
+    let dirty = w.place_single_by_id(at(0, 0), "ration").unwrap();
+    w.set_taint(
+        dirty,
+        0,
+        crate::world::items::Marks {
+            dirty: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    w.store_cargo(dirty).unwrap();
+    let poisoned = w.place_single_by_id(at(0, 0), "ration").unwrap();
+    w.set_taint(poisoned, 2, crate::world::items::Marks::default())
+        .unwrap();
+    w.store_cargo(poisoned).unwrap();
+    let id = w.spawn_npc("cook", at(5, 1)).unwrap();
+    let npc_mut = w.npc_mut(id);
+    npc_mut.stock.clear();
+    npc_mut.duty = Duty::Follow;
+    npc_mut.gear = Some(NpcGear {
+        carried: vec![dirty, poisoned],
+        ..NpcGear::default()
+    });
+    npc_mut.needs.stored_kcal = 14_000;
+    npc_mut.needs.thirst = 200;
+    pass(&mut w, 300);
+    assert_eq!(npc(&w, id).gear.as_ref().unwrap().carried.len(), 2);
+
+    let clean = w.place_single_by_id(at(0, 0), "ration").unwrap();
+    w.store_cargo(clean).unwrap();
+    w.npc_mut(id).gear.as_mut().unwrap().carried.push(clean);
+    w.npc_mut(id).needs.stored_kcal = 14_000;
+    w.npc_mut(id).needs.thirst = 200;
+    pass(&mut w, 300);
+    let left = &npc(&w, id).gear.as_ref().unwrap().carried;
+    assert_eq!(left, &vec![dirty, poisoned]);
+}
+
+/// What: a slanted vehicle wall blocks adjacent `can_walk` and `way_to`, so
+/// a resident never treats the wall-separated tile as directly reachable.
+/// Why: returning `Some(at)` at distance 1 across a `vehicle_wall` would make
+/// `look_after` loop on `Turn::Done`. How: place a rotated two-board vehicle
+/// and check `can_walk` and `way_to` across its slanted wall.
+#[test]
+fn a_vehicle_wall_blocks_adjacent_can_walk_and_way_to() {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[
+            "..............",
+            "..............",
+            "..............",
+            ".............."
+        ],
+        "fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(&data().0).unwrap(), at(0, 3)).unwrap();
+    w.enable_community(&data().1).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let cars = VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"f","item":"coin","location":"structure",
+                "symbol":"+","durability":100,"flags":["MOUNTABLE","INITIAL_PART"]},
+            {"type":"vehicle_part","id":"board","item":"coin","location":"center",
+                "symbol":"+","durability":100,"flags":["OBSTACLE"]},
+            {"type":"vehicle_part","id":"seat","item":"coin","location":"center",
+                "symbol":"#","durability":100,"flags":["SEAT","BOARDABLE"]},
+            {"type":"vehicle","id":"wall","name":"wall","parts":[
+                {"x":0,"y":0,"parts":["f","board"]},
+                {"x":1,"y":0,"parts":["f","board"]},
+                {"x":1,"y":1,"parts":["f","seat"]}
+            ]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    w.enable_vehicles(&cars, Calendar::default()).unwrap();
+    w.spawn_vehicle("wall", at(5, 1), crate::Direction::SouthEast, 0)
+        .unwrap();
+    let (near, far) = (at(5, 2), at(6, 1));
+    assert!(w.vehicle_wall(near, far));
+    assert!(!w.can_walk(near, far));
+    assert_ne!(w.way_to(near, far), Some(far));
+    assert_ne!(w.way_to(near, far), Some(near));
+}

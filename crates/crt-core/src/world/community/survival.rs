@@ -542,36 +542,38 @@ impl<'a> World<'a> {
     }
 
     fn can_walk(&self, from: Point, to: Point) -> bool {
-        distance(from, to) <= 1
-            || self
-                .map
-                .route_with(
-                    from,
-                    to,
-                    self.distance,
-                    MOVES_PER_TURN,
-                    None,
-                    self.in_wave(gates::W_LOCKS),
-                    |cost, _| cost,
-                    (&self.vehicle_decks(Walker::Npc), &|a, b| {
-                        self.vehicle_wall(a, b)
-                    }),
-                )
-                .is_some()
+        if distance(from, to) <= 1 {
+            return !self.vehicle_wall(from, to);
+        }
+        self.map
+            .route_with(
+                from,
+                to,
+                self.distance,
+                MOVES_PER_TURN,
+                None,
+                self.in_wave(gates::W_LOCKS),
+                |cost, _| cost,
+                (&self.vehicle_decks(Walker::Npc), &|a, b| {
+                    self.vehicle_wall(a, b)
+                }),
+            )
+            .is_some()
     }
 
     /// The square to walk to for something on `at`: `at` or a neighbor of it.
     fn way_to(&self, from: Point, at: Point) -> Option<Point> {
-        if distance(from, at) <= 1 {
+        if distance(from, at) <= 1 && !self.vehicle_wall(from, at) {
             return Some(at);
         }
         std::iter::once(at)
             .chain(
                 crate::Direction::ALL
                     .into_iter()
-                    .filter_map(|d| at.neighbor(d)),
+                    .filter_map(|d| at.neighbor(d))
+                    .filter(|&p| !self.vehicle_wall(p, at)),
             )
-            .find(|&p| self.can_walk(from, p))
+            .find(|&p| p != from && self.can_walk(from, p))
     }
 
     /// Care for itself, then for the survivor, then for allies.
@@ -732,13 +734,15 @@ impl<'a> World<'a> {
         let food = self.food_for_npc(id);
         let mut points = 0;
         if let Some(food) = food {
+            let (poison, _) = self.taint_of(id);
             let serving = crate::world::consumption::Serving {
                 item: Some(id),
                 kind: food.kind,
                 stats: food.stats,
                 freshness: food.freshness,
                 age_seconds: food.age_seconds,
-                poison: 0,
+                poison: poison.clamp(0, i32::from(u8::MAX)) as u8,
+                marks: self.marks_of(id, food.kind),
             };
             let missing = npc.needs.healthy_kcal - npc.needs.stored_kcal;
             let value = rules::food_worth(
@@ -1257,6 +1261,7 @@ impl<'a> World<'a> {
                     freshness: Freshness::Stable,
                     age_seconds: 0,
                     poison: 0,
+                    marks: Default::default(),
                 };
                 Some((serving, None))
             }
@@ -1272,13 +1277,15 @@ impl<'a> World<'a> {
                     crate::FoodStorage::Ambient.at(20., false)
                 };
                 let food = self.cargo_food(id, temperature)?;
+                let (poison, _) = self.taint_of(id);
                 let serving = crate::world::consumption::Serving {
                     item: Some(id),
                     kind: food.kind,
                     stats: food.stats,
                     freshness: food.freshness,
                     age_seconds: food.age_seconds,
-                    poison: 0,
+                    poison: poison.clamp(0, i32::from(u8::MAX)) as u8,
+                    marks: self.marks_of(id, food.kind),
                 };
                 Some((serving, Some(food)))
             }
@@ -1291,7 +1298,8 @@ impl<'a> World<'a> {
             needs.healthy_kcal - needs.stored_kcal - needs.stomach_kcal,
             needs.thirst,
         );
-        self.resident_refuses(serving, &self.resident_mutations(npc), room)
+        serving.item.is_some_and(|id| self.resident_refuses(id))
+            || self.diet_refuses(serving, &self.resident_mutations(npc), room)
     }
 
     /// BN `consume_food`: the serving with the highest rating.
@@ -1402,7 +1410,7 @@ impl<'a> World<'a> {
     }
 
     /// `Character::regen` for one tick.
-    fn recover(&mut self, id: u32, now: u64, slept: bool) {
+    fn recover_tick(&mut self, id: u32, now: u64, slept: bool) {
         self.recover_pain(id, now);
         let npc = self.npc(id).expect("resident");
         let rate = self.map.catalog().resident_healing_rate();
@@ -1547,7 +1555,7 @@ impl<'a> World<'a> {
             if n.needs.death.is_some() {
                 return self.hurt_npc(id, u16::MAX);
             }
-            self.recover(id, now, slept);
+            self.recover_tick(id, now, slept);
             if !self.npc(id).expect("resident").alive() {
                 return;
             }

@@ -124,6 +124,9 @@ pub struct Mutation {
     pub power: Option<MutationPower>,
     #[serde(skip)]
     pub(crate) limits: MutationLimits,
+    /// BN `bleed_resist`: residents with it never start to bleed.
+    #[serde(skip)]
+    pub(crate) bleed_resist: bool,
     #[serde(skip)]
     pub non_thresh: bool,
     #[serde(skip)]
@@ -292,6 +295,7 @@ pub(super) fn resolve(
         branch.food_parasite_immune =
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
         branch.diet = super::DietTraits::read(food_enchantments);
+        branch.bleed_resist = row["bleed_resist"].as_u64().unwrap_or(0) > 0;
         #[cfg(feature = "lua")]
         {
             branch.perks = perks::Perks::read(&row)?;
