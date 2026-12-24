@@ -12,12 +12,22 @@ use serde::{Deserialize, Serialize};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
+/// Target locked by an ongoing gun aim, omitted from `GunClock` when idle.
+/// Vehicles skip aiming per BN `gun_actor::call` (`mattack_actors.cpp:752`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AimTarget {
+    Resident(u32),
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GunClock {
     ready_at: u64,
     aimed_until: u64,
     pub(in crate::world) disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<AimTarget>,
 }
 
 impl GunClock {
@@ -28,24 +38,29 @@ impl GunClock {
             ready_at: u64::from(cooldown.min(u32::from(gun.cooldown))) * SECOND,
             aimed_until: u64::from(aim.min(u32::from(gun.aim.duration))) * SECOND,
             disabled: !enabled,
+            target: None,
         }
     }
 
-    fn start(&mut self, gun: &Firearm, now: u64, aiming: bool) {
+    fn start(&mut self, gun: &Firearm, now: u64, aiming: bool, target: Option<AimTarget>) {
         self.ready_at = now.saturating_add(u64::from(gun.cooldown) * SECOND);
         let limit = now.saturating_add(u64::from(gun.aim.duration) * SECOND);
         self.aimed_until = if aiming {
+            self.target = target;
             limit
         } else if self.aimed_until > now {
             let end = self
                 .aimed_until
                 .saturating_add_signed(i64::from(gun.aim.extend) * i64::from(MOVES_PER_TURN));
             if end > now {
+                self.target = target;
                 end.min(limit)
             } else {
+                self.target = None;
                 0
             }
         } else {
+            self.target = None;
             0
         };
     }
@@ -63,6 +78,7 @@ impl GunClock {
     fn after_carriers(&self, source: &Self, held: u64) -> bool {
         let fits = |live: u64, old: u64| live >= old && live - old <= held;
         self.disabled == source.disabled
+            && self.target == source.target
             && fits(self.ready_at, source.ready_at)
             && fits(self.aimed_until, source.aimed_until)
     }
@@ -74,7 +90,10 @@ impl GunClock {
     pub(super) fn valid(&self, gun: &Firearm, now: u64) -> bool {
         self.ready_at <= now.saturating_add(u64::from(gun.cooldown) * SECOND)
             && self.aimed_until <= now.saturating_add(u64::from(gun.aim.duration) * SECOND)
-            && (self.aimed_until == 0 || gun.aim.player || gun.aim.monster)
+            && (self.aimed_until == 0 || gun.aim.player || gun.aim.monster || gun.aim.npc)
+            && self.target.map_or(true, |AimTarget::Resident(id)| {
+                self.aimed_until > 0 && gun.aim.npc && id > 0
+            })
     }
 }
 
@@ -96,6 +115,7 @@ impl Monster<'_> {
     pub(super) fn lose_gun_target(&mut self) {
         self.timers.guns.retain(|_, clock| {
             clock.aimed_until = 0;
+            clock.target = None;
             *clock != GunClock::default()
         });
     }
@@ -119,6 +139,23 @@ impl<'a> World<'a> {
         let mut hash = data.monster_guns()?.rules;
         if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
             hash = data.cover_hash(hash)?;
+        }
+        if self.in_wave(crate::world::gates::COMBAT_GUN_TARGETS) {
+            let mut extra = crate::fingerprint::Fingerprint::new();
+            extra.record(&hash)?;
+            for def in data.monster_definitions() {
+                for gun in data.monster_guns()?.for_kind(&def.id) {
+                    if gun.aim.npc || gun.target_moving_vehicles {
+                        extra.record(&(
+                            &def.id,
+                            &gun.id,
+                            gun.aim.npc,
+                            gun.target_moving_vehicles,
+                        ))?;
+                    }
+                }
+            }
+            hash = extra.finish();
         }
         self.tactics.as_mut().expect("weapon attacks").gun_rules = Some(hash);
         Ok(())
@@ -217,6 +254,8 @@ impl<'a> World<'a> {
             ensure!(
                 *clock != GunClock::default()
                     && clock.valid(gun, now)
+                    && (clock.target.is_none()
+                        || self.in_wave(crate::world::gates::COMBAT_GUN_TARGETS))
                     && clock.disabled
                         == native
                             .and_then(|n| n.guns.get(id))
