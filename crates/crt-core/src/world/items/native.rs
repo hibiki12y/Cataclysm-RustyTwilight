@@ -382,7 +382,15 @@ impl World<'_> {
                 && (!s.heats_food && s.heated.is_none()
                     || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                 && (s.radio_channel.is_none()
-                    || self.in_wave(super::super::gates::ITEMS_RADIO_CONTROL))),
+                    || self.in_wave(super::super::gates::ITEMS_RADIO_CONTROL))
+                && (s.clothing_mods.is_empty()
+                    || (self.in_wave(crate::world::gates::ITEMS_CLOTHING_MODS)
+                        && s.clothing_mods.iter().all(|flag| self
+                            .map
+                            .catalog()
+                            .clothing_mods()
+                            .iter()
+                            .any(|m| m.flag == *flag))))),
             "invalid item state"
         );
         if let Some(state) = state.as_ref().filter(|s| s.craft.is_some()) {

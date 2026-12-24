@@ -155,6 +155,9 @@ pub struct NativeItemState {
     /// Faults of a gun or gunmod that `GunCondition` cannot hold.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub faults: std::collections::BTreeSet<String>,
+    /// Installed BN `clothing_mod` flags on this garment (`items-clothing-mods`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub clothing_mods: BTreeSet<String>,
     /// The work inside an item of type `craft`.
     #[serde(
         default,
@@ -297,6 +300,8 @@ impl NativeItemState {
     pub const MAX_BYTES: usize = 1 << 20;
     /// BN fits one; Lua, debug mode or an edited save can hold more.
     pub const MAX_TOOLMODS: usize = 16;
+    /// Maximum number of clothing mods permitted on a single garment.
+    pub const MAX_CLOTHING_MODS: usize = 16;
 
     /// The state, or None when it holds nothing.
     pub fn nonempty(self) -> Option<Self> {
@@ -320,6 +325,11 @@ impl NativeItemState {
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)
             && self.vars.keys().all(|name| !name.is_empty())
             && self.toolmods.len() <= Self::MAX_TOOLMODS
+            && self.clothing_mods.len() <= Self::MAX_CLOTHING_MODS
+            && self
+                .clothing_mods
+                .iter()
+                .all(|id| !id.is_empty() && !id.chars().any(char::is_control))
             && self
                 .toolmods
                 .iter()
