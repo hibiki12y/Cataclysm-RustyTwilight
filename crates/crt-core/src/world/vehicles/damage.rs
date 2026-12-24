@@ -203,6 +203,7 @@ impl World<'_> {
             self.settle_broken_fuel(&broken);
             settled.push(broken);
         }
+        self.breakage().waiting.clear();
         self.breakage().settling = false;
         settled
     }
@@ -525,6 +526,11 @@ impl World<'_> {
             None => self.crash_vehicle(&mut v, &data, part, amount),
         }
         *self.vehicle_mut(vehicle) = v;
+        if let Some(kind) = kind {
+            if self.vehicle(vehicle).is_some_and(|v| v.parts[part].hp > 0) {
+                self.try_explode_surviving_fuel(vehicle, part, kind);
+            }
+        }
         if self.blast_damage_enabled() {
             self.spill_broken_cargo(vehicle, &before, contact);
         }

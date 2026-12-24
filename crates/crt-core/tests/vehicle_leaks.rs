@@ -1,11 +1,12 @@
 //! Integration tests for `veh-fuel-leak` (`V17`): broken liquid fuel tanks
 //! leak onto passable neighboring tiles conserving total charges, explode
-//! through the common `BlastQueue` path with BN's heat/cold probability and
-//! power formula, and bound chained explosions by vehicle part count.
+//! through the common `BlastQueue::push_fuel` path with BN's heat/cold
+//! probability, fiery fire spawning, `copy-from` inheritance, surviving-tank
+//! heat hits, and chained explosions bounded by vehicle part count.
 
 use crt_core::{
-    vehicles::VehicleCatalog, Calendar, Catalog, DamageType, Direction::East, MapSpec, Point,
-    Survivor, Wave, World,
+    vehicles::VehicleCatalog, Calendar, Catalog, DamageType, Direction::East, FieldKind, MapSpec,
+    Point, Survivor, Wave, World,
 };
 use serde_json::json;
 use std::sync::OnceLock;
@@ -28,9 +29,8 @@ fn items() -> &'static Catalog {
                 "fuel":{"energy":45,"explosion_data":{"chance_hot":1,"chance_cold":1000,"factor":1.0,"fiery":true,"size_factor":0.1}}
             },
             {
-                "type":"AMMO","id":"diesel","name":"diesel","phase":"liquid",
-                "volume":"250 ml","weight":"200 g","count":250,"stack_size":250,"ammo_type":"diesel",
-                "fuel":{"energy":45,"explosion_data":{"chance_hot":20,"chance_cold":1000,"factor":0.2,"fiery":false,"size_factor":0.1}}
+                "type":"AMMO","id":"denat_gas","name":"denatured gas","copy-from":"gasoline",
+                "ammo_type":"gasoline"
             },
             {
                 "type":"AMMO","id":"volatile","name":"volatile","phase":"liquid",
@@ -55,6 +55,12 @@ fn fleet_data() -> VehicleCatalog {
                 "type":"vehicle","id":"single",
                 "parts":[
                     {"x":0,"y":0,"parts":["frame",{"part":"tank","fuel":"gasoline"}]}
+                ]
+            },
+            {
+                "type":"vehicle","id":"copied",
+                "parts":[
+                    {"x":0,"y":0,"parts":["frame",{"part":"tank","fuel":"denat_gas"}]}
                 ]
             },
             {
@@ -92,6 +98,8 @@ fn world(wave: Wave) -> World<'static> {
     w.enable_combat().unwrap();
     w.enable_ranged().unwrap();
     w.enable_senses(Calendar::default()).unwrap();
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
     w.enable_vehicles(&fleet_data(), Calendar::default())
         .unwrap();
     w
@@ -110,6 +118,13 @@ fn count_ground_fuel(w: &World<'_>, fuel_id: &str) -> u32 {
         }
     }
     total
+}
+
+fn has_fire_near(w: &World<'_>, center: Point) -> bool {
+    (center.y.saturating_sub(2)..=(center.y + 2).min(w.map().height() - 1)).any(|y| {
+        (center.x.saturating_sub(2)..=(center.x + 2).min(w.map().width() - 1))
+            .any(|x| w.field_at(p(x, y), FieldKind::Fire) > 0)
+    })
 }
 
 /// Breaking a liquid fuel tank leaks every remaining charge onto passable
@@ -139,24 +154,53 @@ fn broken_liquid_tank_leaks_and_conserves_total_charges() {
     assert_eq!(count_ground_fuel(&old, "gasoline"), 0);
 }
 
-/// Heat damage uses `chance_hot` (1 -> guaranteed explosion for `gasoline`),
-/// whereas cold damage uses `chance_cold` (1000), and chained explosions across
-/// multiple tanks stay strictly bounded by total vehicle part count.
+/// Heat damage uses `chance_hot` (1 -> guaranteed fiery explosion spawning
+/// `FieldKind::Fire`) including on surviving tanks hit below threshold and
+/// fuels inheriting `explosion_data` via `copy-from`; cold damage uses
+/// `chance_cold` (1000). Chained tanks stay bounded by vehicle part count.
 #[test]
-fn heat_explosion_and_chained_tanks_stay_bounded() {
+fn heat_explosion_fiery_surviving_copy_from_and_chained_tanks() {
+    // 1. Fiery heat explosion on broken gasoline tank spawns Fire.
     let mut w = world(Wave::CURRENT);
     let id = w.spawn_vehicle("single", p(4, 3), East, 50).unwrap();
     let before_sound = w.sound_at(p(4, 3));
     let broken = w.damage_vehicle_part(id, 1, DamageType::Heat, 500).unwrap();
     assert_eq!(broken.len(), 1);
-    // Blast was queued through BlastQueue and emitted explosion noise.
     assert!(w.sound_at(p(4, 3)) > before_sound);
+    assert!(has_fire_near(&w, p(4, 3)));
 
+    // 2. Low Heat hit below damage threshold on a surviving tank still triggers explode_fuel.
+    let mut low_heat = world(Wave::CURRENT);
+    let lid = low_heat.spawn_vehicle("single", p(4, 3), East, 50).unwrap();
+    low_heat
+        .damage_vehicle_part(lid, 1, DamageType::Heat, 1)
+        .unwrap();
+    assert_eq!(low_heat.vehicle(lid).unwrap().parts[1].hp, 0);
+    assert_eq!(low_heat.vehicle(lid).unwrap().parts[1].charges, 0);
+    assert!(has_fire_near(&low_heat, p(4, 3)));
+
+    // 3. `copy-from` fuel inherits `explosion_data`.
+    let mut copied = world(Wave::CURRENT);
+    let cid = copied.spawn_vehicle("copied", p(4, 3), East, 50).unwrap();
+    copied
+        .damage_vehicle_part(cid, 1, DamageType::Heat, 500)
+        .unwrap();
+    assert!(has_fire_near(&copied, p(4, 3)));
+
+    // 4. Cold/Bash hit on gasoline (chance_cold = 1000) does not spawn fire.
+    let mut cold = world(Wave::CURRENT);
+    let bid = cold.spawn_vehicle("single", p(4, 3), East, 50).unwrap();
+    cold.damage_vehicle_part(bid, 1, DamageType::Bash, 500)
+        .unwrap();
+    assert!(!has_fire_near(&cold, p(4, 3)));
+
+    // 5. Chained volatile tanks stay strictly bounded by total part count.
     let mut chained = world(Wave::CURRENT);
     let tid = chained.spawn_vehicle("triple", p(4, 3), East, 50).unwrap();
     let part_count = chained.vehicle(tid).unwrap().parts.len();
     let settled = chained
         .damage_vehicle_part(tid, 1, DamageType::Heat, 500)
         .unwrap();
-    assert!(settled.len() <= part_count);
+    assert!(!settled.is_empty() && settled.len() <= part_count);
+    assert!(has_fire_near(&chained, p(4, 3)));
 }
