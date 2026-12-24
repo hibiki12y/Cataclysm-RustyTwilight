@@ -2,7 +2,7 @@
 //! and their list are in `world::items::uses` of the core.
 use crate::messages::Message;
 use anyhow::{bail, Context, Result};
-use crt_core::{combat_tool_needs_square, ItemUse};
+use crt_core::{combat_tool_needs_square, Direction, ItemUse};
 
 use super::{
     panels::{Deed, PanelDef, Said, Step},
@@ -66,6 +66,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if action.action == "deploy_furn" {
         return deploy(game, item, deed);
+    }
+    if action.action == "deploy_tent" {
+        return put_up(game, item, deed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
@@ -159,6 +162,59 @@ fn deploy(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         "You set up the furniture.",
     ));
     Ok(Step::Changed)
+}
+
+/// Put up a tent. The chosen adjacent square gets its door.
+fn put_up(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    use Direction::*;
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => return Ok(Step::Square { from: here }),
+        _ => bail!("no such action"),
+    };
+    let toward = [
+        North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest,
+    ]
+    .into_iter()
+    .find(|&dir| here.neighbor(dir) == Some(at))
+    .context("choose an adjacent square")
+    .and_then(|dir| world.deploy_tent(item, dir));
+    toward.map_err(|refused| Said(tent_refusal(&refused.to_string())))?;
+    game.tell(Message::new(
+        Tone::Good,
+        "텐트를 쳤습니다. 가운데에서 다시 접습니다.",
+        "The tent is up. Pack it at its center.",
+    ));
+    Ok(Step::Changed)
+}
+
+fn tent_refusal(reason: &str) -> Message {
+    let (ko, en) = match reason {
+        "empty the item first" => ("먼저 안을 비우세요.", "Empty it first."),
+        "terrain is not suitable for a tent" => (
+            "그쪽 바닥에는 텐트를 칠 수 없습니다.",
+            "The ground there does not suit a tent.",
+        ),
+        "there is already furniture there" => (
+            "텐트 칠 자리에 가구가 있습니다.",
+            "Furniture is in the way of the tent.",
+        ),
+        "vehicle is in the way" => (
+            "텐트 칠 자리에 차량이 있습니다.",
+            "A vehicle is in the way of the tent.",
+        ),
+        "creature is in the way" => (
+            "텐트 칠 자리에 누가 있습니다.",
+            "Someone is in the way of the tent.",
+        ),
+        _ => (
+            "그쪽에는 텐트를 칠 수 없습니다.",
+            "You cannot put up the tent there.",
+        ),
+    };
+    Message::new(Tone::Plain, ko, en)
 }
 
 fn deploy_refusal(reason: &str) -> Message {

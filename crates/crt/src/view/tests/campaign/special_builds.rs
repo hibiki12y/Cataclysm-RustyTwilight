@@ -67,7 +67,7 @@ const WEST: Point = Point { x: 64, y: 65 };
 
 /// A campaign from a BN save, which can be saved and loaded: the survivor on a
 /// floor with `terrain` (and maybe `furniture` and items) on the square west.
-fn imported(
+pub(super) fn imported(
     terrain: &str,
     furniture: Option<&str>,
     ground: &[serde_json::Value],

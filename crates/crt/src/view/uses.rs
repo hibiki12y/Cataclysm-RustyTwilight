@@ -53,6 +53,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Open cover", "덮개 열기"),
     ("Pull pin", "안전핀 뽑기"),
     ("Put in the lenses", "렌즈 끼기"),
+    ("Put up", "텐트 치기"),
     ("Raise", "올리기"),
     ("Release pheromones", "페로몬 분사"),
     ("Retract", "줄이기"),

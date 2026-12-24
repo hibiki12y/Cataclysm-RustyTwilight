@@ -176,7 +176,7 @@ const RULES: &[Rule] = &[
     Rule {
         action: "deploy_tent",
         wave: gates::ITEMS_DEPLOYABLES,
-        label: "Set up tent",
+        label: "Put up",
     },
     Rule {
         action: "HOTPLATE",
@@ -559,7 +559,7 @@ impl<'a> World<'a> {
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else if action.action == "unfold_vehicle" {
                         self.unfold_denial(item).err()
-                    } else if action.action == "deploy_furn" {
+                    } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
                         // It needs a square, so only the rider is asked here.
                         self.is_riding().then_some(UseDenial::Mounted)
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
