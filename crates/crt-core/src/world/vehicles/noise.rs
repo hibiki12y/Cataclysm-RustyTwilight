@@ -473,6 +473,7 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
         let v = world.vehicle(id).expect("checked").clone();
         for offset in playing(&v, &data, Speaker::Stereo) {
             world.sound_mount(&v, offset, STEREO_VOLUME, now * second);
+            world.hear_music(0, super::super::recreation::STEREO_MORALE_CAP);
         }
         // One roll of BN for all chimes of a vehicle.
         let chiming = world

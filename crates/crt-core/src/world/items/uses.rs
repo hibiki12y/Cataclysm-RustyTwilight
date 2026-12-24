@@ -243,6 +243,31 @@ const RULES: &[Rule] = &[
         wave: gates::MISC_INSTRUMENTS_CAMERA,
         label: "Take a photo",
     },
+    Rule {
+        action: "PLAY_GAME",
+        wave: gates::SM_RECREATION,
+        label: "Play a game",
+    },
+    Rule {
+        action: "PORTABLE_GAME",
+        wave: gates::SM_RECREATION,
+        label: "Play a video game",
+    },
+    Rule {
+        action: "musical_instrument",
+        wave: gates::SM_RECREATION,
+        label: "Play music",
+    },
+    Rule {
+        action: "MP3_ON",
+        wave: gates::SM_RECREATION,
+        label: "Use music player",
+    },
+    Rule {
+        action: "MEDITATE",
+        wave: gates::SM_RECREATION,
+        label: "Meditate",
+    },
 ];
 
 /// One line of the use menu.
@@ -488,6 +513,15 @@ impl<'a> World<'a> {
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
+                    } else if matches!(
+                        action.action.as_str(),
+                        "PLAY_GAME"
+                            | "PORTABLE_GAME"
+                            | "musical_instrument"
+                            | "MP3_ON"
+                            | "MEDITATE"
+                    ) {
+                        None
                     } else {
                         self.attempt(item, action)?.err()
                     };

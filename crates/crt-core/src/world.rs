@@ -1233,7 +1233,7 @@ impl<'a> World<'a> {
         result
     }
 
-    fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
+    pub(super) fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
         self.advance_action_clock(result, cost, elapsed, load, false);
     }
 

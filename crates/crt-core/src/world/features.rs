@@ -32,4 +32,5 @@ subsystems! {
     last_dream: super::dreams::LastDream,
     smoke: super::consumption::Smoke,
     translocators: super::translocation::Translocators,
+    recreation: super::recreation::Recreation,
 }
