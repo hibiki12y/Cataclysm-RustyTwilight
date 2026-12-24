@@ -464,6 +464,7 @@ fn sandbox(id: &str) -> mlua::Result<Lua> {
         }
         events::install(&lua)?;
         registry::install(&lua, &game)?;
+        events::install_tables(&lua, &game)?;
         lua.set_named_registry_value("crt.conditions", lua.create_table()?)?;
         game.raw_set(
             "add_lua_condition",

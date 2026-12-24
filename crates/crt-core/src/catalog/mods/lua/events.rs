@@ -33,6 +33,7 @@ mod storage;
 pub(super) use skills::prepare_ui;
 pub use skills::SkillDisplay;
 mod tables;
+pub(super) use tables::install as install_tables;
 pub(super) mod traps;
 mod weather;
 mod world;
