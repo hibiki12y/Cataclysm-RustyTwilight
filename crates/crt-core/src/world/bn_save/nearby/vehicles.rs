@@ -254,9 +254,7 @@ impl RawVehicle {
                     ensure!(contents.is_empty(), "multiple BN vehicle fuels");
                 }
             } else if !contents.is_empty() {
-                inventory
-                    .warnings
-                    .insert("Non-fuel internal vehicle part contents omitted.".into());
+                contents::read(&mut part, def, contents, inventory)?;
             }
             let on = p.enabled;
             if parts::read(&mut part, def, on, p.open, p.blood) {
@@ -324,10 +322,11 @@ impl Parked {
                     .all(|&i| i < self.parts.len())
                 && saved(self.origin)
                 && (1..=4096).contains(&self.parts.len())
-                && self
-                    .parts
-                    .iter()
-                    .all(|p| valid_id(&p.part) && p.fuel.as_deref().map_or(true, valid_id)),
+                && self.parts.iter().all(|p| {
+                    valid_id(&p.part)
+                        && p.fuel.as_deref().map_or(true, valid_id)
+                        && p.contents.iter().all(|c| valid_id(&c.id) && c.charges > 0)
+                }),
             "invalid BN vehicle"
         );
         Ok(())

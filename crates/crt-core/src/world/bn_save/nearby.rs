@@ -627,6 +627,9 @@ impl BnSave {
             carriers_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ANIMAL_CARRIER_IMPORT)),
+            vehicle_contents_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_CONTENTS)),
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,

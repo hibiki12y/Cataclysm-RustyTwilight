@@ -501,6 +501,8 @@ impl BnSave {
             turn,
             native_world,
             carriers_enabled: native_world && wave.reaches(super::gates::ANIMAL_CARRIER_IMPORT),
+            vehicle_contents_enabled: native_world
+                && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,

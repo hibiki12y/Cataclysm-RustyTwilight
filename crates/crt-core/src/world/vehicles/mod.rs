@@ -100,6 +100,14 @@ const MAX_PARTS: usize = 4096;
 /// start at one.
 const NO_PACKAGE: u64 = 0;
 
+/// Non-fuel internal content preserved from a BN vehicle part (`b-vehicle-contents`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PartContent {
+    pub id: String,
+    pub charges: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VehiclePart {
@@ -114,6 +122,8 @@ pub struct VehiclePart {
         skip_serializing_if = "Option::is_none"
     )]
     pub liquid: Option<TankLiquid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contents: Vec<PartContent>,
     #[serde(default, skip_serializing_if = "PartSystems::is_empty")]
     pub systems: PartSystems,
 }
@@ -218,8 +228,14 @@ impl VehiclePart {
             fuel: None,
             charges: 0,
             liquid: None,
+            contents: Vec::new(),
             systems: PartSystems::default(),
         }
+    }
+
+    /// Take every preserved non-fuel content item out once.
+    pub fn drain_contents(&mut self) -> Vec<PartContent> {
+        std::mem::take(&mut self.contents)
     }
 }
 
