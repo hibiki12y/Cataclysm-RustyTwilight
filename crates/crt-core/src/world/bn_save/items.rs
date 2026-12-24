@@ -73,6 +73,8 @@ pub(super) struct Inventory<'a> {
     pub(super) owner: Option<&'a str>,
     /// Whether this import targets `npc-combat-shooting` (reads BN `recoil`).
     pub(super) shooting: bool,
+    /// Whether `gates::ITEMS_IMPORT_STATE` allows reading `I20` item extras.
+    pub(super) import_state: bool,
     /// Active location/path while walking profile or ground items.
     pub(super) carrier_scope: Option<CarrierScope>,
     pub(super) carrier_path: Vec<usize>,
@@ -314,6 +316,9 @@ impl Inventory<'_> {
             return Ok(gear);
         }
         self.read_burnt(&row, &mut gear)?;
+        if self.import_state {
+            super::item_state::read_item_extras(row.raw, row.id, &mut gear)?;
+        }
         self.read_wear(&row, &mut gear)?;
         if row.unfinished() {
             // The counter is progress and the tags come from an ingredient:

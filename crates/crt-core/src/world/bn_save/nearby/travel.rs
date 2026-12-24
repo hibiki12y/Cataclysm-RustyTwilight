@@ -84,6 +84,7 @@ impl Candidate {
             keep_resident_gear: inv.keep_resident_gear,
             vehicle_contents_enabled: inv.vehicle_contents_enabled,
             active_tools_enabled: inv.active_tools_enabled,
+            import_state: inv.import_state,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,

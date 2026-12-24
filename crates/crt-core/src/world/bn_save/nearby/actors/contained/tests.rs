@@ -25,6 +25,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             keep_resident_gear: false,
             vehicle_contents_enabled: false,
             active_tools_enabled: false,
+            import_state: false,
             cataclysm: 0,
             turn: TURN,
             warnings: &mut Default::default(),

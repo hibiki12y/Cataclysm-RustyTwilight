@@ -260,16 +260,32 @@ impl World<'_> {
             report.skill = recipe.skill_used.clone();
             cap = recipe.difficulty;
             needs = recipe.requirements.reverse_tools();
-            for group in &recipe.requirements.components {
-                let Some(part) = group.iter().find(|part| {
-                    part.recoverable
-                        && data
-                            .item_definition(&part.id)
-                            .is_some_and(|d| !d.flags.contains("UNRECOVERABLE"))
-                }) else {
-                    continue;
-                };
-                results.push((part.id.as_str(), u32::try_from(part.count)?));
+            let imported = self
+                .in_wave(crate::world::gates::ITEMS_IMPORT_STATE)
+                .then(|| self.item_state(id))
+                .flatten()
+                .filter(|s| !s.components.is_empty());
+            if let Some(state) = imported {
+                for comp in &state.components {
+                    if let Some(def) = data
+                        .item_definition(&comp.id)
+                        .filter(|d| !d.flags.contains("UNRECOVERABLE"))
+                    {
+                        results.push((def.id.as_str(), comp.count));
+                    }
+                }
+            } else {
+                for group in &recipe.requirements.components {
+                    let Some(part) = group.iter().find(|part| {
+                        part.recoverable
+                            && data
+                                .item_definition(&part.id)
+                                .is_some_and(|d| !d.flags.contains("UNRECOVERABLE"))
+                    }) else {
+                        continue;
+                    };
+                    results.push((part.id.as_str(), u32::try_from(part.count)?));
+                }
             }
         } else if let Some(pages) = recipes.paper_pages(def) {
             results.push(("paper", pages));

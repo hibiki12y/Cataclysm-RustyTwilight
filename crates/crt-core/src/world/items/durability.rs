@@ -78,15 +78,25 @@ impl World<'_> {
         let max_damage = self.weapon_durability(batch.kind)?.max_damage;
         let damage = batch.damage;
         let level = crate::catalog::damage_level(damage, max_damage);
+        let mut bashing = if let Some(a) = self.instance_weapon_attack(id) {
+            a.bash(self.item_definition(batch.kind)?, level)
+        } else {
+            self.weapon_bashing(batch.kind, level)?
+        };
+        if self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE) {
+            if let Some(bash) = self
+                .item_state(id)
+                .and_then(|s| s.bonuses.as_ref())
+                .and_then(|b| b.melee_damage.get("bash").copied())
+            {
+                bashing = (i32::from(bashing) + bash).clamp(0, i32::from(u16::MAX)) as u16;
+            }
+        }
         Some(WeaponCondition {
             damage,
             max_damage,
             level,
-            bashing: if let Some(a) = self.instance_weapon_attack(id) {
-                a.bash(self.item_definition(batch.kind)?, level)
-            } else {
-                self.weapon_bashing(batch.kind, level)?
-            },
+            bashing,
         })
     }
 

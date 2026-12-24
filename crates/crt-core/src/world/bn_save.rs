@@ -604,6 +604,7 @@ impl BnSave {
             vehicle_contents_enabled: native_world
                 && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
             active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
+            import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,
