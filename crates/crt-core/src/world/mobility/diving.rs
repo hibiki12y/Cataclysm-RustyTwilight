@@ -117,7 +117,7 @@ impl World<'_> {
         let name = self.item_id(item.kind).to_owned();
         let active = name.ends_with("_on");
         if active {
-            let off_name = name.trim_end_matches("_on");
+            let off_name = name.strip_suffix("_on").ok_or(Outcome::Blocked)?;
             let off_kind = self
                 .map
                 .catalog()
@@ -167,9 +167,10 @@ impl World<'_> {
                     .instance(tank_id)
                     .map(|it| self.item_id(it.kind).to_owned());
                 if let Some(on_name) = name {
-                    let off_name = on_name.trim_end_matches("_on");
-                    if let Some(off_kind) = self.map.catalog().item_kind(off_name) {
-                        self.retype(tank_id, off_kind);
+                    if let Some(off_name) = on_name.strip_suffix("_on") {
+                        if let Some(off_kind) = self.map.catalog().item_kind(off_name) {
+                            self.retype(tank_id, off_kind);
+                        }
                     }
                 }
             }
@@ -201,6 +202,14 @@ impl World<'_> {
         trial
             .work(10 * MOVES_PER_TURN)
             .map_err(|_| Outcome::Blocked)?;
+        let add_painkiller = |trial: &mut World<'_>, delta: u16| {
+            if let Some(needs) = &mut trial.needs {
+                let symptoms = needs
+                    .effect_symptoms
+                    .get_or_insert_with(|| super::super::EffectSymptoms::new(trial.combat.0, 0, 0));
+                symptoms.painkiller = symptoms.painkiller.saturating_add(delta);
+            }
+        };
         let effect = if trial.end_effect("smoke", None).unwrap_or(false) {
             OxygenEffect::ClearedSmoke
         } else if trial.end_effect("teargas", None).unwrap_or(false) {
@@ -213,25 +222,13 @@ impl World<'_> {
                 if let Some(needs) = &mut trial.needs {
                     needs.stimulant = needs.stimulant.saturating_add(8);
                 }
-                if let Some(s) = &mut trial
-                    .needs
-                    .as_mut()
-                    .and_then(|n| n.effect_symptoms.as_mut())
-                {
-                    s.painkiller = s.painkiller.saturating_add(2);
-                }
+                add_painkiller(&mut trial, 2);
                 OxygenEffect::Stimulated
             } else {
                 OxygenEffect::PainkillerOnly
             }
         };
-        if let Some(s) = &mut trial
-            .needs
-            .as_mut()
-            .and_then(|n| n.effect_symptoms.as_mut())
-        {
-            s.painkiller = s.painkiller.saturating_add(2);
-        }
+        add_painkiller(&mut trial, 2);
         *self = trial;
         Ok(effect)
     }
@@ -269,10 +266,11 @@ mod tests {
         Catalog::from_json(&rows.to_string()).unwrap()
     }
 
-    fn setup(data: &Catalog, wave: Wave) -> World<'_> {
+    fn setup_on<'a>(data: &'a Catalog, wave: Wave, rows: Vec<&'static str>) -> World<'a> {
         let spec: MapSpec = serde_json::from_value(json!({
-            "rows": vec!["....."; 5],
+            "rows": rows,
             "fill_ter": "t_floor",
+            "terrain": { "~": "t_water_dp" },
         }))
         .unwrap();
         let mut w = World::new(spec.build(data).unwrap(), at(2, 2)).unwrap();
@@ -287,12 +285,17 @@ mod tests {
         w
     }
 
+    fn setup(data: &Catalog, wave: Wave) -> World<'_> {
+        setup_on(data, wave, vec!["....."; 5])
+    }
+
     /// Checks that a worn `DIVE_TANK` turns on, supplies breath while spending
     /// charges underwater, and reverts to off when empty.
     #[test]
     fn dive_tank_sustains_oxygen_and_reverts_when_empty() {
         let data = catalog();
-        let mut w = setup(&data, Wave::CURRENT);
+        let water_rows = vec![".....", ".....", "..~..", ".....", "....."];
+        let mut w = setup_on(&data, Wave::CURRENT, water_rows.clone());
         let tank = w.place_single_by_id(at(2, 3), "small_scuba_tank").unwrap();
         w.set_pack_charges(tank, 3);
         let picked = w.apply(Action::Pickup(tank));
@@ -310,9 +313,19 @@ mod tests {
         w.restore_underwater(5);
         assert_eq!(w.oxygen(), Some(5));
 
-        w.tick_dive_tanks();
-        assert_eq!(w.oxygen(), Some(25));
+        w.use_oxygen(1);
+        assert_eq!(w.oxygen(), Some(24));
         assert_eq!(w.item_charges(tank), 2);
+
+        // Snapshot/restore preserves active dive tank and underwater oxygen.
+        let snap = w.snapshot().unwrap();
+        let mut restored = setup_on(&data, Wave::CURRENT, water_rows);
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.active_dive_tank(), Some(tank));
+        assert_eq!(restored.oxygen(), Some(24));
+        assert_eq!(restored.item_charges(tank), 2);
 
         // Spend down to last charge -> turns off automatically.
         w.set_pack_charges(tank, 1);
@@ -324,6 +337,17 @@ mod tests {
             w.item_id(w.instance(tank).unwrap().kind),
             "small_scuba_tank"
         );
+
+        // Old wave refuses diving API calls.
+        let mut old = setup(&data, Wave::of_release("0.209.0").unwrap());
+        let old_tank = old
+            .place_single_by_id(at(2, 3), "small_scuba_tank")
+            .unwrap();
+        old.set_pack_charges(old_tank, 3);
+        let _ = old.apply(Action::Pickup(old_tank));
+        assert!(old.active_dive_tank().is_none());
+        assert_eq!(old.use_dive_tank(old_tank), Err(Outcome::Blocked));
+        assert_eq!(old.use_oxygen_bottle(old_tank), Err(Outcome::Blocked));
     }
 
     /// Checks `OXYGEN_BOTTLE` priority order (smoke > asthma > stim+painkiller)
@@ -366,15 +390,59 @@ mod tests {
             OxygenEffect::ClearedSmoke
         );
         assert_eq!(
+            w.needs
+                .as_ref()
+                .and_then(|n| n.effect_symptoms)
+                .map(|s| s.painkiller),
+            Some(2)
+        );
+        assert_eq!(
             w.use_oxygen_bottle(bottle).unwrap(),
             OxygenEffect::ClearedAsthma
+        );
+        assert_eq!(
+            w.needs
+                .as_ref()
+                .and_then(|n| n.effect_symptoms)
+                .map(|s| s.painkiller),
+            Some(4)
         );
         assert_eq!(
             w.use_oxygen_bottle(bottle).unwrap(),
             OxygenEffect::Stimulated
         );
         assert_eq!(w.needs.as_ref().unwrap().stimulant, 8);
-        assert_eq!(w.item_charges(bottle), 2);
+        assert_eq!(
+            w.needs
+                .as_ref()
+                .and_then(|n| n.effect_symptoms)
+                .map(|s| s.painkiller),
+            Some(8)
+        );
+        assert_eq!(
+            w.use_oxygen_bottle(bottle).unwrap(),
+            OxygenEffect::Stimulated
+        );
+        assert_eq!(w.needs.as_ref().unwrap().stimulant, 16);
+        assert_eq!(
+            w.needs
+                .as_ref()
+                .and_then(|n| n.effect_symptoms)
+                .map(|s| s.painkiller),
+            Some(12)
+        );
+        assert_eq!(
+            w.use_oxygen_bottle(bottle).unwrap(),
+            OxygenEffect::PainkillerOnly
+        );
+        assert_eq!(
+            w.needs
+                .as_ref()
+                .and_then(|n| n.effect_symptoms)
+                .map(|s| s.painkiller),
+            Some(14)
+        );
+        assert_eq!(w.item_charges(bottle), 0);
 
         // Import parsing clamps to 30 + 2 * str and rejects negative oxygen.
         let ok = underwater::read(&json!({"underwater": true, "oxygen": 999}), 8)

@@ -409,8 +409,14 @@ impl BnSave {
             .and_then(|d| d.mech_weapon.as_deref());
         let avatar = root["player"]["id"].as_i64();
         let climate = climate::read(&root["player"])?;
-        let raw_str = root["player"]["str_max"].as_i64().unwrap_or(8).clamp(1, 20) as u8;
-        let underwater = underwater::read(&root["player"], raw_str)?;
+        let raw_underwater = root["player"]
+            .get("underwater")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let raw_oxygen = root["player"]
+            .get("oxygen")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -427,6 +433,7 @@ impl BnSave {
             intelligence: ability(Ability::Intelligence, player.int_max)?,
             perception: ability(Ability::Perception, player.per_max)?,
         };
+        let underwater = underwater::read_for(raw_underwater, raw_oxygen, stats.strength)?;
         let mut warnings = BTreeSet::from([
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),

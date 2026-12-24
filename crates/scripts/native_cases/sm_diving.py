@@ -29,8 +29,8 @@ STAGES = (
 def verify(stage):
     data = json.loads(stage.slot.read_bytes())
     imported = data["game"]["compatibility"]["imported"]
-    bn = stage.source
-    str_max = max(1, min(20, int(bn.get("str_max", 8))))
+    bn = stage.source["player"]
+    str_max = max(0, int(bn.get("str_max", 8)))
     max_oxygen = 30 + 2 * str_max
     if bn.get("underwater", False):
         saved = imported.get("underwater")

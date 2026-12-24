@@ -24,18 +24,28 @@ impl Underwater {
     }
 }
 
+/// Build an `Underwater` value from pre-parsed BN fields using validated `strength`.
+pub(in crate::world) fn read_for(
+    underwater: bool,
+    raw_oxygen: i64,
+    strength: u8,
+) -> Result<Option<Underwater>> {
+    if !underwater {
+        return Ok(None);
+    }
+    let max = i64::from(Underwater::max_oxygen(strength));
+    ensure!(raw_oxygen >= 0, "negative BN oxygen value");
+    let oxygen = raw_oxygen.min(max) as u8;
+    Ok(Some(Underwater { oxygen }))
+}
+
 /// Read `underwater` and `oxygen` from a BN `player` object.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::world) fn read(player: &Value, strength: u8) -> Result<Option<Underwater>> {
     let underwater = player
         .get("underwater")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if !underwater {
-        return Ok(None);
-    }
     let raw = player.get("oxygen").and_then(Value::as_i64).unwrap_or(0);
-    let max = i64::from(Underwater::max_oxygen(strength));
-    ensure!(raw >= 0, "negative BN oxygen value");
-    let oxygen = raw.min(max) as u8;
-    Ok(Some(Underwater { oxygen }))
+    read_for(underwater, raw, strength)
 }
