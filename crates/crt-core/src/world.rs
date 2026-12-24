@@ -63,7 +63,8 @@ mod rules;
 mod save_fault;
 mod senses;
 mod settlement;
-mod sleep;
+pub(crate) mod sleep;
+pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
 mod snapshot;
 mod start_site;
 mod statistics;
@@ -768,6 +769,7 @@ impl<'a> World<'a> {
     /// A failed action replaces the previous feedback even when restoring
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
+        self.clear_sleep_feedback();
         self.clear_mount_fear_feedback();
         if let Some(state) = &mut self.traps {
             state.clear();

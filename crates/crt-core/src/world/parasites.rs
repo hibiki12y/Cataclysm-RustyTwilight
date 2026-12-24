@@ -188,6 +188,11 @@ impl World<'_> {
 
     pub(super) fn cough(&mut self, p: &mut Infestation, turn: u64) {
         p.last_cough_turn = turn;
+        if self.in_wave(super::gates::SM_SLEEP) {
+            if let Some(n) = &mut self.needs {
+                n.sleep.cough(turn);
+            }
+        }
         self.noise(self.player, 4, turn * SECOND);
     }
 

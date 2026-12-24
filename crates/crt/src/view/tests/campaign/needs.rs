@@ -146,7 +146,16 @@ fn parasites_are_visible_after_a_risky_meal() {
 /// hours and check that the clock and HUD show the actual early wake time.
 #[test]
 fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
-    let mut game = campaign(None);
+    // The rules of the release before `sm-sleep`: sleep starts at once.
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.208.0").unwrap()),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
     shows(
         &game,
         &[("17400 kcal", "17400 kcal"), ("갈증 0", "Thirst 0")],
@@ -186,7 +195,8 @@ fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
 #[test]
 fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
     let mut game = campaign(None);
-    game.replay("~7~7~7~7~7").unwrap();
+    // Sleep debt drops the survivor into naps, and each nap ends its wait.
+    game.replay(&"~7".repeat(12)).unwrap();
     shows(
         &game,
         &[
@@ -529,5 +539,128 @@ fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
             game.mission.world.training().unwrap().effective_morale(),
             next.morale
         );
+    }
+}
+
+/// A rested survivor who tries to sleep sees the bed and the chance, is
+/// asked at the half hour and can get up. The same keys replay the same game.
+#[test]
+fn a_rested_survivor_is_asked_whether_to_keep_trying() {
+    let mut game = campaign(None);
+    game.replay("~z").unwrap();
+    shows(
+        &game,
+        &[
+            ("잠자리", "Bed:"),
+            ("지금은 잠들 수 없습니다", "you cannot sleep now"),
+            (
+                "소리, 빛, 추위와 통증에도 깹니다.",
+                "Noise, light, cold and pain wake you.",
+            ),
+        ],
+    );
+    game.key('1').unwrap();
+    shows(
+        &game,
+        &[("끝내 잠들지 못했습니다.", "You could not fall asleep.")],
+    );
+    game.replay("~z3").unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            for (ko, en) in [
+                (
+                    "잠이 오지 않습니다. 계속 청할까요?",
+                    "You have trouble sleeping. Keep trying?",
+                ),
+                ("그만두고 일어납니다", "Get up"),
+                (
+                    "다시 묻지 않고 계속합니다",
+                    "Keep trying and do not ask again",
+                ),
+            ] {
+                assert!(screen.contains(language.text(ko, en)), "{screen}");
+            }
+        }
+    }
+    game.choose("sleep-question", 1, crate::controls::panels::Deed::Act('.'))
+        .unwrap();
+    assert!(!game.mission.world.sleep_question());
+    let mut again = campaign(None);
+    again.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(again.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
+}
+
+/// An attempt that waits for an answer is asked again after a load, and a lit
+/// lamp is named below the sleep choices. Both are checked by building a new
+/// session from the saved state and by pressing the lamp key in the list.
+#[test]
+fn a_loaded_attempt_asks_again_and_the_lamp_is_named() {
+    let mut game = campaign(None);
+    game.replay("~z3").unwrap();
+    let loaded = Session::new(game.mission.clone());
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&loaded, language, cols, rows);
+            let row = language.text("계속 잠을 청합니다", "Keep trying");
+            assert!(screen.contains(row), "{screen}");
+        }
+    }
+    let mut lit = campaign(None);
+    lit.replay("^~z").unwrap();
+    assert!(lit.mission.world.light_on());
+    shows(
+        &lit,
+        &[(
+            "등불을 켜 두면 잠에서 깰 수 있습니다.",
+            "The lamp can wake you.",
+        )],
+    );
+}
+
+/// The line of the sleep debt shows what the debt costs, also on the narrow
+/// screen. The test writes the greatest debt into the needs and opens the
+/// inventory.
+#[test]
+fn the_greatest_sleep_debt_shows_its_speed_on_a_narrow_screen() {
+    let mut game = campaign(None);
+    let world = &mut game.mission.world;
+    let mut saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    saved["needs"]["sleep_deprivation"] = 8640.into();
+    saved["needs"]["stomach_kcal"] = 2500.into();
+    saved["needs"]["hunger"] = 0.into();
+    let saved = serde_json::from_value(saved).unwrap();
+    world.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    game.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            let speed = language.text("속도 -36", "speed -36");
+            assert!(screen.contains(speed), "{screen}");
+        }
+    }
+}
+
+/// A trait that raises the calorie limit makes the inventory show the reserve
+/// against that limit. The test imports a survivor with the trait and opens
+/// the inventory.
+#[test]
+fn a_raised_calorie_limit_is_shown() {
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({"turn":43200,"player":{
+        "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "traits":["EATHEALTH"],"stored_calories":22750,"worn":[{"typeid":"backpack"}]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    game.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            assert!(screen.contains("22750/22750 kcal"), "{screen}");
+        }
     }
 }

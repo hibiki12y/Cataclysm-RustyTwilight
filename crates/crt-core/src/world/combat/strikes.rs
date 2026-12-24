@@ -964,7 +964,11 @@ impl<'a> World<'a> {
         }
     }
 
-    pub(super) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+    pub(in crate::world) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+        // BN `get_dodge` is 0 in the sleep state.
+        if self.sleep_rules() && self.in_sleep_state() {
+            return 0.0;
+        }
         let survivor = self.spell_survivor().expect("combat survivor");
         // A mounted survivor takes the ordinary dodge roll. Apply the
         // rider penalty before low stamina and repeated dodge reductions.
@@ -1119,10 +1123,14 @@ impl<'a> World<'a> {
         let event = teaches && contact != Contact::Silent;
         // BN tests the counter by distance, also for bile.
         let bile = event && special == Some(Boomer) && beside;
+        // BN's `on_dodge` does not ask for sleep. Without that event a roll of
+        // zero against no dodge reads as a dodge; a sleeper makes no move of it.
         let dodged = if event {
             evaded
         } else {
-            !hits_mount && report.result == HitResult::Dodge
+            !hits_mount
+                && report.result == HitResult::Dodge
+                && !(self.sleep_rules() && self.in_sleep_state())
         };
         if report.result != HitResult::Hit {
             self.combat_state().record(report);
@@ -1240,10 +1248,7 @@ impl<'a> World<'a> {
         // GRAB follows its grapple with an ordinary melee attack.
         let blockable_melee =
             special.is_none() || special == Some(Grab) && stats.melee_dice > 0 && !teaches;
-        let buffs = if equipment_blocks
-            && blockable_melee
-            && !self.needs.as_ref().is_some_and(|n| n.sleeping)
-        {
+        let buffs = if equipment_blocks && blockable_melee && !self.in_sleep_state() {
             self.trigger_buffs(BuffEvent::GetHit, now, now);
             self.martial_bonuses(self.weapon(), now)
         } else {

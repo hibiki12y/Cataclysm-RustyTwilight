@@ -283,6 +283,7 @@ impl<'a> World<'a> {
         };
         state.rebuild(data)?;
         self.mutations = Some(state);
+        self.resize_reserve();
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -409,9 +410,11 @@ impl<'a> World<'a> {
                 });
                 state.oral(data, dose);
                 self.resize_mutation_health();
+                self.resize_reserve();
                 self.displace_mutation_gear();
             } else {
                 state.dose(data, dose);
+                self.resize_reserve();
             }
             self.invalidate_visibility();
         }

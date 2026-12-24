@@ -119,6 +119,8 @@ pub struct TraitValues {
     pub kcal_scale: f32,
     /// Extra warmth while asleep, in legacy units of 2 mC.
     pub bodytemp_sleep: i32,
+    /// Change of the recovery from fatigue while asleep.
+    pub fatigue_regen_modifier: f32,
     pub temperature_speed_modifier: f32,
     pub weakness_to_water: i32,
     pub healthy_rate: f32,
@@ -141,6 +143,7 @@ impl Default for TraitValues {
             visibility: 0,
             kcal_scale: 0.,
             bodytemp_sleep: 0,
+            fatigue_regen_modifier: 0.,
             temperature_speed_modifier: 0.,
             weakness_to_water: 0,
             healthy_rate: 1.,
@@ -313,6 +316,7 @@ impl TraitValues {
         ensure!(
             [
                 self.kcal_scale,
+                self.fatigue_regen_modifier,
                 self.temperature_speed_modifier,
                 self.healthy_rate,
                 self.skill_rust_multiplier,

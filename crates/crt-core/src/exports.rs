@@ -387,5 +387,6 @@ pub use crate::world::{BrokenPart, PartFate};
 pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{ImportLimit, LimitExceeded};
 pub use crate::world::{Meeting, ShotLine, ShotStop};
+pub use crate::world::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
 pub use crate::world::{NestDenial, NestReport, NestedItem};
 pub use crate::world::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};

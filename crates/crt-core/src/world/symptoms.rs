@@ -48,6 +48,28 @@ impl EffectSymptoms {
         self
     }
 
+    /// BN `mod_healthy_mod` downwards: the floor holds for the whole decimal
+    /// number, and a target below it stays.
+    pub(super) fn lower_health_target(&mut self, amount: i16, floor: i16) {
+        let target = i32::from(self.health_target) * SCALE + self.target_fraction;
+        let floor = i32::from(floor) * SCALE;
+        if target > floor {
+            let lowered = (target - i32::from(amount) * SCALE).max(floor);
+            self.health_target = (lowered / SCALE) as i16;
+            self.target_fraction = lowered % SCALE;
+        }
+    }
+
+    /// Sleep that falls on the survivor. BN adds up the time of two.
+    pub(super) fn add_forced_sleep(&mut self, seconds: u32, second: u64) {
+        self.pending_sleep_seconds = (self.pending_sleep_seconds + seconds).min(86400);
+        self.last_sleep_turn = second.max(1);
+    }
+
+    pub(super) fn pending_sleep(&self) -> bool {
+        self.pending_sleep_seconds > 0
+    }
+
     pub(super) fn reseed(&mut self, seed: u64) {
         self.rolls = Random(seed ^ STREAM);
     }
@@ -136,7 +158,7 @@ impl World<'_> {
             .collect()
     }
 
-    pub(super) fn passed_out(&self) -> bool {
+    pub fn passed_out(&self) -> bool {
         self.needs()
             .and_then(|n| n.effect_symptoms)
             .is_some_and(|s| s.pending_sleep_seconds > 0)
@@ -155,9 +177,15 @@ impl World<'_> {
             .expect("pending sleep");
         let duration = std::mem::take(&mut s.pending_sleep_seconds);
         if self.hp == 0 {
+            // Nothing is left to sleep, and a save may not keep the reason.
+            self.needs.as_mut().expect("needs").sleep.drop_cause();
             return Ok(false);
         }
-        self.sleep(duration * MOVES_PER_TURN)?;
+        if self.sleep_rules() {
+            self.sleep_for(duration)?;
+        } else {
+            self.sleep(duration * MOVES_PER_TURN)?;
+        }
         Ok(true)
     }
 
@@ -426,7 +454,7 @@ impl World<'_> {
                     self.die_from_needs();
                 }
             }
-            Fatigue if !n.sleeping => n.fatigue = change(n.fatigue).max(0),
+            Fatigue if !n.sleeping && !n.live.trying => n.fatigue = change(n.fatigue).max(0),
             Pain | Damage => self.apply_injury_pulse(event, Some(state)),
             Sleep if !n.sleeping && state.pending_sleep_seconds == 0 && amount > 0 => {
                 if !self.is_riding() && self.boarded_vehicle().is_none() {
@@ -463,4 +491,24 @@ struct Event {
     part: BodyPart,
     turn: u64,
     strong: bool,
+}
+
+#[cfg(test)]
+mod health_target_tests {
+    use super::*;
+
+    /// BN stops a penalty at its floor for the whole decimal number: -49.5
+    /// with 5 more and a floor of -50 ends at -50, and a target below stays.
+    #[test]
+    fn the_floor_holds_for_the_fraction_too() {
+        for (points, fraction, left) in [
+            (-49, -5000, (-50, 0)),
+            (-10, -5000, (-15, -5000)),
+            (-60, -2500, (-60, -2500)),
+        ] {
+            let mut s = EffectSymptoms::new(1, 0, points).with_fractions(fraction, 0);
+            s.lower_health_target(5, -50);
+            assert_eq!((s.health_target, s.target_fraction), left);
+        }
+    }
 }

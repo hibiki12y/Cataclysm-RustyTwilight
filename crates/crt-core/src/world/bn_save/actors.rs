@@ -35,7 +35,7 @@ pub(super) fn effects(
     read_effects(table, false, visit)
 }
 
-fn read_effects(
+pub(super) fn read_effects(
     table: &Value,
     survivor: bool,
     mut visit: impl FnMut(&str, &str, u32, u16, bool) -> Result<()>,
@@ -267,6 +267,18 @@ impl Actors {
                 if id == "riding" {
                     // A world import verifies the original active_monsters index separately.
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
+                    return Ok(());
+                }
+                // Sleep debt follows from its value, and a BN survivor who
+                // sleeps wakes up.
+                if matches!(
+                    id,
+                    "sleep_deprived" | "recently_coughed" | "alarm_clock" | "slept_through_alarm"
+                ) {
+                    return Ok(());
+                }
+                if id == "sleep" {
+                    warnings.insert("The survivor was asleep in BN and wakes up.".into());
                     return Ok(());
                 }
                 // The mood is only one part of most effects, so the checks

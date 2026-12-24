@@ -650,6 +650,20 @@ impl World<'_> {
         }
     }
 
+    /// Take the web of the survivor's square away.
+    pub(in crate::world) fn clear_web(&mut self) {
+        let at = index(&self.map, self.player);
+        if let Some(e) = &mut self.environment {
+            if let Some(row) = e.here.cells.get_mut(&at) {
+                row.remove(&FieldKind::Web);
+                if row.is_empty() {
+                    e.here.cells.remove(&at);
+                }
+                self.invalidate_visibility();
+            }
+        }
+    }
+
     pub(in crate::world) fn mutation_bloom(&mut self) {
         let p = self.player;
         let e = self.environment.as_mut().expect("enabled");

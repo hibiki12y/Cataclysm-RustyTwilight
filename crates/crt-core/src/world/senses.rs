@@ -581,6 +581,7 @@ impl World<'_> {
             return;
         }
         let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
+        let bedside = field.get(&self.player).copied().unwrap_or(0);
         s.here.record(Noise {
             position,
             volume,
@@ -596,6 +597,7 @@ impl World<'_> {
         if volume >= 95 && self.advanced_tactics_enabled() {
             self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
         }
+        self.noise_at_bed(bedside, at);
     }
 
     pub(super) fn leave_scent(&mut self) {
