@@ -489,11 +489,18 @@ impl Inventory<'_> {
                     magazine.contents.is_empty(),
                     "unsupported BN magazine contents"
                 );
-                if magazine.damage.is_some() || magazine.alterations.is_some_and(|a| a.reinforced) {
+                let kept = magazine.damage.filter(|_| wear::exact());
+                if (magazine.damage.is_some() && kept.is_none())
+                    || magazine.alterations.is_some_and(|a| a.reinforced)
+                {
                     self.warnings
                         .insert("Installed magazine wear was omitted.".into());
                 }
-                if let Some(state) = magazine.native {
+                let mut state = magazine.native;
+                if let Some(damage) = kept {
+                    state.get_or_insert_with(Default::default).carried_damage = damage;
+                }
+                if let Some(state) = state {
                     gear.native.get_or_insert_with(Default::default).magazine =
                         Some(Box::new(state));
                 }

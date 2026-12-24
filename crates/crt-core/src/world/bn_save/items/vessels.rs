@@ -52,6 +52,12 @@ impl Inventory<'_> {
                 && content.volume_for(n) <= slot.capacity_ml,
             "invalid liquid stack"
         );
+        // The vessel has no row of its own, so its damage rides in its state.
+        let vessel_damage = if super::wear::exact() {
+            vessel.damage.take()
+        } else {
+            None
+        };
         if vessel.damage.is_some() {
             self.warnings
                 .insert("Liquid container wear was omitted.".into());
@@ -77,6 +83,11 @@ impl Inventory<'_> {
         // The reinforcement, like `native`, stays that of the vessel.
         item.alterations = vessel.alterations.take().filter(|a| a.reinforced);
         item.native = vessel.native.take();
+        if let Some(damage) = vessel_damage {
+            item.native
+                .get_or_insert_with(Default::default)
+                .carried_damage = damage;
+        }
         Ok(Some(item))
     }
 

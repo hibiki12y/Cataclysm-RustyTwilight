@@ -1,7 +1,7 @@
 //! Store physical batches, not the derived inventory counts, ground piles or
 //! load. Rebuild those indexes from checked disjoint ranges on restoration.
 
-use super::active;
+use super::{active, native::wear_fits};
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -727,7 +727,10 @@ impl World<'_> {
                     && !loose_liquid
                     && state.valid()
                     && self.valid_faults(kind, state)
-                    && state.magazine.is_none(),
+                    && state.magazine.is_none()
+                    && state.carried_damage == 0
+                    && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR))
+                    && wear_fits(batch.damage, state.wear, self.damage_limit(kind)),
                 "invalid item state"
             );
             if state.craft.is_some() {

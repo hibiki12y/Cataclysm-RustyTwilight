@@ -202,11 +202,11 @@ impl World<'_> {
             self.advance_fed_time(moves)?;
             if self.hp > 0 && self.instance(id).is_some() {
                 let copy = self.items.isolate(id);
-                #[cfg(feature = "lua")]
                 let old = copy.damage;
-                copy.damage = copy.damage.saturating_sub(step);
+                self.set_wear_units(id, old.saturating_sub(step));
                 #[cfg(feature = "lua")]
                 {
+                    let copy = self.items.isolate(id);
                     let (kind, n) = (copy.kind, copy.damage);
                     self.lua_durability(kind, old, n);
                 }

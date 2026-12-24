@@ -277,12 +277,32 @@ fn issue_state(world: &mut World<'_>, id: u64, state: Option<&NativeItemState>) 
     let Some(state) = state else {
         return Ok(());
     };
+    // An object without a row of its own brings its whole damage in the state.
+    if state.carried_damage > 0 {
+        let kind = world
+            .instance(id)
+            .map(|item| item.kind)
+            .context("missing item")?;
+        ensure!(
+            world.in_wave(crate::world::gates::B_EXACT_WEAR)
+                && state.carried_damage <= world.damage_limit(kind),
+            "invalid carried item wear"
+        );
+        world.items.isolate(id).damage = state.carried_damage;
+    }
     world.update_item_state(id, |new| {
         *new = NativeItemState {
             magazine: None,
+            carried_damage: 0,
             ..state.clone()
         }
-    })
+    })?;
+    // Another place gives the damage of an item that has a row of its own.
+    ensure!(
+        state.carried_damage == 0 || world.wear_consistent(id),
+        "invalid item wear"
+    );
+    Ok(())
 }
 
 impl Outfit {
@@ -434,6 +454,22 @@ impl Outfit {
             ensure!(
                 gear.count == 1 && (state.magazine.is_none() || gear.magazine.is_some()),
                 "invalid starting item state"
+            );
+            ensure!(
+                !state.carries_wear() || world.in_wave(crate::world::gates::B_EXACT_WEAR),
+                "invalid starting item wear"
+            );
+            // The thousandths belong to a whole damage that is somewhere.
+            ensure!(
+                state.wear == 0 || gear.damage.is_some() || state.carried_damage > 0,
+                "invalid starting item wear"
+            );
+            ensure!(
+                state
+                    .magazine
+                    .as_deref()
+                    .map_or(true, |m| m.wear == 0 || m.carried_damage > 0),
+                "invalid starting magazine wear"
             );
         }
         if gear.shield_side.is_some() {
@@ -740,6 +776,7 @@ impl Outfit {
                     "invalid starting item wear"
                 );
                 world.items.isolate(id).damage = damage;
+                ensure!(world.wear_consistent(id), "invalid starting item wear");
             }
             for (part, &kind) in gear.gun_mods.iter().zip(&parts) {
                 ensure!(

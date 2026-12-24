@@ -35,6 +35,7 @@ pub(in crate::world) use loot::{LootRule, Room};
 mod marks;
 pub(in crate::world) mod modifications;
 mod native;
+pub(in crate::world) use native::split_wear;
 mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;

@@ -985,7 +985,7 @@ impl World<'_> {
         });
         self.apply_consumption(usage);
         if let Some(n) = after {
-            self.items.isolate(id).damage = n;
+            self.set_wear_units(id, n);
             match outcome {
                 RepairOutcome::Refitted => {
                     self.items.alterations.entry(id).or_default().fitted = true

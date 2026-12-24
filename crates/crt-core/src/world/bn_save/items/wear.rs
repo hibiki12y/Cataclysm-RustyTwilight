@@ -8,6 +8,12 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
+/// Whether an import keeps the thousandths of damage. A new import always
+/// plays the current wave.
+pub(super) fn exact() -> bool {
+    Wave::CURRENT.reaches(gates::B_EXACT_WEAR)
+}
+
 /// Whether an import has the rules of `items-gun-upkeep-repair`. A new
 /// import always plays the current wave.
 pub(super) fn upkeep() -> bool {
@@ -67,7 +73,12 @@ impl Inventory<'_> {
                 ..Default::default()
             });
         } else if n != 0 && row.robot_damage()?.is_none() {
-            gear.damage = self.whole_damage(row, n)?;
+            if let Some((units, rest)) = self.whole_damage(row, n)? {
+                gear.damage = Some(units);
+                if rest != 0 {
+                    gear.native.get_or_insert_with(Default::default).wear = rest;
+                }
+            }
         }
         Ok(())
     }
@@ -102,9 +113,19 @@ impl Inventory<'_> {
                     0
                 },
             )
+            // A magazine and a watertight vessel keep their wear.
+            .max(
+                if exact()
+                    && (def.kind == "MAGAZINE" || def.container.is_some_and(|s| s.watertight))
+                {
+                    def.max_damage
+                } else {
+                    0
+                },
+            )
     }
 
-    fn whole_damage(&mut self, row: &Row<'_>, n: i32) -> Result<Option<u32>> {
+    fn whole_damage(&mut self, row: &Row<'_>, n: i32) -> Result<Option<(u32, i16)>> {
         let max = self.wear_limit(row);
         if let Some(limit) = self
             .data
@@ -112,7 +133,7 @@ impl Inventory<'_> {
             .filter(|_| self.native_world && n > 0)
         {
             ensure!(n as u32 <= limit, "excessive BN wreck damage");
-            return Ok(Some(n as u32));
+            return Ok(Some((n as u32, 0)));
         }
         if let Some(part) = self
             .data
@@ -121,7 +142,7 @@ impl Inventory<'_> {
             .filter(|_| n > 0)
         {
             ensure!(n as u32 <= part.max_damage, "excessive BN gunmod damage");
-            return Ok(Some(n as u32));
+            return Ok(Some((n as u32, 0)));
         }
         // A stick is counted by charges, but BN wears its stack.
         if n < 0 || max == 0 || (row.def.count_by_charges && !row.def.stackable) || row.def.liquid {
@@ -132,21 +153,17 @@ impl Inventory<'_> {
         let n = n as u32;
         let limit = max.checked_mul(1000).context("invalid wear limit")?;
         ensure!(n <= limit, "excessive BN item damage");
-        // Preserve the damage_level tier, then choose the nearest
-        // whole increment. A tiny nick must not become undamaged.
-        let level = (3 * u64::from(n - 1) / u64::from(limit - 1) + 1) as u8;
-        let low = (n / 1000).max(1);
-        let high = n.div_ceil(1000);
+        // Keep the damage_level tier, then choose the nearest whole
+        // increment. A tiny nick must not become undamaged.
+        let (units, rest) = crate::world::items::split_wear(n, max);
+        if exact() {
+            return Ok(Some((units, rest)));
+        }
         if n % 1000 != 0 {
             self.warnings
                 .insert("Partial item wear was rounded to whole CRT increments.".into());
         }
-        Ok([low, high].into_iter().min_by_key(|&units| {
-            (
-                crate::catalog::damage_level(units, max).abs_diff(level),
-                (units * 1000).abs_diff(n),
-            )
-        }))
+        Ok(Some((units, 0)))
     }
 }
 
