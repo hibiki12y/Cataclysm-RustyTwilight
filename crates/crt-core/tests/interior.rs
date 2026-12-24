@@ -95,4 +95,122 @@ fn sign_text_persists_omits_when_empty_and_gates_on_wave() {
     assert!(old.tear_down_curtains(Point { x: 2, y: 0 }).is_err());
     assert!(old.write_sign(Point { x: 2, y: 1 }, "hi").is_err());
     assert!(old.play_slot_machine(Point { x: 2, y: 1 }).is_err());
+
+    // Tampered snapshots: pre-wave signs, empty signs, control chars, out-of-bounds.
+    let mut pre_snap = serde_json::to_value(old.snapshot().unwrap()).unwrap();
+    pre_snap["features"]["signs"] = json!({"entries": {"valley": {"2,1": "hi"}}});
+    assert!(old
+        .restore_snapshot(
+            &serde_json::from_value(pre_snap).unwrap(),
+            |_| unreachable!()
+        )
+        .is_err());
+
+    for bad in [
+        json!({"entries": {}}),
+        json!({"entries": {"valley": {"2,1": "bad\ntext"}}}),
+        json!({"entries": {"valley": {"99,99": "far"}}}),
+    ] {
+        let mut tampered = serde_json::to_value(reloaded.snapshot().unwrap()).unwrap();
+        tampered["features"]["signs"] = bad;
+        assert!(reloaded
+            .restore_snapshot(&serde_json::from_value(tampered).unwrap(), |_| {
+                unreachable!()
+            })
+            .is_err());
+    }
+}
+
+/// Why: `toggle_curtains` must only toggle curtain windows (never doors),
+/// `PEEPHOLE` must peek through a closed door from indoors without opening
+/// it, and `toggle_lights` must flip each `L_OFF`/`L_ON` furniture tile to its
+/// own paired id without overwriting switches with lamps.
+#[test]
+fn toggle_curtains_peephole_and_light_switches() {
+    let d = data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [
+            "wwl",
+            "s.c",
+            "wdw",
+        ],
+        "fill_ter": "t_floor",
+        "terrain": {
+            "w": "t_wall",
+            "c": "t_curtains",
+            "d": "t_door_c",
+        },
+        "furniture": {
+            "s": "f_light_switch",
+            "l": "f_olight_off",
+        },
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 1, y: 1 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.set_survivor(Survivor::new(d)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+
+    // `toggle_curtains` refuses a closed door and opens/closes curtains.
+    assert!(w.toggle_curtains(Point { x: 1, y: 2 }).is_err());
+    w.toggle_curtains(Point { x: 2, y: 1 }).unwrap();
+    assert_ne!(
+        w.map().at(Point { x: 2, y: 1 }).unwrap().terrain.id,
+        "t_curtains"
+    );
+    w.toggle_curtains(Point { x: 2, y: 1 }).unwrap();
+    assert_eq!(
+        w.map().at(Point { x: 2, y: 1 }).unwrap().terrain.id,
+        "t_curtains"
+    );
+
+    // `PEEPHOLE` peeks through a closed door without opening it.
+    let offers = w.work_offers(
+        crt_core::work::Worker::Survivor,
+        &crt_core::work::Target::Square(Point { x: 1, y: 2 }),
+    );
+    assert!(offers.iter().any(|o| o.job.id == "door_peephole"));
+    let report = w
+        .start_work(
+            "door_peephole",
+            crt_core::work::Order {
+                worker: crt_core::work::Worker::Survivor,
+                target: crt_core::work::Target::Square(Point { x: 1, y: 2 }),
+                pick: String::new(),
+                tool: None,
+                answer: crt_core::work::Answer::None,
+            },
+            u32::MAX,
+        )
+        .unwrap();
+    assert_eq!(report.end, crt_core::work::WorkEnd::Finished);
+    assert_eq!(
+        w.map().at(Point { x: 1, y: 2 }).unwrap().terrain.id,
+        "t_door_c"
+    );
+
+    // `toggle_lights` flips `f_light_switch` <-> `f_light_switch_on` and
+    // `f_olight_off` <-> `f_olight_on` without mixing furniture types.
+    let sw = Point { x: 0, y: 1 };
+    let lamp = Point { x: 2, y: 0 };
+    assert_eq!(w.toggle_lights(sw).unwrap(), 2);
+    assert_eq!(
+        w.map().at(sw).unwrap().furniture.unwrap().id,
+        "f_light_switch_on"
+    );
+    assert_eq!(
+        w.map().at(lamp).unwrap().furniture.unwrap().id,
+        "f_olight_on"
+    );
+    assert_eq!(w.toggle_lights(sw).unwrap(), 2);
+    assert_eq!(
+        w.map().at(sw).unwrap().furniture.unwrap().id,
+        "f_light_switch"
+    );
+    assert_eq!(
+        w.map().at(lamp).unwrap().furniture.unwrap().id,
+        "f_olight_off"
+    );
 }

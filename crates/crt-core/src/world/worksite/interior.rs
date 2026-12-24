@@ -70,9 +70,17 @@ impl Subsystem for Signs {
         ensure!(!self.entries.is_empty(), "empty signs record");
         for (zone, map) in &self.entries {
             ensure!(!zone.is_empty(), "empty sign zone");
+            ensure!(
+                zone == world.active_zone() || world.zones.parked.contains_key(zone),
+                "unknown sign zone"
+            );
             ensure!(!map.is_empty(), "empty sign zone map");
+            let on_active = zone == world.active_zone();
             for (coord, text) in map {
-                let _ = Self::parse_key(coord)?;
+                let p = Self::parse_key(coord)?;
+                if on_active {
+                    ensure!(world.map.at(p).is_some(), "sign coordinate out of bounds");
+                }
                 ensure!(
                     !text.is_empty()
                         && text.len() <= MAX_SIGN_BYTES
@@ -100,6 +108,25 @@ fn square_of(target: &Target) -> Option<Point> {
     }
 }
 
+fn is_curtain_terrain(ter: &crate::Definition) -> bool {
+    ter.id == "t_curtains"
+        || ter.id == "t_window_curtains"
+        || ter.flags.contains("BARRICADABLE_WINDOW_CURTAINS")
+        || ter.close.as_deref() == Some("t_curtains")
+}
+
+fn toggled_light_id(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "f_light_switch" => "f_light_switch_on",
+        "f_light_switch_on" => "f_light_switch",
+        "f_olight_off" => "f_olight_on",
+        "f_olight_on" => "f_olight_off",
+        "f_olight_nogrid_off" => "f_olight_nogrid",
+        "f_olight_nogrid" => "f_olight_nogrid_off",
+        _ => return None,
+    })
+}
+
 fn curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
     if worker != Worker::Survivor || !w.in_wave(gates::W_INTERIOR) {
         return None;
@@ -109,9 +136,7 @@ fn curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Poin
         return None;
     }
     let cell = w.map.at(p)?;
-    let is_curtain = cell.terrain.id == "t_curtains"
-        || cell.terrain.flags.contains("BARRICADABLE_WINDOW_CURTAINS");
-    is_curtain.then_some(p)
+    is_curtain_terrain(cell.terrain).then_some(p)
 }
 
 fn peephole_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
@@ -234,12 +259,32 @@ impl<'a> World<'a> {
         );
         ensure!(is_adjacent(self.player, p), "not adjacent to curtains");
         let cell = self.map.at(p).context("invalid tile")?;
-        let next_id = if let Some(open) = cell.terrain.open.as_deref() {
-            open.to_owned()
-        } else if let Some(close) = cell.terrain.close.as_deref() {
-            close.to_owned()
-        } else {
-            anyhow::bail!("tile cannot toggle curtains");
+        ensure!(
+            is_curtain_terrain(cell.terrain),
+            "tile is not a window with curtains"
+        );
+        let next_id = match cell.terrain.id.as_str() {
+            "t_curtains" => "t_window_domestic".to_owned(),
+            "t_window_domestic" => "t_curtains".to_owned(),
+            _ => {
+                if let Some(open) = cell
+                    .terrain
+                    .open
+                    .as_deref()
+                    .filter(|&id| id != cell.terrain.id)
+                {
+                    open.to_owned()
+                } else if let Some(close) = cell
+                    .terrain
+                    .close
+                    .as_deref()
+                    .filter(|&id| id != cell.terrain.id)
+                {
+                    close.to_owned()
+                } else {
+                    anyhow::bail!("tile cannot toggle curtains");
+                }
+            }
         };
         let ter = self
             .map
@@ -287,7 +332,8 @@ impl<'a> World<'a> {
     }
 
     /// Flip all lights matching the switch's `L_OFF` / `L_ON` furniture flag on
-    /// the active zone (`src/iexamine.cpp:1149-1159`) and refresh lighting.
+    /// the active zone (`src/iexamine.cpp:1149-1159`), transforming each tile
+    /// to its own paired furniture id and refreshing lighting.
     pub fn toggle_lights(&mut self, switch: Point) -> Result<usize> {
         ensure!(
             self.in_wave(gates::W_INTERIOR),
@@ -296,50 +342,42 @@ impl<'a> World<'a> {
         ensure!(is_adjacent(self.player, switch), "not adjacent to switch");
         let cell = self.map.at(switch).context("invalid switch tile")?;
         let furn = cell.furniture.context("no light switch furniture here")?;
-        let (from_flag, to_id) = if furn.flags.contains("L_OFF") {
-            ("L_OFF", "L_ON")
+        let from_flag = if furn.flags.contains("L_OFF") {
+            "L_OFF"
         } else if furn.flags.contains("L_ON") {
-            ("L_ON", "L_OFF")
+            "L_ON"
         } else {
             anyhow::bail!("furniture is not a light switch");
         };
         let w = self.map.width();
         let h = self.map.height();
-        let mut targets = Vec::new();
+        let mut updates = Vec::new();
         for y in 0..h {
             for x in 0..w {
                 let p = Point { x, y };
                 if let Some(f) = self.map.at(p).and_then(|c| c.furniture) {
                     if f.flags.contains(from_flag) {
-                        targets.push(p);
+                        if let Some(next_id) = toggled_light_id(&f.id) {
+                            updates.push((p, next_id));
+                        }
                     }
                 }
             }
         }
         let data = self.map.catalog();
-        let toggled_name = if to_id == "L_ON" {
-            "f_light_switch_on"
-        } else {
-            "f_light_switch_off"
-        };
-        let next_furn = data.furniture(toggled_name).or_else(|| {
-            if to_id == "L_ON" {
-                data.furniture("f_floor_lamp")
-            } else {
-                data.furniture("f_floor_lamp_off")
-            }
-        });
-        let Some(next_furn) = next_furn else {
-            return Ok(0);
-        };
-        for p in &targets {
-            if let Some(mut c) = self.map.at(*p) {
+        let mut count = 0_usize;
+        for (p, next_id) in updates {
+            let Some(next_furn) = data.furniture(next_id) else {
+                continue;
+            };
+            if let Some(mut c) = self.map.at(p) {
                 c.furniture = Some(next_furn);
-                self.set_site_tile(*p, c);
+                self.set_site_tile(p, c);
+                count += 1;
             }
         }
         self.refresh_senses();
-        Ok(targets.len())
+        Ok(count)
     }
 
     /// Read signage at `p`: player-written text first, then mapgen sign text.
@@ -368,6 +406,7 @@ impl<'a> World<'a> {
             "interior rules are not active in this wave"
         );
         ensure!(is_adjacent(self.player, p), "not adjacent to sign");
+        ensure!(self.map.at(p).is_some(), "sign coordinate out of bounds");
         ensure!(
             !self.has_mutation("ILLITERATE"),
             "cannot write sign while illiterate"
@@ -414,6 +453,12 @@ impl<'a> World<'a> {
             "interior rules are not active in this wave"
         );
         ensure!(is_adjacent(self.player, p), "not adjacent to slot machine");
+        let cell = self.map.at(p).context("invalid slot machine tile")?;
+        ensure!(
+            cell.terrain.id == "t_slot_machine"
+                || cell.furniture.is_some_and(|f| f.id == "f_slot_machine"),
+            "no slot machine here"
+        );
         let mut rolls = Random(
             self.elapsed_moves
                 ^ u64::from(p.x).wrapping_mul(0x9e37_79b9_7f4a_7c15)
