@@ -538,7 +538,7 @@ impl Language {
                 {
                     tabs.push(('u', tr("Lua 장치", "Lua devices")));
                 }
-                if world.mutation_powers_enabled() {
+                if world.mutation_powers_enabled() || world.split_powers().next().is_some() {
                     tabs.push(('a', tr("능동 변이", "Abilities")));
                 }
                 if world.smart_purification_enabled() {

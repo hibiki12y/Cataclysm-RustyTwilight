@@ -623,6 +623,7 @@ impl World<'_> {
         if damage == 0 {
             return;
         }
+        self.note_slime_hit(damage);
         if self.injuries.is_none() {
             let lost = damage.min(self.hp);
             // Before the health changes, so that the fatal blow counts.
@@ -1004,7 +1005,9 @@ impl World<'_> {
                 return Ok(false);
             }
         }
-        self.spend(moves, until, load, explosives)
+        let done = self.spend(moves, until, load, explosives);
+        self.split_slimes();
+        done
     }
 
     /// Let `moves` pass in slices. Only wounds, traps and falls that happen
