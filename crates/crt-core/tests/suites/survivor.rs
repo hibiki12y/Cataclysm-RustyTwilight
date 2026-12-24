@@ -45,6 +45,8 @@ mod spell_effects;
 mod spell_progression;
 #[path = "../spell_rules.rs"]
 mod spell_rules;
+#[path = "../stat_growth.rs"]
+mod stat_growth;
 #[path = "../thermal.rs"]
 mod thermal;
 #[path = "../treatment.rs"]

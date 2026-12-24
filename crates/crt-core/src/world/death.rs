@@ -79,17 +79,19 @@ impl World<'_> {
         if outcome == Outcome::Blocked {
             return outcome;
         }
-        #[cfg(feature = "lua")]
         if outcome == Outcome::Killed {
+            let id = target.id();
+            let (difficulty, base) = self
+                .map
+                .catalog()
+                .monster_definition(id)
+                .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
+            self.record_kill_xp(difficulty, base);
+            #[cfg(feature = "lua")]
             if let Some(session) = self.lua_session.as_mut() {
-                let id = target.id();
-                let (difficulty, base) = self
-                    .map
-                    .catalog()
-                    .monster_definition(id)
-                    .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
                 session.notify_committed(crate::mods::Event::Killed(id, difficulty, base));
             }
+            #[cfg(feature = "lua")]
             self.lua_rpg_kill(maximum, None);
         }
         self.last_target = Some(target);
