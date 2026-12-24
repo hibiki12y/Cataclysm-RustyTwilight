@@ -2,7 +2,7 @@
 //! survivor stats, damage and saved random streams.
 use super::World;
 use crate::world::mobility::climbing_cost;
-use crate::{BodyPart, DamageType, DamageUnit, Direction, InjuryKind, Point, MOVES_PER_TURN};
+use crate::{BodyPart, Cell, DamageType, DamageUnit, Direction, InjuryKind, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
 const CARDINAL: [Direction; 4] = [
@@ -175,6 +175,24 @@ impl World<'_> {
         Ok(!slip)
     }
 
+    /// Change a tile of a visited floor that need not be the active one.
+    pub(in crate::world) fn set_floor_tile(
+        &mut self,
+        zone: &str,
+        p: Point,
+        cell: Cell<'_>,
+    ) -> Result<()> {
+        let data = self.map.catalog();
+        let cell = Cell {
+            terrain: data.terrain(&cell.terrain.id).context("missing terrain")?,
+            furniture: cell
+                .furniture
+                .map(|f| data.furniture(&f.id).context("missing furniture"))
+                .transpose()?,
+        };
+        self.edit_floor(zone, p, cell)
+    }
+
     /// Character::fall_damage_mod: the share of a hard landing that the
     /// survivor feels.
     pub(in crate::world) fn fall_modifier(&self) -> f64 {
@@ -197,14 +215,27 @@ impl World<'_> {
     /// iexamine::ledge can control one level of the fall. trapfunc::ledge
     /// applies force 30 per remaining level with Character::impact scaling.
     pub(crate) fn land_from_ledge(&mut self, height: u8) -> Result<()> {
-        let mut modifier = self.fall_modifier();
+        let modifier = self.fall_modifier();
         let rolls = &mut self
             .settlement
             .as_mut()
             .context("settlement is disabled")?
             .rolls;
         let controlled = 0.8 + rolls.below(2001) as f64 / 10000. > modifier;
-        let force = f64::from(height - u8::from(controlled)) * 30.;
+        self.drop_from_ledge(height - u8::from(controlled), modifier)
+    }
+
+    /// `iexamine::ledge`: a face that can be climbed takes one level off the
+    /// fall without a roll.
+    pub(crate) fn climb_off_ledge(&mut self, height: u8, climbable: bool) -> Result<()> {
+        if !climbable {
+            return self.land_from_ledge(height);
+        }
+        self.drop_from_ledge(height.saturating_sub(1), self.fall_modifier())
+    }
+
+    fn drop_from_ledge(&mut self, fall: u8, mut modifier: f64) -> Result<()> {
+        let force = f64::from(fall) * 30.;
         let moves = ((1. + modifier) * f64::from(MOVES_PER_TURN)).round() as u32;
         self.reset_aim();
         self.running = false;
