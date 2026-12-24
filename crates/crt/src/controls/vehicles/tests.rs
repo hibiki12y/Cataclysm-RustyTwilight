@@ -317,3 +317,25 @@ fn cruise_device_cycles_and_shows_on_vehicle_screen() {
         assert!(screen.contains(want), "{screen}");
     }
 }
+<<<<<<< ours
+=======
+
+/// What: the removal of a wheel names the jack and the strength it needs, in
+/// both languages at both sizes. Why: `veh-workshop` acceptance 1. How: open
+/// the removal list of the vehicle screen on the scooter's wheel.
+#[test]
+fn a_wheel_removal_names_its_jack() {
+    let mut game = parked();
+    game.replay("$x").unwrap();
+    let id = VehicleMenu::nearby(&game.mission.world)[game.vehicle.vehicle].id;
+    let world = &game.mission.world;
+    let wheel = (0..world.vehicle(id).unwrap().parts.len())
+        .find(|&i| world.vehicle_jacking(id, &VehicleWork::Remove(i)).is_some())
+        .expect("a wheel");
+    game.vehicle.index = wheel;
+    let shown = frames(&game);
+    let (ko, en) = shown.split_at(2);
+    assert!(ko.iter().all(|f| f.contains("필요: 잭")), "{}", ko[0]);
+    assert!(en.iter().all(|f| f.contains("Needs jack")), "{}", en[0]);
+}
+>>>>>>> theirs
