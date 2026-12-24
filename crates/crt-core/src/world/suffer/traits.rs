@@ -8,9 +8,10 @@ use crate::random::Random;
 use crate::world::{ailments::Dose, gates, World};
 
 const HOUR: u64 = 3600;
+/// Separates the draw of a pyromaniac's fire from other draws of its time.
+const PYRO_ROLL: u64 = 0x7079_726f;
 
 /// BN `MORALE_PYROMANIA_STARTFIRE` source weights.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::world) enum FireSource {
     MolotovOrIncendiary,
@@ -226,8 +227,7 @@ pub(super) const OUTDOOR_SLEEP: Suffering = rule(
 impl World<'_> {
     /// Record `MORALE_PYROMANIA_STARTFIRE` with BN's exact values for each
     /// ignition source and clear `MORALE_PYROMANIA_NOFIRE`.
-    #[allow(dead_code)]
-    pub(in crate::world) fn record_fire_started(&mut self, source: FireSource) {
+    fn record_fire_started(&mut self, source: FireSource) {
         if !self.in_wave(gates::SM_TRAIT_SYMPTOMS) || !self.has_mutation("PYROMANIA") {
             return;
         }
@@ -240,6 +240,29 @@ impl World<'_> {
         if let Some(training) = &mut self.training {
             training.remove_morale("morale_pyromania_nofire");
         }
+    }
+
+    /// BN `firestarter_actor::resolve_firestarter_use`: a pyromaniac is
+    /// pleased by three fires in four. `None` for everybody else.
+    pub(in crate::world) fn fire_lit_by_tool(&mut self) -> Option<bool> {
+        if !self.in_wave(gates::SM_TRAIT_SYMPTOMS) || !self.has_mutation("PYROMANIA") {
+            return None;
+        }
+        let happy = Random(self.elapsed_moves ^ PYRO_ROLL).below(4) != 0;
+        if happy {
+            self.record_fire_started(FireSource::Tool);
+        }
+        Some(happy)
+    }
+
+    /// BN `activate_bionic`, `bio_lighter`.
+    pub(in crate::world) fn fire_lit_by_bionic(&mut self) {
+        self.record_fire_started(FireSource::Bionic);
+    }
+
+    /// BN `iuse::molotov_lit` and `explosion_iuse` of incendiaries.
+    pub(in crate::world) fn fire_thrown(&mut self) {
+        self.record_fire_started(FireSource::MolotovOrIncendiary);
     }
 
     fn apply_trait_effect(&mut self, id: &str, seconds: u32, part: Option<&str>, second: u64) {

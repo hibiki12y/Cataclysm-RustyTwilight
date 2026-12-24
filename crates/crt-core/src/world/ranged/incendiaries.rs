@@ -90,6 +90,7 @@ impl World<'_> {
                     .collect();
                 self.ranged_state().rolls = rolls;
                 self.lay_fields(FieldKind::Fire, cells);
+                self.fire_thrown();
             }
             ThrownTool::Acid => {
                 let cells: Vec<_> = self.nearby_squares(at, 1).map(|p| (p, 3)).collect();
@@ -134,6 +135,7 @@ impl World<'_> {
                 self.lay_fields(FieldKind::Incendiary, cloud);
                 let blast = ExplosionStats::from_power(8., 0.8, false);
                 self.incendiary_blast(at, blast, now, INCENDIARY_BLAST_VOLUME);
+                self.fire_thrown();
             }
             ThrownTool::Firecracker => {
                 self.noise(at, FIRECRACKER_BANG_VOLUME, now);

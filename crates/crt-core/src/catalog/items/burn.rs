@@ -176,11 +176,49 @@ impl Catalog {
         } else {
             1.
         };
-        let volume = base_volume(def);
+        let materials = def.materials.iter();
+        self.simulate_burn(
+            materials,
+            base_volume(def),
+            def.liquid,
+            stack,
+            intensity,
+            contained,
+        )
+    }
+
+    /// The same for the body of a monster, which is one item.
+    pub(crate) fn scorch_body(
+        &self,
+        def: &crate::MonsterDefinition,
+        intensity: u8,
+        contained: bool,
+    ) -> Scorch {
+        let materials = def.traits.matter.all.iter();
+        self.simulate_burn(
+            materials,
+            def.volume_ml,
+            def.liquid,
+            1.,
+            intensity,
+            contained,
+        )
+    }
+
+    fn simulate_burn<'m>(
+        &self,
+        materials: impl ExactSizeIterator<Item = &'m String>,
+        volume: u64,
+        liquid: bool,
+        stack: f32,
+        intensity: u8,
+        contained: bool,
+    ) -> Scorch {
+        let count = materials.len();
         let litres = volume as f64 / 1000.;
         let level = if contained { 3 } else { intensity };
         let (mut fuel, mut burn) = (0_f32, 0_f32);
-        for material in &def.materials {
+        for material in materials {
             // A material that no record names neither feeds nor burns.
             let heat = self.items.burns.0.get(material).map(|b| b.at(level));
             let heat = heat.unwrap_or_default();
@@ -201,9 +239,8 @@ impl Catalog {
                 burn = (f64::from(burn) + f64::from(heat.burn) * rate) as f32;
             }
         }
-        let count = def.materials.len();
-        let smothers = (def.liquid && fuel < 200.)
-            .then_some([(400. * litres) as u32, (1200. * litres) as u32]);
+        let smothers =
+            (liquid && fuel < 200.).then_some([(400. * litres) as u32, (1200. * litres) as u32]);
         if smothers.is_none() {
             if count > 1 {
                 fuel /= count as f32;

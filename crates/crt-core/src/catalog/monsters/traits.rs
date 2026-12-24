@@ -90,6 +90,9 @@ pub(crate) struct Young {
 pub(crate) struct Matter {
     pub(crate) flesh: bool,
     pub(crate) veggy: bool,
+    /// Every material, which decides how fire takes the body.
+    #[serde(skip)]
+    pub(crate) all: BTreeSet<String>,
 }
 
 /// The species that a body becomes.
@@ -228,15 +231,11 @@ impl MonsterTraits {
         species(row, "burn_into", &mut self.remains.burn_into)?;
         self.emit(row)?;
         let materials = &mut self.matter;
-        let mut names = BTreeSet::new();
-        for (on, name) in [(materials.flesh, "flesh"), (materials.veggy, "veggy")] {
-            if on {
-                names.insert(name.to_owned());
-            }
-        }
+        let mut names = materials.all.clone();
         tag_set(row, "material", inherited, |_| Ok(()), &mut names)?;
         materials.flesh = names.contains("flesh");
         materials.veggy = names.contains("veggy");
+        materials.all = names;
         if let Some(repro) = row.get("reproduction") {
             // The breeding reader names a row that is left out here.
             if repro.get("baby_monster").map_or(true, Value::is_string) {

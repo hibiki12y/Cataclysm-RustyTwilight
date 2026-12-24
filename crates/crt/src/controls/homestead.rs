@@ -127,6 +127,9 @@ pub struct HomesteadReport {
     pub reclaimed: Option<crt_core::Reclaimed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takedown: Option<TakedownNote>,
+    /// A pyromaniac's new fire was not enough.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -380,6 +383,7 @@ impl<'a> Mission<'a> {
         let mut next = self.world.clone();
         let mut harvested = 0;
         let mut winch = None;
+        let mut unsated = false;
         let mut leftovers = 0;
         let mut takedown = None;
         let completed = match menu.input {
@@ -451,7 +455,11 @@ impl<'a> Mission<'a> {
                 true
             }
             Bash => next.bash_at(target)?,
-            Light if next.lights_by_job() => next.light_by_job(target, u32::MAX)?,
+            Light if next.lights_by_job() => {
+                let (lit, wanting) = next.light_by_job_report(target, u32::MAX)?;
+                unsated = wanting;
+                lit
+            }
             Light => {
                 next.ignite_at(target)?;
                 true
@@ -526,6 +534,7 @@ impl<'a> Mission<'a> {
                 winch,
                 reclaimed: None,
                 takedown,
+                unsated,
             },
         )
     }
@@ -562,6 +571,7 @@ impl<'a> Mission<'a> {
                 winch: None,
                 reclaimed,
                 takedown: None,
+                unsated: false,
             },
         )
     }

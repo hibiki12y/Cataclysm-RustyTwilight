@@ -1,6 +1,7 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
 mod ablaze;
+mod arson;
 mod blast;
 mod character;
 mod community;

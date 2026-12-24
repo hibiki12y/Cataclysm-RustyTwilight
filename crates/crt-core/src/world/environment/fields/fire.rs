@@ -649,6 +649,9 @@ impl<'a> World<'a> {
             let pile = piles.get(&p).map_or(&[][..], Vec::as_slice);
             fuel = self.burn_items(p, pile, (level, tile.contained), &mut rng);
         }
+        if !tile.sealed {
+            fuel += self.burn_corpses_at(p, (level, tile.contained), &mut rng);
+        }
         let tinder = self.tinder_around(p);
         let e = self.environment.as_mut().expect("enabled");
         let flames = e.here.blaze(&self.map, i, fuel, tinder, &mut rng);
