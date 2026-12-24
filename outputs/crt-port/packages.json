@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 15,
+ "merged_waves": 36,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -1106,7 +1106,7 @@
   },
   "combat-resident-targets": {
    "title": "떨어진 주민과 반려동물을 쫓는 몬스터",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C23:residents"
@@ -1299,7 +1299,7 @@
   },
   "combat-monster-vehicles": {
    "title": "차량을 부수고 올라타는 몬스터",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C24",
@@ -1475,7 +1475,7 @@
   },
   "combat-contact-attacks": {
    "title": "깨물기·할퀴기·강타의 개체별 값과 독",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C05:attacks",
@@ -2507,7 +2507,7 @@
   },
   "combat-incendiaries": {
    "title": "화염병, 폭죽과 산성 폭탄",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C15:throw"
@@ -2682,7 +2682,7 @@
   },
   "combat-strange-traps": {
    "title": "이상 현상 함정과 연쇄 폭발",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C16:anomalies"
@@ -4153,7 +4153,7 @@
   },
   "sm-drugs": {
    "title": "약물 복용과 술",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S02:drugs",
@@ -5934,7 +5934,7 @@
   },
   "sm-mutation-body-powers": {
    "title": "몸을 바꾸는 변이 능력",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M07:body"
@@ -9133,7 +9133,7 @@
   },
   "w-extras-wrecks": {
    "title": "추락, 봉쇄와 지뢰밭 특수 요소",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W11:wrecks"
@@ -10033,7 +10033,7 @@
   },
   "veh-ignition": {
    "title": "시동 시간, 냉간 시동, 보안 장치와 점화선 직결",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V05",
@@ -10236,7 +10236,7 @@
   },
   "veh-cruise": {
    "title": "순항 제어, 따라오기, 순찰과 원격 조작",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V02:cruise"
@@ -10347,7 +10347,7 @@
   },
   "veh-turret-manual": {
    "title": "차량 포탑: 탄약 공급과 직접 조준",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V03:manual"
@@ -11559,7 +11559,7 @@
   },
   "animal-carrier-import": {
    "title": "동물이 든 운반함 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A05:import"
@@ -12039,7 +12039,7 @@
   },
   "npc-orders": {
    "title": "동료의 교전·조준·총기·수면 규칙, 지점 이동과 장비 건네기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N09:rules"
@@ -14174,7 +14174,7 @@
   },
   "b-item-labels": {
    "title": "물품 이름·메모와 디지털 제작법",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B22:use"
@@ -14277,7 +14277,7 @@
   },
   "b-activity-work": {
    "title": "독서·도축·건설·수리·분해 이어 하기",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B01:work"
@@ -14593,7 +14593,7 @@
   },
   "b-sealed-cans": {
    "title": "고체가 든 밀봉 통조림",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B06"
@@ -14640,7 +14640,7 @@
   },
   "b-exact-wear": {
    "title": "부분 마모와 탄창·용기 마모",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B17"
@@ -14704,7 +14704,7 @@
   },
   "b-monster-clocks": {
    "title": "몬스터 효과·공격 타이머·밀린 행동점",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B07:clocks"
@@ -14908,7 +14908,7 @@
   },
   "b-body-climate": {
    "title": "부위별 체온·젖음·동상",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B21"
@@ -14959,7 +14959,7 @@
   },
   "b-vehicle-parts": {
    "title": "차량의 문·조명·장치·라벨·혈흔",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B09:parts"
@@ -20115,7 +20115,7 @@
   },
   "b-craft-in-progress-import": {
    "title": "Unfinished items of a BN save",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B02:import",
