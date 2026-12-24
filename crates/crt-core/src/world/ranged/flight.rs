@@ -1172,20 +1172,23 @@ impl World<'_> {
                 continue;
             }
             let wear = event.damage;
-            let previous = event.attachment;
-            if !self.check_gun(shot.ammo, &mut event) {
-                break;
-            }
-            if event.damage > wear
-                || (event.attachment != previous && event.attachment.is_some_and(|p| p.destroyed))
-            {
-                shot.stats = self.loaded_shot(event.weapon).expect("loaded gun");
-            }
             let aux_mod = if event.weapon != 0 {
                 self.selected_auxiliary(event.weapon).map(|a| a.mod_id)
             } else {
                 None
             };
+            if aux_mod.is_none() {
+                let previous = event.attachment;
+                if !self.check_gun(shot.ammo, &mut event) {
+                    break;
+                }
+                if event.damage > wear
+                    || (event.attachment != previous
+                        && event.attachment.is_some_and(|p| p.destroyed))
+                {
+                    shot.stats = self.loaded_shot(event.weapon).expect("loaded gun");
+                }
+            }
             let next = match aux_mod {
                 Some(mid) => self.consume_auxiliary_round(mid),
                 None => self.consume_round(),

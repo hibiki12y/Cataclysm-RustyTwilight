@@ -148,24 +148,26 @@ impl World<'_> {
         let take = need.min(source.2);
         let ammo_item = source.1;
         let source_id = source.0;
-        self.items.isolate(source_id);
-        let left = self
+        let mut trial = self.clone();
+        trial.items.isolate(source_id);
+        let left = trial
             .pack_charges(source_id)
             .unwrap_or(1)
             .saturating_sub(take);
         if left > 0 {
-            self.items.portions.insert(source_id, left);
+            trial.items.portions.insert(source_id, left);
         } else {
-            self.dismiss_item(source_id);
+            trial.dismiss_item(source_id);
         }
-        self.items.ammo.loads.insert(
+        trial.items.ammo.loads.insert(
             mod_id,
             Load {
                 ammo: ammo_item,
                 rounds: current_rounds + take,
             },
         );
-        self.work(reload_moves).map_err(|_| Outcome::Blocked)?;
+        trial.work(reload_moves).map_err(|_| Outcome::Blocked)?;
+        *self = trial;
         Ok(take)
     }
 
@@ -236,6 +238,11 @@ mod tests {
     fn catalog() -> Catalog {
         let rows = json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"MONSTER_FACTION","name":"","by_mood":""},
+            {"type":"MONSTER_FACTION","name":"target","by_mood":"target"},
+            {"type":"MONSTER","id":"mon_dummy","name":"dummy","default_faction":"target",
+             "hp":100,"speed":100,"aggression":-100,"morale":100,"vision_day":10,"vision_night":10,
+             "melee_dice":0,"volume":"62500 ml","flags":["SEES","IMMOBILE"]},
             {"type":"AMMO","id":"ammo_rifle","name":"rifle round","symbol":"=","ammo_type":"rifle_t",
              "weight":"10 g","volume":"10 ml","range":30,"damage":{"damage_type":"bullet","amount":40},
              "dispersion":10,"recoil":50,"loudness":100,"count":10,"stack_size":10},
@@ -342,6 +349,38 @@ mod tests {
         assert_eq!(restored.unload_auxiliary(rifle, mod_id).unwrap(), 1);
         assert_eq!(restored.auxiliary_guns(rifle)[0].rounds, 0);
         assert!(restored.auxiliary_guns(rifle)[0].ammo.is_none());
+    }
+
+    /// Checks that firing a selected auxiliary barrel through `Action::Shoot`
+    /// works even when the parent rifle is unloaded, consumes only the
+    /// auxiliary round, uses the auxiliary barrel's range/damage/ammo, and
+    /// does not panic or overwrite stats with the parent gun's.
+    #[test]
+    fn auxiliary_barrel_fires_with_unloaded_parent_rifle() {
+        let data = catalog();
+        let mut w = setup(&data, Some(Wave::CURRENT));
+        let rifle = w.place_single_by_id(at(1, 0), "parent_rifle").unwrap();
+        w.apply(Action::Pickup(rifle));
+        w.apply(Action::ToggleInstance(rifle));
+        let aux_item = data.item_kind("aux_shotgun").unwrap();
+        let mod_id = w.insert_raw_items(aux_item, 1, None).unwrap();
+        w.install_mod(rifle, mod_id);
+        let shells = w.place_single_by_id(at(1, 0), "ammo_aux").unwrap();
+        w.apply(Action::Pickup(shells));
+        assert_eq!(w.load_auxiliary(rifle, mod_id).unwrap(), 2);
+        w.cycle_fire_mode().unwrap();
+        assert!(w.wielded_ranged().unwrap().ammo.is_none());
+
+        let target = at(3, 0);
+        w.spawn_monster(target, "mon_dummy").unwrap();
+        let preview = w.shot_preview(target).unwrap();
+        assert_eq!(preview.range, 8);
+        assert_eq!(preview.shots, 1);
+
+        let before_aux = w.auxiliary_guns(rifle)[0].rounds;
+        let _ = w.apply(Action::Shoot(target));
+        assert_eq!(w.auxiliary_guns(rifle)[0].rounds, before_aux - 1);
+        assert!(w.wielded_ranged().unwrap().ammo.is_none());
     }
 
     /// Checks that auxiliary barrels are disabled on waves before
