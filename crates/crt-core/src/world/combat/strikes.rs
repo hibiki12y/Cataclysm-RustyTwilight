@@ -1016,6 +1016,7 @@ impl<'a> World<'a> {
             }
         }
         // Failed death-drop placement rolls back the attack and its random draws.
+        let mut performed_cost = 0_i32;
         if outcome != Outcome::Blocked {
             // A discounted sweep must not discount an ordinary attack when the
             // target stood up, the chosen attack lacks damage, or the crit failed.
@@ -1038,6 +1039,7 @@ impl<'a> World<'a> {
                         }
                     }
                 }
+                performed_cost = *cost as i32;
                 now.saturating_add(u64::from(self.elapsed_cost(*cost)))
             } else {
                 now
@@ -1075,6 +1077,7 @@ impl<'a> World<'a> {
                 .iter()
                 .filter(|r| r.result == HitResult::Hit)
                 .count();
+            let performed_technique = report.technique.clone();
             // BN makes the natural attacks before the damage of the blow.
             if thrown {
                 let log = state.report.get_or_insert_with(Default::default);
@@ -1105,6 +1108,14 @@ impl<'a> World<'a> {
                     self.practice_swing(lesson, true);
                 }
             }
+            let target_id = kind.id();
+            let hit = outcome != Outcome::Missed;
+            if hit {
+                if let Some(tech) = performed_technique {
+                    self.lua_performed_technique(&tech, target_id, performed_cost);
+                }
+            }
+            self.lua_melee_attacked("avatar", target_id, hit);
         }
         outcome
     }
@@ -1220,6 +1231,13 @@ impl<'a> World<'a> {
     }
 
     fn on_melee_block(&mut self, index: usize, now: u64, remote: bool) {
+        let source = self
+            .zombies
+            .get(index)
+            .map(|m| m.kind.id().to_owned())
+            .unwrap_or_default();
+        let blocked = f64::from(self.last_hit_blocked());
+        self.lua_creature_blocked(&source, "torso", blocked);
         self.trigger_buffs(BuffEvent::Block, now, now);
         if !remote {
             self.counterattack(index, now, false);
@@ -1417,6 +1435,12 @@ impl<'a> World<'a> {
         if report.result != HitResult::Hit {
             self.combat_state().record(report);
             if dodged {
+                let source = self
+                    .zombies
+                    .get(index)
+                    .map(|m| m.kind.id().to_owned())
+                    .unwrap_or_default();
+                self.lua_creature_dodged(&source, 0);
                 if event {
                     self.practice_dodge(contact.dodged(plain, trained));
                 }

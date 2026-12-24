@@ -908,6 +908,13 @@ impl<'a> World<'a> {
     /// Everything of monster::move_to after the payment. The actor may be
     /// gone afterwards.
     pub(in crate::world) fn arrive_monster(&mut self, index: usize, to: Point, now: u64) {
+        let (mon, from) = (
+            self.zombies[index].kind.id().to_owned(),
+            self.zombies[index].position,
+        );
+        if !self.lua_allow_monster_move(&mon, from, to, false) {
+            return;
+        }
         if !self.in_wave(gates::COMBAT_MONSTER_GAIT) {
             self.zombies[index].position = to;
             self.on_monster_trap(index, now);

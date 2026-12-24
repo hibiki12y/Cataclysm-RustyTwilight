@@ -7,8 +7,8 @@ mod misfit;
 pub use load::ModAudit;
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{
-    AiDefinition, AiState, AiTurn, Callback, CivilianTurn, DeviceEffect, DeviceUse, DroneBirth,
-    DroneOrder, Event, Session, Storage, TrapCall, TrapResponse, HAIRCUT,
+    AiDefinition, AiState, AiTurn, Callback, CivilianTurn, CreatureEvent, DeviceEffect, DeviceUse,
+    DroneBirth, DroneOrder, Event, Session, Storage, TrapCall, TrapResponse, HAIRCUT,
 };
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{Calls, Reply, Stop};

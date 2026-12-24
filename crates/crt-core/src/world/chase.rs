@@ -281,6 +281,10 @@ impl World<'_> {
             if self.lua_ai_turn(index, now) {
                 return;
             }
+            {
+                let mon = self.zombies[index].kind.id().to_owned();
+                self.lua_monster_turn(&mon);
+            }
             // Keep fractional credit until a gunner's next decision.
             // In particular, an immobile actor would otherwise discard it.
             if now % SCALE != 0 && !self.firearms(&self.zombies[index]).is_empty() {
@@ -491,6 +495,14 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 };
+                let (mon, from) = (
+                    self.zombies[index].kind.id().to_owned(),
+                    self.zombies[index].position,
+                );
+                if !self.lua_allow_monster_move(&mon, from, next, false) {
+                    self.zombies[index].credit = 0;
+                    return;
+                }
                 let actor = &mut self.zombies[index];
                 if !actor.spend(cost) {
                     return;
@@ -541,6 +553,14 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 };
+                let (mon, from) = (
+                    self.zombies[index].kind.id().to_owned(),
+                    self.zombies[index].position,
+                );
+                if !self.lua_allow_monster_move(&mon, from, next, false) {
+                    self.zombies[index].credit = 0;
+                    return;
+                }
                 if self.shove_and_step(index, (i32::from(target.x), i32::from(target.y)), next, now)
                 {
                     if self.hp == 0 {

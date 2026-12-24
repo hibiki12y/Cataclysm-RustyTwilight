@@ -612,6 +612,9 @@ impl<'a> World<'a> {
     /// kill the group, spend mana or advance any of the random streams.
     pub fn cast_spell(&mut self, id: &str, target: Point) -> Result<SpellReport> {
         let mut cast = self.preview_spell(id, target)?;
+        if !self.lua_allow_spell_cast(id) {
+            anyhow::bail!("spell cast blocked by Lua hook");
+        }
         let spell = self.spell(id).expect("learned");
         let mut next = self.clone();
         next.clear_action_feedback();
@@ -687,6 +690,7 @@ impl<'a> World<'a> {
             next.place_field_area(kind, cells);
         }
         *self = next;
+        self.lua_on_spell_cast(id, cast.target);
         Ok(result)
     }
 

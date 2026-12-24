@@ -58,7 +58,7 @@ impl UserData for MonsterType {
         });
     }
 }
-struct Monster(String, Option<(i32, i32)>);
+pub(super) struct Monster(pub(super) String, pub(super) Option<(i32, i32)>);
 impl UserData for Monster {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
         m.add_method("get_type", |_, mon, ()| {
@@ -68,7 +68,7 @@ impl UserData for Monster {
         m.add_method("is_hallucination", |_, _, ()| Ok(false));
     }
 }
-struct Avatar(bool);
+pub(super) struct Avatar(pub(super) bool);
 impl UserData for Avatar {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
         m.add_method("is_avatar", |_, a, ()| Ok(a.0));
@@ -158,6 +158,9 @@ pub(super) fn parameters<'a>(
             })?;
             params.raw_set("map", map.clone())?;
             return Ok(Some(map));
+        }
+        Event::Creature(creature) => {
+            super::creature::parameters(lua, creature, params)?;
         }
         Event::Save(_) | Event::Load(_) => {}
     }
