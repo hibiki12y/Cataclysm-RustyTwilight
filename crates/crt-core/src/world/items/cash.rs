@@ -251,7 +251,6 @@ impl World<'_> {
             .item_kind(id)
             .context("unknown item id")?;
         let spawned = self.insert_items(item, 1, None)?;
-        self.items.quantities.entry(item).or_default().carried += 1;
         if let Some(charges) = stored_charges {
             self.items.isolate(spawned).stored_charges = Some(charges);
         }
@@ -268,27 +267,30 @@ impl World<'_> {
         ids.sort_unstable();
         ensure!(ids.len() >= count, "not enough {id} carried");
         for target in ids.into_iter().take(count) {
-            let batch = self.items.isolate(target);
-            let kind = batch.kind;
-            self.items.batches.remove(&target);
-            if let Some(q) = self.items.quantities.get_mut(&kind) {
-                q.carried = q.carried.saturating_sub(1);
-                q.total = q.total.saturating_sub(1);
-            }
-            if self.items.weapon == Some(target) {
-                self.items.weapon = None;
-            }
+            self.dismiss_item(target);
         }
         Ok(())
     }
 
     /// Move a ground item instance into the survivor's inventory.
     pub(in crate::world) fn take_ground_item_to_inventory(&mut self, id: u64) -> Result<()> {
-        let pos = self
-            .instance(id)
-            .and_then(|it| it.position)
-            .context("item is not on the ground")?;
-        let kind: Item = self.items.isolate(id).kind;
+        let item = self.instance(id).context("item is not on the ground")?;
+        let pos = item.position.context("item is not on the ground")?;
+        let kind: Item = item.kind;
+        if self.limited_inventory() {
+            ensure!(!self.needs_container(kind), "item requires a container");
+            let load = self.load();
+            let (weight, volume) = self.dimensions(item);
+            ensure!(
+                load.can_lift(weight, self.dangerous_pickups),
+                "item is too heavy"
+            );
+            ensure!(
+                load.can_store(weight, volume, self.dangerous_pickups),
+                "not enough storage space"
+            );
+        }
+        self.items.isolate(id);
         self.items.remove_ground(pos, kind, 1);
         let batch = self.items.batches.get_mut(&id).context("missing item")?;
         batch.position = None;

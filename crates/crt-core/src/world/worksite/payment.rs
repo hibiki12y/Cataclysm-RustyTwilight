@@ -247,9 +247,11 @@ impl World<'_> {
             balance >= offer.price_cents,
             "insufficient funds on cash cards"
         );
-        self.spend_cash_cards(offer.price_cents)?;
-        self.take_ground_item_to_inventory(item_id)?;
-        self.advance_time(INTERACT_MOVES)?;
+        let mut next = self.clone();
+        next.spend_cash_cards(offer.price_cents)?;
+        next.take_ground_item_to_inventory(item_id)?;
+        next.advance_time(INTERACT_MOVES)?;
+        *self = next;
         Ok(self.cash_card_balance())
     }
 
@@ -317,6 +319,18 @@ impl World<'_> {
         let status = self.gas_pump_status(at)?;
         ensure!(max_units > 0, "dispense amount must be positive");
         ensure!(status.paid_units > 0, "no prepaid fuel remaining");
+        let host = self
+            .instance(container_id)
+            .context("container not accessible")?;
+        ensure!(
+            host.position.map_or(true, |pos| self.can_access_items(pos)),
+            "container is out of reach"
+        );
+        ensure!(
+            self.item_definition(host.kind)
+                .is_some_and(|def| def.container.is_some()),
+            "target is not a container"
+        );
         let gasoline = self
             .map
             .catalog()

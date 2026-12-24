@@ -90,6 +90,13 @@ fn atm_fees_timings_and_snapshot_persistence() {
     let s = w.use_atm(MACHINE, AtmAction::PurchaseCard).unwrap();
     assert_eq!((s.bank_cents, s.card_count), (102_000, 2));
     assert_eq!(w.elapsed_moves() - before, u64::from(10 * MOVES_PER_TURN));
+    // Verify quantities.carried is not double-counted.
+    let carried_cards: u32 = w
+        .inventory()
+        .filter(|&(kind, _)| w.item_id(kind) == "cash_card")
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(carried_cards, 2);
 
     // Withdraw $50.00 onto first cash card -> bank $970.00, card $70.00, +15s.
     let before = w.elapsed_moves();
@@ -106,6 +113,12 @@ fn atm_fees_timings_and_snapshot_persistence() {
         .unwrap();
     assert_eq!((s.bank_cents, s.bundle_count), (57_000, 1));
     assert_eq!(w.elapsed_moves() - before, u64::from(10 * MOVES_PER_TURN));
+    let carried_bundles: u32 = w
+        .inventory()
+        .filter(|&(kind, _)| w.item_id(kind) == "money_bundle")
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(carried_bundles, 1);
 
     // Deposit 1 money bundle back -> bank $970.00, 0 bundles, +15s.
     let before = w.elapsed_moves();
@@ -113,6 +126,12 @@ fn atm_fees_timings_and_snapshot_persistence() {
         .use_atm(MACHINE, AtmAction::DepositBundles { count: 1 })
         .unwrap();
     assert_eq!((s.bank_cents, s.bundle_count), (97_000, 0));
+    let carried_bundles: u32 = w
+        .inventory()
+        .filter(|&(kind, _)| w.item_id(kind) == "money_bundle")
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(carried_bundles, 0);
     assert_eq!(w.elapsed_moves() - before, u64::from(15 * MOVES_PER_TURN));
 
     // KO/EN status output includes balances.
@@ -158,6 +177,12 @@ fn vending_purchase_deducts_cash_card_and_moves_item() {
     assert!(w.vending_offers(MACHINE).unwrap().is_empty());
     assert!(w.instance(item_id).unwrap().position.is_none());
 
+    // Refused unaffordable purchase leaves cash card balance and stock untouched.
+    let expensive = w.place_single_by_id(MACHINE, "crowbar").unwrap();
+    assert!(w.buy_vending(MACHINE, expensive).is_err());
+    assert_eq!(w.cash_card_balance(), 250);
+    assert_eq!(w.vending_offers(MACHINE).unwrap().len(), 1);
+
     // Snapshot keeps updated card balance.
     let snap = w.snapshot().unwrap();
     let mut resumed = world("t_dirt", Some("f_vending_c"), Some(Wave::CURRENT));
@@ -193,7 +218,14 @@ fn gas_pump_prepay_dispense_refund_and_persistence() {
     let after = resumed.gas_pump_status(MACHINE).unwrap();
     assert_eq!((after.available_units, after.paid_units), (3_000, 2_000));
 
-    // Dispense into a bottle (bounded by bottle capacity).
+    // Unreachable container is refused without spending paid fuel.
+    let far_bottle = resumed
+        .place_single_by_id(Point { x: 0, y: 0 }, "bottle_plastic")
+        .unwrap();
+    assert!(resumed.dispense_gas(MACHINE, far_bottle, 1_000).is_err());
+    assert_eq!(resumed.gas_pump_status(MACHINE).unwrap().paid_units, 2_000);
+
+    // Dispense into a reachable bottle (bounded by bottle capacity).
     let bottle = resumed
         .place_single_by_id(CONTAINER_SPOT, "bottle_plastic")
         .unwrap();
