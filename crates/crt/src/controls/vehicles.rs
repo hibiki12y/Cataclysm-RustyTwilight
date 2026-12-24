@@ -1,9 +1,12 @@
 //! The same commands drive the map and vehicle console. Only successful
 //! actions are recorded. Cargo and batteries retain their physical item ids.
 
+mod autodrive;
 mod device_list;
 mod doors;
 mod generators;
+pub(super) mod grab;
+pub(super) mod handling;
 mod noise;
 mod security;
 

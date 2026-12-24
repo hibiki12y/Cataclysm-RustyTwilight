@@ -816,6 +816,49 @@ impl Mission<'_> {
             && self.world.boarded_vehicle().is_some()
     }
 
+    /// One square of an autodrive run, over a road gate if the goal is in the
+    /// next region. A BN map has no road plan.
+    pub(crate) fn autodrive_step(
+        &mut self,
+        id: u32,
+    ) -> Result<Option<crt_core::vehicles::AutodriveStop>> {
+        let campaign = self.campaign.as_mut().context("not a campaign")?;
+        if campaign.imported {
+            return self.world.step_autodrive(id);
+        }
+        let zone = self.world.active_zone().to_owned();
+        let stop = self
+            .world
+            .step_autodrive_with_frontier(id, &campaign.plan, campaign.maps)?;
+        if self.world.active_zone() != zone {
+            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+                .context("missing surface destination")?;
+            if !campaign.names.contains_key(&coord) {
+                let data = self.world.map().catalog();
+                let (_, name) = campaign.generate(data, coord, Direction::South)?;
+                campaign.names.insert(coord, name);
+            }
+        }
+        Ok(stop)
+    }
+
+    /// The next region and a square for it, if `at` is the road exit of
+    /// this one.
+    pub(crate) fn road_beyond(&self, at: Point) -> Option<(String, Point)> {
+        let campaign = self.campaign.as_ref().filter(|c| !c.imported)?;
+        let coord = self.region_coord();
+        let map = self.world.map();
+        SIDES.into_iter().find_map(|dir| {
+            let next = coord.neighbor(dir)?;
+            let gate = campaign.plan.exit(coord, map, dir)?;
+            if gate != at || !campaign.plan.road(coord, dir) {
+                return None;
+            }
+            // The run ends on arrival there, so the square stays unused.
+            Some((next.zone_id(), at))
+        })
+    }
+
     pub(crate) fn drive(
         &mut self,
         action: crt_core::vehicles::VehicleAction,

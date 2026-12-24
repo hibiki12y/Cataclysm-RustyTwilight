@@ -869,7 +869,11 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
-        let outcome = self.apply_action(action, true);
+        let outcome = match action {
+            Action::Step(dir) if self.vehicle_grab().is_some() => self.grabbed_step(dir),
+            _ => self.apply_action(action, true),
+        };
+        self.settle_vehicle_grab();
         self.minirose_dead_mans_switch();
         outcome
     }
