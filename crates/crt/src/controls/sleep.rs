@@ -149,6 +149,17 @@ impl Session<'_> {
         if let Some(message) = line(&news) {
             self.tell(message);
         }
+        if news
+            .woke
+            .is_some_and(|report| matches!(report.ended, Some(Wake::Rested | Wake::StillInDebt)))
+        {
+            if let Some(dream) = self.mission.world.last_dream() {
+                if dream.at == self.mission.world.elapsed_moves() {
+                    let ko = format!("꿈: {}", dream.text);
+                    self.tell(Message::new(Tone::Plain, &ko, dream.text));
+                }
+            }
+        }
         if news.asked && self.mission.world.sleep_question() {
             self.open_panel(ID)?;
         }
