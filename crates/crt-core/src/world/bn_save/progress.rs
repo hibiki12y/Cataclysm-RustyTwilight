@@ -215,6 +215,7 @@ impl Progress {
                     || b.food_parasite_immune
                     || b.taste_blocker()
                     || body::keeps(&b.id, wave)
+                    || ups_bionic(b, wave)
             }) else {
                 warnings.insert(if resumes {
                     body::omitted(&module.id)
@@ -253,7 +254,8 @@ impl Progress {
                 && (data.surgical_switch(b)
                     || b.taste_blocker()
                     || switch
-                    || body::keeps_on(&b.id, wave));
+                    || body::keeps_on(&b.id, wave)
+                    || ups_bionic(b, wave));
             if resumes {
                 result.body.read_module(data, wave, &module, on)?;
             }
@@ -481,4 +483,9 @@ impl BnSave {
             .flat_map(|p| &p.recipes)
             .map(String::as_str)
     }
+}
+
+/// The Unified Power System, which `enable_bionics` allows by the same rule.
+fn ups_bionic(b: &crate::Bionic, wave: crate::Wave) -> bool {
+    b.id == "bio_ups" && wave.reaches(crate::world::gates::ITEMS_UPS)
 }

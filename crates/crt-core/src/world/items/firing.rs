@@ -71,7 +71,8 @@ impl<'a> World<'a> {
             return Some(self.mech_fire_mode());
         }
         let kind = self.items.batch(id)?.1.kind;
-        self.map.catalog().gun_stats(kind)?;
+        let catalog = self.map.catalog();
+        catalog.gun_stats(kind).or_else(|| self.ups_gun(kind))?;
         Some(
             self.items
                 .ammo

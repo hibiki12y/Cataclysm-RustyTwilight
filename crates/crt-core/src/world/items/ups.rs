@@ -250,7 +250,7 @@ impl<'a> World<'a> {
         self.add_bionic_power_j(turns.saturating_mul(SOLARPACK_J_PER_TURN))
     }
 
-    fn ups_item_charges(&self, id: u64, kind: Item) -> u32 {
+    pub(in crate::world) fn ups_item_charges(&self, id: u64, kind: Item) -> u32 {
         if let Some(inst) = self.items.ammo.installed.get(&id) {
             if let Some(ch) = inst.batch.stored_charges {
                 return ch;
@@ -279,7 +279,7 @@ impl<'a> World<'a> {
             .unwrap_or_else(|| self.tool_charges(id).unwrap_or(def.tool_initial))
     }
 
-    fn drain_ups_item(&mut self, id: u64, kind: Item, qty: u32) -> bool {
+    pub(in crate::world) fn drain_ups_item(&mut self, id: u64, kind: Item, qty: u32) -> bool {
         let have = self.ups_item_charges(id, kind);
         if have < qty {
             return false;

@@ -350,7 +350,8 @@ impl World<'_> {
     fn swing_stats(&self, item: Item) -> Option<WeaponStats> {
         let base = self.weapon_stats(item)?;
         if self.item_definition(item)?.container.is_none()
-            && !(self.ranged_enabled() && self.map.catalog().gun_stats(item).is_some())
+            && !(self.ranged_enabled()
+                && (self.map.catalog().gun_stats(item).is_some() || self.ups_gun(item).is_some()))
         {
             return Some(base);
         }
