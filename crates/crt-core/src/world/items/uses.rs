@@ -17,7 +17,7 @@ mod personal;
 mod surface;
 mod survey;
 mod transform;
-mod wiring;
+pub(in crate::world) mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
