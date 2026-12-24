@@ -710,6 +710,8 @@ impl World<'_> {
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (!state.singed() || self.burns_fuel())
+                    && ((!state.heats_food && state.heated.is_none())
+                        || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()

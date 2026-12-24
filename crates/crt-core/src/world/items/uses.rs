@@ -10,6 +10,7 @@
 mod contacts;
 mod delayed;
 mod heating;
+pub use heating::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
 mod instruments;
 mod media;
 mod packages;
@@ -72,6 +73,16 @@ const RULES: &[Rule] = &[
         action: carriers::CAPTURE,
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
+    },
+    Rule {
+        action: "HOTPLATE",
+        wave: gates::ITEMS_FOOD_HEATING,
+        label: "Toggle food heating",
+    },
+    Rule {
+        action: "HEATPACK",
+        wave: gates::ITEMS_FOOD_HEATING,
+        label: "Toggle food heating",
     },
 ];
 
@@ -180,6 +191,9 @@ impl<'a> World<'a> {
         // Lenses are medical supplies that are not swallowed.
         if action.action == "CONTACTS" {
             return self.wear_contacts(id);
+        }
+        if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
+            return self.toggle_heats_food(id);
         }
         if self
             .instance(id)
