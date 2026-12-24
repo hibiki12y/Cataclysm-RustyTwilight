@@ -103,6 +103,10 @@ const SOURCES: &[Source] = &[
         gate: Some(gates::SM_DRUGS),
         stats: |world, kind, survivor| survivor.then(|| world.drug_source_stats(kind)).flatten(),
     },
+    Source {
+        gate: Some(gates::SM_MARLOSS),
+        stats: |world, kind, survivor| survivor.then(|| world.datura_source_stats(kind)).flatten(),
+    },
 ];
 
 /// BN `can_eat`.
