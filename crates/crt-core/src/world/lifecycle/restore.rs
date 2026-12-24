@@ -96,7 +96,13 @@ impl World<'_> {
             "spore release after zone closed"
         );
         ensure!(
-            z.deployments.last().map_or(true, |birth| birth.at < now),
+            z.deployments.last().map_or(true, |birth| {
+                if self.in_wave(crate::world::gates::ROBOT_DEPLOY) && birth.is_non_manual() {
+                    birth.at <= now
+                } else {
+                    birth.at < now
+                }
+            }),
             "robot deployed after zone closed"
         );
         z.check_births(now)?;

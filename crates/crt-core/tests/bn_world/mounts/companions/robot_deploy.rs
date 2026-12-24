@@ -795,3 +795,150 @@ fn record(saved: &mut Value) -> &mut Value {
     let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
     &mut zones.values_mut().next().unwrap()["deployments"][0]["intelligence"]
 }
+
+/// A thrown robot item activates on the tile where it lands (surviving
+/// snapshot round-trip). When the landing tile and its neighbors are all
+/// blocked, the item remains untouched on the ground.
+#[test]
+fn thrown_robot_activates_on_landing_and_stays_when_blocked() {
+    let s = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot = ids(&w, "bot_haulerbot")[0];
+    let target = w.player();
+    let deployed = w.deploy_thrown_robot(bot, target).unwrap().unwrap();
+    // Round-trips cleanly even immediately after deployment (at == elapsed_moves).
+    assert!(w.instance(bot).is_none());
+    assert!(w
+        .monsters()
+        .iter()
+        .any(|m| m.position == deployed.position && m.deployed_robot()));
+    let mut resumed = reloading(&s);
+    resumed.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let snap: WorldSnapshot = serde_json::from_value(state(&w)).unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(resumed
+        .monsters()
+        .iter()
+        .any(|m| m.position == deployed.position && m.deployed_robot()));
+
+    // Surrounded by monsters on all 8 neighbors, the item stays intact.
+    let walled = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut w2 = reloading(&walled);
+    w2.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot2 = ids(&w2, "bot_haulerbot")[0];
+    let center = w2.player();
+    for d in crt_core::Direction::ALL {
+        w2.spawn_monster(center.neighbor(d).unwrap(), "mon_zombie")
+            .unwrap();
+    }
+    let res = w2.deploy_thrown_robot(bot2, center).unwrap();
+    assert_eq!(res, None);
+    assert!(w2.instance(bot2).is_some());
+}
+
+/// An artificial womb (`embryo`) carrying `place_monster_override` deploys
+/// the overridden creature even without `revert_to_itype`, persists across
+/// snapshot round-trip, and cannot be reverted back into an item.
+#[test]
+fn embryo_override_deploys_without_revert_to_itype() {
+    let s = yard(
+        json!([{"typeid":"embryo","item_vars":{"place_monster_override":"mon_zombie"}}]),
+        json!([]),
+    );
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let id = ids(&w, "embryo")[0];
+    let preview = w.robot_deployment(id).unwrap();
+    assert_eq!(preview.monster, "mon_zombie");
+    let deployed = w.deploy_robot(id, Some(East)).unwrap().unwrap();
+    assert!(w.instance(id).is_none());
+    let mon = w
+        .monsters()
+        .iter()
+        .find(|m| m.position == deployed.position)
+        .expect("spawned override monster");
+    assert_eq!(mon.kind.id(), "mon_zombie");
+    assert!(!w.can_revert_robot(mon));
+
+    let mut resumed = reloading(&s);
+    resumed.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let snap: WorldSnapshot = serde_json::from_value(state(&w)).unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(resumed
+        .monsters()
+        .iter()
+        .any(|m| m.kind.id() == "mon_zombie" && m.deployed_robot()));
+}
+
+/// Checks `trigger_radio_robot` (non-`RADIO_MOD` refusal) and verifies that a
+/// tampered `0.209.0` snapshot carrying non-`Manual` `mode` or
+/// `override_monster` is rejected on restore.
+#[test]
+fn radio_robot_guard_and_legacy_wave_rejection() {
+    let s = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot = ids(&w, "bot_haulerbot")[0];
+    // Non-RADIO_MOD robot refuses radio trigger.
+    assert_eq!(w.trigger_radio_robot(bot, 1).unwrap(), None);
+    assert!(w.instance(bot).is_some());
+
+    // Tampered 0.209.0 snapshot with non-Manual mode is rejected.
+    let thrown = w.deploy_thrown_robot(bot, w.player()).unwrap().unwrap();
+    assert!(w.instance(bot).is_none());
+    assert!(w
+        .monsters()
+        .iter()
+        .any(|m| m.position == thrown.position && m.deployed_robot()));
+    let mut saved = state(&w);
+    saved["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
+    let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
+    let first = zones.values_mut().next().unwrap();
+    first["deployments"][0]["mode"] = json!("thrown");
+    assert!(reloading(&s)
+        .restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
+            unreachable!()
+        })
+        .is_err());
+
+    // Tampered 0.209.0 snapshot with override_monster is rejected.
+    let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
+    let first = zones.values_mut().next().unwrap();
+    first["deployments"][0]["mode"] = json!("manual");
+    first["deployments"][0]["override_monster"] = json!("mon_zombie");
+    assert!(reloading(&s)
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .is_err());
+}
+
+/// Two thrown robot deployments at the exact same `elapsed_moves` survive
+/// `restore_snapshot()` without colliding on `birth.at`.
+#[test]
+fn two_same_turn_non_manual_deployments_restore_cleanly() {
+    let s = yard(
+        json!([{"typeid":"bot_haulerbot"},{"typeid":"bot_haulerbot"}]),
+        json!([]),
+    );
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bots = ids(&w, "bot_haulerbot");
+    let before = w.elapsed_moves();
+    let a = w.deploy_thrown_robot(bots[0], w.player()).unwrap().unwrap();
+    let b = w.deploy_thrown_robot(bots[1], w.player()).unwrap().unwrap();
+    assert_eq!(w.elapsed_moves(), before);
+    assert_ne!(a.position, b.position);
+
+    let mut resumed = reloading(&s);
+    resumed.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let snap: WorldSnapshot = serde_json::from_value(state(&w)).unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(
+        resumed
+            .monsters()
+            .iter()
+            .filter(|m| m.deployed_robot())
+            .count(),
+        2
+    );
+}
