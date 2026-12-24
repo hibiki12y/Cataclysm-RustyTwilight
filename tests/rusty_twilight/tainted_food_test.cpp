@@ -130,7 +130,6 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
     const auto spot = who.bub_pos() + point(2, 2);
     auto* const veh = here.add_vehicle(vproto_id("none"), spot, 0_degrees, 0, 0);
     REQUIRE(veh != nullptr);
-    veh->install_part(tripoint_mnt_veh(), vpart_id("frame_vertical"), true);
     const auto add_tank = [&](int x) -> int {
         veh->install_part(tripoint_mnt_veh(x, 0, 0), vpart_id("frame_vertical"), true);
         const auto index = veh->install_part(
