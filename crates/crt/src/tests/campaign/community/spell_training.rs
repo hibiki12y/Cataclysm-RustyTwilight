@@ -341,7 +341,7 @@ fn locking_data() -> &'static (Catalog, MapLibrary) {
 
 fn locking_tutor(activity: bool) -> Session<'static> {
     imported_with_catalog(
-        CampaignRules::SpellTraining,
+        CampaignRules::default(),
         locking_data(),
         powers(),
         |player, npc| {
