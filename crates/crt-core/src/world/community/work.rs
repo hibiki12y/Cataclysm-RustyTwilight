@@ -280,7 +280,7 @@ impl World<'_> {
     }
 
     /// The first job of the work that can be done on a square in reach.
-    fn square_work(&self, id: u32, kind: LaborKind, at: Point) -> Option<Box<Work>> {
+    fn labor_offer(&self, id: u32, kind: LaborKind, at: Point) -> Option<Box<Work>> {
         let offer = self
             .work_offers(Worker::Resident(id), &Target::Square(at))
             .into_iter()
@@ -403,7 +403,7 @@ impl World<'_> {
                     return;
                 }
                 let work = self
-                    .square_work(id, labor.kind, target)
+                    .labor_offer(id, labor.kind, target)
                     .and_then(|work| self.start_labor_job(work));
                 match work {
                     Some(work) => labor.job = Some(work),
