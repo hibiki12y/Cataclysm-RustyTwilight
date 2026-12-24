@@ -223,8 +223,11 @@ pub(super) const HOOKS: &[Hook] = &[
         "on_try_monster_interaction",
         crate::world::gates::ROBOT_MENU_HOOKS,
     ),
-    // no package yet
-    Hook::waiting("on_make_mapgen_factory_list"),
+    // lua-data-tables-mapgen
+    Hook::since(
+        "on_make_mapgen_factory_list",
+        crate::world::gates::LUA_DATA_TABLES_MAPGEN,
+    ),
 ];
 
 #[derive(Copy, Clone)]
@@ -272,6 +275,8 @@ pub(crate) struct Session {
     menu: Option<LuaMenu>,
     appearance: Arc<[Appearance]>,
     calls: Calls,
+    /// What the list of mapgen functions said when the session started.
+    mapgen: Arc<[String]>,
 }
 
 impl Session {
@@ -331,7 +336,9 @@ impl Session {
         {
             storage.init_character();
         }
-        Ok((!programs.is_empty() || !weather.is_empty()).then(|| Self {
+        let mapgen: Arc<[String]> = mapgen::factory_list(&runtime.programs, &calls).into();
+        let used = !programs.is_empty() || !weather.is_empty() || !mapgen.is_empty();
+        Ok(used.then(|| Self {
             calls,
             menu,
             appearance: runtime.appearance.clone(),
@@ -343,7 +350,8 @@ impl Session {
             storage,
             rpg: None,
             linked_devices: None,
-            messages: VecDeque::new(),
+            messages: mapgen.iter().cloned().collect(),
+            mapgen,
         }))
     }
     #[cfg(test)]
@@ -391,7 +399,7 @@ impl Session {
                 menu.validate(choice)?;
             }
         }
-        self.messages.clear();
+        self.messages = self.mapgen.iter().cloned().collect();
         self.storage = saved.clone();
         self.emit(Event::Load(now))?;
         Ok(())

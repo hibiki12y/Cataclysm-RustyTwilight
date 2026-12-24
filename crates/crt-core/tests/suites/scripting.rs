@@ -23,6 +23,8 @@ mod lua_examine;
 mod lua_hooks;
 #[path = "../lua_item_use.rs"]
 mod lua_item_use;
+#[path = "../lua_mapgen.rs"]
+mod lua_mapgen;
 #[path = "../lua_progress.rs"]
 mod lua_progress;
 #[path = "../lua_remote.rs"]

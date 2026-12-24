@@ -42,6 +42,8 @@ impl Hook {
             called: Called::Since(wave),
         }
     }
+    /// A name that BN adds before CRT calls it.
+    #[allow(dead_code)]
     pub(super) const fn waiting(name: &'static str) -> Self {
         Self {
             name,

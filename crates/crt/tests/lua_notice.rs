@@ -18,7 +18,7 @@ fn copy(from: &Path, to: &Path) {
 }
 
 /// A mod with such a hook must start, and the player must learn that part of
-/// it does nothing. Run a new campaign and a resumed one in both languages
+/// it does nothing. Run a new mission and a resumed one in both languages
 /// with a small mod, and read standard error.
 #[test]
 fn waiting_hooks_are_named_on_the_command_line() {
@@ -60,7 +60,8 @@ fn waiting_hooks_are_named_on_the_command_line() {
         text.lines().map(str::to_owned).collect::<Vec<_>>()
     };
     let names = "on_make_mapgen_factory_list";
-    let said = run(&["--campaign", "--mods", "later", "--save", "save.json"]);
+    // Only a mission without campaign rules still has a hook that waits.
+    let said = run(&["--mods", "later", "--save", "save.json"]);
     assert_eq!(said, ["아직 부르지 않는 Lua 훅:", "later:", names]);
     let resumed = run(&["--lang", "en", "--load", "save.json"]);
     assert_eq!(resumed, ["Lua hooks not called yet:", "later:", names]);
