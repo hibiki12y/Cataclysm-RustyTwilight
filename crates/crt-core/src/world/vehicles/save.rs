@@ -65,6 +65,16 @@ impl World<'_> {
                 "invalid NPC system interface"
             );
         }
+        for id in self
+            .npcs()
+            .filter_map(|n| n.gear.as_ref())
+            .flat_map(|g| g.ids())
+        {
+            ensure!(
+                cargo.insert(id) && self.items.cargo.contains_key(&id),
+                "invalid resident equipment"
+            );
+        }
         let (Some(saved), Some(fleet)) = (saved, self.fleet.as_ref()) else {
             ensure!(
                 saved.is_none() && self.fleet.is_none() && self.items.cargo.len() == cargo.len(),
@@ -111,16 +121,6 @@ impl World<'_> {
         );
         let data = &fleet.data;
         let mut occupied = HashMap::new();
-        for id in self
-            .npcs()
-            .filter_map(|n| n.gear.as_ref())
-            .flat_map(|g| g.ids())
-        {
-            ensure!(
-                cargo.insert(id) && self.items.cargo.contains_key(&id),
-                "invalid resident equipment"
-            );
-        }
         let mut boarded = None;
         let mut packages = if saved.assembly.is_some() {
             self.packed_item_ids()?

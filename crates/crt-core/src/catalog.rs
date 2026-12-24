@@ -43,6 +43,7 @@ mod monsters;
 mod morale;
 mod mutations;
 mod npc_classes;
+pub use npc_classes::NpcClassGear;
 pub(crate) mod optional;
 mod options;
 mod perks;
@@ -352,6 +353,7 @@ pub struct Catalog {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    npc_class_gear: BTreeMap<String, npc_classes::NpcClassGear>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
     implants: bionics::Implants,
@@ -984,6 +986,7 @@ struct Sources {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    npc_class_gear: BTreeMap<String, npc_classes::NpcClassGear>,
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
@@ -1114,6 +1117,13 @@ impl Sources {
                 let category = MutationCategory::read(text)?;
                 self.mutation_categories
                     .insert(category.id.clone(), category);
+                return Ok(());
+            }
+            "npc_class" => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                if let Some((id, gear)) = npc_classes::read(&row) {
+                    self.npc_class_gear.insert(id, gear);
+                }
                 return Ok(());
             }
             "mutation" => {
@@ -1441,6 +1451,7 @@ impl Sources {
             implants: self.implants,
             mutation_categories: self.mutation_categories,
             scent_types: self.scent_types,
+            npc_class_gear: self.npc_class_gear,
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
             region: Region::default(),

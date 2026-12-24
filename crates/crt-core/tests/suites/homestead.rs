@@ -23,6 +23,8 @@ mod metal_cutting;
 mod monster_vehicles;
 #[path = "../nested_moves.rs"]
 mod nested_moves;
+#[path = "../npc_outfit.rs"]
+mod npc_outfit;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]

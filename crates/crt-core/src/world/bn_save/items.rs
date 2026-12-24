@@ -48,6 +48,9 @@ pub(super) struct Inventory<'a> {
     pub(super) native_world: bool,
     /// Whether `gates::ANIMAL_CARRIER_IMPORT` allows non-quest animal carriers.
     pub(super) carriers_enabled: bool,
+    /// Whether `gates::NPC_STARTING_GEAR` keeps resident weapons/ammo/tools in
+    /// `NpcGear.carried` instead of abstract `stock`.
+    pub(super) keep_resident_gear: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,

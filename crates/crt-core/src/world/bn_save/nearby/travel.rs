@@ -81,6 +81,7 @@ impl Candidate {
             turn: inv.turn,
             native_world: inv.native_world,
             carriers_enabled: inv.carriers_enabled,
+            keep_resident_gear: inv.keep_resident_gear,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,
