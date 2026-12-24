@@ -203,7 +203,7 @@ impl World<'_> {
         if let Some(item) = self.instance(id) {
             self.lua_durability(item.kind, self.armor_damage(id).unwrap_or_default(), damage);
         }
-        self.items.isolate(id).damage = damage;
+        self.set_wear_units(id, damage);
     }
 
     /// The blow can break a storage garment even when its pockets are full.

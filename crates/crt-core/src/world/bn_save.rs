@@ -806,6 +806,8 @@ impl BnSave {
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
                             && (s.magazine.is_none() || item.magazine.is_some())
+                            && (!s.carries_wear()
+                                || save.in_wave(super::gates::B_EXACT_WEAR))
                             && (s.faults.is_empty()
                                 || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)))
                         && (item.shield_side.is_none()

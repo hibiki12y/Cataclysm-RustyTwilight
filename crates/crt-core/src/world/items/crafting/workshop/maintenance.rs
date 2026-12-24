@@ -596,8 +596,8 @@ impl World<'_> {
                 self.items.alterations.entry(id).or_default().reinforced = true;
             }
             GunRepairStep::OneStep => {
-                let gun = self.items.isolate(id);
-                gun.damage = gun.damage.saturating_sub(1);
+                let damage = self.items.isolate(id).damage;
+                self.set_wear_units(id, damage.saturating_sub(1));
             }
             GunRepairStep::Complete => {
                 // BN tells the durability hook only about a complete repair.
@@ -606,7 +606,7 @@ impl World<'_> {
                     let (kind, old) = (batch.kind, batch.damage);
                     self.lua_durability(kind, old, 0);
                 }
-                self.items.isolate(id).damage = 0;
+                self.set_wear_units(id, 0);
             }
         }
     }

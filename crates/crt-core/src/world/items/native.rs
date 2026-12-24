@@ -18,6 +18,7 @@ pub(in crate::world) use taint::{inherited, serving_poison};
 pub use taint::{Marks, TaintTags};
 mod timers;
 mod wear;
+pub(in crate::world) use wear::{split_wear, wear_fits};
 
 use super::{super::FADED_LIMIT, World};
 use crate::{
@@ -359,6 +360,11 @@ impl World<'_> {
             "a loose liquid has no state of its own"
         );
         ensure!(state.running == running, "only a use switches a tool");
+        ensure!(
+            state.carried_damage == 0
+                && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR)),
+            "invalid item wear"
+        );
         let state = state.nonempty();
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()

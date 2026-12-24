@@ -157,6 +157,20 @@ pub struct NativeItemState {
     /// The tool modifications inside a tool, in BN's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toolmods: Vec<FittedToolMod>,
+    /// BN keeps damage in thousandths and CRT in whole increments. The
+    /// batch holds the nearest increment, and this is what the exact value
+    /// has beyond it: `damage * 1000 + wear`, at most 999 either way.
+    #[serde(default, skip_serializing_if = "is_zero_wear")]
+    pub wear: i16,
+    /// Whole damage of an imported object that has no row of its own: a
+    /// magazine inside a gun, or the vessel of a liquid. It is only in a
+    /// starting item. The world puts it on the object's batch.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub carried_damage: u32,
+}
+
+fn is_zero_wear(n: &i16) -> bool {
+    *n == 0
 }
 
 fn is_zero_poison(n: &i32) -> bool {
@@ -186,6 +200,13 @@ impl NativeItemState {
             ..Self::default()
         };
         *self == taint
+    }
+
+    /// Whether the state has damage that only the rules of exact wear keep.
+    pub(crate) fn carries_wear(&self) -> bool {
+        self.wear != 0
+            || self.carried_damage != 0
+            || self.magazine.as_deref().is_some_and(Self::carries_wear)
     }
 
     pub(crate) fn tainted(&self) -> bool {
@@ -236,6 +257,8 @@ impl NativeItemState {
                 m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()
             })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
+            && self.wear.unsigned_abs() < 1000
+            && self.carried_damage <= i32::MAX as u32
             && self.burnt <= i32::MAX as u32
             && (self.burnt == 0 || self.corpse.is_none())
     }
