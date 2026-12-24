@@ -475,7 +475,11 @@ impl World<'_> {
         if old == new {
             return true;
         }
-        if self.expedition_badge(old) || self.expedition_badge(new) {
+        if self.expedition_badge(old)
+            || self.expedition_badge(new)
+            || self.mask_token(old)
+            || self.mask_token(new)
+        {
             return false;
         }
         if !self.combat_enabled() {

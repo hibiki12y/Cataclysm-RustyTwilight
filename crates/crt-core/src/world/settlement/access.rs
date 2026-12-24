@@ -1,5 +1,6 @@
 //! BN's iexamine::cardreader and doors::open_locked_door_rows. A deactivated
-//! turret disappears without counting as a combat kill or dropping loot.
+//! turret disappears without counting as a combat kill or dropping loot. The
+//! other readers and hacking are jobs in `worksite/hacking.rs`.
 use super::World;
 use crate::{gates, overmap::Overmap, Direction, Monster, MonsterAttitude, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -125,28 +126,63 @@ impl World<'_> {
             self.work_square(reader)?.terrain.id == "t_card_science",
             "not a science card reader"
         );
-        let data = self.map.catalog();
-        let card = data
-            .item_kind("id_science")
-            .context("missing science card type")?;
-        ensure!(self.count(card) > 0, "no science ID card");
-        let closed = data
+        let mut trial = self.clone();
+        let opened = trial.swipe_card(reader, "id_science")?;
+        trial.work(trial.elapsed_cost(MOVES_PER_TURN))?;
+        *self = trial;
+        Ok(opened)
+    }
+
+    /// The effect of one swipe of a carried `card`, without its time.
+    pub(in crate::world) fn swipe_card(&mut self, reader: Point, card: &str) -> Result<usize> {
+        let card = self
+            .map
+            .catalog()
+            .item_kind(card)
+            .context("missing ID card type")?;
+        ensure!(self.count(card) > 0, "no ID card");
+        let opened = self.unlock_door_rows(reader)?;
+        if opened > 0 {
+            ensure!(self.consume(card), "no unequipped ID card");
+        }
+        let mut retired = Vec::new();
+        let player = self.player;
+        self.zombies.retain(|m| {
+            if Overmap::sector_of(m.position) == Overmap::sector_of(reader)
+                && controlled(m)
+                && m.attitude(player) == MonsterAttitude::Attack
+            {
+                retired.push(m.spawn_index);
+                false
+            } else {
+                true
+            }
+        });
+        self.site_mut().retired.extend(retired);
+        Ok(opened)
+    }
+
+    /// BN `doors::open_locked_door_rows`: every locked metal door within three
+    /// squares, and the whole row that joins it. Returns how many unlocked.
+    pub(in crate::world) fn unlock_door_rows(&mut self, center: Point) -> Result<usize> {
+        let closed = self
+            .map
+            .catalog()
             .terrain("t_door_metal_c")
             .context("missing metal door")?;
         let mut pending = Vec::new();
-        for y in reader.y.saturating_sub(3)..=reader.y.saturating_add(3) {
-            for x in reader.x.saturating_sub(3)..=reader.x.saturating_add(3) {
+        for y in center.y.saturating_sub(3)..=center.y.saturating_add(3) {
+            for x in center.x.saturating_sub(3)..=center.x.saturating_add(3) {
                 pending.push(Point { x, y });
             }
         }
-        let mut trial = self.clone();
         let mut visited = HashSet::new();
         let mut opened = 0;
         while let Some(p) = pending.pop() {
             if !visited.insert(p) {
                 continue;
             }
-            let Some(mut cell) = trial
+            let Some(mut cell) = self
                 .map
                 .at(p)
                 .filter(|c| c.terrain.id == "t_door_metal_locked")
@@ -154,7 +190,7 @@ impl World<'_> {
                 continue;
             };
             cell.terrain = closed;
-            trial.edit_site(p, cell);
+            self.edit_site(p, cell);
             opened += 1;
             pending.extend(
                 [
@@ -167,24 +203,6 @@ impl World<'_> {
                 .filter_map(|d| p.neighbor(d)),
             );
         }
-        if opened > 0 {
-            ensure!(trial.consume(card), "no unequipped science ID card");
-        }
-        let mut retired = Vec::new();
-        trial.zombies.retain(|m| {
-            if Overmap::sector_of(m.position) == Overmap::sector_of(reader)
-                && controlled(m)
-                && m.attitude(trial.player) == MonsterAttitude::Attack
-            {
-                retired.push(m.spawn_index);
-                false
-            } else {
-                true
-            }
-        });
-        trial.site_mut().retired.extend(retired);
-        trial.work(trial.elapsed_cost(MOVES_PER_TURN))?;
-        *self = trial;
         Ok(opened)
     }
 

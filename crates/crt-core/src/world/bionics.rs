@@ -110,6 +110,8 @@ impl Bionics {
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::supported_in_wave(&b.id, wave)
                     || defense::supported_in_wave(&b.id, wave)
+                    || (id == "bio_fingerhack"
+                        && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.

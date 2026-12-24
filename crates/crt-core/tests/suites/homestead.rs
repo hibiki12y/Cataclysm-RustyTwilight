@@ -5,6 +5,8 @@
 mod barter;
 #[path = "../building.rs"]
 mod building;
+#[path = "../card_readers.rs"]
+mod card_readers;
 #[path = "../community.rs"]
 mod community;
 #[path = "../deconstruct.rs"]
