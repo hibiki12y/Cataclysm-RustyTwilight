@@ -2,6 +2,8 @@
 //! and the history stores an unfiltered row so it is independent of the UI.
 
 #[cfg(test)]
+mod machine_tests;
+#[cfg(test)]
 mod plumbing_tests;
 mod takedown;
 pub(super) mod work;

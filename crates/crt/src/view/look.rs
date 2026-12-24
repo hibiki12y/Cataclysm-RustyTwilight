@@ -483,11 +483,12 @@ impl<'w, 'a> Look<'w, 'a> {
             ));
         }
         let annotated = world.annotated_map();
-        if let Some(sign) = annotated.and_then(|map| map.sign_at(at)) {
+        let written = world.written_sign(at).map(str::to_owned);
+        if let Some(text) = written.or_else(|| Some(annotated?.sign_at(at)?.read(None))) {
             let text = if world.illiterate() {
                 "???".to_owned()
             } else {
-                sign.read(None)
+                text
             };
             lines.push((2, vec![tr("표지판", "Sign:"), text.clone()], text));
         }

@@ -455,7 +455,6 @@ pub use crate::world::YOUR_FOLLOWERS;
 pub use crate::world::ZONE_FILTER_LIMIT;
 pub use crate::world::ZONE_NAME_LIMIT;
 pub use crate::world::{rad_badge_color, RadiationStatMods};
-pub use crate::world::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};
 pub use crate::world::{Before, Fertilizer, Taint};
 pub use crate::world::{BodyNews, Comfort, DreamText, Drowse, Outlook, SleepReport, Wake};
 pub use crate::world::{BrokenPart, PartFate};

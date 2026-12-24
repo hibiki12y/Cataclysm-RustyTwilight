@@ -251,6 +251,13 @@ fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn, ruin: bool) ->
     let cell = map
         .at(pos)
         .context("item placement outside encounter map")?;
+    let liquid = map
+        .catalog()
+        .item_definition(&item.id)
+        .is_some_and(|d| d.liquid);
+    if liquid && super::items::stores_fuel(&cell.terrain.id) {
+        return Ok(pos);
+    }
     if map.supported(cell)
         && (cell.terrain.cost > 0
             || has_flag(cell, "PLACE_ITEM")
