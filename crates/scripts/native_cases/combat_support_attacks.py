@@ -33,7 +33,11 @@ def verify(stage):
     world = data["game"]["state"]["world"]
     check(isinstance(world, dict), f"{stage.name} missing world state")
     monsters = _active_monsters(world)
-    kinds = {m.get("kind") for m in monsters}
+    kinds = {
+        m["kind"]["id"]
+        for m in monsters
+        if isinstance(m.get("kind"), dict) and "id" in m["kind"]
+    }
     if stage.name.startswith("resurrect_"):
         check("mon_zombie_necro" in kinds, f"{stage.name} missing mon_zombie_necro: {kinds}")
     elif stage.name.startswith("buff_"):
