@@ -149,9 +149,14 @@ fn autodrive_round_trips_mid_drive_and_omits_when_idle() {
 
     let goal = Point { x: 14, y: 6 };
     w.start_autodrive(id, goal).unwrap();
+    let start_j = w.vehicle(id).unwrap().battery_j;
     for _ in 0..3 {
         assert_eq!(w.step_autodrive(id).unwrap(), None);
     }
+    assert!(
+        w.vehicle(id).unwrap().battery_j < start_j,
+        "autodrive must spend engine power on each step"
+    );
     let snap = w.snapshot().unwrap();
     let mut r = fresh_world(rows, Point { x: 3, y: 10 }, Wave::CURRENT);
     r.restore_snapshot(&snap, |_| unreachable!()).unwrap();
@@ -195,10 +200,62 @@ fn autodrive_stops_for_hostile_obstacle_damage_and_respects_wave() {
         Some(AutodriveStop::HostileSpotted)
     );
 
-    // Pre-wave release 0.209.0 keeps autodrive disabled.
+    // Pre-wave release 0.209.0 keeps autodrive disabled and rejects tampered snapshots.
     if let Some(old) = Wave::of_release("0.209.0") {
-        let (mut w, id) = setup(rows, Point { x: 3, y: 10 }, old);
+        let (mut w, id) = setup(rows.clone(), Point { x: 3, y: 10 }, old);
         assert!(!w.autodrive_enabled());
         assert!(w.start_autodrive(id, Point { x: 12, y: 10 }).is_err());
+
+        let (mut cur, cid) = setup(rows.clone(), Point { x: 3, y: 10 }, Wave::CURRENT);
+        cur.start_autodrive(cid, Point { x: 12, y: 10 }).unwrap();
+        let mut tampered: Value = serde_json::to_value(cur.snapshot().unwrap()).unwrap();
+        tampered["wave"] = serde_json::to_value(old).unwrap();
+        let snap: crt_core::WorldSnapshot = serde_json::from_value(tampered).unwrap();
+        let mut old_fresh = fresh_world(rows.clone(), Point { x: 3, y: 10 }, old);
+        assert!(old_fresh
+            .restore_snapshot(&snap, |_| unreachable!())
+            .is_err());
     }
+
+    // Unboarded vehicle cannot be stepped (must not teleport driver back).
+    let (mut w, id) = setup(rows.clone(), Point { x: 3, y: 10 }, Wave::CURRENT);
+    w.start_autodrive(id, Point { x: 12, y: 10 }).unwrap();
+    w.vehicle_action(id, VehicleAction::Stop).unwrap();
+    w.vehicle_action(id, VehicleAction::Exit).unwrap();
+    assert!(w.step_autodrive(id).is_err());
+
+    // Damaged driver stops immediately with AutodriveStop::Damaged.
+    let (mut w, id) = setup(rows.clone(), Point { x: 3, y: 10 }, Wave::CURRENT);
+    w.start_autodrive(id, Point { x: 12, y: 10 }).unwrap();
+    let mut val: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    val["vehicles"]["vehicles"][0]["systems"]["autodrive"]["start_hp"] = json!(w.hp() + 1);
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(val).unwrap();
+    let mut r = fresh_world(rows.clone(), Point { x: 3, y: 10 }, Wave::CURRENT);
+    r.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(r.step_autodrive(id).unwrap(), Some(AutodriveStop::Damaged));
+
+    // Newly blocked path stops immediately with AutodriveStop::Blocked.
+    let mut sealed = vec![".".repeat(20); 20];
+    sealed[10].replace_range(12..15, "###");
+    sealed[11].replace_range(12..15, "#.#");
+    sealed[12].replace_range(12..15, "###");
+    let (mut w, id) = setup(sealed.clone(), Point { x: 3, y: 10 }, Wave::CURRENT);
+    w.start_autodrive(id, Point { x: 8, y: 10 }).unwrap();
+    let mut val: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    val["vehicles"]["vehicles"][0]["systems"]["autodrive"]["destination"] =
+        json!({"x": 13, "y": 11});
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(val).unwrap();
+    let mut r = fresh_world(sealed, Point { x: 3, y: 10 }, Wave::CURRENT);
+    r.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(r.step_autodrive(id).unwrap(), Some(AutodriveStop::Blocked));
+
+    // Exhausted battery stops with AutodriveStop::NoPower.
+    let (mut w, id) = setup(rows.clone(), Point { x: 3, y: 10 }, Wave::CURRENT);
+    w.start_autodrive(id, Point { x: 12, y: 10 }).unwrap();
+    let mut val: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    val["vehicles"]["vehicles"][0]["battery_j"] = json!(0);
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(val).unwrap();
+    let mut r = fresh_world(rows, Point { x: 3, y: 10 }, Wave::CURRENT);
+    r.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(r.step_autodrive(id).unwrap(), Some(AutodriveStop::NoPower));
 }

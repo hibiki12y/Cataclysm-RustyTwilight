@@ -100,9 +100,20 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         a.destination.is_some() == a.zone.is_some(),
         "autodrive destination and zone must both be present or absent"
     );
+    ensure!(
+        !(a.destination.is_some() && a.stop_reason.is_some()),
+        "active autodrive cannot carry a stop_reason"
+    );
     if let Some(zone) = &a.zone {
-        ensure!(!zone.is_empty(), "empty autodrive destination zone");
+        ensure!(
+            !zone.is_empty() && !zone.chars().any(char::is_control),
+            "invalid autodrive destination zone"
+        );
     }
+    ensure!(
+        a.start_hp != Some(0),
+        "autodrive start_hp must be greater than zero"
+    );
     ensure!(
         a.destination.is_none() || a.start_hp.is_some(),
         "active autodrive requires start_hp"
@@ -351,6 +362,8 @@ impl World<'_> {
     /// Cancel an active autodrive run and record [`AutodriveStop::Cancelled`].
     pub fn cancel_autodrive(&mut self, id: u32) -> Result<()> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
+        let zone = self.vehicle(id).context("unknown vehicle")?.zone.as_str();
+        ensure!(zone == self.active_zone(), "vehicle in another zone");
         let v = self.vehicle_mut(id);
         if let Some(a) = &mut v.systems.autodrive {
             a.stop(AutodriveStop::Cancelled);
@@ -405,38 +418,55 @@ impl World<'_> {
         id: u32,
         mut v: Vehicle,
         action: AutodriveAction,
-    ) -> Result<()> {
+    ) -> Result<Option<AutodriveStop>> {
         let data = self.fleet.as_ref().expect("enabled").data.clone();
-        match action {
+        let cost = match action {
             AutodriveAction::TurnLeft => {
                 let h = (heading_index(v.facing) + 7) % 8;
                 v.facing = FACINGS[h];
+                2
             }
             AutodriveAction::TurnRight => {
                 let h = (heading_index(v.facing) + 1) % 8;
                 v.facing = FACINGS[h];
+                2
             }
             AutodriveAction::Forward => {
-                v.origin = v.origin.neighbor(v.facing).context("path left map")?;
+                let next_pos = v.origin.neighbor(v.facing).context("path left map")?;
+                let tile_cost = self.rolling_cost(&v, &self.map, next_pos).unwrap_or(2);
+                v.origin = next_pos;
                 v.speed = 1;
+                tile_cost
             }
-        }
+        };
+        let Some(source) = v.source(&data, cost) else {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
+        };
         let mut next = self.clone();
+        v.run_engine(&mut next, &data, source)?;
         let seat = v.seat(&data).context("no working driver's seat")?;
         next.player = seat;
-        let _ = next.commit_ride(v);
+        let broken = next.commit_ride(v);
         let load = next.load();
         next.advance_clock(Outcome::Waited, MOVES_PER_TURN, MOVES_PER_TURN, load);
         *self = next;
-        let _ = id;
-        Ok(())
+        if !broken.is_empty() {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Collision)));
+        }
+        Ok(None)
     }
 
     /// Execute one autodrive step toward the active destination inside the
     /// current zone. Returns `Some(reason)` when the run stops.
     pub fn step_autodrive(&mut self, id: u32) -> Result<Option<AutodriveStop>> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
+        ensure!(self.hp > 0, "driver dead");
         let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        ensure!(v.zone == self.active_zone(), "vehicle in another zone");
+        ensure!(
+            self.boarded_vehicle().map(|b| b.id) == Some(id),
+            "board the vehicle first"
+        );
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let Some(auto) = v.systems.autodrive.clone() else {
             return Ok(None);
@@ -459,13 +489,18 @@ impl World<'_> {
         let Some(&step) = path.first() else {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
         };
-        self.apply_autodrive_step(id, v, step)?;
+        if let Some(stop) = self.apply_autodrive_step(id, v, step)? {
+            return Ok(Some(stop));
+        }
         if self.hp < auto.start_hp.unwrap_or(self.hp) {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Damaged)));
         }
         let after = self.vehicle(id).context("unknown vehicle")?;
         if after.zone == target_zone && after.origin == goal {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
+        }
+        if after.source(&data, 2).is_none() {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
         }
         Ok(None)
     }
@@ -479,7 +514,13 @@ impl World<'_> {
         maps: &MapLibrary,
     ) -> Result<Option<AutodriveStop>> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
+        ensure!(self.hp > 0, "driver dead");
         let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        ensure!(v.zone == self.active_zone(), "vehicle in another zone");
+        ensure!(
+            self.boarded_vehicle().map(|b| b.id) == Some(id),
+            "board the vehicle first"
+        );
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let Some(auto) = v.systems.autodrive.clone() else {
             return Ok(None);
@@ -527,14 +568,18 @@ impl World<'_> {
             } else {
                 AutodriveAction::TurnLeft
             };
-            self.apply_autodrive_step(id, v, turn)?;
+            if let Some(stop) = self.apply_autodrive_step(id, v, turn)? {
+                return Ok(Some(stop));
+            }
             return Ok(None);
         }
         let Some(path) = compute_path(self, &v, gate, AUTODRIVE_MAX_NODES) else {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
         };
         if let Some(&step) = path.first() {
-            self.apply_autodrive_step(id, v, step)?;
+            if let Some(stop) = self.apply_autodrive_step(id, v, step)? {
+                return Ok(Some(stop));
+            }
         }
         Ok(None)
     }
