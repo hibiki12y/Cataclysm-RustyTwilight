@@ -176,12 +176,22 @@ impl World<'_> {
         if !player_tile_open {
             return Err(ShoveRefusal::Blocked);
         }
-        // Move the survivor onto the destination tile before nudging so pulling
-        // the vehicle into the vacated square succeeds atomically.
+        // When pulling away, vacate the survivor's tile before nudging so the
+        // vehicle can move into it. When pushing head-on into a tile the
+        // vehicle occupies, nudge first so `nudge_vehicle` does not carry the
+        // survivor along as a passenger on a `BOARDABLE` mount.
+        let pushing_into = self
+            .vehicle(grab.vehicle)
+            .is_some_and(|v| v.occupies(player_next));
         let mut next = self.clone();
-        next.player = player_next;
+        if !pushing_into {
+            next.player = player_next;
+        }
         if !next.nudge_vehicle(grab.vehicle, (dx, dy)) {
             return Err(ShoveRefusal::Blocked);
+        }
+        if pushing_into {
+            next.player = player_next;
         }
         let new_part_pos = next
             .vehicle(grab.vehicle)
@@ -190,8 +200,8 @@ impl World<'_> {
         if next.vehicle_at(next.player).is_some() || !adjacent(next.player, new_part_pos) {
             return Err(ShoveRefusal::Blocked);
         }
-        let moves = (400 * required_str) / strength.max(1);
-        let stamina_burn = (200 * required_str) / strength.max(1);
+        let moves = 400u32.saturating_mul(required_str) / strength.max(1);
+        let stamina_burn = 200u32.saturating_mul(required_str) / strength.max(1);
         next.elapsed_moves = next.elapsed_moves.saturating_add(u64::from(moves));
         if let Some(s) = next.survivor.as_mut() {
             s.stamina = s.stamina.saturating_sub(stamina_burn);
@@ -369,6 +379,21 @@ mod tests {
         w.grab_vehicle(vid, part_idx).unwrap();
         w.shove_grabbed_vehicle(Direction::North).unwrap();
         assert_eq!(w.vehicle(vid).unwrap().origin.y, before_pull_origin.y - 1);
+
+        // Head-on push into the tile occupied by the bicycle moves it south and
+        // steps the survivor into the vacated square without carrying them along.
+        let before_head_origin = w.vehicle(vid).unwrap().origin;
+        let head_part_pos = {
+            let v = w.vehicle(vid).unwrap();
+            v.position(v.parts[part_idx].offset).unwrap()
+        };
+        w.player = head_part_pos.neighbor(Direction::North).unwrap();
+        w.grab_vehicle(vid, part_idx).unwrap();
+        w.shove_grabbed_vehicle(Direction::South).unwrap();
+        assert_eq!(w.vehicle(vid).unwrap().origin.y, before_head_origin.y + 1);
+        assert_eq!(w.player, head_part_pos);
+        assert!(w.vehicle_at(w.player).is_none());
+
         let pull_snap = w.snapshot().unwrap();
         let (mut pull_restored, _, _) = test_world(Wave::CURRENT, "bicycle", 8);
         pull_restored
