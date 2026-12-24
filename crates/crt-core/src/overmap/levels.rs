@@ -269,8 +269,9 @@ impl World<'_> {
                     .zone_map(&floor.zone_id())
                     .context("disconnected floor")?;
                 ensure!(
-                    (0..map.height()).any(|y| (0..map.width())
-                        .any(|x| map.at(Point { x, y }).is_some_and(|c| dir.available(c)))),
+                    (0..map.height()).any(|y| (0..map.width()).any(|x| map
+                        .at(Point { x, y })
+                        .is_some_and(|c| dir.available(c) || self.ramp_connects(c, dir)))),
                     "missing staircase in {}",
                     floor.zone_id()
                 );

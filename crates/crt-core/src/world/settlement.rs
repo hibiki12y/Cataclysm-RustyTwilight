@@ -42,8 +42,8 @@ use crate::{
 };
 pub use activities::BuildActivity;
 pub use construction::{
-    BuildReport, Piece, StairKind, StairReport, TakedownBlock, TakedownChange, TakedownFailure,
-    Takedowned,
+    BuildReport, Piece, RampKind, RampReport, StairKind, StairReport, TakedownBlock,
+    TakedownChange, TakedownFailure, Takedowned,
 };
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};

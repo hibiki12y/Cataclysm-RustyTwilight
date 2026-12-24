@@ -1,1 +1,185 @@
-//! Planned for the package `items-construction-levels-ramps`.
+//! Ramps: BN `check_ramp_low`, `check_ramp_high`, `done_ramp_low` and
+//! `done_ramp_high` of `src/construction.cpp`, and the change of floor of
+//! `avatar_action::move` onto a `RAMP_UP` or `RAMP_DOWN` square.
+//!
+//! Gated on `gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS`. No new saved state: the
+//! tiles of both floors persist like any other built tile.
+
+use anyhow::{ensure, Context, Result};
+
+use super::World;
+use crate::{overmap::Vertical, world::gates, Cell, Point};
+
+/// The two ends of a ramp. A crossing needs both, side by side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RampKind {
+    /// `t_ramp_up_low` below `t_ramp_down_low`. The way down.
+    Low,
+    /// `t_ramp_up_high` below `t_ramp_down_high`. The way up.
+    High,
+}
+
+impl RampKind {
+    /// Map BN `pre_special` / `post_special`. The second value says that
+    /// `pre_special` also asks `check_empty`.
+    pub fn from_special(pre: Option<&str>, post: Option<&str>) -> Option<(Self, bool)> {
+        match (pre?, post?) {
+            ("check_ramp_low", "done_ramp_low") => Some((Self::Low, false)),
+            ("check_empty_ramp_low", "done_ramp_low") => Some((Self::Low, true)),
+            ("check_ramp_high", "done_ramp_high") => Some((Self::High, false)),
+            ("check_empty_ramp_high", "done_ramp_high") => Some((Self::High, true)),
+            _ => None,
+        }
+    }
+
+    /// The terrain on the floor of the builder and on the floor above.
+    pub fn terrains(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Low => ("t_ramp_up_low", "t_ramp_down_low"),
+            Self::High => ("t_ramp_up_high", "t_ramp_down_high"),
+        }
+    }
+}
+
+/// One built end of a ramp.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RampReport {
+    pub kind: RampKind,
+    pub at: Point,
+    pub from_zone: String,
+    pub to_zone: String,
+}
+
+/// BN reads the flag of the terrain or of the furniture.
+fn has_ramp(cell: Cell<'_>, dir: Vertical) -> bool {
+    let flag = match dir {
+        Vertical::Up => "RAMP_UP",
+        Vertical::Down => "RAMP_DOWN",
+    };
+    cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+}
+
+impl<'a> World<'a> {
+    /// Build one end of a ramp at `p` and its counterpart on the floor above.
+    /// A refusal changes nothing. `empty` asks BN `check_empty` too.
+    pub fn build_ramp(&mut self, p: Point, kind: RampKind, empty: bool) -> Result<RampReport> {
+        ensure!(
+            self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
+            "ramp construction is not enabled"
+        );
+        let here = self.work_square(p)?;
+        if empty {
+            self.check_empty_site(p, here)?;
+        }
+        ensure!(
+            self.level_coord()
+                .and_then(|c| c.neighbor(Vertical::Up))
+                .is_some(),
+            "cannot build a ramp past the map height limit"
+        );
+        let from_zone = self.active_zone().to_owned();
+        let to_zone = self
+            .floor_beside(&from_zone, Vertical::Up)
+            .context("adjacent floor is not loaded")?;
+        let above = self.zone_map(&to_zone).context("checked floor")?;
+        if kind == RampKind::High {
+            let beside = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+                .into_iter()
+                .filter_map(|(dx, dy)| {
+                    Some(Point {
+                        x: p.x.checked_add_signed(dx)?,
+                        y: p.y.checked_add_signed(dy)?,
+                    })
+                })
+                .any(|at| {
+                    above
+                        .at(at)
+                        .is_some_and(|cell| has_ramp(cell, Vertical::Down))
+                });
+            ensure!(beside, "build the high end next to a low end of a ramp");
+        }
+        let furniture_above = above
+            .at(p)
+            .context("ramp square is outside the floor above")?
+            .furniture;
+        let (from, to) = kind.terrains();
+        let data = self.map.catalog();
+        let terrain = |id: &str| {
+            data.terrain(id)
+                .with_context(|| format!("unknown ramp terrain {id}"))
+        };
+        let from = Cell {
+            terrain: terrain(from)?,
+            furniture: self.map.at(p).context("work square")?.furniture,
+        };
+        let to = Cell {
+            terrain: terrain(to)?,
+            furniture: furniture_above,
+        };
+        let mut next = self.clone();
+        next.edit_floor(&from_zone, p, from)?;
+        next.edit_floor(&to_zone, p, to)?;
+        next.refresh_senses();
+        *self = next;
+        Ok(RampReport {
+            kind,
+            at: p,
+            from_zone,
+            to_zone,
+        })
+    }
+
+    /// Whether `cell` is a ramp that joins its floor to the one in `dir`.
+    pub(crate) fn ramp_connects(&self, cell: Cell<'_>, dir: Vertical) -> bool {
+        self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS) && has_ramp(cell, dir)
+    }
+
+    /// The floor that a step onto `target` leads to. `None` is a plain step.
+    /// CRT makes no floor on a walk, so the floor must have been visited.
+    pub(in crate::world) fn ramp_exit(&self, target: Point) -> Option<String> {
+        let cell = self.map.at(target)?;
+        let dir = [Vertical::Up, Vertical::Down]
+            .into_iter()
+            .find(|&dir| self.ramp_connects(cell, dir))?;
+        self.floor_beside(self.active_zone(), dir)
+    }
+
+    /// The squares that a route must not pass through, for a step onto one
+    /// leaves the floor. The destination itself stays open.
+    pub(in crate::world) fn ramps_in_the_way(&self, to: Point) -> Vec<Point> {
+        let joined = self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
+            && [Vertical::Up, Vertical::Down]
+                .into_iter()
+                .any(|dir| self.floor_beside(self.active_zone(), dir).is_some());
+        if !joined {
+            return Vec::new();
+        }
+        (0..self.map.height())
+            .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
+            .filter(|&p| p != to && self.ramp_exit(p).is_some())
+            .collect()
+    }
+
+    /// Walk onto a ramp and arrive on the same square of `floor`. Returns the
+    /// moves of the step. `None` leaves the survivor where they are: BN would
+    /// ride across, or attack who stands there, and CRT does neither.
+    pub(in crate::world) fn ramp_walk(&mut self, floor: &str, target: Point) -> Option<u32> {
+        let base = if self.in_wave(gates::VEH_ACCESS_DOORS) {
+            self.walk_cost(self.player, target)
+        } else {
+            self.map.step_cost(self.player, target, self.distance)
+        }?;
+        let diagonal = self.player.x != target.x && self.player.y != target.y;
+        let moves = self.step_moves(target, base, diagonal);
+        #[cfg(feature = "lua")]
+        if !self.lua_try_move_player(self.player, target, true) {
+            return None;
+        }
+        self.enter_zone_at(floor, None, target).ok()?;
+        Some(moves)
+    }
+}
+
+#[cfg(test)]
+#[path = "ramps/tests.rs"]
+mod tests;

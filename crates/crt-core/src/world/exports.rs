@@ -227,7 +227,7 @@ pub use super::settlement::SiteReport;
 pub use super::settlement::TrunkPlankReport;
 pub use super::settlement::WirePlan;
 pub use super::settlement::{Before, Fertilizer, Taint};
-pub use super::settlement::{BuildReport, StairKind, StairReport};
+pub use super::settlement::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use super::settlement::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 pub use super::snapshot::WorldSnapshot;
 pub use super::start_site::StartSite;

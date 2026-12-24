@@ -309,6 +309,7 @@ impl World<'_> {
                 avoid
                     .into_iter()
                     .chain(water.iter().copied())
+                    .chain(self.ramps_in_the_way(to))
                     .chain(self.occupied_mounts().filter(|_| !doors))
                     .chain(
                         self.known_traps()

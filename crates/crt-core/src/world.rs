@@ -1091,6 +1091,12 @@ impl<'a> World<'a> {
                     silent = true;
                     cost = vehicles::OPEN_MOVES;
                     Outcome::Opened
+                } else if let Some(floor) = self.ramp_exit(target).filter(|_| walking && !car) {
+                    let Some(moves) = self.ramp_walk(&floor, target) else {
+                        return Outcome::Blocked;
+                    };
+                    cost = moves;
+                    Outcome::Moved
                 } else if car && !matches!(action, Action::Step(_)) {
                     // Opening does not ask who stands there. Nothing reaches
                     // the ground below a vehicle.
