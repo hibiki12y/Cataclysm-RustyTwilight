@@ -253,8 +253,11 @@ impl World<'_> {
                 );
             }
             if f.deactivated {
+                let vanished = self.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
+                    && def.is_some_and(|d| d.tactics.declared.contains_key("DISAPPEAR"));
                 ensure!(
-                    (self.native_robot_controls_enabled()
+                    (vanished
+                        || self.native_robot_controls_enabled()
                         || self.robot_pulses_enabled()
                             && def.is_some_and(
                                 |d| d.flags.contains("ELECTRONIC") && d.combat.size_penalty > 0
@@ -263,9 +266,10 @@ impl World<'_> {
                         && f.remains.is_none()
                         && f.revivals == 0
                         && f.non_player_deaths == 0
-                        && def.is_some_and(
-                            |d| d.revert_to_itype.is_some() && !d.flags.contains("PAY_BOT")
-                        ),
+                        && (vanished
+                            || def.is_some_and(|d| {
+                                d.revert_to_itype.is_some() && !d.flags.contains("PAY_BOT")
+                            })),
                     "invalid robot deactivation history"
                 );
             }

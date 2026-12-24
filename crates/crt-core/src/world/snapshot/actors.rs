@@ -142,9 +142,27 @@ impl Actor {
             ),
             "changed initial pet activity"
         );
+        let kind = self.kind.resolve(data)?;
+        let dogthing_morph = self.timers.dogthing
+            && world.in_wave(super::super::gates::COMBAT_UNCANNY_ATTACKS)
+            && source.kind.id() == "mon_dog_thing"
+            && kind.id() == "mon_headless_dog_thing";
+        let mut morphed_source = source.clone();
+        if dogthing_morph {
+            let def = data
+                .monster_definition("mon_headless_dog_thing")
+                .context("missing mon_headless_dog_thing")?;
+            morphed_source.transform(def);
+        }
+        let expected = if dogthing_morph {
+            &morphed_source
+        } else {
+            source
+        };
         ensure!(
-            self.kind.resolve(data)? == source.kind
-                && fingerprint(source, data, combat, advanced)? == self.rules,
+            (!self.timers.dogthing || dogthing_morph)
+                && (kind == source.kind || dogthing_morph)
+                && fingerprint(expected, data, combat, advanced)? == self.rules,
             "monster rules changed"
         );
         ensure!(
@@ -152,7 +170,7 @@ impl Actor {
             "invalid disarmed monster"
         );
         self.timers.validate(
-            data.monster_definition(source.kind.id()),
+            data.monster_definition(expected.kind.id()),
             now,
             tactics,
             advanced,
@@ -169,14 +187,14 @@ impl Actor {
                     initial.map.perch(self.position)
                 } else {
                     initial.map.standing_cost(self.position).is_some()
-                        && source
+                        && expected
                             .definition
                             .map_or(true, |def| def.allows_water_depth(cell))
                 },
             "invalid monster position"
         );
         ensure!(
-            self.hp > 0 && self.hp <= source.max_hp_after_training(self.timers.pet_training),
+            self.hp > 0 && self.hp <= expected.max_hp_after_training(self.timers.pet_training),
             "invalid monster health"
         );
         let rule = data.injury_rules();
@@ -208,7 +226,7 @@ impl Actor {
             bleed_seconds: self.bleed_seconds,
             credit: self.credit,
             last_seen: self.last_seen,
-            ..source.clone()
+            ..expected.clone()
         })
     }
 }

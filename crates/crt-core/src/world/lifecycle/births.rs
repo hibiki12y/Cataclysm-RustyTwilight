@@ -135,6 +135,8 @@ static BIRTHS: &[&BirthCause] = &[
     &imported::RISEN[3],
     &super::breeding::LITTER,
     &crate::world::fishing::CATCH,
+    &crate::world::tactics::uncanny::TINDALOS_AFTERIMAGE,
+    &crate::world::tactics::uncanny::FLESH_TENDRIL_SPAWN,
     #[cfg(test)]
     &tests::NEST,
 ];

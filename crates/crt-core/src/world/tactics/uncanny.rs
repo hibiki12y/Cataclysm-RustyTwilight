@@ -15,9 +15,33 @@ use crate::{
         combat::{Combatant, Course, Target, Throw},
         death::KillCredit,
         gates,
+        lifecycle::{BirthCause, Newborn, Side},
         ranged::BlastQueue,
     },
-    BodyPart, FieldKind, InjuryKind, Point, ZombieKind,
+    BodyPart, FieldKind, InjuryKind, Point,
+};
+
+/// Permanent birth cause for `TINDALOS_TELEPORT` afterimages.
+pub(in crate::world) const TINDALOS_AFTERIMAGE: BirthCause = BirthCause {
+    name: "tindalos_afterimage",
+    wave: gates::COMBAT_UNCANNY_ATTACKS,
+    body_only: false,
+    allows: |_, birth| birth.kind == "mon_hound_tindalos_afterimage",
+    shape: |_, _| {},
+};
+
+/// Permanent birth cause for `FLESH_TENDRIL` spawned gasbags.
+pub(in crate::world) const FLESH_TENDRIL_SPAWN: BirthCause = BirthCause {
+    name: "flesh_tendril_spawn",
+    wave: gates::COMBAT_UNCANNY_ATTACKS,
+    body_only: false,
+    allows: |_, birth| {
+        matches!(
+            birth.kind.as_str(),
+            "mon_zombie_gasbag_crawler" | "mon_zombie_gasbag_impaler"
+        )
+    },
+    shape: |_, _| {},
 };
 
 /// `mattack::disappear`: vanishes silently with no corpse, loot, or kill credit.
@@ -41,6 +65,7 @@ pub(in crate::world) const DISAPPEAR: NamedAttack = NamedAttack {
         let Some(idx) = world.monster_index(turn.slot) else {
             return Performed::No;
         };
+        world.record_deactivation(idx);
         world.zombies.remove(idx);
         Performed::Yes
     },
@@ -242,7 +267,7 @@ pub(in crate::world) fn open_line(
 
 impl World<'_> {
     fn tile_passable(&self, p: Point) -> bool {
-        self.map.at(p).is_some_and(|c| c.terrain.cost > 0)
+        self.map.standing_cost(p).is_some()
     }
 
     fn tile_empty(&self, p: Point) -> bool {
@@ -296,7 +321,16 @@ impl World<'_> {
         let oldpos = self.zombies[idx].position;
         if self.combat_state().rolls.below(7) == 0 {
             if let Some(spot) = self.free_adjacent(oldpos) {
-                let _ = self.spawn_monster(spot, "mon_hound_tindalos_afterimage");
+                let maker = self.zombies[idx].kind.id().to_owned();
+                let _ = self.give_birth(
+                    &TINDALOS_AFTERIMAGE,
+                    Newborn {
+                        kind: "mon_hound_tindalos_afterimage",
+                        maker: Some(&maker),
+                        side: Side::Wild,
+                        position: spot,
+                    },
+                );
             }
         }
         if distance(oldpos, target_pos) <= 5 {
@@ -416,7 +450,7 @@ impl World<'_> {
                 if !self.damage_monster_uncanny(slot, damage) {
                     return Performed::No;
                 }
-                if self.combat_state().rolls.below(6) == 0 {
+                if self.combat_state().rolls.below(6) == 0 && self.advanced_tactics_enabled() {
                     if let Some(alive) = self.monster_index(slot) {
                         self.zombies[alive].timers.down_until =
                             turn.now.saturating_add(180 * SECOND);
@@ -450,7 +484,15 @@ impl World<'_> {
                     "mon_zombie_gasbag_crawler"
                 };
                 if let Some(spot) = self.free_adjacent(origin) {
-                    let _ = self.spawn_monster(spot, spawn);
+                    let _ = self.give_birth(
+                        &FLESH_TENDRIL_SPAWN,
+                        Newborn {
+                            kind: spawn,
+                            maker: Some(&kind_id),
+                            side: Side::Wild,
+                            position: spot,
+                        },
+                    );
                 }
             }
             return Performed::Yes;
@@ -481,7 +523,9 @@ impl World<'_> {
         let origin = self.zombies[idx].position;
         let line = open_line(|p| self.tile_passable(p), origin, target_pos);
         if line.last().copied().unwrap_or(origin) != target_pos {
-            self.zombies[idx].timers.stunned_until = turn.now.saturating_add(6 * SECOND);
+            if self.advanced_tactics_enabled() {
+                self.zombies[idx].timers.stunned_until = turn.now.saturating_add(6 * SECOND);
+            }
             return Performed::Saying(AttackText::new(
                 "머리를 벽에 부딪혀 기절했다!",
                 "Its head bounces off the obstacle!",
@@ -524,10 +568,9 @@ impl World<'_> {
         };
         let wave = self.wave();
         let actor = &mut self.zombies[idx];
-        actor.kind = ZombieKind::Dynamic(&def.id);
-        actor.definition = Some(def);
-        actor.hp = def.hp;
-        actor.stats = def.stats();
+        actor.transform(def);
+        actor.timers.friendly_until = None;
+        actor.timers.dogthing = true;
         actor.restart_named_attacks(self.map.catalog(), turn.now, wave);
         Performed::Saying(AttackText::new(
             "머리가 촉수 덩어리로 터졌다!",
@@ -657,5 +700,126 @@ mod tests {
         };
         blocked.perform_stretch_bite(&bturn, &bplan);
         assert_eq!(blocked.zombies[0].timers.stunned_until, 100 + 6 * SECOND);
+    }
+
+    /// What: snapshot round-trip preserves `TINDALOS_TELEPORT` spawns, `FLESH_TENDRIL`
+    /// spawns, `DOGTHING` morphs (proportional HP), and `DISAPPEAR` removals.
+    /// Why: unrecorded dynamic spawns or unpersisted morphs fail `restore_snapshot`.
+    /// How: enable lifecycle, trigger each outcome, save, and restore onto the initial clone.
+    #[test]
+    fn uncanny_spawns_morph_and_disappear_round_trip_snapshots() {
+        // TINDALOS_TELEPORT afterimage birth.
+        let mut t = arena(
+            &["..........", "..........", ".........."],
+            Point { x: 1, y: 1 },
+        );
+        t.enable_lifecycle(42).unwrap();
+        t.spawn_monster(Point { x: 4, y: 1 }, "mon_hound_tindalos")
+            .unwrap();
+        let t_base = t.clone();
+        let tslot = t.zombies[0].spawn_index;
+        let tattack = &t.zombies[0].definition.unwrap().tactics.declared["TINDALOS_TELEPORT"];
+        let tturn = Turn {
+            slot: tslot,
+            now: 100,
+            foe: Some(Target::Player),
+            attack: tattack,
+        };
+        let tplan = (TINDALOS_TELEPORT.prepare)(&t, &tturn).unwrap();
+        let afterimage_seed = (1..200u64)
+            .find(|&s| Random(s).below(7) == 0)
+            .expect("afterimage seed");
+        t.combat_state().rolls = Random(afterimage_seed);
+        assert_eq!(t.perform_tindalos_teleport(&tturn, &tplan), Performed::Yes);
+        assert_eq!(t.zombies.len(), 2);
+        let t_saved = t.snapshot().unwrap();
+        let mut t_loaded = t_base;
+        t_loaded
+            .restore_snapshot(&t_saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(t_loaded.zombies.len(), 2);
+
+        // FLESH_TENDRIL gasbag birth.
+        let mut f = arena(
+            &["............", "............", "............"],
+            Point { x: 1, y: 1 },
+        );
+        f.enable_lifecycle(42).unwrap();
+        f.spawn_monster(Point { x: 7, y: 1 }, "mon_zombie_crushed_giant")
+            .unwrap();
+        let f_base = f.clone();
+        let fslot = f.zombies[0].spawn_index;
+        let fattack = &f.zombies[0].definition.unwrap().tactics.declared["FLESH_TENDRIL"];
+        let fturn = Turn {
+            slot: fslot,
+            now: 100,
+            foe: Some(Target::Player),
+            attack: fattack,
+        };
+        let fplan = (FLESH_TENDRIL.prepare)(&f, &fturn).unwrap();
+        let summon_seed = (1..200u64)
+            .find(|&s| Random(s).below(12) == 0)
+            .expect("summon seed");
+        f.combat_state().rolls = Random(summon_seed);
+        assert_eq!(f.perform_flesh_tendril(&fturn, &fplan), Performed::Yes);
+        assert_eq!(f.zombies.len(), 2);
+        let f_saved = f.snapshot().unwrap();
+        let mut f_loaded = f_base;
+        f_loaded
+            .restore_snapshot(&f_saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(f_loaded.zombies.len(), 2);
+
+        // DOGTHING morph scales HP proportionally and round-trips through snapshot.
+        let mut d = arena(&["......."], Point { x: 1, y: 0 });
+        d.spawn_monster(Point { x: 4, y: 0 }, "mon_dog_thing")
+            .unwrap();
+        let d_base = d.clone();
+        let dslot = d.zombies[0].spawn_index;
+        let dattack = &d.zombies[0].definition.unwrap().tactics.declared["DOGTHING"];
+        let dturn = Turn {
+            slot: dslot,
+            now: 100,
+            foe: Some(Target::Player),
+            attack: dattack,
+        };
+        d.zombies[0].hp /= 2;
+        let morph_seed = (1..200u64)
+            .find(|&s| Random(s).below(3) == 0)
+            .expect("morph seed");
+        d.combat_state().rolls = Random(morph_seed);
+        assert!(matches!(d.perform_dogthing(&dturn), Performed::Saying(_)));
+        assert_eq!(d.zombies[0].kind.id(), "mon_headless_dog_thing");
+        assert!(d.zombies[0].hp < d.zombies[0].max_hp());
+        let d_saved = d.snapshot().unwrap();
+        let mut d_loaded = d_base;
+        d_loaded
+            .restore_snapshot(&d_saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(d_loaded.zombies[0].kind.id(), "mon_headless_dog_thing");
+
+        // DISAPPEAR removal round-trips through snapshot.
+        let mut v = arena(&["......."], Point { x: 1, y: 0 });
+        v.enable_lifecycle(42).unwrap();
+        v.spawn_monster(Point { x: 4, y: 0 }, "mon_hallu_hatman")
+            .unwrap();
+        let v_base = v.clone();
+        let vslot = v.zombies[0].spawn_index;
+        let vattack = &v.zombies[0].definition.unwrap().tactics.declared["DISAPPEAR"];
+        let vturn = Turn {
+            slot: vslot,
+            now: 100,
+            foe: None,
+            attack: vattack,
+        };
+        let vplan = (DISAPPEAR.prepare)(&v, &vturn).unwrap();
+        assert_eq!((DISAPPEAR.perform)(&mut v, &vturn, &vplan), Performed::Yes);
+        assert!(v.zombies.is_empty());
+        let v_saved = v.snapshot().unwrap();
+        let mut v_loaded = v_base;
+        v_loaded
+            .restore_snapshot(&v_saved, |_| unreachable!())
+            .unwrap();
+        assert!(v_loaded.zombies.is_empty());
     }
 }
