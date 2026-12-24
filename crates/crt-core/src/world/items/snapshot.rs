@@ -710,6 +710,7 @@ impl World<'_> {
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (!state.singed() || self.burns_fuel())
+                    && (state.radio_channel.is_none() || self.in_wave(gates::ITEMS_RADIO_CONTROL))
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()

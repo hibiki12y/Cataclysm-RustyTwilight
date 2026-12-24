@@ -1,3 +1,497 @@
-//! Planned for the package `items-radio-control`.
+//! Radio activation mods and remote control signals (BN `iuse::radio_mod`,
+//! `iuse::radiocontrol`).
+//!
+//! Per-item receiving channels live on `NativeItemState::radio_channel` so
+//! they stay attached to the physical copy across drops, vehicle cargo,
+//! nesting inside RC cars, and save/restore without a duplicate state table.
 
 mod car;
+
+use std::collections::BTreeSet;
+
+use anyhow::{ensure, Context, Result};
+
+use super::{Item, World};
+use crate::{character::RadioChannel, gates, Point, UseRule};
+
+pub use car::RcCarReport;
+
+/// Sound volume emitted by an activated radio device (`"beep"`) and RC car
+/// movement (`"buzzz..."`), matching BN `src/iuse.cpp`.
+pub(super) const RADIO_SOUND_VOLUME: u8 = 50;
+
+/// What happened when a remote control emitted a signal on a channel.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RadioReport {
+    pub channel: Option<RadioChannel>,
+    /// Number of matching devices that emitted a beep.
+    pub beeps: usize,
+    /// Items activated (transformed or detonated).
+    pub activated: Vec<u64>,
+    /// Explosives detonated by the signal.
+    pub detonated: Vec<u64>,
+}
+
+impl World<'_> {
+    /// The radio channel assigned to `id`, either via a `radio_mod` stored in
+    /// `NativeItemState::radio_channel` or from BN's built-in
+    /// `RADIO_ACTIVATION` + `RADIOSIGNAL_1..3` flags.
+    pub fn radio_channel(&self, id: u64) -> Option<RadioChannel> {
+        if let Some(ch) = self.item_state(id).and_then(|s| s.radio_channel) {
+            return Some(ch);
+        }
+        let kind = self.kind_anywhere(id)?;
+        let def = self.item_definition(kind)?;
+        if !def.flags.contains("RADIO_ACTIVATION") {
+            return None;
+        }
+        if def.flags.contains("RADIOSIGNAL_1") {
+            Some(RadioChannel::Red)
+        } else if def.flags.contains("RADIOSIGNAL_2") {
+            Some(RadioChannel::Blue)
+        } else if def.flags.contains("RADIOSIGNAL_3") {
+            Some(RadioChannel::Green)
+        } else {
+            None
+        }
+    }
+
+    /// Attach a `radio_mod` to a `RADIO_MODABLE` item on `channel`
+    /// (Red/Blue/Green). Consumes the mod item.
+    pub fn install_radio_mod(
+        &mut self,
+        mod_id: u64,
+        target_id: u64,
+        channel: RadioChannel,
+    ) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::ITEMS_RADIO_CONTROL),
+            "radio control needs wave {}",
+            gates::ITEMS_RADIO_CONTROL
+        );
+        ensure!(mod_id != target_id, "cannot attach a radio mod to itself");
+        let mod_item = self
+            .instance(mod_id)
+            .filter(|it| it.position.is_none())
+            .context("radio mod must be carried")?;
+        ensure!(
+            self.has_use_action(mod_item.kind, "RADIO_MOD"),
+            "item is not a radio activation mod"
+        );
+        let target_kind = self
+            .kind_anywhere(target_id)
+            .context("target item not found")?;
+        let def = self
+            .item_definition(target_kind)
+            .context("target item definition missing")?;
+        ensure!(
+            def.flags.contains("RADIO_MODABLE")
+                || self
+                    .item_state(target_id)
+                    .is_some_and(|s| s.radio_channel.is_some()),
+            "item cannot be modified with a radio activation mod"
+        );
+        ensure!(
+            self.radio_channel(target_id) != Some(channel),
+            "item is already set to that radio channel"
+        );
+        self.update_item_state(target_id, |state| {
+            state.radio_channel = Some(channel);
+        })?;
+        self.dismiss_item(mod_id);
+        Ok(())
+    }
+
+    /// Emit a signal on `channel` from a carried `RADIOCONTROL` device. Only
+    /// items tuned to `channel` respond (beeping with volume 50 and activating
+    /// or detonating).
+    pub fn emit_radio_signal(
+        &mut self,
+        controller_id: u64,
+        channel: RadioChannel,
+    ) -> Result<RadioReport> {
+        ensure!(
+            self.in_wave(gates::ITEMS_RADIO_CONTROL),
+            "radio control needs wave {}",
+            gates::ITEMS_RADIO_CONTROL
+        );
+        let controller = self
+            .instance(controller_id)
+            .filter(|it| it.position.is_none())
+            .context("remote control must be carried")?;
+        ensure!(
+            self.has_use_action(controller.kind, "RADIOCONTROL"),
+            "item is not a radio remote control"
+        );
+        let targets = self.radio_targets(channel);
+        let mut report = RadioReport {
+            channel: Some(channel),
+            ..Default::default()
+        };
+        for (id, pos) in targets {
+            self.noise(pos, RADIO_SOUND_VOLUME, self.elapsed_moves);
+            report.beeps += 1;
+            let (activated, detonated) = self.trigger_radio_item(id, pos);
+            if activated {
+                report.activated.push(id);
+            }
+            if detonated {
+                report.detonated.push(id);
+            }
+        }
+        Ok(report)
+    }
+
+    /// Deterministic sorted list of `(item_id, world_position)` for all live
+    /// items tuned to `channel` on the current floor, carried, or nested
+    /// (including inside RC cars).
+    fn radio_targets(&self, channel: RadioChannel) -> Vec<(u64, Point)> {
+        let mut ids = BTreeSet::new();
+        for (id, _) in self.items.batches() {
+            if self.radio_channel(id) == Some(channel) {
+                ids.insert(id);
+            }
+        }
+        for (id, _) in self.items.nested.batches() {
+            if self.radio_channel(id) == Some(channel) {
+                ids.insert(id);
+            }
+        }
+        ids.into_iter()
+            .map(|id| {
+                let root = self.items.nested.root(id);
+                let pos = self
+                    .instance(root)
+                    .and_then(|it| it.position)
+                    .unwrap_or(self.player);
+                (id, pos)
+            })
+            .collect()
+    }
+
+    /// Activate one radio-triggered item at `at`. Explosives detonate using
+    /// existing explosion rules; other items with a `transform` action switch
+    /// to their target type while keeping `NativeItemState`.
+    ///
+    /// Returns `(activated, detonated)`.
+    pub(super) fn trigger_radio_item(&mut self, id: u64, at: Point) -> (bool, bool) {
+        let Some(kind) = self.kind_anywhere(id) else {
+            return (false, false);
+        };
+        let stats = self
+            .map
+            .catalog()
+            .explosion_stats(kind)
+            .or_else(|| self.transform_explosion(kind));
+        if let Some(stats) = stats {
+            let item_id = self.item_id(kind).to_owned();
+            let on_ground = self
+                .instance(self.items.nested.root(id))
+                .and_then(|it| it.position)
+                .is_some();
+            self.dismiss_item(id);
+            self.detonate_tool(&item_id, at, stats, self.elapsed_moves, on_ground);
+            return (true, true);
+        }
+        let target = self
+            .uses_of(kind)
+            .into_iter()
+            .flatten()
+            .find_map(|(_, action)| match &action.rule {
+                UseRule::Transform(rule) => self.map.catalog().item_kind(&rule.target),
+                _ => None,
+            });
+        if let Some(target) = target {
+            if self.retype_radio_item(id, target) {
+                return (true, false);
+            }
+        }
+        (false, false)
+    }
+
+    fn transform_explosion(&self, kind: Item) -> Option<crate::ExplosionStats> {
+        let data = self.map.catalog();
+        let target =
+            self.uses_of(kind)
+                .into_iter()
+                .flatten()
+                .find_map(|(_, action)| match &action.rule {
+                    UseRule::Transform(rule) => data.item_kind(&rule.target),
+                    _ => None,
+                })?;
+        data.explosion_stats(target)
+            .or_else(|| data.timed_blast(target).flatten())
+    }
+
+    fn retype_radio_item(&mut self, id: u64, target: Item) -> bool {
+        if self.instance(id).is_some() {
+            let batch = self.items.isolate(id);
+            let old = batch.kind;
+            let count = u32::from(batch.count);
+            let pos = batch.position;
+            batch.kind = target;
+            if let Some(at) = pos {
+                self.items.remove_ground(at, old, count);
+                self.items.add_ground(at, target, count);
+            } else {
+                if let Some(q) = self.items.quantities.get_mut(&old) {
+                    q.carried = q.carried.saturating_sub(count);
+                }
+                let q = self.items.quantities.entry(target).or_default();
+                q.total = q.total.saturating_add(count);
+                q.carried = q.carried.saturating_add(count);
+            }
+            self.invalidate_visibility();
+            return true;
+        }
+        if let Some(batch) = self.items.nested.get_mut(id) {
+            let old = batch.kind;
+            let count = u32::from(batch.count);
+            batch.kind = target;
+            if let Some(q) = self.items.quantities.get_mut(&old) {
+                q.total = q.total.saturating_sub(count);
+            }
+            self.items.quantities.entry(target).or_default().total += count;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn has_use_action(&self, kind: Item, action: &str) -> bool {
+        self.uses_of(kind)
+            .into_iter()
+            .flatten()
+            .any(|(_, a)| a.action == action)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Direction, MapSpec, Outcome, Survivor, Wave};
+    use serde_json::json;
+
+    const HERE: Point = Point { x: 1, y: 1 };
+    const EAST: Point = Point { x: 2, y: 1 };
+    const FAR: Point = Point { x: 3, y: 1 };
+
+    fn world(wave: Option<Wave>) -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [
+                "#####",
+                "#...#",
+                "#...#",
+                "#####"
+            ],
+            "terrain": { "#": "t_wall_wood", ".": "t_floor" },
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        if let Some(wave) = wave {
+            w.enable_wave(wave).unwrap();
+        }
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_senses(crate::Calendar::default()).unwrap();
+        w
+    }
+
+    fn give(w: &mut World<'_>, id: &str) -> u64 {
+        let kind = w.map.catalog().item_kind(id).expect(id);
+        w.give_starting_item(kind).unwrap()
+    }
+
+    /// Verify RADIO_MOD attaches Red/Blue/Green channels to RADIO_MODABLE
+    /// items, consumes the mod, rejects non-moddable targets and duplicate
+    /// channels, and allows switching to a different channel.
+    #[test]
+    fn radio_mod_attaches_channels_and_rejects_invalid_targets() {
+        let mut w = world(Some(Wave::CURRENT));
+        let mod_a = give(&mut w, "radio_mod");
+        let mod_b = give(&mut w, "radio_mod");
+        let mod_c = give(&mut w, "radio_mod");
+        let mod_d = give(&mut w, "radio_mod");
+        let grenade = give(&mut w, "grenade");
+        let lantern = give(&mut w, "electric_lantern");
+        let rock = give(&mut w, "rock");
+
+        // Rejects non-RADIO_MODABLE target.
+        assert!(w.install_radio_mod(mod_a, rock, RadioChannel::Red).is_err());
+        assert!(w.instance(mod_a).is_some());
+
+        // Attaches Red, Blue, Green.
+        w.install_radio_mod(mod_a, grenade, RadioChannel::Red)
+            .unwrap();
+        assert_eq!(w.radio_channel(grenade), Some(RadioChannel::Red));
+        assert!(w.instance(mod_a).is_none());
+
+        // Rejects re-modding to the same channel.
+        assert!(w
+            .install_radio_mod(mod_b, grenade, RadioChannel::Red)
+            .is_err());
+        assert!(w.instance(mod_b).is_some());
+
+        // Allows changing channel.
+        w.install_radio_mod(mod_b, grenade, RadioChannel::Blue)
+            .unwrap();
+        assert_eq!(w.radio_channel(grenade), Some(RadioChannel::Blue));
+
+        w.install_radio_mod(mod_c, lantern, RadioChannel::Green)
+            .unwrap();
+        assert_eq!(w.radio_channel(lantern), Some(RadioChannel::Green));
+        assert!(w.instance(mod_d).is_some());
+    }
+
+    /// Verify RADIOCONTROL emits a signal that only activates items tuned to
+    /// the matching channel, detonates explosives via existing explosion
+    /// rules, and leaves other channels untouched.
+    #[test]
+    fn radiocontrol_activates_only_matching_channel_and_detonates_explosives() {
+        let mut w = world(Some(Wave::CURRENT));
+        let ctrl = give(&mut w, "radiocontrol");
+        let red_mod = give(&mut w, "radio_mod");
+        let blue_mod = give(&mut w, "radio_mod");
+        let green_mod = give(&mut w, "radio_mod");
+        let red_bomb = give(&mut w, "grenade");
+        let blue_bomb = give(&mut w, "grenade");
+        let green_light = give(&mut w, "electric_lantern");
+
+        w.install_radio_mod(red_mod, red_bomb, RadioChannel::Red)
+            .unwrap();
+        w.install_radio_mod(blue_mod, blue_bomb, RadioChannel::Blue)
+            .unwrap();
+        w.install_radio_mod(green_mod, green_light, RadioChannel::Green)
+            .unwrap();
+
+        assert!(matches!(
+            w.drop_item(red_bomb, 1, EAST),
+            Outcome::Dropped(_)
+        ));
+        assert!(matches!(
+            w.drop_item(blue_bomb, 1, EAST),
+            Outcome::Dropped(_)
+        ));
+        assert!(matches!(
+            w.drop_item(green_light, 1, EAST),
+            Outcome::Dropped(_)
+        ));
+
+        let report = w.emit_radio_signal(ctrl, RadioChannel::Red).unwrap();
+        assert_eq!(report.channel, Some(RadioChannel::Red));
+        assert_eq!(report.beeps, 1);
+        assert_eq!(report.activated, vec![red_bomb]);
+        assert_eq!(report.detonated, vec![red_bomb]);
+        assert!(w.instance(red_bomb).is_none());
+        assert!(w.instance(blue_bomb).is_some());
+        assert!(w.instance(green_light).is_some());
+        assert!(w.sound_at(EAST) >= RADIO_SOUND_VOLUME.saturating_sub(5));
+
+        let green_report = w.emit_radio_signal(ctrl, RadioChannel::Green).unwrap();
+        assert_eq!(green_report.beeps, 1);
+        assert_eq!(green_report.activated, vec![green_light]);
+        assert!(green_report.detonated.is_empty());
+        assert_eq!(
+            w.item_id(w.instance(green_light).unwrap().kind),
+            "electric_lantern_on"
+        );
+        assert_eq!(w.radio_channel(green_light), Some(RadioChannel::Green));
+        assert!(w.instance(blue_bomb).is_some());
+    }
+
+    /// Verify RC car loads allowed items (rejecting unmodded/non-RADIOCARITEM),
+    /// turns on consuming battery power, drives across open floor emitting a
+    /// sound, and triggers its payload on wall impact.
+    #[test]
+    fn rc_car_loads_drives_and_detonates_payload_on_impact() {
+        let mut w = world(Some(Wave::CURRENT));
+        let car = give(&mut w, "radio_car");
+        let cell = give(&mut w, "light_minus_battery_cell");
+        w.set_initial_charge(cell, 10).unwrap();
+        let mod_id = give(&mut w, "radio_mod");
+        let bomb = give(&mut w, "grenade");
+        let rock = give(&mut w, "rock");
+
+        w.install_radio_mod(mod_id, bomb, RadioChannel::Red)
+            .unwrap();
+
+        // Rejects unmodded non-RADIOCARITEM.
+        assert!(w.load_rc_car(car, rock).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        // Loads modded grenade.
+        w.load_rc_car(car, bomb).unwrap();
+        assert_eq!(w.rc_car_payload(car), vec![bomb]);
+        assert!(w.instance(bomb).is_none());
+
+        // Turns on and consumes 1 charge.
+        w.turn_on_rc_car(car).unwrap();
+        assert_eq!(w.item_id(w.instance(car).unwrap().kind), "radio_car_on");
+        assert_eq!(w.battery(cell).unwrap().charges, 9);
+
+        // Place on floor at EAST (2,1). Open tile at (3,1), wall at (4,1).
+        assert!(matches!(w.drop_item(car, 1, EAST), Outcome::Dropped(_)));
+
+        let step = w.drive_rc_car(car, Direction::East).unwrap();
+        assert_eq!(step.moved_to, Some(FAR));
+        assert!(!step.impact);
+        assert!(step.detonated.is_empty());
+        assert_eq!(w.instance(car).unwrap().position, Some(FAR));
+
+        let hit = w.drive_rc_car(car, Direction::East).unwrap();
+        assert_eq!(hit.moved_to, None);
+        assert!(hit.impact);
+        assert_eq!(hit.detonated, vec![bomb]);
+        assert!(w.rc_car_payload(car).is_empty());
+    }
+
+    /// Verify radio channel and RC car payload survive snapshot save/restore,
+    /// empty NativeItemState omits `radio_channel`, and older waves reject
+    /// radio control operations and state.
+    #[test]
+    fn radio_channel_and_rc_car_payload_round_trip_and_wave_gate() {
+        let mut w = world(Some(Wave::CURRENT));
+        let start = w.clone();
+        let car = give(&mut w, "radio_car");
+        let mod_id = give(&mut w, "radio_mod");
+        let bomb = give(&mut w, "grenade");
+        w.install_radio_mod(mod_id, bomb, RadioChannel::Blue)
+            .unwrap();
+        w.load_rc_car(car, bomb).unwrap();
+
+        let saved = w.snapshot().unwrap();
+        let json = serde_json::to_value(&saved).unwrap();
+        let mut restored = start.clone();
+        let decoded = serde_json::from_value(json.clone()).unwrap();
+        restored
+            .restore_snapshot(&decoded, |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.radio_channel(bomb), Some(RadioChannel::Blue));
+        assert_eq!(restored.rc_car_payload(car), vec![bomb]);
+
+        // Unmodded item state omits `radio_channel`.
+        let empty = serde_json::to_value(crate::character::NativeItemState::default()).unwrap();
+        assert!(empty.get("radio_channel").is_none());
+
+        // Older wave rejects operations and snapshots with radio_channel.
+        let mut old = world(Wave::of_release("0.209.0"));
+        let old_car = give(&mut old, "radio_car");
+        let old_mod = give(&mut old, "radio_mod");
+        let old_bomb = give(&mut old, "grenade");
+        let old_ctrl = give(&mut old, "radiocontrol");
+        assert!(old
+            .install_radio_mod(old_mod, old_bomb, RadioChannel::Red)
+            .is_err());
+        assert!(old.emit_radio_signal(old_ctrl, RadioChannel::Red).is_err());
+        assert!(old.load_rc_car(old_car, old_bomb).is_err());
+        assert!(old.turn_on_rc_car(old_car).is_err());
+        assert!(old.drive_rc_car(old_car, Direction::East).is_err());
+
+        let mut old_restore = world(Wave::of_release("0.209.0"));
+        let err = old_restore.restore_snapshot(&decoded, |_| unreachable!());
+        assert!(err.is_err());
+    }
+}

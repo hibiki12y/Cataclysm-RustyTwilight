@@ -157,6 +157,25 @@ pub struct NativeItemState {
     /// The tool modifications inside a tool, in BN's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toolmods: Vec<FittedToolMod>,
+    /// Radio activation channel attached by a `radio_mod` (BN `RADIOSIGNAL_1..3`).
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub radio_channel: Option<RadioChannel>,
+}
+
+/// Radio activation channel attached by a `radio_mod` (BN `RADIOSIGNAL_1..3`).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RadioChannel {
+    /// BN `RADIOSIGNAL_1` (Red button).
+    Red,
+    /// BN `RADIOSIGNAL_2` (Blue button).
+    Blue,
+    /// BN `RADIOSIGNAL_3` (Green button).
+    Green,
 }
 
 fn is_zero_poison(n: &i32) -> bool {
