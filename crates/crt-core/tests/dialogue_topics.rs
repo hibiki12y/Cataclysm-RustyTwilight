@@ -256,7 +256,6 @@ const UNKNOWN_CONDITIONS: &[&str] = &[
 ];
 
 const UNKNOWN_EFFECTS: &[&str] = &[
-    "add_mission",
     "assign_mission",
     "barber_beard",
     "barber_hair",
