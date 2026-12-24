@@ -232,6 +232,7 @@ impl AuxiliaryGun {
             attack_time: (0, 0),
             mounts: Mounts::default(),
             reliability: super::GunReliability::default(),
+            fields: super::effects::Fields::default(),
             legacy_durability: 0,
             wear_dispersion: 0,
             wear_level: 0,
@@ -638,7 +639,14 @@ impl Catalog {
         rules: GunModRules,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let (_, base) = self.mounted_gun(weapon).ok_or(GunModError::Incompatible)?;
-        self.assembled_from(base, weapon, parts, rules, &[], rules >= GunModRules::Auxiliary)
+        self.assembled_from(
+            base,
+            weapon,
+            parts,
+            rules,
+            &[],
+            rules >= GunModRules::Auxiliary,
+        )
     }
 
     /// A saved or live weapon carries its detachable factory parts explicitly.
