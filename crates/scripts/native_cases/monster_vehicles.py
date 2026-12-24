@@ -13,15 +13,15 @@ from native_shared.common import check
 
 STAGES = ("closed", "weak", "crowd", "bed", "shove")
 GFX = True
-WAITS = "........"
+WAITS = "~1"
 
 
 def state(slot):
-    """The vehicles in a checkpoint, as the health of each part and the origin."""
+    """The vehicles in a checkpoint, as part (id, hp) pairs and origins."""
     world = json.loads(slot.read_bytes())["game"]["state"]["world"]
     fleet = world["vehicles"]["vehicles"]
-    health = [part["hp"] for car in fleet for part in car["parts"]]
-    return health, [car["origin"] for car in fleet]
+    parts = [(part["part"], part["hp"]) for car in fleet for part in car["parts"]]
+    return parts, [car["origin"] for car in fleet]
 
 
 def places(report):
@@ -33,7 +33,12 @@ def verify(stage):
     moved = stage.slot.with_name(f"{stage.name}_moved")
     later = stage.play(moved, ["--load", stage.slot], WAITS)
     after, moved_origin = state(moved)
-    lost = sum(before) - sum(after)
+    lost = sum(hp for _, hp in before) - sum(hp for _, hp in after)
+    door_lost = sum(
+        b_hp - a_hp
+        for (name, b_hp), (_, a_hp) in zip(before, after)
+        if name.startswith(("door", "frame"))
+    )
     for report in (stage.report, later):
         squares = places(report)
         check(
@@ -43,7 +48,9 @@ def verify(stage):
     if stage.name in ("closed", "crowd"):
         check(lost > 0, f"{stage.name}: the door lost nothing")
     elif stage.name == "weak":
-        check(lost == 0, f"weak: a zombie broke {lost} of a car door")
+        # With combat-monster-gait a lone zombie beside a car door may also
+        # hit the adjacent windshield (resistance 0), but never a door or frame.
+        check(door_lost == 0, f"weak: a zombie broke {door_lost} of a car door or frame")
     elif stage.name == "shove":
         check(origin != moved_origin, f"shove: the motorcycle stayed at {origin}")
     again = stage.play(moved.with_name(f"{stage.name}_again"), ["--load", moved], "")

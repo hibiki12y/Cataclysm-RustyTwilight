@@ -110,6 +110,7 @@ impl<'a> World<'a> {
             .zombies
             .iter()
             .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+            .chain(self.contained_creatures())
         {
             let original = m.native.as_ref().is_some_and(|n| n.battery_index.is_some());
             let Some(state) = &m.timers.mech else {

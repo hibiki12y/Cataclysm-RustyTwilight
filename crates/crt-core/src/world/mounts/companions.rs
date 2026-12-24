@@ -135,6 +135,7 @@ impl World<'_> {
             .zombies
             .iter()
             .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+            .chain(self.contained_creatures())
         {
             ensure!(
                 if enabled {

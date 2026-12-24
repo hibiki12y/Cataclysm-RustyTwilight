@@ -8,9 +8,12 @@ use generators::Devices;
 mod senses;
 mod surgery;
 mod survival;
+pub(in crate::world) use survival::{marked_volume, recycled, whole_water, FILTERED};
+pub use survival::{ImplantSign, SignKind};
 mod travel;
 mod weapons;
-use super::{Outcome, World, MOVES_PER_TURN};
+use super::{gates, rules::Wave, Outcome, World, MOVES_PER_TURN};
+use crate::catalog::Kind;
 use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -40,9 +43,24 @@ pub(super) struct Bionics {
     capacity: u64,
     #[serde(skip)]
     slots: BTreeMap<String, u16>,
+    /// The rules of the game, to know which devices it supports.
+    #[serde(skip)]
+    wave: Option<Wave>,
+    /// The data that only the survival implants read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    support: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sign: Option<ImplantSign>,
+    /// The blood filter has run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    filtered: bool,
 }
 
 impl Bionics {
+    pub(super) fn filtered(&self) -> bool {
+        self.filtered
+    }
+
     fn validate(&mut self, data: &Catalog) -> Result<()> {
         (self.capacity, self.slots) = Self::check_modules(
             data,
@@ -50,6 +68,7 @@ impl Bionics {
             &self.active,
             self.power,
             self.surgery.is_some(),
+            self.wave,
             |b| self.test_module(b) || self.social.contains(&b.id),
         )?;
         Ok(())
@@ -60,8 +79,9 @@ impl Bionics {
         installed: &BTreeMap<String, u16>,
         active: &BTreeSet<String>,
         power: u64,
+        wave: Option<Wave>,
     ) -> Result<u64> {
-        Ok(Self::check_modules(data, installed, active, power, true, |_| false)?.0)
+        Ok(Self::check_modules(data, installed, active, power, true, wave, |_| false)?.0)
     }
 
     fn check_modules(
@@ -70,6 +90,7 @@ impl Bionics {
         active: &BTreeSet<String>,
         power: u64,
         surgical: bool,
+        wave: Option<Wave>,
         test_module: impl Fn(&Bionic) -> bool,
     ) -> Result<(u64, BTreeMap<String, u16>)> {
         let mut slots = BTreeMap::<String, u16>::new();
@@ -81,7 +102,7 @@ impl Bionics {
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
-                        data.surgical_bionic(b) || b.food_parasite_immune || b.taste_blocker()
+                        data.bionic_support(b, wave) || b.food_parasite_immune || b.taste_blocker()
                     } else {
                         b.supported()
                     })
@@ -123,7 +144,9 @@ impl Bionics {
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
                     || if surgical {
-                        data.surgical_switch(b) || b.taste_blocker()
+                        data.surgical_switch(b)
+                            || b.taste_blocker()
+                            || data.added_bionic(b, wave) == Some(Kind::Switch)
                     } else {
                         b.switchable()
                     })),
@@ -149,6 +172,7 @@ impl Bionics {
             b.surgical_switch()
                 || b.taste_blocker()
                 || self.devices.is_some() && b.advanced_switch()
+                || self.devices.is_some() && crate::catalog::added_kind(&b.id) == Some(Kind::Switch)
         } else {
             b.switchable()
         }
@@ -162,6 +186,9 @@ impl Bionics {
     /// Pay large idle intervals in batches. On a shortfall resolve devices
     /// in stable id order, then bulk-pay the ones that remain.
     fn advance(&mut self, data: &Catalog, mut seconds: u64) {
+        if seconds > 0 && self.pay_first_second(data) {
+            seconds -= 1;
+        }
         while seconds > 0 {
             let drain = self.drain(data);
             if drain == 0 {
@@ -173,16 +200,23 @@ impl Bionics {
             if seconds == 0 {
                 break;
             }
-            self.active.retain(|id| {
-                let cost = u64::from(data.bionic(id).expect("known").upkeep_j);
-                if cost > self.power {
-                    return false;
-                }
-                self.power -= cost;
-                true
-            });
+            self.pay_second(data, &[]);
             seconds -= 1;
         }
+    }
+    /// Pay one second in id order and switch off what cannot pay.
+    fn pay_second(&mut self, data: &Catalog, free: &[String]) {
+        self.active.retain(|id| {
+            let cost = u64::from(data.bionic(id).expect("known").upkeep_j);
+            if free.contains(id) {
+                return true;
+            }
+            if cost > self.power {
+                return false;
+            }
+            self.power -= cost;
+            true
+        });
     }
 }
 
@@ -233,6 +267,10 @@ impl<'a> World<'a> {
             devices: (surgery.is_some() && self.map.catalog().implant_rules())
                 .then(Devices::default),
             surgery,
+            wave: self.wave(),
+            support: None,
+            sign: None,
+            filtered: false,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
             power: power_j,
@@ -249,6 +287,9 @@ impl<'a> World<'a> {
             }
             let count = state.installed.entry(id.into()).or_default();
             *count = count.checked_add(1).context("too many implants")?;
+        }
+        if state.devices.is_some() && self.in_wave(gates::SM_BIONIC_SURVIVAL) {
+            state.support = Some(self.map.catalog().support_hash()?);
         }
         state.validate(self.map.catalog())?;
         self.bionics = Some(state);
@@ -490,6 +531,12 @@ impl<'a> World<'a> {
         let servo = self.servo_cost(self.running);
         let s = self.bionics.as_mut().expect("enabled");
         let count = s.active.len();
+        let switches: Vec<_> = s
+            .active
+            .iter()
+            .filter(|id| crate::catalog::added_kind(id) == Some(Kind::Switch))
+            .cloned()
+            .collect();
         if let Some(cost) = servo.filter(|_| result == Outcome::Moved) {
             if cost <= s.power {
                 s.power -= cost;
@@ -516,8 +563,13 @@ impl<'a> World<'a> {
                 .saturating_add(turns.saturating_mul(unit))
                 .min(s.capacity);
         }
+        let dropped = switches.iter().any(|id| !s.active.contains(id));
         if count != s.active.len() {
             self.invalidate_visibility();
+        }
+        if dropped {
+            let second = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+            self.show_sign(SignKind::PoweredDown, second);
         }
     }
     pub(super) fn implant_light(&self) -> u16 {
@@ -526,6 +578,15 @@ impl<'a> World<'a> {
             .map(|(b, _)| b.light)
             .max()
             .unwrap_or(0)
+            .max(self.implant_glow())
+    }
+    /// BN `active_light`: a glowing LED under the skin gives a little light.
+    fn implant_glow(&self) -> u16 {
+        if self.survival_implants() && self.native_modifier_active("glowy_led") {
+            5
+        } else {
+            0
+        }
     }
     pub(super) fn vision_bonus(&self) -> f32 {
         self.installed_bionics()
@@ -554,12 +615,7 @@ impl<'a> World<'a> {
     /// Environmental protection of one part. An implant with a switch
     /// protects only while it runs.
     pub(super) fn implant_sealing(&self, part: BodyPart) -> u16 {
-        self.installed_bionics()
-            .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
-            .flat_map(|(b, _)| &b.env_protec)
-            .filter(|(id, _)| id == part.id())
-            .map(|&(_, n)| n)
-            .fold(0, u16::saturating_add)
+        self.implant_sealing_of(part.id())
     }
     pub(super) fn change_implant_power(&mut self, delta: i64) {
         if let Some(s) = &mut self.bionics {
@@ -572,13 +628,31 @@ impl<'a> World<'a> {
             return Ok(());
         };
         let initial = self.bionics.as_ref().context("unexpected bionics")?;
-        ensure!(saved.rules == initial.rules, "changed implant rules");
+        ensure!(
+            saved.rules == initial.rules && saved.support == initial.support,
+            "changed implant rules"
+        );
+        ensure!(
+            !saved.filtered || saved.support.is_some() && self.elapsed_moves > 0,
+            "invalid blood filter record"
+        );
+        if let Some(sign) = saved.sign {
+            ensure!(
+                saved.support.is_some()
+                    && sign.second > 0
+                    && sign.second <= self.elapsed_moves / u64::from(MOVES_PER_TURN),
+                "invalid implant sign"
+            );
+        }
         ensure!(
             initial.devices.is_some() == saved.devices.is_some(),
             "changed implant capabilities"
         );
         if let Some(d) = &saved.devices {
-            d.validate(self.map.catalog(), saved)?;
+            // The wave is not saved. It comes from the game.
+            let mut ruled = saved.clone();
+            ruled.wave = initial.wave;
+            d.validate(self.map.catalog(), &ruled)?;
             if self.elapsed_moves == 0 {
                 ensure!(
                     initial
@@ -609,6 +683,7 @@ impl<'a> World<'a> {
             );
         }
         let mut next = saved.clone();
+        next.wave = initial.wave;
         next.social.clone_from(&initial.social);
         #[cfg(feature = "lua")]
         {

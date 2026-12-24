@@ -120,7 +120,10 @@ pub(super) const CHIMES: Device = Device {
 mod tests {
     use super::*;
     use crate::{
-        client::tests::{checkout, encode},
+        client::{
+            tests::{checkout, encode},
+            Command,
+        },
         controls::panels::tests::{frames, game, reload, replayed},
         view::panels,
     };
@@ -221,6 +224,35 @@ mod tests {
         let (mut truck, _) = beside("icecream_truck", 50, true);
         let expected = [("Horn 110 dB", true), ("Chimes off", true)];
         assert_eq!(shown(&mut truck), texts(&expected));
+    }
+
+    /// A driver has driving actions on the map in place of the main list. The
+    /// button and F1 entry of the devices must be there too, parked and
+    /// moving, because the vehicle screen says to look there.
+    #[test]
+    fn the_driver_reaches_the_devices_from_the_map() {
+        for moving in [false, true] {
+            let (mut game, id) = beside("car", 50, true);
+            if moving {
+                let world = &mut game.mission.world;
+                world.vehicle_action(id, VehicleAction::Start).unwrap();
+                let drive = VehicleAction::Drive {
+                    steer: 0,
+                    throttle: 1,
+                };
+                world.vehicle_action(id, drive).unwrap();
+                assert!(world.vehicle(id).unwrap().speed > 0);
+            }
+            assert_eq!(game.mode, Mode::Move);
+            let pick = Command::Panel {
+                id: DEVICE_LIST.id.into(),
+            };
+            for lang in [Language::Ko, Language::En] {
+                let choices = lang.choices(&game);
+                assert!(choices.iter().any(|a| a.key == Some('w')));
+                assert!(choices.iter().any(|a| a.pick == pick), "{choices:?}");
+            }
+        }
     }
 
     /// Honk and switch through the list: each press is recorded once, tells

@@ -632,6 +632,7 @@ fn a_snowstorm_shows_on_the_weather_screen() {
     let (data, maps) = populated_catalog();
     let start = Start {
         campaign: true,
+        campaign_rules: crate::mission::CampaignRules::pinned(),
         seed: Some(42),
         survivor: Some(Survivor::new(data)),
         clock: crate::mission::ClockStart {

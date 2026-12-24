@@ -72,6 +72,7 @@ fn liquid_ids_follow_splits_moves_and_merges() {
         kind: water,
         charges: 1,
         poison: 0,
+        marks: Default::default(),
     };
     assert_eq!(w.contents(2), Some(last));
     assert_eq!(w.apply(Pour { from: 2, to: 3 }), Outcome::Poured(water));

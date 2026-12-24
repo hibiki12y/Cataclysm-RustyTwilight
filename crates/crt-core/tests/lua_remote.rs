@@ -1,7 +1,8 @@
 #![cfg(feature = "lua")]
 //! Exercise the unmodified smart-house mapgen callback and item action.
 use crt_core::{
-    mods::ModIndex, Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor, World,
+    mods::ModIndex, Action, BnSave, Calendar, Catalog, Direction, MapSpec, Outcome, Point,
+    Survivor, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -14,9 +15,9 @@ fn house(charge: u32) -> World<'static> {
     house_at(charge, 0)
 }
 
-fn house_at(charge: u32, y: u16) -> World<'static> {
+fn house_data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    let d = DATA.get_or_init(|| {
+    DATA.get_or_init(|| {
         ModIndex::discover(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods"))
             .unwrap()
             .resolve_existing(&MODS)
@@ -24,7 +25,11 @@ fn house_at(charge: u32, y: u16) -> World<'static> {
             .load_with_maps()
             .unwrap()
             .0
-    });
+    })
+}
+
+fn house_at(charge: u32, y: u16) -> World<'static> {
+    let d = house_data();
     let mut row = ".CC..D..BG".to_string();
     row.push_str(&".".repeat(32));
     let mut rows = vec![".".repeat(42); usize::from(y)];
@@ -202,4 +207,71 @@ fn remote_out_of_range_across_a_boundary_does_not_use_charges() {
     assert!(w.lua_use_device(1, &[]).unwrap().is_none());
     assert!(w.lua_messages().any(|msg| msg.contains("No Signal")));
     assert_eq!(save(&w), before);
+}
+
+/// A BN import of a pack in which `tool` holds its cell. `rows` is the floor.
+fn imported(
+    d: &'static Catalog,
+    rows: serde_json::Value,
+    pack: serde_json::Value,
+) -> World<'static> {
+    let player = json!({"turn":90062,"player":{"name":"Owner","abs_pos":[-20,60,1],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
+        "worn":[{"typeid":"backpack"}],"inv":pack}});
+    let save = BnSave::parse(&format!("# version 30\n{player}"), d).unwrap();
+    let spec: MapSpec = serde_json::from_value(rows).unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w
+}
+
+/// The item `kind` in the pack, and the cell inside it.
+fn with_cell(w: &World, kind: &str) -> (u64, u64) {
+    let tool = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == kind)
+        .expect("tool")
+        .id;
+    let cell = w.nested(tool).next().expect("its cell").id;
+    (tool, cell)
+}
+
+fn holding(kind: &str, cell: &str, charges: u32) -> serde_json::Value {
+    json!({"typeid":kind,"contents":{"items":[{"typeid":cell,"contents":{"items":[
+        {"typeid":"battery","charges":charges}]}}]}})
+}
+
+/// A remote from a BN save keeps its cell inside and runs on it. Import the
+/// remote in the pack, open the curtains and load the game again.
+#[test]
+fn a_remote_runs_on_the_cell_inside_it() {
+    let start = || {
+        let d = house_data();
+        let mut row = ".CC..D..BG".to_string();
+        row.push_str(&".".repeat(32));
+        let rows = json!({"rows":[row, ".".repeat(42)],"fill_ter":"t_floor",
+            "terrain":{"C":"t_curtains","D":"t_door_metal_locked"},
+            "furniture":{"B":"f_battery","G":"f_water_wheel_turbine"}});
+        let pack = json!([holding("smart_house_remote", "light_battery_cell", 20)]);
+        let mut w = imported(d, rows, pack);
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_lua(&d.start_lua(&MODS).unwrap()).unwrap();
+        w
+    };
+    let mut w = start();
+    let (remote, own) = with_cell(&w, "smart_house_remote");
+    w.advance_time(30000).unwrap();
+    let menu = w.lua_use_device(remote, &[]).unwrap().unwrap();
+    let first = *menu
+        .options
+        .iter()
+        .find(|(_, v)| v.0.starts_with("Open curtains"))
+        .unwrap()
+        .0;
+    w.lua_use_device(remote, &[first]).unwrap();
+    assert_eq!(w.battery(own).unwrap().charges, 19);
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(save(&copy), save(&w));
 }

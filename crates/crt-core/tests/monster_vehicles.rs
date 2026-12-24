@@ -1,9 +1,12 @@
 //! Monsters bash, board and shove vehicles (BN `bash_at`, `group_bash_skill`,
 //! `move_to` and `shove_vehicle`). The numbers follow BN's parts and monsters.
 use crt_core::{
-    vehicles::{VehicleAction::*, VehicleCatalog}, Action, Calendar, Catalog, Combatant, Direction::East,
-    Direction::North, Direction::South, MapSpec, Outcome, Point, Survivor, Wave,
-    World,
+    vehicles::{VehicleAction::*, VehicleCatalog},
+    Action, Calendar, Catalog, Combatant,
+    Direction::East,
+    Direction::North,
+    Direction::South,
+    MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -136,59 +139,96 @@ const CROWD: [Point; 6] = [
 const DOOR: Point = Point { x: 10, y: 9 };
 
 /// A hulk has force 80. Each of its blows takes 100 moves and lowers one part
-/// of the door mount by 80 less its resistance: door 59, lock 20, frame 28.
-/// When the parts that block are gone it comes through. BN picks the part at
-/// random, so the test accepts any of them.
+/// of the struck mount by 80 less its resistance: door 59, lock 20, frame 28,
+/// windshield 80. When a blocking mount breaks it can climb on and even shove
+/// the car. BN picks both the closer mount (rating 2) and the part at random.
 #[test]
 fn a_hulk_breaks_the_door_and_comes_in() {
     let mut w = driver(None);
+    let origin = w.vehicle(1).unwrap().origin;
     w.spawn_monster(p(10, 8), "mon_zombie_hulk").unwrap();
     let mut blows = 0;
     let mut resumed = false;
-    while w.vehicle_at(DOOR).is_some() && w.foothold(DOOR).is_none() {
-        let before = mount(&w, DOOR);
+    while w.vehicle(1).unwrap().origin == origin && w.vehicle_at(w.monsters()[0].position).is_none()
+    {
+        let before: Vec<_> = w
+            .vehicle(1)
+            .unwrap()
+            .parts
+            .iter()
+            .map(|part| (part.part.clone(), part.hp))
+            .collect();
         assert_eq!(w.apply(Action::Wait), Outcome::Waited);
-        let after = mount(&w, DOOR);
+        let after: Vec<_> = w
+            .vehicle(1)
+            .unwrap()
+            .parts
+            .iter()
+            .map(|part| (part.part.clone(), part.hp))
+            .collect();
+        if w.vehicle(1).unwrap().origin != origin {
+            assert_eq!(w.last_shoves(), [("mon_zombie_hulk".to_owned(), 1)]);
+            break;
+        }
         for (old, new) in before.iter().zip(&after) {
             let lost = old.1 - new.1;
             if lost > 0 && new.1 > 0 {
                 let each = match old.0.as_str() {
-                    id if id.starts_with("door_front") => 59,
+                    id if id.starts_with("door_") && id != "door_lock" => 59,
                     "door_lock" => 20,
+                    id if id.starts_with("windshield") => 80,
                     _ => 28,
                 };
                 assert_eq!(lost % each, 0, "{} lost {lost}", old.0);
-                assert_eq!(forces(&w)[0], 80);
+                assert!(forces(&w).contains(&80));
                 blows += 1;
             }
         }
-        assert_eq!(w.monsters()[0].position, p(10, 8));
         if !resumed && blows > 0 {
             w = resume(&w, &[], &[(p(10, 8), "mon_zombie_hulk")]).unwrap();
             resumed = true;
         }
-        assert!(blows < 40, "the door never broke");
+        assert!(blows < 40, "the hulk never got onto the car");
     }
     assert!(resumed);
 }
 
-/// A lone zombie has force 9, below every threshold of the door mount: it
-/// hammers for a minute, nothing breaks and nothing is put on record. Six
-/// zombies in two rows of three add up to BN's `group_bash_skill` of 39, so
-/// their blows damage the door. The record names the force of each blow.
+/// A lone zombie has force 9, below every threshold of the door mount: in a
+/// lane with only the door ahead it hammers for a minute, nothing breaks and
+/// nothing is put on record. Six zombies in two rows of three add up to BN's
+/// `group_bash_skill` of 39, so their blows damage the car.
 #[test]
 fn only_a_crowd_hurts_a_car_door() {
-    let mut w = driver(None);
-    w.spawn_monster(p(10, 8), "mon_zombie").unwrap();
-    let whole = mount(&w, DOOR);
+    let mut door_only = ground(p(10, 12), &[p(9, 8), p(11, 8), p(9, 9), p(11, 9)], None);
+    let door_car = {
+        let rows = json!([
+            {"type":"vehicle_part","id":"t_frame","item":"steel_chunk","location":"structure",
+             "symbol":"+","durability":400,"damage_reduction":{"bash":52},"flags":["MOUNTABLE","INITIAL_PART"]},
+            {"type":"vehicle_part","id":"t_door","item":"steel_chunk","location":"center",
+             "symbol":"+","durability":225,"damage_reduction":{"bash":21},"flags":["OBSTACLE","OPENABLE","BOARDABLE"]},
+            {"type":"vehicle","id":"gate","name":"gate",
+             "parts":[{"x":0,"y":0,"parts":["t_frame","t_door"]}]},
+        ]);
+        VehicleCatalog::from_json(&rows.to_string()).unwrap()
+    };
+    door_only
+        .enable_vehicles(&door_car, Calendar::default())
+        .unwrap();
+    door_only.spawn_vehicle("gate", DOOR, East, 0).unwrap();
+    door_only.spawn_monster(p(10, 8), "mon_zombie").unwrap();
+    let whole_gate = mount(&door_only, DOOR);
     for _ in 0..60 {
-        w.apply(Action::Wait);
-        assert!(forces(&w).is_empty());
+        door_only.apply(Action::Wait);
+        assert!(forces(&door_only).is_empty());
     }
-    assert_eq!(mount(&w, DOOR), whole);
-    assert_eq!(w.monsters()[0].position, p(10, 8));
+    assert_eq!(mount(&door_only, DOOR), whole_gate);
+    assert_eq!(door_only.monsters()[0].position, p(10, 8));
 
-    let mut w = driver(None);
+    let crowd_walls = [p(9, 9), p(11, 9)];
+    let mut w = ground(p(10, 12), &crowd_walls, None);
+    w.enable_vehicles(&door_car, Calendar::default()).unwrap();
+    w.spawn_vehicle("gate", DOOR, East, 0).unwrap();
+    let whole = mount(&w, DOOR);
     for at in CROWD {
         w.spawn_monster(at, "mon_zombie").unwrap();
     }
@@ -200,7 +240,18 @@ fn only_a_crowd_hurts_a_car_door() {
     assert!(seen.contains(&39), "{seen:?}");
     assert!(mount(&w, DOOR) != whole);
     let crowd: Vec<_> = CROWD.iter().map(|&at| (at, "mon_zombie")).collect();
-    resume(&w, &[], &crowd).unwrap();
+    let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    let mut fresh = ground(p(2, 2), &crowd_walls, None);
+    fresh
+        .enable_vehicles(&door_car, Calendar::default())
+        .unwrap();
+    for &(at, id) in &crowd {
+        fresh.spawn_monster(at, id).unwrap();
+    }
+    fresh
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&fresh), bytes(&w));
 }
 
 /// One open mount with a `BOARDABLE` part and no aisle, like the bed of a
@@ -228,7 +279,15 @@ fn wagon() -> &'static VehicleCatalog {
 #[test]
 fn an_open_bed_lets_a_monster_climb_aboard() {
     let (start, bed) = (p(7, 10), p(8, 10));
-    let walls = [p(6, 9), p(6, 10), p(6, 11), p(7, 9), p(7, 11), p(8, 9), p(8, 11)];
+    let walls = [
+        p(6, 9),
+        p(6, 10),
+        p(6, 11),
+        p(7, 9),
+        p(7, 11),
+        p(8, 9),
+        p(8, 11),
+    ];
     for release in [None, Some("0.209.0")] {
         let mut w = ground(p(12, 10), &walls, release);
         w.enable_vehicles(wagon(), Calendar::default()).unwrap();
@@ -244,9 +303,7 @@ fn an_open_bed_lets_a_monster_climb_aboard() {
             assert_eq!(w.monsters()[0].move_debt_hundredths(), 0);
             let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
             let mut fresh = ground(p(2, 2), &walls, None);
-            fresh
-                .enable_vehicles(wagon(), Calendar::default())
-                .unwrap();
+            fresh.enable_vehicles(wagon(), Calendar::default()).unwrap();
             fresh.spawn_monster(start, "mon_zombie").unwrap();
             fresh
                 .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
@@ -351,19 +408,15 @@ fn a_monster_on_the_bed_rides_along() {
     let mut w = ground(p(2, 2), &[], None);
     vehicles(&mut w);
     w.spawn_monster(spawn[0].0, spawn[0].1).unwrap();
-    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| {
-        unreachable!()
-    })
-    .unwrap();
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
     assert_eq!(w.monsters()[0].position, bed);
     w.vehicle_action(1, Board).unwrap();
     w.vehicle_action(1, Start).unwrap();
     let mut moved = 0;
     for steer in [0, 0, 1] {
         let before = w.monsters()[0].position;
-        let report = w
-            .vehicle_action(1, Drive { steer, throttle: 1 })
-            .unwrap();
+        let report = w.vehicle_action(1, Drive { steer, throttle: 1 }).unwrap();
         assert!(!report.collision, "{report:?}");
         moved += report.moved;
         let car = w.vehicle(1).unwrap();

@@ -318,6 +318,9 @@ mod stash_activity;
 #[path = "native_dogs/stairs.rs"]
 mod stairs;
 
+#[path = "native_dogs/carriers.rs"]
+mod carriers;
+
 #[path = "native_dogs/armor.rs"]
 mod armor;
 

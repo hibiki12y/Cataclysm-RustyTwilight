@@ -54,7 +54,7 @@ impl MonsterDefinition {
 }
 
 /// Compare one three-sided die per point. Bare skin has none and always loses.
-fn seeps_through(strength: u16, sealing: u16, rolls: &mut Random) -> bool {
+pub(in crate::world) fn seeps_through(strength: u16, sealing: u16, rolls: &mut Random) -> bool {
     let mut dice = |n: u16| (0..n).map(|_| 1 + rolls.below(3)).sum::<u64>();
     dice(strength) > dice(sealing)
 }
@@ -258,7 +258,7 @@ impl World<'_> {
     }
 
     /// Environmental protection of one part. Headgear also shields the eyes.
-    fn sealing(&self, part: BodyPart) -> u16 {
+    pub(in crate::world) fn sealing(&self, part: BodyPart) -> u16 {
         let eyes = part == BodyPart::Eyes;
         let implants = self.implant_sealing(part);
         if let Some(gear) = self.environmental_protection().filter(|_| eyes) {

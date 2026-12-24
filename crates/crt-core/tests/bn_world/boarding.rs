@@ -1,8 +1,8 @@
 //! Native vehicle seats link three saved records. The passenger id alone
 //! can outlive an unboarding and must never confer control of the vehicle.
 use super::*;
-use crt_core::Wave;
 use crt_core::vehicles::VehicleAction::{Board, Brake, Drive, Exit, Start, Stop};
+use crt_core::Wave;
 
 fn vehicle() -> Value {
     let part = |id: &str, item: &str, x, y| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
@@ -346,6 +346,12 @@ fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
     assert_eq!(snapshot(&resumed), original);
     let mut bad = original.clone();
     bad["vehicles"]["vehicles"][0]["parts"][1]["hp"] = json!(0);
+    // In current rules a monster may stand on a broken aisle; an invalid HP is still refused.
+    assert!(start(&save)
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+        .is_ok());
+    let mut bad = original.clone();
+    bad["vehicles"]["vehicles"][0]["parts"][1]["hp"] = json!(9999);
     assert!(resumed
         .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
         .is_err());
@@ -363,6 +369,10 @@ fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
         let save = f.load().unwrap();
         assert_eq!(start(&save).monsters()[0].position, square);
         let mut old = serde_json::to_value(save).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        for key in ["kcal_limit", "next_try", "cough_until"] {
+            fields.remove(key);
+        }
         old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
         let old: BnSave = serde_json::from_value(old).unwrap();
         let mut w = old.build_nearby(data()).unwrap();

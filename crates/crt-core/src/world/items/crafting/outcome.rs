@@ -9,6 +9,7 @@ use crate::{
     },
     gates,
     random::Random,
+    world::{items::inherited, Marks},
     Direction, Point, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -698,6 +699,8 @@ impl World<'_> {
         report: &mut CraftReport,
     ) -> Result<()> {
         let parts: Vec<_> = work.held.groups.iter().map(|g| g.parts.clone()).collect();
+        let data = self.map.catalog();
+        let taint = inherited(work.held.parts().map(|part| part.taint(data)));
         self.deliver(
             Delivery {
                 recipe: work.recipe,
@@ -713,7 +716,33 @@ impl World<'_> {
                 history: self.divide_parts(recipes, work.recipe, work.batch, &parts)?,
             },
             report,
-        )
+        )?;
+        self.taint_products(work.recipe, taint, report)
+    }
+
+    /// BN `inherit_flags` for the food that a craft makes. A recipe can
+    /// remove a flag from its result again, not from byproducts.
+    fn taint_products(
+        &mut self,
+        recipe: &Recipe,
+        (poison, marks): (i32, Marks),
+        report: &CraftReport,
+    ) -> Result<()> {
+        let mut main = marks;
+        main.hidden_poison &= !recipe.delete_flags.contains("HIDDEN_POISON");
+        main.hidden_hallu &= !recipe.delete_flags.contains("HIDDEN_HALLU");
+        let products = report.produced.iter().map(|&id| (id, main));
+        for (id, marks) in products.chain(report.byproducts.iter().map(|&id| (id, marks))) {
+            let kind = self.kind_anywhere(id).or_else(|| {
+                self.items
+                    .batches()
+                    .find_map(|(_, b)| b.contents.filter(|s| s.id == id).map(|s| s.kind))
+            });
+            if kind.is_some_and(|kind| self.map.catalog().food_stats(kind).is_some()) {
+                self.set_taint(id, poison, marks)?;
+            }
+        }
+        Ok(())
     }
 
     /// Take the work apart. Solid ingredients stay at its place, even in

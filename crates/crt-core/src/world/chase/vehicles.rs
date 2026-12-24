@@ -256,14 +256,14 @@ impl World<'_> {
     pub(super) fn shove_and_step(
         &mut self,
         index: usize,
-        goal: Point,
+        goal: (i32, i32),
         next: Point,
         now: u64,
     ) -> bool {
         let actor = &self.zombies[index];
         let (from, slot) = (actor.position, actor.spawn_index);
         if !self.monsters_meet_vehicles()
-            || goal == next
+            || goal == (i32::from(next.x), i32::from(next.y))
             || !actor.has_monster_flag("PUSH_VEH")
         {
             return false;
@@ -290,8 +290,8 @@ impl World<'_> {
             self.tell_shove(monster, id);
         }
         self.zombies[index].charge_moves(push.moves(mass));
-        let toward = |a: u16, b: u16| (i32::from(b) - i32::from(a)).signum() as i8;
-        self.nudge_vehicle(id, (toward(next.x, goal.x), toward(next.y, goal.y)));
+        let toward = |a: u16, b: i32| (b - i32::from(a)).signum() as i8;
+        self.nudge_vehicle(id, (toward(next.x, goal.0), toward(next.y, goal.1)));
         self.scratch_vehicle(id, push.percent.min(PERCENT), &mut rolls);
         let Some(index) = self.monster_index(slot).filter(|_| self.hp > 0) else {
             return true;
@@ -327,9 +327,8 @@ mod tests {
     /// for light vehicles. The brute and motorcycle numbers are measured in BN.
     #[test]
     fn a_shove_costs_moves_by_size_and_mass() {
-        let cost = |size, kg: u64| {
-            Push::of(size, kg * 1_000_000).map(|push| push.moves(kg * 1_000_000))
-        };
+        let cost =
+            |size, kg: u64| Push::of(size, kg * 1_000_000).map(|push| push.moves(kg * 1_000_000));
         assert_eq!(cost(0, 12), Some(150));
         assert_eq!(cost(0, 499), Some(998));
         assert_eq!(cost(0, 500), None);

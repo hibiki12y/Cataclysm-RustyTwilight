@@ -327,6 +327,14 @@ struct AttackState {
 }
 
 impl Slot for AttackStates {
+    fn postpone(&mut self, caught: u64, by: u64) {
+        for state in self.0.values_mut() {
+            if state.ready_at > caught {
+                state.ready_at = state.ready_at.saturating_add(by);
+            }
+        }
+    }
+
     /// Each attack has its own wave, which `validate` asks for.
     fn wave(&self) -> u16 {
         0

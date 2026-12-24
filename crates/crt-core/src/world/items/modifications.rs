@@ -231,6 +231,10 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn install_mod(&mut self, weapon: u64, id: u64) {
+        // A paused wipe of a loose mod has no target once the mod is on a gun.
+        if let Some(workshop) = &mut self.items.workshop {
+            workshop.interrupt_maintenance(id);
+        }
         let batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         self.items

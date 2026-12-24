@@ -302,6 +302,10 @@ impl Session<'_> {
             }
             let noticed = world.timed_event_report();
             world.advance_wait(step)?;
+            // A nap ends the wait, and `settle` plays it.
+            if world.sleep_rules() && world.passed_out() {
+                break;
+            }
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
             } else if world.survivor_fought() {
@@ -424,7 +428,7 @@ mod tests {
     fn a_weather_wait_stops_at_the_change() {
         let (data, _) = checkout();
         for keys in ["", "y"] {
-            let mut game = campaign(CampaignRules::default(), None);
+            let mut game = campaign(CampaignRules::pinned(), None);
             game.replay(keys).unwrap();
             let calendar = game.mission.calendar().unwrap();
             let now = game.mission.world.elapsed_moves();
@@ -506,8 +510,23 @@ mod tests {
         game.replay("~1").unwrap();
         let w = &game.mission.world;
         assert_eq!(w.elapsed_moves() - then, u64::from(60 * MOVES_PER_TURN));
-        let bee = w.monsters().iter().find(|m| m.kind.id() == "mon_bee");
-        assert!(bee.map_or(0, |m| m.hp) < hp);
+        // The wasp can also fly past the bicycle to fight the nearby zombie;
+        // either monster-vs-monster fight must leave the full wait uninterrupted.
+        let bee_hurt = w
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_bee")
+            .map_or(true, |m| m.hp < hp);
+        let zombie_hurt = w
+            .monsters()
+            .iter()
+            .any(|m| m.kind.id() == "mon_zombie" && m.hp < 80);
+        let wasp_hurt = w
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_wasp")
+            .is_some_and(|m| m.hp < 100);
+        assert!(bee_hurt || (zombie_hurt && wasp_hurt));
     }
 
     /// Stand in the west doorway of the shelter. A zombie six squares away

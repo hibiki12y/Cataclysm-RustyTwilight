@@ -8,7 +8,7 @@ use crt_core::{
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
-    controls::{messages::ERASE, Notice, PanelMenu, Session},
+    controls::{extraction, messages::ERASE, Notice, PanelMenu, Session},
     messages::Message,
     mission::Mission,
 };
@@ -273,13 +273,16 @@ fn events(session: &Session) -> Vec<Message> {
         let [line, _] = view.storm_news(session)?;
         Some(line)
     }));
+    news.extend(both(Tone::Warn, |view| {
+        extraction::news(session, view.language).map(str::to_owned)
+    }));
     news
 }
 
 /// One line for each monster kind and vehicle that it damaged where the
 /// survivor saw it, with the health lost in the whole action. An unseen
 /// monster is only heard.
-fn vehicle_blows(game: &Mission) -> impl Iterator<Item = Message> + '_ {
+fn vehicle_blows<'a>(game: &'a Mission<'_>) -> impl Iterator<Item = Message> + 'a {
     let log = game.world.combat_report();
     let mut pairs: Vec<(&Combatant, &Combatant, u16)> = Vec::new();
     for attack in log.into_iter().flat_map(|log| &log.attacks) {

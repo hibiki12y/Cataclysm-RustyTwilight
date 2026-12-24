@@ -181,6 +181,10 @@ pub(super) struct Timers {
     /// State of later features. A new one takes a slot there, not a field here.
     #[serde(default, skip_serializing_if = "ActorState::empty")]
     pub(super) state: ActorState,
+    /// Moves that this creature spent inside carriers. Its imported
+    /// countdowns stood still for them.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) held: u64,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -205,6 +209,57 @@ impl Timers {
                 at.saturating_add(u64::from(timing.cooldown) * SECOND),
             );
         }
+    }
+
+    /// Move every end that was still to come at `caught` by the `by` moves
+    /// that the creature spent inside a carrier, where BN's countdowns stand
+    /// still. Dates, such as those of milk and births, go on.
+    pub(super) fn postpone(&mut self, caught: u64, by: u64) {
+        let shift = |end: &mut u64| {
+            if *end > caught {
+                *end = end.saturating_add(by);
+            }
+        };
+        self.ready.values_mut().for_each(shift);
+        // A fire burns on whole seconds. It moves by the seconds that began
+        // inside, so it keeps its phase and its ticks to come.
+        if self.burning_until > caught {
+            let turns = caught.saturating_add(by) / SECOND - caught / SECOND;
+            self.burning_until = self.burning_until.saturating_add(turns * SECOND);
+        }
+        [
+            &mut self.sap_until,
+            &mut self.stunned_until,
+            &mut self.down_until,
+        ]
+        .into_iter()
+        .for_each(shift);
+        [
+            &mut self.sheared_until,
+            &mut self.friendly_until,
+            &mut self.mount_wait,
+            &mut self.stash_wait,
+        ]
+        .into_iter()
+        .flatten()
+        .for_each(shift);
+        if let Some(play) = &mut self.pet_play {
+            shift(&mut play.waiting_until);
+        }
+        if let Some(paid) = self.allegiance.as_mut().and_then(|a| a.paid_until.as_mut()) {
+            shift(paid);
+        }
+        if let Some(bond) = &mut self.pet_bond {
+            bond.postpone(caught, by);
+        }
+        if let Some(care) = &mut self.care {
+            care.postpone(caught, by);
+        }
+        for clock in self.guns.values_mut() {
+            clock.postpone(caught, by);
+        }
+        self.state.postpone(caught, by);
+        self.held = self.held.saturating_add(by);
     }
 
     pub(super) fn release_grip(&mut self) {
@@ -238,6 +293,7 @@ impl Timers {
             && !self.disarmed
             && !self.docile
             && self.state.settled(now)
+            && self.held == 0
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.sap_until <= now
@@ -666,6 +722,12 @@ impl<'a> World<'a> {
                 self.knock_player_back(actor.position, def.tactics.throw_strength);
             }
         }
+        // A grab that lands ends with BN's melee attack.
+        if kind == SpecialAttack::Grab && hit {
+            if let Some(actor) = self.zombies.get(index).filter(|m| m.spawn_index == slot) {
+                self.start_retreat(actor.spawn_index, now);
+            }
+        }
         if kind == SpecialAttack::Grab
             && hit
             && self.zombies.get(index).is_some_and(|m| {
@@ -686,50 +748,46 @@ impl<'a> World<'a> {
     /// monsters and vehicles that is also a vehicle, and helpers count as in
     /// group_bash_skill. Older games count only the column behind the basher.
     pub(super) fn monster_bash(&mut self, index: usize, target: Point, now: u64) -> bool {
-        let vehicles = self.monsters_meet_vehicles();
-        if vehicles {
-            let actor = &self.zombies[index];
-            let ahead = actor.position.line_to(target).next();
-            if let Some(p) = ahead.filter(|&p| self.blocking_vehicle(p).is_some()) {
-                return self
-                    .monster_definition(actor.kind)
-                    .is_some_and(|def| def.bashing_strength() > 0)
-                    && self.bash_vehicle(index, p, now);
-            }
+        let Some(p) = self.zombies[index].position.line_to(target).next() else {
+            return false;
+        };
+        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
+            return self
+                .monster_definition(self.zombies[index].kind)
+                .is_some_and(|def| def.bashing_strength() > 0)
+                && self.bash_vehicle(index, p, now);
+        }
+        self.monster_bash_at(index, p, now)
+    }
+
+    /// The force of a blow at `p`, helped by the group behind the monster.
+    /// None if it cannot bash at all or the square holds nothing to bash.
+    pub(super) fn monster_bash_force(&self, index: usize, p: Point) -> Option<(u16, u16, u16)> {
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
+            // BN `map::bash_rating` always returns 2 for a blocking vehicle.
+            return (def.bashing_strength() > 0).then_some((2, 0, 10));
         }
         if self.tactics.is_none() || !self.settlement_enabled() {
-            return false;
+            return None;
         }
-        let actor = &self.zombies[index];
-        let Some(def) = self.monster_definition(actor.kind) else {
-            return false;
-        };
         let mut force = def.bashing_strength();
         if force == 0 {
-            return false;
+            return None;
         }
         let from = actor.position;
-        let Some(p) = from.line_to(target).next() else {
-            return false;
-        };
-        let Some(tile) = self.map.at(p) else {
-            return false;
-        };
-        let Some(bash) = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref() else {
-            return false;
-        };
+        let tile = self.map.at(p)?;
+        let bash = self.bash_rule(&tile.furniture.unwrap_or(tile.terrain).site)?;
         if tile.move_cost().is_some() {
-            return false;
+            return None;
         }
-        if vehicles {
+        if self.monsters_meet_vehicles() {
             force = self.bashing_force(index, p);
         } else if def.flags.contains("GROUP_BASH") {
-            let Some(away) = crate::Direction::ALL
+            let away = crate::Direction::ALL
                 .into_iter()
-                .find(|&dir| p.neighbor(dir) == Some(from))
-            else {
-                return false;
-            };
+                .find(|&dir| p.neighbor(dir) == Some(from))?;
             let mut previous = from;
             for n in 2..=5 {
                 let Some(next) = previous.neighbor(away) else {
@@ -751,7 +809,20 @@ impl<'a> World<'a> {
             }
         }
         force = self.wading_force(index, force);
-        if force < bash.min {
+        Some((force, bash.min, bash.max))
+    }
+
+    pub(super) fn monster_bash_at(&mut self, index: usize, p: Point, now: u64) -> bool {
+        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
+            return self
+                .monster_definition(self.zombies[index].kind)
+                .is_some_and(|def| def.bashing_strength() > 0)
+                && self.bash_vehicle(index, p, now);
+        }
+        let Some((force, min, _)) = self.monster_bash_force(index, p) else {
+            return false;
+        };
+        if force < min {
             return false;
         }
         if !self.zombies[index].spend(100) {
