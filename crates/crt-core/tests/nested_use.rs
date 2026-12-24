@@ -247,7 +247,11 @@ fn sell_and_buy_back_container_preserves_exact_contents() {
     assert!(buy_price >= sell_price / 2);
     // Strangers do not extend credit; verify insufficient-credit refusal first,
     // then buy back once the broker owes enough credit to cover the price.
-    assert!(w.npc_buy_item(npc, sack).is_err());
+    let err = w.npc_buy_item(npc, sack).unwrap_err();
+    assert!(
+        err.to_string().contains("credit is limited to"),
+        "unexpected error: {err}"
+    );
     let mut saved = save(&w);
     saved["community"]["npcs"][0]["credit"] = json!(buy_price);
     let mut w = fresh(Wave::CURRENT);
@@ -290,4 +294,123 @@ fn earlier_wave_rejects_stocked_items() {
             .restore_snapshot(&serde_json::from_value(tampered).unwrap(), |_| Ok(bare()))
             .is_err());
     }
+}
+
+/// Regression (#293): a battery cell inside a tool inside a container is
+/// exposed only once via `inner_cells` (with `inside: Some(tool)`), never
+/// duplicated as a loose component or tool.
+#[test]
+fn nested_tool_cell_is_not_double_counted_as_component() {
+    let mut w = start(Wave::CURRENT);
+    let sack = carry(&mut w, "bag_canvas");
+    let cell = carry(&mut w, "light_minus_battery_cell");
+    let flashlight = carry(&mut w, "flashlight");
+    w.put_in(flashlight, sack).unwrap();
+    // Move the cell inside the flashlight via snapshot nesting (matching a BN
+    // save where a tool holds its battery cell in `contents`).
+    let mut saved = save(&w);
+    fn take(value: &mut Value, id: u64) -> Option<Value> {
+        match value {
+            Value::Array(list) => {
+                if let Some(i) = list.iter().position(|r| r["object"]["id"] == json!(id)) {
+                    return Some(list.remove(i));
+                }
+                list.iter_mut().find_map(|v| take(v, id))
+            }
+            Value::Object(map) => map.values_mut().find_map(|v| take(v, id)),
+            _ => None,
+        }
+    }
+    fn find(value: &mut Value, id: u64) -> Option<&mut Value> {
+        if value["object"]["id"] == json!(id) {
+            return Some(value);
+        }
+        match value {
+            Value::Array(list) => list.iter_mut().find_map(|v| find(v, id)),
+            Value::Object(map) => map.values_mut().find_map(|v| find(v, id)),
+            _ => None,
+        }
+    }
+    let mut row = take(&mut saved, cell).expect("cell record");
+    row["object"]["position"] = Value::Null;
+    let parent = find(&mut saved, flashlight).expect("flashlight record");
+    parent
+        .as_object_mut()
+        .unwrap()
+        .entry("contents")
+        .or_insert(json!([]))
+        .as_array_mut()
+        .unwrap()
+        .push(row);
+    let mut w = fresh(Wave::CURRENT);
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(bare()))
+        .unwrap();
+    // Requesting the cell itself as a crafting component must fail because
+    // `inner_cells` owns it (`component: false`).
+    let req_cell = Requirements {
+        components: vec![vec![Component {
+            id: "light_minus_battery_cell".into(),
+            count: 1,
+            recoverable: false,
+        }]],
+        ..Requirements::default()
+    };
+    assert!(w.check_requirements(recipes(), &req_cell, 1).is_err());
+}
+
+/// Regression (#293): `crafting_nested` obeys BN `visitable.cpp` and never
+/// descends into a gun or magazine stored inside a container.
+#[test]
+fn crafting_does_not_descend_into_gun_inside_container() {
+    let mut w = start(Wave::CURRENT);
+    let sack = carry(&mut w, "bag_canvas");
+    let gun = carry(&mut w, "glock_19");
+    let rag = carry(&mut w, "rag");
+    w.put_in(gun, sack).unwrap();
+    let mut saved = save(&w);
+    fn take(value: &mut Value, id: u64) -> Option<Value> {
+        match value {
+            Value::Array(list) => {
+                if let Some(i) = list.iter().position(|r| r["object"]["id"] == json!(id)) {
+                    return Some(list.remove(i));
+                }
+                list.iter_mut().find_map(|v| take(v, id))
+            }
+            Value::Object(map) => map.values_mut().find_map(|v| take(v, id)),
+            _ => None,
+        }
+    }
+    fn find(value: &mut Value, id: u64) -> Option<&mut Value> {
+        if value["object"]["id"] == json!(id) {
+            return Some(value);
+        }
+        match value {
+            Value::Array(list) => list.iter_mut().find_map(|v| find(v, id)),
+            Value::Object(map) => map.values_mut().find_map(|v| find(v, id)),
+            _ => None,
+        }
+    }
+    let mut row = take(&mut saved, rag).expect("rag record");
+    row["object"]["position"] = Value::Null;
+    let parent = find(&mut saved, gun).expect("gun record");
+    parent
+        .as_object_mut()
+        .unwrap()
+        .entry("contents")
+        .or_insert(json!([]))
+        .as_array_mut()
+        .unwrap()
+        .push(row);
+    let mut w = fresh(Wave::CURRENT);
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(bare()))
+        .unwrap();
+    let req = Requirements {
+        components: vec![vec![Component {
+            id: "rag".into(),
+            count: 1,
+            recoverable: false,
+        }]],
+        ..Requirements::default()
+    };
+    assert!(w.check_requirements(recipes(), &req, 1).is_err());
 }

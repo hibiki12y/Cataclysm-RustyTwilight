@@ -326,11 +326,11 @@ impl World<'_> {
                 .context("not in stock")?;
             n.stocked_items.remove(pos);
             if balance >= 0 {
-                n.credit = balance as u32;
+                n.credit = u32::try_from(balance).context("credit overflow")?;
                 n.debt = 0;
             } else {
                 n.credit = 0;
-                n.debt = balance.unsigned_abs() as u32;
+                n.debt = u32::try_from(balance.unsigned_abs()).context("debt overflow")?;
             }
         } else {
             let n = next.npc_mut(id);

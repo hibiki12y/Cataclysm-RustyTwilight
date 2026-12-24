@@ -2,7 +2,7 @@
 //! trading. Follows BN's `visitable.cpp`, `character.cpp::active_light`, and
 //! `item::price`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{ensure, Result};
 
@@ -62,12 +62,15 @@ impl World<'_> {
     }
 
     /// Nested items reachable from `root` for crafting, in BN DFS order.
-    /// Does not descend into guns or magazines (matching `visitable.cpp`).
+    /// Does not descend into guns or magazines (matching `visitable.cpp`), and
+    /// skips cells already exposed by `inner_cells` so they are never counted
+    /// twice.
     pub(in crate::world::items) fn crafting_nested(&self, root: u64) -> Vec<(u64, Batch)> {
         if !self.in_wave(gates::ITEMS_NESTED_STORAGE_USE) {
             return Vec::new();
         }
         let mut found = Vec::new();
+        let root_cells: BTreeSet<u64> = self.inner_cells(root).map(|(id, _)| id).collect();
         let mut stack: Vec<u64> = self
             .items
             .nested
@@ -75,6 +78,7 @@ impl World<'_> {
             .iter()
             .rev()
             .copied()
+            .filter(|id| !root_cells.contains(id))
             .collect();
         while let Some(id) = stack.pop() {
             let Some(&batch) = self.items.nested.get(id) else {
@@ -82,7 +86,16 @@ impl World<'_> {
             };
             found.push((id, batch));
             if visits_contents(self, batch.kind) {
-                stack.extend(self.items.nested.children(id).iter().rev().copied());
+                let cells: BTreeSet<u64> = self.inner_cells(id).map(|(cid, _)| cid).collect();
+                stack.extend(
+                    self.items
+                        .nested
+                        .children(id)
+                        .iter()
+                        .rev()
+                        .copied()
+                        .filter(|cid| !cells.contains(cid)),
+                );
             }
         }
         found
