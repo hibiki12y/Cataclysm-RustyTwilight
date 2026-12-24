@@ -530,7 +530,14 @@ impl<'a> World<'a> {
             "hibernation is not switched on"
         );
         let long = self.hibernation_ready();
-        self.sleep(if long { HIBERNATION } else { PLAIN_SLEEP })?;
+        let moves = if long { HIBERNATION } else { PLAIN_SLEEP };
+        if self.sleep_rules() {
+            // BN calls fall_asleep directly, without the 25-hour prompt cap
+            // or the half-hour falling-asleep rolls.
+            self.sleep_for(moves / MOVES_PER_TURN)?;
+        } else {
+            self.sleep(moves)?;
+        }
         Ok(long)
     }
 
@@ -593,10 +600,7 @@ impl<'a> World<'a> {
             return true;
         }
         self.has_body_trait("WINGS_BUTTERFLY")
-            && self
-                .mutations
-                .as_mut()
-                .is_some_and(|s| s.body_draw(2) == 0)
+            && self.mutations.as_mut().is_some_and(|s| s.body_draw(2) == 0)
     }
 }
 

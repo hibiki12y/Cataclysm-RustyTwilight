@@ -270,7 +270,7 @@ impl Loot {
     }
 }
 
-fn resolve(
+pub(super) fn resolve(
     data: &Catalog,
     item: FoundPiece,
     layers: &[Layer],

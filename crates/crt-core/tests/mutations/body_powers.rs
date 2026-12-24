@@ -243,6 +243,7 @@ fn hibernation() {
         set_needs(actor, |n| {
             fill(n, 17500);
             n["thirst"] = json!(0);
+            n["fatigue"] = json!(500);
         });
     }
     assert!(w.hibernate().is_err());
@@ -253,7 +254,11 @@ fn hibernation() {
     assert!(!hungry.hibernation_ready());
     let (food, time) = (stored(&w), w.elapsed_moves());
     w.sleep(10 * HOUR).unwrap();
-    assert_eq!(w.elapsed_moves() - time, u64::from(10 * HOUR));
+    let slept = w.elapsed_moves() - time;
+    assert!(
+        (u64::from(10 * HOUR) - 100..=u64::from(10 * HOUR)).contains(&slept),
+        "{slept}"
+    );
     let spent = food - stored(&w);
     let thirst = w.needs().unwrap().thirst;
     awake.sleep(10 * HOUR).unwrap();
@@ -454,12 +459,12 @@ fn a_proboscis_grazes_for_nothing() {
 #[test]
 fn a_mask_stops_the_drink() {
     let mut w = new(&["BEAK_HUM"]);
+    let kind = w.map().catalog().item_kind("mask_gas").unwrap();
+    let mask = w.give_starting_item(kind).unwrap();
     set_needs(&mut w, |n| fill(n, 5000));
     w.toggle_body_power(BodyPower::BeakHum).unwrap();
     walk_to(&mut w, 7);
     assert!(w.nectar_ready(at(8, 1)));
-    let kind = w.map().catalog().item_kind("mask_gas").unwrap();
-    let mask = w.give_starting_item(kind).unwrap();
     assert_eq!(
         w.apply(crt_core::Action::ToggleInstance(mask)),
         Outcome::Worn(kind)

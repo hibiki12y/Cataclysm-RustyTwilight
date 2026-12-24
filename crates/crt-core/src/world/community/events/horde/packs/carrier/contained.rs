@@ -99,6 +99,7 @@ impl<'a> World<'a> {
                     && self.item_id(i.kind) == CAGE
                     && self.conjured_seconds(i.id).is_none()
                     && !self.occupied_carrier(i.id)
+                    && self.carried_creature(i.id).is_none()
                     && (!weigh
                         || self.weapon_instance() != Some(i.id)
                         || !self.hands_restricted()

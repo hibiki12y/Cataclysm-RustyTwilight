@@ -412,7 +412,19 @@ fn native_targets_only_the_designated_hostile_death_counts() {
     let mut w = event_start(&s);
     assert!(!w.quest_ready(1));
     assert!(w.interact_npc(1, complete()).is_err());
-    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Killed);
+    // Under npc-defense, a single strike can be dodged or hit a limb.
+    let mut killed = false;
+    for _ in 0..32 {
+        match w.apply(Action::Step(Direction::East)) {
+            Outcome::Killed => {
+                killed = true;
+                break;
+            }
+            Outcome::Hit | Outcome::Missed => {}
+            other => panic!("unexpected combat outcome: {other:?}"),
+        }
+    }
+    assert!(killed, "designated hostile should fall");
     assert!(!w.npc(2).unwrap().alive());
     let mut w = restored(&s, &w);
     assert!(w.quest_ready(1));

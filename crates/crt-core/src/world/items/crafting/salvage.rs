@@ -326,6 +326,7 @@ impl World<'_> {
             return false;
         };
         self.holds_items(id)
+            || self.holds_animal(id)
             || self.items.ammo.installed.contains_key(&id)
             || self.items.ammo.loads.contains_key(&id) && data.magazine_stats(kind).is_some()
             || self.battery(id).is_some_and(|b| b.charges > 0)
@@ -490,7 +491,7 @@ impl World<'_> {
         queue
     }
 
-    /// BN's `remove_ammo`: parts of a gun that come off and rounds in it go
+    /// BN's `remove_ammo`: parts of a gun or tool that come off and rounds go
     /// back to the survivor, or to the floor if he cannot carry them.
     fn salvage_unload(&mut self, id: u64, square: Point) -> Result<()> {
         let kind = self.instance(id).context("missing item")?.kind;
@@ -532,6 +533,7 @@ impl World<'_> {
                     .carried += 1;
             }
         }
+        self.unload_toolmods(id, square)?;
         let def = self.item_definition(kind).context("missing item")?;
         if def.flags.contains("NO_UNLOAD") {
             return Ok(());

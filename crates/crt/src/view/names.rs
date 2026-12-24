@@ -62,6 +62,21 @@ fn written(text: &str) -> Option<String> {
     Some(line.trim().to_owned()).filter(|line| !line.is_empty())
 }
 
+/// BN's `+1` for the mods inside a tool, and `(UPS)` if one of them asks for
+/// that power.
+fn mods_tail(world: &World, id: u64) -> String {
+    let parts = world.toolmods(id);
+    if parts.is_empty() {
+        return String::new();
+    }
+    let data = world.map().catalog();
+    let ups = parts.iter().any(|part| {
+        let def = data.item_definition(&part.id);
+        def.is_some_and(|def| def.flags.contains("USE_UPS"))
+    });
+    format!("+{}{}", parts.len(), if ups { " (UPS)" } else { "" })
+}
+
 /// The label of an item or of a switched-off robot. As in BN item::tname it
 /// takes the place of the type name in every list, so a search and the order
 /// by name have to use it as well.
@@ -207,10 +222,18 @@ impl View {
         }
         let mut item = ItemName {
             name,
-            tail: world
-                .conjured_seconds(id)
-                .map_or_else(String::new, |n| format!(" ({n}s)")),
+            tail: mods_tail(world, id),
         };
+        if let Some(moves) = world.fish_trap_left(id) {
+            // Hours and minutes until a set trap has caught, rounded up.
+            let minutes = moves.div_ceil(100).div_ceil(60);
+            let (hours, minutes) = (minutes / 60, minutes % 60);
+            item.tail.push_str(&format!(" ({hours}:{minutes:02})"));
+        }
+        if let Some(n) = world.conjured_seconds(id) {
+            item.tail.push_str(&format!(" ({n}s)"));
+        }
+        item.tail.push_str(&self.taint_tags(world, id));
         if let Some(adjective) = self.burnt(world, id) {
             item.name.insert_str(0, adjective);
         }
@@ -227,6 +250,20 @@ impl View {
             item.tail.push('*');
         }
         item
+    }
+
+    /// BN `item::tname`: dirt, and what a skilled survivor sees in food.
+    fn taint_tags(&self, world: &World, id: u64) -> String {
+        let tags = world.taint_tags(id);
+        [
+            (tags.poisonous, " (유독)", " (poisonous)"),
+            (tags.hallucinogenic, " (환각성)", " (hallucinogenic)"),
+            (tags.dirty, " (흙투성이)", " (dirty)"),
+        ]
+        .into_iter()
+        .filter(|row| row.0)
+        .map(|(_, ko, en)| self.language.text(ko, en))
+        .collect()
     }
 
     /// BN `item::tname`: what fire has done to an item, before its name.
@@ -283,6 +320,15 @@ impl View {
         };
         let cause = self.language.text(ko, en);
         Some(format!("  {}{more} {cause}", fit_name(name, 16)))
+    }
+
+    /// BN's obsolete fault "Dusty", to stand behind a name or a status.
+    pub(super) fn dust_word(&self, dusty: bool) -> &'static str {
+        if dusty {
+            self.language.text("  먼지", "  Dusty")
+        } else {
+            ""
+        }
     }
 
     /// Name the conjured items that vanished from the pack after `turn`.

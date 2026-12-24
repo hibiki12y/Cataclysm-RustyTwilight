@@ -63,6 +63,9 @@ pub struct Trap {
     pub vehicle_data: Option<VehicleTrap>,
     #[serde(default, skip_serializing)]
     pub comfort: i16,
+    /// Warmth of a bed, in units of 2 mC.
+    #[serde(default, rename = "floor_bedding_warmth", skip_serializing)]
+    pub bedding_warmth: i32,
     #[serde(default, skip_serializing)]
     pub funnel_radius: u16,
 }

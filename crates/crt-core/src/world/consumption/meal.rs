@@ -353,6 +353,7 @@ impl World<'_> {
             freshness: food.freshness,
             age_seconds: food.age_seconds,
             poison: 0,
+            marks: Default::default(),
         };
         let (taste, plan) = self.plan(&serving, false)?;
         let eaten_serving = self.diet_serving(serving);

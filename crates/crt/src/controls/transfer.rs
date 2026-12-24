@@ -5,10 +5,16 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Point, TransferPlace as Place, TransferReport, TransferWhat as What, World};
 
 use super::{
-    panels::{Deed, PanelDef, Step},
+    panels::{Deed, PanelDef, Said, Step},
     Session,
 };
-use crate::view::transfer::{hauled, list, moved, refusal};
+use crate::{
+    messages::Message,
+    view::transfer::{
+        cannot_put, hauled, list, moved, no_haul, no_hold, no_hold_there, no_other_hold,
+        same_place, stayed,
+    },
+};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "transfer",
@@ -84,6 +90,11 @@ fn source(world: &World, row: u64) -> Result<(Place, Option<Vec<u64>>)> {
     }
 }
 
+/// A refusal that the player reads.
+fn said(message: Message) -> anyhow::Error {
+    Said(message).into()
+}
+
 /// The square for a digit of the keypad, on which 7 8 9 lie to the north.
 fn keypad(world: &World, digit: u32) -> Option<Point> {
     let here = world.player();
@@ -127,7 +138,9 @@ fn hold_at(world: &World, at: Point) -> Option<Place> {
 fn chosen_on(world: &World, at: Point) -> Result<Place> {
     let ground = Place::Ground(at);
     let places = world.transfer_places();
-    ensure!(places.contains(&ground), "that square is out of reach");
+    if !places.contains(&ground) {
+        return Err(said(cannot_put()));
+    }
     // BN looks at the stacks themselves, with loose liquid and hidden items.
     let bare = !world.instances().any(|it| it.position == Some(at));
     let filled = |vehicle, part| {
@@ -157,7 +170,7 @@ fn parse(world: &World, text: &str) -> Result<(Option<u32>, Place)> {
     let place = if place == "b" {
         Place::Bag
     } else if let Some(digit) = place.strip_prefix('v') {
-        hold_at(world, square(digit)?).context("no cargo hold there")?
+        hold_at(world, square(digit)?).ok_or_else(|| said(no_hold_there()))?
     } else {
         Place::Ground(square(place)?)
     };
@@ -167,6 +180,9 @@ fn parse(world: &World, text: &str) -> Result<(Option<u32>, Place)> {
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     if *deed == Deed::Act('h') {
+        if !world.hauling() {
+            world.haul_check().map_err(|block| said(no_haul(block)))?;
+        }
         let on = world.toggle_haul()?;
         let message = hauled(world, on);
         game.tell(message);
@@ -184,7 +200,11 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let ids = group.clone().unwrap_or_else(|| world.place_items(from));
             // One that takes something first, then the one underfoot.
             found.sort_by_key(|&(place, at, _)| (!world.transfer_fits(&ids, place), at != here));
-            let first = found.first().context("no cargo hold in reach")?;
+            let none = || match from {
+                Place::Hold { .. } => no_other_hold(),
+                _ => no_hold(),
+            };
+            let first = found.first().ok_or_else(|| said(none()))?;
             (None, first.0)
         }
         Deed::Act('x') => {
@@ -214,9 +234,15 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             What::Everything
         }
     };
+    if from == to {
+        return Err(said(same_place()));
+    }
+    if world.check_transfer(from, to).is_err() {
+        return Err(said(cannot_put()));
+    }
     let report: TransferReport = world.transfer(from, what, to)?;
     if report.moved == 0 {
-        bail!("{}", refusal(report.reason));
+        return Err(said(stayed(report)));
     }
     let message = moved(world, to, report);
     game.tell(message);
@@ -495,6 +521,129 @@ mod tests {
         check_frames(&game, |language| {
             vec![language.text("1개를 남겼습니다.", "Moved 1, left 1.")]
         });
+    }
+
+    /// The notice row of both languages at both sizes has the answer and no
+    /// longer the news of the move before.
+    fn check_answer(game: &Session, ko: &str, en: &str) {
+        for (language, text, old) in [
+            (Language::Ko, ko, "1개를 남겼습니다."),
+            (Language::En, en, "Moved 1, left 1."),
+        ] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(game, cols, rows);
+                let notice = frame.lines().nth(2).unwrap();
+                assert!(notice.contains(text), "{text}\n{frame}");
+                assert!(!notice.contains(old), "{frame}");
+            }
+        }
+    }
+
+    /// What: a choice that can move or haul nothing says why. Why: the news of
+    /// an earlier move stayed and looked like its answer. How: move a rock and
+    /// a built-in gun into the bag, so that the gun stays, then try choices
+    /// that change nothing, by key, by command and by typed text.
+    #[test]
+    fn a_choice_that_does_nothing_says_why() {
+        let (mut game, _) = game(CampaignRules::default(), &[]);
+        let world = &mut game.mission.world;
+        let (digit, at) = (1..=9)
+            .filter_map(|digit| Some((digit, keypad(world, digit)?)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find(|&(digit, at)| digit != 5 && world.place_item_by_id(at, "rock", 1).is_ok())
+            .unwrap();
+        world.place_item_by_id(at, "bio_laser_gun", 1).unwrap();
+        let pile = place_row(world, Place::Ground(at));
+        game.open_panel(PANEL.id).unwrap();
+        let mut table = Table::new(&game);
+        send(&mut table, choose(pile, 'b'), &mut game);
+        let gun = game.mission.world.place_items(Place::Ground(at));
+        let gun = row(gun[0]);
+
+        let before = encode(&game);
+        let mut refused = |command: serde_json::Value, game: &mut Session<'static>| {
+            let command: Command = serde_json::from_value(command).unwrap();
+            table.refused(command, game, Refused::NotNow);
+        };
+        refused(choose(gun, 'b'), &mut game);
+        check_answer(
+            &game,
+            "1개를 옮기지 못했습니다. 옮길 수 없는 물품입니다.",
+            "Nothing moved, left 1. Cannot be moved.",
+        );
+        let bag = place_row(&game.mission.world, Place::Bag);
+        refused(choose(bag, 'b'), &mut game);
+        check_answer(
+            &game,
+            "가져올 곳과 넣을 곳이 같습니다.",
+            "Source and destination are the same.",
+        );
+        refused(choose(gun, 'v'), &mut game);
+        check_answer(
+            &game,
+            "손이 닿는 화물칸이 없습니다.",
+            "No cargo hold in reach.",
+        );
+        refused(choose(bag, 'h'), &mut game);
+        check_answer(
+            &game,
+            "여기에는 끌 물품이 없습니다.",
+            "There are no items to haul here.",
+        );
+        assert!(encode(&game) == before);
+
+        // The typed field stays open and keeps the reason.
+        game.pick(PANEL.id, gun, 'c').unwrap();
+        game.key('b').unwrap();
+        assert!(game.key('\n').is_err());
+        assert!(game.text_field().is_some());
+        check_answer(
+            &game,
+            "1개를 옮기지 못했습니다. 옮길 수 없는 물품입니다.",
+            "Nothing moved, left 1. Cannot be moved.",
+        );
+        game.key('\u{8}').unwrap();
+        for key in format!("v{digit}").chars() {
+            game.key(key).unwrap();
+        }
+        assert!(game.key('\n').is_err());
+        check_answer(
+            &game,
+            "그 칸에는 손이 닿는 화물칸이 없습니다.",
+            "No cargo hold in reach on that square.",
+        );
+    }
+
+    /// What: the hold action on a row of the only hold says that there is no
+    /// other one. Why: it said that none was in reach beside a listed hold.
+    /// How: move a rock into the cart, then choose its row for a hold again.
+    #[test]
+    fn the_only_hold_is_not_called_out_of_reach() {
+        let (mut game, ids, _) = with_cart(&["rock"]);
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        send(&mut table, choose(row(ids[0]), 'v'), &mut game);
+        let before = encode(&game);
+        let command: Command = serde_json::from_value(choose(row(ids[0]), 'v')).unwrap();
+        table.refused(command, &mut game, Refused::NotNow);
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let text = language.text(
+                "손이 닿는 다른 화물칸이 없습니다.",
+                "No other cargo hold in reach.",
+            );
+            let frame = view.frame(&game, 80, 24);
+            assert!(frame.lines().nth(2).unwrap().contains(text), "{frame}");
+        }
+        assert!(encode(&game) == before);
     }
 
     /// BN looks at all that lies on a square with a cart: loose liquid keeps

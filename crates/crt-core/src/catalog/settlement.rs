@@ -16,6 +16,12 @@ pub struct Seed {
     pub byproducts: Vec<String>,
     pub spawn_seeds: bool,
     pub fruit_div: u16,
+    /// The hidden flags of the seed that its fruit and seeds keep.
+    #[serde(skip_serializing)]
+    pub inherit_flags: Vec<String>,
+    /// Whether they keep its poison.
+    #[serde(skip_serializing)]
+    pub inherit_poison: bool,
 }
 
 impl Seed {
@@ -65,6 +71,17 @@ impl Seed {
                 .or_else(|| base.map(|base| base.spawn_seeds))
                 .unwrap_or(true),
             fruit_div,
+            inherit_flags: match v.get("harvest_inherit_flags") {
+                None => base.map_or_else(Vec::new, |base| base.inherit_flags.clone()),
+                Some(list) => {
+                    serde_json::from_value(list.clone()).context("invalid inherited seed flags")?
+                }
+            },
+            inherit_poison: v
+                .get("harvest_inherit_poison")
+                .and_then(Value::as_bool)
+                .or_else(|| base.map(|base| base.inherit_poison))
+                .unwrap_or(false),
         })
     }
 }
@@ -149,6 +166,9 @@ pub struct Bash {
     /// named groups and charges too.
     #[serde(skip)]
     pub(crate) items: Option<Value>,
+    /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
+    #[serde(skip)]
+    pub(crate) fail_volume: Option<u8>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -205,6 +225,9 @@ impl Bash {
             blocked: ["str_min_blocked", "str_max_blocked"].map(force),
             supported: ["str_min_supported", "str_max_supported"].map(force),
             items: v.get("items").cloned(),
+            fail_volume: v["sound_fail_vol"]
+                .as_str()
+                .and_then(|text| text.split_whitespace().next()?.parse().ok()),
         })
     }
 }
@@ -223,7 +246,6 @@ pub(super) struct Source {
     boltcut: Option<Value>,
     oxytorch: Option<Value>,
     plant_data: Option<Value>,
-    harvest_by_season: Option<Value>,
     flammable: Option<bool>,
     deconstruct: Option<Value>,
     crafting_pseudo_item: Option<Value>,
@@ -232,6 +254,7 @@ pub(super) struct Source {
     pub(super) lockpick_message: Option<Value>,
     pub(super) nail_pull_result: Option<Value>,
     pub(super) nail_pull_items: Option<Value>,
+    harvest_by_season: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -244,6 +267,14 @@ pub struct SiteRules {
     pub device: Option<Device>,
     pub bash: Option<Bash>,
     pub transforms_into: Option<String>,
+    /// The `bash` block as BN inherits it, member by member.
+    #[serde(skip)]
+    bash_members: serde_json::Map<String, Value>,
+    /// The rule of those members, where it differs from `bash`, which takes
+    /// each block whole as released saves record it. Bound by
+    /// `Catalog::lock_hash`.
+    #[serde(skip)]
+    pub(crate) whole_bash: Option<Bash>,
     /// BN `examine_action`, which tells a job what it can do here. Bound by the
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
@@ -282,6 +313,9 @@ pub struct SiteRules {
     /// the site rules.
     #[serde(skip)]
     pub(crate) lock: super::locks::Lock,
+    /// BN `harvest_by_season`. Bound by `Catalog::forage_hash`.
+    #[serde(skip)]
+    pub(crate) harvest: super::forage::Seasons,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -420,9 +454,7 @@ impl SiteRules {
         if let Some(list) = &s.harvest_by_season {
             let names = ["spring", "summer", "autumn", "winter"];
             self.nectar = list
-                .as_array()
-                .into_iter()
-                .flatten()
+                .iter()
                 .flat_map(|row| row["seasons"].as_array().into_iter().flatten())
                 .filter_map(|s| names.iter().position(|name| s == name))
                 .fold(0, |mask, season| mask | 1 << season);
@@ -437,6 +469,11 @@ impl SiteRules {
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
+            let members = bash.as_object().into_iter().flatten();
+            self.bash_members
+                .extend(members.map(|(key, v)| (key.clone(), v.clone())));
+            let whole = Bash::read(&Value::Object(self.bash_members.clone()));
+            self.whole_bash = whole.filter(|whole| self.bash.as_ref() != Some(whole));
         }
         if let Some(block) = &s.deconstruct {
             self.deconstruct = Some(block.clone());
@@ -449,6 +486,9 @@ impl SiteRules {
         }
         self.flammable = s.flammable.or(self.flammable);
         self.lock.apply(s);
+        if let Some(rows) = &s.harvest_by_season {
+            self.harvest.apply(rows);
+        }
     }
 }
 

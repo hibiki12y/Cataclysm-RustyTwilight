@@ -34,7 +34,11 @@ impl World<'_> {
             Some((_, batch)) => batch.kind,
             None => {
                 let mut installed = self.items.ammo.installed.values();
-                installed.find(|cell| cell.id == id)?.batch.kind
+                let installed = installed.find(|cell| cell.id == id);
+                match installed {
+                    Some(cell) => cell.batch.kind,
+                    None => self.items.nested.get(id)?.kind,
+                }
             }
         };
         let tank = self.map.catalog().magazine_stats(kind)?;

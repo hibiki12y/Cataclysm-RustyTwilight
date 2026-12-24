@@ -78,6 +78,11 @@ impl World<'_> {
             self.consume_material(spent.id, spent.count as u16);
         }
         for spent in &usage.tools {
+            if self.is_nested(spent.id) {
+                let paid = self.draw_cell(spent.id, spent.count);
+                debug_assert!(paid, "reserved cell");
+                continue;
+            }
             let current = self
                 .tool_charges(spent.id)
                 .or_else(|| self.battery(spent.id).map(|b| b.charges))
@@ -605,6 +610,7 @@ impl World<'_> {
                     kind,
                     charges: n,
                     poison: 0,
+                    marks: Default::default(),
                 }
             }
         };

@@ -143,9 +143,9 @@ impl World<'_> {
         Ok(!slip)
     }
 
-    /// iexamine::ledge can control one level of the fall. trapfunc::ledge
-    /// applies force 30 per remaining level with Character::impact scaling.
-    pub(crate) fn land_from_ledge(&mut self, height: u8) -> Result<()> {
+    /// Character::fall_damage_mod: the share of a hard landing that the
+    /// survivor feels.
+    pub(in crate::world) fn fall_modifier(&self) -> f64 {
         let dex = self.survivor.map_or(8, |s| s.dexterity);
         let enc = |part| self.clothing_encumbrance(part) as f64;
         let burden = (enc(BodyPart::LegL) + enc(BodyPart::LegR)) * 0.5 + enc(BodyPart::Torso);
@@ -159,6 +159,13 @@ impl World<'_> {
             modifier *= f64::from(factor);
         }
         modifier *= self.wing_fall_factor();
+        modifier
+    }
+
+    /// iexamine::ledge can control one level of the fall. trapfunc::ledge
+    /// applies force 30 per remaining level with Character::impact scaling.
+    pub(crate) fn land_from_ledge(&mut self, height: u8) -> Result<()> {
+        let mut modifier = self.fall_modifier();
         let rolls = &mut self
             .settlement
             .as_mut()

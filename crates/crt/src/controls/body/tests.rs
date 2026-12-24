@@ -17,7 +17,8 @@ fn imported(traits: &[&str]) -> Session<'static> {
         .map(|&id| (id.to_owned(), json!({"key": 32, "powered": false})))
         .collect();
     let raw = json!({"turn": 43200, "player": {"name": "Body", "str_max": 8,
-        "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000, "mutations": held}});
+        "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000, "fatigue": 300,
+        "mutations": held}});
     let save = BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
     let start = Start {
         campaign: true,

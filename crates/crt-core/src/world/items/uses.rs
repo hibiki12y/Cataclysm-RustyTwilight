@@ -20,11 +20,11 @@ mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{Item, World};
+use super::{has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{gates, items::active::ToolEffect},
-    BodyPart, CareReport, Leavings, UseAction, UseActions, UseRule,
+    world::{carriers, gates, items::active::ToolEffect},
+    BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 
 /// One action type of BN that has a rule here.
@@ -61,6 +61,11 @@ const RULES: &[Rule] = &[
         action: "cauterize",
         wave: gates::SM_TREATMENT,
         label: "Cauterize",
+    },
+    Rule {
+        action: carriers::CAPTURE,
+        wave: gates::ANIMAL_CARRIER,
+        label: "Capture/place",
     },
 ];
 
@@ -106,6 +111,8 @@ pub enum UseDenial {
     Conjured,
     /// A part of a set that only its main piece switches.
     MainPiece,
+    /// A carrier for a creature.
+    Carrier(CarrierDenial),
     /// The running tool would do something that CRT cannot do yet.
     Unsupported(ToolEffect),
     Mounted,
@@ -138,9 +145,11 @@ impl<'a> World<'a> {
     }
 
     fn use_rule(&self, action: &UseAction) -> Option<&'static Rule> {
-        RULES
-            .iter()
-            .find(|rule| rule.action == action.action && self.in_wave(rule.wave))
+        RULES.iter().find(|rule| {
+            rule.action == action.action
+                && self.in_wave(rule.wave)
+                && (rule.action != carriers::CAPTURE || self.carriers_possible())
+        })
     }
 
     /// Whether an item that was `origin` can be `kind` now, because uses change
@@ -228,6 +237,9 @@ impl<'a> World<'a> {
                     let rule = self.use_rule(action)?;
                     let denial = if is_remedy(action) {
                         self.remedy_denial(item, kind, action).err()
+                    } else if action.action == carriers::CAPTURE {
+                        // A carrier needs a square, so nothing is tried here.
+                        self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else {
                         self.attempt(item, action)?.err()
                     };
@@ -333,6 +345,11 @@ impl<'a> World<'a> {
                 && self.in_wave(gates::ITEMS_FIRESTARTING);
             if usable && (job || self.use_rule(action).is_some()) {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
+                if action.action == carriers::CAPTURE {
+                    let def = self.map.catalog().definition_for_item(kind);
+                    let capacity = def.and_then(|def| def.creature_capacity);
+                    hash.record(&("creature capacity", capacity))?;
+                }
             }
             // A lens also reads which weathers have a strong sun.
             if job && matches!(action.rule, UseRule::Firestarter(rule) if rule.need_sunlight) {
@@ -349,8 +366,8 @@ impl<'a> World<'a> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }
-        let kind = self.items.batch(id)?.1.kind;
-        self.power_from(id, self.cells_of(self.item_definition(kind)?))
+        self.items.batch(id)?;
+        self.power_from(id, self.tool_cells(id)?)
     }
 
     /// The same with the given cell types, for tools whose cells BN extends
@@ -363,6 +380,10 @@ impl<'a> World<'a> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
+        // The cells inside go first, as BN has no other ones.
+        if let Some(inner) = self.inner_power(id, cells, 1) {
+            return Some(inner);
+        }
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
@@ -371,6 +392,33 @@ impl<'a> World<'a> {
                 Some((cell, level.or_else(|| self.gas_level(cell))?))
             })
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
+    }
+
+    /// BN `bash_items` on an item on `at` that shatters: its liquid and its
+    /// contents stay on the square. Poison in the liquid is lost.
+    pub(in crate::world) fn shatter(&mut self, id: u64, at: Point) {
+        self.open_vessel(id);
+        let liquid = self
+            .items
+            .batch(id)
+            .and_then(|(_, batch)| Some((batch.contents?, batch.born_at, batch.rot_delta)));
+        let gone = self
+            .map
+            .at(at)
+            .is_some_and(|c| has_flag(c, "DESTROY_ITEM") || has_flag(c, "SWIMMABLE"));
+        self.spill(id, at);
+        self.dismiss_item(id);
+        if let Some((liquid, born_at, rot_delta)) = liquid.filter(|_| !gone) {
+            // A liquid that cannot lie loose is gone with its vessel.
+            let packs = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
+            // BN moves the content itself, so it keeps what warmth and cold
+            // did to its age.
+            for id in packs.into_iter().flatten() {
+                if let Some(batch) = self.items.batches.get_mut(&id) {
+                    batch.rot_delta = rot_delta;
+                }
+            }
+        }
     }
 
     /// Take charges that [`World::power`] has found.
@@ -383,14 +431,7 @@ impl<'a> World<'a> {
             self.spend_tool_charges(holder, charges);
             return true;
         }
-        if let Some(level) = self.gas_level(holder) {
-            let enough = level >= charges;
-            if enough {
-                self.set_gas_level(holder, level - charges);
-            }
-            return enough;
-        }
-        self.change_battery(holder, charges, false).is_ok()
+        self.draw_cell(holder, charges)
     }
 
     /// Character::has_fire and use_fire in one step. Only the first kind of
@@ -463,7 +504,11 @@ impl<'a> World<'a> {
     fn strike_light(&mut self, id: u64, charges: u32) -> bool {
         let kind = self.items.batch(id).expect("carried tool").1.kind;
         let def = self.item_definition(kind).expect("checked tool");
-        if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+        if self
+            .battery_cells(id)
+            .map_or(true, |cells| cells.is_empty())
+            && self.tool_capacity(id) == 0
+        {
             // BN `Character::has_fire` asks `can_use`, also for a lens.
             if self.in_wave(gates::ITEMS_FIRESTARTING) {
                 return self.fire_tool_ready(id);

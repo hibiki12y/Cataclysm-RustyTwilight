@@ -5,6 +5,7 @@ use super::{
     births::{BodyReplay, SlotRange},
     ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL,
 };
+use crate::world::{bionics::whole_water, gates};
 use std::collections::BTreeSet;
 
 /// Net changes in the population alone do not equal the survivor's kill count.
@@ -122,6 +123,15 @@ impl World<'_> {
             );
             // A horde member has its place in the roster as its number.
             SlotRange::check(original, actor)?;
+            // A catch was never alive here. A changed save must not wake it.
+            if z.body_only(slot) {
+                let fate = z.changed.get(&slot);
+                ensure!(
+                    !present.contains(&slot)
+                        && fate.is_some_and(|f| f.dead && f.revivals == 0 && f.stages.is_empty()),
+                    "a creature that was only caught"
+                );
+            }
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
             if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {
@@ -161,7 +171,9 @@ impl World<'_> {
                 (home, original),
             )?;
             let data = initial.map.catalog();
-            let mut history = BodyReplay::new(f, born, now)?;
+            // A fish of a trap died before the birth that records it.
+            let risen = if z.body_only(slot) { z.arrived } else { born };
+            let mut history = BodyReplay::new(f, risen, now)?;
             let advanced = self.advanced_tactics_enabled();
             ensure!(
                 f.stages.len() <= MAX_STAGES
@@ -275,10 +287,27 @@ impl World<'_> {
                     c.slot == slot
                         && c.monster == actor.kind.id()
                         && initial.map.at(c.position).is_some()
-                        && c.died_at >= if falls { born } else { z.arrived.max(born) }
+                        && c.died_at
+                            >= if z.body_only(slot) {
+                                // A fish of a trap died before it was hauled.
+                                z.arrived
+                            } else if falls {
+                                born
+                            } else {
+                                z.arrived.max(born)
+                            }
                         && c.died_at <= now
                         && def.map_or(true, |d| d.can_leave_corpse(s.corpse_rules())),
                     "invalid corpse"
+                );
+                // A partial draw leaves some water, less than the whole body.
+                ensure!(
+                    c.water_left.map_or(true, |left| {
+                        self.in_wave(gates::SM_BIONIC_SURVIVAL)
+                            && left > 0
+                            && def.is_some_and(|d| left < whole_water(d.volume_ml))
+                    }),
+                    "invalid water in a corpse"
                 );
                 let rots = s.decay_rules.is_some()
                     && def.is_some_and(|d| initial.map.catalog().corpse_shelf_seconds(d) > 0);

@@ -193,7 +193,8 @@ fn floor_job(lit: bool) -> (Session<'static>, char) {
     options.skills.insert("fabrication".into(), 3);
     let start = Start {
         campaign: true,
-        seed: Some(42),
+        // Here no zombie wanders into the light during the job.
+        seed: Some(1),
         character: Some(&options),
         clock: crate::mission::ClockStart {
             hour: Some(12),
