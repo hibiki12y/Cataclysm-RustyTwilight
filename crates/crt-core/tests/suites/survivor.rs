@@ -59,9 +59,9 @@ mod spell_rules;
 mod thermal;
 #[path = "../thermal_garments.rs"]
 mod thermal_garments;
-#[path = "../translocation.rs"]
-mod translocation;
 #[path = "../trait_symptoms.rs"]
 mod trait_symptoms;
+#[path = "../translocation.rs"]
+mod translocation;
 #[path = "../treatment.rs"]
 mod treatment;
