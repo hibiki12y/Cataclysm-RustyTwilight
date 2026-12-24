@@ -1253,7 +1253,11 @@ impl<'a> World<'a> {
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.
         if matches!(result, Outcome::Hit | Outcome::Killed) {
-            self.after_blow(reach, reach || !self.force_unarmed());
+            self.after_blow(
+                reach,
+                reach || !self.force_unarmed(),
+                result == Outcome::Hit,
+            );
         }
         if self.hp > 0
             && (!self.zombies.is_empty()
