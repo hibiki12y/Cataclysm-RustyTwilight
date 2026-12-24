@@ -94,7 +94,7 @@ impl Candidate {
             carrier_path: Vec::new(),
             carried: Vec::new(),
         };
-        let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
+        let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false, false)?;
         // What was read stays in memory until the search ends.
         inv.read = probe.read;
         let Some(area) = area else {

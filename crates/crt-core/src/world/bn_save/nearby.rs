@@ -332,6 +332,7 @@ impl Nearby {
         player: Abs,
         inventory: &mut Inventory<'_>,
         starting: bool,
+        terminals_enabled: bool,
     ) -> Result<Option<Self>> {
         let [ox, oy, z] = origin(player)?;
         let mut area = Self {
@@ -396,7 +397,7 @@ impl Nearby {
                             Run::Repeated(id, n) => (id, n),
                         })
                         .collect();
-                    let consoles = consoles::read(&sm.computers)?;
+                    let consoles = consoles::read(&sm.computers, terminals_enabled)?;
                     area.chunks.push(Chunk {
                         sky: None,
                         consoles,
@@ -653,7 +654,10 @@ impl BnSave {
         let hordes = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_OVERMAP_HORDES));
-        let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
+        let terminals_enabled = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
+        let mut area = Nearby::read(&mut source, player, &mut inventory, true, terminals_enabled)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, &mut inventory)?;
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
