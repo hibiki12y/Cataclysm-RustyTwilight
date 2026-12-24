@@ -193,11 +193,12 @@ impl World<'_> {
                     "invalid custom chassis"
                 );
             }
-            let packed = v.folded_item.is_some();
-            let racked = v.systems.racked.is_some();
+            let gone = v.vanished();
+            let packed = v.folded_item.is_some() && !gone;
+            let racked = v.systems.racked.is_some() || gone;
             if let Some(item) = v.folded_item {
                 // Fire leaves the record of a burnt package.
-                let burnt = item == NO_PACKAGE && self.burns_fuel();
+                let burnt = item == NO_PACKAGE && (self.burns_fuel() || gone);
                 ensure!(
                     (burnt || packages.remove(&item))
                         && saved.boarded != Some(v.id)

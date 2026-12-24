@@ -699,6 +699,15 @@ impl BnSave {
         )?);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
+        if save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS))
+        {
+            let corner = vehicles::bubble_corner(&body);
+            for current in std::iter::once(&mut area).chain(&mut floors) {
+                current.join_vehicle_links(corner, &mut inventory)?;
+            }
+        }
         let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
             current.place_queued_spawns(position, &mut inventory, &mut monsters)?;

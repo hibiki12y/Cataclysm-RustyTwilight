@@ -795,7 +795,11 @@ impl World<'_> {
                         .is_some_and(|v| v.battery_j == original.battery_j)),
                 "changed original vehicle cable or battery"
             );
-            ensure!(cables.tows.is_empty(), "tow line before the first action");
+            // A tow line can come only from the import itself.
+            ensure!(
+                cables.tows == self.vehicle_tows(),
+                "tow line before the first action"
+            );
         }
         self.validate_tow_lines(saved, &cables.tows, cargo)?;
         let endpoint = |id: u32| {

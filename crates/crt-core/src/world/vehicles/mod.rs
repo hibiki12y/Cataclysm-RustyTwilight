@@ -42,6 +42,7 @@ pub use stains::SOAKED;
 mod leaks;
 pub(crate) use leaks::{load_fuel_explosions, FuelExplosion};
 mod links;
+pub(in crate::world) use links::Imported as VehicleLinks;
 mod loot;
 pub use loot::LootEntry;
 mod network;

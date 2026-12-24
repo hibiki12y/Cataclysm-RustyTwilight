@@ -364,6 +364,7 @@ impl BnSave {
         w.enable_bn_residents(&rows, self.missions.as_ref(), self)?;
         let mut fleet = vec![];
         let mut coolers = vec![];
+        let mut links = vec![];
         for (idx, area) in self.native_areas().enumerate() {
             let id = name(area.origin, start.origin);
             let begin = fleet.len();
@@ -373,6 +374,7 @@ impl BnSave {
                 fleet.push(vehicle);
             }
             coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
+            links.extend(area.fleet.iter().map(|car| (begin, car.links.clone())));
             if idx > 0 {
                 let other = area.parked(w.map.catalog(), &fleet[begin..], self, idx, &id)?;
                 // No arrival square is specified. Importing the zone neither
@@ -388,7 +390,12 @@ impl BnSave {
             w.change_zone("valley", None, None)?;
         }
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
-        w.import_bn_fleet(fleet, start.boarding.as_ref())?;
+        let mut boarding = start.boarding.clone();
+        let moved = w.link_bn_vehicles(&mut fleet, &links)?;
+        if let Some(seats) = &mut boarding {
+            seats.renumber(&moved);
+        }
+        w.import_bn_fleet(fleet, boarding.as_ref())?;
         w.import_grid_entries();
         let cooled = !coolers.is_empty();
         w.switch_on_grid_coolers(coolers);

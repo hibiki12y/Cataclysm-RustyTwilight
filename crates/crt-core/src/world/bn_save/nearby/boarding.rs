@@ -81,6 +81,20 @@ impl Boarding {
     }
 }
 
+impl Boarding {
+    /// A carrier lost the parts of its racked vehicles.
+    pub(in crate::world) fn renumber(&mut self, moved: &BTreeMap<u32, Vec<Option<usize>>>) {
+        let Some(map) = moved.get(&self.vehicle) else {
+            return;
+        };
+        let new = |i: usize| map.get(i).copied().flatten().unwrap_or(i);
+        self.seat = new(self.seat);
+        for index in self.passengers.values_mut() {
+            *index = new(*index);
+        }
+    }
+}
+
 impl BnSave {
     pub fn includes_native_boarding(&self) -> bool {
         self.nearby

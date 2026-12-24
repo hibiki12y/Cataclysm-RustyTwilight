@@ -56,7 +56,7 @@ impl LootZones {
 }
 
 /// One record. None means a zone that this game cannot have.
-fn read(
+pub(super) fn read(
     row: &Value,
     known: &LootCatalog,
     warnings: &mut BTreeSet<String>,

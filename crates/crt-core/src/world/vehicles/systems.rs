@@ -41,6 +41,9 @@ const SYSTEMS: &[System] = &[
     super::labels::LABEL,
     super::loot::ROW,
     super::rack::ROW,
+    super::links::SUMMONED,
+    super::links::ZONES,
+    super::links::CREW,
     super::propulsion::ROW,
     super::farming::ROW,
     #[cfg(test)]
@@ -136,6 +139,16 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) racked: Option<super::rack::RackMount>,
+    /// The move at which a summoned vehicle disappears. Zero once it has.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) summoned: Option<u64>,
+    /// Zones that go with this vehicle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) vehicle_zones: Vec<super::links::VehicleZone>,
     /// Destination-directed autodrive state.
     #[serde(
         default,
@@ -207,6 +220,13 @@ pub struct PartSystems {
     pub(super) generator: super::generators::Generator,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(in crate::world) faults: std::collections::BTreeSet<String>,
+    /// The resident assigned to this seat.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) crew: Option<u32>,
     /// `spawn_index` of the tame animal hitched to this harness part.
     #[serde(
         default,
