@@ -12,6 +12,7 @@ mod item_state;
 mod items;
 use items::{children, count, read_shield_side, Inventory};
 mod lua_state;
+pub(super) use lua_state::LuaState;
 pub(super) mod modifiers;
 pub(super) use actors::BODY;
 
@@ -230,6 +231,9 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     base_speed: Option<u16>,
+    /// Saved values of the Lua mods and variables of the character.
+    #[serde(default, skip_serializing_if = "LuaState::is_empty")]
+    lua_state: LuaState,
     warnings: BTreeSet<String>,
 }
 
@@ -295,6 +299,9 @@ struct Player {
     progress: progress::Native,
     #[serde(default)]
     effects: Value,
+    /// `Character::values`. Only a rule wave that reads them checks the type.
+    #[serde(default)]
+    values: BTreeMap<String, Value>,
     #[serde(default)]
     morale: Value,
     #[serde(default)]
@@ -397,6 +404,11 @@ impl BnSave {
         ]);
         warnings.extend(omitted);
         let wave = super::rules::Wave::CURRENT;
+        let lua_state = if wave.reaches(super::gates::B_LUA_STATE) {
+            LuaState::read_variables(&player.values)?
+        } else {
+            LuaState::default()
+        };
         // Also for an import of the character alone: the deeds are his.
         let statistics = wave
             .reaches(super::gates::MISC_STATISTICS_EVENTS)
@@ -596,6 +608,7 @@ impl BnSave {
             base_speed: player
                 .speed
                 .filter(|&speed| u32::from(speed) != crate::MOVES_PER_TURN),
+            lua_state,
             nearby: None,
             wiring: None,
             floors: None,
@@ -725,6 +738,8 @@ impl BnSave {
                 && u32::from(speed) != crate::MOVES_PER_TURN),
             "invalid BN base speed"
         );
+        self.lua_state
+            .validate(self.in_wave(super::gates::B_LUA_STATE))?;
         if let Some(statistics) = &self.statistics {
             statistics.check()?;
         }
@@ -1257,6 +1272,7 @@ impl World<'_> {
         let mut next = self.clone();
         next.adopt_wave(save)?;
         next.cataclysm = save.cataclysm;
+        next.lua_import = (!save.lua_state.is_empty()).then(|| save.lua_state.clone());
         next.import_loot_zones(&save.loot_zones);
         next.base_speed = save.base_speed;
         if save.includes_native_pet_feeding() {

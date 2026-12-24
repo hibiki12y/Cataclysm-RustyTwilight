@@ -62,6 +62,7 @@ impl World<'_> {
         next.lua_session = Some(session);
         next.start_callback_kit()?;
         next.start_rpg()?;
+        next.settle_lua_import();
         next.lua_actors(false)?;
         let ids = next
             .vehicles()
@@ -86,6 +87,21 @@ impl World<'_> {
                 self.lua_actors(true)
             }
             _ => anyhow::bail!("changed Lua storage modules"),
+        }
+    }
+    /// The RPG mod took its character variables. All saved mod tables stay
+    /// unrun/unrestored and are named in messages.
+    fn settle_lua_import(&mut self) {
+        let Some(mut state) = self.lua_import.take() else {
+            return;
+        };
+        state.clear_variables();
+        self.lua_import = (!state.is_empty()).then_some(state);
+        let notices = self.lua_import_notices();
+        if let Some(session) = self.lua_session.as_mut() {
+            for line in notices {
+                session.notice(line);
+            }
         }
     }
     fn lua_actors(&mut self, loaded: bool) -> Result<()> {

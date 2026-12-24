@@ -72,6 +72,10 @@ pub struct RpgProgress {
     /// Half an XP is exact in BN and must survive two independent saves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub half_xp: bool,
+    /// Twice the experience that a BN import brought along. No kill of this
+    /// world has earned it, so the growth check starts from it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) base_xp2: u64,
     /// Absence selects the original avatar-only hooks and menu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_kills: Option<u32>,
@@ -100,7 +104,61 @@ pub struct RpgProgress {
     #[serde(skip)]
     base: [u8; 4],
 }
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+fn variable(vars: &BTreeMap<String, String>, key: &str) -> Result<Option<f64>> {
+    let Some(text) = vars.get(key) else {
+        return Ok(None);
+    };
+    let n: f64 = text
+        .trim()
+        .parse()
+        .with_context(|| format!("invalid BN variable {key}"))?;
+    ensure!(n.is_finite(), "invalid BN variable {key}");
+    Ok(Some(n))
+}
+fn whole(n: f64, max: f64, key: &str) -> Result<u8> {
+    ensure!(
+        n.fract() == 0. && (0. ..=max).contains(&n),
+        "invalid BN variable {key}"
+    );
+    Ok(n as u8)
+}
 impl RpgProgress {
+    /// The progress that BN keeps as character variables. None when the
+    /// character never started the system. The class and its traits are
+    /// mutations of the character and not part of this record.
+    pub(crate) fn imported(
+        vars: &BTreeMap<String, String>,
+        mut start: Self,
+    ) -> Result<Option<Self>> {
+        let Some(level) = variable(vars, "rpg_level")? else {
+            return Ok(None);
+        };
+        start.level = whole(level, 40., "rpg_level")?;
+        let exp = variable(vars, "rpg_exp")?.unwrap_or(0.);
+        let twice = exp * 2.;
+        ensure!(
+            twice.fract() == 0. && (0. ..9e15).contains(&twice),
+            "invalid BN variable rpg_exp"
+        );
+        start.base_xp2 = twice as u64;
+        start.xp = start.base_xp2 / 2;
+        start.half_xp = start.base_xp2 % 2 == 1;
+        start.points = variable(vars, "rpg_stat_points")?
+            .map_or(Ok(0), |n| whole(n, 255., "rpg_stat_points"))?;
+        for (slot, id) in start.assigned.iter_mut().zip(STATS) {
+            let key = format!("rpg_assigned_{id}");
+            *slot = variable(vars, &key)?.map_or(Ok(0), |n| whole(n, 255., &key))?;
+        }
+        start.slots = 1 + start.level / 5;
+        start.level_scaling = Some(
+            variable(vars, "rpg_level_scaling")?
+                .map_or(Ok(100), |n| whole(n, 255., "rpg_level_scaling"))?,
+        );
+        Ok(Some(start))
+    }
     fn experience(&self) -> f64 {
         self.xp as f64 + if self.half_xp { 0.5 } else { 0. }
     }
@@ -116,12 +174,21 @@ impl RpgProgress {
         ensure!(
             self.kills <= kills
                 && shared <= kills - self.kills
-                && (!self.half_xp || shared > 0)
+                && (!self.half_xp || shared > 0 || self.base_xp2 > 0)
                 && self
                     .xp
                     .checked_mul(2)
                     .and_then(|v| v.checked_add(u64::from(self.half_xp)))
-                    .is_some_and(|xp| (weight..=weight * 6553).contains(&xp))
+                    .is_some_and(|xp| {
+                        weight
+                            .checked_mul(6553)
+                            .and_then(|hi| {
+                                let low = self.base_xp2.checked_add(weight)?;
+                                let high = self.base_xp2.checked_add(hi)?;
+                                Some((low..=high).contains(&xp))
+                            })
+                            .unwrap_or(false)
+                    })
                 && self.level == self.level_for()
                 && self.slots == 1 + self.level / 5
                 && u16::from(self.points)
@@ -206,6 +273,13 @@ impl RpgProgress {
     }
 }
 impl Session {
+    pub(crate) fn notice(&mut self, line: String) {
+        self.message(line);
+    }
+    /// Whether the approved program of the mod `id` runs in this session.
+    pub(crate) fn runs(&self, id: &str) -> bool {
+        self.programs.iter().any(|p| p.id == id)
+    }
     pub(crate) fn finish_soul(&mut self, now: u64) {
         if let Some(r) = self
             .rpg
@@ -242,10 +316,12 @@ impl Session {
         world: &World,
         interface: Option<u64>,
         next: u64,
+        imported: Option<&BTreeMap<String, String>>,
     ) -> Result<bool> {
         let new = self.rpg.is_none() && interface.is_some();
+        let mut resumed = false;
         let mut r = if let Some(id) = interface {
-            RpgProgress {
+            let start = RpgProgress {
                 interface: id,
                 slots: 1,
                 shared_kills: Some(0),
@@ -253,6 +329,18 @@ impl Session {
                 traits: Some(Vec::new()),
                 level_scaling: Some(100),
                 ..Default::default()
+            };
+            match imported.filter(|_| new) {
+                Some(vars) => match RpgProgress::imported(vars, start.clone())
+                    .context("invalid RPG state in the BN save")?
+                {
+                    Some(r) => {
+                        resumed = true;
+                        r
+                    }
+                    None => start,
+                },
+                None => start,
             }
         } else {
             self.storage.read_progress()?
@@ -275,11 +363,13 @@ impl Session {
             );
         }
         let grant = new && r.interface == next;
-        let lua = self.rpg_vm(&r, None, new, !grant)?;
+        // A BN character that has the progress variables loads; it never starts.
+        let started = new && !resumed;
+        let lua = self.rpg_vm(&r, None, started, !grant)?;
         r.validate(&lua, world)?;
         checked(dispatch(
             &lua,
-            if new {
+            if started {
                 "on_game_started"
             } else {
                 "on_game_load"
@@ -289,7 +379,7 @@ impl Session {
         let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
         r.refresh(&lua, &avatar)?;
         ensure!(
-            checked(avatar.borrow::<bindings::Player>())?.grant == grant,
+            checked(avatar.borrow::<bindings::Player>())?.grant == (grant && started),
             "invalid system interface grant"
         );
         self.finish_rpg(&lua, r)?;

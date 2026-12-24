@@ -616,6 +616,9 @@ impl BnSave {
         jobs.read(&mut save, activities::Stage::Records);
         save.read_rider_change(&body, data);
         save.loot_zones = LootZones::beside(path, data, &mut save.warnings)?;
+        if save.in_wave(crate::world::gates::B_LUA_STATE) {
+            save.read_lua_mods(source.read("lua_state.json")?.as_deref())?;
+        }
         if let Some(lesson) = save.native_lesson() {
             if !data
                 .community_catalog()?
