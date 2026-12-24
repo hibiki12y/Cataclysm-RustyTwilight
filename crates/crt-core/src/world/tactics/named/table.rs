@@ -7,6 +7,11 @@ use super::NamedAttack;
 #[rustfmt::skip]
 pub(super) static NAMED: &[&NamedAttack] = &[
     // One row per line.
+    &super::super::plants::GROW_VINE,
+    &super::super::plants::VINE,
+    &super::super::plants::GROWPLANTS,
+    &super::super::plants::TRIFFID_HEARTBEAT,
+    &super::super::plants::TRIFFID_GROWTH,
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,

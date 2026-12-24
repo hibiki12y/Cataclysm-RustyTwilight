@@ -137,6 +137,7 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::fishing::CATCH,
     &crate::world::traps::SHADOW,
     &crate::world::traps::SHADOW_SNAKE,
+    &crate::world::tactics::plants::GROW_VINE_BIRTH,
     #[cfg(test)]
     &tests::NEST,
 ];
