@@ -633,6 +633,20 @@ impl World<'_> {
             .map_or(0, |s| self.scaled_scent(s.smell(p, self.elapsed_moves)))
     }
 
+    /// Seed an imported ground scent value on `p` so chasing reads its
+    /// remaining strength and it decays to zero over time.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::world) fn seed_scent(&mut self, p: Point, strength: u8) {
+        if !self.in_wave(super::gates::B_MAP_RECORDS) || strength == 0 {
+            return;
+        }
+        let now = self.elapsed_moves;
+        if let Some(senses) = self.senses.as_mut() {
+            senses.old_scent = Arc::new(Signal::Scent.spread(&self.map, [(p, strength)]));
+            senses.scent_at = now;
+        }
+    }
+
     /// Introduce a noise at its true source. Hearing monsters investigate
     /// that point even if the survivor is somewhere else.
     pub fn emit_sound(&mut self, p: Point, volume: u8) -> Result<()> {
@@ -1143,5 +1157,54 @@ impl World<'_> {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cell, Wave};
+
+    /// Checks: `seed_scent` stores remaining scent strength under `Wave::CURRENT`,
+    /// decays by one per second of elapsed moves until zero, and is a no-op
+    /// under `0.209.0`. Why: acceptance #2 requires imported scent to affect
+    /// tracking with its remaining strength and disappear over time without
+    /// changing pre-wave behavior. How: seed scent on a floor row and check
+    /// `scent_at` before, midway through, and after decay across both waves.
+    #[test]
+    fn seed_scent_decays_and_respects_wave_gate() {
+        let data = crate::catalog::checkout::data();
+        let cells = vec![
+            Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            8
+        ];
+        let target = Point { x: 5, y: 0 };
+
+        let mut w = World::new(
+            Map::from_cells(data, 8, 1, cells.clone()),
+            Point { x: 1, y: 0 },
+        )
+        .unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        let baseline = w.scent_at(target);
+        w.seed_scent(target, 120);
+        assert_eq!(w.scent_at(target), 120);
+        w.elapsed_moves += 50 * SECOND;
+        assert_eq!(w.scent_at(target), 70.max(baseline));
+        w.elapsed_moves += 70 * SECOND;
+        assert_eq!(w.scent_at(target), baseline);
+
+        let mut old = World::new(Map::from_cells(data, 8, 1, cells), Point { x: 1, y: 0 }).unwrap();
+        old.enable_wave(Wave::of_release("0.209.0").unwrap())
+            .unwrap();
+        old.enable_senses(Calendar::new(0, 12, 30).unwrap())
+            .unwrap();
+        let old_baseline = old.scent_at(target);
+        old.seed_scent(target, 120);
+        assert_eq!(old.scent_at(target), old_baseline);
     }
 }

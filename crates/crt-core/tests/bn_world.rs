@@ -84,6 +84,8 @@ mod native_items;
 mod native_labels;
 #[path = "bn_world/native_lua.rs"]
 mod native_lua;
+#[path = "bn_world/native_map_records.rs"]
+mod native_map_records;
 #[path = "bn_world/native_memory.rs"]
 mod native_memory;
 #[path = "bn_world/native_options.rs"]

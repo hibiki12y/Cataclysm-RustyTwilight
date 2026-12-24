@@ -6,7 +6,9 @@
 //! positions of that area. A further kind of record adds one field to both
 //! structs and its checks to [`Extras::validate`]. A field stays out of the
 //! save while it is empty.
-use super::{crops::Planted, offset, valid_id, Abs, BnSave, Budget, ImportLimit, Inventory};
+use super::{
+    crops::Planted, offset, records, valid_id, Abs, BnSave, Budget, ImportLimit, Inventory,
+};
 use crate::map::sites::{Rest, SavedSite, DONE};
 use crate::world::{gates, items::max_water_poison, SaveFault};
 use crate::Point;
@@ -33,6 +35,9 @@ pub(super) struct Rows {
     /// Six values for each square: `x, y, z, counter, id, components`.
     #[serde(default)]
     partial_constructions: Vec<Value>,
+    /// Three values for each square: `[x, y, text]`.
+    #[serde(default)]
+    graffiti: Vec<Value>,
 }
 
 /// The records of one area at the moment of the import.
@@ -50,6 +55,9 @@ pub(super) struct Extras {
     /// The constructions that BN had begun.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) sites: Vec<(Point, SavedSite)>,
+    /// The graffiti text on squares of this area.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) graffiti: Vec<(Point, String)>,
 }
 
 fn order(p: Point) -> (u16, u16) {
@@ -186,7 +194,8 @@ impl Extras {
         read_vars(at, rows.furniture_vars, &mut self.furniture_vars)?;
         read_vars(at, rows.terrain_vars, &mut self.terrain_vars)?;
         let sites = rows.partial_constructions;
-        read_sites(at, z, sites, inventory, &mut self.sites)
+        read_sites(at, z, sites, inventory, &mut self.sites)?;
+        records::read_graffiti(at, rows.graffiti, &mut self.graffiti)
     }
 
     pub(super) fn add_crops(&mut self, crops: Vec<(Point, Planted)>) {
@@ -205,6 +214,8 @@ impl Extras {
         ensure!(ordered(&self.crops), "invalid or duplicate BN crop");
         self.sites.sort_by_key(|row| order(row.0));
         ensure!(distinct(&self.sites), "duplicate BN construction site");
+        self.graffiti.sort_by_key(|row| order(row.0));
+        ensure!(ordered(&self.graffiti), "duplicate BN graffiti");
         Ok((self != Self::default()).then_some(self))
     }
 
@@ -228,6 +239,13 @@ impl Extras {
             distinct(&self.sites) && self.sites.iter().all(|(p, site)| saved(*p) && sound(site)),
             "invalid or duplicate BN construction site"
         );
+        ensure!(
+            ordered(&self.graffiti)
+                && self.graffiti.iter().all(|(p, text)| {
+                    saved(*p) && !text.is_empty() && text.len() <= records::MAX_GRAFFITI_TEXT
+                }),
+            "invalid or duplicate BN graffiti"
+        );
         Ok(())
     }
 }
@@ -248,6 +266,10 @@ impl BnSave {
             ensure!(
                 extras.sites.is_empty() || self.in_wave(gates::B_PARTIAL_CONSTRUCTION),
                 "BN constructions before their rules"
+            );
+            ensure!(
+                extras.graffiti.is_empty() || self.in_wave(gates::B_MAP_RECORDS),
+                "BN graffiti before its rules"
             );
             left.take(serde_json::to_string(extras)?.len())?;
         }
