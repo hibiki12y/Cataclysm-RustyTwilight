@@ -8,7 +8,10 @@ use super::{
     panels::{Deed, PanelDef, Step},
     treatment_choices, Session,
 };
-use crate::view::uses::{carried, combat_tool_done, done, list};
+use crate::view::{
+    marks::Tone,
+    uses::{carried, combat_tool_done, done, list},
+};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "use-item",
@@ -121,6 +124,7 @@ fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
     };
     world.unfold_item(item, at)?;
     game.tell(Message::new(
+        Tone::Plain,
         "탈것을 펼쳤습니다.",
         "You unfold the vehicle.",
     ));
