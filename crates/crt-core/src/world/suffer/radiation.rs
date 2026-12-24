@@ -141,12 +141,17 @@ impl World<'_> {
         if self.item_id(item.kind) != "rad_badge" {
             return None;
         }
-        let dose = self
-            .item_state(id)
-            .and_then(|s| s.vars.get(RAD_BADGE_KEY))
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0);
-        Some(dose)
+        Some(self.recorded_dose(id))
+    }
+
+    /// The dose that the badge counted here, or else the one it had in the BN
+    /// save.
+    fn recorded_dose(&self, id: u64) -> u32 {
+        self.item_state(id).map_or(0, |s| {
+            let counted = s.vars.get(RAD_BADGE_KEY);
+            let counted = counted.and_then(|v| v.parse::<u32>().ok());
+            counted.unwrap_or(s.irradiation)
+        })
     }
 
     /// BN color label for a `rad_badge` item (`green`/`blue`/`yellow`/
@@ -171,12 +176,7 @@ impl World<'_> {
             if delta == 0 {
                 continue;
             }
-            let current = self
-                .item_state(id)
-                .and_then(|s| s.vars.get(RAD_BADGE_KEY))
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(0);
-            let next = current.saturating_add(delta);
+            let next = self.recorded_dose(id).saturating_add(delta);
             let _ = self.update_item_state(id, |s| {
                 s.vars.insert(RAD_BADGE_KEY.to_owned(), next.to_string());
             });
