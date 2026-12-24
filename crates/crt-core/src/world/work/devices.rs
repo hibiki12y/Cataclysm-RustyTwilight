@@ -67,7 +67,7 @@ fn reader_cost(world: &World<'_>, reader_id: u64) -> u32 {
         .map_or(0, |d| d.charges_per_use)
 }
 
-fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
+fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str, require_power: bool) -> bool {
     let Some(r) = world.instance(reader_id).filter(|i| i.position.is_none()) else {
         return false;
     };
@@ -77,6 +77,9 @@ fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
     if !def.flags.contains("DIGITAL_STORAGE") || reader_has_book(world, reader_id, book_id) {
         return false;
     }
+    if !require_power {
+        return true;
+    }
     let cost = def.charges_per_use;
     cost == 0 || world.power(reader_id).is_some_and(|(_, c)| c >= cost)
 }
@@ -84,7 +87,7 @@ fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
 fn find_powered_reader(world: &World<'_>, book_id: &str) -> Option<u64> {
     world
         .instances()
-        .find(|it| is_valid_reader(world, it.id, book_id))
+        .find(|it| is_valid_reader(world, it.id, book_id, true))
         .map(|it| it.id)
 }
 
@@ -194,7 +197,7 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
                 "You no longer carry the item.",
             ));
         };
-        if cur >= cap {
+        if work.worked < work.total && cur >= cap {
             return Err(Words::new(
                 "이미 가득 찼습니다.",
                 "The battery is already fully charged.",
@@ -333,7 +336,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
                         "This copy is already installed on the reader.",
                     ));
                 }
-                if !is_valid_reader(world, id, &def.id) {
+                if !is_valid_reader(world, id, &def.id, true) {
                     return Err(Words::new(
                         "전력이 있는 전자책 리더가 필요합니다.",
                         "You need a powered reader to scan.",
@@ -401,7 +404,7 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
                 "Only physical books can be scanned.",
             ));
         }
-        if !is_valid_reader(world, notes.reader, &def.id) {
+        if !is_valid_reader(world, notes.reader, &def.id, work.worked < work.total) {
             return Err(Words::new(
                 "책이나 전력 있는 리더가 없습니다.",
                 "You need the book and a powered reader.",
@@ -537,15 +540,24 @@ mod tests {
         };
         assert!((HAND_CRANK.plan)(&w, &order2).is_err());
 
-        // Start via start_work and verify snapshot round-trip.
+        // Start via start_work and verify snapshot round-trip, then finish
+        // end-to-end when the final charge brings the cell to `cap`.
         w.needs.as_mut().unwrap().fatigue = 0;
+        w.drain(cell, cap);
+        w.add_tool_charges(cell, cap - 1, cap);
         let mut restored = w.clone();
-        w.start_work("hand_crank", order2, CRANK_INTERVAL_MOVES / 2)
+        let report = w
+            .start_work("hand_crank", order2, CRANK_INTERVAL_MOVES)
             .unwrap();
+        assert_eq!(report.end, super::super::WorkEnd::Finished);
+        assert_eq!(crank_capacity(&w, cell), Some((cap, cap)));
+        assert!(w.current_work().is_none());
         let snap = w.snapshot().unwrap();
         restored
             .restore_snapshot(&snap, |_| unreachable!())
             .unwrap();
+        assert_eq!(crank_capacity(&restored, cell), Some((cap, cap)));
+        assert!(restored.current_work().is_none());
     }
 
     /// Checks that `SCAN_BOOK` requires a powered `DIGITAL_STORAGE` reader,
@@ -579,6 +591,37 @@ mod tests {
         w.add_tool_charges(cell, 20, cap);
         let plan = (SCAN_BOOK.plan)(&w, &order).unwrap();
         assert!(plan.moves >= SCAN_MINUTE_MOVES);
+
+        // Verify SCAN_BOOK completes cleanly via start_work when the reader
+        // starts with exact power (reaching 0 on the final minute).
+        let mut exact = yard();
+        let exact_book = exact.give_starting_item(book_kind).unwrap();
+        let exact_reader = exact.give_starting_item(reader_kind).unwrap();
+        let exact_cell = exact.give_starting_item(cell_kind).unwrap();
+        let (_, exact_cap) = crank_capacity(&exact, exact_cell).unwrap();
+        let cost = reader_cost(&exact, exact_reader);
+        let minutes = plan.moves / SCAN_MINUTE_MOVES;
+        let needed = cost.saturating_mul(minutes);
+        if let Some(level) = exact.battery(exact_cell).map(|b| b.charges) {
+            if level > needed {
+                exact.drain(exact_cell, level - needed);
+            } else if needed > level {
+                exact.add_tool_charges(exact_cell, needed - level, exact_cap);
+            }
+        }
+        let exact_order = Order {
+            worker: Worker::Survivor,
+            target: Target::Item(exact_book),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        };
+        let report = exact
+            .start_work("scan_book", exact_order, plan.moves.saturating_mul(4))
+            .unwrap();
+        assert_eq!(report.end, super::super::WorkEnd::Finished);
+        assert!(reader_has_book(&exact, exact_reader, &book_id));
+        assert!(exact.current_work().is_none());
 
         // Start via start_work (with tool: None since SCAN_BOOK has no declared Tool list)
         // and verify full World snapshot/restore.
