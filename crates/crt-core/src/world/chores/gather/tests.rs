@@ -282,10 +282,15 @@ fn planks_are_sawn_from_the_logs_of_a_zone() {
 
 /// What: fishing at a zone spot catches what the single rod catches in the same
 /// time. Why: acceptance line 2. How: equal games, one with each job, the same
-/// budget of one hour.
+/// five hours.
 #[test]
 fn fishing_in_a_zone_equals_the_single_rod() {
-    const ROWS: [&str; 3] = [" ~~~~~~~~~~", " ~~~~~~~~~~", " ~~~~~~~~~~"];
+    // A water of 120 squares: BN catches nothing in fewer than 100.
+    const ROWS: [&str; 3] = [
+        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+    ];
     let setup = || {
         let mut w = yard(ROWS);
         carry(&mut w, "fishing_rod_professional");
@@ -298,11 +303,12 @@ fn fishing_in_a_zone_equals_the_single_rod() {
         .find(|o| o.job.id == "fish")
         .unwrap()
         .order;
-    single.start_work("fish", order, 360_000).unwrap();
+    single.start_work("fish", order, 1_800_000).unwrap();
     let mut zoned = setup();
     zone(&mut zoned, "FISHING_SPOT", p(1, 0), p(1, 0));
-    let report = run(&mut zoned, "multi_fish", 360_000);
+    let report = run(&mut zoned, "multi_fish", 1_800_000);
     assert_eq!(report.end, WorkEnd::Spent);
+    assert!(single.corpses().count() > 0);
     assert_eq!(zoned.corpses().count(), single.corpses().count());
 }
 
