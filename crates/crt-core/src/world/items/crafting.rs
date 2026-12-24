@@ -477,6 +477,24 @@ impl World<'_> {
             self.fit_products(&report.byproducts);
         }
         report.completed = true;
+        #[cfg(feature = "lua")]
+        {
+            let item_name = self
+                .map
+                .catalog()
+                .item_definition(&recipe.result)
+                .map_or(recipe.result.as_str(), |def| def.name.as_str())
+                .to_owned();
+            let hot_result = recipe.flags.contains("HOT_RESULT");
+            self.lua_on_craft_result(
+                &recipe.result,
+                &item_name,
+                &recipe.id,
+                batch,
+                hot_result,
+                false,
+            );
+        }
         Ok(())
     }
 

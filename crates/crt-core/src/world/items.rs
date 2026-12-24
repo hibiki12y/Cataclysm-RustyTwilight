@@ -1364,10 +1364,23 @@ impl World<'_> {
         let outcome = self.gear_change(id);
         match outcome {
             Outcome::Wielded(_) => {
+                #[cfg(feature = "lua")]
+                let old_weapon = self.weapon_instance();
                 self.items.isolate(id);
                 self.items.equip_weapon(Some(id));
+                #[cfg(feature = "lua")]
+                {
+                    if let Some(old) = old_weapon.filter(|&old| old != id) {
+                        self.lua_on_unwield(old);
+                    }
+                    self.lua_on_wield(id);
+                }
             }
             Outcome::Worn(kind) => {
+                #[cfg(feature = "lua")]
+                if !self.lua_try_wear(id) {
+                    return Outcome::Blocked;
+                }
                 self.items.isolate(id);
                 let before: Vec<_> = self.worn_armor_ids().collect();
                 self.items.worn = match self.splint_place(kind) {
@@ -1377,14 +1390,28 @@ impl World<'_> {
                 for old in before {
                     if !self.worn_armor_ids().any(|it| it == old) {
                         self.took_off(old);
+                        #[cfg(feature = "lua")]
+                        self.lua_on_item_takeoff(old);
                     }
                 }
                 self.put_on(id);
+                #[cfg(feature = "lua")]
+                self.lua_on_item_wear(id);
             }
-            Outcome::Stowed(_) => self.items.equip_weapon(None),
+            Outcome::Stowed(_) => {
+                self.items.equip_weapon(None);
+                #[cfg(feature = "lua")]
+                self.lua_on_unwield(id);
+            }
             Outcome::Removed(_) => {
+                #[cfg(feature = "lua")]
+                if !self.lua_try_takeoff(id) {
+                    return Outcome::Blocked;
+                }
                 self.items.worn.remove(id);
                 self.took_off(id);
+                #[cfg(feature = "lua")]
+                self.lua_on_item_takeoff(id);
             }
             _ => {}
         }

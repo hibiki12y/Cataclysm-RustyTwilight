@@ -1152,6 +1152,10 @@ impl<'a> World<'a> {
                             {
                                 return Outcome::Blocked;
                             }
+                            #[cfg(feature = "lua")]
+                            if !self.lua_try_move_player(self.player, target, false) {
+                                return Outcome::Blocked;
+                            }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);

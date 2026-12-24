@@ -160,6 +160,7 @@ pub(super) fn parameters<'a>(
             return Ok(Some(map));
         }
         Event::Save(_) | Event::Load(_) => {}
+        Event::Character(event) => super::character::parameters(lua, event, params)?,
     }
     Ok(None)
 }

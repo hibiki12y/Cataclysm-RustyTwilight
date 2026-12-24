@@ -174,6 +174,20 @@ pub(super) struct Schedule {
     pub(super) dormant: Vec<super::survivor_effects::Dormant>,
 }
 
+impl Schedule {
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn active_rows(
+        &self,
+        second: u64,
+    ) -> impl Iterator<Item = (&str, &str, u16)> + '_ {
+        let lingers = self.lingers;
+        self.rows
+            .iter()
+            .filter(move |row| row.active(second, lingers))
+            .map(|row| (row.id.as_str(), row.part.as_str(), row.intensity))
+    }
+}
+
 /// The part of a snapshot that play adds to the imported effects.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -418,6 +432,16 @@ impl World<'_> {
             row.settled = rule.after.is_some();
             ((row.end() - second) as u32, level)
         });
+        #[cfg(feature = "lua")]
+        let expelled_rows: Vec<(String, String, u16)> = if self.lua_hears_effect_removed() {
+            next.rows
+                .iter()
+                .filter(|row| rule.dosing.removes.contains(&row.id) && row.active(second, lingers))
+                .map(|row| (row.id.clone(), row.part.clone(), row.intensity))
+                .collect()
+        } else {
+            Vec::new()
+        };
         next.expel(rule, second);
         // A burn of the old timer of the same part goes on in this span.
         let carried = self.old_corrosion(id, part);
@@ -428,6 +452,10 @@ impl World<'_> {
             ..Span::new(id, part, second, (seconds, intensity))
         });
         self.adopt_schedule(next);
+        #[cfg(feature = "lua")]
+        for (eff_id, eff_part, eff_int) in expelled_rows {
+            self.lua_on_effect_removed(&eff_id, &eff_part, eff_int);
+        }
         if carried > 0 {
             self.clear_old_corrosion(part);
         }
@@ -436,6 +464,8 @@ impl World<'_> {
             return Ok(DoseOutcome::Extended);
         }
         self.symptom_onset(rule, part, intensity, second);
+        #[cfg(feature = "lua")]
+        self.lua_on_effect_added(id, part, intensity);
         Ok(DoseOutcome::Started)
     }
 
@@ -481,6 +511,8 @@ impl World<'_> {
         next.settle(self.map.catalog(), second);
         let lingers = next.lingers;
         let mut ended = false;
+        #[cfg(feature = "lua")]
+        let mut removed = Vec::new();
         for row in &mut next.rows {
             if row.id == id
                 && part.map_or(true, |part| row.part == part)
@@ -489,11 +521,17 @@ impl World<'_> {
             {
                 row.cut(second);
                 ended = true;
+                #[cfg(feature = "lua")]
+                removed.push((row.id.clone(), row.part.clone(), row.intensity));
             }
         }
         if ended {
             self.adopt_schedule(next);
             self.follow_moods([id]);
+            #[cfg(feature = "lua")]
+            for (eff_id, eff_part, eff_int) in removed {
+                self.lua_on_effect_removed(&eff_id, &eff_part, eff_int);
+            }
         }
         Ok(ended)
     }
@@ -618,10 +656,24 @@ impl World<'_> {
             return;
         };
         if old.spans.iter().any(|span| span.gone(old.lingers) <= now) {
+            #[cfg(feature = "lua")]
+            let expired_rows: Vec<(String, String, u16)> = if self.lua_hears_effect_removed() {
+                old.rows
+                    .iter()
+                    .filter(|row| row.gone(old.lingers) <= now)
+                    .map(|row| (row.id.clone(), row.part.clone(), row.intensity))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut next = self.remaining(old);
             next.compile(self.map.catalog());
             self.native_modifiers =
                 (next.rules.is_some() || !next.rows.is_empty()).then(|| Arc::new(next));
+            #[cfg(feature = "lua")]
+            for (eff_id, eff_part, eff_int) in expired_rows {
+                self.lua_on_effect_removed(&eff_id, &eff_part, eff_int);
+            }
         }
     }
 

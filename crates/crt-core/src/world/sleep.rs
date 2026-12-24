@@ -698,6 +698,8 @@ impl World<'_> {
         n.sleep.attempt = None;
         n.live.woken = true;
         n.live.untold = true;
+        #[cfg(feature = "lua")]
+        self.lua_on_wake_up();
     }
 
     /// Wake the survivor, for an alarm and for other packages.

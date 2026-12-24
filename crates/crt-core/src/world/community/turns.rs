@@ -778,6 +778,11 @@ impl World<'_> {
             self.npc_mut(id).moves = 0;
             return;
         }
+        #[cfg(feature = "lua")]
+        if !self.lua_try_move_npc(id, from, step) {
+            self.npc_mut(id).moves = 0;
+            return;
+        }
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
         let cost = if doors {
             self.walk_cost(from, step)
