@@ -22,4 +22,7 @@ pub(super) const JOBS: &[&Job] = &[
     &super::super::items::modifications::sawing::STOCK,
     &crate::world::items::CUT_UP,
     &crate::world::items::CUT_UP_ALL,
+    &crate::world::hygiene::WASH,
+    &crate::world::hygiene::SHAVE,
+    &crate::world::hygiene::HAIRCUT,
 ];

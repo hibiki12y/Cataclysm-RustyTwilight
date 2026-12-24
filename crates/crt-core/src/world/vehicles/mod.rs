@@ -458,6 +458,13 @@ impl World<'_> {
         Some(&part.item)
     }
 
+    pub(in crate::world) fn vehicle_part_has_flag(&self, id: &str, flag: &str) -> bool {
+        self.fleet
+            .as_ref()
+            .and_then(|f| f.data.parts().get(id))
+            .is_some_and(|part| part.flags.contains(flag))
+    }
+
     /// The walls of one vehicle close the step, see [`Vehicle::closes`].
     pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
         self.vehicle_at(walls[0]).is_some_and(|vehicle| {

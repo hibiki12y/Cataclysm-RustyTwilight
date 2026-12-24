@@ -292,7 +292,7 @@ impl Items {
 
     /// All equipped ids start a batch of their own. This keeps consumption of
     /// a spare independent of which member the player originally selected.
-    fn isolate(&mut self, id: u64) -> &mut Batch {
+    pub(in crate::world) fn isolate(&mut self, id: u64) -> &mut Batch {
         let (first, batch) = self.batch(id).expect("live item");
         if batch.units() > 1 {
             let before = (id - first) as u16;
