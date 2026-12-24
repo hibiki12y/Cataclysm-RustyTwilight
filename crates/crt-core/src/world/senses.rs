@@ -663,7 +663,7 @@ impl World<'_> {
             .collect()
     }
 
-    pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
+    pub(in crate::world) fn noise(&mut self, position: Point, volume: u8, at: u64) {
         self.noises(position, volume, at, 1);
     }
 

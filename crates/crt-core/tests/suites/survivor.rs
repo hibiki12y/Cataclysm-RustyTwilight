@@ -61,5 +61,7 @@ mod thermal;
 mod thermal_garments;
 #[path = "../translocation.rs"]
 mod translocation;
+#[path = "../trait_symptoms.rs"]
+mod trait_symptoms;
 #[path = "../treatment.rs"]
 mod treatment;

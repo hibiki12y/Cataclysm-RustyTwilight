@@ -258,7 +258,7 @@ impl World<'_> {
     }
 
     /// Damage from the surroundings after every protection.
-    pub(super) fn take_harm(&mut self, part: BodyPart, harm: EnvironmentalHarm, n: u16) {
+    pub(in crate::world) fn take_harm(&mut self, part: BodyPart, harm: EnvironmentalHarm, n: u16) {
         let before = self.damage_taken;
         if self.injuries.is_some() {
             self.receive_units(part, [(harm.kind(), n)], false);
