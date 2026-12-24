@@ -834,11 +834,19 @@ impl View {
             match menu.input {
                 Fill if world.sprinkler_tank(target).is_some() => {
                     let (kind, amount) = world.sprinkler_tank(target).expect("tank");
+                    let pooled = world.pooled_fluids();
                     lines.push(line(&format!(
                         "{}   {}  {amount}",
-                        tr("분사기 탱크", "Sprinkler tank"),
+                        if pooled {
+                            tr("배관 탱크", "Plumbed tank")
+                        } else {
+                            tr("분사기 탱크", "Sprinkler tank")
+                        },
                         kind
                     )));
+                    if let Some(held) = world.fluid_assigned_tank_liquid(target) {
+                        lines.push(line(&format!("{}   {held}", tr("지정 액체", "Assigned"))));
+                    }
                     let vessels = menu.vessels(game);
                     if let Some(it) = vessels.get(menu.index) {
                         let liquid = world.contents(it.id).expect("selected liquid");
@@ -849,6 +857,20 @@ impl View {
                             it.id,
                             world.item_id(liquid.kind),
                             world.tank_transfer(target, it.id)
+                        )));
+                        if world.pour_would_contaminate(target, it.id) {
+                            lines.push(self.paint(
+                                AMBER,
+                                line(tr(
+                                    "경고: 섞이면 깨끗한 물이 오염됩니다.",
+                                    "Warning: mixing spoils the clean water.",
+                                )),
+                            ));
+                        }
+                    } else if pooled {
+                        lines.push(line(tr(
+                            "부을 액체가 없거나 탱크가 가득 찼습니다.",
+                            "Nothing to pour in, or the tank is full.",
                         )));
                     } else {
                         lines.push(line(tr(
