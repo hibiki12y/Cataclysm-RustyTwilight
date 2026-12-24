@@ -26,6 +26,7 @@ const SYSTEMS: &[System] = &[
     DOORS,
     super::noise::NOISE,
     super::seats::COAST,
+    super::autopilot::ROW,
     super::loot::ROW,
     #[cfg(test)]
     tests::IDLE,
@@ -74,6 +75,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) coast: Option<super::seats::Coast>,
+    /// Cruise control, autopilot and remote control.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) autopilot: Option<super::autopilot::Autopilot>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,

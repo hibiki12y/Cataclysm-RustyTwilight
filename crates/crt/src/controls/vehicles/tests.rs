@@ -252,7 +252,68 @@ fn a_device_obeys_the_motion_and_the_rules_of_the_game() {
     let world = &game.mission.world;
     assert_eq!(world.wave(), Some(Wave::CURRENT));
     let v = world.vehicle(id).unwrap();
-    assert_eq!(devices(&game.mission, v).count(), 4);
+    assert_eq!(devices(&game.mission, v).count(), 5);
     let older = stocked(CampaignRules::Wave(Wave::of_release("0.208.0").unwrap()));
     assert_eq!(devices(&older.mission, v).count(), 2);
+}
+
+/// What: the cruise control device cycles target speed through the panel, and
+/// both KO and EN vehicle consoles display the active cruise target at 56x21
+/// and 80x24. Why: client boundary & UI check for `veh-cruise`. How: open
+/// `vehicle-devices` beside the scooter, switch Cruise control, check replay
+/// and both screen sizes.
+#[test]
+fn cruise_device_cycles_and_shows_on_vehicle_screen() {
+    let mut game = parked();
+    let id = game.mission.world.vehicles().last().unwrap().id;
+    let index = VehicleMenu::nearby(&game.mission.world)
+        .iter()
+        .position(|v| v.id == id)
+        .unwrap();
+    game.replay(&format!("${}b", "]".repeat(index))).unwrap();
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Panel {
+            id: DEVICE_LIST.id.into(),
+        },
+        &mut game,
+    );
+    let cruise = panels::current(&game, Language::En)
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| row.cells[1] == "Cruise control")
+        .unwrap()
+        .id;
+    table.done(
+        Command::Choose {
+            panel: DEVICE_LIST.id.into(),
+            row: cruise,
+            action: '.',
+        },
+        &mut game,
+    );
+    assert_eq!(game.mission.world.vehicle_cruise(id), Some(1));
+    for screen in frames(&game) {
+        assert!(
+            screen.contains("순항 제어") || screen.contains("Cruise control"),
+            "{screen}"
+        );
+    }
+    let saved = json!(game.mission.world.snapshot().unwrap());
+    let copy = replayed(&game);
+    assert_eq!(json!(copy.mission.world.snapshot().unwrap()), saved);
+    game.key('\u{1b}').unwrap();
+    game.key('$').unwrap();
+    let index = VehicleMenu::nearby(&game.mission.world)
+        .iter()
+        .position(|v| v.id == id)
+        .unwrap();
+    for _ in 0..index {
+        game.key(']').unwrap();
+    }
+    for (i, screen) in frames(&game).iter().enumerate() {
+        let want = if i < 2 { "순항 +1" } else { "Cruise +1" };
+        assert!(screen.contains(want), "{screen}");
+    }
 }
