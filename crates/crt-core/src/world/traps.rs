@@ -10,6 +10,7 @@ mod utilities;
 pub use deployment::{TrapBlock, TrapChoice};
 mod save;
 mod wheels;
+pub(super) use anomalies::{Reshaped, SHADOW, SHADOW_SNAKE};
 pub use wheels::WheelHit;
 #[cfg(test)]
 mod tests;

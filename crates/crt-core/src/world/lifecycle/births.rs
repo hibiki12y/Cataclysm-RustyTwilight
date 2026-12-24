@@ -135,6 +135,8 @@ static BIRTHS: &[&BirthCause] = &[
     &imported::RISEN[3],
     &super::breeding::LITTER,
     &crate::world::fishing::CATCH,
+    &crate::world::traps::SHADOW,
+    &crate::world::traps::SHADOW_SNAKE,
     #[cfg(test)]
     &tests::NEST,
 ];

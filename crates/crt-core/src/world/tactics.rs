@@ -54,6 +54,13 @@ pub(super) struct Timers {
     holding_until: u64,
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) sap_until: u64,
+    /// What a goo pit or a glowing trap left on the monster.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) goo: Option<super::traps::Reshaped>,
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) burning_until: u64,
     #[cfg(feature = "lua")]
