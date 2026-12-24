@@ -17,7 +17,9 @@ pub(crate) mod extraction;
 #[cfg(test)]
 mod gun_power_tests;
 mod homestead;
-pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
+pub use homestead::{
+    BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
+};
 mod items;
 mod layers;
 mod levels;

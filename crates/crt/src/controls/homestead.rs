@@ -10,7 +10,7 @@ pub(super) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, Construction, Direction, ItemInstance, Point};
+use crt_core::{gates, BuildSpecial, Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Notice, Session};
@@ -116,6 +116,28 @@ impl HomesteadInput {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildNews {
+    /// A dig down met lava and left a pit.
+    LavaBelow,
+    /// A mine upward met lava or water.
+    BlockedAbove,
+    Curtains,
+}
+
+impl BuildNews {
+    fn of(special: BuildSpecial, after: &str) -> Option<Self> {
+        use crt_core::StairKind::*;
+        match (special, after) {
+            (BuildSpecial::Stairs(DigDown | MineDown), "t_pit") => Some(Self::LavaBelow),
+            (BuildSpecial::Stairs(MineUp), "t_rock_floor") => Some(Self::BlockedAbove),
+            (BuildSpecial::Curtains, _) => Some(Self::Curtains),
+            _ => None,
+        }
+    }
+}
+
 fn no_leftovers(n: &u32) -> bool {
     *n == 0
 }
@@ -139,6 +161,9 @@ pub struct HomesteadReport {
     pub reclaimed: Option<crt_core::Reclaimed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takedown: Option<TakedownNote>,
+    /// What a finished construction with a handler of BN has to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news: Option<BuildNews>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -399,12 +424,16 @@ impl<'a> Mission<'a> {
         let mut winch = None;
         let mut leftovers = 0;
         let mut takedown = None;
+        let mut special = None;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
             Examine => bail!("no Lua mod to examine for"),
             Build => {
                 let rows = menu.rows(self);
                 let plan = *rows.get(menu.index).context("no matching construction")?;
+                if let BuildRow::Build(plan) = plan {
+                    special = plan.rules.special;
+                }
                 if plan.takedown() && self.levels_enabled() {
                     self.check_takedown_passages(target)?;
                 }
@@ -530,6 +559,10 @@ impl<'a> Mission<'a> {
         } else {
             target
         };
+        let news = special.filter(|_| completed).and_then(|special| {
+            let cell = next.map().at(target)?;
+            BuildNews::of(special, &cell.terrain.id)
+        });
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.finish_homestead(
             next,
@@ -544,6 +577,7 @@ impl<'a> Mission<'a> {
                 winch,
                 reclaimed: None,
                 takedown,
+                news,
             },
         )
     }
@@ -568,6 +602,12 @@ impl<'a> Mission<'a> {
         let mut completed = false;
         let mut leftovers = 0;
         let mut reclaimed = None;
+        let plan = self.world.build_site(target).and_then(|site| site.plan);
+        let special = self
+            .world
+            .special_builds()
+            .find(|p| Some(p.id.as_str()) == plan)
+            .and_then(|p| p.rules.special);
         if take_down {
             reclaimed = Some(next.cancel_site(target)?);
         } else {
@@ -579,6 +619,9 @@ impl<'a> Mission<'a> {
         if completed && self.levels_enabled() {
             self.check_passages(&next, target)?;
         }
+        let news = special
+            .filter(|_| completed)
+            .and_then(|special| BuildNews::of(special, &next.map().at(target)?.terrain.id));
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.finish_homestead(
             next,
@@ -593,6 +636,7 @@ impl<'a> Mission<'a> {
                 winch: None,
                 reclaimed,
                 takedown: None,
+                news,
             },
         )
     }

@@ -559,6 +559,9 @@ impl<'a> World<'a> {
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else if action.action == "unfold_vehicle" {
                         self.unfold_denial(item).err()
+                    } else if action.action == "deploy_furn" {
+                        // It needs a square, so only the rider is asked here.
+                        self.is_riding().then_some(UseDenial::Mounted)
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(

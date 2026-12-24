@@ -26,6 +26,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Consume", "복용"),
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
+    ("Deploy", "설치하기"),
     ("Disarm bomb", "폭탄 해체"),
     ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),

@@ -60,29 +60,23 @@ fn has_ramp(cell: Cell<'_>, dir: Vertical) -> bool {
 }
 
 impl<'a> World<'a> {
-    /// Build one end of a ramp at `p` and its counterpart on the floor above.
-    /// A refusal changes nothing. `empty` asks BN `check_empty` too.
-    pub fn build_ramp(&mut self, p: Point, kind: RampKind, empty: bool) -> Result<RampReport> {
-        ensure!(
-            self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
-            "ramp construction is not enabled"
-        );
-        let here = self.work_square(p)?;
-        if empty {
-            self.check_empty_site(p, here)?;
-        }
+    /// The floor above, where the top of a ramp goes.
+    fn ramp_floor(&self) -> Result<String> {
         ensure!(
             self.level_coord()
                 .and_then(|c| c.neighbor(Vertical::Up))
                 .is_some(),
             "cannot build a ramp past the map height limit"
         );
-        let from_zone = self.active_zone().to_owned();
-        let to_zone = self
-            .floor_beside(&from_zone, Vertical::Up)
-            .context("adjacent floor is not loaded")?;
-        let above = self.zone_map(&to_zone).context("checked floor")?;
+        self.floor_beside(self.active_zone(), Vertical::Up)
+            .context("visit the floor above first")
+    }
+
+    /// BN `check_ramp_low` and `check_ramp_high`, asked when a job starts.
+    pub(super) fn ramp_ready(&self, p: Point, kind: RampKind) -> Result<()> {
+        let to_zone = self.ramp_floor()?;
         if kind == RampKind::High {
+            let above = self.zone_map(&to_zone).context("checked floor")?;
             let beside = [(0, -1), (1, 0), (0, 1), (-1, 0)]
                 .into_iter()
                 .filter_map(|(dx, dy)| {
@@ -98,8 +92,21 @@ impl<'a> World<'a> {
                 });
             ensure!(beside, "build the high end next to a low end of a ramp");
         }
-        let furniture_above = above
-            .at(p)
+        self.keeps_stairs(p, &to_zone, kind.terrains().1)
+    }
+
+    /// BN `done_ramp_low` and `done_ramp_high`: the end of a ramp at `p` and
+    /// its counterpart on the floor above. A refusal changes nothing.
+    pub fn build_ramp(&mut self, p: Point, kind: RampKind) -> Result<RampReport> {
+        ensure!(
+            self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
+            "ramp construction is not enabled"
+        );
+        let from_zone = self.active_zone().to_owned();
+        let to_zone = self.ramp_floor()?;
+        let furniture_above = self
+            .zone_map(&to_zone)
+            .and_then(|m| m.at(p))
             .context("ramp square is outside the floor above")?
             .furniture;
         let (from, to) = kind.terrains();

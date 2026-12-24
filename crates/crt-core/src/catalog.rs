@@ -18,6 +18,10 @@ pub use achievements::{
     StatRequirement, TimeConstraint,
 };
 pub use construction::BuildRules;
+mod special_builds;
+pub use special_builds::BuildSpecial;
+mod compaction;
+pub use compaction::Compaction;
 pub use perks::{Perk, PerkCatalog};
 mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
@@ -369,6 +373,8 @@ pub struct Catalog {
     pub(crate) climate: environment::Climate,
     emissions: emit::Emissions,
     builds: BTreeMap<String, Construction>,
+    special_builds: BTreeMap<String, Construction>,
+    compactions: compaction::Compactions,
     takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
@@ -1069,6 +1075,7 @@ struct Sources {
     healing_rate: Option<f32>,
     climate: environment::Climate,
     emissions: emit::Emissions,
+    compactions: compaction::Compactions,
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
@@ -1147,6 +1154,7 @@ impl Sources {
                 let record = serde_json::from_str(text)?;
                 self.items.nutrition.material(&record);
                 self.items.burns.add(&record);
+                self.compactions.add(&record);
                 return self.items.materials.add(&record);
             }
             "vitamin" | "json_flag" => {
@@ -1520,6 +1528,7 @@ impl Sources {
         for (_, row) in &rows {
             takedown.read_plan(row)?;
         }
+        let special_builds = special_builds::resolve(&rows)?;
         let builds = construction::resolve_builds(rows)?;
         let mut catalog = Catalog {
             source: None,
@@ -1580,7 +1589,9 @@ impl Sources {
             options,
             climate: self.climate,
             emissions: self.emissions,
+            compactions: self.compactions,
             builds,
+            special_builds,
             takedown,
             gates: self.gates,
             harvests: self.harvests,

@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use crt_core::{combat_tool_needs_square, ItemUse};
 
 use super::{
-    panels::{Deed, PanelDef, Step},
+    panels::{Deed, PanelDef, Said, Step},
     treatment_choices, Session,
 };
 use crate::view::{
@@ -63,6 +63,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if action.action == "unfold_vehicle" {
         return unfold(game, item, deed);
+    }
+    if action.action == "deploy_furn" {
+        return deploy(game, item, deed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
@@ -133,6 +136,44 @@ fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         "You unfold the vehicle.",
     ));
     Ok(Step::Changed)
+}
+
+/// Set up portable furniture on an adjacent square.
+fn deploy(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            return Ok(Step::Square {
+                from: world.player(),
+            })
+        }
+        _ => bail!("no such action"),
+    };
+    world
+        .deploy_furniture(item, at)
+        .map_err(|refused| Said(deploy_refusal(&refused.to_string())))?;
+    game.tell(Message::new(
+        Tone::Good,
+        "가구를 설치했습니다.",
+        "You set up the furniture.",
+    ));
+    Ok(Step::Changed)
+}
+
+fn deploy_refusal(reason: &str) -> Message {
+    let (ko, en) = match reason {
+        "empty the item first" => ("먼저 안을 비우세요.", "Empty it first."),
+        "cannot deploy furniture on that terrain" => (
+            "그런 바닥에는 설치할 수 없습니다.",
+            "You cannot set it up on that ground.",
+        ),
+        _ => (
+            "그곳에는 설치할 수 없습니다.",
+            "You cannot set it up there.",
+        ),
+    };
+    Message::new(Tone::Plain, ko, en)
 }
 
 /// Use a directional combat tool (`TAZER`, `TAZER2`, `EXTINGUISHER`) on an
