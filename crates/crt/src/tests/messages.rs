@@ -989,12 +989,16 @@ fn a_meal_of_a_resident_reaches_the_messages() {
     for _ in 0..600 {
         before = world.clone();
         world.advance_time(tick).unwrap();
-        if world.resident_deeds().iter().any(|deed| deed.who == id) {
+        if world.resident_deeds().iter().any(|deed| {
+            deed.who == id && matches!(deed.act, crt_core::community::Deed::Eats { .. })
+        }) {
             break;
         }
     }
     assert!(
-        world.resident_deeds().iter().any(|deed| deed.who == id),
+        world.resident_deeds().iter().any(|deed| {
+            deed.who == id && matches!(deed.act, crt_core::community::Deed::Eats { .. })
+        }),
         "no meal by {name} in two days: {:?}",
         world.resident_deeds()
     );

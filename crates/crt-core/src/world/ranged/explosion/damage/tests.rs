@@ -319,19 +319,19 @@ fn items_under_dynamite() {
     }
     w.place_item_by_id(pile, "paper", 1).unwrap();
     w.place_item_by_id(pile, "bottle_glass", 20).unwrap();
+    let count_any = |w: &World<'_>, id: &str| -> usize {
+        w.instances()
+            .filter(|i| w.item_id(i.kind) == id)
+            .map(|i| usize::from(w.pack_charges(i.id).unwrap_or(1)))
+            .sum()
+    };
     let kept = ["nail", "bandages", "hammer", "usb_drive"];
     let before = kept.map(|id| count(&w, pile, id));
     set_off(&mut w, "dynamite_act");
-    let after: Vec<usize> = kept
-        .iter()
-        .map(|id| {
-            // Nothing moves here: BN throws items, which CRT does not.
-            count(&w, pile, id)
-        })
-        .collect();
+    let after: Vec<usize> = kept.iter().map(|id| count_any(&w, id)).collect();
     assert_eq!(after, before);
-    assert_eq!(count(&w, pile, "paper"), 0);
-    assert_eq!(count(&w, pile, "bottle_glass"), 0);
+    assert_eq!(count_any(&w, "paper"), 0);
+    assert_eq!(count_any(&w, "bottle_glass"), 0);
     let toll = w.blast_toll().unwrap();
     assert!(toll.destroyed >= 2);
     reload(&w, yard(Wave::CURRENT, &[]));

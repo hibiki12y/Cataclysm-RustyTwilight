@@ -865,6 +865,11 @@ impl World<'_> {
             .map(Technique::throw_range)
             .max()
             .unwrap_or(0);
+        let range = if self.in_wave(gates::COMBAT_BLAST_FLING) {
+            range.max(50)
+        } else {
+            range
+        };
         ensure!(
             self.in_wave(gates::COMBAT_KNOCKBACK)
                 && trail.gun.is_none()
@@ -878,7 +883,8 @@ impl World<'_> {
                 && attack.source == crate::AttackSource::Melee
                 && attack.result == HitResult::Hit
                 && (attack.attack_roll, attack.dodge_roll) == (0, 0)
-                && matches!(attack.defender, Combatant::Monster(_))
+                && (matches!(attack.defender, Combatant::Monster(_))
+                    || self.in_wave(gates::COMBAT_BLAST_FLING))
                 && self.map.at(trail.origin).is_some()
                 && trail.path.len() <= usize::from(range),
             "invalid thrown body record"

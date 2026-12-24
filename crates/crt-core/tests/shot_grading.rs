@@ -350,7 +350,7 @@ fn thrown_items_are_graded_too() {
             }
         }
     }
-    assert_eq!(seen, [11, 14].into());
+    assert_eq!(seen, [14, 17].into());
 }
 
 /// BN divides stamina as integers: one point below the maximum gives the wide

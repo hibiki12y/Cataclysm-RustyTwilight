@@ -236,6 +236,44 @@ impl World<'_> {
             Arc::make_mut(&mut self.drop_states).remove(&key);
         }
     }
+
+    pub(in crate::world) fn move_drop_state(
+        &mut self,
+        from_zone: &str,
+        from_slot: usize,
+        to_zone: &str,
+        to_slot: usize,
+    ) {
+        move_drop_state(
+            &mut self.drop_states,
+            from_zone,
+            from_slot,
+            to_zone,
+            to_slot,
+        );
+    }
+}
+
+/// Rekey a monster's stateful death drops when it migrates between zones or
+/// slots, avoiding stale entries at the old key.
+pub(in crate::world) fn move_drop_state(
+    drop_states: &mut DropStates,
+    from_zone: &str,
+    from_slot: usize,
+    to_zone: &str,
+    to_slot: usize,
+) {
+    if drop_states.is_empty() || (from_zone == to_zone && from_slot == to_slot) {
+        return;
+    }
+    let old_key = (from_zone.to_owned(), from_slot);
+    if !drop_states.contains_key(&old_key) {
+        return;
+    }
+    let states = Arc::make_mut(drop_states);
+    if let Some(items) = states.remove(&old_key) {
+        states.insert((to_zone.to_owned(), to_slot), items);
+    }
 }
 
 #[cfg(test)]

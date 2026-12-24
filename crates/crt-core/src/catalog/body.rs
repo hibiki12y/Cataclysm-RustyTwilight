@@ -212,7 +212,7 @@ pub struct ArmorStats {
     pub protection: u16,
     pub coverage: u8,
     pub encumbrance: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     max_encumbrance: Option<u16>,
     parts: [bool; BodyPart::ALL.len()],
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -91,7 +91,7 @@ impl World<'_> {
             .combat_state()
             .rolls
             .below(u64::from(3 * scale / 10 + 2));
-        if turns > 0 {
+        if turns > 0 && self.advanced_tactics_enabled() {
             let until = now.saturating_add(turns * u64::from(MOVES_PER_TURN));
             let down = &mut self.zombies[index].timers.down_until;
             *down = (*down).max(until);

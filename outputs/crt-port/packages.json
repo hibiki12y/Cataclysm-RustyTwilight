@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 36,
+ "merged_waves": 74,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -1607,7 +1607,7 @@
   },
   "combat-monster-spells": {
    "title": "몬스터의 주문 시전",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C06"
@@ -1660,7 +1660,7 @@
   },
   "combat-foraging": {
    "title": "먹이와 작물을 먹는 몬스터",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C07"
@@ -1873,7 +1873,7 @@
   },
   "combat-deployers": {
    "title": "소형 로봇을 던지는 투척병",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C09:deploy"
@@ -1928,7 +1928,7 @@
   },
   "combat-control-attacks": {
    "title": "공포, 마비, 무장 해제와 제압 공격",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C10:control"
@@ -2149,7 +2149,7 @@
   },
   "combat-boss-powers": {
    "title": "보스와 호흡체의 전용 공격과 죽음",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C10:bosses",
@@ -2202,7 +2202,7 @@
   },
   "combat-monster-trails": {
    "title": "몬스터가 남기는 흔적과 방출 필드",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C11:trails"
@@ -2252,7 +2252,7 @@
   },
   "combat-stealth-and-glow": {
    "title": "숨는 몬스터와 빛나는 몬스터",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C11:stealth",
@@ -2403,7 +2403,7 @@
   },
   "combat-hit-reactions": {
    "title": "피격 때의 반격 사격과 보복",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C13"
@@ -2594,7 +2594,7 @@
   },
   "combat-tools": {
    "title": "전기 충격기, 수갑, 소화기와 페로몬",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C15:tools"
@@ -2639,7 +2639,7 @@
   },
   "combat-flaming-weapons": {
    "title": "불붙는 무기 켜기와 끄기",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C15:fireweapon"
@@ -3194,7 +3194,7 @@
   },
   "combat-burning-ammo": {
    "title": "소이탄, 화염과 가스 탄약",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C21:fields"
@@ -3444,7 +3444,7 @@
   },
   "combat-blast-fling": {
    "title": "폭발로 날아가는 생물과 물품",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C22:fling"
@@ -3581,7 +3581,7 @@
   },
   "combat-emp-machines": {
    "title": "EMP에 맞은 단말기와 카드 판독기",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C02:emp"
@@ -3839,7 +3839,7 @@
   },
   "combat-brittle-weapons": {
    "title": "깨지는 무기와 손을 베는 무기",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C29"
@@ -4831,7 +4831,7 @@
   },
   "sm-dreams": {
    "title": "변이 꿈",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S10"
@@ -5184,7 +5184,7 @@
   },
   "sm-climate-gear": {
    "title": "주머니·후드·옷깃 보온과 방수",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S22",
@@ -5799,7 +5799,7 @@
   },
   "sm-bionic-senses": {
    "title": "감각과 이동용 생체 장치",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M05:senses"
@@ -6474,7 +6474,7 @@
   },
   "items-packages": {
    "title": "꾸러미 풀기와 탄띠 만들기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I17:packages"
@@ -6813,7 +6813,7 @@
   },
   "items-food-heating": {
    "title": "음식 데우기와 해동",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I07"
@@ -6970,7 +6970,7 @@
   },
   "items-deployables": {
    "title": "가구와 텐트 펼치기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I10"
@@ -7417,7 +7417,7 @@
   },
   "items-dissection": {
    "title": "해부와 생체 부품 회수",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I18:dissection",
@@ -7587,7 +7587,7 @@
   },
   "items-spill-recovery": {
    "title": "바닥에 쏟은 액체 다시 담기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I24:spills"
@@ -7746,7 +7746,7 @@
   },
   "items-death-loot": {
    "title": "사망 전리품의 상태와 출현율",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I23:drops"
@@ -7883,7 +7883,7 @@
   },
   "items-radio-control": {
    "title": "무선 기폭과 무선 조종 자동차",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I28"
@@ -7979,7 +7979,7 @@
   },
   "misc-surface-tools": {
    "title": "닦기, 새기기, 칠하기와 손질 도구",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X02:handling"
@@ -8123,7 +8123,7 @@
   },
   "misc-diary": {
    "title": "일지",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X04:diary"
@@ -8779,7 +8779,7 @@
   },
   "w-payment": {
    "title": "자판기, 현금인출기와 주유기",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W07"
@@ -14757,7 +14757,7 @@
   },
   "b-monster-pursuit": {
    "title": "계단 추격·배회 목표·끌기·소환 시한",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B07:pursuit"
@@ -15273,7 +15273,7 @@
   },
   "b-map-memory": {
    "title": "지도 기억·개관도 메모·함정 지식",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B10:memory"
@@ -15385,7 +15385,7 @@
   },
   "b-overmap-hordes": {
    "title": "오버맵 무리",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B12:hordes"
@@ -15797,7 +15797,7 @@
   },
   "b-world-options": {
    "title": "월드 옵션 확대",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B14"
@@ -16115,7 +16115,7 @@
   },
   "b-lua-state": {
    "title": "모드의 Lua 저장 값과 캐릭터 변수",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B23"
@@ -18282,7 +18282,7 @@
   },
   "misc-instruments-meters": {
    "title": "Weather tools, scales and other readouts",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X02:instruments.meters"
@@ -18366,7 +18366,7 @@
   },
   "misc-instruments-survey": {
    "title": "GPS, prospecting pick and sonar",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X02:instruments.survey"
@@ -19195,7 +19195,7 @@
   },
   "npc-combat-shooting": {
    "title": "Residents shoot and reload",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N08:combat.shooting"
@@ -20425,7 +20425,7 @@
   },
   "combat-shot-paths": {
    "title": "크게 빗나간 사격, 던지기 기술과 부채꼴 탄약",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C20:paths",
@@ -20695,7 +20695,7 @@
   },
   "items-nested-storage-use": {
    "title": "용기 안 물품으로 제작하고 불 밝히기, 용기째 거래하기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I09:use"
@@ -20760,7 +20760,7 @@
   },
   "items-encumbrance-effects": {
    "title": "채운 수납복의 부담과 부위별 부담의 영향",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I12:burden"

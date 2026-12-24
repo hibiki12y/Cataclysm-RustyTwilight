@@ -175,7 +175,7 @@ impl World<'_> {
             let mut check = m.clone();
             check.timers = timers.clone();
             self.validate_pet_orders(&check)?;
-            self.validate_burning(&check, trip.caught_at)?;
+            self.validate_burning_caught(&check, trip.caught_at)?;
             timers
                 .state
                 .validate(self, &source.map, &check, trip.caught_at)?;

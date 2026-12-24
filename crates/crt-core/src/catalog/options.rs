@@ -122,7 +122,10 @@ impl OptionValue {
     pub fn parse(&self, text: &str) -> Result<Self> {
         Ok(match self {
             Self::Bool(_) => Self::Bool(matches!(text, "True" | "true" | "T" | "t")),
-            Self::Int(_) => Self::Int(text.trim().parse()?),
+            Self::Int(_) => {
+                let text = text.trim();
+                Self::Int(text.strip_suffix('%').unwrap_or(text).trim_end().parse()?)
+            }
             Self::Float(_) => Self::Float(
                 text.trim()
                     .parse()

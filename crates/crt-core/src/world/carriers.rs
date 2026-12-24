@@ -398,10 +398,12 @@ impl<'a> World<'a> {
         actor.timers.postpone(caught_at, inside);
         if zone != self.active_zone() {
             let here = self.active_zone().to_owned();
+            let old_slot = actor.spawn_index;
             self.lifecycle
                 .as_mut()
                 .context("missing population")?
                 .migrate(&zone, &here, &mut actor);
+            self.move_drop_state(&zone, old_slot, &here, actor.spawn_index);
         }
         actor.position = at;
         let index = self

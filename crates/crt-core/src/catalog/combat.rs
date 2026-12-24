@@ -120,7 +120,9 @@ pub struct MonsterCombat {
     /// monster::on_hit rolls in the inclusive range 0..=100.
     pub zapback: Option<u8>,
     pub acid_splash: Option<u8>,
+    #[serde(skip)]
     pub return_fire: Option<u8>,
+    #[serde(skip)]
     pub revenge_aggro: Option<u8>,
     pub can_bleed: bool,
     /// The hazard rules have their own fingerprint. Earlier combat hashes

@@ -110,6 +110,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("The name of a BN zone was shortened.", "BN 구역의 이름을 줄였습니다."),
     ("Unknown or repeated categories of a BN zone were omitted.", "BN 구역의 알 수 없거나 겹치는 분류는 제외했습니다."),
     ("One-sided BN power connections were disconnected.", "한쪽에만 있는 BN 전력 연결은 끊었습니다."),
+    ("Saved Lua userdata of the mod {} was omitted.", "모드 {}의 저장된 Lua userdata를 생략했습니다."),
+    ("Saved Lua values of the mod {} are not restored.", "모드 {}의 저장된 Lua 값을 복원하지 않았습니다."),
+    ("Saved Lua values of the mod {} were not run: the mod is not enabled.", "모드 {}의 저장된 Lua 값을 실행하지 않았습니다: 모드가 켜져 있지 않습니다."),
     // Monsters and pets
     ("Negative moves of non-friendly monsters were omitted.", "우호적이지 않은 몬스터의 음수 이동력은 제외했습니다."),
     ("Fractions below a hundredth of a monster move were omitted.", "몬스터 이동력의 100분의 1 미만은 제외했습니다."),

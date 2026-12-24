@@ -43,6 +43,18 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn validate_burning(&self, actor: &Monster<'_>, now: u64) -> Result<()> {
+        self.validate_burning_with(actor, now, true)
+    }
+
+    pub(in crate::world) fn validate_burning_caught(
+        &self,
+        actor: &Monster<'_>,
+        now: u64,
+    ) -> Result<()> {
+        self.validate_burning_with(actor, now, false)
+    }
+
+    fn validate_burning_with(&self, actor: &Monster<'_>, now: u64, allow_hit: bool) -> Result<()> {
         let until = actor.burning_until();
         if until == 0 {
             return Ok(());
@@ -58,7 +70,10 @@ impl World<'_> {
             && until <= now.saturating_add(burn_moves(MAX_FIRE));
         // A blow or a round that sets a creature alight rounds the end to a
         // whole second.
-        let from_hit = self.in_wave(crate::world::gates::COMBAT_BURNING_AMMO)
+        let from_hit = allow_hit
+            && self.in_wave(crate::world::gates::COMBAT_BURNING_AMMO)
+            && self.combat_enabled()
+            && self.lifecycle.is_some()
             && until <= now.saturating_add(burn_moves(MAX_FIRE));
         // A stay in a carrier moves the imported end by whole seconds.
         let carried = actor.timers.held > 0

@@ -2,7 +2,7 @@
 //! The caller keeps the draw with the monster until it dies on a playable tile.
 
 mod state;
-pub(super) use state::DropStates;
+pub(super) use state::{move_drop_state, DropStates};
 
 use std::collections::BTreeMap;
 

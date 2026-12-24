@@ -266,6 +266,7 @@ impl World<'_> {
         queue: &mut BlastQueue,
     ) {
         let mut rng = self.blast_rolls(&blast, now, queue.started);
+        let mut fling_rng = Random(rng.0 ^ 0x666c_696e_675f_626c);
         let Blast {
             center,
             stats,
@@ -332,6 +333,7 @@ impl World<'_> {
         let full_armor = self.death_blasts_enabled();
         let fling = self.blast_fling_enabled();
         let mut flung_items = BTreeSet::new();
+        let mut fling_item_tiles = Vec::new();
         let mut fling_candidates = Vec::new();
         let mut smoke = Vec::new();
         let mut fire = Vec::new();
@@ -344,17 +346,7 @@ impl World<'_> {
             self.smash_trap(p, sets_off(force, EXPLODES_AT), queue);
             self.blast_items(p, force, now, &mut rng, queue);
             if fling {
-                self.fling_blast_items(
-                    super::fling::BlastWave {
-                        center,
-                        radius: stats.radius,
-                        power: stats.damage,
-                    },
-                    p,
-                    d,
-                    &mut rng,
-                    &mut flung_items,
-                );
+                fling_item_tiles.push((p, d));
             }
             for creature in self.blast_creatures(p, contact) {
                 if !victims.pressed.insert(creature) {
@@ -418,6 +410,21 @@ impl World<'_> {
         let mark = queue.after.len();
         self.deal_in(hurts, queue);
         queue.settle(self, frame, now, mark);
+        if fling {
+            for (p, d) in fling_item_tiles {
+                self.fling_blast_items(
+                    super::fling::BlastWave {
+                        center,
+                        radius: stats.radius,
+                        power: stats.damage,
+                    },
+                    p,
+                    d,
+                    &mut fling_rng,
+                    &mut flung_items,
+                );
+            }
+        }
         if fling && !fling_candidates.is_empty() {
             self.fling_blast_creatures(
                 super::fling::BlastWave {
@@ -428,7 +435,7 @@ impl World<'_> {
                 &source,
                 fling_candidates,
                 now,
-                &mut rng,
+                &mut fling_rng,
                 queue,
             );
         }

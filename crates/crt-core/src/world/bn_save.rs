@@ -330,9 +330,6 @@ struct Player {
     progress: progress::Native,
     #[serde(default)]
     effects: Value,
-    /// `Character::values`. Only a rule wave that reads them checks the type.
-    #[serde(default)]
-    values: BTreeMap<String, Value>,
     #[serde(default)]
     morale: Value,
     #[serde(default)]
@@ -437,7 +434,7 @@ impl BnSave {
         warnings.extend(omitted);
         let wave = super::rules::Wave::CURRENT;
         let lua_state = if wave.reaches(super::gates::B_LUA_STATE) {
-            LuaState::read_variables(&player.values)?
+            LuaState::read_variables(player.progress.values())?
         } else {
             LuaState::default()
         };

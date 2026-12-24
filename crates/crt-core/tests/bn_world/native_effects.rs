@@ -94,19 +94,26 @@ fn effects_without_behaviour_keep_their_four_values() {
     assert_eq!(
         listed(&world),
         [
-            entry("attention", "num_bp", 3, Some(3600)),
             entry("beartrap", "leg_l", 1, None),
             entry("dermatik", "torso", 1, None),
             entry("lying_down", "num_bp", 1, Some(1)),
         ]
     );
     assert_eq!(disinfected(&world), 3600);
-    // `hallu` and `grabbed` have behaviour now: they are timed effects.
+    // `hallu`, `grabbed`, `took_flumed` and `attention` have behaviour now:
+    // they are timed effects.
     assert_eq!(hallu(&world), Some(u64::from(30 * SECOND)));
-    // `took_flumed` moved to PLAYED under sm-drugs (out of dormant_effects).
     assert_eq!(
         world.dormant_effects().find(|e| e.id == "took_flumed"),
         None
+    );
+    assert_eq!(world.dormant_effects().find(|e| e.id == "attention"), None);
+    assert_eq!(
+        world
+            .native_modifiers()
+            .find(|m| m.id == "attention")
+            .map(|m| (m.part, m.intensity, m.remaining_moves)),
+        Some(("num_bp", 3, u64::from(3600 * SECOND)))
     );
     assert_eq!(
         world
@@ -116,7 +123,7 @@ fn effects_without_behaviour_keep_their_four_values() {
         Some(("arm_l", 2, u64::from(40 * SECOND)))
     );
     let names: Vec<_> = world.dormant_effects().map(|e| e.name).collect();
-    assert_eq!(names[1], Some("Stuck in beartrap"));
+    assert_eq!(names[0], Some("Stuck in beartrap"));
 }
 
 fn hallu(world: &World<'_>) -> Option<u64> {
@@ -167,7 +174,6 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
     assert_eq!(
         late,
         [
-            entry("attention", "num_bp", 3, Some(3500)),
             entry("beartrap", "leg_l", 1, None),
             entry("dermatik", "torso", 1, None),
         ]

@@ -346,6 +346,13 @@ impl<'a> World<'a> {
             }
             let mut actor = src.monsters.remove(i);
             state.migrate(from, &chase.to, &mut actor);
+            crate::world::drops::move_drop_state(
+                &mut self.drop_states,
+                from,
+                slot,
+                &chase.to,
+                actor.spawn_index,
+            );
             actor.position = chase.entry;
             let dest = if self.active_zone() == chase.to {
                 if self.traps_enabled() {
