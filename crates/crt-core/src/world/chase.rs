@@ -609,7 +609,7 @@ impl World<'_> {
             .sum()
     }
 
-    fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
+    pub(super) fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
         if self.npc_at(to).is_some() || self.vehicle_wall(from, to) {
             return None;
         }
@@ -711,7 +711,7 @@ impl World<'_> {
     }
 
     /// Tuned pursuit used only when a `PATHFINDING_*` mod option is set.
-    fn pursuit_step_tuned(
+    pub(super) fn pursuit_step_tuned(
         &self,
         actor: &Zombie,
         target: Point,
@@ -782,6 +782,10 @@ impl World<'_> {
         }
         let (_, _, y, x) = best;
         let next = first[index(Point { x, y })];
-        (next != origin).then_some((next, spent[index(next)]))
+        if next == origin {
+            return None;
+        }
+        let real_cost = self.monster_step_cost(actor, origin, next)?;
+        Some((next, real_cost))
     }
 }

@@ -48,6 +48,7 @@ impl World<'_> {
         let upgraded = target
             .upgraded_bionic
             .as_deref()
+            .filter(|u| self.has_bionic(u))
             .and_then(|u| data.bionic(u));
         for (part, need) in &target.occupied_bodyparts {
             let total = data.bionic_slots(part);
@@ -91,22 +92,89 @@ impl World<'_> {
     }
 
     /// Returns `Some` only when at least one supported `PATHFINDING_*` option
-    /// is present, keeping default pursuit byte-for-byte identical.
+    /// differs from its shipped BN default (`h_coeff = 1.0`, `mob_penalty = 0.0`,
+    /// `range_mult = 1.0`), keeping unmodified games byte-for-byte identical.
     pub(in crate::world) fn pathfinding_tuning(&self) -> Option<PathfindingTuning> {
         if !self.option_effects_enabled() {
             return None;
         }
         let opts = self.map.catalog().options();
-        let h_coeff = opts.number("PATHFINDING_H_COEFF_DEFAULT");
-        let mob_penalty = opts.number("PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT");
-        let range_mult = opts.number("PATHFINDING_RANGE_MULT");
-        if h_coeff.is_none() && mob_penalty.is_none() && range_mult.is_none() {
+        let h_coeff = opts
+            .number("PATHFINDING_H_COEFF_DEFAULT")
+            .unwrap_or(1.0)
+            .max(0.0);
+        let mob_penalty = opts
+            .number("PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT")
+            .unwrap_or(0.0)
+            .max(0.0);
+        let range_mult = opts
+            .number("PATHFINDING_RANGE_MULT")
+            .unwrap_or(1.0)
+            .clamp(0.25, 2.0);
+        if (h_coeff - 1.0).abs() < f64::EPSILON
+            && mob_penalty.abs() < f64::EPSILON
+            && (range_mult - 1.0).abs() < f64::EPSILON
+        {
             return None;
         }
         Some(PathfindingTuning {
-            h_coeff: h_coeff.unwrap_or(0.0).max(0.0),
-            mob_penalty: mob_penalty.unwrap_or(0.0).max(0.0),
-            range_mult: range_mult.unwrap_or(1.0).clamp(0.25, 2.0),
+            h_coeff,
+            mob_penalty,
+            range_mult,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Cell, Map, Point, Survivor, Wave};
+
+    fn floor_world(wave: Wave) -> World<'static> {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data, 12, 8, vec![floor; 96]);
+        let mut w = World::new(map, Point { x: 1, y: 3 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w
+    }
+
+    /// What: shipped `data/json/pathfinding_options.json` defaults must NOT
+    /// activate `pursuit_step_tuned`.
+    /// Why: unmodified games must keep the exact existing Dijkstra pursuit.
+    /// How: load the real shipped catalog and assert `pathfinding_tuning().is_none()`.
+    #[test]
+    fn shipped_pathfinding_defaults_keep_original_pursuit() {
+        let w = floor_world(Wave::CURRENT);
+        assert_eq!(w.pathfinding_tuning(), None);
+    }
+
+    /// What: `pursuit_step_tuned` steers around crowds without billing the
+    /// crowd penalty as real movement time.
+    /// Why: callers subtract the returned cost from the monster's move credit.
+    /// How: place a bystander beside the direct path and assert the returned
+    /// step cost equals `monster_step_cost` (terrain cost only).
+    #[test]
+    fn tuned_pursuit_returns_real_step_cost_not_crowd_penalty() {
+        let mut w = floor_world(Wave::CURRENT);
+        let tuning = PathfindingTuning {
+            h_coeff: 1.0,
+            mob_penalty: 4.0,
+            range_mult: 1.0,
+        };
+        w.spawn_enemy(Point { x: 6, y: 3 }, crate::ZombieKind::Basic)
+            .unwrap();
+        w.spawn_enemy(Point { x: 4, y: 3 }, crate::ZombieKind::Basic)
+            .unwrap();
+        let chaser = w.zombies[0].clone();
+        let (next, cost) = w
+            .pursuit_step_tuned(&chaser, Point { x: 1, y: 3 }, tuning)
+            .unwrap();
+        let terrain = w.monster_step_cost(&chaser, chaser.position, next).unwrap();
+        assert_eq!(cost, terrain);
     }
 }

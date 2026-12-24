@@ -41,15 +41,24 @@ fn body_parts(torso_slots: u16) -> Vec<Value> {
         .collect()
 }
 
-/// What: `CBM_SLOTS_ENABLED` enforces per-body-part slot limits, while
-/// worlds without the option or before `LUA_OPTION_EFFECTS` allow installs.
+/// What: `CBM_SLOTS_ENABLED` enforces per-body-part slot limits, only freeing
+/// `upgraded_bionic` slots when that predecessor is actually installed.
 /// Why: matches BN `cbm_slots` mod and `bionic_installation_issues`.
-/// How: load a catalog with and without `CBM_SLOTS_ENABLED` and check `cbm_slots_fit`.
+/// How: test an oversized CBM, an upgrade whose predecessor is missing, and
+/// confirm wave 2 or disabled option still allow installation.
 #[test]
 fn cbm_slots_option_is_gated_and_enforced() {
     let mut on_rows = body_parts(2);
     on_rows.push(
         json!({"type":"EXTERNAL_OPTION","name":"CBM_SLOTS_ENABLED","stype":"bool","value":true}),
+    );
+    on_rows.push(
+        json!({"type":"bionic","id":"bio_base","name":"base","description":"base",
+        "occupied_bodyparts":[["torso",2]]}),
+    );
+    on_rows.push(
+        json!({"type":"bionic","id":"bio_upgrade","name":"upgrade","description":"up",
+        "upgraded_bionic":"bio_base","occupied_bodyparts":[["torso",3]]}),
     );
     on_rows.push(
         json!({"type":"bionic","id":"bio_big","name":"big","description":"big",
@@ -67,10 +76,13 @@ fn cbm_slots_option_is_gated_and_enforced() {
     let w_on = world(&with_slots, Wave::CURRENT);
     assert!(w_on.cbm_slots_enabled());
     assert!(!w_on.cbm_slots_fit("bio_big"));
+    // Predecessor `bio_base` is NOT installed, so its 2 slots must NOT be freed.
+    assert!(!w_on.cbm_slots_fit("bio_upgrade"));
 
     let w_old = world(&with_slots, Wave::try_from(2).unwrap());
     assert!(!w_old.cbm_slots_enabled());
     assert!(w_old.cbm_slots_fit("bio_big"));
+    assert!(w_old.cbm_slots_fit("bio_upgrade"));
 
     let w_off = world(&without_slots, Wave::CURRENT);
     assert!(!w_off.cbm_slots_enabled());
