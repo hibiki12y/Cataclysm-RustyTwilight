@@ -120,7 +120,7 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
             UseRule::FireweaponOn(_) => return false,
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return false,
             UseRule::Heal(_) | UseRule::Cauterize(_) => return false,
-            UseRule::Unpack(_) | UseRule::AmmoBelt(_) => return false,
+            UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => return false,
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return false,
             UseRule::Firestarter(_)
             | UseRule::DeployFurn { .. }
@@ -1053,7 +1053,7 @@ mod tests {
                 UseRule::SetTransformed(set) => &set.change,
                 UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return None,
                 UseRule::Heal(_) | UseRule::Cauterize(_) => return None,
-                UseRule::Unpack(_) | UseRule::AmmoBelt(_) => return None,
+                UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => return None,
                 UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => return None,
                 UseRule::Firestarter(_) => return None,
                 UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return None,

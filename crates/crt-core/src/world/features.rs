@@ -41,4 +41,5 @@ subsystems! {
     source_missions: super::community::SourceMissions,
     signs: super::worksite::interior::Signs,
     vats: super::settlement::processing::vats::Vats,
+    atlas: super::atlas::Atlas,
 }

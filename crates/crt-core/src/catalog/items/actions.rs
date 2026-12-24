@@ -21,7 +21,10 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 use super::Catalog;
-use crate::Firestarter;
+use crate::{
+    overmap::{OterMatch, TerrainTarget},
+    Firestarter,
+};
 
 /// The actions of one item by their key: BN's `internal_name`, or the type.
 pub type UseActions = BTreeMap<String, UseAction>;
@@ -62,6 +65,8 @@ pub enum UseRule {
         furn_type: String,
     },
     DeployTent(Box<DeployTent>),
+    /// `reveal_map`: show a part of the overmap.
+    RevealMap(Box<RevealMap>),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -371,8 +376,40 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
             door_opened: required(value, "door_opened")?,
             door_closed: required(value, "door_closed")?,
         })),
+        "reveal_map" => UseRule::RevealMap(Box::new(RevealMap::read(value)?)),
         _ => UseRule::Untyped,
     })
+}
+
+/// BN `reveal_map_actor`. Its `terrain_view` lists only choose what BN's menu
+/// offers, which CRT draws on the map instead.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct RevealMap {
+    pub radius: u32,
+    pub terrain: Vec<TerrainTarget>,
+    pub message: String,
+}
+
+impl RevealMap {
+    fn read(value: &Value) -> Result<Self> {
+        let target = |entry: &Value| -> Result<TerrainTarget> {
+            let (name, matching) = match entry.as_str() {
+                Some(name) => (name.to_owned(), OterMatch::default()),
+                None => (
+                    required(entry, "om_terrain")?,
+                    field(entry, "om_terrain_match_type")?.unwrap_or_default(),
+                ),
+            };
+            ensure!(!name.is_empty(), "empty om_terrain");
+            Ok(TerrainTarget { name, matching })
+        };
+        let terrain: Vec<Value> = required(value, "terrain")?;
+        Ok(Self {
+            radius: required(value, "radius")?,
+            terrain: terrain.iter().map(target).collect::<Result<_>>()?,
+            message: required(value, "message")?,
+        })
+    }
 }
 
 /// BN `time_duration`: a string with units, or a whole number of turns.

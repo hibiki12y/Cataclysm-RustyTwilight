@@ -36,6 +36,16 @@ pub(super) struct Exit {
     kind: RegionKind,
 }
 
+/// The letter of a region that only a map item has shown, by its kind.
+fn atlas(game: &Mission, coord: RegionCoord) -> Option<char> {
+    game.map_shows(coord).then(|| match game.kind_of(coord) {
+        RegionKind::City => 'C',
+        RegionKind::Road => 'R',
+        RegionKind::Wilderness => 'W',
+        RegionKind::Valley | RegionKind::Special => 'S',
+    })
+}
+
 /// Query the four boundaries once per view. The map can contain hundreds
 /// of visible tiles, but only the gate at each boundary permits crossing.
 pub(super) fn exits(game: &Mission) -> Vec<Exit> {
@@ -444,10 +454,13 @@ impl View {
                                 tile == [x.div_euclid(24), y.div_euclid(24), z]
                             })
                     });
+                    let tile = game.world.atlas_tile(at);
+                    let mapped = game.world.charts().any(|chart| chart.shows(tile, label));
                     let marker = match (selected, target) {
                         (true, true) => "@*",
                         (true, false) => "@",
                         (false, true) => "*",
+                        _ if mapped => "+",
                         _ => " ",
                     };
                     let cell = format!("{marker}{}", fit_name(label, width - marker.len()));
@@ -512,10 +525,17 @@ impl View {
                 lines.extend(self.stair_list(session));
             }
             lines.push(
-                tr(
-                    "@ 현재 위치   ? 지도 없음   M 닫기   Q 종료",
-                    "@ current tile   ? no map   M close   Q quit",
-                )
+                if game.world.charts().next().is_none() {
+                    tr(
+                        "@ 현재 위치   ? 지도 없음   M 닫기   Q 종료",
+                        "@ current tile   ? no map   M close   Q quit",
+                    )
+                } else {
+                    tr(
+                        "@ 현재  + 지도로 안 곳  ? 지도 없음  M 닫기  Q 종료",
+                        "@ here  + mapped  ? no map  M close  Q quit",
+                    )
+                }
                 .into(),
             );
             return lines;
@@ -582,7 +602,11 @@ impl View {
                     (Some(p), _) if p == here => (AMBER, '@'),
                     (_, Some(glyph)) => (RUST, glyph),
                     (Some(p), _) if visited.contains(&p) => (MINT, '●'),
-                    (Some(p), _) if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
+                    (Some(p), _) => match atlas(game, p) {
+                        Some(glyph) => (PALE, glyph),
+                        None if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
+                        None => (DIM, '·'),
+                    },
                     _ => (DIM, '·'),
                 };
                 if selected.is_some_and(|e| Some(e.destination) == coord) {
@@ -597,10 +621,18 @@ impl View {
             }
             lines.push(line.trim_end().to_owned());
         }
-        lines.push(self.paint(
-            DIM,
-            format!("  {}", "─".repeat(usize::from(cols.saturating_sub(4)))),
-        ));
+        lines.push(if game.world.charts().next().is_none() {
+            self.paint(
+                DIM,
+                format!("  {}", "─".repeat(usize::from(cols.saturating_sub(4)))),
+            )
+        } else {
+            let key = tr(
+                "지도로 안 곳: C 도시 R 도로 W 자연 S 특수",
+                "Mapped: C city  R road  W wild  S special",
+            );
+            self.paint(PALE, format!("  {key}"))
+        });
         if game.levels_enabled() && game.world.elevation() != 0 {
             lines.push(format!(
                 "  {}",

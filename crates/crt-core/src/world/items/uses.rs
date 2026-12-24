@@ -44,6 +44,11 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        action: "reveal_map",
+        wave: gates::W_ATLAS,
+        label: "Read",
+    },
+    Rule {
         action: "transform",
         wave: 2,
         label: "Transform",
@@ -332,6 +337,12 @@ pub enum UseDenial {
     Incompatible,
     /// Waiting until a `delayed_transform` item reaches its age (seconds left).
     NotReady(u32),
+    /// A map is read on the surface.
+    Underground,
+    /// Too dark to read.
+    TooDark,
+    /// This map showed all that it has.
+    NothingNew,
 }
 
 /// What a use did to the item.
@@ -455,6 +466,18 @@ impl<'a> World<'a> {
             | UseRule::Cauterize(_)
             | UseRule::DeployFurn { .. }
             | UseRule::DeployTent(_) => None,
+            UseRule::RevealMap(rule) => {
+                let kind = self.instance(id)?.kind;
+                Some(self.read_map(id, rule).map(|world| Used {
+                    world,
+                    report: UseReport {
+                        before: kind,
+                        after: kind,
+                        moves: 0,
+                        care: None,
+                    },
+                }))
+            }
             UseRule::FireweaponOff(rule) => self.fireweapon_off(id, rule),
             UseRule::FireweaponOn(rule) => self.fireweapon_on(id, rule),
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
