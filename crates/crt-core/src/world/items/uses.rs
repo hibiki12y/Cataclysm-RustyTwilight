@@ -73,6 +73,26 @@ const RULES: &[Rule] = &[
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
     },
+    Rule {
+        action: "WEATHER_TOOL",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Check weather",
+    },
+    Rule {
+        action: "RADGLOVE",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Check radiation",
+    },
+    Rule {
+        action: "weigh_self",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Weigh yourself",
+    },
+    Rule {
+        action: "reveal_contents",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Open",
+    },
 ];
 
 /// One line of the use menu.
@@ -180,6 +200,13 @@ impl<'a> World<'a> {
         // Lenses are medical supplies that are not swallowed.
         if action.action == "CONTACTS" {
             return self.wear_contacts(id);
+        }
+        match action.action.as_str() {
+            "WEATHER_TOOL" => return self.weather_tool_use(id),
+            "RADGLOVE" => return self.radglove_use(id),
+            "weigh_self" => return self.weigh_self_use(id),
+            "reveal_contents" => return self.reveal_contents_use(id),
+            _ => {}
         }
         if self
             .instance(id)
