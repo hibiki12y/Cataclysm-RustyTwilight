@@ -16,6 +16,7 @@ mod world;
 use super::World;
 use crate::mods::{Event, LuaRuntime, Session, Storage};
 use anyhow::{ensure, Result};
+pub(super) use creature::ask_evolve;
 
 impl World<'_> {
     pub(super) fn lua_weather(&mut self, id: &str) {
@@ -64,6 +65,7 @@ impl World<'_> {
         next.start_callback_kit()?;
         next.start_rpg()?;
         next.settle_lua_import();
+        next.lua_trait_baseline();
         next.lua_actors(false)?;
         let ids = next
             .vehicles()
@@ -85,6 +87,7 @@ impl World<'_> {
                 self.validate_lua_devices()?;
                 self.validate_drone_history(data)?;
                 self.restore_rpg()?;
+                self.lua_trait_baseline();
                 self.lua_actors(true)
             }
             _ => anyhow::bail!("changed Lua storage modules"),

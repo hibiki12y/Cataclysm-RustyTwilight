@@ -511,6 +511,8 @@ mod tests {
         prog.callbacks = hooks;
 
         let mut session = Session {
+            tables: Default::default(),
+            traits: None,
             calls: Calls::default(),
             menu: None,
             appearance: std::sync::Arc::from([]),

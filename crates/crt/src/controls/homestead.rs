@@ -35,10 +35,12 @@ pub enum HomesteadInput {
     Descend,
     Disarm,
     Deploy,
+    /// BN `examine` of a square that a Lua mod answers.
+    Examine,
 }
 
 impl HomesteadInput {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Inspect,
         Self::Build,
         Self::Till,
@@ -58,6 +60,7 @@ impl HomesteadInput {
         Self::Descend,
         Self::Disarm,
         Self::Deploy,
+        Self::Examine,
     ];
 
     pub(crate) fn available(self, game: &Mission) -> bool {
@@ -75,6 +78,10 @@ impl HomesteadInput {
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
             Self::Deploy => game.world.trap_deployment_enabled(),
+            #[cfg(feature = "lua")]
+            Self::Examine => game.world.lua_examinable_nearby(),
+            #[cfg(not(feature = "lua"))]
+            Self::Examine => false,
             _ => true,
         }
     }
@@ -100,6 +107,7 @@ impl HomesteadInput {
             Self::Descend => 'n',
             Self::Disarm => 'y',
             Self::Deploy => 'o',
+            Self::Examine => ';',
         }
     }
 }
@@ -292,6 +300,7 @@ impl HomesteadMenu {
             || game.training().is_none()
             || neighbor(game, self.target).is_none()
             || self.underfoot
+                && self.input != HomesteadInput::Examine
                 && (!game.world.trap_deployment_enabled()
                     || !matches!(self.input, HomesteadInput::Deploy | HomesteadInput::Disarm))
             || (self.destination.is_some()
@@ -373,6 +382,10 @@ impl<'a> Mission<'a> {
     fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
         use HomesteadInput::*;
         let mut target = menu.square(self).context("invalid work site")?;
+        #[cfg(feature = "lua")]
+        if menu.input == Examine {
+            return self.examine_lua(target);
+        }
         let destination = menu.destination_square(self);
         let training = self.training().context("missing skills")?;
         // Work can spend materials and time before its last fallible step.
@@ -384,6 +397,7 @@ impl<'a> Mission<'a> {
         let mut takedown = None;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
+            Examine => bail!("no Lua mod to examine for"),
             Build => {
                 let rows = menu.rows(self);
                 let plan = *rows.get(menu.index).context("no matching construction")?;
@@ -528,6 +542,19 @@ impl<'a> Mission<'a> {
                 takedown,
             },
         )
+    }
+
+    /// The callback tells its own result in the Lua messages, so no work
+    /// report is kept.
+    #[cfg(feature = "lua")]
+    fn examine_lua(&mut self, target: Point) -> Result<()> {
+        self.world.lua_examine_at(target)?;
+        self.clear_work_reports();
+        self.last = None;
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        Ok(())
     }
 
     /// Finish the unfinished construction at `target`, or take it down.
@@ -813,8 +840,9 @@ impl Session<'_> {
                 menu.index = n - 1;
                 menu.number = Some(n);
             }
-            '5' if matches!(menu.input, Deploy | Disarm)
-                && self.mission.world.trap_deployment_enabled() =>
+            '5' if menu.input == Examine
+                || matches!(menu.input, Deploy | Disarm)
+                    && self.mission.world.trap_deployment_enabled() =>
             {
                 menu.select(menu.input);
                 menu.underfoot = true;

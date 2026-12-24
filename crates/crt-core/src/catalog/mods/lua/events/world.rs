@@ -109,53 +109,6 @@ impl Session {
             Ok(())
         })
     }
-
-    /// Fire `on_elevator_try_use` with `{ pos, om_terrain }`. Returns `false`
-    /// if any hook returns `allowed = false`.
-    #[allow(dead_code)]
-    pub(crate) fn emit_elevator_try_use(
-        &mut self,
-        pos: (i32, i32, i32),
-        om_terrain: &str,
-    ) -> Result<bool> {
-        let name = "on_elevator_try_use";
-        if !self.calls.hears(name) {
-            return Ok(true);
-        }
-        let mut allowed = true;
-        let mut storage = self.storage.clone();
-        let mut logs = Vec::new();
-        for program in self.programs.iter() {
-            if !program.hooks.contains(name) {
-                continue;
-            }
-            let lua = program.start()?;
-            storage.apply(&program.id, &lua)?;
-            let log: Table = checked(lua.named_registry_value("crt.log"))?;
-            checked(log.clear())?;
-            let params = checked(lua.create_table())?;
-            checked(params.raw_set("pos", checked(pos_table(&lua, pos))?))?;
-            checked(params.raw_set("om_terrain", om_terrain))?;
-            checked(dispatch(&lua, name, params.clone()))?;
-            if let Ok(Some(flag)) = params.raw_get::<_, Option<bool>>("allowed") {
-                if !flag {
-                    allowed = false;
-                }
-            }
-            storage.capture(&program.id, &lua)?;
-            let lines: Vec<String> = checked(log.sequence_values().collect())?;
-            logs.extend(
-                lines
-                    .into_iter()
-                    .map(|line| format!("{}: {line}", program.id)),
-            );
-        }
-        self.storage = storage;
-        for line in logs {
-            self.message(line);
-        }
-        Ok(allowed)
-    }
 }
 
 fn run_one(

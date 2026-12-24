@@ -269,6 +269,8 @@ impl<'a> World<'a> {
             next.advance_time(moves)?
         }
         next.observe();
+        #[cfg(feature = "lua")]
+        next.lua_mutation_used(id, power.toggle());
         *self = next;
         Ok(())
     }

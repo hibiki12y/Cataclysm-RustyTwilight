@@ -273,6 +273,11 @@ impl<'a> Building<'a> {
         let (to, p, moves) = self
             .destination(world, dir)
             .context("no matching building stairs")?;
+        #[cfg(feature = "lua")]
+        if !world.lua_elevator_try_use(dir) {
+            // As BN: nothing happens, and only the mod may say why.
+            return Ok(());
+        }
         let id = to.zone_id();
         let fresh = if world.zone_map(&id).is_none() {
             ensure!(

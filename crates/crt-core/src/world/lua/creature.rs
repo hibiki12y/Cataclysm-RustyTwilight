@@ -67,28 +67,6 @@ impl World<'_> {
         }
     }
 
-    #[allow(dead_code)]
-    pub(in crate::world) fn lua_allow_monster_evolve(
-        &mut self,
-        monster: &str,
-        from: &str,
-        into: &str,
-    ) -> bool {
-        #[cfg(feature = "lua")]
-        {
-            self.lua_ask_creature(CreatureEvent::MonsterTryEvolve {
-                monster,
-                from,
-                into,
-            })
-        }
-        #[cfg(not(feature = "lua"))]
-        {
-            let _ = (monster, from, into);
-            true
-        }
-    }
-
     pub(in crate::world) fn lua_monster_tame(&mut self, monster: &str) {
         #[cfg(feature = "lua")]
         self.lua_notify_creature(CreatureEvent::MonsterTame { monster });
@@ -208,6 +186,7 @@ impl World<'_> {
         #[cfg(feature = "lua")]
         {
             self.lua_ask_creature(CreatureEvent::SpellTryCast { spell })
+                && self.lua_spell_try(spell)
         }
         #[cfg(not(feature = "lua"))]
         {
@@ -218,11 +197,40 @@ impl World<'_> {
 
     pub(in crate::world) fn lua_on_spell_cast(&mut self, spell: &str, target: Point) {
         #[cfg(feature = "lua")]
-        self.lua_notify_creature(CreatureEvent::SpellCast {
-            spell,
-            target: (i32::from(target.x), i32::from(target.y), 0),
-        });
+        {
+            self.lua_notify_creature(CreatureEvent::SpellCast {
+                spell,
+                target: (i32::from(target.x), i32::from(target.y), 0),
+            });
+            self.lua_spell_cast(spell, target);
+        }
         #[cfg(not(feature = "lua"))]
         let _ = (spell, target);
+    }
+}
+
+/// Ask `on_monster_try_evolve`. The upgrade of a monster happens while the
+/// world is lent out, so the caller takes the session and gives it back.
+#[cfg(feature = "lua")]
+pub(in crate::world) fn ask_evolve(
+    session: Option<&mut crate::mods::Session>,
+    monster: &str,
+    from: &str,
+    into: &str,
+) -> bool {
+    let Some(session) = session else {
+        return true;
+    };
+    let event = Event::Creature(CreatureEvent::MonsterTryEvolve {
+        monster,
+        from,
+        into,
+    });
+    match session.ask(event, Stop::Early) {
+        Ok(reply) => reply.allowed,
+        Err(e) => {
+            session.report_error(e);
+            true
+        }
     }
 }

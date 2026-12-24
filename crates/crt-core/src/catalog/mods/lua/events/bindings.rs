@@ -162,6 +162,11 @@ pub(super) fn parameters<'a>(
         Event::Creature(creature) => {
             super::creature::parameters(lua, creature, params)?;
         }
+        Event::Elevator((x, y, z), om_terrain) => {
+            params.raw_set("player", Avatar(true))?;
+            params.raw_set("pos", Tripoint(x, y, z))?;
+            params.raw_set("om_terrain", om_terrain)?;
+        }
         Event::Save(_) | Event::Load(_) => {}
         Event::Character(event) => super::character::parameters(lua, event, params)?,
     }

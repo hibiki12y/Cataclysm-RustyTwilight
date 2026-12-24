@@ -420,7 +420,7 @@ impl World<'_> {
         }));
     }
 
-    /// Notify `on_craft_result`.
+    /// Notify `on_craft_result`, then the recipe's own `on_craft`.
     pub(in crate::world) fn lua_on_craft_result(
         &mut self,
         item_id: &str,
@@ -430,20 +430,19 @@ impl World<'_> {
         hot_result: bool,
         dehydrated_result: bool,
     ) {
-        if !self.char_hooks_active() {
-            return;
+        let data = CraftResultParams {
+            item_id,
+            item_name,
+            recipe_id,
+            batch_size,
+            hot_result,
+            dehydrated_result,
+            crafting_menu: false,
+        };
+        if self.char_hooks_active() {
+            self.lua_notify(Event::Character(CharacterEvent::CraftResult(data)));
         }
-        self.lua_notify(Event::Character(CharacterEvent::CraftResult(
-            CraftResultParams {
-                item_id,
-                item_name,
-                recipe_id,
-                batch_size,
-                hot_result,
-                dehydrated_result,
-                crafting_menu: false,
-            },
-        )));
+        self.lua_recipe_crafted(data);
     }
 
     /// Notify `on_construction_complete`.

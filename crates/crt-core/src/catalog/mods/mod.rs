@@ -12,7 +12,7 @@ pub(crate) use lua::events::{
     DroneOrder, Event, MoveParams, Session, Storage, TrapCall, TrapResponse, HAIRCUT,
 };
 #[cfg(feature = "lua")]
-pub(crate) use lua::events::{Calls, Reply, Stop};
+pub(crate) use lua::events::{Called, Calls, LuaActivity, Reply, Stop};
 // For the packages that read what the hooks answered.
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::MonsterRef;
