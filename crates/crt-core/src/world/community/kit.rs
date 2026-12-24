@@ -1,1 +1,477 @@
-//! Planned for the package `npc-orders`.
+//! Changes to a resident's gear handed between the survivor and a companion
+//! (N09). Other packages that add or remove a resident's gear reuse [`Kit`].
+
+use super::super::gates;
+use super::features::{Case, Feature};
+use super::{Npc, NpcGear, World};
+use crate::{Item, Outcome, MOVES_PER_TURN};
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+
+const GIVE_COST: u32 = MOVES_PER_TURN;
+const TAKE_COST: u32 = MOVES_PER_TURN;
+const BASE_CARRY_MG: u64 = 13_000_000;
+const STR_CARRY_MG: u64 = 4_000_000;
+
+/// What the player and the resident handed to each other.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Kit {
+    /// Starting items the player took.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    gone: BTreeSet<u64>,
+    /// Items that arrived later.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    got: BTreeSet<u64>,
+    /// The worn layers in dressing order, after the first change of clothes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worn: Option<Vec<u64>>,
+}
+
+impl Kit {
+    pub(super) fn is_empty(&self) -> bool {
+        self.gone.is_empty() && self.got.is_empty() && self.worn.is_none()
+    }
+
+    /// Apply this kit's changes to a starting gear record.
+    pub(super) fn apply(&self, gear: &mut NpcGear) {
+        let keep = |id: &u64| !self.gone.contains(id);
+        gear.weapon = gear.weapon.filter(keep);
+        gear.worn.retain(keep);
+        gear.carried.retain(keep);
+        for &id in &self.got {
+            if gear.weapon != Some(id) && !gear.worn.contains(&id) && !gear.carried.contains(&id) {
+                gear.carried.push(id);
+            }
+        }
+        if let Some(worn) = &self.worn {
+            for id in std::mem::take(&mut gear.worn) {
+                if !worn.contains(&id) {
+                    gear.carried.push(id);
+                }
+            }
+            gear.carried.retain(|id| !worn.contains(id));
+            if gear.weapon.is_some_and(|w| worn.contains(&w)) {
+                gear.weapon = None;
+            }
+            gear.worn = worn.clone();
+        }
+        gear.carried.sort_unstable();
+    }
+
+    /// Record an item leaving the resident (`start_has`: whether the starting gear held it).
+    #[allow(dead_code)]
+    pub(super) fn lose(&mut self, id: u64, start_has: bool) {
+        if !self.got.remove(&id) && start_has {
+            self.gone.insert(id);
+        }
+        if let Some(worn) = &mut self.worn {
+            worn.retain(|&w| w != id);
+        }
+    }
+
+    /// Record an item entering the resident (`start_has`: whether the starting gear held it).
+    #[allow(dead_code)]
+    pub(super) fn gain(&mut self, id: u64, start_has: bool) {
+        if !self.gone.remove(&id) && !start_has {
+            self.got.insert(id);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Handover {
+    Carry,
+    Wield,
+    Wear,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KitRefusal {
+    Asleep,
+    OutOfReach,
+    CannotLetGo,
+    Dangerous,
+    Temporary,
+    NoWeapon,
+    WeakerWeapon { new: i32, held: i32 },
+    NotClothing,
+    NoRoom { free_ml: u64 },
+    TooHeavy,
+    HeldFast,
+}
+
+pub(super) const KIT: Feature = Feature {
+    name: "kit",
+    wave: gates::NPC_ORDERS,
+    check: Some(check),
+    gear: |npc, gear| {
+        if let Some(kit) = &npc.features.kit {
+            kit.apply(gear);
+        }
+    },
+    ..Feature::NONE
+};
+
+fn check(case: &Case<'_, '_>) -> Result<()> {
+    let npc = case.npc;
+    let Some(kit) = &npc.features.kit else {
+        return Ok(());
+    };
+    ensure!(npc.alive() && !kit.is_empty(), "invalid companion kit");
+    let start_gear = case.start.and_then(|s| s.gear.as_ref());
+    let start_ids: BTreeSet<u64> = start_gear.iter().flat_map(|g| g.ids()).collect();
+    let start_worn: BTreeSet<u64> = start_gear
+        .iter()
+        .flat_map(|g| g.worn.iter().copied())
+        .collect();
+    ensure!(
+        kit.gone.iter().all(|id| start_ids.contains(id))
+            && kit.got.iter().all(|id| !start_ids.contains(id))
+            && kit.gone.is_disjoint(&kit.got),
+        "invalid companion kit membership"
+    );
+    if let Some(worn) = &kit.worn {
+        let mut seen = HashSet::new();
+        let mut kinds: Vec<(u64, Item)> = Vec::with_capacity(worn.len());
+        for &id in worn {
+            ensure!(
+                seen.insert(id)
+                    && (start_ids.contains(&id) || kit.got.contains(&id))
+                    && !kit.gone.contains(&id),
+                "invalid worn companion item"
+            );
+            let item = case
+                .world
+                .cargo_item(id)
+                .ok_or_else(|| anyhow::anyhow!("missing worn companion cargo"))?;
+            ensure!(
+                case.world.armor_stats(item.kind).is_some(),
+                "non-armor worn by companion"
+            );
+            kinds.push((id, item.kind));
+        }
+        for (i, &(a_id, a_kind)) in kinds.iter().enumerate() {
+            for &(b_id, b_kind) in &kinds[i + 1..] {
+                if start_worn.contains(&a_id) && start_worn.contains(&b_id) {
+                    continue;
+                }
+                if let Some(stats) = case.world.armor_stats(b_kind) {
+                    ensure!(
+                        !case.world.garments_clash(a_kind, b_kind, stats),
+                        "clashing garments worn by companion"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl World<'_> {
+    /// Free volume in ml and free weight in mg for a companion.
+    pub fn companion_room(&self, id: u32) -> (u64, u64) {
+        let Some(npc) = self.npc(id) else {
+            return (0, 0);
+        };
+        let (storage, carried_vol, total_wt) = self.companion_load(npc);
+        let limit = BASE_CARRY_MG.saturating_add(STR_CARRY_MG * u64::from(npc.strength));
+        (
+            storage.saturating_sub(carried_vol),
+            limit.saturating_sub(total_wt),
+        )
+    }
+
+    fn companion_load(&self, npc: &Npc) -> (u64, u64, u64) {
+        let Some(gear) = npc.gear.as_ref() else {
+            return (0, 0, 0);
+        };
+        let storage: u64 = gear
+            .worn
+            .iter()
+            .filter_map(|&id| self.item_definition(self.cargo_item(id)?.kind))
+            .map(|d| d.storage_ml)
+            .sum();
+        let mut weight = 0_u64;
+        let mut volume = 0_u64;
+        for id in gear.ids() {
+            let (w, v) = self.cargo_dimensions(id).unwrap_or_default();
+            weight = weight.saturating_add(w);
+            if gear.carried.contains(&id) {
+                volume = volume.saturating_add(v);
+            }
+        }
+        (storage, volume, weight)
+    }
+
+    fn is_dangerous(&self, id: u64, kind: Item) -> bool {
+        let flagged = |k| {
+            self.item_definition(k)
+                .is_some_and(|d| d.flags.contains("DANGEROUS"))
+        };
+        flagged(kind) || self.nested(id).any(|inner| flagged(inner.kind))
+    }
+
+    fn check_companion_contact(&self, id: u32) -> std::result::Result<(), KitRefusal> {
+        let npc = self.npc(id).ok_or(KitRefusal::OutOfReach)?;
+        if !self.orders_enabled()
+            || !self.obeys(npc)
+            || self.hp == 0
+            || npc.zone != self.active_zone()
+            || !self.npc_in_reach(npc)
+        {
+            return Err(KitRefusal::OutOfReach);
+        }
+        if self.companion_is_asleep(id) {
+            return Err(KitRefusal::Asleep);
+        }
+        Ok(())
+    }
+
+    /// Why not, before anything moves.
+    pub fn handover(
+        &self,
+        id: u32,
+        item: u64,
+        how: Handover,
+    ) -> std::result::Result<(), KitRefusal> {
+        self.check_companion_contact(id)?;
+        let it = self.instance(item).ok_or(KitRefusal::OutOfReach)?;
+        if it.position.is_some() {
+            return Err(KitRefusal::OutOfReach);
+        }
+        if !self.can_hand_over(it)
+            || self.fuse_burning(item)
+            || (it.equipped && !self.can_drop_at(self.player))
+        {
+            return Err(KitRefusal::CannotLetGo);
+        }
+        if self.conjured_seconds(item).is_some() {
+            return Err(KitRefusal::Temporary);
+        }
+        if self.is_dangerous(item, it.kind) {
+            return Err(KitRefusal::Dangerous);
+        }
+        let npc = self.npc(id).expect("checked");
+        let (item_wt, item_vol) = self.dimensions(it);
+        let (storage, carried_vol, total_wt) = self.companion_load(npc);
+        let weight_limit = BASE_CARRY_MG.saturating_add(STR_CARRY_MG * u64::from(npc.strength));
+        match how {
+            Handover::Carry => {
+                if carried_vol.saturating_add(item_vol) > storage {
+                    return Err(KitRefusal::NoRoom {
+                        free_ml: storage.saturating_sub(carried_vol),
+                    });
+                }
+                if total_wt.saturating_add(item_wt) > weight_limit {
+                    return Err(KitRefusal::TooHeavy);
+                }
+            }
+            Handover::Wield => {
+                let held = npc.gear.as_ref().and_then(|g| g.weapon);
+                let new_val = self.resident_weapon_value_of(id, it.kind, self.item_damage(item));
+                let held_val = held
+                    .and_then(|h| {
+                        let c = self.cargo_item(h)?;
+                        Some(self.resident_weapon_value_of(
+                            id,
+                            c.kind,
+                            self.cargo_damage(h).unwrap_or(0),
+                        ))
+                    })
+                    .unwrap_or_else(|| self.resident_unarmed_value(id));
+                if new_val <= held_val {
+                    return Err(KitRefusal::WeakerWeapon {
+                        new: new_val.round() as i32,
+                        held: held_val.round() as i32,
+                    });
+                }
+            }
+            Handover::Wear => {
+                let stats = self.armor_stats(it.kind).ok_or(KitRefusal::NotClothing)?;
+                let is_splint = self
+                    .item_definition(it.kind)
+                    .is_some_and(|d| d.flags.contains("SPLINT") || d.id.contains("splint"));
+                if is_splint {
+                    return Err(KitRefusal::NotClothing);
+                }
+                let worn_ids = npc.gear.as_ref().map(|g| g.worn.as_slice()).unwrap_or(&[]);
+                let mut new_storage = self.item_definition(it.kind).map_or(0u64, |d| d.storage_ml);
+                let mut displaced_vol = 0u64;
+                for &old_id in worn_ids {
+                    let Some(old_item) = self.cargo_item(old_id) else {
+                        continue;
+                    };
+                    if self.garments_clash(old_item.kind, it.kind, stats) {
+                        let (_, v) = self.cargo_dimensions(old_id).unwrap_or_default();
+                        displaced_vol = displaced_vol.saturating_add(v);
+                    } else if let Some(def) = self.item_definition(old_item.kind) {
+                        new_storage = new_storage.saturating_add(def.storage_ml);
+                    }
+                }
+                if carried_vol.saturating_add(displaced_vol) > new_storage {
+                    return Err(KitRefusal::NoRoom {
+                        free_ml: new_storage.saturating_sub(carried_vol),
+                    });
+                }
+                if total_wt.saturating_add(item_wt) > weight_limit {
+                    return Err(KitRefusal::TooHeavy);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn give_companion(
+        &mut self,
+        id: u32,
+        item: u64,
+        how: Handover,
+    ) -> std::result::Result<(), KitRefusal> {
+        self.handover(id, item, how)?;
+        let mut next = self.clone();
+        let it = next.instance(item).expect("checked");
+        if it.equipped
+            && !matches!(
+                next.drop_item(item, it.count, next.player),
+                Outcome::Dropped(_)
+            )
+        {
+            return Err(KitRefusal::CannotLetGo);
+        }
+        if next.store_cargo(item).is_err() {
+            return Err(KitRefusal::CannotLetGo);
+        }
+        *self = next;
+        let kind = self.cargo_item(item).expect("stored").kind;
+        let held_before = self
+            .resident(id)
+            .gear
+            .as_ref()
+            .and_then(|g| g.weapon)
+            .is_some();
+        let new_worn = if how == Handover::Wear {
+            let stats = self.armor_stats(kind).expect("armor");
+            let current: Vec<u64> = self
+                .resident(id)
+                .gear
+                .as_ref()
+                .map(|g| g.worn.clone())
+                .unwrap_or_default();
+            let mut next: Vec<u64> = current
+                .into_iter()
+                .filter(|&old_id| {
+                    self.cargo_item(old_id)
+                        .map_or(true, |o| !self.garments_clash(o.kind, kind, stats))
+                })
+                .collect();
+            next.push(item);
+            Some(next)
+        } else {
+            None
+        };
+        let npc = self.npc_mut(id);
+        let kit = npc.features.kit.get_or_insert_with(Kit::default);
+        let returned = kit.gone.remove(&item);
+        if !returned {
+            kit.got.insert(item);
+        }
+        if let Some(worn) = new_worn {
+            kit.worn = Some(worn);
+        }
+        if kit.is_empty() {
+            npc.features.kit = None;
+        }
+        if how == Handover::Wield {
+            let debt = if held_before { 30 } else { 15 };
+            self.set_resident_grip(id, Some(item), true, debt);
+        }
+        self.rebuild_companion_gear(id, returned.then_some(item), None);
+        let cost = self.elapsed_cost(GIVE_COST);
+        let _ = self.advance_time(cost);
+        Ok(())
+    }
+
+    /// Whether an item currently held or carried by `id` can be taken back.
+    pub fn companion_can_take(&self, id: u32, item: u64) -> std::result::Result<(), KitRefusal> {
+        self.check_companion_contact(id)?;
+        let gear = self
+            .npc(id)
+            .and_then(|n| n.gear.as_ref())
+            .ok_or(KitRefusal::HeldFast)?;
+        if gear.carried.contains(&item) {
+            return Ok(());
+        }
+        if gear.worn.contains(&item) {
+            return Err(KitRefusal::CannotLetGo);
+        }
+        if gear.weapon == Some(item) {
+            let no_unwield = self
+                .cargo_item(item)
+                .and_then(|c| self.item_definition(c.kind))
+                .is_some_and(|d| d.flags.contains("NO_UNWIELD"));
+            if no_unwield {
+                return Err(KitRefusal::HeldFast);
+            }
+            return Ok(());
+        }
+        Err(KitRefusal::OutOfReach)
+    }
+
+    pub fn take_from_companion(
+        &mut self,
+        id: u32,
+        item: u64,
+    ) -> std::result::Result<(), KitRefusal> {
+        self.companion_can_take(id, item)?;
+        let was_weapon = self.resident(id).gear.as_ref().and_then(|g| g.weapon) == Some(item);
+        let zone = self.active_zone().to_owned();
+        let took_found = self.take_survival_found(id, item);
+        let npc = self.npc_mut(id);
+        if !took_found {
+            let kit = npc.features.kit.get_or_insert_with(Kit::default);
+            if !kit.got.remove(&item) {
+                kit.gone.insert(item);
+            }
+            if kit.is_empty() {
+                npc.features.kit = None;
+            }
+        }
+        if was_weapon {
+            self.set_resident_grip(id, None, true, 0);
+        }
+        self.rebuild_companion_gear(id, None, Some(item));
+        self.drop_stored_items(&zone, self.player, std::iter::once(item));
+        let _ = self.receive_native_supply(item);
+        let cost = self.elapsed_cost(TAKE_COST);
+        let _ = self.advance_time(cost);
+        Ok(())
+    }
+
+    fn rebuild_companion_gear(&mut self, id: u32, add: Option<u64>, remove: Option<u64>) {
+        let npc = self.resident(id);
+        let mut gear = npc.gear.clone().unwrap_or_default();
+        if let Some(item) = add {
+            if gear.weapon != Some(item)
+                && !gear.worn.contains(&item)
+                && !gear.carried.contains(&item)
+            {
+                gear.carried.push(item);
+            }
+        }
+        if let Some(item) = remove {
+            if gear.weapon == Some(item) {
+                gear.weapon = None;
+            }
+            gear.worn.retain(|&id| id != item);
+            gear.carried.retain(|&id| id != item);
+        }
+        if let Some(kit) = &npc.features.kit {
+            kit.apply(&mut gear);
+        }
+        Self::regrip_gear(npc, &mut gear);
+        let any = gear.ids().next().is_some();
+        self.npc_mut(id).gear = any.then_some(gear);
+    }
+}

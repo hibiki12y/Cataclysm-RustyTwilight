@@ -138,6 +138,8 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::tactics::DEPLOY_BIRTH,
     &crate::world::tactics::bosses::DARKMAN_SHADOW,
     &crate::world::tactics::bosses::BREATHE_SPAWN,
+    &crate::world::traps::SHADOW,
+    &crate::world::traps::SHADOW_SNAKE,
     #[cfg(test)]
     &tests::NEST,
 ];

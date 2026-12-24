@@ -11,9 +11,11 @@ mod phobias;
 mod powers;
 mod progression;
 mod purification;
-use super::World;
+use super::{gates, World};
 use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
 use anyhow::{ensure, Context, Result};
+use powers::BodyState;
+pub use powers::{BodyPower, Meal, NectarReport, ShellForm};
 use progression::DoseEvent;
 pub use purification::PurificationPreview;
 use serde::{Deserialize, Serialize};
@@ -46,6 +48,8 @@ pub(super) struct Mutations {
     powered: Option<std::collections::BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     smart: bool,
+    #[serde(default, skip_serializing_if = "BodyState::is_empty")]
+    body_powers: BodyState,
     #[serde(skip)]
     modifiers: crate::MutationModifiers,
     #[serde(skip)]
@@ -112,6 +116,7 @@ impl Mutations {
             });
         }
         self.active.extend(self.imported.iter().cloned());
+        self.body_powers.replaying(&mut self.active);
         for id in std::mem::take(&mut self.acquired) {
             let m = data.mutation(&id).context("unknown acquired trait")?;
             ensure!(
@@ -119,6 +124,7 @@ impl Mutations {
                 "invalid mutation chain at {id}"
             );
             self.acquire(data, m);
+            self.body_powers.replaying(&mut self.active);
         }
         #[cfg(feature = "lua")]
         for (kind, id) in &self.appearance {
@@ -141,6 +147,11 @@ impl Mutations {
     }
 
     fn update(&mut self, data: &Catalog) {
+        self.body_powers.settle(&mut self.active, |id| {
+            self.base.contains(id)
+                || self.imported.contains(id)
+                || self.acquired.iter().any(|held| held == id)
+        });
         if let Some(on) = &mut self.powered {
             on.retain(|id, _| self.active.contains(id));
         }
@@ -285,6 +296,7 @@ impl<'a> World<'a> {
             progression: None,
             powered: None,
             smart: false,
+            body_powers: Default::default(),
             modifiers: Default::default(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),
@@ -478,6 +490,12 @@ impl<'a> World<'a> {
             "lost imported mutation prerequisites"
         );
         ensure!(next.powered == saved.powered, "missing powered trait");
+        saved.body_powers.check(self.elapsed_moves)?;
+        ensure!(
+            next.body_powers == saved.body_powers
+                && (saved.body_powers.is_empty() || self.in_wave(gates::SM_MUTATION_BODY_POWERS)),
+            "invalid body powers"
+        );
         next.validate_powers(self.map.catalog(), initial, self.elapsed_moves)?;
         ensure!(
             self.environment.is_some()

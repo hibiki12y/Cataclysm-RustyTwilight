@@ -106,6 +106,7 @@ impl Inventory<'_> {
             // The constructor marks every gun and tool without a built-in
             // magazine. BN never reads the mark.
             "magazine_converted" => true,
+            "craft_tools_fully_prepaid" => row.unfinished(),
             // CRT cannot fire some guns, and then neither has a meaning.
             "item::mode" | "dirt" => {
                 row.def.kind == "GUN" || self.data.gun_stats(row.kind).is_some()
@@ -151,7 +152,8 @@ impl Inventory<'_> {
     /// count cannot stand for it.
     pub(in crate::world::bn_save) fn keeps_state(&self, raw: &Value) -> Result<bool> {
         let row = Row::read(raw, self.data, self.native_world, 0)?;
-        let keeps = row.conjured().is_some()
+        let keeps = row.unfinished()
+            || row.conjured().is_some()
             || row.burnt()? > 0
             // A stock count has no record for the fault "Dusty".
             || self.dusty_row(&row)
@@ -283,14 +285,19 @@ mod tests {
         let inventory = Inventory {
             turn: 0,
             native_world: true,
+            carriers_enabled: false,
             cataclysm: 0,
             data,
             warnings: &mut warnings,
             items: Budget::new(ImportLimit::WorldItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: 0,
+            parts: Inventory::part_room(),
             owner: None,
             shooting: false,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let (mut guns, mut typed) = (0, 0);
         for id in data.item_ids() {
@@ -327,14 +334,19 @@ mod tests {
             let mut inventory = Inventory {
                 turn: 0,
                 native_world: true,
+                carriers_enabled: false,
                 cataclysm: 0,
                 data,
                 warnings: &mut warnings,
                 items: Budget::new(ImportLimit::WorldItems),
                 read: Budget::new(ImportLimit::ReadRecords),
                 state_bytes: usize::MAX,
+                parts: Inventory::part_room(),
                 owner,
                 shooting: false,
+                carrier_scope: None,
+                carrier_path: Vec::new(),
+                carried: Vec::new(),
             };
             let raw = json!({"typeid":"hammer","item_vars":{"activity_var":name}});
             let row = Row::read(&raw, data, true, 0).unwrap();

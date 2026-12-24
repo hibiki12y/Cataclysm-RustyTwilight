@@ -227,6 +227,7 @@ pub enum Outcome<I = Item> {
     Dirty,
     MealRefused(MealRefusal),
     MealNeedsConsent,
+    DoseRefused,
     NotFood,
     Slept,
     Dropped(I),
@@ -302,6 +303,7 @@ impl<I> Outcome<I> {
             Self::Dirty => Outcome::Dirty,
             Self::MealRefused(value) => Outcome::MealRefused(value),
             Self::MealNeedsConsent => Outcome::MealNeedsConsent,
+            Self::DoseRefused => Outcome::DoseRefused,
             Self::NotFood => Outcome::NotFood,
             Self::Slept => Outcome::Slept,
             Self::Dropped(value) => Outcome::Dropped(map(value)?),
@@ -395,6 +397,8 @@ pub struct World<'a> {
     survivor: Option<Survivor>,
     base_speed: Option<u16>,
     imported_effects: Option<bn_save::effects::SurvivorEffects>,
+    /// Body parts of an import that wait for the body temperature rules.
+    imported_climate: Option<[BodyTemperature; 11]>,
     native_modifiers: Option<std::sync::Arc<ailments::Schedule>>,
     /// Only an identified survivor can become an animal's bonded character.
     native_avatar_id: Option<i32>,
@@ -460,6 +464,10 @@ pub struct World<'a> {
     /// Moves that a rule of `suffer` costs the running action. Always 0
     /// between actions, so no save holds it.
     suffer_delay: u32,
+    dose_notes: Vec<consumption::DoseNote>,
+    /// Item and denial for the most recent `Outcome::DoseRefused`. Always
+    /// cleared on the next action, so no save holds it.
+    last_dose_refusal: Option<(Item, consumption::DoseDenial)>,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
@@ -522,6 +530,7 @@ impl<'a> World<'a> {
             survivor: None,
             base_speed: None,
             imported_effects: None,
+            imported_climate: None,
             native_modifiers: None,
             native_avatar_id: None,
             training: None,
@@ -586,6 +595,8 @@ impl<'a> World<'a> {
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
+            dose_notes: Vec::new(),
+            last_dose_refusal: None,
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
@@ -823,6 +834,7 @@ impl<'a> World<'a> {
             state.toll = None;
             state.gun_event = None;
         }
+        self.forget_shoves();
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
@@ -841,6 +853,8 @@ impl<'a> World<'a> {
         self.last_treated = None;
         self.stopped_running = false;
         self.features.broken_weapon = None;
+        self.dose_notes.clear();
+        self.last_dose_refusal = None;
         self.peeked = None;
     }
 
@@ -940,7 +954,13 @@ impl<'a> World<'a> {
                 cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id, matches!(action, Action::ConsumeAnyway(_))) {
                     Ok(item) => Outcome::Consumed(item),
-                    Err(reason) => return reason,
+                    Err(reason) => {
+                        if reason == Outcome::DoseRefused {
+                            self.last_dose_refusal =
+                                self.food(id).map(|f| f.kind).zip(self.dose_refusal(id));
+                        }
+                        return reason;
+                    }
                 }
             }
             Action::Sleep(moves) => {

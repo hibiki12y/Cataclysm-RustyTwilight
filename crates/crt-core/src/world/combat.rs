@@ -1,6 +1,7 @@
 //! Optional typed melee simulation. Legacy missions keep the original combat stream.
 
 mod armor;
+use armor::{ContactShare, Struck};
 mod brittle;
 mod contact;
 mod cover;
@@ -26,7 +27,7 @@ pub(in crate::world) use line_of_fire::stray_miss;
 pub(in crate::world) use marksmanship::{grade, intact, Build, Grade, Marksman};
 pub(in crate::world) use practice::{Contact, Lesson};
 pub(in crate::world) use projectile::{wound, WoundRules};
-pub(in crate::world) use strikes::{critical_chance, hit_roll, Weapon};
+pub(in crate::world) use strikes::{creature_damage, critical_chance, hit_roll, Weapon};
 pub(in crate::world) use targets::Target;
 
 use anyhow::{ensure, Result};
@@ -284,6 +285,9 @@ pub struct AttackReport {
     )]
     pub mutation: Option<MutationStrike>,
     pub damage: Vec<DamageReport>,
+    /// The ids of the effects that a blow on the survivor gave.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -330,6 +334,7 @@ impl AttackReport {
             retaliation: false,
             mutation: None,
             damage: Vec::new(),
+            effects: Vec::new(),
         }
     }
 

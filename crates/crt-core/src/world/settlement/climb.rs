@@ -182,7 +182,6 @@ impl World<'_> {
         let enc = |part| self.clothing_encumbrance(part) as f64;
         let burden = (enc(BodyPart::LegL) + enc(BodyPart::LegR)) * 0.5 + enc(BodyPart::Torso);
         let skill = f64::from(dex) * 0.5 + f64::from(self.skill("dodge")) - burden / 10.;
-        #[cfg_attr(not(feature = "lua"), allow(unused_mut))]
         let mut modifier = (1. - 0.04 * skill).clamp(0., 1.);
         #[cfg(feature = "lua")]
         for factor in self
@@ -191,6 +190,7 @@ impl World<'_> {
         {
             modifier *= f64::from(factor);
         }
+        modifier *= self.wing_fall_factor();
         modifier
     }
 
@@ -209,7 +209,7 @@ impl World<'_> {
         self.reset_aim();
         self.running = false;
         self.advance_travel(self.elapsed_cost(moves))?;
-        if self.hp == 0 || force == 0. {
+        if self.hp == 0 || force == 0. || self.wings_break_fall() {
             return Ok(());
         }
         let ground = self.map.at(self.player).context("no ground")?;

@@ -1104,6 +1104,43 @@ fn an_earlier_campaign_keeps_its_book_rules() {
     assert_eq!(encode(&copy), encode(&unskilled));
 }
 
+/// A file of a reader can name a recipe that no paper book teaches. Such a
+/// craft can teach it too, and the save must still load after that, also when
+/// the reader is gone. An arm splint is certain to be memorized at first aid 1.
+#[test]
+fn crafting_from_a_reader_teaches_a_recipe_of_no_book() {
+    let mut game = shelter();
+    raise(&mut game, "firstaid", 1);
+    assert!(!game.mission.knows_recipe("arm_splint"));
+    let at = shelf(&game);
+    let world = &mut game.mission.world;
+    let tablet = world.place_single_by_id(at, "eink_tablet_pc").unwrap();
+    world.set_initial_charge(tablet, 100).unwrap();
+    world
+        .update_item_state(tablet, |s| {
+            s.recipes.insert("arm_splint".into(), Some(1));
+        })
+        .unwrap();
+    for (id, n) in [("medical_gauze", 2), ("medical_tape", 25), ("stick", 1)] {
+        world.place_item_by_id(at, id, n).unwrap();
+    }
+    game.replay("+/arm_splint..").unwrap();
+    let report = game.mission.craft_report().unwrap().clone();
+    assert!(report.completed, "{report:?}");
+    assert!(report.recall.as_ref().is_some_and(|r| r.learned));
+    assert_eq!(learned(&game), ["arm_splint"]);
+    let copy = reload(&game);
+    assert_eq!(learned(&copy), ["arm_splint"]);
+    assert_eq!(encode(&copy), encode(&game));
+    refused(
+        &game,
+        &[(
+            "/learned",
+            serde_json::json!(["arm_splint", "pointy_stick"]),
+        )],
+    );
+}
+
 /// The kit repair and the cleaning tool as a player sees them. An imported
 /// survivor with a worn rifle reads what M does, repairs it with one key,
 /// opens the list of the gun from the pipe cleaner and replays the same keys.
@@ -1636,4 +1673,45 @@ fn a_loose_dusty_sight_is_wiped_and_the_game_loads() {
     let mut early = Session::new(game.mission.clone());
     early.replay(".").unwrap();
     assert!(!accepts(&early, report));
+}
+
+/// What: a paused book job shows the `B` hint in the item list, the paused
+/// `Study` report with `B` after an interruption, and the `B` resume line on
+/// the first screen at time 0 in KO and EN at both 56x21 and 80x24. Why:
+/// players must see what work waits and which key continues it. How: start a
+/// `dusty_session` carrying `manual_pistol`, check the `B` hint after pausing
+/// via a nearby hostile, and verify checkpoint reload accepts the paused report.
+#[test]
+fn paused_book_work_shows_hint_report_and_start_line() {
+    let mut game = dusty_session(
+        serde_json::json!(null),
+        serde_json::json!([{"typeid": "manual_pistol"}]),
+    );
+    let book = carried_id(&game, "manual_pistol");
+    // Spawn a hostile in sight so reading stops immediately with a paused report.
+    let at = crt_core::Point {
+        x: game.mission.world.player().x + 2,
+        y: game.mission.world.player().y,
+    };
+    let _ = game.mission.world.spawn_monster(at, "mon_zombie");
+    game.mission
+        .item_work(book, crt_core::crafting::ItemWork::Study)
+        .unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(report.remaining.is_some());
+    assert!(accepts(&game, report));
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("B 계속", "B resume")), "{screen}");
+    });
+    let mut list = Session::new(game.mission.clone());
+    list.replay(&format!(";{book}")).unwrap();
+    for lang in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&list, lang, cols, rows);
+            assert!(
+                screen.contains(lang.text("B 작업 계속", "B resume")),
+                "{screen}"
+            );
+        }
+    }
 }

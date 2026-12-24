@@ -111,6 +111,13 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub fuse: Option<u16>,
+    /// Bangs that a burning pack of firecrackers still has. None: a full pack.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rounds: Option<u8>,
     /// The magazine in an imported gun has no row of its own, so the gun
     /// brings its state along. In play, each has a record for its own id.
     #[serde(
@@ -138,6 +145,13 @@ pub struct NativeItemState {
     /// and keeps packs apart. A body counts its own in [`CorpseState`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub burnt: u32,
+    /// Recipes of the digital files that came on this reader, with the skill
+    /// level of each. Without one the difficulty of the recipe counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recipes: BTreeMap<String, Option<i32>>,
+    /// The types of the digital books that came on this reader.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub books: BTreeSet<String>,
     /// Faults of a gun or gunmod that `GunCondition` cannot hold.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub faults: std::collections::BTreeSet<String>,
@@ -182,6 +196,20 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub radio_channel: Option<RadioChannel>,
+    /// BN keeps damage in thousandths and CRT in whole increments. The
+    /// batch holds the nearest increment, and this is what the exact value
+    /// has beyond it: `damage * 1000 + wear`, at most 999 either way.
+    #[serde(default, skip_serializing_if = "is_zero_wear")]
+    pub wear: i16,
+    /// Whole damage of an imported object that has no row of its own: a
+    /// magazine inside a gun, or the vessel of a liquid. It is only in a
+    /// starting item. The world puts it on the object's batch.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub carried_damage: u32,
+}
+
+fn is_zero_wear(n: &i16) -> bool {
+    *n == 0
 }
 
 /// Active electronic handcuffs state (`HANDCUFFS_X`, `HANDCUFFS_Y`, and
@@ -252,6 +280,13 @@ impl NativeItemState {
         *self == taint
     }
 
+    /// Whether the state has damage that only the rules of exact wear keep.
+    pub(crate) fn carries_wear(&self) -> bool {
+        self.wear != 0
+            || self.carried_damage != 0
+            || self.magazine.as_deref().is_some_and(Self::carries_wear)
+    }
+
     pub(crate) fn tainted(&self) -> bool {
         self.poison != 0 || !self.marks.is_none()
     }
@@ -282,6 +317,7 @@ impl NativeItemState {
     pub fn valid(&self) -> bool {
         *self != Self::default()
             && self.fuse != Some(0)
+            && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)
             && self.vars.keys().all(|name| !name.is_empty())
             && self.toolmods.len() <= Self::MAX_TOOLMODS
             && self
@@ -292,14 +328,23 @@ impl NativeItemState {
                 .chain(self.toolmods.iter().map(|part| &part.vars))
                 .flatten()
                 .map(|(name, value)| name.len() + value.len())
+                .chain(self.recipes.keys().map(|id| id.len() + 12))
+                .chain(self.books.iter().map(String::len))
                 .sum::<usize>()
                 + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
+            && self
+                .recipes
+                .keys()
+                .chain(&self.books)
+                .all(|id| !id.is_empty())
             && self.craft.as_ref().map_or(true, |c| c.valid())
             && self.magazine.as_ref().map_or(true, |m| {
                 m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()
             })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
+            && self.wear.unsigned_abs() < 1000
+            && self.carried_damage <= i32::MAX as u32
             && self.burnt <= i32::MAX as u32
             && (self.burnt == 0 || self.corpse.is_none())
             && self

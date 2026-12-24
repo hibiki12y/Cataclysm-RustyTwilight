@@ -1157,7 +1157,7 @@ impl World<'_> {
         }
     }
 
-    fn kind_of_batch(&self, id: u64) -> Option<crate::Item> {
+    pub(super) fn kind_of_batch(&self, id: u64) -> Option<crate::Item> {
         self.items
             .batches()
             .find(|&(first, _)| first == id)

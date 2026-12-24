@@ -28,7 +28,7 @@ impl ThermalPart {
     pub const ALL: [Self; 11] = [
         Torso, Head, ArmL, ArmR, LegL, LegR, Mouth, HandL, HandR, FootL, FootR,
     ];
-    fn extremity(self) -> bool {
+    pub(in crate::world) fn extremity(self) -> bool {
         matches!(self, Mouth | HandL | HandR | FootL | FootR)
     }
     fn lower(self) -> bool {
@@ -105,7 +105,7 @@ pub struct BodyTemperature {
     pub recovering: bool,
 }
 impl BodyTemperature {
-    fn new(part: ThermalPart) -> Self {
+    pub(in crate::world) fn new(part: ThermalPart) -> Self {
         Self {
             part,
             centi_c: 3700,
@@ -113,6 +113,15 @@ impl BodyTemperature {
             frostbite_timer: 0,
             recovering: false,
         }
+    }
+    /// Whether these values can be those of `part`.
+    pub(in crate::world) fn valid(&self, part: ThermalPart) -> bool {
+        self.part == part
+            && (1500..=5500).contains(&self.centi_c)
+            && self.wetness <= 100
+            && self.frostbite_timer <= 4200
+            && (part.extremity() || self.frostbite_timer == 0)
+            && (!self.recovering || (1..3600).contains(&self.frostbite_timer))
     }
     pub fn cold(self) -> u8 {
         match self.centi_c {
@@ -193,7 +202,10 @@ impl Exposure {
             self.wetness = mean_wetness(parts);
         }
     }
-    pub(super) fn validate_parts(&self, elapsed: u64) -> Result<()> {
+    /// `initial` is the exposure of the world that restores the save. Body
+    /// temperature and frostbite change once a minute, so before the first
+    /// minute they are still the ones that it started with.
+    pub(super) fn validate_parts(&self, elapsed: u64, initial: &Exposure) -> Result<()> {
         let Some(parts) = &self.parts else {
             return Ok(());
         };
@@ -201,15 +213,13 @@ impl Exposure {
             self.body_temp_centi_c == parts[0].centi_c && self.wetness == mean_wetness(parts),
             "inconsistent thermal summary"
         );
-        for (p, part) in parts.iter().zip(ThermalPart::ALL) {
+        let start = initial.parts.as_ref().expect("same temperature model");
+        for ((p, part), start) in parts.iter().zip(ThermalPart::ALL).zip(start) {
             ensure!(
-                p.part == part
-                    && (1500..=5500).contains(&p.centi_c)
-                    && p.wetness <= 100
-                    && p.frostbite_timer <= 4200
-                    && (part.extremity() || p.frostbite_timer == 0)
-                    && (!p.recovering || (1..3600).contains(&p.frostbite_timer))
-                    && (elapsed >= super::MINUTE || p.centi_c == 3700 && p.frostbite_timer == 0),
+                p.valid(part)
+                    && (elapsed >= super::MINUTE
+                        || p.centi_c == start.centi_c
+                            && p.frostbite_timer == start.frostbite_timer),
                 "invalid body part exposure"
             );
         }
@@ -235,7 +245,22 @@ impl World<'_> {
             .ok_or_else(|| anyhow::anyhow!("missing climate"))?;
         e.rules = self.map.catalog().thermal_hash(e.rules)?;
         e.exposure.parts = Some(ThermalPart::ALL.map(BodyTemperature::new));
+        if let Some(parts) = self.imported_climate.take() {
+            self.import_body_climate(parts);
+        }
         Ok(())
+    }
+    /// The body parts of an imported survivor. An import can come before the
+    /// weather or the body temperature rules, so the parts wait for them.
+    pub(in crate::world) fn import_body_climate(&mut self, parts: [BodyTemperature; 11]) {
+        let exposure = self.environment.as_mut().map(|e| &mut e.exposure);
+        match exposure.filter(|e| e.parts.is_some()) {
+            Some(e) => {
+                e.parts = Some(parts);
+                e.summarize_temperature();
+            }
+            None => self.imported_climate = Some(parts),
+        }
     }
     pub fn thermoregulation_enabled(&self) -> bool {
         self.exposure().is_some_and(|e| e.parts.is_some())

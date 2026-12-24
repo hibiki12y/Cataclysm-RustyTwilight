@@ -159,7 +159,11 @@ impl World<'_> {
         for part in &vehicle.parts {
             let d = fleet.data.parts().get(&part.part)?;
             let def = self.map.catalog().item_definition(&d.item)?;
-            mass = mass.saturating_add(def.weight_for(1));
+            // A used turret weighs what its gun holds now.
+            mass = mass.saturating_add(match &part.systems.turret {
+                Some(turret) => self.cargo_dimensions(turret.gun)?.0,
+                None => def.weight_for(1),
+            });
             volume = volume.saturating_add(d.folded_ml);
             if let Some(id) = &part.fuel {
                 let fuel = self.map.catalog().item_definition(id)?;
@@ -180,9 +184,10 @@ impl World<'_> {
                 && self.boarded_vehicle().is_none()
                 && self.nearby(v)
                 && !self.vehicle_has_cables(id)
+                && !v.locked()
                 && !v.engine_on
                 && v.speed == 0
-                && !v.lights_on
+                && !v.shines()
                 && v.cooling_parts.is_empty(),
             "park and leave the vehicle before folding"
         );

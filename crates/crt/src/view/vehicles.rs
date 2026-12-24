@@ -83,6 +83,18 @@ impl Language {
         status
     }
 
+    /// The endings for blood and for a label on a part or a mount.
+    pub(super) fn part_notes(self, blood: u32, label: Option<&str>) -> String {
+        let mut notes = String::new();
+        if blood > 0 {
+            notes.push_str(self.text("  피 묻음", "  bloodstained"));
+        }
+        if let Some(label) = label {
+            notes.push_str(&format!("  {}: {label}", self.text("라벨", "label")));
+        }
+        notes
+    }
+
     /// The watts of each generator, as BN's vehicle screen shows them.
     fn power_sources(self, world: &World, id: u32) -> Option<String> {
         let now = world.vehicle_power_sources(id)?;
@@ -101,12 +113,16 @@ impl Language {
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
-        let engine = if v.engine_on {
+        let engine = if v.locked() {
+            tr("잠김", "Locked")
+        } else if v.alarm() {
+            tr("경보", "ALARM")
+        } else if v.engine_on {
             tr("시동 켬", "Engine on")
         } else {
             tr("시동 끔", "Engine off")
         };
-        let lights = if v.lights_on {
+        let lights = if v.shines() {
             tr("조명 켬", "Lit")
         } else {
             tr("조명 끔", "Dark")
@@ -125,13 +141,28 @@ impl Language {
         } else {
             "   "
         };
-        format!(
+        let mut line = format!(
             "{wheels}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
             arrow(v.facing),
             v.speed,
             v.charge(),
             world.vehicle_capacity(v.id).unwrap_or_default()
-        )
+        );
+        if world.cruise_enabled() {
+            use crt_core::vehicles::AutopilotMode;
+            if let Some(target) = world.vehicle_cruise(v.id) {
+                line.push_str(&format!(" {} {target:+}", tr("순항", "Cruise")));
+            }
+            match world.vehicle_autopilot_mode(v.id) {
+                AutopilotMode::Follow => line.push_str(&format!(" {}", tr("추적", "Follow"))),
+                AutopilotMode::Patrol => line.push_str(&format!(" {}", tr("순찰", "Patrol"))),
+                AutopilotMode::Off => {}
+            }
+            if world.vehicle_remote_controlled(v.id) {
+                line.push_str(&format!(" {}", tr("원격", "Remote")));
+            }
+        }
+        line
     }
 }
 
@@ -223,6 +254,21 @@ impl View {
                         arrow(v.facing),
                         v.speed
                     ),
+                    width,
+                ));
+            }
+            if let Some(start) = report.ignition {
+                use crt_core::vehicles::Start;
+                let text = match start {
+                    Start::Started => tr("시동 걸림", "Engine started"),
+                    Start::Partly => tr("일부 엔진만 시동", "Only some engines started"),
+                    Start::NoPower => tr("배터리 부족, 시동 실패", "Battery too weak to start"),
+                    Start::Grinding => tr("엔진이 헛돌아 시동 실패", "Engine grinds, no start"),
+                    Start::Fault => tr("엔진 결함, 시동 실패", "Engine fault, no start"),
+                    Start::Interrupted => tr("시동이 중단됨", "Start interrupted"),
+                };
+                return Some(fit_name(
+                    &format!("{key}{text}   {time}s   {} kJ", v.charge()),
                     width,
                 ));
             }
@@ -491,10 +537,17 @@ impl View {
                             )
                         }),
                     ),
-                    line(tr(
-                        "W/S 가속·후진   A/D 회전   . 관성 주행",
-                        "W/S accelerate/reverse   A/D turn   . coast",
-                    )),
+                    line(if v.locked() {
+                        tr(
+                            "잠김: ' 작업 메뉴에서 점화선을 직결하세요",
+                            "Locked: hotwire it from the work menu (')",
+                        )
+                    } else {
+                        tr(
+                            "W/S 가속·후진   A/D 회전   . 관성 주행",
+                            "W/S accelerate/reverse   A/D turn   . coast",
+                        )
+                    }),
                     line(tr(
                         "5 제동   정차 후에만 차량 작업 가능",
                         "5 brake   Stop before working on the vehicle.",
@@ -763,7 +816,13 @@ impl View {
             } else if menu.input.work() {
                 for (i, part) in v.parts.iter().enumerate().skip(start).take(page) {
                     let [x, y] = part.offset;
-                    row(i, format!("({x},{y})  HP {}   {}", part.hp, part.part));
+                    let notes = self
+                        .language
+                        .part_notes(part.systems.blood(), part.systems.label());
+                    row(
+                        i,
+                        format!("({x},{y})  HP {}   {}{notes}", part.hp, part.part),
+                    );
                 }
             } else {
                 let items = menu.items(world, v);

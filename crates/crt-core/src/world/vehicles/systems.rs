@@ -21,17 +21,49 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::turrets::ROW,
     super::generators::ROW,
     WRECK,
     DOORS,
     super::noise::NOISE,
+    super::ignition::IGNITION,
     super::seats::COAST,
+    super::autopilot::ROW,
+    STOWAWAYS,
+    super::lamps::LIT,
+    super::stains::BLOOD,
+    super::labels::LABEL,
     super::loot::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
     tests::DRILL,
 ];
+
+/// Monsters on the mounts ride along. Their rules are in `nudge`.
+const STOWAWAYS: System = System {
+    name: "stowaways",
+    wave: gates::COMBAT_MONSTER_VEHICLES,
+    reads: &["weight_modifier", "cargo_weight_modifier"],
+    depart: |world, v, _| {
+        world.note_stowaways(v);
+        Ok(())
+    },
+    step: |world, v, _, step| {
+        // The monsters stay on the map that the vehicle leaves.
+        if step == Step::Crossing {
+            world.forget_stowaways();
+        } else {
+            world.carry_stowaways(v);
+        }
+        Ok(())
+    },
+    arrive: |world, _, _| {
+        world.forget_stowaways();
+        Ok(())
+    },
+    ..System::NONE
+};
 
 /// Doors and curtains. Their rules are in `access`.
 const DOORS: System = System {
@@ -67,6 +99,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) noise: Option<super::noise::Backfire>,
+    /// Lock, car alarm and start/disarm roll counter.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) ignition: Option<super::ignition::Ignition>,
     /// The vehicle rolls and nobody drives it.
     #[serde(
         default,
@@ -74,6 +113,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) coast: Option<super::seats::Coast>,
+    /// Cruise control, autopilot and remote control.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) autopilot: Option<super::autopilot::Autopilot>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -86,6 +132,9 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    /// The gun of a turret that was used, and its chosen liquid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) turret: Option<super::turrets::TurretState>,
     /// A door or curtain that stands open. Closed parts are left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
@@ -96,6 +145,24 @@ pub struct PartSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) noise: Option<super::noise::Playing>,
+    /// A lamp that shines by itself, whatever the light switch of the vehicle
+    /// says.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) lit: Option<super::lamps::Current>,
+    /// Stains, in BN units.
+    #[serde(default, skip_serializing_if = "unstained")]
+    pub(in crate::world) blood: u32,
+    /// What somebody wrote on this mount.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(in crate::world) label: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "super::generators::Generator::is_empty"
@@ -122,9 +189,23 @@ impl PartSystems {
         self.open
     }
 
-    pub(super) fn set_open(&mut self, open: bool) {
+    /// How bloody this part is.
+    pub fn blood(&self) -> u32 {
+        self.blood
+    }
+
+    /// The text written on the mount, if this part holds it.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    pub(in crate::world) fn set_open(&mut self, open: bool) {
         self.open = open;
     }
+}
+
+fn unstained(blood: &u32) -> bool {
+    *blood == 0
 }
 
 /// One row of the table. The defaults in [`System::NONE`] do nothing.

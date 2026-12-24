@@ -269,6 +269,32 @@ impl World<'_> {
         Ok(report)
     }
 
+    /// Go on with the work that was running when BN saved. It takes no time.
+    /// The item stays an item on a refusal, which changes nothing. Ok(false):
+    /// no such item is in reach, or time has passed already.
+    pub fn start_imported_craft(
+        &mut self,
+        recipes: &RecipeCatalog,
+        work: &UnfinishedCraft,
+    ) -> Result<bool, ResumeDenial> {
+        if self.elapsed_moves != 0 || !self.in_wave(gates::B_CRAFT_IN_PROGRESS_IMPORT) {
+            return Ok(false);
+        }
+        // Equal items are interchangeable, so no BN number has to be kept.
+        let same = |id: &u64| {
+            let state = self.item_state(*id);
+            state.and_then(|s| s.craft.as_deref()) == Some(work)
+                && self.reachable_craft(*id).is_ok()
+        };
+        let Some(id) = self.instances().map(|it| it.id).filter(same).min() else {
+            return Ok(false);
+        };
+        let mut next = self.clone();
+        next.open_item(recipes, id)?;
+        *self = next;
+        Ok(true)
+    }
+
     /// Put the ingredients of an unfinished item on the floor and remove it.
     /// Liquids are lost. BN keeps the item; this is a rule of CRT, the same
     /// as for an abandoned job. It costs no time.

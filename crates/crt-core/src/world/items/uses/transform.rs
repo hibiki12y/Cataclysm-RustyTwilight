@@ -51,6 +51,12 @@ impl<'a> World<'a> {
         if rule.set_timer || rule.countdown > 0 {
             return Some(ToolEffect::Timer);
         }
+        if rule.active {
+            let data = self.map.catalog();
+            if data.thrown_tool(to).is_some() {
+                return (!self.incendiaries_enabled()).then_some(ToolEffect::Fire);
+            }
+        }
         let def = self.item_definition(to).filter(|_| rule.active)?;
         if !is_tool(def) {
             return None;
@@ -241,21 +247,51 @@ impl<'a> World<'a> {
         let was = self.items.native.get(id).and_then(|s| s.running);
         let was = was.map(|used| (used, def.power_draw));
         next.convert(id, to, rule).ok_or(UseDenial::KeepsState)?;
-        if next.active_tools_enabled() {
+        let lit_fuse = self
+            .incendiaries_enabled()
+            .then(|| {
+                self.map
+                    .catalog()
+                    .lit_preview(to)
+                    .and(self.map.catalog().fresh_fuse(to))
+            })
+            .flatten();
+        if let Some(fuse) = lit_fuse {
+            next.arm_item_fuse(id, fuse);
+        } else if next.active_tools_enabled() {
             let holder = power.map(|(holder, _)| holder);
             next.switch_tool(id, rule.active, holder, was)
                 .ok_or(UseDenial::Empty)?;
         }
+        self.finish_change(next, id, to, rule.active || was.is_none(), false)
+    }
+
+    fn finish_change(
+        &self,
+        mut next: World<'a>,
+        id: u64,
+        to: Item,
+        check_room: bool,
+        allow_unwield: bool,
+    ) -> Result<World<'a>, UseDenial> {
+        let worn = self.worn_armor_ids().any(|it| it == id);
+        let wielded = self.weapon_instance() == Some(id);
         if worn {
             next.dress_again().ok_or(UseDenial::Equipped)?;
         }
         if wielded {
             if next.weapon_stats(to).is_none() {
-                return Err(UseDenial::Equipped);
-            }
-            let selected = next.items.attack.as_deref();
-            if selected.is_some_and(|key| !next.weapon_attacks().any(|a| a.id == key)) {
-                next.items.attack = None;
+                if allow_unwield {
+                    next.items.weapon = None;
+                    next.items.attack = None;
+                } else {
+                    return Err(UseDenial::Equipped);
+                }
+            } else {
+                let selected = next.items.attack.as_deref();
+                if selected.is_some_and(|key| !next.weapon_attacks().any(|a| a.id == key)) {
+                    next.items.attack = None;
+                }
             }
         }
         next.check_item(id).map_err(|_| UseDenial::KeepsState)?;
@@ -263,7 +299,7 @@ impl<'a> World<'a> {
         // BN drops things until the rest fits. Here the player decides.
         // Switching a running tool off must always work.
         if self.limited_inventory()
-            && (rule.active || was.is_none())
+            && check_room
             && after.volume_ml > after.storage_ml
             && after.volume_ml - after.storage_ml
                 > before.volume_ml.saturating_sub(before.storage_ml)
@@ -271,6 +307,70 @@ impl<'a> World<'a> {
             return Err(UseDenial::NoRoom);
         }
         Ok(next)
+    }
+
+    fn arm_item_fuse(&mut self, id: u64, fuse: u16) {
+        if let Some(batch) = self.items.batches.get_mut(&id) {
+            batch.stored_charges = None;
+        }
+        let mut state = self.item_state(id).cloned().unwrap_or_default();
+        state.running = None;
+        state.fuse = Some(fuse);
+        self.items.native.insert(id, state);
+        self.tend_fuses();
+    }
+
+    /// Turn an item into its lit type and burn its fuse from now on.
+    #[allow(dead_code)]
+    pub(in crate::world) fn light_item(&mut self, id: u64, lit: Item) -> Option<()> {
+        let fuse = self.map.catalog().fresh_fuse(lit)?;
+        self.convert_type(id, lit, None, None)?;
+        if self.weapon_instance() == Some(id) && self.weapon_stats(lit).is_none() {
+            self.items.weapon = None;
+            self.items.attack = None;
+        }
+        self.arm_item_fuse(id, fuse);
+        Some(())
+    }
+
+    pub(super) fn light_firecracker(
+        &self,
+        id: u64,
+        lit: Item,
+        spend_fire: bool,
+    ) -> Result<World<'a>, UseDenial> {
+        if self.oxygen().is_some() {
+            return Err(UseDenial::Underwater);
+        }
+        if self.conjured_seconds(id).is_some() {
+            return Err(UseDenial::Conjured);
+        }
+        let mut next = self.clone();
+        if spend_fire {
+            if !next.take_fire(1) {
+                return Err(UseDenial::NoFire);
+            }
+        } else if !self.clone().take_fire(1) {
+            return Err(UseDenial::NoFire);
+        }
+        let fuse = self
+            .map
+            .catalog()
+            .fresh_fuse(lit)
+            .ok_or(UseDenial::KeepsState)?;
+        next.convert_type(id, lit, None, None)
+            .ok_or(UseDenial::KeepsState)?;
+        next.arm_item_fuse(id, fuse);
+        self.finish_change(next, id, lit, true, true)
+    }
+
+    pub(super) fn smash_molotov(&self, id: u64) -> World<'a> {
+        let mut next = self.clone();
+        next.dismiss_item(id);
+        let at = next.player;
+        let now = next.elapsed_moves;
+        next.set_off(crate::catalog::ThrownTool::Molotov, at, now);
+        next
     }
 
     /// iuse_transform::can_use: every quality must be on the survivor or
@@ -301,19 +401,31 @@ impl<'a> World<'a> {
     /// item::convert. Everything else of the item belongs to its id.
     /// None if the world has no room for one more item of the type.
     fn convert(&mut self, id: u64, to: Item, rule: &Transform) -> Option<()> {
+        self.convert_type(id, to, rule.target_ammo.as_deref(), rule.target_charges)
+    }
+
+    /// Change the type of `id` in place (works for carried and ground items).
+    fn convert_type(
+        &mut self,
+        id: u64,
+        to: Item,
+        target_ammo: Option<&str>,
+        target_charges: Option<u32>,
+    ) -> Option<()> {
         let data = self.map.catalog();
         let level = self.tool_charges(id).unwrap_or(0);
         let fitted = self.fitted_kind(to, self.toolmods(id));
         let capacity = fitted.map_or(0, |tool| tool.capacity);
-        let ammo = rule.target_ammo.as_deref().and_then(|a| data.item_kind(a));
+        let ammo = target_ammo.and_then(|a| data.item_kind(a));
         let batch = self.items.isolate(id);
+        let carried = batch.position.is_none();
         let from = std::mem::replace(&mut batch.kind, to);
-        batch.stored_charges = match (ammo, rule.target_charges) {
+        batch.stored_charges = match (ammo, target_charges) {
             (None, Some(charges)) => Some(charges),
             _ => Some(level.min(capacity)),
         }
         .filter(|_| capacity > 0);
-        if let (Some(ammo), Some(rounds)) = (ammo, rule.target_charges) {
+        if let (Some(ammo), Some(rounds)) = (ammo, target_charges) {
             // A count above the capacity fails the check of the finished item.
             let rounds = u16::try_from(rounds).unwrap_or(u16::MAX);
             self.items.ammo.loads.remove(&id);
@@ -327,13 +439,17 @@ impl<'a> World<'a> {
         let limit = self.quantity_limit();
         let old = self.items.quantities.get_mut(&from).expect("live item");
         old.total -= 1;
-        old.carried -= 1;
+        if carried {
+            old.carried -= 1;
+        }
         self.items.add_total(to, 1, limit)?;
-        self.items
-            .quantities
-            .get_mut(&to)
-            .expect("reserved kind")
-            .carried += 1;
+        if carried {
+            self.items
+                .quantities
+                .get_mut(&to)
+                .expect("reserved kind")
+                .carried += 1;
+        }
         // A half finished repair was work on the old type.
         if let Some(workshop) = &mut self.items.workshop {
             workshop.forget(id);

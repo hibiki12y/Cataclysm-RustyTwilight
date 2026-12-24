@@ -241,6 +241,8 @@ pub struct MonsterDefinition {
     pub(crate) traits: traits::MonsterTraits,
     #[serde(skip)]
     pub tactics: super::Tactics,
+    #[serde(skip)]
+    pub(crate) blows: contact::BlowTraits,
     /// Only the new monster movement reads these.
     #[serde(skip)]
     pub(crate) path: PathSettings,
@@ -314,6 +316,7 @@ impl MonsterDefinition {
             scents_tracked: BTreeSet::new(),
             scents_ignored: BTreeSet::new(),
             traits: Default::default(),
+            blows: Default::default(),
             tactics: super::Tactics::default(),
             path: Default::default(),
             #[cfg(feature = "lua")]
@@ -433,6 +436,7 @@ impl MonsterDefinition {
         self.tactics.apply(record)?;
         self.tactics.declare(record);
         self.traits.apply(record)?;
+        self.blows.apply(record);
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);
         self.life.apply(record)?;

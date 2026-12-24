@@ -511,6 +511,8 @@ impl World<'_> {
     pub(super) fn release_resident_gear(&mut self, id: u32) {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
+        npc.features.orders = None;
+        npc.features.kit = None;
         npc.features.bile = None;
         npc.features.combat = None;
         npc.features.fetched = None;

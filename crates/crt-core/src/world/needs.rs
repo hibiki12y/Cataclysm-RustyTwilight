@@ -130,6 +130,10 @@ impl Needs {
         }
     }
 
+    pub(super) fn rolls(&mut self) -> &mut Random {
+        &mut self.rolls
+    }
+
     /// A resident has no traits and does not sleep by these rules.
     pub(super) fn validate(&self, hp: u16) -> Result<()> {
         ensure!(
@@ -145,6 +149,17 @@ impl Needs {
         disease: bool,
         parasites: bool,
         elapsed: u64,
+    ) -> Result<()> {
+        self.validate_patient_with(hp, disease, parasites, elapsed, false)
+    }
+
+    pub(super) fn validate_patient_with(
+        &self,
+        hp: u16,
+        disease: bool,
+        parasites: bool,
+        elapsed: u64,
+        drug_overdose: bool,
     ) -> Result<()> {
         ensure!(
             self.infestation.is_some() == parasites
@@ -173,10 +188,9 @@ impl Needs {
             "invalid survival needs"
         );
         if let Some(death) = self.death {
-            ensure!(
-                hp == 0 && self.fatal() == Some(death),
-                "invalid cause of death"
-            );
+            let valid =
+                self.fatal() == Some(death) || death == NeedDeath::Overdose && drug_overdose;
+            ensure!(hp == 0 && valid, "invalid cause of death");
         }
         Ok(())
     }
@@ -273,6 +287,10 @@ impl Needs {
         self.rolls.below(n) == 0
     }
 
+    pub(super) fn below_roll(&mut self, n: u64) -> u64 {
+        self.rolls.below(n)
+    }
+
     /// `x_in_y` with a chance in millionths.
     pub(super) fn chance(&mut self, ppm: u32) -> bool {
         self.rolls.below(1_000_000) < u64::from(ppm)
@@ -300,14 +318,16 @@ impl Needs {
         }
     }
 
-    /// Returns whether the tick was sleep.
+    /// Returns whether the tick was sleep. `asleep: None` uses the old
+    /// implicit rule (`fatigue >= 192`).
     pub(super) fn settle_tick(
         &mut self,
         rates: NeedsRates,
         food: &mut u32,
         water: &mut u32,
+        asleep: Option<bool>,
     ) -> bool {
-        let slept = self.fatigue >= 192;
+        let slept = asleep.unwrap_or(self.fatigue >= 192);
         self.sleeping = slept;
         if self.hunger >= 250 {
             let meal = (*food).min(self.hunger as u32).min(500);
@@ -443,9 +463,12 @@ impl World<'_> {
             return moves;
         }
         let period = if self.sleep_slices()
+            || self.smoking().is_some()
             || self.needs().is_some_and(Needs::needs_symptom_checks)
             || self.fungal_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
             || self.timed_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
+            || self.in_wave(super::gates::SM_DRUGS)
+                && self.needs().is_some_and(|n| n.stimulant != 0)
         {
             MOVES_PER_TURN
         } else {
@@ -468,7 +491,9 @@ impl World<'_> {
                             || self.ranged_report().is_some())
                     || n.thirst >= 600
                     || n.stored_kcal <= DAY_KCAL
-                    || (n.fatigue == 0 && self.elapsed_moves % u64::from(TICK) == 0))
+                    || (n.fatigue == 0
+                        && self.elapsed_moves % u64::from(TICK) == 0
+                        && !self.is_hibernating()))
         })
     }
 
@@ -567,6 +592,7 @@ impl World<'_> {
         rates.hunger *= (1. + e.metabolism_modifier).max(0.);
         rates.thirst *= (1. + e.thirst_modifier).max(0.);
         rates.fatigue *= (1. + e.fatigue_modifier).max(0.);
+        self.hibernation_rates(&mut rates);
         if slow_thirst {
             rates.thirst *= 0.7;
         }
@@ -604,6 +630,13 @@ impl World<'_> {
         };
         for tick in before + 1..=before + ticks {
             let elapsed = tick * 300;
+            if self.drug_overdose() {
+                if let Some(state) = &mut self.needs {
+                    state.death = Some(NeedDeath::Overdose);
+                }
+                self.die_from_needs();
+                break;
+            }
             let slumber = Slumber {
                 new,
                 bedding,

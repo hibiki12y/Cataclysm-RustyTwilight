@@ -19,6 +19,7 @@ use anyhow::Result;
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
 const REQUEST_STREAM: u64 = 0x7665_685f_7265_7175;
 const REACTOR_STREAM: u64 = 0x7665_685f_7265_6163;
+const CRASH_STREAM: u64 = 0x7665_685f_6372_6173;
 const CART: &str = "shopping_cart";
 
 /// A `place_vehicles` entry of a section after the rolls of the section loop.
@@ -28,6 +29,7 @@ pub(super) struct Request {
     pub facing: Direction,
     pub fuel: u8,
     pub wear: u16,
+    pub status: i64,
 }
 
 /// How an attempt to put a vehicle down ended.
@@ -121,6 +123,7 @@ impl World<'_> {
                     continue;
                 };
                 let mut v = Draft::of(v, &data, self.map.catalog());
+                v.status = Some(request.status);
                 for i in 0..v.vehicle.parts.len() {
                     let part = &v.vehicle.parts[i];
                     let durability = data.parts()[&part.part].durability;
@@ -146,19 +149,35 @@ impl World<'_> {
                 self.settle_note(*at, note, seed, &mut lot)?;
             }
         }
+        if self.in_wave(crate::world::gates::W_EXTRAS_WRECKS) {
+            self.crash_wrecks(&mut lot, &notes, &data);
+        }
         made.clear();
+        let mut cond_locks = Vec::new();
+        let mut req_locks = Vec::new();
         let refrigeration = self.vehicle_refrigeration_enabled();
         let fleet = self.fleet.as_mut().expect("enabled");
         for draft in lot {
             let held = draft.held.clone();
+            let locked = draft.locked;
+            let status = draft.status;
             let mut v = draft.finish();
             if refrigeration {
                 v.cargo_parts = held;
             }
             v.id = fleet.state.vehicles.len() as u32 + 1;
             made.push(v.id);
+            if locked == Some(true) {
+                cond_locks.push(v.id);
+            } else if let Some(status) = status {
+                req_locks.push((v.id, status));
+            }
             fleet.state.vehicles.push(v);
         }
+        for id in cond_locks {
+            self.apply_condition_lock(id, true);
+        }
+        self.lock_vehicles(&req_locks, seed);
         self.refresh_vehicle_sight();
         self.refresh_senses();
         Ok(())
@@ -197,6 +216,7 @@ impl World<'_> {
         let items = self.map.catalog();
         let mut v = Draft::of(v, &data, items);
         condition.apply(&mut v, &data, items, &mut rolls);
+        v.locked = Some(condition.locked);
         if self.generators_enabled() {
             // Its own stream, so that the rest of the vehicle stays as it was.
             let mut rolls = Random(note.seed ^ REACTOR_STREAM);
@@ -223,6 +243,56 @@ impl World<'_> {
         let loot = self.load_vehicle(&v.vehicle, seed, twin)?;
         (v.vehicle.cargo, v.held) = loot.into_iter().unzip();
         Ok(())
+    }
+
+    /// Empty the seats that crew zombies took and smash crashed hulls after
+    /// vehicle loot has been placed (so intact compartments keep their items).
+    fn crash_wrecks(
+        &mut self,
+        lot: &mut [Draft],
+        notes: &[(Point, VehicleNote)],
+        data: &VehicleCatalog,
+    ) {
+        for (at, note) in notes {
+            let Some(crash) = note.crash.as_ref() else {
+                continue;
+            };
+            let Some(draft) = lot
+                .iter_mut()
+                .find(|d| d.vehicle.origin == *at && d.vehicle.prototype == note.vehicle)
+            else {
+                continue;
+            };
+            let mut dropped = Vec::new();
+            let mut kept_cargo = Vec::new();
+            let mut kept_held = Vec::new();
+            for (id, part) in draft.vehicle.cargo.drain(..).zip(draft.held.drain(..)) {
+                let offset = draft.vehicle.parts[part].offset;
+                if crash.emptied.contains(&offset) {
+                    dropped.push(id);
+                } else {
+                    kept_cargo.push(id);
+                    kept_held.push(part);
+                }
+            }
+            draft.vehicle.cargo = kept_cargo;
+            draft.held = kept_held;
+            if !dropped.is_empty() {
+                self.discard_cargo(&dropped);
+            }
+            let mut rolls = Random(note.seed ^ CRASH_STREAM);
+            wreck::smash_at(draft, data, crash, &mut rolls);
+            for part in &mut draft.vehicle.parts {
+                if part.hp == 0 {
+                    part.charges = 0;
+                    part.liquid = None;
+                }
+            }
+            let spilled = std::mem::take(&mut draft.spilled);
+            if !spilled.is_empty() {
+                self.spill_cargo(spilled);
+            }
+        }
     }
 
     /// Put what fell off a vehicle on the ground, or near it where it cannot lie.

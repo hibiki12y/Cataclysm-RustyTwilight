@@ -106,6 +106,47 @@ impl Monster<'_> {
             || self.summon.as_ref().is_some_and(|s| s.friendly())
     }
 
+    /// The conditions that decide attitude before consulting the faction relation
+    /// and mood table.
+    fn fixed_attitude(&self) -> Option<MonsterAttitude> {
+        if self.timers.friendly_until.is_some() {
+            return Some(MonsterAttitude::Friend);
+        }
+        if self.hub_turret && self.kind.id() == "mon_robofac_turret_light" {
+            return Some(if self.hp < self.stats.hp {
+                MonsterAttitude::Attack
+            } else {
+                MonsterAttitude::Friend
+            });
+        }
+        if self.pledged() {
+            return Some(MonsterAttitude::Friend);
+        }
+        // A monster that has just attacked keeps away. A friend stays a friend.
+        if self.retreat_until().is_some() && !self.bn_friendly() {
+            return Some(MonsterAttitude::Flee);
+        }
+        // Permanent hostile summons must not inherit a neutral base faction.
+        if self.summon_until() == Some(u64::MAX) {
+            return Some(MonsterAttitude::Attack);
+        }
+        #[cfg(feature = "lua")]
+        match (self.kind.id(), self.lua_value("lua_ai_mode")) {
+            ("mon_lua_ai_debug", Some("ignore")) => return Some(MonsterAttitude::Ignore),
+            ("mon_lua_ai_debug", Some("follow")) => return Some(MonsterAttitude::Follow),
+            ("mon_lua_ai_debug", Some("attack")) => return Some(MonsterAttitude::Attack),
+            ("mon_lua_dancer", _) if self.timers.lua.is_some() => {
+                return Some(if self.lua_value("lua_dance_angry") == Some("1") {
+                    MonsterAttitude::Attack
+                } else {
+                    MonsterAttitude::Ignore
+                })
+            }
+            _ => (),
+        }
+        None
+    }
+
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
         self.attitude_with_attention(player, false)
@@ -116,40 +157,8 @@ impl Monster<'_> {
         player: Point,
         attention: bool,
     ) -> MonsterAttitude {
-        if self.timers.friendly_until.is_some() {
-            return MonsterAttitude::Friend;
-        }
-        if self.hub_turret && self.kind.id() == "mon_robofac_turret_light" {
-            return if self.hp < self.stats.hp {
-                MonsterAttitude::Attack
-            } else {
-                MonsterAttitude::Friend
-            };
-        }
-        if self.pledged() {
-            return MonsterAttitude::Friend;
-        }
-        // A monster that has just attacked keeps away. A friend stays a friend.
-        if self.retreat_until().is_some() && !self.bn_friendly() {
-            return MonsterAttitude::Flee;
-        }
-        // Permanent hostile summons must not inherit a neutral base faction.
-        if self.summon_until() == Some(u64::MAX) {
-            return MonsterAttitude::Attack;
-        }
-        #[cfg(feature = "lua")]
-        match (self.kind.id(), self.lua_value("lua_ai_mode")) {
-            ("mon_lua_ai_debug", Some("ignore")) => return MonsterAttitude::Ignore,
-            ("mon_lua_ai_debug", Some("follow")) => return MonsterAttitude::Follow,
-            ("mon_lua_ai_debug", Some("attack")) => return MonsterAttitude::Attack,
-            ("mon_lua_dancer", _) if self.timers.lua.is_some() => {
-                return if self.lua_value("lua_dance_angry") == Some("1") {
-                    MonsterAttitude::Attack
-                } else {
-                    MonsterAttitude::Ignore
-                }
-            }
-            _ => (),
+        if let Some(fixed) = self.fixed_attitude() {
+            return fixed;
         }
         self.definition.map_or(MonsterAttitude::Attack, |def| {
             let distance = player
@@ -161,6 +170,36 @@ impl Monster<'_> {
             }
             // A card swipe or payment changes only the friendly flag.
             def.reaction_with_mood(self.hp, distance, self.mood())
+        })
+    }
+
+    /// Attitude toward a person of `faction` standing on `at`.
+    pub(in crate::world) fn attitude_to_person(
+        &self,
+        at: Point,
+        faction: &str,
+        relation: crate::FactionRelation,
+    ) -> MonsterAttitude {
+        if let Some(fixed) = self.fixed_attitude() {
+            return fixed;
+        }
+        self.definition.map_or(MonsterAttitude::Attack, |def| {
+            let mood = self.mood();
+            if mood.friendly {
+                return MonsterAttitude::Friend;
+            }
+            let distance =
+                at.x.abs_diff(self.position.x)
+                    .max(at.y.abs_diff(self.position.y));
+            if super::mood::nether_attack(def, false) {
+                return MonsterAttitude::Attack;
+            }
+            let remembered = if faction == "player" {
+                mood.player_anger
+            } else {
+                self.anger_towards(faction)
+            };
+            def.reaction_to(relation, remembered, self.hp, distance, mood)
         })
     }
 

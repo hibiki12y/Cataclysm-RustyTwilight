@@ -10,6 +10,7 @@ mod utilities;
 pub use deployment::{TrapBlock, TrapChoice};
 mod save;
 mod wheels;
+pub(super) use anomalies::{Reshaped, SHADOW, SHADOW_SNAKE};
 pub use wheels::WheelHit;
 #[cfg(test)]
 mod tests;
@@ -230,6 +231,10 @@ impl<'a> World<'a> {
 
     pub fn trap_event(&self) -> Option<&TrapEvent> {
         self.traps.as_ref()?.last.as_ref()
+    }
+
+    pub(super) fn trap_comfort_at(&self, at: Point) -> Option<i16> {
+        Some(self.trap_area()?.active(&self.map, at)?.comfort)
     }
 
     fn trap_area(&self) -> Option<&Area> {

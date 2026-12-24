@@ -72,7 +72,7 @@ impl Dormant {
     /// The seconds that are left `now` seconds after the save, or nothing
     /// when the effect is over. A permanent effect has no time. As in BN an
     /// effect still acts in the second in which its time runs out.
-    fn left(&self, now: u64) -> Option<Option<u32>> {
+    pub(in crate::world) fn left(&self, now: u64) -> Option<Option<u32>> {
         if self.permanent {
             return Some(None);
         }

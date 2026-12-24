@@ -295,8 +295,13 @@ mod tests {
             items: Budget::new(ImportLimit::WorldItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
+            parts: Inventory::part_room(),
             owner: None,
             shooting,
+            carriers_enabled: false,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let mut stock = BTreeMap::new();
         let health = profile::health(

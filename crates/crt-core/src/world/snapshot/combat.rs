@@ -9,7 +9,11 @@ use super::super::{
     combat::CombatState, items::snapshot::resolve, ranged::RangedState, ArmorDamage, AttackReport,
     CombatReport, Combatant, World,
 };
-use crate::{gates::COMBAT_LINE_OF_FIRE, random::Random, ZombieKind, MOVES_PER_TURN};
+use crate::{
+    gates::{self, COMBAT_LINE_OF_FIRE},
+    random::Random,
+    ZombieKind, MOVES_PER_TURN,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -437,7 +441,9 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
                     && attack.source == AttackSource::Projectile
                     && attack.trajectory.is_some()
         }
-        (Monster(_), Vehicle(_)) => shot && attack.part.is_none(),
+        (Monster(_), Vehicle(_)) => {
+            attack.part.is_none() && (shot || blow && world.in_wave(gates::COMBAT_MONSTER_VEHICLES))
+        }
         (Resident(_), Resident(_) | Vehicle(_)) | (Player, Vehicle(_)) | (Vehicle(_), _) => false,
     }
 }
@@ -773,6 +779,15 @@ pub(super) fn validate_ranged(
         let report_ok = match &state.report {
             None => event.fired == 0,
             Some(report) if report.path.is_empty() && report.explosion_radius > 0 => true,
+            Some(report)
+                if report.path.is_empty()
+                    && report.explosion_radius == 0
+                    && report.pellets > 0
+                    && resolve(data, &report.projectile)
+                        .is_ok_and(|item| data.thrown_tool(item).is_some()) =>
+            {
+                true
+            }
             Some(report) => {
                 report.thrown.is_none()
                     && report.burst.as_ref().map_or(
@@ -802,6 +817,16 @@ pub(super) fn validate_ranged(
     }
     if let Some(report) = &state.report {
         let ammo = resolve(data, &report.projectile)?;
+        ensure!(
+            report.turrets.is_empty()
+                || w.turrets_enabled()
+                    && report.burst.is_none()
+                    && report.thrown.is_none()
+                    && report.turrets.iter().all(|t| t.fired <= t.requested
+                        && t.hits <= t.fired
+                        && w.vehicle(t.vehicle).is_some_and(|v| t.part < v.parts.len())),
+            "invalid turret report"
+        );
         if let Some(burst) = &report.burst {
             let gun = w.firing_gun(burst.weapon).context("missing burst weapon")?;
             let load = w.wielded_ranged().context("invalid burst load")?;

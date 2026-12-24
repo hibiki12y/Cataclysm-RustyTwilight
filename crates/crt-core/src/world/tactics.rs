@@ -55,6 +55,13 @@ pub(super) struct Timers {
     holding_until: u64,
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) sap_until: u64,
+    /// What a goo pit or a glowing trap left on the monster.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) goo: Option<super::traps::Reshaped>,
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) burning_until: u64,
     #[cfg(feature = "lua")]
@@ -200,6 +207,10 @@ pub(super) struct Timers {
     /// countdowns stood still for them.
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) held: u64,
+    /// On the world clock: the player attacked this creature or it attacked
+    /// the player or an ally before this moment (BN `hit_by_player`).
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) struck_until: u64,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -226,6 +237,13 @@ impl Timers {
         }
     }
 
+    pub(in crate::world) fn holding_until(&self) -> u64 {
+        self.holding_until
+    }
+    pub(in crate::world) fn set_holding_until(&mut self, until: u64) {
+        self.holding_until = until;
+    }
+
     /// Move every end that was still to come at `caught` by the `by` moves
     /// that the creature spent inside a carrier, where BN's countdowns stand
     /// still. Dates, such as those of milk and births, go on.
@@ -246,6 +264,7 @@ impl Timers {
             &mut self.sap_until,
             &mut self.stunned_until,
             &mut self.down_until,
+            &mut self.struck_until,
         ]
         .into_iter()
         .for_each(shift);
@@ -277,7 +296,6 @@ impl Timers {
         self.state.postpone(caught, by);
         self.held = self.held.saturating_add(by);
     }
-
     pub(super) fn release_grip(&mut self) {
         self.holding_until = 0;
     }
@@ -317,6 +335,7 @@ impl Timers {
             && self.sap_until <= now
             && self.burning_until <= now
             && self.down_until <= now
+            && self.struck_until <= now
             && self.ready.values().all(|deadline| *deadline <= now)
     }
 
@@ -413,6 +432,13 @@ pub(super) struct TacticsState {
         skip_serializing_if = "Option::is_none"
     )]
     trait_rules: Option<u64>,
+    /// The blow values of the species, of games with the contact rules.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) contact_rules: Option<u64>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -482,6 +508,7 @@ impl<'a> World<'a> {
         };
         self.tactics = Some(TacticsState {
             trait_rules,
+            contact_rules: None,
             rules: self.map.catalog().tactics_hash()?,
             advanced: None,
             effects: None,
@@ -535,6 +562,21 @@ impl<'a> World<'a> {
 
     pub fn monster_tactics_enabled(&self) -> bool {
         self.tactics.is_some()
+    }
+
+    pub(in crate::world) fn mark_struck(&mut self, index: usize) {
+        if self.in_wave(gates::NPC_ORDERS) {
+            self.zombies[index].timers.struck_until = self.elapsed_moves.saturating_add(60_000);
+        }
+    }
+
+    pub(in crate::world) fn validate_struck(&self, restored: &Monster<'_>, now: u64) -> Result<()> {
+        let struck = restored.timers.struck_until;
+        ensure!(
+            struck == 0 || self.in_wave(gates::NPC_ORDERS) && struck <= now.saturating_add(60_000),
+            "invalid struck mark"
+        );
+        Ok(())
     }
     pub fn last_special_attacker(&self) -> Option<&str> {
         self.tactics.as_ref()?.last_attacker.as_deref()
@@ -712,6 +754,11 @@ impl<'a> World<'a> {
             self.monster_projectile(index, kind, now);
             return;
         }
+        let contact = def.tactics.contacts.get(&kind);
+        if let Some(attack) = contact.filter(|_| self.contacts_enabled()) {
+            self.contact_strike(index, kind, attack, now);
+            return;
+        }
         if let Some(profile) = def.tactics.profiles.get(&kind) {
             self.use_profile(index, kind, now, def, profile);
             return;
@@ -764,23 +811,34 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Only connected helpers in the column behind the basher contribute.
-    /// Each successive creature supplies less force, like group_bash_skill.
+    /// Bash what blocks the next square of the line. With the rules of
+    /// monsters and vehicles that is also a vehicle, and helpers count as in
+    /// group_bash_skill. Older games count only the column behind the basher.
     pub(super) fn monster_bash(&mut self, index: usize, target: Point, now: u64) -> bool {
         let Some(p) = self.zombies[index].position.line_to(target).next() else {
             return false;
         };
+        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
+            return self
+                .monster_definition(self.zombies[index].kind)
+                .is_some_and(|def| def.bashing_strength() > 0)
+                && self.bash_vehicle(index, p, now);
+        }
         self.monster_bash_at(index, p, now)
     }
 
     /// The force of a blow at `p`, helped by the group behind the monster.
     /// None if it cannot bash at all or the square holds nothing to bash.
     pub(super) fn monster_bash_force(&self, index: usize, p: Point) -> Option<(u16, u16, u16)> {
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
+            // BN `map::bash_rating` always returns 2 for a blocking vehicle.
+            return (def.bashing_strength() > 0).then_some((2, 0, 10));
+        }
         if self.tactics.is_none() || !self.settlement_enabled() {
             return None;
         }
-        let actor = &self.zombies[index];
-        let def = self.monster_definition(actor.kind)?;
         let mut force = def.bashing_strength();
         if force == 0 {
             return None;
@@ -791,7 +849,9 @@ impl<'a> World<'a> {
         if tile.move_cost().is_some() {
             return None;
         }
-        if def.flags.contains("GROUP_BASH") {
+        if self.monsters_meet_vehicles() {
+            force = self.bashing_force(index, p);
+        } else if def.flags.contains("GROUP_BASH") {
             let away = crate::Direction::ALL
                 .into_iter()
                 .find(|&dir| p.neighbor(dir) == Some(from))?;
@@ -815,18 +875,17 @@ impl<'a> World<'a> {
                 previous = next;
             }
         }
-        if !def.flags.contains("AQUATIC")
-            && self
-                .map
-                .at(from)
-                .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
-        {
-            force /= 2;
-        }
+        force = self.wading_force(index, force);
         Some((force, bash.min, bash.max))
     }
 
     pub(super) fn monster_bash_at(&mut self, index: usize, p: Point, now: u64) -> bool {
+        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
+            return self
+                .monster_definition(self.zombies[index].kind)
+                .is_some_and(|def| def.bashing_strength() > 0)
+                && self.bash_vehicle(index, p, now);
+        }
         let Some((force, min, _)) = self.monster_bash_force(index, p) else {
             return false;
         };
@@ -865,6 +924,10 @@ impl<'a> World<'a> {
         ensure!(
             self.tactics.as_ref().and_then(|t| t.trait_rules) == s.and_then(|t| t.trait_rules),
             "monster traits or named attacks changed"
+        );
+        ensure!(
+            self.tactics.as_ref().and_then(|t| t.contact_rules) == s.and_then(|t| t.contact_rules),
+            "contact attack rules changed"
         );
         if let Some(t) = s {
             if let Some(effects) = &t.effects {

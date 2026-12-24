@@ -229,9 +229,14 @@ impl<'a> Mission<'a> {
         } else {
             BTreeSet::new()
         };
-        let mut report =
-            self.world
-                .item_work_for(recipes, id, action, 600 * MOVES_PER_TURN, &known)?;
+        let budget = if action == ItemWork::Study {
+            u32::MAX
+        } else {
+            600 * MOVES_PER_TURN
+        };
+        let mut report = self
+            .world
+            .item_work_for(recipes, id, action, budget, &known)?;
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
         }
@@ -268,7 +273,9 @@ impl<'a> Mission<'a> {
                 .iter()
                 .all(|id| initial.is_some_and(|ids| ids.contains(id))
                     || recipes.get(id).is_some_and(|r| !r.never_learn
-                        && (!r.book_learn.is_empty() || learning && recipes.taught_by_parts(id)))),
+                        && (!r.book_learn.is_empty()
+                            || self.world.recalled_from_reader(id)
+                            || learning && recipes.taught_by_parts(id)))),
             "invalid book knowledge"
         );
         if let Some(r) = &report {
@@ -523,11 +530,12 @@ impl<'a> Mission<'a> {
         }
         let recipes = self.recipes().context("unexpected crafting data")?;
         self.world.validate_craft(recipes)?;
-        let learning = self.world.recipe_learning();
         // The book of an unknown recipe may be gone by now.
         let startable = |id: &str| {
             self.may_continue(id)
-                || learning && recipes.get(id).is_some_and(|r| !r.book_learn.is_empty())
+                || recipes
+                    .get(id)
+                    .is_some_and(|r| self.world.startable_from_source(r))
         };
         if let Some(job) = self.world.current_craft() {
             ensure!(startable(&job.recipe), "unknown saved craft");
@@ -539,12 +547,12 @@ impl<'a> Mission<'a> {
             if let Some(recall) = &r.recall {
                 let recipe = recipes
                     .get(&r.recipe)
-                    .filter(|x| learning && r.completed && !x.book_learn.is_empty())
+                    .filter(|x| r.completed && self.world.startable_from_source(x))
                     .context("invalid crafting report")?;
-                let fits = recall.guide.as_ref().map_or(true, |guide| {
-                    let required = recipes.chapter(&guide.book).map_or(0, |c| c.required);
-                    recipe.book_level(&guide.book, required) == Some(guide.level)
-                });
+                let fits = recall
+                    .guide
+                    .as_ref()
+                    .map_or(true, |guide| self.world.guide_fits(recipes, recipe, guide));
                 ensure!(
                     fits && (!recall.learned
                         || !recipe.never_learn

@@ -3,7 +3,10 @@
 
 use std::collections::HashSet;
 
-use super::World;
+use super::{
+    lamps::{self, Beam, Spread},
+    World,
+};
 use crate::{Map, Point};
 
 #[derive(Clone, Debug)]
@@ -11,7 +14,7 @@ struct Lamp {
     at: Point,
     dx: i32,
     dy: i32,
-    circle: bool,
+    beam: Beam,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -32,9 +35,7 @@ impl VehicleSight {
         self.lamps.iter().any(|lamp| {
             let dx = i32::from(p.x) - i32::from(lamp.at.x);
             let dy = i32::from(p.y) - i32::from(lamp.at.y);
-            dx.abs().max(dy.abs()) <= 12
-                && (lamp.circle
-                    || dx * lamp.dx + dy * lamp.dy >= (dy * lamp.dx - dx * lamp.dy).abs())
+            lamp.beam.covers([dx, dy], [lamp.dx, lamp.dy])
                 && map.sees(lamp.at, p)
                 && self.clear(lamp.at, p)
         })
@@ -44,6 +45,7 @@ impl VehicleSight {
 impl World<'_> {
     pub(in crate::world) fn refresh_vehicle_sight(&mut self) {
         let Some(fleet) = &self.fleet else { return };
+        let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
         let mut sight = VehicleSight::default();
         for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
             let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
@@ -57,12 +59,25 @@ impl World<'_> {
                 let Some(at) = v.position(part.offset) else {
                     continue;
                 };
-                if lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT")) {
+                let wired =
+                    lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT"));
+                if wired || part.systems.lit.is_some() {
                     sight.lamps.push(Lamp {
                         at,
                         dx: i32::from(heading.x) - 1,
                         dy: i32::from(heading.y) - 1,
-                        circle: def.flags.contains("CIRCLE_LIGHT"),
+                        beam: if each {
+                            lamps::beam(def)
+                        } else {
+                            Beam {
+                                reach: 12,
+                                spread: if def.flags.contains("CIRCLE_LIGHT") {
+                                    Spread::Circle
+                                } else {
+                                    Spread::Quarter
+                                },
+                            }
+                        },
                     });
                 }
             }

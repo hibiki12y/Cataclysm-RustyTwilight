@@ -87,27 +87,28 @@ fn one_serving_keeps_its_results() {
     }
 }
 
-/// Drugs that CRT cannot take yet stay refused: heroin has NO_INGEST and
-/// aspirin has no supported action.
+/// Drugs without a supported rule stay refused. `heroin`, `aspirin` and `cig`
+/// are now handled by `sm-drugs`; `bandages` stays `NotFood`.
 #[test]
 fn unsupported_drugs_are_still_no_food() {
     let mut w = game(real(), Wave::CURRENT);
+    let item = give(&mut w, real(), "bandages");
+    assert_eq!(w.consume_preview(item), Outcome::NotFood, "bandages");
+    let old = game(real(), released());
     for id in ["heroin", "aspirin", "cig", "bandages"] {
-        let item = give(&mut w, real(), id);
-        assert_eq!(w.consume_preview(item), Outcome::NotFood, "{id}");
+        let mut old = old.clone();
+        let item = give(&mut old, real(), id);
+        assert_eq!(old.consume_preview(item), Outcome::NotFood, "{id}");
     }
 }
 
-/// The new actions are read but have no rule, so the menu does not offer them
-/// and a direct use says which rule is missing and changes nothing.
+/// Actions without a rule are not offered by the menu and a direct use says
+/// which rule is missing and changes nothing. `ecig` (`consume_drug`) is now
+/// handled by `sm-drugs`.
 #[test]
 fn actions_without_a_rule_are_not_offered() {
     let mut w = game(real(), Wave::CURRENT);
-    for (id, action) in [
-        ("laptop", "train_skill"),
-        ("banjo", "musical_instrument"),
-        ("ecig", "consume_drug"),
-    ] {
+    for (id, action) in [("laptop", "train_skill"), ("banjo", "musical_instrument")] {
         let item = give(&mut w, real(), id);
         let uses = &real().item_definition(id).unwrap().uses;
         let slot = uses.values().position(|u| u.action == action).unwrap();
@@ -162,26 +163,31 @@ fn medicine_goes_by_mouth_and_not_to_the_use_menu() {
     }
 }
 
-/// The new values enter no fingerprint: a save of one catalog loads with a
-/// catalog whose fun, addiction, vitamins and drug parameters differ, in a
-/// released campaign and in a new one.
+/// The food values enter no fingerprint: in a released campaign drug
+/// parameters are also un-fingerprinted, while `sm-drugs` binds `consume_drug`
+/// rules (such as `moves`) on `Wave::CURRENT`.
 #[test]
 fn food_values_and_drug_parameters_are_not_fingerprinted() {
     let data = small(|_| {});
-    let other = small(|rows| {
+    let other_food = small(|rows| {
         rows[1]["fun"] = json!(-9);
         rows[1]["addiction_type"] = json!("caffeine");
         rows[1]["addiction_potential"] = json!(5);
         rows[1]["vitamins"] = json!([["iron", 3]]);
+    });
+    let other_drug = small(|rows| {
         rows[1]["use_action"]["moves"] = json!(900);
     });
     let meal = kind(&data, "meal");
-    assert_ne!(data.food_details(meal), other.food_details(meal));
+    assert_ne!(data.food_details(meal), other_food.food_details(meal));
     for wave in [released(), Wave::CURRENT] {
         let mut w = game(&data, wave);
         give(&mut w, &data, "meal");
-        load(&w, game(&other, wave));
+        load(&w, game(&other_food, wave));
     }
+    let mut w = game(&data, released());
+    give(&mut w, &data, "meal");
+    load(&w, game(&other_drug, released()));
 }
 
 /// Save in the middle of a course of medicine, after a meal, and load. The

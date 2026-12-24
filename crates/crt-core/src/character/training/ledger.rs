@@ -620,9 +620,11 @@ impl Ledger {
         };
         let dosed = |d: &Drug| {
             let mut doses = rules.doses.iter().flatten();
-            d.mood.is_some()
-                && d.mood.as_ref() == rules.data.effect_mood(&d.effect)
-                && doses.any(|&(id, seconds)| id == d.effect && d.seconds <= seconds)
+            let valid_mood = match d.effect.as_str() {
+                PROZAC | PROZAC_REACTION => d.mood.is_none(),
+                _ => d.mood.is_some() && d.mood.as_ref() == rules.data.effect_mood(&d.effect),
+            };
+            valid_mood && doses.any(|&(id, seconds)| id == d.effect && d.seconds <= seconds)
         };
         let ended =
             |old: &Drug| rules.doses.is_some() && rules.data.effect_rule(&old.effect).is_some();
@@ -686,7 +688,7 @@ impl Training {
     pub(crate) fn follow_drug(
         &mut self,
         effect: &str,
-        mood: &EffectMood,
+        mood: Option<&EffectMood>,
         left: Option<(u32, u16)>,
     ) {
         let Some(ledger) = &mut self.ledger else {
@@ -697,7 +699,7 @@ impl Training {
             effect: effect.to_owned(),
             seconds,
             intensity,
-            mood: Some(mood.clone()),
+            mood: mood.cloned(),
         });
         match (index, drug) {
             (Some(i), Some(drug)) => ledger.drugs[i] = drug,

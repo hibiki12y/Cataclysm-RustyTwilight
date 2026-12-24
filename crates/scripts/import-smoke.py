@@ -232,7 +232,7 @@ CASES = {
     "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
     "bike_border": ("$b$ewwww" + "." * 12 + "5", "5s", ["--seed", "42"]),
     "rider": (
-        '"a."f.adg>>>>>>>>"c._8h_8msd',
+        '"a."f.adg>>>>>>>>wa"c._8h_8mssdd',
         "a",
         ["--quest-id", "MISSION_ISHERWOOD_EDDIE_3", "--seed", "42"],
     ),

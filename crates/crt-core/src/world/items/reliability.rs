@@ -148,7 +148,9 @@ impl World<'_> {
             .batch(id)
             .map(|(_, b)| b.kind)
             .or_else(|| self.items.cargo.get(&id).map(|b| b.kind))?;
-        self.map.catalog().gun_stats(kind)?;
+        if !self.items.mounted.is_some_and(|m| m.0 == id) {
+            self.map.catalog().gun_stats(kind)?;
+        }
         Some(
             self.items
                 .ammo
@@ -212,7 +214,7 @@ impl World<'_> {
             .fitted_gun_stats(id)
             .expect("configured gun")
             .reliability;
-        let round = self.map.catalog().ammo_stats(ammo).expect("loaded round");
+        let round = self.map.catalog().turret_ammo(ammo).expect("loaded round");
         // A new trigger can replace the fault a paused job was working on.
         if let Some(workshop) = &mut self.items.workshop {
             workshop.interrupt_maintenance(id);

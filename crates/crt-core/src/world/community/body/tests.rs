@@ -355,8 +355,8 @@ fn an_edited_profile_is_refused() {
             "unknown resident effect nosuch",
         ),
         (
-            "/features/profile/rules/engagement",
-            json!("hit"),
+            "/features/profile/rules/reserve",
+            json!(101),
             "invalid resident profile",
         ),
         (

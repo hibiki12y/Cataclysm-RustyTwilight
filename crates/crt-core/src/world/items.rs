@@ -16,6 +16,7 @@ mod crafting;
 pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
 /// BN's obsolete fault "Dusty". Only a save holds it and it changes no shot.
 pub(in crate::world) const DUSTY: &str = "fault_gun_clogged";
+pub(in crate::world) use crafting::ItemProgress;
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
@@ -35,6 +36,7 @@ pub(in crate::world) use loot::{LootRule, Room};
 mod marks;
 pub(in crate::world) mod modifications;
 mod native;
+pub(in crate::world) use native::split_wear;
 mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
@@ -177,6 +179,12 @@ pub(super) struct Batch {
 }
 
 impl Batch {
+    pub(in crate::world) fn clear_contents(&mut self) {
+        self.contents = None;
+        self.born_at = 0;
+        self.rot_delta = 0;
+    }
+
     pub(super) fn units(&self) -> u16 {
         if self.kind == Item::Bandage {
             1
@@ -211,14 +219,30 @@ struct Quantities {
     carried: u32,
 }
 
+/// Transient ids of ground items targeted by imported BN work activities.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ImportedTargets {
+    pub(super) item: Option<u64>,
+    pub(super) body: Option<u64>,
+    pub(super) slot: Option<usize>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
+    /// The turret gun that is carried for the length of one operation, so
+    /// that the rules of a gun apply to it. Never saved.
+    pub(super) mounted: Option<(u64, Item)>,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
     /// Construction only. A profile slot can allocate several objects,
     /// so the original cage ID cannot be inferred from inventory order.
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,
+    /// Ground targets for imported BN work activities (transient).
+    pub(super) imported_targets: ImportedTargets,
+    /// Construction only. Physical IDs of imported general animal carriers
+    /// before `enable_native_caged_animals` moves them into `World::carriers`.
+    pub(super) pending_carriers: Vec<super::bn_save::PendingCarrier>,
     /// A stable initial object ID is never reused after sale or consumption.
     pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
     /// Ordinary BN analysis files have no mission_id. Preserve the media
@@ -278,13 +302,28 @@ impl Items {
         self.batches.iter().map(|(&first, &batch)| (first, batch))
     }
 
-    fn batch(&self, id: u64) -> Option<(u64, Batch)> {
+    pub(in crate::world) fn batch(&self, id: u64) -> Option<(u64, Batch)> {
         let (&first, &batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some((first, batch))
     }
 
     /// Make one unit a batch of its own, for state that only it has. False
     /// when no batch of this world holds the id.
+    pub(in crate::world) fn portion_of(&self, id: u64) -> Option<u16> {
+        self.portions.get(&id).copied()
+    }
+
+    pub(in crate::world) fn set_portion(&mut self, id: u64, count: Option<u16>) {
+        match count {
+            Some(n) => {
+                self.portions.insert(id, n);
+            }
+            None => {
+                self.portions.remove(&id);
+            }
+        }
+    }
+
     pub(in crate::world) fn set_apart(&mut self, id: u64) -> bool {
         let found = self.batch(id).is_some();
         if found {
@@ -407,13 +446,28 @@ impl Items {
         (stacks, ids)
     }
 
-    fn equipped(&self, id: u64) -> bool {
+    pub(in crate::world) fn equipped(&self, id: u64) -> bool {
         self.weapon == Some(id) || self.worn.ids().any(|worn| worn == id)
     }
 
     /// Remove one unit from a batch. Isolate a specific physical
     /// object first if the caller needs to preserve the other ids.
-    fn consume_one(&mut self, first: u64) {
+    pub(super) fn gun_spent(&self, id: u64) -> bool {
+        self.ammo.condition.get(&id).is_some_and(|c| c.spent)
+    }
+
+    pub(super) fn ammo_mode(&self, id: u64) -> Option<&str> {
+        self.ammo.modes.get(&id).map(String::as_str)
+    }
+
+    pub(super) fn set_ammo_mode(&mut self, id: u64, mode: Option<String>) {
+        match mode {
+            Some(mode) => self.ammo.modes.insert(id, mode),
+            None => self.ammo.modes.remove(&id),
+        };
+    }
+
+    pub(in crate::world) fn consume_one(&mut self, first: u64) {
         let batch = self.batches.get_mut(&first).expect("live batch");
         let quantities = self.quantities.get_mut(&batch.kind).expect("live item");
         quantities.total -= 1;
@@ -1443,7 +1497,9 @@ impl World<'_> {
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
-        if self.expedition_badge(item) {
+        if self.expedition_badge(item)
+            || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
+        {
             return Some(ArmorStats::badge());
         }
         if self.shield_gear {

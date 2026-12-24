@@ -25,6 +25,8 @@ mod combat_practice;
 mod combat_rules;
 #[path = "../conditions.rs"]
 mod conditions;
+#[path = "../contact_attacks.rs"]
+mod contact_attacks;
 #[path = "../cover_damage.rs"]
 mod cover_damage;
 #[path = "../deployers.rs"]
@@ -39,6 +41,8 @@ mod guard_order;
 mod hand_armor;
 #[path = "../hand_armor_definitions.rs"]
 mod hand_armor_definitions;
+#[path = "../incendiaries.rs"]
+mod incendiaries;
 #[path = "../injuries.rs"]
 mod injuries;
 #[path = "../injury_data.rs"]
@@ -73,6 +77,8 @@ mod ranged;
 mod ranged_catalog;
 #[path = "../reach.rs"]
 mod reach;
+#[path = "../resident_targets.rs"]
+mod resident_targets;
 #[path = "../shot_grading.rs"]
 mod shot_grading;
 #[path = "../shot_paths.rs"]

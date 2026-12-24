@@ -1,3 +1,497 @@
-//! Planned for the package `veh-ignition`.
+//! Engine start time, cold start, starter battery draw, lock state and
+//! generated vehicle locks (BN `vehicle_use.cpp:1015-1183`, `vehicle.cpp:652-771`).
 
 mod starter;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use starter::{fahrenheit, Faults, Starter};
+
+use super::{
+    noise::Backfire,
+    systems::{Case, System},
+    PartDefinition, Vehicle, VehicleCatalog, VehiclePart, VehicleReport, World,
+};
+use crate::{fingerprint::Fingerprint, random::Random, world::gates, MOVES_PER_TURN};
+
+const KIND_START: u8 = 1;
+pub(super) const KIND_SMASH: u8 = 2;
+pub(super) const KIND_ALARM: u8 = 3;
+const KIND_LOCK: u8 = 4;
+
+const DICE_SALT: u64 = 0x7665_685f_6967_6e69;
+/// Mild default (°F) when no environment/weather rules are active.
+const MILD_FAHRENHEIT: i32 = 20;
+const MIN_START_MOVES: u32 = MOVES_PER_TURN;
+
+pub(super) const IGNITION: System = System {
+    name: "ignition",
+    wave: gates::VEH_IGNITION,
+    reads: &[
+        "flags",
+        "noise_factor",
+        "backfire_threshold",
+        "backfire_freq",
+    ],
+    check: Some(check),
+    pass: super::security::ring,
+    dark: super::security::silence,
+    ..System::NONE
+};
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Saved state of lock, alarm and roll counter for one vehicle.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ignition {
+    /// No key and not hotwired yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alarm: bool,
+    /// Starts and disarm attempts so far. Each has dice of its own.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tries: u32,
+}
+
+/// Outcome of attempting to start the engines.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Start {
+    Started,
+    Partly,
+    NoPower,
+    Grinding,
+    Fault,
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct IgnitionReport {
+    pub result: Start,
+    pub drawn_j: u64,
+    pub backfire: bool,
+}
+
+fn check(case: &Case<'_, '_>) -> Result<()> {
+    let Some(ig) = &case.vehicle.systems.ignition else {
+        return Ok(());
+    };
+    ensure!(*ig != Ignition::default(), "empty ignition state");
+    ensure!(
+        case.vehicle.folded_item.is_none() || (!ig.locked && !ig.alarm),
+        "folded vehicle cannot be locked or ringing"
+    );
+    Ok(())
+}
+
+/// Hook for `items-engine-faults`. All faults stay absent until that package.
+fn faults(_part: &VehiclePart) -> Faults {
+    Faults::default()
+}
+
+pub(super) fn ignition_dice(seed: u64, kind: u8, id: u32, n: u64) -> Random {
+    let mut hash = Fingerprint::new();
+    hash.record(&(seed, DICE_SALT, kind, id, n))
+        .expect("dice identity");
+    Random(hash.finish())
+}
+
+/// BN `needsHotwire`: unbroken controls, no prototype flag against locking,
+/// and no muscle-, animal- or wind-powered engine.
+pub(super) fn lockable(v: &Vehicle, data: &VehicleCatalog) -> bool {
+    if !v.working(data).any(|(_, d)| d.flags.contains("CONTROLS")) {
+        return false;
+    }
+    if let Some(proto) = data.prototypes().get(&v.prototype) {
+        if let Ok(Some(flags)) = proto.extra.get::<Vec<String>>("flags") {
+            if flags.iter().any(|f| f == "VEHICLE_NO_HOTWIRE") {
+                return false;
+            }
+        }
+    }
+    const FREE: [&str; 4] = ["MUSCLE_LEGS", "MUSCLE_ARMS", "ANIMAL_CTRL", "WIND_POWERED"];
+    !v.parts.iter().any(|p| {
+        FREE.iter()
+            .any(|f| data.parts()[&p.part].flags.contains(*f))
+    })
+}
+
+fn engine_fuelled(v: &Vehicle, def: &PartDefinition) -> bool {
+    def.fuels.iter().any(|fuel| match fuel.as_str() {
+        "muscle" => true,
+        "battery" => v.battery_j > 0,
+        _ => v.fuel(fuel) > 0,
+    })
+}
+
+impl Vehicle {
+    pub fn locked(&self) -> bool {
+        self.systems.ignition.as_ref().is_some_and(|i| i.locked)
+    }
+
+    pub fn alarm(&self) -> bool {
+        self.systems.ignition.as_ref().is_some_and(|i| i.alarm)
+    }
+
+    pub(super) fn set_ignition(&mut self, change: impl FnOnce(&mut Ignition)) {
+        let mut ig = self.systems.ignition.clone().unwrap_or_default();
+        change(&mut ig);
+        self.systems.ignition = (ig != Ignition::default()).then_some(ig);
+    }
+}
+
+/// Hand-over for `b-vehicle-links` (BN import of `is_locked` and `is_alarm_on`).
+#[allow(dead_code)]
+pub(in crate::world) fn keep(v: &mut Vehicle, locked: bool, alarm: bool) {
+    v.set_ignition(|ig| {
+        ig.locked = locked;
+        ig.alarm = alarm;
+    });
+}
+
+impl World<'_> {
+    pub(super) fn ignition_enabled(&self) -> bool {
+        self.in_wave(gates::VEH_IGNITION)
+    }
+
+    pub(super) fn ignition_seed(&self) -> u64 {
+        self.environment.as_ref().map_or(0, |e| e.seed)
+    }
+
+    fn ignition_temp_f(&self) -> i32 {
+        self.local_temperature_c()
+            .map_or(MILD_FAHRENHEIT, fahrenheit)
+    }
+
+    /// Apply a lock already rolled by `Condition` (vehicles from `place/notes.rs`).
+    pub(super) fn apply_condition_lock(&mut self, id: u32, locked: bool) {
+        if !self.ignition_enabled() || !locked {
+            return;
+        }
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        if self.vehicle(id).is_some_and(|v| lockable(v, &data)) {
+            self.vehicle_mut(id).set_ignition(|ig| ig.locked = true);
+        }
+    }
+
+    /// Roll locks and broken alarms for vehicles created by ordinary, convoy,
+    /// camp or ranch placements. Never touches the main placement RNG stream.
+    pub(in crate::world) fn lock_vehicles(&mut self, made: &[(u32, i64)], seed: u64) {
+        if !self.ignition_enabled() || made.is_empty() {
+            return;
+        }
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        for &(id, status) in made {
+            let mut rolls = ignition_dice(seed, KIND_LOCK, id, 0);
+            let locked = match status {
+                0 => true,
+                -1 => rolls.below(100) < 67,
+                1 => rolls.below(100) < 34,
+                _ => false,
+            };
+            let break_alarm = status != 0 && rolls.below(3) != 0;
+            let Some(v) = self.vehicle(id) else {
+                continue;
+            };
+            let can_lock = locked && lockable(v, &data);
+            let v = self.vehicle_mut(id);
+            if break_alarm {
+                for part in &mut v.parts {
+                    if data.parts()[&part.part].flags.contains("SECURITY") {
+                        part.hp = 0;
+                    }
+                }
+            }
+            if can_lock {
+                v.set_ignition(|ig| ig.locked = true);
+            }
+        }
+    }
+
+    /// Start every working engine on `id` after paying the longest start time.
+    /// Failed starts still return `Ok` so time, battery drain and noises stick.
+    pub(super) fn ignite(&mut self, id: u32) -> Result<VehicleReport> {
+        let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let aboard = self.boarded_vehicle().map(|v| v.id);
+        ensure!(!v.locked(), "no key: hotwire the vehicle first");
+        ensure!(
+            aboard == Some(id)
+                && !v.engine_on
+                && self.berth(&v, &data) == Some(self.player)
+                && v.source(&data, 2).is_some(),
+            "engine unavailable"
+        );
+        self.ensure_nobody_stands_in(&v)?;
+
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        next.hold_blows();
+
+        let temp = next.ignition_temp_f();
+        let mut moves = MIN_START_MOVES;
+        for (part, def) in v
+            .working(&data)
+            .filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
+        {
+            let fuelled = engine_fuelled(&v, def);
+            let starter = Starter::of(part, def, fuelled, faults(part))?;
+            moves = moves.max(starter.moves(temp));
+        }
+        next.advance_time(moves)?;
+
+        let elapsed = next.elapsed_moves - self.elapsed_moves;
+        let still_at_wheel = next.hp > 0
+            && !next.passed_out()
+            && next.boarded_vehicle().map(|v| v.id) == Some(id)
+            && next
+                .vehicle(id)
+                .is_some_and(|cur| next.berth(cur, &data) == Some(next.player));
+        if !still_at_wheel {
+            let report = VehicleReport {
+                elapsed,
+                ignition: Some(IgnitionReport {
+                    result: Start::Interrupted,
+                    drawn_j: 0,
+                    backfire: false,
+                }),
+                ..VehicleReport::default()
+            };
+            *self = next;
+            return Ok(report);
+        }
+
+        let after_temp = next.ignition_temp_f();
+        let now = next.elapsed_moves;
+        let tries = next
+            .vehicle(id)
+            .expect("checked")
+            .systems
+            .ignition
+            .as_ref()
+            .map_or(0, |i| i.tries);
+        let mut rolls = ignition_dice(next.ignition_seed(), KIND_START, id, u64::from(tries));
+
+        let engine_parts: Vec<usize> = next
+            .vehicle(id)
+            .expect("checked")
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                let d = &data.parts()[&p.part];
+                p.hp > 0 && d.flags.contains("ENGINE") && d.power > 0
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        let mut started_any = false;
+        let mut fuelled_total = 0usize;
+        let mut fuelled_started = 0usize;
+        let mut last_fail = Start::Fault;
+        let mut drawn_j = 0u64;
+        let mut banged = false;
+
+        for part_idx in engine_parts {
+            let cur = next.vehicle(id).expect("checked").clone();
+            let part = &cur.parts[part_idx];
+            let def = &data.parts()[&part.part];
+            let fuelled = engine_fuelled(&cur, def);
+            if !fuelled {
+                last_fail = Start::Fault;
+                continue;
+            }
+            fuelled_total += 1;
+            let starter = Starter::of(part, def, true, faults(part))?;
+            let pos = cur.position(part.offset);
+            let noise_vol = def.extra.get::<u8>("noise_factor")?.unwrap_or(0).min(165);
+            if let Some(vol) = starter.backfires(&mut rolls) {
+                banged = true;
+                if let Some(at) = pos.filter(|&p| next.map.at(p).is_some()) {
+                    next.backfire(at, vol, now);
+                }
+                next.vehicle_mut(id).systems.noise =
+                    Some(Backfire::new(now / u64::from(MOVES_PER_TURN)));
+            }
+            if starter.faults.immobiliser {
+                next.sound_mount_at(&cur, part.offset, 60, now);
+                last_fail = Start::Fault;
+                continue;
+            }
+            if starter.epower_w < 0 {
+                if starter.faults.starter {
+                    next.sound_mount_at(&cur, part.offset, noise_vol, now);
+                    last_fail = Start::Fault;
+                    continue;
+                }
+                let draw = starter.draw(after_temp);
+                let rest = next.draw_vehicle_power(id, draw);
+                drawn_j = drawn_j.saturating_add(draw - rest);
+                if rest > 0 {
+                    next.sound_mount_at(&cur, part.offset, noise_vol, now);
+                    last_fail = Start::NoPower;
+                    continue;
+                }
+            }
+            if starter.faults.pump {
+                next.sound_mount_at(&cur, part.offset, noise_vol, now);
+                last_fail = Start::Fault;
+                continue;
+            }
+            if starter.grinds(&mut rolls) {
+                next.sound_mount_at(&cur, part.offset, noise_vol, now);
+                last_fail = Start::Grinding;
+                continue;
+            }
+            next.sound_mount_at(&cur, part.offset, noise_vol, now);
+            started_any = true;
+            fuelled_started += 1;
+        }
+
+        let result = if started_any && fuelled_started == fuelled_total {
+            Start::Started
+        } else if started_any {
+            Start::Partly
+        } else {
+            last_fail
+        };
+        let v = next.vehicle_mut(id);
+        v.engine_on = started_any;
+        v.set_ignition(|ig| ig.tries = ig.tries.saturating_add(1));
+        next.reconcile_vehicle_power();
+        next.refresh_vehicle_sight();
+        let broken = next.release_blows();
+        let report = VehicleReport {
+            elapsed,
+            broken,
+            ignition: Some(IgnitionReport {
+                result,
+                drawn_j,
+                backfire: banged,
+            }),
+            ..VehicleReport::default()
+        };
+        *self = next;
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, Direction::East, MapSpec, Point, Survivor, Wave};
+    use serde_json::json;
+
+    fn test_world() -> World<'static> {
+        let items = Box::leak(Box::new(
+            Catalog::from_json(
+                &json!([
+                    {"type":"terrain","id":"t_road","name":"road","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+                    {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"1 kg"},
+                    {"type":"GENERIC","id":"tire","name":"tire","volume":"1 L","weight":"1 kg"},
+                    {"type":"BATTERY","id":"pack","name":"pack","volume":"1 L","weight":"1 kg","max_capacity":100}
+                ])
+                .to_string(),
+            )
+            .unwrap(),
+        ));
+        let data = VehicleCatalog::from_json(
+            &json!([
+                {"type":"vehicle_part","id":"frame","item":"plate","location":"structure","symbol":"+",
+                    "durability":100,"flags":["MOUNTABLE"]},
+                {"type":"vehicle_part","id":"wheel","item":"tire","symbol":"0","durability":100,"flags":["WHEEL","STEERABLE"]},
+                {"type":"vehicle_part","id":"desk","item":"plate","symbol":"#","durability":100,
+                    "flags":["SEAT","BOARDABLE","CONTROLS"]},
+                {"type":"vehicle_part","id":"siren","item":"plate","symbol":"!","durability":35,
+                    "epower":-10,"flags":["SECURITY"]},
+                {"type":"vehicle_part","id":"cell","item":"pack","symbol":"O","durability":100,"flags":[]},
+                {"type":"vehicle_part","id":"pedal","item":"plate","symbol":"*","durability":100,
+                    "power":150,"energy_consumption":0,"fuel_type":"muscle",
+                    "flags":["ENGINE","MUSCLE_LEGS","E_STARTS_INSTANTLY"]},
+                {"type":"vehicle","id":"car","name":"car","parts":[
+                    {"x":0,"y":0,"parts":["frame","desk","siren","cell","wheel"]},
+                    {"x":1,"y":0,"parts":["frame","wheel"]}]},
+                {"type":"vehicle","id":"bike","name":"bike","parts":[
+                    {"x":0,"y":0,"parts":["frame","desk","pedal","wheel"]},
+                    {"x":1,"y":0,"parts":["frame","wheel"]}]},
+                {"type":"vehicle","id":"cart","name":"cart","parts":[
+                    {"x":0,"y":0,"parts":["frame","wheel"]}]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows": vec![".".repeat(12); 12], "fill_ter": "t_road"}))
+                .unwrap();
+        let mut w = World::new(spec.build(items).unwrap(), Point { x: 4, y: 4 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(items)).unwrap();
+        w.enable_vehicles(&data, crate::Calendar::new(0, 12, 14).unwrap())
+            .unwrap();
+        w
+    }
+
+    /// Generation locks follow BN status odds (0 always, -1 ~67%, 1 ~34%, 50
+    /// none), break alarms 2/3 of the time except status 0, and never lock
+    /// bicycles or trailers without controls.
+    #[test]
+    fn generation_locks_follow_status_odds() {
+        let (mut s0, mut sm1, mut s1, mut s50, mut broken_m1, mut broken_0) = (0, 0, 0, 0, 0, 0);
+        for seed in 0..600u64 {
+            let mut w = test_world();
+            let a = w
+                .spawn_vehicle("car", Point { x: 1, y: 1 }, East, 50)
+                .unwrap();
+            let b = w
+                .spawn_vehicle("car", Point { x: 1, y: 4 }, East, 50)
+                .unwrap();
+            let c = w
+                .spawn_vehicle("car", Point { x: 1, y: 7 }, East, 50)
+                .unwrap();
+            let d = w
+                .spawn_vehicle("car", Point { x: 1, y: 10 }, East, 50)
+                .unwrap();
+            let bike = w
+                .spawn_vehicle("bike", Point { x: 8, y: 1 }, East, 0)
+                .unwrap();
+            let cart = w
+                .spawn_vehicle("cart", Point { x: 8, y: 4 }, East, 0)
+                .unwrap();
+            w.lock_vehicles(
+                &[(a, 0), (b, -1), (c, 1), (d, 50), (bike, 0), (cart, 0)],
+                seed,
+            );
+            s0 += usize::from(w.vehicle(a).unwrap().locked());
+            sm1 += usize::from(w.vehicle(b).unwrap().locked());
+            s1 += usize::from(w.vehicle(c).unwrap().locked());
+            s50 += usize::from(w.vehicle(d).unwrap().locked());
+            broken_0 += usize::from(
+                w.vehicle(a)
+                    .unwrap()
+                    .parts
+                    .iter()
+                    .any(|p| p.part == "siren" && p.hp == 0),
+            );
+            broken_m1 += usize::from(
+                w.vehicle(b)
+                    .unwrap()
+                    .parts
+                    .iter()
+                    .any(|p| p.part == "siren" && p.hp == 0),
+            );
+            assert!(!w.vehicle(bike).unwrap().locked());
+            assert!(!w.vehicle(cart).unwrap().locked());
+        }
+        assert_eq!(s0, 600);
+        assert_eq!(s50, 0);
+        assert_eq!(broken_0, 0);
+        assert!((340..=460).contains(&sm1), "{sm1}");
+        assert!((150..=260).contains(&s1), "{s1}");
+        assert!((340..=460).contains(&broken_m1), "{broken_m1}");
+    }
+}

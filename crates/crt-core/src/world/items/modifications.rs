@@ -111,6 +111,9 @@ impl<'a> World<'a> {
 
     pub fn fitted_gun_stats(&self, id: u64) -> Option<Cow<'a, GunStats>> {
         let kind = self.items.batch(id)?.1.kind;
+        if self.items.mounted.is_some_and(|m| m.0 == id) {
+            return self.mounted_stats(id, kind);
+        }
         let level = self.weapon_condition(id).map_or(0, |w| w.level);
         let mut gun = self.fitted_gun(id, kind, level)?;
         if self.gun_mods_enabled()
@@ -148,6 +151,34 @@ impl<'a> World<'a> {
         let parts = self.mod_kinds(id);
         let mut gun = self.assembled(kind, &parts).ok()?;
         if self.advanced_gun_mods_enabled() {
+            if level > 0 {
+                gun.to_mut().wear_level = level as i8;
+            }
+            // BN damage level -1: an accurized gun.
+            if self.gun_upkeep() && self.garment_reinforced(id) {
+                gun.to_mut().wear_level = -1;
+            }
+        }
+        Some(gun)
+    }
+
+    /// The stats of a turret gun, carried for the moment or in its mount.
+    pub(in crate::world) fn mounted_stats(&self, id: u64, kind: Item) -> Option<Cow<'a, GunStats>> {
+        let data = self.map.catalog();
+        if !self.gun_mods_enabled() {
+            return data.mounted_gun(kind).map(|(_, gun)| Cow::Borrowed(gun));
+        }
+        let mut gun = data
+            .assembled_mounted(kind, &self.mod_kinds(id), self.gun_mod_rules())
+            .ok()?;
+        if self.advanced_gun_mods_enabled() {
+            let damage = self
+                .items
+                .batch(id)
+                .map(|(_, b)| b.damage)
+                .or_else(|| self.cargo_damage(id))?;
+            let max = self.item_definition(kind)?.gun_durability;
+            let level = max.map_or(0, |d| crate::catalog::damage_level(damage, d.max_damage));
             if level > 0 {
                 gun.to_mut().wear_level = level as i8;
             }

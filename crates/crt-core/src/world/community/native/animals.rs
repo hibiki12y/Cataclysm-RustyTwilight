@@ -1,6 +1,7 @@
 //! BN identifies a mission animal by its original tag and position.
 //! Neither a nearby lookalike nor just reaching the overmap tile counts.
-use super::{Abs, Action, Event, Npc, Quest, QuestStatus, State, World};
+use super::{Abs, Action, Event, NativeTarget, Npc, Quest, QuestStatus, State, World};
+use crate::Monster;
 use std::collections::BTreeSet;
 
 pub(in crate::world::community) const JESSE_ONE: &str = "MISSION_ISHERWOOD_JESSE_1";
@@ -15,6 +16,19 @@ impl World<'_> {
         self.community
             .as_ref()
             .is_some_and(|c| c.data.0.native_animals)
+    }
+
+    /// Whether this monster belongs to an active `NativeTarget::Animal` mission.
+    /// Both wild and tame mission animals stay protected until the job ends.
+    pub(in crate::world) fn mission_animal(&self, m: &Monster<'_>) -> bool {
+        let Some(c) = self.community.as_ref() else {
+            return false;
+        };
+        let Some((owner, _)) = self.animal_tag(&c.state, self.active_zone(), m) else {
+            return false;
+        };
+        self.jobs()
+            .any(|(uid, _, target)| uid == owner && matches!(target, NativeTarget::Animal(_)))
     }
 
     /// Keep the original overmap marker independent of roaming actors.

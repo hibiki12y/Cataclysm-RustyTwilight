@@ -4,6 +4,8 @@
 //! An extra either paints an `update_mapgen` record (`nested/update.rs`) or calls a builder of
 //! [`FUNCTIONS`].
 
+mod wrecks;
+
 use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Result};
@@ -60,20 +62,27 @@ const fn missing(name: &'static str) -> Function {
     Function { name, build: None }
 }
 
+const fn wrecks(name: &'static str, build: Builder) -> Function {
+    Function {
+        name,
+        build: Some((gates::W_EXTRAS_WRECKS, build)),
+    }
+}
+
 /// BN's `builtin_functions` without `mx_null`, which has the method `null`.
 const FUNCTIONS: &[Function] = &[
     // The builders of w-extras-wrecks.
-    missing("mx_roadworks"),
-    missing("mx_mayhem"),
-    missing("mx_roadblock"),
-    missing("mx_bandits_block"),
-    missing("mx_minefield"),
-    missing("mx_supplydrop"),
-    missing("mx_helicopter"),
-    missing("mx_aircraft"),
-    missing("mx_casings"),
-    missing("mx_looters"),
-    missing("mx_corpses"),
+    wrecks("mx_roadworks", wrecks::roadworks),
+    wrecks("mx_mayhem", wrecks::mayhem),
+    wrecks("mx_roadblock", wrecks::roadblock),
+    wrecks("mx_bandits_block", wrecks::bandits_block),
+    wrecks("mx_minefield", wrecks::minefield),
+    wrecks("mx_supplydrop", wrecks::supplydrop),
+    wrecks("mx_helicopter", wrecks::helicopter),
+    wrecks("mx_aircraft", wrecks::aircraft),
+    wrecks("mx_casings", wrecks::casings),
+    wrecks("mx_looters", wrecks::looters),
+    wrecks("mx_corpses", wrecks::corpses),
     // The builders of w-extras-nature.
     missing("mx_crater"),
     missing("mx_portal"),
@@ -467,7 +476,30 @@ mod tests {
             .filter(|f| f.build.is_none())
             .map(|f| f.name)
             .collect();
-        assert_eq!(without, names, "remove the names that got a builder");
+        assert_eq!(
+            without,
+            [
+                "mx_crater",
+                "mx_portal",
+                "mx_portal_in",
+                "mx_house_spider",
+                "mx_house_wasp",
+                "mx_spider",
+                "mx_shia",
+                "mx_jabberwock",
+                "mx_grove",
+                "mx_shrubbery",
+                "mx_clearcut",
+                "mx_pond",
+                "mx_clay_deposit",
+                "mx_dead_vegetation",
+                "mx_point_dead_vegetation",
+                "mx_burned_ground",
+                "mx_point_burned_ground",
+                "mx_grave",
+            ],
+            "remove the names that got a builder"
+        );
         let table = [Function {
             name: "mx_a",
             build: Some((gates::W_EXTRAS_CORE, reads_around as Builder)),

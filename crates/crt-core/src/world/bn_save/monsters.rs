@@ -6,6 +6,7 @@ mod ecology;
 mod flags;
 pub(in crate::world) mod pursuit;
 use super::super::conditions::ImportedConditions;
+use super::super::survivor_effects::Dormant;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::world::death::{burn_moves, MAX_FIRE};
 use crate::world::monster_guns::GunClock;
@@ -297,6 +298,9 @@ pub(in crate::world) struct NativeMonster {
     /// States of the rules of combat conditions that the save brought.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) conditions: Option<ImportedConditions>,
+    /// Unsupported effects kept as records with remaining time from the import.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::world) dormant: Vec<Dormant>,
     bleeding: u16,
     bleed_seconds: u32,
     /// Remaining seconds of whole-body fire on the original actor. BN
@@ -390,7 +394,8 @@ impl RawMonster {
         };
         // New imports are always read with the newest rules.
         let gait = crate::Wave::CURRENT.reaches(gates::COMBAT_MONSTER_GAIT);
-        let move_debt = if balance < 0 && (gait || friendly != 0 || !guns.is_empty()) {
+        let clocks = crate::Wave::CURRENT.reaches(gates::B_MONSTER_CLOCKS);
+        let move_debt = if balance < 0 && (clocks || gait || friendly != 0 || !guns.is_empty()) {
             balance.unsigned_abs()
         } else {
             if balance < 0 {
@@ -540,6 +545,7 @@ impl RawMonster {
             },
             effects: None,
             conditions: None,
+            dormant: Vec::new(),
             bleeding: 0,
             bleed_seconds: 0,
             burning: None,
@@ -725,13 +731,20 @@ impl RawMonster {
                     *time = (*time).max(seconds.min(255) as u8);
                 }
                 _ => {
-                    inventory
-                        .warnings
-                        .insert("Unsupported monster effects were omitted.".into());
+                    clocks::record_dormant(
+                        &mut state.dormant,
+                        inventory.data,
+                        (id, bp, seconds, intensity, permanent),
+                        clocks,
+                        inventory.warnings,
+                    );
                 }
             }
             Ok(())
         })?;
+        state
+            .dormant
+            .sort_by(|a, b| (&a.id, &a.part).cmp(&(&b.id, &b.part)));
         // A TANGLE projectile uses tied_item on wild creatures too.
         // Keep that object as ordinary loot. Only a pet or an explicit
         // leash effect gives this slot a removable leash identity.
@@ -1287,9 +1300,15 @@ impl NativeMonster {
             && self.bleed_seconds <= i32::MAX as u32
             && self.pursuit.as_ref().map_or(true, pursuit::Pursuit::valid)
             && self.cooldowns.values().all(|&v| v > 0)
+            && clocks::valid_dormant(&self.dormant)
     }
 
-    pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
+    pub(super) fn apply(
+        &self,
+        actor: &mut Monster<'_>,
+        data: &Catalog,
+        clocks: bool,
+    ) -> Result<()> {
         let def = actor.definition.context("missing BN monster definition")?;
         ensure!(
             self.training_level == 0
@@ -1386,7 +1405,8 @@ impl NativeMonster {
             .temporary_friendship
             .map(|n| u64::from(n) * u64::from(MOVES_PER_TURN));
         if !self.guns.is_empty()
-            || (self.move_debt > 0
+            || (!clocks
+                && self.move_debt > 0
                 && self.gait.is_none()
                 && !self.mood.friendly
                 && self.temporary_friendship.is_none())
@@ -1483,14 +1503,19 @@ mod named_tests {
         let mut inventory = Inventory {
             data: data(),
             native_world: true,
+            carriers_enabled: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,
             items: Budget::of(ImportLimit::WorldItems, 16),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
+            parts: Inventory::part_room(),
             owner: None,
             shooting: false,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let state = raw
             .read("bomber", Point { x: 1, y: 0 }, 0, false, &mut inventory)
@@ -1503,7 +1528,7 @@ mod named_tests {
     fn play(state: &NativeMonster) -> (Value, bool) {
         let def = data().monster_definition("bomber").unwrap();
         let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
-        state.apply(&mut actor, data()).unwrap();
+        state.apply(&mut actor, data(), false).unwrap();
         actor.native = Some(std::sync::Arc::new(state.clone()));
         let timers = serde_json::to_value(&actor.timers).unwrap();
         (
@@ -1619,7 +1644,10 @@ mod named_tests {
                 },
             )]);
             let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
-            assert!(forged.apply(&mut actor, data()).is_err(), "{id} {cooldown}");
+            assert!(
+                forged.apply(&mut actor, data(), false).is_err(),
+                "{id} {cooldown}"
+            );
         }
         let mut empty = state.clone();
         empty.named.insert("UNKNOWN".into(), SavedAttack::default());
@@ -1652,7 +1680,7 @@ mod named_tests {
         let (state, _) = read_raw(json!({"underwater":true,"monster_flags":["CAN_DIG"]}));
         let def = data().monster_definition("bomber").unwrap();
         let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
-        state.apply(&mut actor, data()).unwrap();
+        state.apply(&mut actor, data(), false).unwrap();
         assert!(actor.timers.state.buried.is_some());
     }
 }

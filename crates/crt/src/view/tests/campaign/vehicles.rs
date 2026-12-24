@@ -564,6 +564,157 @@ fn a_loaded_sack_shows_how_much_it_holds() {
     });
 }
 
+/// The log names the monster, the vehicle and the health lost, and says when a
+/// monster shoves one, in both languages at both sizes. The report panel rolls
+/// no accuracy for such a blow. Why: the survivor must see what happens to the
+/// car without reading the parts.
+#[test]
+fn a_monster_at_the_car_is_reported() {
+    use crt_core::{Action, Calendar};
+    let mut initial = empty_garage();
+    let w = &mut initial.world;
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.spawn_vehicle("car", Point { x: 10, y: 11 }, Direction::East, 0)
+        .unwrap();
+    assert_eq!(
+        w.apply(Action::Open(Direction::South)),
+        crt_core::Outcome::Opened
+    );
+    for _ in 0..2 {
+        w.apply(Action::Step(Direction::South));
+    }
+    w.apply(Action::Close(Direction::North));
+    w.spawn_monster(Point { x: 10, y: 9 }, "mon_zombie_hulk")
+        .unwrap();
+    let mut game = Session::new(initial);
+    for _ in 0..20 {
+        game.key('.').unwrap();
+        if game.mission.world.combat_report().is_some() {
+            break;
+        }
+    }
+    let news = crate::view::messages::news(&game, true, false);
+    for (language, label) in [(Language::Ko, "차량 파손"), (Language::En, "Vehicle hit")] {
+        assert!(
+            news.iter().any(|m| {
+                let line = m.text(language);
+                line.starts_with(label) && line.contains("car  -")
+            }),
+            "{label}"
+        );
+    }
+    game.key('?').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("전투 기록", "COMBAT")),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains("Attack roll 0") && !screen.contains("명중 판정 0"),
+            "{screen}"
+        );
+    });
+}
+
+/// Put blood and a label on the rear mount of a bicycle and a lit atomic lamp
+/// on the front one, by a saved world that only an import could make.
+fn marked_bicycle(blood: u32, label: &str) -> Mission<'static> {
+    let mut game = empty_garage();
+    let (data, _) = populated_catalog();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(32);32],"fill_ter":"t_pavement"
+    }))
+    .unwrap();
+    let fresh = || {
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 9, y: 9 }).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Default::default())
+            .unwrap();
+        w.enable_vehicle_assembly().unwrap();
+        w
+    };
+    let mut w = fresh();
+    w.spawn_vehicle("bicycle", Point { x: 10, y: 10 }, Direction::East, 0)
+        .unwrap();
+    let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let parts = saved["vehicles"]["vehicles"][0]["parts"]
+        .as_array_mut()
+        .unwrap();
+    let rear = serde_json::json!([-1, 0]);
+    let at = parts.iter().position(|p| p["offset"] == rear).unwrap();
+    parts[at]["systems"] = serde_json::json!({"blood": blood, "label": label});
+    // The first row of the part list, on the middle mount.
+    parts[0]["systems"] = serde_json::json!({"blood": blood});
+    parts.push(
+        serde_json::json!({"part":"atomic_lamp","offset":[1,0],"hp":1,"charges":0,
+        "systems":{"lit":"own"}}),
+    );
+    let mut restored = fresh();
+    restored
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(fresh()))
+        .unwrap();
+    game.world = restored;
+    game
+}
+
+/// A bloody mount is drawn pink, above 200 red. A step onto a labelled mount
+/// says the text, cut to the screen, also in the message log and after the
+/// keys are replayed. The look text, the part list and the state line show the
+/// marks. Both languages, both sizes.
+#[test]
+fn blood_and_labels_show_on_the_map_and_in_the_lists() {
+    let at = Point { x: 9, y: 10 };
+    for (blood, color) in [(0, 81), (200, 211), (201, 203)] {
+        let game = Session::new(marked_bicycle(blood, "약"));
+        let view = View {
+            language: Language::En,
+            color: true,
+        };
+        let frame = view.frame(&game, 80, 24);
+        assert!(frame.contains(&format!("\x1b[38;5;{color}mV")), "{blood}");
+    }
+    let long = "약상자".repeat(33);
+    for label in ["medicine", long.as_str()] {
+        let initial = marked_bicycle(9, label);
+        let mut game = Session::new(initial.clone());
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let look = view.inspect(&game.mission, at);
+            assert!(look.contains(language.text("피 묻음", "bloodstained")));
+            assert!(look.contains(language.text("라벨: ", "label: ")), "{look}");
+        }
+        game.replay("$m").unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text("피 묻음", "bloodst")), "{screen}");
+        });
+        let mut game = Session::new(initial.clone());
+        game.replay("$").unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text("조명 켬", "Lit")), "{screen}");
+        });
+        let mut game = Session::new(initial.clone());
+        game.replay("s").unwrap();
+        assert_eq!(game.mission.world.player(), at);
+        let start = label.chars().take(8).collect::<String>();
+        screens(&game, |lang, screen| {
+            let said = format!("{}: {start}", lang.text("여기 라벨", "Label here"));
+            assert!(screen.contains(&said), "{screen}");
+        });
+        let news = crate::view::messages::news(&game, true, true);
+        assert!(format!("{news:?}").contains("Label here: "), "{news:?}");
+        let mut replay = Session::new(initial);
+        replay.replay(game.commands()).unwrap();
+        assert_eq!(frame(&replay, Language::Ko), frame(&game, Language::Ko));
+    }
+}
+
 /// The cargo list of a stocked car names the liquid of a vessel before its
 /// compartment, so both fit at 56 columns. The list is longer than a page.
 #[test]

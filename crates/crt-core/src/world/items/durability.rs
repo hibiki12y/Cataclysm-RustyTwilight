@@ -31,7 +31,10 @@ impl World<'_> {
                 return Some(durability);
             }
         }
-        if self.advanced_gun_mods_enabled() && self.map.catalog().gun_stats(kind).is_some() {
+        if self.advanced_gun_mods_enabled()
+            && (self.map.catalog().gun_stats(kind).is_some()
+                || self.items.mounted.is_some_and(|m| m.1 == kind))
+        {
             return self.item_definition(kind)?.gun_durability;
         }
         if self.weapon_attacks_enabled() {
@@ -111,13 +114,22 @@ impl World<'_> {
             return Some(false);
         }
         let step = self.wear_step(item.kind);
+        let offset = self.wear_offset(id);
         let weapon = self.items.isolate(id);
-        if weapon.damage < limit {
+        // With thousandths beyond the increment, BN breaks the item as soon
+        // as the exact value would pass the limit.
+        let room = if offset == 0 {
+            weapon.damage < limit
+        } else {
+            i64::from(weapon.damage) * 1000 + offset + i64::from(step) * 1000
+                <= i64::from(limit) * 1000
+        };
+        if room {
             let before = weapon.damage;
-            weapon.damage = before.saturating_add(step).min(limit);
+            self.set_wear_units(id, before.saturating_add(step).min(limit));
             #[cfg(feature = "lua")]
             {
-                let n = weapon.damage;
+                let n = self.items.isolate(id).damage;
                 self.lua_durability(item.kind, before, n);
             }
             return Some(false);

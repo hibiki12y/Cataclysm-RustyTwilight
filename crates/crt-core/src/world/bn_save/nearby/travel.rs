@@ -80,14 +80,19 @@ impl Candidate {
         let mut probe = Inventory {
             turn: inv.turn,
             native_world: inv.native_world,
+            carriers_enabled: inv.carriers_enabled,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,
             items: Budget::new(ImportLimit::WorldItems),
             read: inv.read,
             state_bytes: inv.state_bytes,
+            parts: inv.parts,
             owner: inv.owner,
             shooting: inv.shooting,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
         // What was read stays in memory until the search ends.
@@ -97,6 +102,7 @@ impl Candidate {
         };
         let items = probe.items.used();
         inv.state_bytes = probe.state_bytes;
+        inv.parts = probe.parts;
         let connections = area
             .map(inv.data, true)?
             .native

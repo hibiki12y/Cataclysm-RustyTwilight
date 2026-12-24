@@ -63,6 +63,21 @@ pub(in crate::world) fn normal_dispersion(max: f64, rolls: &mut Random) -> f64 {
     (max / 2.0 + rolls.normal_offset(max / 4.0)).clamp(0.0, max)
 }
 
+/// Where a projectile starts. A turret also names its own vehicle, whose
+/// parts it never hits (BN `effect_on_roof` and ballistics.cpp).
+#[derive(Clone, Copy)]
+pub(super) struct Muzzle {
+    pub from: Point,
+    pub own: Option<u32>,
+}
+
+/// Who sends the shells of one trigger pull, and how they are graded.
+pub(super) struct Volley {
+    pub muzzle: Muzzle,
+    pub by: Option<Marksman>,
+    pub load: Load,
+}
+
 struct Flight {
     path: Vec<Point>,
     impact: Point,
@@ -95,6 +110,7 @@ impl Flight {
 
 /// One projectile under way.
 struct Flying<'a> {
+    muzzle: Muzzle,
     speed: u16,
     /// HARDTOSHOOT does not make a target smaller for a wide projectile.
     wide: bool,
@@ -148,6 +164,8 @@ struct Contact {
     grade: Option<Grade>,
     /// The miss distance after the dodge in parts of the size.
     goodhit: f64,
+    /// A monster used its uncanny dodge, which costs it moves.
+    uncanny: bool,
 }
 
 /// A resident is a medium creature, half a square.
@@ -166,6 +184,7 @@ fn resident_contact(id: u32, result: HitResult, miss: f64, grade: Option<Grade>)
         total: miss,
         grade,
         goodhit: miss,
+        uncanny: false,
     }
 }
 
@@ -179,7 +198,7 @@ struct Line {
 
 /// What the gun, the round or the thrown item does to the grading.
 #[derive(Clone, Copy, Default)]
-struct Load {
+pub(super) struct Load {
     /// NOGIB ammunition: the hit never deals more than 1.25 times the health.
     intact: bool,
     no_damage: bool,
@@ -189,7 +208,7 @@ struct Load {
 
 /// What the hits of one shot were.
 #[derive(Clone, Copy, Default)]
-struct Strikes {
+pub(super) struct Strikes {
     hit: bool,
     /// At least one hit was better than a graze.
     solid: bool,
@@ -308,17 +327,46 @@ impl World<'_> {
             .find(|&p| self.shot_cover(p))
     }
 
+    /// The muzzle of the survivor's own gun.
+    pub(super) fn hand_muzzle(&self) -> Muzzle {
+        Muzzle {
+            from: self.player,
+            own: None,
+        }
+    }
+
+    fn own_square(&self, muzzle: Muzzle, p: Point) -> bool {
+        muzzle
+            .own
+            .is_some_and(|id| self.vehicle_at(p).is_some_and(|v| v.id == id))
+    }
+
+    /// Whether the step from `before` to `p` ends a projectile.
+    fn stops(&self, muzzle: Muzzle, before: Point, p: Point) -> bool {
+        if self.own_square(muzzle, p) {
+            return false;
+        }
+        self.obstacle(p)
+            || self
+                .vehicle_corner(before, p)
+                .is_some_and(|walls| !self.own_square(muzzle, walls[0]))
+    }
+
     /// Include the first solid obstacle. A transparent window can stop a shot,
     /// and an opaque, walkable square does not necessarily stop one.
     pub fn projectile_path(&self, target: Point) -> Vec<Point> {
-        if target == self.player || self.map.at(target).is_none() {
+        self.muzzle_path(self.hand_muzzle(), target)
+    }
+
+    pub(super) fn muzzle_path(&self, muzzle: Muzzle, target: Point) -> Vec<Point> {
+        if target == muzzle.from || self.map.at(target).is_none() {
             return Vec::new();
         }
         let mut path = Vec::new();
-        let mut before = self.player;
-        for p in self.player.line_to(target) {
+        let mut before = muzzle.from;
+        for p in muzzle.from.line_to(target) {
             path.push(p);
-            if self.obstacle(p) || self.vehicle_corner(before, p).is_some() {
+            if self.stops(muzzle, before, p) {
                 break;
             }
             before = p;
@@ -327,14 +375,18 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn blocked_at(&self, target: Point) -> Option<Point> {
+        self.muzzle_blocked_at(self.hand_muzzle(), target)
+    }
+
+    pub(super) fn muzzle_blocked_at(&self, muzzle: Muzzle, target: Point) -> Option<Point> {
         let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
-        let mut before = self.player;
-        self.player.line_to(target).find(|&p| {
+        let mut before = muzzle.from;
+        muzzle.from.line_to(target).find(|&p| {
             let from = std::mem::replace(&mut before, p);
             if cover {
-                self.shot_wall_for_sure(p)
+                !self.own_square(muzzle, p) && self.shot_wall_for_sure(p)
             } else {
-                self.obstacle(p) || self.vehicle_corner(from, p).is_some()
+                self.stops(muzzle, from, p)
             }
         })
     }
@@ -363,9 +415,9 @@ impl World<'_> {
 
     /// BN projectile_attack passes over a friend next to the shooter and over
     /// a digging monster that is not next to the shooter.
-    fn passes_over(&self, index: usize, point: Point) -> bool {
+    fn passes_over(&self, from: Point, index: usize, point: Point) -> bool {
         let actor = &self.zombies[index];
-        let distance = self.distance_to(self.player, point);
+        let distance = self.distance_to(from, point);
         if distance <= 1 {
             actor.attitude(self.player) == MonsterAttitude::Friend
         } else {
@@ -404,14 +456,14 @@ impl World<'_> {
     }
 
     /// The squares toward `end`, up to the edge of the map.
-    fn squares_toward(&self, end: (i32, i32)) -> Vec<Point> {
+    fn squares_toward(&self, from: Point, end: (i32, i32)) -> Vec<Point> {
         // Point cannot be negative. The line does not change when both ends
         // move, and every end lies within weapon range of the shooter.
         const SHIFT: i32 = 4096;
         let shift = |v: i32| (v + SHIFT) as u16;
         let from = Point {
-            x: shift(i32::from(self.player.x)),
-            y: shift(i32::from(self.player.y)),
+            x: shift(i32::from(from.x)),
+            y: shift(i32::from(from.y)),
         };
         let to = Point {
             x: shift(end.0),
@@ -423,15 +475,15 @@ impl World<'_> {
     }
 
     /// The squares toward `end`, up to an obstacle or the edge of the map.
-    fn flight_squares(&self, end: (i32, i32)) -> Vec<Point> {
+    fn flight_squares(&self, muzzle: Muzzle, end: (i32, i32)) -> Vec<Point> {
         if let Some(end) = self.on_map(end) {
-            return self.projectile_path(end);
+            return self.muzzle_path(muzzle, end);
         }
         let mut path = Vec::new();
-        let mut before = self.player;
-        for p in self.squares_toward(end) {
+        let mut before = muzzle.from;
+        for p in self.squares_toward(muzzle.from, end) {
             path.push(p);
-            if self.obstacle(p) || self.vehicle_corner(before, p).is_some() {
+            if self.stops(muzzle, before, p) {
                 break;
             }
             before = p;
@@ -439,8 +491,7 @@ impl World<'_> {
         path
     }
 
-    fn aim_line(&self, target: Point, delta: f64) -> Line {
-        let from = self.player;
+    fn aim_line(&self, from: Point, target: Point, delta: f64) -> Line {
         let distance = f64::from(self.distance_to(from, target));
         let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
         let end = if error < 1.0 {
@@ -467,12 +518,12 @@ impl World<'_> {
 
     /// ranged::get_pellet_target: each pellet gets a square of its own around
     /// the square of the shell, and whoever stands there is its target.
-    fn pellet_line(&self, shell: &Line, half_angle: u16, rolls: &mut Random) -> Line {
+    fn pellet_line(&self, from: Point, shell: &Line, half_angle: u16, rolls: &mut Random) -> Line {
         let square = if half_angle == 0 {
             shell.end
         } else {
             let (turn, x, y) = (rolls.uniform(), rolls.uniform(), rolls.uniform());
-            let from = (i32::from(self.player.x), i32::from(self.player.y));
+            let from = (i32::from(from.x), i32::from(from.y));
             let (dx, dy) = (shell.end.0 - from.0, shell.end.1 - from.1);
             let heading = f64::from(dy).atan2(f64::from(dx))
                 + (2.0 * turn - 1.0) * f64::from(half_angle).to_radians();
@@ -508,6 +559,7 @@ impl World<'_> {
     /// was aimed at.
     fn meet_creature(
         &self,
+        from: Point,
         point: Point,
         sighting: &Sighting,
         by: Option<&Marksman>,
@@ -522,7 +574,6 @@ impl World<'_> {
             speed,
             cover,
         } = *sighting;
-        let from = self.player;
         if let Some(id) = self.resident_in_line(from, point, target) {
             // The miss distance in parts of the size of a person.
             let own = Some(point) == own_square;
@@ -543,7 +594,7 @@ impl World<'_> {
         }
         let index = self.zombies.iter().position(|m| m.position == point)?;
         let actor = Target::Monster(self.zombies[index].spawn_index);
-        if (by.is_some() || cover) && self.passes_over(index, point) {
+        if (by.is_some() || cover) && self.passes_over(from, index, point) {
             return None;
         }
         Some(match by {
@@ -560,6 +611,7 @@ impl World<'_> {
                             total: own_error,
                             grade: None,
                             goodhit: own_error / size,
+                            uncanny: false,
                         });
                     }
                     own_error / size
@@ -571,6 +623,19 @@ impl World<'_> {
                     }
                     missed
                 };
+                // BN's uncanny dodge comes before the ordinary one.
+                if missed < 1.0 && self.uncanny_draw(index, rolls) {
+                    return Some(Contact {
+                        actor,
+                        result: HitResult::Dodge,
+                        size: size_thousandths,
+                        error: (1000.0 * missed * size) as i32,
+                        total: missed,
+                        grade: None,
+                        goodhit: missed,
+                        uncanny: true,
+                    });
+                }
                 let goodhit = missed + partial_dodge(self.shot_dodge(index), speed, rolls);
                 let mut contact = Contact {
                     actor,
@@ -580,6 +645,7 @@ impl World<'_> {
                     total: goodhit,
                     grade: None,
                     goodhit,
+                    uncanny: false,
                 };
                 if goodhit < 1.0 {
                     let actor = &self.zombies[index];
@@ -605,7 +671,10 @@ impl World<'_> {
                     0.0
                 };
                 let mut result = HitResult::Miss;
-                if offset < size {
+                let uncanny = offset < size && self.uncanny_draw(index, rolls);
+                if uncanny {
+                    result = HitResult::Dodge;
+                } else if offset < size {
                     let m = &self.zombies[index];
                     let dodge = self.monster_definition(m.kind).map_or(0., |def| {
                         self.monster_dodge(m, def.combat.dodge, self.elapsed_moves)
@@ -628,6 +697,7 @@ impl World<'_> {
                     total: offset,
                     grade: None,
                     goodhit: offset / size,
+                    uncanny,
                 }
             }
         })
@@ -635,9 +705,16 @@ impl World<'_> {
 
     /// The miss of the one who was aimed at, when the projectile went
     /// elsewhere and never came near.
-    fn wild_miss(&self, target: Point, line: &Line, wide: bool, graded: bool) -> Option<Contact> {
-        let from = self.player;
-        if !self.sees(from, target) || self.blocked_at(target).is_some() {
+    fn wild_miss(
+        &self,
+        muzzle: Muzzle,
+        target: Point,
+        line: &Line,
+        wide: bool,
+        graded: bool,
+    ) -> Option<Contact> {
+        let from = muzzle.from;
+        if !self.sees(from, target) || self.muzzle_blocked_at(muzzle, target).is_some() {
             return None;
         }
         // A pellet that went elsewhere misses by the distance
@@ -650,7 +727,7 @@ impl World<'_> {
             f64::from(dx).hypot(f64::from(dy)).max(1.0)
         };
         if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
-            if graded && self.passes_over(index, target) {
+            if graded && self.passes_over(from, index, target) {
                 return None;
             }
             let size = if graded {
@@ -666,6 +743,7 @@ impl World<'_> {
                 total: error,
                 grade: None,
                 goodhit: error / size,
+                uncanny: false,
             })
         } else {
             let id = self.resident_in_line(from, target, target)?;
@@ -692,8 +770,10 @@ impl World<'_> {
 
     /// Trace one projectile. `by` selects the graded rules; without it the
     /// flight and its draws are those of earlier campaigns.
+    #[allow(clippy::too_many_arguments)]
     fn flight(
         &self,
+        muzzle: Muzzle,
         target: Point,
         line: &Line,
         wide: bool,
@@ -701,7 +781,7 @@ impl World<'_> {
         by: Option<&Marksman>,
         rolls: &mut Random,
     ) -> Flight {
-        let from = self.player;
+        let from = muzzle.from;
         // Without the graded rules `line` has the miss distance of the whole
         // shell, but BN aims each pellet at a square of its own.
         let (own_square, own_error) = if by.is_none() && wide {
@@ -726,14 +806,19 @@ impl World<'_> {
             cover: None,
             aim_miss: sighting.aim,
         };
-        for point in self.flight_squares(line.end) {
+        for point in self.flight_squares(muzzle, line.end) {
             flight.path.push(point);
             flight.impact = point;
-            if self.obstacle(point) || self.vehicle_corner(flight.landing, point).is_some() {
+            if self.stops(muzzle, flight.landing, point) {
                 return flight;
             }
             flight.landing = point;
-            let Some(contact) = self.meet_creature(point, &sighting, by, rolls) else {
+            // The roof and walls of the turret's own vehicle shield whoever
+            // is inside it (BN skips those squares with all that stands there).
+            if self.own_square(muzzle, point) && self.inside_at(point) {
+                continue;
+            }
+            let Some(contact) = self.meet_creature(from, point, &sighting, by, rolls) else {
                 continue;
             };
             let hit = contact.result == HitResult::Hit;
@@ -745,7 +830,7 @@ impl World<'_> {
         if !flight.path.contains(&target) {
             flight
                 .contacts
-                .extend(self.wild_miss(target, line, wide, by.is_some()));
+                .extend(self.wild_miss(muzzle, target, line, wide, by.is_some()));
         }
         flight
     }
@@ -762,7 +847,8 @@ impl World<'_> {
         mut load: Load,
         rolls: &mut Random,
     ) -> Flight {
-        let from = self.player;
+        let muzzle = shell.muzzle;
+        let from = muzzle.from;
         let tags = shell.energy.tags;
         load.no_damage |= tags.no_damage;
         let own_square = self.on_map(line.aim);
@@ -791,7 +877,7 @@ impl World<'_> {
                     shell.range.is_some() && line.error < 1.0 && !tags.no_overshoot && !open;
                 line_beyond(self, from, end, range, extend)
             }
-            None => self.squares_toward(line.end),
+            None => self.squares_toward(from, line.end),
         };
         let squares: Vec<_> = squares
             .into_iter()
@@ -817,18 +903,24 @@ impl World<'_> {
             before = flight.landing;
             flight.path.push(p);
             flight.impact = p;
+            if self.own_square(muzzle, p) && self.inside_at(p) {
+                flight.landing = p;
+                continue;
+            }
             // BN shoots one of the two squares of a closed corner first.
             if let Some(walls) = self.vehicle_corner(before, p) {
-                let wall = walls[rolls.below(2) as usize];
-                let met = self.shoot_square(from, wall, &mut shell.energy, false, rolls);
-                CoverHit::keep(&mut flight.cover, met.cover);
-                if shell.energy.total() <= 0.0 {
-                    spent = true;
-                    break;
+                if !self.own_square(muzzle, walls[0]) {
+                    let wall = walls[rolls.below(2) as usize];
+                    let met = self.shoot_square(from, wall, &mut shell.energy, false, rolls);
+                    CoverHit::keep(&mut flight.cover, met.cover);
+                    if shell.energy.total() <= 0.0 {
+                        spent = true;
+                        break;
+                    }
                 }
             }
             flight.landing = p;
-            if let Some(contact) = self.meet_creature(p, &sighting, by, rolls) {
+            if let Some(contact) = self.meet_creature(from, p, &sighting, by, rolls) {
                 let result = contact.result;
                 let (damage, stats) = shell.round();
                 // The hit can draw from the same dice.
@@ -850,18 +942,20 @@ impl World<'_> {
                     continue;
                 }
             }
-            let total = shell.energy.total();
-            let aimed = shell.aimed && end == Some(p);
-            let met = self.shoot_square(from, p, &mut shell.energy, aimed, rolls);
-            CoverHit::keep(&mut flight.cover, met.cover);
-            let left = shell.energy.total();
-            moving = left > 0.0 || tags.no_damage && !self.shot_solid(p);
-            if left < total {
-                reach.tired(&mut shell.energy);
-            }
-            if !moving && self.shot_solid(p) && !self.shot_thin(p) {
-                spent = true;
-                break;
+            if !self.own_square(muzzle, p) {
+                let total = shell.energy.total();
+                let aimed = shell.aimed && end == Some(p);
+                let met = self.shoot_square(from, p, &mut shell.energy, aimed, rolls);
+                CoverHit::keep(&mut flight.cover, met.cover);
+                let left = shell.energy.total();
+                moving = left > 0.0 || tags.no_damage && !self.shot_solid(p);
+                if left < total {
+                    reach.tired(&mut shell.energy);
+                }
+                if !moving && self.shot_solid(p) && !self.shot_thin(p) {
+                    spent = true;
+                    break;
+                }
             }
         }
         if flight.landing != from && self.shot_solid(flight.landing) {
@@ -870,7 +964,7 @@ impl World<'_> {
         // A wild shot never reached the square that was aimed at. One that a
         // wall stopped says nothing, as without the cover rules.
         if !spent && !flight.path.contains(&target) && end != Some(target) {
-            if let Some(contact) = self.wild_miss(target, line, shell.wide, by.is_some()) {
+            if let Some(contact) = self.wild_miss(muzzle, target, line, shell.wide, by.is_some()) {
                 self.ranged_state().rolls = *rolls;
                 self.projectile_hit(&contact, &[], None, load);
                 *rolls = self.ranged_state().rolls;
@@ -880,6 +974,26 @@ impl World<'_> {
         flight
     }
 
+    /// The draw of an uncanny dodge from the dice of the flight.
+    fn uncanny_draw(&self, index: usize, rolls: &mut Random) -> bool {
+        let chance = self.uncanny_chance(index, self.elapsed_moves);
+        chance.is_some_and(|chance| rolls.uniform() < chance)
+    }
+
+    /// Charge the uncanny dodges of one flight, before a death among its
+    /// contacts moves the monsters.
+    fn charge_uncanny(&mut self, contacts: &[Contact]) {
+        for contact in contacts.iter().filter(|c| c.uncanny) {
+            let index = match contact.actor {
+                Target::Monster(slot) => self.monster_index(slot),
+                _ => None,
+            };
+            if let Some(index) = index {
+                self.pay_uncanny_dodge(index);
+            }
+        }
+    }
+
     /// The gun and the round of a shot under the graded rules.
     fn gun_load(&self, ammo: crate::Item) -> Load {
         let weapon = self.firing_weapon_id();
@@ -887,11 +1001,19 @@ impl World<'_> {
             .and_then(|id| self.firing_gun(id))
             .map(|g| g.reliability.effects.grading());
         // A mech gun has no round.
-        let mech = weapon == Some(0);
+        self.load_of(gun, ammo, weapon == Some(0))
+    }
+
+    pub(super) fn load_of(
+        &self,
+        gun: Option<(bool, bool, bool)>,
+        ammo: crate::Item,
+        mech: bool,
+    ) -> Load {
         let round = self
             .map
             .catalog()
-            .ammo_stats(ammo)
+            .turret_ammo(ammo)
             .filter(|_| !mech)
             .map(|a| a.effects.grading());
         let mut load = Load::default();
@@ -905,7 +1027,7 @@ impl World<'_> {
     }
 
     /// NO_RANGED_CRIT is a trait of BN that stops the aimed bonus of guns.
-    fn has_no_ranged_crit(&self) -> bool {
+    pub(super) fn has_no_ranged_crit(&self) -> bool {
         const TRAIT: &str = "NO_RANGED_CRIT";
         match self.mutations {
             Some(_) => self.has_mutation(TRAIT),
@@ -914,7 +1036,7 @@ impl World<'_> {
     }
 
     /// The survivor's grading for a shot or throw at the present moment.
-    fn marksman(&self, skill: u8, rested: bool, gun: bool) -> Marksman {
+    pub(super) fn marksman(&self, skill: u8, rested: bool, gun: bool) -> Marksman {
         let dexterity = self.spell_survivor().map_or(8, |s| s.dexterity);
         Marksman::survivor(
             u16::from(dexterity) + u16::from(self.perception()),
@@ -939,8 +1061,10 @@ impl World<'_> {
             Target::Player | Target::Vehicle { .. } => return None,
         };
         let index = self.monster_index(slot)?;
+        self.mark_struck(index);
         let actor = &self.zombies[index];
         let mut report = AttackReport {
+            effects: Vec::new(),
             technique: None,
             trajectory: None,
             aimed_mount: None,
@@ -1014,6 +1138,7 @@ impl World<'_> {
     ) -> Option<Passed> {
         let mut report = AttackReport {
             mutation: None,
+            effects: Vec::new(),
             technique: None,
             trajectory: None,
             aimed_mount: None,
@@ -1079,7 +1204,7 @@ impl World<'_> {
 
     /// The resident on `target` whom the survivor sees and aims at. A
     /// passenger must be able to leave the car once angry.
-    fn aimed_resident(&self, target: Point) -> Result<Option<u32>, Outcome> {
+    pub(super) fn aimed_resident(&self, target: Point) -> Result<Option<u32>, Outcome> {
         if !self.in_wave(crate::gates::COMBAT_LINE_OF_FIRE) || !self.can_see(target) {
             return Ok(None);
         }
@@ -1101,7 +1226,7 @@ impl World<'_> {
     }
 
     /// BN makes the target of a confirmed shot angry, hit or not.
-    fn anger_aimed(&mut self, aimed: Option<u32>) {
+    pub(super) fn anger_aimed(&mut self, aimed: Option<u32>) {
         if let Some(id) = aimed {
             self.anger(id);
         }
@@ -1169,7 +1294,9 @@ impl World<'_> {
                 if event.fired == 0 {
                     self.anger_aimed(aimed);
                 }
-                hits += u16::from(self.fire_shell(target, &shot, event.fired == 0, &mut strikes));
+                let volley = self.hand_volley(&shot);
+                let first = event.fired == 0;
+                hits += u16::from(self.fire_shell(&volley, target, &shot, first, &mut strikes));
                 event.fired += 1;
                 continue;
             }
@@ -1203,7 +1330,9 @@ impl World<'_> {
             if event.fired == 0 {
                 self.anger_aimed(aimed);
             }
-            hits += u16::from(self.fire_shell(target, &shot, event.fired == 0, &mut strikes));
+            let volley = self.hand_volley(&shot);
+            let first = event.fired == 0;
+            hits += u16::from(self.fire_shell(&volley, target, &shot, first, &mut strikes));
             event.fired += 1;
         }
         if event.failure.is_some() || event.cycled || event.damage > 0 || event.attachment.is_some()
@@ -1253,7 +1382,7 @@ impl World<'_> {
 
     /// A set `grazed` tells the client and the restore check that every hit
     /// of the action was a graze.
-    fn mark_grazed(&mut self, strikes: Strikes) {
+    pub(super) fn mark_grazed(&mut self, strikes: Strikes) {
         if let Some(report) = self.ranged_state().report.as_mut() {
             report.grazed = strikes.hit && !strikes.solid;
         }
@@ -1307,6 +1436,7 @@ impl World<'_> {
                     total: missed_by,
                     grade: None,
                     goodhit: missed_by,
+                    uncanny: false,
                 };
                 self.ranged_state().rolls = rolls;
                 self.projectile_hit(&contact, &shot.stats.damage, Some(&shot.stats), load);
@@ -1330,13 +1460,36 @@ impl World<'_> {
                 burst: None,
                 cover: None,
                 grazed: false,
+                turrets: Vec::new(),
             });
         }
         hit
     }
 
-    fn fire_shell(
+    /// The volley of the survivor's own gun at this moment.
+    fn hand_volley(&self, shot: &super::Shot) -> Volley {
+        let graded = self.grades_shots();
+        // The draw of a bow is already paid.
+        let by = graded.then(|| {
+            let rested = self
+                .survivor
+                .is_some_and(|s| s.stamina >= self.stamina_max());
+            self.marksman(shot.skill, rested, true)
+        });
+        Volley {
+            muzzle: self.hand_muzzle(),
+            by,
+            load: if graded {
+                self.gun_load(shot.ammo)
+            } else {
+                Load::default()
+            },
+        }
+    }
+
+    pub(super) fn fire_shell(
         &mut self,
+        volley: &Volley,
         target: Point,
         shot: &super::Shot,
         first: bool,
@@ -1349,22 +1502,11 @@ impl World<'_> {
         }
         let mut hit = false;
         let catalog = self.map.catalog();
-        let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
-        let graded = self.grades_shots();
-        // The draw of a bow is already paid.
-        let by = graded.then(|| {
-            let rested = self
-                .survivor
-                .is_some_and(|s| s.stamina >= self.stamina_max());
-            self.marksman(shot.skill, rested, true)
-        });
-        let load = if graded {
-            self.gun_load(shot.ammo)
-        } else {
-            Load::default()
-        };
+        let Volley { muzzle, by, load } = *volley;
+        let graded = by.is_some();
         let deviation = shot.dispersion.roll(&mut self.ranged_state().rolls);
         let pellets = shot.stats.pellets.max(1);
+        let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
         let chance = catalog
             .ammo_stats(shot.ammo)
             .map_or(1, |a| a.dont_recover_one_in);
@@ -1379,7 +1521,8 @@ impl World<'_> {
             && self.ranged_state().rolls.below(u64::from(chance)) != 0;
         // The shell is aimed once, and each pellet flies without error at a
         // point of its own, as BN fires them.
-        let shell = ((graded || cover) && pellets > 1).then(|| self.aim_line(target, deviation));
+        let shell = ((graded || cover) && pellets > 1)
+            .then(|| self.aim_line(muzzle.from, target, deviation));
         let mut in_head = false;
         for pellet in 0..pellets {
             let spread = if pellets > 1 && shell.is_none() {
@@ -1390,12 +1533,15 @@ impl World<'_> {
             };
             let mut rolls = self.ranged_state().rolls;
             let line = match &shell {
-                Some(shell) => self.pellet_line(shell, shot.stats.half_angle, &mut rolls),
-                None => self.aim_line(target, deviation + spread),
+                Some(shell) => {
+                    self.pellet_line(muzzle.from, shell, shot.stats.half_angle, &mut rolls)
+                }
+                None => self.aim_line(muzzle.from, target, deviation + spread),
             };
             let wide = if graded { load.wide } else { pellets > 1 };
             let flight = if cover {
                 let flying = Flying {
+                    muzzle,
                     wide,
                     speed: shot.stats.speed,
                     range: Some(shot.stats.range),
@@ -1407,6 +1553,7 @@ impl World<'_> {
                 self.fly(target, &line, flying, by.as_ref(), load, &mut rolls)
             } else {
                 self.flight(
+                    muzzle,
                     target,
                     &line,
                     wide,
@@ -1417,6 +1564,7 @@ impl World<'_> {
             };
             self.ranged_state().rolls = rolls;
             in_head |= flight.shot_to_head();
+            self.charge_uncanny(&flight.contacts);
             for contact in &flight.contacts {
                 hit |= contact.result == HitResult::Hit;
                 strikes.count(contact);
@@ -1437,10 +1585,11 @@ impl World<'_> {
                     burst: None,
                     cover: flight.cover,
                     grazed: false,
+                    turrets: Vec::new(),
                 });
             }
             if let Some(stats) = shot.stats.explosion {
-                let fiery = self.map.catalog().fiery_round(shot.ammo);
+                let fiery = self.map.catalog().shot_is_fiery(shot.ammo);
                 self.fired_blast(flight.landing, stats, fiery);
             } else if pellets == 1
                 && (recovered
@@ -1554,7 +1703,8 @@ impl World<'_> {
         } else {
             (target, delta)
         };
-        let line = self.aim_line(aim_target, line_delta);
+        let muzzle = self.hand_muzzle();
+        let line = self.aim_line(muzzle.from, aim_target, line_delta);
         let flight = if cover {
             let def = self.item_definition(item.kind);
             let tags = FlightTags {
@@ -1562,6 +1712,7 @@ impl World<'_> {
                 ..Default::default()
             };
             let flying = Flying {
+                muzzle,
                 wide: if graded {
                     load.wide
                 } else {
@@ -1578,7 +1729,15 @@ impl World<'_> {
             self.anger_aimed(aimed);
             self.fly(target, &line, flying, by.as_ref(), load, &mut rolls)
         } else {
-            self.flight(target, &line, load.wide, speed, by.as_ref(), &mut rolls)
+            self.flight(
+                muzzle,
+                target,
+                &line,
+                load.wide,
+                speed,
+                by.as_ref(),
+                &mut rolls,
+            )
         };
         let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
@@ -1608,6 +1767,7 @@ impl World<'_> {
             self.happened(crate::Happening::Headshot);
         }
         let mut strikes = Strikes::default();
+        self.charge_uncanny(&flight.contacts);
         for contact in &flight.contacts {
             strikes.count(contact);
             if cover {
@@ -1633,6 +1793,7 @@ impl World<'_> {
             burst: None,
             cover: flight.cover,
             grazed: false,
+            turrets: Vec::new(),
         });
         self.mark_grazed(strikes);
         if let Some(stats) = explosive.filter(|_| !burning) {

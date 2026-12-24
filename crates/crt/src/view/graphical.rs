@@ -1,7 +1,7 @@
 //! The text about one square for a front end that draws its own map.
 use crt_core::{FieldKind, World};
 
-use super::{flames::on_fire, Mission, Point, View};
+use super::{fit_name, flames::on_fire, Mission, Point, View};
 
 /// Use the same priority as the terminal hazard marker. Never reveal
 /// fire or gas at a remembered square behind a wall or smoke plume.
@@ -49,6 +49,9 @@ impl View {
         let world = &mission.world;
         let gaze = world.gaze();
         let visible = gaze.sees(pos);
+        if world.antennae_sense(pos) {
+            return tr("생물의 기척", "You sense a critter.").into();
+        }
         if world.senses_enabled() && !visible {
             if world.warmth().contains(&pos) {
                 return tr("뭔가 따뜻한 것이 보입니다.", "You see something warm.").into();
@@ -111,11 +114,17 @@ impl View {
                     Some(false) => tr("  닫힌 문", "  closed door"),
                     None => "",
                 };
-                Some(format!(
-                    "{}  {}  #{}{door}",
-                    tr("차량", "Vehicle"),
-                    self.language.vehicle_name(v),
-                    v.id
+                let notes = self
+                    .language
+                    .part_notes(world.vehicle_stain(pos), world.vehicle_label(pos));
+                Some(fit_name(
+                    &format!(
+                        "{}  {}  #{}{door}{notes}",
+                        tr("차량", "Vehicle"),
+                        self.language.vehicle_name(v),
+                        v.id
+                    ),
+                    54,
                 ))
             } else if let Some(trap) = gaze.known_trap(pos) {
                 let hint = if world.can_disarm_trap(pos) {

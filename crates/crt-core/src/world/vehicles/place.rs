@@ -236,6 +236,7 @@ impl World<'_> {
         let before = collide.then(|| self.clone());
         let mut requests = vec![];
         let mut ids = vec![];
+        let mut pending_locks = vec![];
         office::populate(self, layout, seed, &mut ids);
         if let Some(wrecks) = self
             .field_target()
@@ -256,6 +257,7 @@ impl World<'_> {
                 for part in &mut staged.vehicle_mut(id).parts {
                     part.hp = (part.hp / 5).max(1);
                 }
+                pending_locks.push((id, 1));
                 ids.push(id);
             }
             *self = staged;
@@ -334,9 +336,11 @@ impl World<'_> {
                                 facing: dir,
                                 fuel,
                                 wear,
+                                status: entry.status,
                             });
                         } else if let Ok(id) = self.spawn_mapgen_vehicle(model, at, dir, fuel, wear)
                         {
+                            pending_locks.push((id, entry.status));
                             ids.push(id);
                         }
                     }
@@ -347,6 +351,7 @@ impl World<'_> {
         if collide {
             self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
+        self.lock_vehicles(&pending_locks, seed);
         // Vehicles that collide are filled before the collisions, as in BN.
         let furnished = if collide {
             self.furnish_stocked_vehicles(&ids, seed)

@@ -23,6 +23,8 @@ mod loot_sorting;
 mod machine_payment;
 #[path = "../metal_cutting.rs"]
 mod metal_cutting;
+#[path = "../monster_vehicles.rs"]
+mod monster_vehicles;
 #[path = "../nested_moves.rs"]
 mod nested_moves;
 #[path = "../nested_use.rs"]
@@ -31,8 +33,12 @@ mod nested_use;
 mod settlement;
 #[path = "../vehicle_access.rs"]
 mod vehicle_access;
+#[path = "../vehicle_autopilot.rs"]
+mod vehicle_autopilot;
 #[path = "../vehicle_generators.rs"]
 mod vehicle_generators;
+#[path = "../vehicle_ignition.rs"]
+mod vehicle_ignition;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
 #[path = "../vehicle_noise.rs"]
@@ -45,6 +51,8 @@ mod vehicle_seats;
 mod vehicle_systems;
 #[path = "../vehicle_towing.rs"]
 mod vehicle_towing;
+#[path = "../vehicle_turrets.rs"]
+mod vehicle_turrets;
 #[path = "../vehicles.rs"]
 mod vehicles;
 #[path = "../worksite.rs"]

@@ -271,6 +271,7 @@ impl World<'_> {
             stats,
             source,
             fiery,
+            volume: _,
         } = blast;
         let contact = frame.contact;
         let fragments: Vec<_> = if stats.fragment_damage == 0 || stats.fragment_range == 0 {
@@ -340,6 +341,7 @@ impl World<'_> {
                 continue;
             }
             let force = item_power(stats.damage, stats.radius, d);
+            self.smash_trap(p, sets_off(force, EXPLODES_AT), queue);
             self.blast_items(p, force, now, &mut rng, queue);
             if fling {
                 self.fling_blast_items(

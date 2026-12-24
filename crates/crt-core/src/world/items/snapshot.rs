@@ -1,7 +1,7 @@
 //! Store physical batches, not the derived inventory counts, ground piles or
 //! load. Rebuild those indexes from checked disjoint ranges on restoration.
 
-use super::active;
+use super::{active, native::wear_fits};
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -289,6 +289,9 @@ impl World<'_> {
         if self.in_wave(crate::gates::SM_TREATMENT) && self.injuries.is_some() {
             // A dressing whose last pack is used up still binds its rules.
             self.record_treatment_rules(&mut hash)?;
+        }
+        if self.incendiaries_enabled() {
+            hash.record(&("BN incendiaries", data.thrown_rules()?))?;
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
@@ -713,17 +716,30 @@ impl World<'_> {
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (state.cuffs.is_none() || self.combat_tools_enabled())
+                    && (state.fuse.is_none()
+                        || data.lit_preview(kind).is_none()
+                        || self.in_wave(gates::COMBAT_INCENDIARIES))
+                    && (state.rounds.is_none()
+                        || (self.in_wave(gates::COMBAT_INCENDIARIES)
+                            && data.thrown_tool(kind)
+                                == Some(crate::catalog::ThrownTool::FirecrackerPack)
+                            && state.fuse.is_some()))
                     && (!state.singed() || self.burns_fuel())
                     && ((!state.heats_food && state.heated.is_none())
                         || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                     && (state.radio_channel.is_none() || self.in_wave(gates::ITEMS_RADIO_CONTROL))
+                    && (state.recipes.is_empty() && state.books.is_empty()
+                        || self.in_wave(crate::world::gates::B_ITEM_LABELS))
                     && batch.units() == 1
                     && (!loose_liquid
                         || (self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)
                             && state.only_taint()))
                     && state.valid()
                     && self.valid_faults(kind, state)
-                    && state.magazine.is_none(),
+                    && state.magazine.is_none()
+                    && state.carried_damage == 0
+                    && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR))
+                    && wear_fits(batch.damage, state.wear, self.damage_limit(kind)),
                 "invalid item state"
             );
             if state.craft.is_some() {
@@ -762,7 +778,9 @@ impl World<'_> {
                 && !installed
                 && active::is_tool(def)
                 && active::cannot_run(def, self.cells_of(def)).is_none()
-                && active::left_running(self.map.catalog(), self.item_id(kind)),
+                && active::left_running(self.map.catalog(), self.item_id(kind))
+                && (self.map.catalog().thrown_tool(kind).is_none()
+                    || self.in_wave(gates::COMBAT_INCENDIARIES)),
             "this item cannot run"
         );
         let most = if def.turns_per_charge > 0 {
@@ -959,13 +977,21 @@ impl World<'_> {
             }
             self.items.ammo.mods.insert(id, mods);
         }
-        let configured = self.assembled(batch.kind, &self.mod_kinds(id));
+        // A turret holds guns that no hand can fire, as stowed items.
+        let turret = self.items.mounted.is_some_and(|m| m.0 == id);
+        let configured = if turret {
+            data.assembled_mounted(batch.kind, &self.mod_kinds(id), self.gun_mod_rules())
+        } else {
+            self.assembled(batch.kind, &self.mod_kinds(id))
+        };
         ensure!(
             rec.gun_mods.is_empty() || configured.is_ok(),
             "incompatible gun modifications"
         );
         let gun = if self.gun_mods_enabled() {
             configured.as_deref().ok()
+        } else if turret {
+            data.mounted_gun(batch.kind).map(|(_, gun)| gun)
         } else {
             data.gun_stats(batch.kind)
         };
@@ -1137,7 +1163,11 @@ impl World<'_> {
             self.items.batches.insert(rec.object.id, batch);
         }
         for rec in &saved.cargo {
+            if self.in_wave(crate::world::gates::VEH_TURRET_MANUAL) {
+                self.items.mounted = Some((rec.object.id, Item::Bandage));
+            }
             let b = self.restore_record(rec, ids)?;
+            self.items.mounted = None;
             ensure!(
                 b.position.is_none() && b.units() == 1,
                 "invalid cargo batch"

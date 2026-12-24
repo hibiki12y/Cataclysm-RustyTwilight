@@ -83,11 +83,7 @@ impl World<'_> {
             if self.hp == 0 {
                 return;
             }
-            if self
-                .active_explosives()
-                .first()
-                .is_some_and(|bomb| bomb.detonate_at <= now)
-            {
+            if self.explosive_due(now) {
                 self.advance_explosives(now);
                 expiry = self.next_friendship_expiry();
                 if self.hp == 0 {
@@ -135,6 +131,10 @@ impl World<'_> {
                 if timed_deaths {
                     self.elapsed_moves = now;
                 }
+            }
+            if new_turn {
+                self.poison_monsters(now / SCALE * SCALE);
+                self.keep_grips(now);
             }
             #[cfg(feature = "lua")]
             let civilians = if now / (10 * SCALE) != (now - u64::from(slice)) / (10 * SCALE) {
@@ -268,6 +268,10 @@ impl World<'_> {
                 return;
             }
             self.lapse_paid_bot(index, now);
+            if self.rides_idly(index) {
+                self.zombies[index].credit = 0;
+                return;
+            }
             if self.zombies[index].webbed() > 0 {
                 if !self.zombies[index].spend(MOVES_PER_TURN) {
                     return;
@@ -341,19 +345,21 @@ impl World<'_> {
                     }
                 }
             }
-            if let Some(id) = self.npc_melee_target(index) {
-                let stats = self.zombies[index].melee_stats();
-                if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
-                    return;
+            if !self.residents_hunted() {
+                if let Some(id) = self.npc_melee_target(index) {
+                    let stats = self.zombies[index].melee_stats();
+                    if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
+                        return;
+                    }
+                    if self.residents_defend() {
+                        self.strike_resident(index, id, now);
+                    } else {
+                        let damage = self.roll_melee_dice(stats);
+                        self.hurt_npc(id, damage);
+                    }
+                    self.start_retreat(slot, now);
+                    continue;
                 }
-                if self.residents_defend() {
-                    self.strike_resident(index, id, now);
-                } else {
-                    let damage = self.roll_melee_dice(stats);
-                    self.hurt_npc(id, damage);
-                }
-                self.start_retreat(slot, now);
-                continue;
             }
             match self.hunt(index, now, &mut opened) {
                 targets::Hunt::Acted => continue,
@@ -545,6 +551,13 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 };
+                if self.shove_and_step(index, (i32::from(target.x), i32::from(target.y)), next, now)
+                {
+                    if self.hp == 0 {
+                        return;
+                    }
+                    continue;
+                }
                 let zombie = &mut self.zombies[index];
                 if !zombie.spend(cost) {
                     return;
@@ -607,8 +620,15 @@ impl World<'_> {
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
-        if self.npc_at(to).is_some() || self.vehicle_at(to).is_some() || self.vehicle_wall(from, to)
+        if self.npc_at(to).is_some() || self.vehicle_wall(from, to) {
+            return None;
+        }
+        if self.monsters_meet_vehicles()
+            && (self.vehicle_at(from).is_some() || self.vehicle_at(to).is_some())
         {
+            return self.boarding_cost(actor, from, to);
+        }
+        if self.vehicle_at(to).is_some() {
             return None;
         }
         let cost = self.map.step_cost(from, to, self.distance)?;

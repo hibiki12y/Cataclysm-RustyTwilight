@@ -40,6 +40,8 @@ fn before_cover(s: &BnSave) -> BnSave {
 }
 #[path = "bn_world/boarding.rs"]
 mod boarding;
+#[path = "bn_world/carriers.rs"]
+mod carriers;
 #[path = "bn_world/evolution.rs"]
 mod evolution;
 #[path = "bn_world/fungus.rs"]
@@ -52,12 +54,18 @@ mod native_active_tiles;
 mod native_activities;
 #[path = "bn_world/native_animals.rs"]
 mod native_animals;
+#[path = "bn_world/native_cans.rs"]
+mod native_cans;
 #[path = "bn_world/native_city.rs"]
 mod native_city;
+#[path = "bn_world/native_climate.rs"]
+mod native_climate;
 #[path = "bn_world/native_construction.rs"]
 mod native_construction;
 #[path = "bn_world/native_corpses.rs"]
 mod native_corpses;
+#[path = "bn_world/native_crafting.rs"]
+mod native_crafting;
 #[path = "bn_world/native_crops.rs"]
 mod native_crops;
 #[path = "bn_world/native_dogs.rs"]
@@ -72,6 +80,8 @@ mod native_forage;
 mod native_hordes;
 #[path = "bn_world/native_items.rs"]
 mod native_items;
+#[path = "bn_world/native_labels.rs"]
+mod native_labels;
 #[path = "bn_world/native_lua.rs"]
 mod native_lua;
 #[path = "bn_world/native_memory.rs"]
@@ -96,6 +106,10 @@ mod native_tiles;
 mod native_tracker;
 #[path = "bn_world/native_training.rs"]
 mod native_training;
+#[path = "bn_world/native_wear.rs"]
+mod native_wear;
+#[path = "bn_world/native_work.rs"]
+mod native_work;
 #[path = "bn_world/native_zones.rs"]
 mod native_zones;
 #[path = "bn_world/private_training.rs"]
@@ -114,6 +128,8 @@ mod travel;
 mod tuition;
 #[path = "bn_world/vehicle_cables.rs"]
 mod vehicle_cables;
+#[path = "bn_world/vehicle_part_state.rs"]
+mod vehicle_part_state;
 #[path = "bn_world/vehicle_tank_state.rs"]
 mod vehicle_tank_state;
 #[path = "bn_world/vehicle_tank_transfer.rs"]
@@ -2228,8 +2244,17 @@ fn imported_effects_validate_and_restore_monster_slots() {
     let partial = files.load().unwrap();
     assert!(partial
         .warnings()
+        .contains("Some unsupported monster effects are kept without their behaviour."));
+    assert!(!partial
+        .warnings()
         .contains("Unsupported monster effects were omitted."));
-    assert_eq!(tactical(&partial).monsters()[0].native_blind_moves(0), 0);
+    let blind_world = tactical(&partial);
+    assert_eq!(blind_world.monsters()[0].native_blind_moves(0), 0);
+    let kept: Vec<_> = blind_world
+        .monster_dormant_effects(&blind_world.monsters()[0])
+        .map(|e| (e.id, e.remaining_seconds))
+        .collect();
+    assert_eq!(kept, [("blind", None)]);
     let mut normalized = serde_json::to_value(save).unwrap();
     for value in [
         Value::Null,
@@ -2511,6 +2536,8 @@ fn mission_events_lethal_failure_obeys_the_native_clock() {
 
 #[path = "bn_world/mounts.rs"]
 mod mounts;
+#[path = "bn_world/native_monster_clocks.rs"]
+mod native_monster_clocks;
 #[path = "bn_world/native_progress.rs"]
 mod native_progress;
 

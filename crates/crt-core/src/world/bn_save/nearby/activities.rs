@@ -6,11 +6,14 @@ mod craft;
 #[cfg(test)]
 mod tests;
 mod work;
+pub(in crate::world::bn_save) use work::{safe_ref, BodyTask, ItemTask, Lying};
 
 use super::{BnSave, Catalog, World};
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeSet;
+
+pub(in crate::world) use craft::NativeCraft;
 
 /// Where a row stands in the save.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,8 +51,13 @@ struct Row {
     read: Reader,
 }
 
-/// These seven readers write their own warnings, so they never fail here.
+/// Only the reader of a craft can fail. The others write their own warnings.
 static ROWS: &[Row] = &[
+    Row {
+        ids: &["ACT_CRAFT"],
+        paused: true,
+        read: Reader::Records(craft::read),
+    },
     Row {
         ids: &["ACT_TRAIN"],
         paused: true,
@@ -89,6 +97,33 @@ static ROWS: &[Row] = &[
             save.read_spell_study(&job.body["player"], world);
             Ok(())
         }),
+    },
+    Row {
+        ids: &[
+            "ACT_READ",
+            "ACT_REPAIR_ITEM",
+            "ACT_MEND_ITEM",
+            "ACT_DISASSEMBLE",
+        ],
+        paused: true,
+        read: Reader::Survivor(work::read_item),
+    },
+    Row {
+        ids: &[
+            "ACT_BUTCHER",
+            "ACT_BUTCHER_FULL",
+            "ACT_FIELD_DRESS",
+            "ACT_SKIN",
+            "ACT_QUARTER",
+            "ACT_DISMEMBER",
+        ],
+        paused: true,
+        read: Reader::Records(work::read_body),
+    },
+    Row {
+        ids: &["ACT_BUILD"],
+        paused: true,
+        read: Reader::Records(work::read_site),
     },
 ];
 

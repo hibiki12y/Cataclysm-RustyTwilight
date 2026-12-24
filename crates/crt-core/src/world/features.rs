@@ -30,4 +30,5 @@ subsystems! {
     haul: super::items::Haul,
     diet: super::consumption::history::History,
     last_dream: super::dreams::LastDream,
+    smoke: super::consumption::Smoke,
 }

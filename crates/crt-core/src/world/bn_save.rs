@@ -3,7 +3,7 @@
 mod actors;
 mod addictions;
 mod cages;
-pub(super) use cages::PendingCage;
+pub(super) use cages::{CarrierPlace, PendingCage, PendingCarrier};
 mod climate;
 pub(super) mod effects;
 mod evolution;
@@ -159,6 +159,12 @@ pub struct BnSave {
         deserialize_with = "crate::present",
         skip_serializing_if = "Option::is_none"
     )]
+    craft: Option<nearby::NativeCraft>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pet_play_activity: Option<super::dogs::NativePlay>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
@@ -168,6 +174,8 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     caged_animals: Option<Vec<cages::Occupied>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    carried_animals: Vec<cages::Carried>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_leashes: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -223,6 +231,18 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     animal_work: Option<nearby::NativeWork>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    item_task: Option<nearby::ItemTask>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    body_task: Option<nearby::BodyTask>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -238,6 +258,13 @@ pub struct BnSave {
     /// Saved values of the Lua mods and variables of the character.
     #[serde(default, skip_serializing_if = "LuaState::is_empty")]
     lua_state: LuaState,
+    /// The body parts of a survivor who is not at the normal values.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    climate: Option<climate::Parts>,
     warnings: BTreeSet<String>,
 }
 
@@ -386,6 +413,7 @@ impl BnSave {
             .filter(|d| d.rideable_mech())
             .and_then(|d| d.mech_weapon.as_deref());
         let avatar = root["player"]["id"].as_i64();
+        let climate = climate::read(&root["player"])?;
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -417,6 +445,10 @@ impl BnSave {
         let statistics = wave
             .reaches(super::gates::MISC_STATISTICS_EVENTS)
             .then(|| super::statistics::read_bn(&root, turn, avatar, &mut warnings));
+        let climate = climate.filter(|_| wave.reaches(super::gates::B_BODY_CLIMATE));
+        if climate.as_ref().is_some_and(|c| c.limited) {
+            warnings.insert("Body temperature was limited to the CRT range.".into());
+        }
         let progress = Some(progress::Progress::read(
             &mut player,
             data,
@@ -484,16 +516,21 @@ impl BnSave {
         let mut inventory = Inventory {
             turn,
             native_world,
+            carriers_enabled: native_world && wave.reaches(super::gates::ANIMAL_CARRIER_IMPORT),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,
             items: Budget::new(ImportLimit::CarriedItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: items::MAX_STATE_BYTES,
+            parts: Inventory::part_room(),
             owner: wave
                 .reaches(super::gates::UI_LOOT_SORTING)
                 .then_some(player.name.as_str()),
             shooting: wave.reaches(super::gates::NPC_COMBAT_SHOOTING),
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let mut items = vec![];
         let mut cages = Vec::new();
@@ -521,6 +558,7 @@ impl BnSave {
                 &mut cages,
             )?);
         }
+        let carried_animals = inventory.carried;
         place_splints(&mut items, data, &health, &player.effects);
         if items::any_corpse(&items) {
             warnings.insert("A carried corpse stays an object and does not rise.".into());
@@ -586,6 +624,7 @@ impl BnSave {
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
             caged_animals: native_world.then_some(cages),
+            carried_animals,
             native_pet_leashes: native_world,
             native_pet_bags: native_world,
             native_pet_armor: native_world,
@@ -607,6 +646,8 @@ impl BnSave {
             death_blasts: native_world,
             pet_stash_activity: None,
             animal_work: None,
+            item_task: None,
+            body_task: None,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -615,6 +656,7 @@ impl BnSave {
                 .speed
                 .filter(|&speed| u32::from(speed) != crate::MOVES_PER_TURN),
             lua_state,
+            climate: climate.map(|c| c.parts),
             nearby: None,
             wiring: None,
             floors: None,
@@ -622,6 +664,7 @@ impl BnSave {
             missions,
             native_lesson: None,
             spell_study: None,
+            craft: None,
             pet_play_activity: None,
             turn,
             name: player.name,
@@ -749,6 +792,16 @@ impl BnSave {
         if let Some(statistics) = &self.statistics {
             statistics.check()?;
         }
+        ensure!(
+            self.climate
+                .as_ref()
+                .map_or(true, |parts| self.in_wave(super::gates::B_BODY_CLIMATE)
+                    && parts
+                        .iter()
+                        .zip(super::ThermalPart::ALL)
+                        .all(|(state, part)| state.valid(part))),
+            "invalid BN body temperature"
+        );
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
         }
@@ -818,9 +871,12 @@ impl BnSave {
                             .iter()
                             .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
+                            && (s.craft.is_none() || valid_craft_item(item, save))
                             && (s.fuse.is_none() || save.in_wave(2))
                             && (s.cuffs.is_none()
                                 || save.in_wave(super::gates::COMBAT_TOOLS))
+                            && (s.rounds.is_none()
+                                || save.in_wave(super::gates::COMBAT_INCENDIARIES))
                             && s.valid()
                             // The importer resumes no running tool yet.
                             && s.running.is_none()
@@ -831,6 +887,8 @@ impl BnSave {
                             && ((!s.heats_food && s.heated.is_none())
                                 || save.in_wave(super::gates::ITEMS_FOOD_HEATING))
                             && (s.magazine.is_none() || item.magazine.is_some())
+                            && (!s.carries_wear()
+                                || save.in_wave(super::gates::B_EXACT_WEAR))
                             && (s.faults.is_empty()
                                 || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR))
                             && (s.radio_channel.is_none()
@@ -860,8 +918,28 @@ impl BnSave {
                 );
                 gear(&item.gun_mods, budget, depth + 1, save)?;
                 gear(&item.contents, budget, depth + 1, save)?;
+                if let Some(craft) = item.native.as_ref().and_then(|s| s.craft.as_ref()) {
+                    // Ingredients have a room of their own, as when BN is read.
+                    let mut room = Inventory::part_room();
+                    ensure!(
+                        craft
+                            .parts
+                            .iter()
+                            .all(|p| p.shield_side.is_none() && p.water_poison.is_none()),
+                        "invalid imported BN ingredient"
+                    );
+                    gear(&craft.parts, &mut room, depth + 1, save)?;
+                }
             }
             Ok(())
+        }
+        fn valid_craft_item(item: &StartingItem, save: &BnSave) -> bool {
+            save.in_wave(super::gates::B_CRAFT_IN_PROGRESS_IMPORT)
+                && item.id == "craft"
+                && item.charges.is_none()
+                && item.ammo.is_none()
+                && item.magazine.is_none()
+                && item.container.is_none()
         }
         let p = &self.profile;
         let stats = &p.stats;
@@ -939,6 +1017,9 @@ impl BnSave {
         if let Some(study) = &self.spell_study {
             study.validate(self)?;
         }
+        if let Some(craft) = self.craft {
+            self.validate_native_craft(craft)?;
+        }
         let mut remaining = Budget::new(ImportLimit::WorldItems);
         for area in self.native_areas() {
             remaining.take(area.crop_count())?;
@@ -965,6 +1046,7 @@ impl BnSave {
         }
         let mut profile_budget = Budget::new(ImportLimit::CarriedItems);
         self.validate_cages()?;
+        self.validate_carried_structure()?;
         ensure!(
             !self.native_pet_play || self.native_pet_feeding,
             "invalid BN pet play revision"
@@ -1060,10 +1142,19 @@ impl BnSave {
                 self.native_robot_items
             } else {
                 self.native_monster_records().all(|m| {
-                    m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly || m.gait.is_some())
+                    m.guns.is_empty()
+                        && (m.move_debt == 0
+                            || m.mood.friendly
+                            || m.gait.is_some()
+                            || self.in_wave(crate::world::gates::B_MONSTER_CLOCKS))
                 })
             },
             "invalid BN monster gun revision"
+        );
+        ensure!(
+            self.in_wave(crate::world::gates::B_MONSTER_CLOCKS)
+                || self.native_monster_records().all(|m| m.dormant.is_empty()),
+            "invalid BN monster clock revision"
         );
         ensure!(
             (!self.native_robot_controls || self.native_companion_actions)
@@ -1105,6 +1196,7 @@ impl BnSave {
         if let Some(activity) = &self.animal_work {
             self.validate_native_work(activity)?;
         }
+        self.validate_tasks()?;
         if let Some(activity) = &self.pet_stash_activity {
             self.validate_native_stash(activity)?;
         }
@@ -1149,6 +1241,9 @@ impl BnSave {
         for entry in self.caged_animals.iter().flatten() {
             gear(&entry.cat.state.items, &mut profile_budget, 0, self)?;
         }
+        for entry in &self.carried_animals {
+            gear(&entry.animal.state.items, &mut profile_budget, 0, self)?;
+        }
         gear(&p.items, &mut profile_budget, 0, self)
     }
     /// Refuse, before anything is built, an import that needs more item packs
@@ -1157,12 +1252,18 @@ impl BnSave {
         if !self.in_wave(super::gates::B_IMPORT_LIMITS) {
             return Ok(());
         }
-        let survivor = std::iter::once(self.profile.items.as_slice()).chain(
-            self.caged_animals
-                .iter()
-                .flatten()
-                .map(|entry| entry.cat.state.items.as_slice()),
-        );
+        let survivor = std::iter::once(self.profile.items.as_slice())
+            .chain(
+                self.caged_animals
+                    .iter()
+                    .flatten()
+                    .map(|entry| entry.cat.state.items.as_slice()),
+            )
+            .chain(
+                self.carried_animals
+                    .iter()
+                    .map(|entry| entry.animal.state.items.as_slice()),
+            );
         let world = self.native_areas().flat_map(|area| {
             area.carried_stacks()
                 .chain(area.fleet.iter().map(|v| v.cargo.as_slice()))
@@ -1211,6 +1312,10 @@ impl BnSave {
                 .iter()
                 .flatten()
                 .any(|entry| tainted(&entry.cat.state.items))
+            || self
+                .carried_animals
+                .iter()
+                .any(|entry| tainted(&entry.animal.state.items))
             || self.native_areas().any(|area| {
                 area.carried_stacks().any(tainted)
                     || area.fleet.iter().any(|v| tainted(&v.cargo))
@@ -1223,6 +1328,11 @@ impl BnSave {
         fn contains_mask(items: &[StartingItem]) -> bool {
             items.iter().any(|item| {
                 item.gas_mask.is_some()
+                    || item
+                        .native
+                        .as_ref()
+                        .and_then(|s| s.craft.as_ref())
+                        .is_some_and(|c| contains_mask(&c.parts))
                     || contains_mask(&item.contents)
                     || contains_mask(&item.gun_mods)
             })
@@ -1233,6 +1343,10 @@ impl BnSave {
                 .iter()
                 .flatten()
                 .any(|entry| contains_mask(&entry.cat.state.items))
+            || self
+                .carried_animals
+                .iter()
+                .any(|entry| contains_mask(&entry.animal.state.items))
             || self.native_areas().any(|area| {
                 area.carried_stacks().any(contains_mask)
                     || area.fleet.iter().any(|v| contains_mask(&v.cargo))
@@ -1322,17 +1436,30 @@ impl World<'_> {
                 state.validate_armor(next.map.catalog())?;
             }
         }
+        save.validate_carried_animals(next.map.catalog())?;
         next.prepare_profile_cages(save)?;
         next.import_survivor(save)?;
         next.enable_injuries()?;
-        let equipment = if save.pet_stash_activity.is_some() || save.animal_work.is_some() {
-            let mut ids = Vec::with_capacity(save.profile.items.len());
-            let equipment = next.equip_indexed_profile(&save.profile, |id| ids.push(id))?;
+        let carrier_targets = save.profile_carrier_targets();
+        let need_ids = save.pet_stash_activity.is_some()
+            || save.animal_work.is_some()
+            || save
+                .item_task
+                .as_ref()
+                .is_some_and(|t| t.carried().is_some())
+            || !carrier_targets.is_empty();
+        let mut carried_ids = Vec::new();
+        let equipment = if need_ids {
+            carried_ids.reserve(save.profile.items.len());
+            let equipment =
+                next.equip_indexed_profile_with_carriers(&save.profile, carrier_targets, |id| {
+                    carried_ids.push(id)
+                })?;
             if let Some(stash) = &save.pet_stash_activity {
-                next.bind_native_stash(stash, &ids)?;
+                next.bind_native_stash(stash, &carried_ids)?;
             }
             if let Some(job) = &save.animal_work {
-                next.bind_native_work(job, &ids)?;
+                next.bind_native_work(job, &carried_ids)?;
             }
             equipment
         } else {
@@ -1386,10 +1513,28 @@ impl World<'_> {
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }
+        if let Some(parts) = save.climate {
+            next.import_body_climate(parts);
+        }
         if let Some(actors) = &save.actors {
             actors.dressing_counters(&mut next, save);
         }
         next.settle_imported_sleep(save.stored_kcal, save.next_try, save.cough_until);
+        if let Some(task) = &save.item_task {
+            let id = match task.carried() {
+                Some(slot) => *carried_ids
+                    .get(slot)
+                    .context("missing carried BN work item")?,
+                None => next
+                    .items
+                    .imported_targets
+                    .item
+                    .take()
+                    .context("missing ground BN work item")?,
+            };
+            next.bind_item_work(id, task.progress())?;
+        }
+        next.items.imported_targets.item = None;
         if !save.has_world() {
             next.tend_fuses();
         }

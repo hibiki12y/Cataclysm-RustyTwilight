@@ -975,6 +975,72 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     assert_eq!(session.mission.world.elapsed_moves(), 0);
 }
 
+/// All contact effect names render in both languages at 56x21 and 80x24 with
+/// no raw id, hit and dodge penalties show on the Effects page, and an
+/// orphaned grabbed span without a holder does not show the G escape hint.
+#[test]
+fn contact_effects_show_names_hit_dodge_and_no_escape_hint_without_holder() {
+    use crt_core::Dose;
+    let mut session = campaign(None);
+    let w = &mut session.mission.world;
+    for (id, part) in [
+        ("venom_dmg", Some("arm_l")),
+        ("venom_weaken", None),
+        ("grabbed", Some("torso")),
+        ("poison", None),
+        ("badpoison", None),
+        ("paralyzepoison", None),
+        ("slimed", None),
+        ("corroding", Some("arm_l")),
+    ] {
+        w.take_dose(Dose {
+            id,
+            seconds: 120,
+            part,
+            intensity: 0,
+        })
+        .unwrap();
+    }
+    session.replay("@e").unwrap();
+    assert_eq!(session.tactics.page, TacticsPage::Effects);
+    // Walk through all entries and collect every rendered line.
+    let count = session.mission.world.native_modifiers().count();
+    let expected = [
+        ("venom_dmg", "독에 부은 상처", "Poisoned Wound"),
+        ("venom_weaken", "쇠약 독", "Weakening Poison"),
+        ("grabbed", "붙잡힘", "Grabbed"),
+        ("poison", "중독", "Poisoned"),
+        ("badpoison", "심한 중독", "Badly Poisoned"),
+        ("paralyzepoison", "둔해짐", "Slowed"),
+        ("slimed", "점액 범벅", "Slimed"),
+        ("corroding", "부식", "Corroding"),
+    ];
+    for lang in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let mut seen = String::new();
+            for _ in 0..count {
+                let page = sized_frame(&session, lang, cols, rows);
+                assert!(
+                    !page.contains(lang.text("G 탈출 시도", "G attempt escape")),
+                    "{page}"
+                );
+                seen.push_str(&page);
+                session.key('j').unwrap();
+            }
+            for (raw, ko, en) in expected {
+                let name = lang.text(ko, en);
+                assert!(seen.contains(name), "missing {name} in {seen}");
+                assert!(!seen.contains(raw), "leaked {raw} in {seen}");
+            }
+            assert!(
+                seen.contains(lang.text("명중-2", "Hit-2"))
+                    && seen.contains(lang.text("회피-2", "Dodge-2")),
+                "{seen}"
+            );
+        }
+    }
+}
+
 /// An effect taken in a new campaign shows up where imported ones do. Take
 /// one that helps and one that hurts, wait with the real key and reload. Both
 /// languages must show the time that is left, and the page must end with it.

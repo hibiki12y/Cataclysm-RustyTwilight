@@ -22,11 +22,13 @@ pub enum Symptom {
     Cough,
     Vomit,
     Stamina,
+    Stimulant,
+    Radiation,
 }
 
 use Symptom::*;
 
-const CHANNELS: [(Symptom, &str); 11] = [
+const CHANNELS: [(Symptom, &str); 13] = [
     (HealthTarget, "h_mod"),
     (Health, "health"),
     (Thirst, "thirst"),
@@ -38,6 +40,8 @@ const CHANNELS: [(Symptom, &str); 11] = [
     (Cough, "cough"),
     (Vomit, "vomit"),
     (Stamina, "stamina"),
+    (Stimulant, "stim"),
+    (Radiation, "rad"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]

@@ -599,9 +599,16 @@ impl<'a> World<'a> {
         next.restore_factory(s.community.as_ref(), &mut generated_zones)?;
         let mut bursts = 0;
         for area in &s.zones {
-            let initial = generated_zones
+            let mut initial = generated_zones
                 .remove(area.id.as_str())
                 .expect("generated once");
+            for occupant in self.carriers.values().filter(|o| o.zone == area.id) {
+                let idx = initial
+                    .zombies
+                    .partition_point(|m| m.spawn_index < occupant.actor.spawn_index);
+                initial.zombies.insert(idx, occupant.actor.clone());
+                generated += 1;
+            }
             let active = area.id == s.active;
             let zone = area
                 .restore(initial, &mut next, &mut ids, &mut bursts, active)
@@ -746,11 +753,13 @@ impl<'a> World<'a> {
             );
         }
         if let Some(needs) = &s.needs {
-            needs.validate_patient(
+            let overdose = self.is_drug_overdose(needs);
+            needs.validate_patient_with(
                 s.hp,
                 self.disease_progression_enabled(),
                 self.parasites_enabled(),
                 s.elapsed_moves,
+                overdose,
             )?;
             let initial_symptoms = self.needs().and_then(|n| n.effect_symptoms);
             ensure!(

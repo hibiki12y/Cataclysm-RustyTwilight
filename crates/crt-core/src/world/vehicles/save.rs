@@ -20,6 +20,19 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        // BN can save a switched-on lamp on an empty battery. It goes out at
+        // once, as on the next turn of BN.
+        let systems = self.systems();
+        let supplied: Vec<bool> = state
+            .vehicles
+            .iter()
+            .map(|v| self.vehicle_supplied(&state, v))
+            .collect();
+        for (v, supplied) in state.vehicles.iter_mut().zip(supplied) {
+            if !supplied {
+                systems.dark(v);
+            }
+        }
         if let Some(record) = boarding {
             self.seat_native_passengers(&mut state, record)?;
         }
@@ -183,7 +196,12 @@ impl World<'_> {
                 (zone.monsters.as_slice(), zone.player)
             };
             let aboard = saved.boarded == Some(v.id);
-            ensure!(aboard || !v.engine_on, "unattended engine");
+            let unattended_ok = self.in_wave(crate::world::gates::VEH_CRUISE)
+                && v.systems
+                    .autopilot
+                    .as_ref()
+                    .is_some_and(|a| a.controls_unattended());
+            ensure!(aboard || !v.engine_on || unattended_ok, "unattended engine");
             let mut driver = false;
             // BN leaves boats on lakes and rivers, and zombies in the aisles
             // of parked trucks. Such a vehicle is valid only where BN saved it.
@@ -234,8 +252,11 @@ impl World<'_> {
                         // One that still is where BN saved it needs the
                         // aisle of that save, in every wave.
                         let original = actor.native.as_ref().is_some_and(|m| m.started_at(at));
+                        // In the newer rules a monster walks, rides and
+                        // is imported on any mount.
                         ensure!(
-                            !original && still && stands()
+                            self.monsters_meet_vehicles()
+                                || !original && still && stands()
                                 || parked
                                     && original
                                     && self.monster_origin_in(&v.zone, actor).0 == v.zone
@@ -322,14 +343,25 @@ impl World<'_> {
                     .all(|id| cargo.insert(*id) && self.items.cargo.contains_key(id)),
                 "invalid vehicle cargo"
             );
+            ensure!(
+                v.parts
+                    .iter()
+                    .filter_map(|p| p.systems.turret.as_ref())
+                    .all(|t| cargo.insert(t.gun) && self.items.cargo.contains_key(&t.gun)),
+                "invalid turret gun"
+            );
         }
+        ensure!(
+            saved.vehicles.iter().filter(|v| v.is_remote()).count() <= 1,
+            "multiple remotely controlled vehicles"
+        );
         self.validate_vehicle_cables(saved, &mut cargo)?;
         self.validate_tank_liquids(saved)?;
         ensure!(
             saved
                 .vehicles
                 .iter()
-                .all(|v| !v.lights_on || self.vehicle_supplied(saved, v)),
+                .all(|v| !(v.lights_on || v.lamps_on_battery()) || self.vehicle_supplied(saved, v)),
             "unpowered vehicle lights"
         );
         ensure!(

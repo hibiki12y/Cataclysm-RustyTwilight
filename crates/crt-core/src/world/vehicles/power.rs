@@ -302,7 +302,7 @@ impl World<'_> {
                     let lit = span.min(v.battery_j.div_ceil(draw));
                     v.battery_j = v.battery_j.saturating_sub(draw.saturating_mul(lit));
                     if v.battery_j == 0 {
-                        darkened |= v.lights_on;
+                        darkened |= v.shines();
                         if !v.cooling_parts.is_empty() {
                             blackouts.insert(
                                 v.id,

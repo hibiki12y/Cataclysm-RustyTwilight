@@ -2,6 +2,7 @@
 
 mod achievements;
 pub(crate) mod actions;
+pub(crate) mod body;
 pub(crate) mod butchery;
 mod campaign;
 mod character;
@@ -80,6 +81,7 @@ use crate::mission::{Mission, Phase};
 use crate::translate::{Locale, Text, Tongue};
 use flames::on_fire;
 use ranged::Sight;
+pub(crate) use ranged::{turret_fault, turret_name, TurretAim};
 use screen::{painted_width, plain};
 
 const RUST: u8 = 209;
@@ -1172,6 +1174,20 @@ impl View {
             }
             return format!("{text}{faded}{hit}");
         }
+        // BN tells the label on every step onto its mount.
+        if session.mode == Mode::Move
+            && !game.phase.finished()
+            && game.world.boarded_vehicle().is_none()
+            && matches!(game.last, Some((Outcome::Moved, _)))
+        {
+            if let Some(text) = game.world.vehicle_label(game.world.player()) {
+                let label = tr("여기 라벨", "Label here");
+                return fit_name(
+                    &format!("{label}: {text}"),
+                    usize::from(cols.saturating_sub(2)),
+                );
+            }
+        }
         if session.mode == Mode::Move
             && !game.phase.finished()
             && game.world.boarded_vehicle().is_some()
@@ -1217,6 +1233,19 @@ impl View {
             // Crafting and the lists report on the row above.
             if !faded.is_empty() {
                 return self.paint(AMBER, faded.trim_start());
+            }
+            let notes = game
+                .world
+                .dose_notes()
+                .iter()
+                .map(|&note| needs::dose_note_words(self.language, &game.world, note))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !notes.is_empty() {
+                return self.paint(AMBER, fit_name(&notes, usize::from(cols)));
+            }
+            if let Some(line) = self.pending_work_line(game, cols) {
+                return self.paint(AMBER, line);
             }
             if game.world.magic_enabled() {
                 return tr(
@@ -1467,6 +1496,18 @@ impl View {
                 description = format!("{verb}  {name}");
                 &description
             }
+            Outcome::DoseRefused => {
+                if let Some((item, denial)) = game.world.last_dose_refusal() {
+                    description =
+                        needs::dose_denial_words(self.language, &game.world, item, denial);
+                    &description
+                } else {
+                    tr(
+                        "복용에 필요한 도구나 불이 없습니다.",
+                        "Cannot consume right now.",
+                    )
+                }
+            }
             Outcome::NotFood => tr("먹을 수 없는 물건입니다.", "You cannot consume that."),
             Outcome::TooFull => tr("배가 너무 부릅니다.", "Too full to eat or drink."),
             Outcome::Spoiled => tr("상해서 먹을 수 없습니다.", "Too spoiled to consume."),
@@ -1592,6 +1633,20 @@ impl View {
             | Outcome::Removed(_)
             | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
+        let notes = game
+            .world
+            .dose_notes()
+            .iter()
+            .map(|&note| needs::dose_note_words(self.language, &game.world, note))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let text = if notes.is_empty() {
+            text.to_owned()
+        } else if outcome == Outcome::Waited {
+            notes
+        } else {
+            format!("{text} {notes}")
+        };
         let symptoms = game.world.needs().and_then(|n| n.infestation);
         let (color, effect) = if symptoms.is_some_and(|p| p.last_vomit_turn > since) {
             (DANGER, tr("  구토", "  Vomited").to_owned())
@@ -1621,7 +1676,7 @@ impl View {
             time = format!(" {}s", seconds(cost));
         }
         let text = fit_name(
-            text,
+            &text,
             usize::from(cols)
                 .saturating_sub(1 + effects + wound.width() + guard.width() + time.width()),
         );
@@ -1765,6 +1820,8 @@ impl View {
                     });
                 if let Some((color, symbol)) = marker {
                     row.push_str(&self.paint(color, symbol));
+                } else if game.world.antennae_sense(pos) {
+                    row.push_str(&self.paint(AMBER, '?'));
                 } else if hidden {
                     row.push_str(&self.memory_tile(&game.world, pos));
                 } else if let Some(monster) = monster {
@@ -1789,7 +1846,12 @@ impl View {
                         Some(false) => '+',
                         None => 'V',
                     };
-                    row.push_str(&self.paint(WATER, symbol));
+                    let color = match game.world.vehicle_stain(pos) {
+                        0 => WATER,
+                        stain if stain > crt_core::vehicles::SOAKED => DANGER,
+                        _ => PINK,
+                    };
+                    row.push_str(&self.paint(color, symbol));
                 } else if body {
                     row.push_str(&self.paint(PINK, '%'));
                 } else if let Some(exit) = exit {
@@ -2066,7 +2128,10 @@ impl View {
                 .into(),
             );
         } else {
-            let sight = session.aim.map(|cursor| Sight::new(&game.world, cursor));
+            let sight = session
+                .aim
+                .map(|cursor| Sight::new(&game.world, cursor))
+                .or_else(|| Some(Sight::turret(&game.world, session.turret_aim()?)));
             if draw_map {
                 lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
             }

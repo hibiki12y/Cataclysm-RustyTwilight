@@ -21,14 +21,19 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
         &mut Inventory {
             data: catalog(),
             native_world: true,
+            carriers_enabled: false,
             cataclysm: 0,
             turn: TURN,
             warnings: &mut Default::default(),
             items: Budget::of(ImportLimit::WorldItems, remaining),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
+            parts: Inventory::part_room(),
             owner: None,
             shooting: false,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         },
     )
 }

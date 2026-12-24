@@ -1621,6 +1621,9 @@ fn run() -> Result<()> {
                 if let Some(pulse) = data.pulse_tool(item) {
                     fields["pulse"] = serde_json::to_value(pulse)?;
                 }
+                if let Some(thrown) = data.thrown_tool(item) {
+                    fields["thrown"] = serde_json::to_value(thrown)?;
+                }
                 if let Some(payload) = data.payload_tool(item) {
                     fields["payload"] = serde_json::to_value(payload)?;
                 }
@@ -3184,6 +3187,15 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(activity) = game.world.animal_work() {
                 result["movement"]["animal_work"] = json!(activity);
             }
+            if game.world.in_wave(crt_core::gates::B_ACTIVITY_WORK) {
+                if let Some((item, action, remaining)) = game.world.pending_item_work() {
+                    result["pending_work"] = json!({
+                        "item": item,
+                        "action": action,
+                        "remaining": remaining,
+                    });
+                }
+            }
             if let Some(mount) = game
                 .world
                 .ridden_animal()
@@ -3363,11 +3375,33 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["training_level"] = m.training_level().into();
                     actor["max_hp"] = m.max_hp().into();
                 }
-                if (world.native_pet_push_enabled() || world.monster_guns_enabled())
+                if (world.native_pet_push_enabled()
+                    || world.monster_guns_enabled()
+                    || world.in_wave(crt_core::gates::B_MONSTER_CLOCKS))
                     && m.move_debt_hundredths() != 0
                     && world.can_see(m.position)
                 {
                     actor["move_debt_hundredths"] = m.move_debt_hundredths().into();
+                }
+                if world.in_wave(crt_core::gates::B_MONSTER_CLOCKS) && world.can_see(m.position) {
+                    let dormant: Vec<_> = world
+                        .monster_dormant_effects(m)
+                        .map(|e| {
+                            let mut row = json!({
+                                "id": e.id,
+                                "part": e.part,
+                                "intensity": e.intensity,
+                            });
+                            match e.remaining_seconds {
+                                Some(seconds) => row["seconds"] = seconds.into(),
+                                None => row["permanent"] = true.into(),
+                            }
+                            row
+                        })
+                        .collect();
+                    if !dormant.is_empty() {
+                        actor["dormant_effects"] = json!(dormant);
+                    }
                 }
                 if let Some(mech) = world.mech_status(m) {
                     actor["mech"] = json!(mech);

@@ -1,0 +1,141 @@
+//! The turret list through client commands, on a BN military humvee with its
+//! M240 turret, parked on an open lot.
+use super::*;
+use crate::{
+    client::{
+        tests::{checkout, Table},
+        Command, Refused,
+    },
+    controls::panels::tests::{frames, replayed},
+    mission::Start,
+    view::panels,
+};
+use crt_core::{vehicles::VehicleAction, Direction, MapSpec, Point, Survivor, Wave, World};
+use serde_json::json;
+
+fn open() -> Command {
+    Command::Panel {
+        id: PANEL.id.into(),
+    }
+}
+
+/// A campaign with the survivor on the driver's seat of the humvee, the turret
+/// one seat behind. `loaded` puts a belt of rounds into the M240.
+fn parked(loaded: bool) -> Session<'static> {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        ranged: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut initial = start.build(data, Some(maps)).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(40);40],"fill_ter":"t_pavement"}))
+            .unwrap();
+    let here = Point { x: 10, y: 10 };
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 8 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_training(initial.character().unwrap()).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    world
+        .enable_vehicles(data.vehicle_catalog().unwrap(), initial.calendar().unwrap())
+        .unwrap();
+    let id = world
+        .spawn_vehicle("humvee", here, Direction::East, 100)
+        .unwrap();
+    if loaded {
+        for item in ["belt308", "762_51"] {
+            let kind = data.item_kind(item).unwrap();
+            world.give_starting_item(kind).unwrap();
+        }
+    }
+    world.vehicle_action(id, VehicleAction::Board).unwrap();
+    if loaded {
+        let turret = world.vehicle_turrets(id)[0];
+        world.reload_turret(turret).unwrap();
+    }
+    initial.world = world;
+    Session::new(initial)
+}
+
+fn rows(game: &Session, lang: Language) -> Vec<PanelRow> {
+    panels::current(game, lang).unwrap().rows
+}
+
+fn aim(row: u64) -> Command {
+    Command::Choose {
+        panel: PANEL.id.into(),
+        row,
+        action: '.',
+    }
+}
+
+/// The list names the turret with its load and says why it cannot fire, on
+/// both screen sizes and in both languages; a refused aim takes no time and
+/// changes nothing.
+#[test]
+fn the_turret_list_shows_why_a_turret_refuses() {
+    let mut game = parked(false);
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let wanted = [
+        (Language::Ko, "포탑에 탄약이 없습니다."),
+        (Language::En, "The turret is out of ammo."),
+    ];
+    for (lang, reason) in wanted {
+        let row = &rows(&game, lang)[0];
+        assert!(row.detail.starts_with(reason), "{}", row.detail);
+    }
+    for screen in frames(&game) {
+        assert!(
+            screen.contains("탄약이 없습니다") || screen.contains("out of ammo"),
+            "{screen}"
+        );
+    }
+    let saved = json!(game.mission.world.snapshot().unwrap());
+    let row = rows(&game, Language::En)[0].id;
+    table.refused(aim(row), &mut game, Refused::NotNow);
+    assert_eq!(json!(game.mission.world.snapshot().unwrap()), saved);
+}
+
+/// From the driver's seat: take aim, move the cursor and confirm. The square
+/// is confirmed once, the shot takes time and replays the same from history.
+#[test]
+fn a_turret_is_aimed_from_the_driver_seat_and_replays() {
+    let mut game = parked(true);
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let row = rows(&game, Language::En)[0].id;
+    table.done(aim(row), &mut game);
+    let cursor = game.map_cursor().unwrap().at;
+    for screen in frames(&game) {
+        assert!(
+            screen.contains("AIM") || screen.contains("조준"),
+            "{screen}"
+        );
+    }
+    let free = game.commands().len();
+    let start = game.mission.world.elapsed_moves();
+    let at = Point {
+        x: cursor.x + 8,
+        y: cursor.y,
+    };
+    game.move_cursor(at).unwrap();
+    game.key('.').unwrap();
+    assert!(game.commands().len() > free);
+    assert!(game.mission.world.elapsed_moves() > start);
+    for screen in frames(&game) {
+        assert!(
+            screen.contains("포탑") || screen.contains("urret"),
+            "{screen}"
+        );
+    }
+    let saved = json!(game.mission.world.snapshot().unwrap());
+    let copy = replayed(&game);
+    assert_eq!(json!(copy.mission.world.snapshot().unwrap()), saved);
+}

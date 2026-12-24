@@ -26,6 +26,8 @@ impl Nearby {
         at: Point,
         save: &BnSave,
         seed: u64,
+        zone_index: usize,
+        zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
         let mut world = World::new(map, at)?;
@@ -50,8 +52,55 @@ impl Nearby {
         // Since v0.199.0 every LIQUIDCONT square, such as a bathtub, a toilet
         // or a gas pump, keeps its loose liquid as in BN.
         let basins = save.includes_native_companion_actions();
-        for (pos, items) in &self.ground {
-            world.place_bn_ground(*pos, items, basins)?;
+        let starting = save
+            .nearby
+            .as_ref()
+            .is_some_and(|s| s.origin == self.origin);
+        let item_target = save
+            .item_task
+            .as_ref()
+            .filter(|_| starting)
+            .and_then(super::ItemTask::lying);
+        let body_target = save
+            .body_task
+            .as_ref()
+            .filter(|_| starting)
+            .map(super::BodyTask::lying);
+        for (pile, (pos, items)) in self.ground.iter().enumerate() {
+            let targets = save.ground_carrier_targets(zone_index, pile);
+            let need_item = item_target.filter(|at| at.pile == pile);
+            let need_body = body_target.filter(|at| at.pile == pile);
+            if need_item.is_some() || need_body.is_some() {
+                for (place, gear) in items.iter().enumerate() {
+                    let item_targets = targets
+                        .iter()
+                        .filter(|(path, _)| path.first() == Some(&place))
+                        .map(|(path, &idx)| {
+                            let mut sub = Vec::with_capacity(path.len());
+                            sub.push(0);
+                            sub.extend_from_slice(&path[1..]);
+                            (sub, idx)
+                        })
+                        .collect();
+                    let placed = world.place_bn_ground_indexed(
+                        *pos,
+                        std::slice::from_ref(gear),
+                        basins,
+                        zone_name,
+                        item_targets,
+                    )?;
+                    if let Some(&id) = placed.first() {
+                        if need_item.is_some_and(|at| at.place == place) {
+                            world.items.imported_targets.item = Some(id);
+                        }
+                        if need_body.is_some_and(|at| at.place == place) {
+                            world.items.imported_targets.body = Some(id);
+                        }
+                    }
+                }
+            } else {
+                world.place_bn_ground_indexed(*pos, items, basins, zone_name, targets)?;
+            }
         }
         for (i, (pos, id, hp)) in self.actors.monsters.iter().enumerate() {
             let ridden = self
@@ -61,9 +110,10 @@ impl Nearby {
                 .and_then(|m| m.pet)
                 .is_some_and(|pet| pet.rider);
             let state = self.actors.states.get(i);
+            let clocks = save.in_wave(gates::B_MONSTER_CLOCKS);
             let apply = |actor: &mut Monster<'a>| {
                 if let Some(state) = state {
-                    state.apply(actor, data)?;
+                    state.apply(actor, data, clocks)?;
                     if *hp > actor.max_hp() {
                         if let Some(maximum) = state.fragment_health(actor) {
                             actor.stats.hp = maximum;
@@ -108,6 +158,8 @@ impl Nearby {
         data: &'a Catalog,
         vehicles: &[Vehicle],
         save: &BnSave,
+        zone_index: usize,
+        zone_name: &str,
     ) -> Result<World<'a>> {
         let map = self.map(data, true)?;
         // Parked maps keep a last-player tile for the normal snapshot
@@ -129,7 +181,7 @@ impl Nearby {
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
-        self.world(map, at, save, 0)
+        self.world(map, at, save, 0, zone_index, zone_name)
     }
 }
 impl BnSave {
@@ -306,7 +358,7 @@ impl BnSave {
             }
             coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
             if idx > 0 {
-                let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
+                let other = area.parked(w.map.catalog(), &fleet[begin..], self, idx, &id)?;
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.change_zone(&id, Some(other), None)?;

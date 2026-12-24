@@ -17,14 +17,25 @@ fn conjured(raw: &Value) -> bool {
 /// Take every conjured item out of `raw` at any depth, and tell whether there
 /// was one. `children` reports contents of another shape later.
 fn remove_conjured(raw: &mut Value) -> bool {
+    // The ingredients of unfinished work are items too.
+    let mut removed = false;
+    if super::components::holds_work(raw) {
+        if let Some(Value::Array(parts)) = raw.get_mut("components") {
+            removed = remove_from(parts);
+        }
+    }
     let contents = match raw.get_mut("contents") {
         Some(Value::Array(items)) => Some(items),
         Some(Value::Object(pockets)) => pockets.get_mut("items").and_then(Value::as_array_mut),
         _ => None,
     };
-    let Some(items) = contents else {
-        return false;
-    };
+    match contents {
+        Some(items) => remove_from(items) | removed,
+        None => removed,
+    }
+}
+
+fn remove_from(items: &mut Vec<Value>) -> bool {
     let before = items.len();
     items.retain(|item| !conjured(item));
     let mut removed = items.len() < before;
@@ -91,8 +102,25 @@ impl Inventory<'_> {
         if row.active && (data.lit_explosive(row.kind).is_some() || data.lit_payload(row.kind)) {
             // The record holds the time now. A count left on the item would
             // never burn down.
-            let fuse = row.fuse(def.turns_per_charge)?;
-            gear.native.get_or_insert_with(Default::default).fuse = Some(fuse);
+            let state = gear.native.get_or_insert_with(Default::default);
+            if data.thrown_tool(row.kind) == Some(crate::catalog::ThrownTool::FirecrackerPack) {
+                let born = row
+                    .raw
+                    .get("bday")
+                    .map(i64::deserialize)
+                    .transpose()
+                    .context("invalid BN firecracker birthday")?
+                    .unwrap_or(self.cataclysm);
+                let age = i64::from(self.turn).saturating_sub(born).clamp(0, 2) as u16;
+                let charges = super::count(row.raw)?
+                    .unwrap_or(0)
+                    .min(u32::from(crate::catalog::ThrownTool::BANGS))
+                    as u8;
+                state.fuse = Some(if charges == 0 { 1 } else { 3 - age });
+                state.rounds = Some(charges);
+            } else {
+                state.fuse = Some(row.fuse(def.turns_per_charge)?);
+            }
             gear.charges = None;
             self.warnings.insert(
                 "Lit explosives keep their remaining fuse. It waits while the explosive \
@@ -103,13 +131,11 @@ impl Inventory<'_> {
             && (def.flags.contains("BOMB")
                 || def.canister
                 || data.timed_blast(row.kind).is_some()
-                || ["MOLOTOV_LIT", "FIRECRACKER_ACT", "FIRECRACKER_PACK_ACT"]
-                    .iter()
-                    .any(|&action| def.use_actions.contains(action)))
+                || def.use_actions.contains("MOLOTOV_LIT"))
         {
             self.warnings.insert(format!(
                 "The {} will not go off, because this game has no rule for its \
-                 gas, fire or flash. Its remaining fuse was dropped.",
+                 gas or flash. Its remaining fuse was dropped.",
                 row.def.name
             ));
         } else if row.active && def.use_actions.contains("CABLE_ATTACH") {

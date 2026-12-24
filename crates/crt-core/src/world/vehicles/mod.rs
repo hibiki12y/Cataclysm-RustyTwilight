@@ -7,6 +7,7 @@ mod animals;
 mod assembly;
 mod autodrive;
 mod autopilot;
+pub use autopilot::AutopilotMode;
 mod boarding;
 mod cables;
 mod grid;
@@ -27,9 +28,13 @@ pub use generators::{PowerSources, Reactor};
 mod harness;
 mod hazards;
 mod ignition;
+pub use ignition::{Ignition, IgnitionReport, Start};
 mod jacks;
 mod labels;
 mod lamps;
+pub(in crate::world) use labels::readable;
+pub(in crate::world) use lamps::arrive;
+pub use stains::SOAKED;
 mod leaks;
 mod links;
 mod loot;
@@ -50,6 +55,8 @@ mod seats;
 pub(super) use seats::RiderStep;
 pub use seats::{Rolled, SeatRefusal};
 mod security;
+pub(in crate::world) use security::HOTWIRE;
+pub use security::{Disarm, Hit, Security};
 mod shove;
 mod stains;
 mod systems;
@@ -61,6 +68,8 @@ mod transfer;
 pub use transfer::TankOption;
 mod travel;
 mod turrets;
+pub(super) use turrets::TurretGun;
+pub use turrets::{TurretFault, TurretPost, TurretRef, TurretView};
 mod vision;
 pub(super) use vision::VehicleSight;
 mod work;
@@ -75,7 +84,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-const FACINGS: [Direction; 8] = [
+pub(crate) const FACINGS: [Direction; 8] = [
     Direction::East,
     Direction::SouthEast,
     Direction::South,
@@ -181,6 +190,10 @@ pub(super) struct Fleet {
     /// Only the starting passenger may occupy a non-driving position until exit.
     native_passenger: Option<NativePassenger>,
     breakage: damage::Breakage,
+    /// Monsters that ride along while a vehicle moves.
+    stowaways: Option<nudge::Stowaways>,
+    /// Shoves of monsters in the last action, for the client.
+    shoves: Vec<(String, u32)>,
     /// Grid cables that the import placed.
     imported_grid: usize,
     /// See `World::crew_square`. Only set while a drive is under way.
@@ -329,7 +342,7 @@ impl Vehicle {
 }
 /// Turn a mount by the facing. Each square ring advances by eighths, which unlike independent
 /// rounding of sin/cos is a bijection on integer mount points.
-fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
+pub(crate) fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
     let r = x.abs().max(y.abs());
     let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
     use Direction::*;
@@ -415,6 +428,8 @@ impl World<'_> {
             sight: Default::default(),
             native_passenger: None,
             breakage: Default::default(),
+            stowaways: None,
+            shoves: Vec::new(),
             state: State {
                 rules: hash.finish(),
                 ..State::default()
@@ -662,6 +677,14 @@ impl World<'_> {
                     && self.boarded_vehicle().map(|v| v.id) != Some(id),
                 "vehicle has a driver, cargo or motion"
             );
+            let guns: Vec<_> = v
+                .parts
+                .iter()
+                .filter_map(|p| Some(p.systems.turret.as_ref()?.gun))
+                .collect();
+            for gun in guns {
+                self.discard_cargo_item(gun);
+            }
             let v = self.vehicle_mut(id);
             v.parts.clear();
             v.cargo_parts.clear();
@@ -670,7 +693,9 @@ impl World<'_> {
         }
         for (&id, model) in edits {
             let v = self.vehicle(id).expect("checked");
-            self.spawn_vehicle(model, v.origin, v.facing, 0)?;
+            let prev_ignition = v.systems.ignition.clone();
+            let (origin, facing) = (v.origin, v.facing);
+            self.spawn_vehicle(model, origin, facing, 0)?;
             let mut replacement = self
                 .fleet
                 .as_mut()
@@ -680,6 +705,12 @@ impl World<'_> {
                 .pop()
                 .expect("just spawned");
             replacement.id = id;
+            if let Some(ig) = prev_ignition {
+                let data = &self.fleet.as_ref().expect("enabled").data;
+                if ig.locked && ignition::lockable(&replacement, data) {
+                    replacement.set_ignition(|cur| cur.locked = true);
+                }
+            }
             *self.vehicle_mut(id) = replacement;
         }
         Ok(())

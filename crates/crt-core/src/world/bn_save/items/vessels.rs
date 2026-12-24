@@ -32,7 +32,7 @@ impl Inventory<'_> {
         else {
             return Ok(None);
         };
-        let mut item = self.item(child, flag, row.depth + 1)?;
+        let mut item = self.without_carrier_path(|inv| inv.item(child, flag, row.depth + 1))?;
         // A portable vessel holds at most 65,535 charges in CRT.
         let named = item.charges.unwrap_or_else(|| {
             let room = u128::from(slot.capacity_ml) * u128::from(content.stack_size)
@@ -52,6 +52,12 @@ impl Inventory<'_> {
                 && content.volume_for(n) <= slot.capacity_ml,
             "invalid liquid stack"
         );
+        // The vessel has no row of its own, so its damage rides in its state.
+        let vessel_damage = if super::wear::exact() {
+            vessel.damage.take()
+        } else {
+            None
+        };
         if vessel.damage.is_some() {
             self.warnings
                 .insert("Liquid container wear was omitted.".into());
@@ -77,6 +83,11 @@ impl Inventory<'_> {
         // The reinforcement, like `native`, stays that of the vessel.
         item.alterations = vessel.alterations.take().filter(|a| a.reinforced);
         item.native = vessel.native.take();
+        if let Some(damage) = vessel_damage {
+            item.native
+                .get_or_insert_with(Default::default)
+                .carried_damage = damage;
+        }
         Ok(Some(item))
     }
 
@@ -98,7 +109,10 @@ impl Inventory<'_> {
             if self.read_toolmod(row, child, gear)? {
                 continue;
             }
-            let mut item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
+            let child_index = gear.contents.len();
+            let mut item = self.in_carrier_child(child_index, |inv| {
+                inv.item(child, Some("no_auto_equip"), row.depth + 1)
+            })?;
             let stored = self.stored_file(row, child);
             let inside = self
                 .data
@@ -139,7 +153,7 @@ impl Inventory<'_> {
             return Ok(false);
         }
         let fixed = row.tagged(&["IRREMOVABLE"]);
-        let part = self.item(child, None, tool.depth + 1)?;
+        let part = self.without_carrier_path(|inv| inv.item(child, None, tool.depth + 1))?;
         gear.native
             .get_or_insert_with(Default::default)
             .toolmods

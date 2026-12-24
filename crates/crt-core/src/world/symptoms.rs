@@ -66,6 +66,14 @@ impl EffectSymptoms {
         self.last_sleep_turn = second.max(1);
     }
 
+    /// Sleep from a drug or blackout: keep the longer of the two durations.
+    pub(super) fn set_forced_sleep_max(&mut self, seconds: u32, second: u64) {
+        if seconds > 0 {
+            self.pending_sleep_seconds = self.pending_sleep_seconds.max(seconds).min(86400);
+            self.last_sleep_turn = second.max(1);
+        }
+    }
+
     pub(super) fn pending_sleep(&self) -> bool {
         self.pending_sleep_seconds > 0
     }
@@ -486,10 +494,30 @@ impl World<'_> {
                 }
                 self.cough(p, turn);
             }
-            Vomit => n.vomit_symptom(p, turn, strong),
+            Vomit => {
+                n.vomit_symptom(p, turn, strong);
+                if p.last_vomit_turn == turn {
+                    self.vomit_drugs();
+                }
+            }
             Stamina => {
                 let value = self.survivor.expect("native survivor").stamina;
                 self.change_stamina(pulse.bounded(value as i32, amount));
+            }
+            Stimulant => {
+                let next = n
+                    .stimulant
+                    .saturating_add(pulse.bounded(n.stimulant, amount));
+                n.stimulant = next;
+            }
+            Radiation => {
+                let delta = pulse.bounded(
+                    self.exposure().map_or(0, |e| i32::from(e.radiation)),
+                    amount,
+                );
+                if delta < 0 {
+                    self.reduce_radiation(delta.unsigned_abs().min(u32::from(u16::MAX)) as u16);
+                }
             }
             Fatigue | Sleep | Cough => {}
         }

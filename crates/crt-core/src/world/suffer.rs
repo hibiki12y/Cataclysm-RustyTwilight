@@ -41,6 +41,11 @@ const RULES: &[Suffering] = &[
     bionics::GLOWY,
     exhaustion::SYMPTOMS,
     super::tactics::control::ATTENTION,
+    super::consumption::SPASM,
+    super::consumption::SHAKES,
+    super::consumption::NAUSEA,
+    super::consumption::BLACKOUT,
+    super::consumption::FATIGUE,
 ];
 
 /// Hash the name, so that the place of a row in the list does not matter.

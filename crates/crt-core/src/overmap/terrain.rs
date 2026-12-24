@@ -117,6 +117,26 @@ impl Overmap {
         Ok(map)
     }
 
+    /// Draw curtains on the side and doorstep-facing windows of the starting
+    /// shelter in all four orientations so a roaming doorstep zombie does not
+    /// spot the shelter resident through the glass while north daylight stays
+    /// open for reading and crafting.
+    pub fn close_shelter_curtains<'a>(&self, map: &mut Map<'a>, data: &'a Catalog) -> Result<()> {
+        let home = self.landmark(Site::Shelter).context("no shelter")?;
+        let pos = Self::sector_of(home);
+        let sector = self.sector(pos).context("missing shelter sector")?;
+        let curtains = data
+            .terrain("t_curtains")
+            .context("missing closed curtains")?;
+        for (x, y) in [(1, 5), (1, 6), (9, 3), (9, 6), (9, 7)] {
+            let p = sector.square(pos, x, y);
+            let mut cell = map.at(p).context("missing shelter window tile")?;
+            cell.terrain = curtains;
+            map.rebuild_tile(p, cell);
+        }
+        Ok(())
+    }
+
     /// Generate one sector independently of the order in which its neighbors are visited.
     pub fn generate_sector<'a>(&self, catalog: &'a Catalog, pos: Point) -> Result<Map<'a>> {
         self.render(catalog, pos, &Tileset::load()?)

@@ -16,17 +16,34 @@ const SEAT: Point = Point { x: 10, y: 10 };
 
 /// A door south of the driver's seat, walls all round both, and an engine.
 fn cab() -> VehicleCatalog {
+    cab_with(false)
+}
+
+fn cab_with(deep: bool) -> VehicleCatalog {
     let part = |id: &str, location: &str, flags: &[&str]| {
         json!({"type":"vehicle_part","id":id,"item":"steel_chunk","location":location,
             "symbol":"+","durability":100,"flags":flags})
     };
     let mount = |x: i16, y: i16, parts: &[&str]| json!({"x":x,"y":y,"parts":parts});
-    let mut mounts = vec![
-        mount(0, 0, &["f", "seat", "pedals"]),
-        mount(0, 1, &["f", "door"]),
-    ];
-    for (x, y) in [(-1, 0), (1, 0), (0, -1), (-1, 1), (1, 1), (-1, -1), (1, -1)] {
-        mounts.push(mount(x, y, &["f", "board"]));
+    let mut mounts = if deep {
+        vec![
+            mount(0, -1, &["f", "seat", "pedals"]),
+            mount(0, 0, &["f"]),
+            mount(0, 1, &["f", "door"]),
+        ]
+    } else {
+        vec![
+            mount(0, 0, &["f", "seat", "pedals"]),
+            mount(0, 1, &["f", "door"]),
+        ]
+    };
+    let ys: &[i16] = if deep { &[-2, -1, 0, 1] } else { &[-1, 0, 1] };
+    for &y in ys {
+        for x in [-1, 0, 1] {
+            if !mounts.iter().any(|m| m["x"] == x && m["y"] == y) {
+                mounts.push(mount(x, y, &["f", "board"]));
+            }
+        }
     }
     let rows: Vec<Value> = vec![
         part("f", "structure", &["MOUNTABLE", "INITIAL_PART"]),
@@ -64,6 +81,14 @@ fn park(w: &mut World<'static>) {
     w.spawn_vehicle("cab", SEAT, East, 0).unwrap();
 }
 
+/// A cab with an aisle square between `DOOR` and the seat at `y = 9` so a
+/// follower with `npc-orders` default `FollowDistance2` (2) still crosses `DOOR`.
+fn park_deep(w: &mut World<'static>) {
+    w.enable_vehicles(&cab_with(true), Calendar::default())
+        .unwrap();
+    w.spawn_vehicle("cab", SEAT, East, 0).unwrap();
+}
+
 /// A monster put on the far side of the vehicle and then moved to `at`.
 fn monster_on(w: &mut World<'static>, at: Point) {
     w.spawn_monster(Point { x: 2, y: 2 }, "mon_zombie").unwrap();
@@ -94,7 +119,7 @@ fn creatures_on_a_door_or_a_seat_are_refused() {
     );
     assert!(w.boarded_vehicle().is_none());
 
-    // From the seat, the engine does not start while somebody is in the door.
+    // Since monsters may ride vehicles, starting with one in the door works.
     w.zombies.clear();
     for _ in 0..2 {
         assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
@@ -102,12 +127,6 @@ fn creatures_on_a_door_or_a_seat_are_refused() {
     w.vehicle_action(1, crate::vehicles::VehicleAction::Board)
         .unwrap();
     monster_on(&mut w, DOOR);
-    let refusal = w.vehicle_action(1, crate::vehicles::VehicleAction::Start);
-    assert_eq!(
-        refusal.unwrap_err().to_string(),
-        "someone is standing in the vehicle"
-    );
-    w.zombies.clear();
     w.vehicle_action(1, crate::vehicles::VehicleAction::Start)
         .unwrap();
 }
@@ -152,7 +171,7 @@ fn a_follower_opens_the_door_and_keeps_the_web() {
     w.enable_thermoregulation().unwrap();
     w.enable_hazard_fields().unwrap();
     w.enable_web_fields().unwrap();
-    park(&mut w);
+    park_deep(&mut w);
     let people = CommunityCatalog::from_json(
         &json!([
             {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
@@ -169,8 +188,8 @@ fn a_follower_opens_the_door_and_keeps_the_web() {
     let friend = w.spawn_npc("friend", Point { x: 10, y: 14 }).unwrap();
     w.player = Point { x: 10, y: 13 };
     w.interact_npc(friend, NpcAction::Follow).unwrap();
-    // Put the survivor on the seat behind the closed door.
-    w.player = SEAT;
+    // Put the survivor on the seat behind the aisle and closed door.
+    w.player = Point { x: 10, y: 9 };
     let mut turns = Vec::new();
     for _ in 0..12 {
         assert_eq!(w.apply(Action::Wait), Outcome::Waited);
@@ -295,7 +314,7 @@ fn cover_follows_the_last_part_and_needs_nothing_to_board() {
 }
 
 /// A save with a monster in the door of a vehicle whose engine runs is
-/// refused. Why: the walk that lets it stand there needs a parked one.
+/// accepted once monsters may ride vehicles; sharing the driver's seat stays refused.
 #[test]
 fn a_monster_on_a_running_vehicle_is_refused() {
     let mut w = world(None);
@@ -312,13 +331,17 @@ fn a_monster_on_a_running_vehicle_is_refused() {
     let mut fresh = world(None);
     park(&mut fresh);
     monster_on(&mut fresh, DOOR);
-    let error = fresh
+    fresh
         .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
-        .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("overlaps a monster"),
-        "{error:#}"
-    );
+        .unwrap();
+
+    w.zombies.last_mut().unwrap().position = SEAT;
+    let mut fresh_seat = world(None);
+    park(&mut fresh_seat);
+    monster_on(&mut fresh_seat, SEAT);
+    assert!(fresh_seat
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
 }
 
 /// Without the doors a follower gets the nearest seat also where a monster
@@ -391,13 +414,13 @@ fn a_running_vehicle_is_not_stepped_into() {
         assert_eq!(step == Outcome::Blocked, engine_on, "{step:?}");
 
         let mut w = world(None);
-        park(&mut w);
+        park_deep(&mut w);
         w.enable_mobility(0).unwrap();
         let friend = people(&mut w);
         assert_eq!(w.apply(Action::Open(North)), Outcome::Opened);
         w.player = Point { x: 10, y: 13 };
         w.interact_npc(friend, NpcAction::Follow).unwrap();
-        w.player = SEAT;
+        w.player = Point { x: 10, y: 9 };
         w.vehicle_mut(1).engine_on = engine_on;
         let mut entered = false;
         for _ in 0..12 {

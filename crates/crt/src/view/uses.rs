@@ -23,6 +23,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
+    ("Consume", "복용"),
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
     ("Disarm bomb", "폭탄 해체"),
@@ -31,10 +32,12 @@ const LABELS: &[(&str, &str)] = &[
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
     ("Heal", "치료"),
+    ("Inhale", "흡입"),
+    ("Inject", "투여"),
     ("Light", "불 켜기"),
     ("Light candy", "로켓 캔디에 불 붙이기"),
     ("Light fuse", "도화선에 불 붙이기"),
-    ("Light rag", "천에 불 붙이기"),
+    ("Light rag", "심지에 불 붙이기"),
     ("Light torch", "횃불 붙이기"),
     ("Light up", "불 붙이기"),
     ("Light wood", "장작에 불 붙이기"),
@@ -133,7 +136,11 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
                 (None, true) => tr("장비 중", "In use").to_owned(),
                 (None, false) => format!("×{}", it.count),
             };
-            let action = label(language, it.label);
+            let action = if it.action.action == "MOLOTOV_LIT" {
+                tr("몸에 부딪쳐 깨기", "Smash on yourself").to_owned()
+            } else {
+                label(language, it.label)
+            };
             let title = if it.item == 0 {
                 tr("내장 공구", "Integrated toolset")
             } else {
@@ -211,6 +218,28 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     if it.action.action == "CAPTURE_MONSTER_ACT" {
         return carrier_preview(language, world, it.item);
     }
+    if world.incendiaries_enabled() {
+        match it.action.action.as_str() {
+            "MOLOTOV_LIT" => {
+                return tr(
+                    "자신과 주변 8칸에 불이 붙습니다.",
+                    "Fire on you and the 8 squares around.",
+                )
+                .to_owned();
+            }
+            "FIRECRACKER" => return tr("3초 뒤 펑", "Bang in 3s").to_owned(),
+            "FIRECRACKER_PACK" => return tr("3초 뒤 26발", "26 bangs from 3s on").to_owned(),
+            _ => {}
+        }
+        if let Some(rule) = change(&it.action.rule) {
+            if let Some(kind) = world.map().catalog().item_kind(&rule.target) {
+                if world.map().catalog().thrown_tool(kind) == Some(crt_core::ThrownTool::Incendiary)
+                {
+                    return tr("6초 뒤 폭발", "Goes off in 6s").to_owned();
+                }
+            }
+        }
+    }
     let part = world
         .remedy_choice(&it.action.rule)
         .map(|part| language.body_part(part));
@@ -241,6 +270,31 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
                 part.unwrap_or_default(),
                 tr("상처를 지집니다. 아픕니다.", "Burns the wound. It hurts.")
             );
+        }
+        UseRule::Drug(_) => {
+            if let Some(dose) = world.dose_preview(it.item) {
+                let (mut parts, warnings) = super::needs::dose_preview_parts(language, &dose);
+                if dose.moves > 0 {
+                    parts.push(format!(
+                        "{} {}{}",
+                        tr("시간", "time"),
+                        seconds(world.elapsed_cost(dose.moves).into()),
+                        tr("초", "s")
+                    ));
+                }
+                parts.extend(warnings);
+                return parts.join(" · ");
+            }
+            return String::new();
+        }
+        UseRule::Untyped if matches!(it.action.action.as_str(), "INHALER" | "STIMPACK") => {
+            if let Some(dose) = world.dose_preview(it.item) {
+                let (parts, warnings) = super::needs::dose_preview_parts(language, &dose);
+                let mut all = parts;
+                all.extend(warnings);
+                return all.join(" · ");
+            }
+            return String::new();
         }
         rule => match change(rule) {
             Some(rule) => rule,
@@ -525,6 +579,9 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "이 몸에는 맞지 않는 치료품입니다.".to_owned(),
             "It does not work on your body.".to_owned(),
         ),
+        UseDenial::Dose(denial) => {
+            return super::needs::dose_denial_words(language, world, it.kind, *denial);
+        }
     };
     language.text(&ko, &en).to_owned()
 }
@@ -533,6 +590,71 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);
+    }
+    if matches!(action.rule, UseRule::Drug(_))
+        || matches!(action.action.as_str(), "INHALER" | "STIMPACK")
+    {
+        let item = name(world, report.before);
+        let mut ko = Vec::new();
+        let mut en = Vec::new();
+        if !world.dose_notes().is_empty() {
+            for &note in world.dose_notes() {
+                ko.push(super::needs::dose_note_words(Language::Ko, world, note));
+                en.push(super::needs::dose_note_words(Language::En, world, note));
+            }
+        } else {
+            let eng = match &action.rule {
+                UseRule::Drug(drug) => drug
+                    .message
+                    .as_deref()
+                    .map(|t| filled(t, item))
+                    .unwrap_or_else(|| format!("You use your {item}.")),
+                _ if action.action == "STIMPACK" => {
+                    "You inject yourself with the stimulants.".to_owned()
+                }
+                _ => format!("You use your {item}."),
+            };
+            ko.push(format!("{item}: 복용했습니다."));
+            en.push(eng);
+        }
+        let tone = if world.dose_notes().iter().any(|n| {
+            matches!(
+                n,
+                crt_core::DoseNote::TooMuch
+                    | crt_core::DoseNote::Hollow
+                    | crt_core::DoseNote::Shakes
+                    | crt_core::DoseNote::Dread
+            )
+        }) {
+            Tone::Warn
+        } else {
+            Tone::Good
+        };
+        return Message::new(tone, &ko.join(" "), &en.join(" "));
+    }
+    match action.action.as_str() {
+        "FIRECRACKER" => {
+            return Message::new(
+                Tone::Good,
+                "폭죽에 불을 붙였습니다.",
+                "You light the firecracker.",
+            );
+        }
+        "FIRECRACKER_PACK" => {
+            return Message::new(
+                Tone::Good,
+                "폭죽 묶음에 불을 붙였습니다.",
+                "You light the pack of firecrackers.",
+            );
+        }
+        "MOLOTOV_LIT" => {
+            return Message::new(
+                Tone::Good,
+                "화염병을 자신에게 깨뜨렸습니다.",
+                "You smash the Molotov cocktail on yourself.",
+            );
+        }
+        _ => {}
     }
     let (before, after) = (name(world, report.before), name(world, report.after));
     if action.action == "CONTACTS" {

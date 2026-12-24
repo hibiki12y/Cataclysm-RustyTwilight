@@ -48,6 +48,10 @@ impl Shared {
         Ok(true)
     }
 
+    pub(in crate::world) fn clear_blind(&mut self) {
+        self.blind = 0;
+    }
+
     pub(super) fn valid(self) -> bool {
         self.webbed <= 3 && self.blind <= 1800
     }

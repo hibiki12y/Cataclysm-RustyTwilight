@@ -269,10 +269,23 @@ impl World<'_> {
         self.survivor_stamina_rules().maximum
     }
 
-    pub(super) fn recover_symptom_stamina(&mut self) {
+    pub(super) fn recover_symptom_stamina(&mut self, second: u64) {
         let rules = self.survivor_stamina_rules();
+        let stim = if self.in_wave(super::gates::SM_DRUGS) {
+            self.needs().map_or(0, |n| n.stimulant)
+        } else {
+            0
+        };
+        let gain = if stim != 0 {
+            let (stamina, max) = self
+                .survivor
+                .map_or((0, rules.maximum), |s| (s.stamina, rules.maximum));
+            super::consumption::stamina_gain(rules.regen, stim, stamina, max, second)
+        } else {
+            rules.regen
+        };
         if let Some(s) = &mut self.survivor {
-            s.stamina = s.stamina.saturating_add(rules.regen).min(rules.maximum);
+            s.stamina = s.stamina.saturating_add(gain).min(rules.maximum);
         }
     }
 
@@ -436,7 +449,9 @@ impl World<'_> {
         let per_turn = self.timed_symptoms_at(first)
             || self.fungal_symptoms_at(first)
             || self.fungal_infections_enabled()
-                && self.field_at(self.player, crate::FieldKind::FungalHaze) > 0;
+                && self.field_at(self.player, crate::FieldKind::FungalHaze) > 0
+            || self.in_wave(super::gates::SM_DRUGS)
+                && self.needs().is_some_and(|n| n.stimulant != 0);
         if !per_turn {
             s.stamina = (u64::from(s.stamina) + turns * u64::from(rules.regen))
                 .min(u64::from(rules.maximum)) as u32;

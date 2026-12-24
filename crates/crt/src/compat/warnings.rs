@@ -15,6 +15,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Survival needs limited to CRT ranges.", "허기, 갈증과 피로를 CRT 범위로 맞췄습니다."),
     ("The survivor was asleep in BN and wakes up.", "BN에서 잠들어 있던 생존자는 깨어난 상태로 시작합니다."),
     ("Focus limited to the CRT range.", "집중력을 CRT 범위로 맞췄습니다."),
+    ("Body temperature was limited to the CRT range.", "체온을 CRT 범위로 맞췄습니다."),
     ("Health was limited to the range of BN.", "건강 수치를 BN의 범위로 맞췄습니다."),
     ("Mood entries of unknown types or about unknown items were omitted.", "종류를 알 수 없거나 알 수 없는 물품에 관한 사기 항목은 제외했습니다."),
     ("Mood entries of inactive effects were omitted.", "걸려 있지 않은 효과의 사기 항목은 제외했습니다."),
@@ -65,13 +66,15 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Loose active cables keep their charge but start disconnected.", "연결되지 않은 활성 케이블은 충전량을 유지하지만 끊긴 채 시작합니다."),
     ("Active tools and non-food item timers are not resumed.", "켜진 도구와 음식이 아닌 물품의 타이머는 이어지지 않습니다."),
     ("Lit explosives keep their remaining fuse. It waits while the explosive is in a vehicle, with someone else or on another floor.", "불붙은 폭발물의 남은 시간은 유지합니다. 폭발물이 차량 안이나 다른 층에 있거나 다른 사람이 지닌 동안에는 시간이 멈춥니다."),
-    ("The {} will not go off, because this game has no rule for its gas, fire or flash. Its remaining fuse was dropped.", "{}: 가스, 불이나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다."),
+    ("The {} will not go off, because this game has no rule for its gas or flash. Its remaining fuse was dropped.", "{}: 가스나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다."),
     ("A carried corpse stays an object and does not rise.", "들고 있는 시체는 물품으로 남으며 되살아나지 않습니다."),
     ("Corpses of unknown species stay without one.", "종을 알 수 없는 시체는 종이 없는 채로 남습니다."),
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),
     ("Variables saved on a liquid were omitted.", "액체에 저장된 변수는 제외했습니다."),
     ("Variables saved on a digital file were omitted.", "디지털 파일에 저장된 변수는 제외했습니다."),
     ("A folded vehicle stays an item and cannot be unfolded.", "접은 차량은 물품으로 남으며 펼칠 수 없습니다."),
+    ("An unfinished item without a readable recipe was kept without its work.", "제작법을 읽을 수 없는 미완성 물품은 작업 내용 없이 가져왔습니다."),
+    ("Some ingredients of an unfinished item were omitted.", "미완성 물품의 일부 재료는 제외했습니다."),
     ("Oversized item variables were omitted.", "너무 큰 물품 변수는 제외했습니다."),
     ("Item variables beyond the limit for one save were omitted.", "저장 하나의 한도를 넘는 물품 변수는 제외했습니다."),
     ("A robot item name CRT cannot show was omitted.", "CRT가 표시할 수 없는 로봇 물품의 이름은 제외했습니다."),
@@ -112,6 +115,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Fractions below a hundredth of a monster move were omitted.", "몬스터 이동력의 100분의 1 미만은 제외했습니다."),
     ("Temporary allies do not acquire pet or payment permissions.", "일시적인 아군은 반려동물 권한이나 지불 권한을 얻지 않습니다."),
     ("Long monster stuns and knockdowns were limited to 255 seconds.", "몬스터의 긴 기절과 넘어짐을 255초로 제한했습니다."),
+    ("Some unsupported monster effects are kept without their behaviour.", "지원하지 않는 일부 몬스터 효과는 동작 없이 남겨 두었습니다."),
     ("Unsupported monster effects were omitted.", "지원하지 않는 몬스터 효과는 제외했습니다."),
     ("Some firearm timers were shortened to the current weapon limits.", "일부 총기 타이머를 현재 무기의 한도로 줄였습니다."),
     ("Some monster attack timers were shortened to the current attack period.", "일부 몬스터의 공격 타이머를 현재 공격 주기로 줄였습니다."),
@@ -142,7 +146,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Local missions use CRT item, skill, time and kill checks. Some BN scripts, including map changes, traits and animal rewards, are unavailable.", "현지 의뢰는 CRT의 물품, 기술, 시간과 처치 판정을 씁니다. 지도 변경, 특성과 동물 보상을 비롯한 일부 BN 스크립트는 쓸 수 없습니다."),
     // Vehicles
     ("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.", "저장된 차량의 소유자를 표시합니다. 절도와 세력의 불이익은 계산하지 않습니다."),
-    ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
+    ("Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 운전자가 없는 차량은 주차합니다."),
+    ("This vehicle device starts switched off: {}.", "이 차량 장치는 꺼진 채 시작합니다: {}."),
+    ("A vehicle label without a part was omitted.", "부품이 없는 칸의 차량 라벨은 제외했습니다."),
     ("Vehicle cables to the stationary grid are inactive.", "고정 전력망에 이은 차량 케이블은 작동하지 않습니다."),
     ("Portals and links to other grids are kept as records only. They do not work.", "포털과 원격 전력망 연결은 기록으로만 보관합니다. 작동하지 않습니다."),
     ("A grid connector without its saved vehicle was left disconnected.", "저장된 차량을 찾지 못한 전력망 연결기는 끊긴 채로 두었습니다."),
@@ -168,10 +174,15 @@ const WARNINGS: &[(&str, &str)] = &[
 
 /// Warnings of earlier releases, which their saves still show.
 const RETIRED: &[(&str, &str)] = &[
+    ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
     ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
     (
         "Health was limited to the CRT integer range.",
         "건강 수치를 CRT 정수 범위로 맞췄습니다.",
+    ),
+    (
+        "The {} will not go off, because this game has no rule for its gas, fire or flash. Its remaining fuse was dropped.",
+        "{}: 가스, 불이나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다.",
     ),
 ];
 

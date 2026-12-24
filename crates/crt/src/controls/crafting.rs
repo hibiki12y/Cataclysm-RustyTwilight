@@ -112,14 +112,8 @@ impl CraftMenu {
         let data = mission.world.map().catalog();
         let query = &self.filter;
         // Empty in games that cannot craft from a book.
-        let books = mission.world.books_in_reach(catalog);
-        let from_book = |recipe: &Recipe| {
-            let skill = recipe.skill_used.as_ref();
-            !books.is_empty()
-                && catalog
-                    .guide(recipe, &books, skill.map_or(0, |s| mission.world.skill(s)))
-                    .is_some()
-        };
+        let guided = mission.world.guided_recipes(catalog);
+        let from_book = |recipe: &Recipe| guided.contains(recipe.id.as_str());
         let mut rows: Vec<_> = catalog
             .recipes
             .values()

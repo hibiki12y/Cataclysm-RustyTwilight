@@ -498,6 +498,41 @@ impl World<'_> {
         Ok(ended)
     }
 
+    /// Shorten an active whole-body effect by `seconds`. Never starts one.
+    pub(in crate::world) fn trim_whole_effect(&mut self, id: &str, seconds: u32) {
+        if seconds == 0 || !self.ailments_enabled() {
+            return;
+        }
+        let now = self.elapsed_moves / SECOND;
+        let Some(old) = self.native_modifiers.as_deref() else {
+            return;
+        };
+        let mut next = old.clone();
+        next.settle(self.map.catalog(), now);
+        let lingers = next.lingers;
+        let mut changed = false;
+        for row in &mut next.rows {
+            if row.id == id
+                && row.part == WHOLE_BODY
+                && row.active(now, lingers)
+                && !self.treated(row, now)
+            {
+                let end = row.end();
+                let new_end = end.saturating_sub(u64::from(seconds));
+                if new_end <= now {
+                    row.cut(now);
+                } else {
+                    row.seconds = (new_end - row.start) as u32;
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.adopt_schedule(next);
+            self.follow_moods([id]);
+        }
+    }
+
     /// The mood of a drug is part of the mood ledger, and its clock is here.
     /// Tell the ledger what is left of each of these effects.
     fn follow_moods<'i>(&mut self, ids: impl IntoIterator<Item = &'i str>) {
@@ -509,7 +544,9 @@ impl World<'_> {
             return;
         };
         for id in ids {
-            let (Some(mood), Some(rule)) = (data.effect_mood(id), data.effect_rule(id)) else {
+            let prozac = matches!(id, "took_prozac" | "took_prozac_bad");
+            let mood = data.effect_mood(id);
+            let (Some(rule), true) = (data.effect_rule(id), mood.is_some() || prozac) else {
                 continue;
             };
             let live = schedule

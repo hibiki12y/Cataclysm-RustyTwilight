@@ -497,6 +497,7 @@ fn full_ground_stack_rolls_back_every_part_of_disarming() {
 }
 
 mod deployment;
+mod strange;
 mod utilities;
 
 /// BN `check_empty` refuses every trap, a benign or a hidden one too, also

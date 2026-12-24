@@ -213,6 +213,52 @@ fn events(session: &Session) -> Vec<Message> {
         };
         both(tone, |view| Some(view.blow(game, attack)))
     }));
+    if world.residents_hunted() {
+        let mut died = Vec::new();
+        let attacks = world
+            .combat_report()
+            .into_iter()
+            .flat_map(|log| &log.attacks);
+        for attack in attacks {
+            let Combatant::Resident(id) = attack.defender else {
+                continue;
+            };
+            if !matches!(attack.attacker, Combatant::Monster(_)) {
+                continue;
+            }
+            let lost = dealt(attack);
+            if lost > 0 {
+                news.extend(both(Tone::Warn, |view| {
+                    let who = view.actor(game, &attack.defender);
+                    let tail = if attack.unseen_attacker {
+                        String::new()
+                    } else {
+                        format!("  {}", view.attacker(game, attack))
+                    };
+                    let hit = view.language.text("피격", "was hit");
+                    Some(format!("{who} {hit}  -{lost} HP{tail}"))
+                }));
+            }
+            if world.npc(id).is_some_and(|n| !n.alive()) && !died.contains(&id) {
+                died.push(id);
+                news.extend(both(Tone::Danger, |view| {
+                    let who = view.actor(game, &attack.defender);
+                    let label = view.language.text("사망", "died");
+                    Some(format!("{who} {label}"))
+                }));
+            }
+        }
+    }
+    news.extend(vehicle_blows(game));
+    news.extend(world.last_shoves().iter().filter_map(|(monster, id)| {
+        let who = Combatant::Monster(monster.clone());
+        let vehicle = Combatant::Vehicle(*id);
+        both(Tone::Warn, |view| {
+            let text = view.language.text("차량 밀림", "Vehicle shoved");
+            let (who, what) = (view.actor(game, &who), view.actor(game, &vehicle));
+            Some(format!("{text}  {who} → {what}"))
+        })
+    }));
     news.extend(world.last_counter().and_then(|counter| {
         both(Tone::Good, |view| {
             let text = view.language.text("반격", "Counter");
@@ -275,6 +321,35 @@ fn events(session: &Session) -> Vec<Message> {
         extraction::news(session, view.language).map(str::to_owned)
     }));
     news
+}
+
+/// One line for each monster kind and vehicle that it damaged where the
+/// survivor saw it, with the health lost in the whole action. An unseen
+/// monster is only heard.
+fn vehicle_blows<'a>(game: &'a Mission<'_>) -> impl Iterator<Item = Message> + 'a {
+    let log = game.world.combat_report();
+    let mut pairs: Vec<(&Combatant, &Combatant, u16)> = Vec::new();
+    for attack in log.into_iter().flat_map(|log| &log.attacks) {
+        let monster = matches!(attack.attacker, Combatant::Monster(_));
+        let vehicle = matches!(attack.defender, Combatant::Vehicle(_));
+        if !monster || !vehicle || attack.unseen_attacker || dealt(attack) == 0 {
+            continue;
+        }
+        let pair = pairs
+            .iter_mut()
+            .find(|(who, what, _)| (*who, *what) == (&attack.attacker, &attack.defender));
+        match pair {
+            Some((_, _, sum)) => *sum = sum.saturating_add(dealt(attack)),
+            None => pairs.push((&attack.attacker, &attack.defender, dealt(attack))),
+        }
+    }
+    pairs.into_iter().filter_map(move |(who, what, sum)| {
+        both(Tone::Warn, |view| {
+            let text = view.language.text("차량 파손", "Vehicle hit");
+            let (who, what) = (view.actor(game, who), view.actor(game, what));
+            Some(format!("{text}  {who} → {what}  -{sum}"))
+        })
+    })
 }
 
 /// BN's two notices of a level that practice gave.
@@ -475,6 +550,9 @@ impl View {
         let lost = dealt(attack);
         if lost > 0 {
             text.push_str(&format!("  -{lost} HP"));
+        }
+        for id in &attack.effects {
+            text.push_str(&format!("  {}", super::effects::name(self.language, id, 1)));
         }
         if let Some(block) = &attack.block {
             text.push_str(&format!("  {} {}", tr("막음", "Block"), block.prevented));

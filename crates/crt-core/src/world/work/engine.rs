@@ -180,6 +180,11 @@ impl World<'_> {
         self.features.work.get_or_insert_with(Default::default)
     }
 
+    /// Store paused work loaded from a BN save.
+    pub(in crate::world) fn set_imported_work(&mut self, work: Work) {
+        self.record_mut().work = Some(work);
+    }
+
     /// Give a job dice of its own when another one with the same order can
     /// start at the same moment. The count is hashed with the seed: a multiple
     /// of the step of [`Random`] would only shift the same numbers.

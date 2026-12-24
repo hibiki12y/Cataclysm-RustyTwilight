@@ -198,14 +198,29 @@ fn native_corpses_keep_their_species_age_rot_and_damage() {
 /// beside its zombie or let a second one rise.
 #[test]
 fn native_corpses_rise_once_across_saves() {
-    let save = yard(&nine()).load().unwrap();
+    let files = yard(&nine());
+    // BN's zombies now bite and scratch with their species values while the
+    // survivor waits for the second body to rise.
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["str_max"] = json!(20);
+    });
+    let save = files.load().unwrap();
     let mut w = resume(&save, &play(&save));
     let mut order = [(1, -3, 56), (3, -3, 28)];
     order.sort_by_key(|&(dx, dy, _)| due(&w, dx, dy));
     for (n, (dx, dy, health)) in order.into_iter().enumerate() {
         let wait = due(&w, dx, dy);
         assert!(wait <= 2 * CHECK * SECOND && wait > (1 - n as u32) * SECOND);
-        w.advance_time(wait - 1).unwrap();
+        w.advance_time(wait - 1).unwrap_or_else(|e| {
+            panic!(
+                "n={n} dx={dx} dy={dy} wait={wait} hp={} m={:?}: {e}",
+                w.hp(),
+                w.monsters()
+                    .iter()
+                    .map(|m| (m.kind.id(), m.position, m.hp))
+                    .collect::<Vec<_>>()
+            )
+        });
         assert!(corpse(&w, dx, dy).is_some());
         assert_eq!(w.monsters().len(), n);
         let mut again = resume(&save, &w);

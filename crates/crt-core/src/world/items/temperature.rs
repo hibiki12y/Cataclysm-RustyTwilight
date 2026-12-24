@@ -239,11 +239,96 @@ impl World<'_> {
         }
     }
 
-    /// Food inside the item `id`, at any depth.
-    fn aging_inside(&self, id: u64) -> Vec<u64> {
-        let tree = self.items.nested.descendants(id).into_iter();
-        tree.filter(|&child| self.items.nested.get(child).is_some_and(|b| b.ages(self)))
-            .collect()
+    /// BN `item::is_in_preserving_container` (`src/rot/item_rot.cpp:74-83`).
+    pub(in crate::world) fn in_preserving_container(&self, id: u64) -> bool {
+        if !self.in_wave(crate::world::gates::B_SEALED_CANS) {
+            return false;
+        }
+        let mut parent = self.items.nested.parent(id);
+        while let Some(p) = parent {
+            let kind = self
+                .items
+                .nested
+                .get(p)
+                .or_else(|| self.items.cargo.get(&p))
+                .copied()
+                .or_else(|| self.items.batch(p).map(|(_, b)| b))
+                .or_else(|| {
+                    self.zones
+                        .parked
+                        .values()
+                        .find_map(|z| z.ground.batches.get(&p).copied())
+                })
+                .map(|b| b.kind);
+            if kind
+                .and_then(|kind| self.item_definition(kind))
+                .is_some_and(|d| d.preserves)
+            {
+                return true;
+            }
+            parent = self.items.nested.parent(p);
+        }
+        false
+    }
+
+    /// BN `mark_rot_checked_now` on perishable descendants that just left a
+    /// preserving container (`B_SEALED_CANS`). Stops at nested preserving
+    /// containers so their own contents stay frozen until opened.
+    pub(in crate::world) fn release_preserved_children(&mut self, id: u64) {
+        if !self.in_wave(crate::world::gates::B_SEALED_CANS) || self.in_preserving_container(id) {
+            return;
+        }
+        let now = i128::from(self.elapsed_moves);
+        let mut stack = self.items.nested.children(id).to_vec();
+        while let Some(child) = stack.pop() {
+            let Some(batch) = self.items.nested.get(child).copied() else {
+                continue;
+            };
+            let edible = batch.contents.map_or(batch.kind, |l| l.kind);
+            let spoils = self
+                .map
+                .catalog()
+                .food_stats(edible)
+                .is_some_and(|s| s.spoils_seconds > 0);
+            let preserves = self
+                .item_definition(batch.kind)
+                .is_some_and(|d| d.preserves);
+            if spoils && !batch.preserved(self) {
+                if let Some(slot) = self.items.nested.get_mut(child) {
+                    slot.born_at += now;
+                }
+            }
+            if !preserves {
+                stack.extend_from_slice(self.items.nested.children(child));
+            }
+        }
+    }
+
+    /// Food inside the item `id`, at any depth, skipping subtrees inside a
+    /// preserving container (`B_SEALED_CANS`, BN `item::is_in_preserving_container`).
+    fn aging_inside(&self, id: u64, root: &Batch) -> Vec<u64> {
+        let seals = self.in_wave(crate::world::gates::B_SEALED_CANS);
+        if seals && self.item_definition(root.kind).is_some_and(|d| d.preserves) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let mut stack = self.items.nested.children(id).to_vec();
+        while let Some(child) = stack.pop() {
+            let Some(batch) = self.items.nested.get(child) else {
+                continue;
+            };
+            if batch.ages(self) {
+                found.push(child);
+            }
+            if !seals
+                || !self
+                    .item_definition(batch.kind)
+                    .is_some_and(|d| d.preserves)
+            {
+                stack.extend_from_slice(self.items.nested.children(child));
+            }
+        }
+        found
     }
 
     /// Use the climate and operating appliances from the beginning of this
@@ -261,7 +346,7 @@ impl World<'_> {
         // Food inside an item has the place of the outermost item.
         let mut inside = Vec::new();
         for (&id, b) in &self.items.batches {
-            let children = self.aging_inside(id);
+            let children = self.aging_inside(id, b);
             if b.ages(self) || !children.is_empty() {
                 let delta =
                     correction(self.food_temperature_at(self.active_zone(), b.position, false));
@@ -273,7 +358,7 @@ impl World<'_> {
         }
         for (zone, parked) in &self.zones.parked {
             for (&id, b) in &parked.ground.batches {
-                let children = self.aging_inside(id);
+                let children = self.aging_inside(id, b);
                 if b.ages(self) || !children.is_empty() {
                     let delta = correction(self.food_temperature_at(zone, b.position, false));
                     if delta != 0 && b.ages(self) {
@@ -298,8 +383,9 @@ impl World<'_> {
         for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
             if refrigerated {
                 for (&id, &part) in v.cargo.iter().zip(&v.cargo_parts) {
-                    let children = self.aging_inside(id);
-                    let ages = self.items.cargo[&id].ages(self);
+                    let batch = &self.items.cargo[&id];
+                    let children = self.aging_inside(id, batch);
+                    let ages = batch.ages(self);
                     if !ages && children.is_empty() {
                         continue;
                     }
@@ -330,11 +416,12 @@ impl World<'_> {
                 self.rotted(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false)),
             );
             for &id in &v.cargo {
-                if self.items.cargo[&id].ages(self) {
+                let batch = &self.items.cargo[&id];
+                if batch.ages(self) {
                     cargo.push((id, delta));
                 }
                 inside.extend(
-                    self.aging_inside(id)
+                    self.aging_inside(id, batch)
                         .into_iter()
                         .map(|child| (child, delta)),
                 );
@@ -362,5 +449,88 @@ impl World<'_> {
                 .rot_delta += delta;
         }
         self.items.food_clock = Some(clock);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    const HERE: Point = Point { x: 1, y: 0 };
+
+    fn world(wave: Wave) -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.enable_food_temperature().unwrap();
+        w
+    }
+
+    /// What: `B_SEALED_CANS` stops rot for nested solids inside a preserving
+    /// container, releases `born_at` exactly once on `shatter`, and keeps
+    /// release `0.209.0` aging unchanged.
+    /// Why: BN `item::is_in_preserving_container` applies only in the new wave,
+    /// and `open_vessel` + `unwrap_item` must not double-add `elapsed_moves`.
+    /// How: nest `can_beans` in `can_medium`, advance 2 days at both waves,
+    /// and shatter the current-wave can on the floor.
+    #[test]
+    fn preserving_container_stops_rot_only_in_b_sealed_cans() {
+        let mut old = world(Wave::of_release("0.209.0").unwrap());
+        let mut cur = world(Wave::CURRENT);
+        let setup = |w: &mut World<'static>| {
+            let can = w
+                .give_starting_item(w.map.catalog().item_kind("can_medium").unwrap())
+                .unwrap();
+            let beans = w
+                .give_starting_item(w.map.catalog().item_kind("can_beans").unwrap())
+                .unwrap();
+            w.nest(beans, can);
+            let outer = w.items.isolate(can);
+            outer.position = Some(HERE);
+            let kind = outer.kind;
+            w.items.quantities.get_mut(&kind).unwrap().carried -= 1;
+            w.items.add_ground(HERE, kind, 1);
+            (can, beans)
+        };
+        let (old_can, old_beans) = setup(&mut old);
+        let (cur_can, cur_beans) = setup(&mut cur);
+        let (outer, inner, pea) = (
+            cur.give_starting_item(cur.map.catalog().item_kind("can_medium").unwrap())
+                .unwrap(),
+            cur.give_starting_item(cur.map.catalog().item_kind("can_medium").unwrap())
+                .unwrap(),
+            cur.give_starting_item(cur.map.catalog().item_kind("can_beans").unwrap())
+                .unwrap(),
+        );
+        cur.nest(pea, inner);
+        cur.nest(inner, outer);
+        let day = 86_400 * MOVES_PER_TURN;
+        old.advance_time(2 * day).unwrap();
+        cur.advance_time(2 * day).unwrap();
+        // Old wave still adjusted rot_delta inside the sealed can.
+        assert_ne!(old.items.nested.get(old_beans).unwrap().rot_delta, 0);
+        assert!(old.items.nested.get(old_can).is_none());
+        // Current wave kept nested beans frozen.
+        assert_eq!(cur.items.nested.get(cur_beans).unwrap().born_at, 0);
+        assert_eq!(cur.items.nested.get(cur_beans).unwrap().rot_delta, 0);
+        // Shattering unseals and sets born_at once (not 2x elapsed_moves).
+        cur.shatter(cur_can, HERE);
+        let now = i128::from(cur.elapsed_moves);
+        assert_eq!(cur.items.batches.get(&cur_beans).unwrap().born_at, now);
+        // Opening an inner preserving can while inside an outer preserving can
+        // must not advance born_at early (would double-add when the outer opens).
+        cur.release_preserved_children(inner);
+        assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
+        cur.release_preserved_children(outer);
+        assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
+        cur.open_vessel(outer);
+        assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
     }
 }

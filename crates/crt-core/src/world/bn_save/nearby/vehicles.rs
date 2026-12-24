@@ -28,6 +28,8 @@ pub(super) struct RawVehicle {
     owner: Option<String>,
     old_owner: Option<String>,
     theft_time: Option<i64>,
+    #[serde(default)]
+    labels: Vec<parts::Label>,
     #[serde(flatten)]
     motion: super::boarding::Motion,
 }
@@ -39,6 +41,10 @@ struct Part {
     base: Value,
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    open: bool,
+    #[serde(default)]
+    blood: i64,
     #[serde(default)]
     items: Vec<Value>,
     #[serde(default)]
@@ -252,6 +258,13 @@ impl RawVehicle {
                     .warnings
                     .insert("Non-fuel internal vehicle part contents omitted.".into());
             }
+            let on = p.enabled;
+            if parts::read(&mut part, def, on, p.open, p.blood) {
+                inventory.warnings.insert(format!(
+                    "This vehicle device starts switched off: {}.",
+                    part.part
+                ));
+            }
             let index = result.parts.len();
             // map::unboard_vehicle clears the flag but can leave passenger_id.
             if p.flags & 1 != 0 {
@@ -275,11 +288,22 @@ impl RawVehicle {
             }
             result.parts.push(part);
         }
-        inventory.warnings.insert("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.".into());
+        if parts::attach(&mut result.parts, self.labels, [px, py], data) {
+            inventory
+                .warnings
+                .insert("A vehicle label without a part was omitted.".into());
+        }
+        inventory.warnings.insert(
+            "Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.".into(),
+        );
         Ok(result)
     }
 }
 impl Parked {
+    /// BN saved it standing still with the engine off.
+    pub(super) fn parked(&self) -> bool {
+        !self.motion.engine_on && self.motion.velocity == 0
+    }
     pub(super) fn custom_chassis(&self) -> bool {
         self.prototype == "none"
     }

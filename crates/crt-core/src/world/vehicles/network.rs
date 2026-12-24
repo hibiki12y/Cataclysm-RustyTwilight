@@ -121,6 +121,18 @@ impl World<'_> {
         }
     }
 
+    /// Take joules from the batteries that this vehicle can reach, and
+    /// return what they could not give.
+    pub(in crate::world) fn draw_vehicle_power(&mut self, id: u32, joules: u64) -> u64 {
+        let Some(fleet) = self.fleet.as_mut() else {
+            return joules;
+        };
+        let order = fleet.state.power_order(id);
+        let missing = Flow::Draw.apply(&mut fleet.state.vehicles, &order, joules);
+        self.reconcile_vehicle_power();
+        missing
+    }
+
     pub(super) fn transfer_vehicle_power(
         &mut self,
         id: u32,
@@ -302,7 +314,7 @@ impl Fleet {
                     if reserve == 0 && !loads.is_empty() && (made == 0 || made < short) {
                         for &id in component {
                             let v = &mut self.state.vehicles[id as usize - 1];
-                            darkened |= v.lights_on;
+                            darkened |= v.shines();
                             v.lights_on = false;
                             systems.dark(v);
                             if !v.cooling_parts.is_empty() {
@@ -461,7 +473,7 @@ impl Fleet {
                         return true;
                     }
                     let v = &mut pool.vehicles[*id as usize - 1];
-                    darkened |= v.lights_on;
+                    darkened |= v.shines();
                     v.lights_on = false;
                     systems.dark(v);
                     if !v.cooling_parts.is_empty() {

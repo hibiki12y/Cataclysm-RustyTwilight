@@ -1,7 +1,8 @@
 mod achievements;
+mod body;
 mod campaign;
 mod combat;
-mod community;
+pub(crate) mod community;
 pub(crate) use community::deals;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};

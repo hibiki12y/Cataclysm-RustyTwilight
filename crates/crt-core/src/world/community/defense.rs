@@ -266,6 +266,9 @@ impl World<'_> {
         let disarmed = actor.disarmed();
         let size = self.monster_defenses(actor).map_or(0, |s| s.size_penalty);
         let savage = def.is_some_and(|d| d.flags.contains("BLEED"));
+        if self.npc(id).is_some_and(|n| self.is_ally(n)) {
+            self.mark_struck(index);
+        }
         let attack =
             crate::world::combat::hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
         // BN rolls the damage also for a miss.

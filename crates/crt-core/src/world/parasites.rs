@@ -242,7 +242,7 @@ impl World<'_> {
         let was_blind = p.blind_seconds > 0;
         for turn in start / SECOND + 1..=self.elapsed_moves / SECOND {
             if per_turn_stamina {
-                self.recover_symptom_stamina();
+                self.recover_symptom_stamina(turn - 1);
             }
             let resistant =
                 resistant_trait || self.native_modifier_active_at("antitoxin", turn - 1);
@@ -266,8 +266,10 @@ impl World<'_> {
                 || (nausea > 0 && p.rolls.below(120) < modifier);
             n.sickness_seconds = n.sickness_seconds.saturating_sub(1);
             p.nausea_seconds = p.nausea_seconds.saturating_sub(1);
+            let mut vomited = false;
             if vomit {
                 n.vomit_symptom(&mut p, turn, strong || nausea > 0);
+                vomited = p.last_vomit_turn == turn;
             }
             if p.bloodworms && (phase + turn) % 600 == 0 {
                 n.charge_needs(0, 1, 0);
@@ -280,6 +282,9 @@ impl World<'_> {
                 n.fatigue = n.fatigue.saturating_add(1);
             }
             let sleeping = n.sleeping;
+            if vomited {
+                self.vomit_drugs();
+            }
             if pain {
                 self.symptom_pain(1, u16::MAX);
             }

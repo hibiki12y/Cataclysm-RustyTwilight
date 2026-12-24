@@ -120,6 +120,51 @@ pub(super) fn smash(v: &mut Draft, data: &VehicleCatalog, rolls: &mut Random) {
             v.hurt(i, def.durability, loss as u32);
         }
     }
+    drop_doubled_parts(v, data, rolls);
+}
+
+/// Break the parts of a crashed hull near the point of impact. Beyond the
+/// radius nothing happens (BN `vehicle::smash` with a centre and radius).
+pub(super) fn smash_at(
+    v: &mut Draft,
+    data: &VehicleCatalog,
+    crash: &crate::annotations::Crash,
+    rolls: &mut Random,
+) {
+    let count = v.vehicle.parts.len();
+    let none = vec![false; count];
+    let lo = f64::from(crash.damage[0]) / 100.0;
+    let hi = f64::from(crash.damage[1]) / 100.0;
+    let radius = f64::from(crash.radius.max(1));
+    let [cx, cy] = [f64::from(crash.centre[0]), f64::from(crash.centre[1])];
+    for i in 0..count {
+        let def = &data.parts()[&v.vehicle.parts[i].part];
+        if v.vehicle.parts[i].hp == 0 || def.flags.contains("NOSMASH") {
+            continue;
+        }
+        let here = mount(&v.vehicle, i, &none, data);
+        let frames = here.iter().filter(|&&j| stands_alone(&v.vehicle, j, data));
+        if frames.count() > 1 {
+            for j in here {
+                let durability = data.parts()[&v.vehicle.parts[j].part].durability;
+                v.set_health(j, durability, 0);
+            }
+        } else if 1 + rolls.below(1000) < 1000 {
+            let off = v.vehicle.parts[i].offset;
+            let (dx, dy) =
+                super::super::turned([i32::from(off[0]), i32::from(off[1])], v.vehicle.facing);
+            let dist = ((f64::from(dx) - cx).powi(2) + (f64::from(dy) - cy).powi(2)).sqrt();
+            let factor = (1.0 - dist / radius).clamp(0.0, 1.0);
+            let share = factor * (lo + rolls.uniform() * (hi - lo));
+            let loss = (share * f64::from(def.durability)) as u32;
+            v.hurt(i, def.durability, loss);
+        }
+    }
+    drop_doubled_parts(v, data, rolls);
+}
+
+fn drop_doubled_parts(v: &mut Draft, data: &VehicleCatalog, rolls: &mut Random) {
+    let count = v.vehicle.parts.len();
     // The later part of two that exclude each other stays.
     let mut gone = vec![false; count];
     for p in (0..count).rev() {

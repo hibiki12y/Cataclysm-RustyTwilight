@@ -591,6 +591,27 @@ impl World<'_> {
                 || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze))
     }
 
+    /// Place a whole area using BN's `add_field` stacking (`Fields::put`),
+    /// which feeds duration on burning squares instead of raising intensity.
+    pub(in crate::world) fn put_field_area(&mut self, kind: FieldKind, cells: Vec<(Point, u8)>) {
+        if cells.is_empty() {
+            return;
+        }
+        let fuel = self.burns_fuel();
+        let e = self
+            .environment
+            .as_mut()
+            .expect("fields require an environment");
+        for (p, intensity) in cells {
+            e.here.put(&self.map, p, kind, intensity, fuel);
+        }
+        if kind == FieldKind::Web {
+            self.resolve_resident_webs();
+        }
+        self.invalidate_visibility();
+        self.observe();
+    }
+
     /// Place a whole area at once so fog never blocks its own far edge.
     pub(in crate::world) fn place_field_area(&mut self, kind: FieldKind, cells: Vec<(Point, u8)>) {
         if cells.is_empty() {

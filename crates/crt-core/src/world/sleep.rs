@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{suffer::stream, NativeModifier, Needs, World, MOVES_PER_TURN};
 use crate::{fingerprint::Fingerprint, BodyPart, FieldKind, MonsterAttitude, Point, ThermalPart};
 
-mod spot;
+pub(in crate::world) mod spot;
 pub use spot::Comfort;
 use spot::Sleeper;
 pub(in crate::world) use spot::{between, lifted, one_in};
@@ -834,7 +834,7 @@ impl World<'_> {
         if narcosis {
             return None;
         }
-        if fatigue <= 25 {
+        if fatigue <= 25 && !self.is_hibernating() {
             self.maybe_dream();
             self.needs.as_mut().expect("needs").fatigue = 0;
             return Some(if debt < DEBT_EFFECT as i32 {

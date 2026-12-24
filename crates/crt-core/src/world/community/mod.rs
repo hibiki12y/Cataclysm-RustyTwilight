@@ -44,6 +44,7 @@ pub use hospital::HospitalProgress;
 pub(in crate::world) use hospital::DATA as ANALYSIS_FILE;
 mod import;
 mod kit;
+pub use kit::{Handover, KitRefusal};
 mod lift;
 mod native;
 pub use native::NativeObjective;
@@ -57,6 +58,7 @@ pub(in crate::world) use import::NativeReport;
 pub use import::NpcGear;
 pub(super) use import::{InstructorRecord, Resident, ResidentState};
 mod orders;
+pub use orders::{CommandReport, Order, OrderRefusal, RestView, RuleEdit, Who};
 mod outfit;
 mod ranch;
 mod ranch_works;
@@ -106,6 +108,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
     turns::NEEDS,
+    orders::ORDERS,
     defense::DEFENSE,
     turns::JOBS,
     save::WEBS,
@@ -119,10 +122,12 @@ const FEATURES: &[features::Feature] = &[
     save::PROGRESS,
     #[cfg(test)]
     features::tests::DRILL,
+    kit::KIT,
     combat::COMBAT,
     turns::BRAWL,
     survival::SURVIVAL,
     turns::FORAGE,
+    orders::MARCH,
     turns::WALK,
 ];
 
@@ -217,6 +222,10 @@ pub struct NativeContact {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Features {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    orders: Option<orders::Orders>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kit: Option<kit::Kit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -501,6 +510,26 @@ impl World<'_> {
     }
     pub fn npc_at(&self, position: Point) -> Option<&Npc> {
         self.npc_in_zone(self.active_zone(), position)
+    }
+    /// The monster faction of a resident, from its faction's `mon_faction`.
+    pub(in crate::world) fn resident_monster_faction(&self, npc: &Npc) -> &str {
+        self.community
+            .as_ref()
+            .and_then(|c| c.state.faction_rule(&c.data, &npc.faction))
+            .map_or("human", |f| f.monsters.as_str())
+    }
+    /// Sorted `(faction_id, mon_faction)` pairs for the snapshot rules hash.
+    pub(in crate::world) fn faction_monsters(&self) -> Vec<(&str, &str)> {
+        self.community
+            .as_ref()
+            .into_iter()
+            .flat_map(|c| {
+                c.data
+                    .factions()
+                    .iter()
+                    .map(|(id, f)| (id.as_str(), f.monsters.as_str()))
+            })
+            .collect()
     }
     pub(super) fn npc_in_zone(&self, zone: &str, position: Point) -> Option<&Npc> {
         self.npcs()
@@ -829,6 +858,40 @@ impl World<'_> {
                     .context("invalid NPC map coordinates")?;
                 if let Some(p) = next.near_free(at, 2) {
                     ids.push(next.spawn_npc_seeded(template, p, seed)?);
+                }
+            }
+        }
+        if next.in_wave(super::gates::W_EXTRAS_WRECKS) {
+            let residents: Vec<_> = next
+                .annotated_map()
+                .into_iter()
+                .flat_map(|map| map.annotations())
+                .filter_map(|entry| match entry.note {
+                    crate::annotations::Note::Resident { template } => {
+                        Some((entry.position, template))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let allowed: Vec<_> = residents
+                .into_iter()
+                .filter(|(_, template)| {
+                    next.community
+                        .as_ref()
+                        .expect("enabled")
+                        .data
+                        .templates()
+                        .contains_key(*template)
+                })
+                .collect();
+            for (index, (at, template)) in allowed.into_iter().enumerate() {
+                if next.community.as_ref().expect("enabled").state.npcs.len() >= MAX_NPCS {
+                    break;
+                }
+                if let Some(p) = next.near_free(at, 2) {
+                    let person_seed =
+                        Random(seed ^ 0x7265_7369_6465_6e74_u64.wrapping_add(index as u64)).next();
+                    ids.push(next.spawn_npc_seeded(template, p, person_seed)?);
                 }
             }
         }

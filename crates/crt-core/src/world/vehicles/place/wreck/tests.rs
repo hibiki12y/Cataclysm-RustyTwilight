@@ -94,3 +94,41 @@ fn a_smash_drops_the_doubled_parts_with_their_charge() {
     assert_eq!(kept, ["frame", "seat"]);
     drop(items);
 }
+
+/// What: crash damage fades linearly with distance from the impact centre and
+/// does nothing at or beyond the radius. Why: BN `vehicle::smash` with a
+/// centre and radius. How: smash single-part mounts at distances 0, 5 and 10
+/// with `[80, 120]` and `[10, 90]` across seeds.
+#[test]
+fn the_damage_fades_with_distance() {
+    let (items, data) = catalogs();
+    let crash = |damage| crate::annotations::Crash {
+        damage,
+        centre: [0, 0],
+        radius: 10,
+        emptied: Vec::new(),
+    };
+    let make = || {
+        let mut v = Vehicle::new(0, "x", "valley", Point { x: 20, y: 20 }, Direction::East);
+        for x in [0, 5, 10, 12] {
+            v.parts.push(VehiclePart::new("frame", [x, 0], 150));
+        }
+        Draft::of(v, &data, &items)
+    };
+    let mut saw_broken = false;
+    for seed in 0..80 {
+        let mut v = make();
+        smash_at(&mut v, &data, &crash([80, 120]), &mut Random(seed));
+        let hp: Vec<u16> = v.vehicle.parts.iter().map(|p| p.hp).collect();
+        saw_broken |= hp[0] == 0;
+        assert!(hp[0] <= hp[1], "{hp:?}");
+        assert!(hp[1] > 0 && hp[1] < 150 || hp[1] == 150, "{hp:?}");
+        assert_eq!(hp[2], 150, "at radius");
+        assert_eq!(hp[3], 150, "beyond radius");
+
+        let mut light = make();
+        smash_at(&mut light, &data, &crash([10, 90]), &mut Random(seed));
+        assert!(light.vehicle.parts.iter().all(|p| p.hp > 0));
+    }
+    assert!(saw_broken, "expected [80, 120] to break at distance 0");
+}

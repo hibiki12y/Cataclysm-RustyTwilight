@@ -62,10 +62,10 @@ fn friends_and_diggers_are_passed_over_by_distance() {
     w.zombies[1].timers.friendly_until = Some(1000);
     assert_eq!(w.zombies[0].attitude(w.player), MonsterAttitude::Friend);
     let at = |x| Point { x, y: 0 };
-    assert!(w.passes_over(0, at(1)));
-    assert!(!w.passes_over(1, at(2)));
-    assert!(w.passes_over(2, at(3)));
-    assert!(!w.passes_over(2, at(1)));
+    assert!(w.passes_over(w.player, 0, at(1)));
+    assert!(!w.passes_over(w.player, 1, at(2)));
+    assert!(w.passes_over(w.player, 2, at(3)));
+    assert!(!w.passes_over(w.player, 2, at(1)));
 }
 
 /// Shares of 5,000 flights, in percent: hit, critical, good, normal, graze.
@@ -81,8 +81,9 @@ fn shares(w: &World<'_>, distance: u16, dispersion: f64, struck: usize) -> [f64;
             multiplier: 1.0,
         }
         .roll(&mut rolls);
-        let line = w.aim_line(target, delta);
-        let flight = w.flight(target, &line, false, 1000, Some(&by), &mut rolls);
+        let muzzle = w.hand_muzzle();
+        let line = w.aim_line(muzzle.from, target, delta);
+        let flight = w.flight(muzzle, target, &line, false, 1000, Some(&by), &mut rolls);
         for c in &flight.contacts {
             if c.actor != Target::Monster(w.zombies[struck].spawn_index)
                 || c.result != HitResult::Hit
@@ -164,7 +165,15 @@ fn a_headshot_follows_bn_miss_after_the_dodge() {
         };
         let by = Marksman::survivor(16, 0, true, true);
         let target = Point { x: target, y: 0 };
-        w.flight(target, &line, true, 1000, Some(&by), &mut Random(3))
+        w.flight(
+            w.hand_muzzle(),
+            target,
+            &line,
+            true,
+            1000,
+            Some(&by),
+            &mut Random(3),
+        )
     };
     let empty = flight(&w, 3, 3, 0.0);
     assert!(empty.shot_to_head() && !empty.throw_to_head());

@@ -78,6 +78,16 @@ impl World<'_> {
         {
             return self.item_definition(kind).map_or(0, |d| d.max_damage);
         }
+        // A magazine and a watertight vessel keep the damage that BN saved,
+        // also when nothing here wears them.
+        if self.in_wave(crate::world::gates::B_EXACT_WEAR) {
+            if let Some(def) = self
+                .item_definition(kind)
+                .filter(|d| d.kind == "MAGAZINE" || d.container.is_some_and(|slot| slot.watertight))
+            {
+                return def.max_damage;
+            }
+        }
         if !self.gun_wear {
             return 0;
         }
@@ -99,7 +109,8 @@ impl World<'_> {
     /// One level of damage on this one lock pick. The others of its stack
     /// stay whole.
     pub(in crate::world) fn wear_pick(&mut self, id: u64) {
-        self.items.isolate(id).damage += 1;
+        let damage = self.items.isolate(id).damage;
+        self.set_wear_units(id, damage + 1);
     }
 
     /// The most damage that one copy can have, on its own or inside a craft.
@@ -291,7 +302,6 @@ impl World<'_> {
             let raised = (self.gun_upkeep()
                 || self.in_wave(super::super::gates::ITEMS_GUN_UPKEEP_WEAPONS))
                 && self.garment_reinforced(id);
-            let item = self.items.isolate(id);
             if raised {
                 self.absorb_reinforcement(id, 1);
                 #[cfg(feature = "lua")]
@@ -299,7 +309,7 @@ impl World<'_> {
                     self.lua_reinforcement_lost(batch.kind);
                 }
             } else {
-                item.damage = damage;
+                self.set_wear_units(id, damage);
             }
             self.last_rust.push(id);
         }

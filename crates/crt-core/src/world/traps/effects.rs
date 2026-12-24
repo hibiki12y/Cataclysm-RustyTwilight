@@ -1,9 +1,9 @@
 //! Single-square trap actions from trapfunc.cpp. Traps use the same armor,
 //! wound pools, monster deaths, inventory and blast propagation as combat.
-use super::{index, Point, Trap, TrapOutcome, World};
+use super::{anomalies, index, Point, Trap, TrapOutcome, World};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
-    ExplosionStats, FieldKind, HitResult, Outcome, SpellEffect, TrapDrop,
+    FieldKind, HitResult, Outcome, SpellEffect, TrapDrop,
 };
 use anyhow::{Context, Result};
 
@@ -38,6 +38,7 @@ pub(super) fn active(t: &Trap) -> bool {
 
 fn report(defender: Combatant) -> AttackReport {
     AttackReport {
+        effects: Vec::new(),
         source: AttackSource::Trap,
         technique: None,
         trajectory: None,
@@ -250,6 +251,12 @@ impl World<'_> {
     ) {
         use BodyPart::*;
         use DamageType::*;
+        // BN's shadow ignores everyone but the survivor.
+        if t.action == "shadow" && actor.is_some() {
+            return;
+        }
+        // A new creature shifts the list, so find this one again by its number.
+        let slot = actor.map(|i| self.zombies[i].spawn_index);
         let seen = actor.is_none() || self.can_see(p);
         let monster = actor.map(|i| self.zombies[i].kind.id().to_owned());
         let key = index(&self.map, p);
@@ -305,9 +312,14 @@ impl World<'_> {
                     }
                 }
             }
-            "telepad" => {
+            "telepad" | "portal" => {
                 noise = 70;
                 effect = Some(self.telepad(actor));
+            }
+            "goo" | "glow" | "hum" | "shadow" | "drain" | "snake" => {
+                let strange = self.strange_trap(p, t, actor, now);
+                noise = strange.noise;
+                hits.extend(strange.hits);
             }
             "bubble" => noise = 65,
             "cot" => delay = 100,
@@ -463,26 +475,28 @@ impl World<'_> {
                 }
             }
             "boobytrap" | "landmine" => {
-                self.trap_blast(
-                    p,
-                    ExplosionStats {
-                        damage: 40,
-                        radius: 3,
-                        fuse: 0,
-                        fragment_damage: 80,
-                        fragment_range: 6,
-                        fragment_type: Bullet,
-                        fragment_armor_percent: 300,
-                    },
-                    now,
-                    Some(self.player),
-                );
+                if self.in_wave(crate::world::gates::COMBAT_STRANGE_TRAPS) && t.remove_on_trigger {
+                    // The mine is spent before its own blast reaches its square.
+                    self.trap_area_mut().remove(key);
+                }
+                self.trap_blast(p, anomalies::mine_blast(), now, Some(self.player));
             }
             _ => {}
         }
         if noise > 0 {
             self.noise(p, noise, now);
         }
+        let found = slot.and_then(|slot| {
+            self.zombies
+                .binary_search_by_key(&slot, |m| m.spawn_index)
+                .ok()
+        });
+        if slot.is_some() && found.is_none() {
+            // Nothing is left to hurt or to delay.
+            hits.clear();
+            delay = 0;
+        }
+        let actor = found;
         if delay > 0 {
             if let Some(i) = actor {
                 let advanced = self.advanced_tactics_enabled();

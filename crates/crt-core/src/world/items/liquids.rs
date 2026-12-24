@@ -177,6 +177,9 @@ impl World<'_> {
         if preserved && batch.contents.is_some() {
             vessel.born_at += i128::from(self.elapsed_moves);
         }
+        if preserved && solids {
+            self.release_preserved_children(id);
+        }
     }
 
     pub fn contents(&self, container: u64) -> Option<LiquidStack> {

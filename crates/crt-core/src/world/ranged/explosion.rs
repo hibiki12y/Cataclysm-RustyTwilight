@@ -18,7 +18,7 @@ use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
 };
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// A queue belongs to one attack or hazard. Only a committed death can
 /// append a wave, and that actor is gone before the wave can hit anyone.
@@ -32,6 +32,8 @@ pub(in crate::world) struct BlastQueue {
     /// BN holds blasts back while it processes the items on the ground, so a
     /// death there drops everything before its blast.
     pub(in crate::world) drops_first: bool,
+    /// Squares whose trap this chain of blasts has already set off.
+    smashed: BTreeSet<(u16, u16)>,
 }
 
 struct Blast {
@@ -40,6 +42,8 @@ struct Blast {
     source: Source,
     /// Fire stays on the ground.
     fiery: bool,
+    /// Overrides the default blast loudness (e.g. 71 for incendiary grenade).
+    volume: Option<u8>,
 }
 
 enum Source {
@@ -91,6 +95,7 @@ impl BlastQueue {
             center,
             stats,
             fiery: false,
+            volume: None,
             source: Source::Monster {
                 id: id.to_owned(),
                 rolls,
@@ -106,7 +111,27 @@ impl BlastQueue {
                 center,
                 stats: burst.stats,
                 fiery: burst.fiery,
+                volume: None,
                 source: Source::Item(credit),
+            });
+        }
+    }
+
+    /// Set off the trap of a square once for the whole chain. False when this
+    /// chain already did.
+    pub(in crate::world) fn smash(&mut self, at: Point) -> bool {
+        self.smashed.insert((at.x, at.y))
+    }
+
+    /// A mine that a blast set off goes off after it, with nobody to blame.
+    pub(in crate::world) fn push_trap(&mut self, center: Point, stats: ExplosionStats) {
+        if self.waiting.len() < damage::DRAIN_LIMIT {
+            self.waiting.push_back(Blast {
+                center,
+                stats,
+                fiery: false,
+                volume: None,
+                source: Source::Nobody,
             });
         }
     }
@@ -177,6 +202,7 @@ fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
 
 pub(super) fn blast_report(defender: Combatant) -> AttackReport {
     AttackReport {
+        effects: Vec::new(),
         attacker: Combatant::Player,
         unseen_attacker: false,
         defender,
@@ -198,12 +224,23 @@ pub(super) fn blast_report(defender: Combatant) -> AttackReport {
 }
 
 impl World<'_> {
-    pub(super) fn arm_explosive(
+    pub(in crate::world) fn arm_explosive(
         &mut self,
         item_id: String,
         position: Point,
         stats: ExplosionStats,
         item: Option<u64>,
+    ) {
+        self.arm_explosive_with_rounds(item_id, position, stats, item, None);
+    }
+
+    pub(super) fn arm_explosive_with_rounds(
+        &mut self,
+        item_id: String,
+        position: Point,
+        stats: ExplosionStats,
+        item: Option<u64>,
+        rounds: Option<u8>,
     ) {
         if stats.fuse == 0 {
             self.detonate_tool(&item_id, position, stats, self.elapsed_moves, false);
@@ -212,38 +249,58 @@ impl World<'_> {
         let detonate_at = self
             .elapsed_moves
             .saturating_add(u64::from(stats.fuse) * u64::from(MOVES_PER_TURN));
-        let pending = &mut self.ranged_state().explosives;
-        let index = pending.partition_point(|bomb| bomb.detonate_at <= detonate_at);
-        pending.insert(
-            index,
-            ActiveExplosive {
-                item_id,
-                position,
-                detonate_at,
-                stats,
-                item,
-            },
-        );
+        self.insert_explosive(ActiveExplosive {
+            item_id,
+            position,
+            detonate_at,
+            stats,
+            item,
+            rounds,
+            ticks: None,
+        });
     }
 
-    /// Stop the simulation at a fuse deadline even if it falls between
-    /// whole seconds or in the middle of a long action.
+    fn insert_explosive(&mut self, bomb: ActiveExplosive) {
+        let pending = &mut self.ranged_state().explosives;
+        let index = pending.partition_point(|existing| existing.detonate_at <= bomb.detonate_at);
+        pending.insert(index, bomb);
+    }
+
+    /// Stop the simulation at a fuse deadline or burning hiss even if it falls
+    /// between whole seconds or in the middle of a long action.
     pub(in crate::world) fn until_detonation(&self, now: u64, slice: u32) -> u32 {
         let Some(next) = self.active_explosives().first() else {
             return slice;
         };
-        next.detonate_at
-            .saturating_sub(now)
-            .clamp(1, u64::from(slice)) as u32
+        let end = now.saturating_add(u64::from(slice));
+        let stop = self.next_hiss(now, next.detonate_at.min(end));
+        stop.saturating_sub(now).clamp(1, u64::from(slice)) as u32
     }
 
     pub(in crate::world) fn advance_explosives(&mut self, now: u64) {
+        self.hiss(now);
         while self
             .active_explosives()
             .first()
             .is_some_and(|bomb| bomb.detonate_at <= now)
         {
             let bomb = self.ranged_state().explosives.remove(0);
+            let tool = self.incendiaries_enabled().then(|| {
+                let data = self.map.catalog();
+                data.item_kind(&bomb.item_id)
+                    .and_then(|kind| data.thrown_tool(kind))
+            });
+            if tool == Some(Some(crate::catalog::ThrownTool::FirecrackerPack)) {
+                if let Some(next) = self.crackle(bomb.clone(), now) {
+                    self.insert_explosive(next);
+                } else {
+                    let _ = self.spend_lit_item(bomb);
+                }
+                if self.hp == 0 {
+                    return;
+                }
+                continue;
+            }
             // A thrown charge lies where it fell. The survivor may hold an item.
             let carried = bomb
                 .item
@@ -253,6 +310,9 @@ impl World<'_> {
                 continue;
             };
             self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now, !carried);
+            if tool == Some(Some(crate::catalog::ThrownTool::Incendiary)) {
+                self.drop_incendiary_canister(&bomb.item_id, bomb.position, carried);
+            }
             self.ranged_state().report = Some(RangedReport {
                 projectile: bomb.item_id,
                 target: bomb.position,
@@ -264,7 +324,11 @@ impl World<'_> {
                 burst: None,
                 cover: None,
                 grazed: false,
+                turrets: Vec::new(),
             });
+            if self.hp == 0 {
+                return;
+            }
         }
     }
 
@@ -276,6 +340,18 @@ impl World<'_> {
         now: u64,
         on_ground: bool,
     ) {
+        if self.incendiaries_enabled() {
+            let tool = {
+                let catalog = self.map.catalog();
+                catalog
+                    .item_kind(id)
+                    .and_then(|kind| catalog.thrown_tool(kind))
+            };
+            if let Some(tool) = tool {
+                self.set_off(tool, at, now);
+                return;
+            }
+        }
         // Two bombs of one kind on one square draw their own cloud.
         let bomb = super::flash::Bomb {
             source: super::flash::BombSource::Survivor,
@@ -343,7 +419,22 @@ impl World<'_> {
             rider,
             contact: None,
         };
-        self.blast_framed(center, stats, now, frame);
+        if !self.in_wave(crate::world::gates::COMBAT_STRANGE_TRAPS) {
+            self.blast_framed(center, stats, now, frame);
+            return;
+        }
+        // The trap that fired is spent: its own blast must not set it off again.
+        let mut queue = BlastQueue::default();
+        queue.smash(center);
+        let blast = Blast {
+            center,
+            stats,
+            source: Source::Nobody,
+            fiery: false,
+            volume: None,
+        };
+        self.apply_blast(blast, now, frame, &mut queue);
+        queue.resolve_at(self, frame, now);
     }
 
     /// A blast at the instant that `frame` describes.
@@ -355,6 +446,27 @@ impl World<'_> {
         frame: Frame,
     ) {
         self.blast_framed_fiery(center, stats, now, frame, false, Source::Nobody);
+    }
+
+    /// A fiery blast with a custom loudness, used by the incendiary grenade.
+    pub(super) fn incendiary_blast(
+        &mut self,
+        center: Point,
+        stats: ExplosionStats,
+        now: u64,
+        volume: u8,
+    ) {
+        let mut queue = BlastQueue::default();
+        let blast = Blast {
+            center,
+            stats,
+            source: Source::Survivor,
+            fiery: true,
+            volume: Some(volume),
+        };
+        let frame = Frame::at(self.player);
+        self.apply_blast(blast, now, frame, &mut queue);
+        queue.resolve_at(self, frame, now);
     }
 
     fn blast_framed_fiery(
@@ -372,6 +484,7 @@ impl World<'_> {
             stats,
             source,
             fiery,
+            volume: None,
         };
         self.apply_blast(blast, now, frame, &mut queue);
         queue.resolve_at(self, frame, now);
@@ -386,13 +499,14 @@ impl World<'_> {
             stats,
             mut source,
             fiery,
+            volume,
         } = blast;
         // The loudness of a death follows its own pressure. Tools and shells
         // keep the volume earlier campaigns were played with.
-        let volume = match source {
+        let volume = volume.unwrap_or(match source {
             Source::Survivor | Source::Nobody | Source::Item(_) => 150,
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
-        };
+        });
         self.noise(center, volume, now);
         if damaging {
             if let Source::Monster { unseen, .. } = &mut source {
@@ -403,6 +517,7 @@ impl World<'_> {
                 stats,
                 source,
                 fiery,
+                volume: None,
             };
             self.blast_surroundings(blast, now, frame, queue);
             queue.waiting.truncate(damage::DRAIN_LIMIT);
