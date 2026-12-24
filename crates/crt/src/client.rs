@@ -282,26 +282,37 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         return Reply::Ignored;
     };
     // A failed save writes its notice anew each time.
-    let save = matches!(act, Act::Command(Command::Save {}));
+    let save = matches!(act, Act::Command(Command::Save {} | Command::SaveQuit {}));
+    // A panel keeps the words about a rejected entry on a repeated submit.
+    let submit = matches!(act, Act::Command(Command::Key { key: '\n' })) && game.editing();
     let before = game.notice.clone().filter(|_| !save);
     let unanswered = game.refused.take();
+    // Only a refusal from this command may leave a reason under a menu.
+    let blocked = game.blocked_flags().map(std::mem::take);
     match run(act, game, desk) {
-        Ok(Reply::Quit) => {
-            game.refused = unanswered;
-            Reply::Quit
+        Ok(reply) => {
+            if matches!(reply, Reply::Quit | Reply::Confirm) {
+                for (flag, was) in game.blocked_flags().into_iter().zip(blocked) {
+                    *flag = was;
+                }
+            }
+            if matches!(reply, Reply::Quit) {
+                game.refused = unanswered;
+            }
+            reply
         }
-        Ok(reply) => reply,
         Err(refusal) => {
-            answer_refusal(game, before, refusal.kind);
+            answer_refusal(game, before, submit, refusal.kind);
             Reply::Refused(refusal)
         }
     }
 }
 
 /// Let the screens say that the last command was refused. An older message must
-/// not read like its answer. A rejected entry keeps the words about it.
-fn answer_refusal(game: &mut Session, before: Option<Notice>, kind: Refused) {
-    if game.notice == before && !game.editing() {
+/// not read like its answer. A repeated rejected edit keeps the words about it.
+fn answer_refusal(game: &mut Session, before: Option<Notice>, submit: bool, kind: Refused) {
+    let keep = submit && matches!(game.notice, Some(Notice::Kept(_)));
+    if game.notice == before && !keep {
         game.notice = None;
     }
     // A notice of this command or a reason inside the panel is the answer.

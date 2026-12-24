@@ -1941,11 +1941,12 @@ impl View {
         #[cfg(feature = "lua")]
         if let Some(menu) = game.world.lua_start_menu() {
             let width = usize::from(cols.saturating_sub(3));
+            let refused = usize::from(matches!(session.refused, Some(Some(_))));
             lines.truncate(1);
             lines.push(self.paint(MINT, fit_name(&menu.title, width)));
             for (id, (label, description)) in &menu.options {
                 lines.push(fit_name(&format!(" {id}  {label}"), width));
-                if usize::from(rows) >= menu.options.len() * 2 + 3 {
+                if usize::from(rows) >= menu.options.len() * 2 + 3 + refused {
                     lines.push(fit_name(&format!("    {description}"), width));
                 }
             }

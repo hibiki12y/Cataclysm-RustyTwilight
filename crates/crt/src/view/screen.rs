@@ -295,6 +295,17 @@ impl View {
             let (tone, text) = self.refusal(kind);
             let painted = self.paint(tone.ink(), fit_name(&text, usize::from(size.0)));
             screen.notice = spans(&painted).0.pop();
+            // The Lua start menu has no notice row of its own. Keep the frame
+            // within the terminal height if options still fill it.
+            if game.start_menu_visible() {
+                let used = 1
+                    + usize::from(screen.objective.is_some())
+                    + usize::from(screen.notice.is_some());
+                let room = usize::from(size.1).saturating_sub(used);
+                if screen.body.len() > room {
+                    screen.body.truncate(room);
+                }
+            }
         }
         // The rows of a list already know what they are and what they send.
         let made = self.list_rows(game, size.0, size.1);
