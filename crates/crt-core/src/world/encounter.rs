@@ -324,8 +324,14 @@ impl<'a> World<'a> {
         let mut actor = Monster::spawned(slot, position, def, data, seed)?;
         apply(&mut actor)?;
         let footing = self.map.perch(position);
+        let spared = actor
+            .native
+            .as_ref()
+            .is_some_and(|m| m.drops_nothing_more());
         let index = self.insert_monster_at(actor, ridden, footing)?;
-        self.record_drop_state(slot, def, seed)?;
+        if !spared {
+            self.record_drop_state(slot, def, seed)?;
+        }
         self.drop_rolls = rolls;
         Ok(index)
     }

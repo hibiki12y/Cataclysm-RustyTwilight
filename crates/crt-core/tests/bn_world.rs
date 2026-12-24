@@ -1378,6 +1378,9 @@ fn native_monster_inventory_drops_once_even_after_revival() {
     assert_eq!(w.kills(), 1);
     let drops = clubs(&w);
     assert_eq!(drops.len(), 1);
+    // Only the bat and the cell in the battery slot, with its charge and corpse.
+    let body = drops[0].position;
+    assert!(w.instances().filter(|it| it.position == body).count() <= 3);
     assert_eq!(drops[0].position, Some(Point { x: 62, y: 62 }));
     assert_eq!(w.weapon_condition(drops[0].id).unwrap().damage, 2);
     assert!(w
