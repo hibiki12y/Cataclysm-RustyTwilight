@@ -43,10 +43,42 @@ impl BodySite {
         Self::FootR,
     ];
 
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Torso => "torso",
+            Self::Head => "head",
+            Self::Eyes => "eyes",
+            Self::Mouth => "mouth",
+            Self::ArmL => "arm_l",
+            Self::ArmR => "arm_r",
+            Self::HandL => "hand_l",
+            Self::HandR => "hand_r",
+            Self::LegL => "leg_l",
+            Self::LegR => "leg_r",
+            Self::FootL => "foot_l",
+            Self::FootR => "foot_r",
+        }
+    }
+
     /// Older records write the ids in capitals.
     fn read(id: &str) -> Result<Self> {
         serde_json::from_value(id.to_ascii_lowercase().into())
             .with_context(|| format!("unknown body part {id}"))
+    }
+}
+
+impl From<crate::BodyPart> for BodySite {
+    fn from(part: crate::BodyPart) -> Self {
+        use crate::BodyPart::*;
+        match part {
+            Torso => Self::Torso,
+            Head => Self::Head,
+            Eyes => Self::Eyes,
+            ArmL => Self::ArmL,
+            ArmR => Self::ArmR,
+            LegL => Self::LegL,
+            LegR => Self::LegR,
+        }
     }
 }
 
@@ -525,5 +557,37 @@ impl Catalog {
             }
         }
         Ok(())
+    }
+
+    /// The data of natural armor, natural attacks and mutation burden. No
+    /// other fingerprint covers these fields.
+    pub(crate) fn natural_body_hash(&self) -> Result<u64> {
+        let mut h = crate::fingerprint::Fingerprint::new();
+        for m in self.mutations() {
+            let t = &m.traits;
+            if !t.armor.is_empty()
+                || !t.attacks.is_empty()
+                || !t.encumbrance_always.is_empty()
+                || !t.encumbrance_covered.is_empty()
+                || m.body_size.is_some()
+            {
+                h.record(&(
+                    &m.id,
+                    &t.armor,
+                    &t.attacks,
+                    &t.encumbrance_always,
+                    &t.encumbrance_covered,
+                    &m.body_size,
+                ))?;
+            }
+        }
+        for d in self.item_definitions() {
+            let allows = d.flags.contains("ALLOWS_NATURAL_ATTACKS");
+            let oversize = d.flags.contains("OVERSIZE");
+            if allows || oversize {
+                h.record(&(&d.id, allows, oversize))?;
+            }
+        }
+        Ok(h.finish())
     }
 }

@@ -66,6 +66,23 @@ impl ThermalPart {
             region => stats.coverage_on(region.main()),
         }
     }
+    /// The same place among the twelve parts of the mutation data.
+    pub(super) fn site(self) -> crate::BodySite {
+        use crate::BodySite as Site;
+        match self {
+            Torso => Site::Torso,
+            Head => Site::Head,
+            Mouth => Site::Mouth,
+            ArmL => Site::ArmL,
+            ArmR => Site::ArmR,
+            HandL => Site::HandL,
+            HandR => Site::HandR,
+            LegL => Site::LegL,
+            LegR => Site::LegR,
+            FootL => Site::FootL,
+            FootR => Site::FootR,
+        }
+    }
     pub(super) fn main(self) -> BodyPart {
         match self {
             Torso => BodyPart::Torso,

@@ -4,7 +4,9 @@ use super::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, Impact,
 };
 use crate::world::community::Swing;
-use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side, World};
+use crate::{
+    random::Random, ArmorProfile, BodyPart, BodySite, DamageType, DamageUnit, Side, World,
+};
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
 /// chip a garment uses incoming damage, even when all of it was absorbed.
@@ -35,6 +37,15 @@ pub(in crate::world) fn wear(
     } else {
         1
     }
+}
+
+/// What the worn layers did with one unit.
+pub(in crate::world) struct Absorbed {
+    /// How much the relics raised the damage, which the caller adds to the
+    /// incoming damage before it counts what was blocked.
+    pub added: u16,
+    /// The damage left without rounding, as BN keeps it.
+    pub left: f32,
 }
 
 /// One garment takes its resistance, less the penetration, off a damage unit.
@@ -175,8 +186,6 @@ impl World<'_> {
         }
     }
 
-    /// Returns how much the survivor's relics raised the damage, which the
-    /// caller adds to the incoming damage before it counts what was blocked.
     /// Acid on a bare hand uses the corresponding arm HP pool, but coverage
     /// comes from gloves and shields. Ordinary attacks hit the selected part.
     pub(in crate::world) fn protect(
@@ -185,7 +194,7 @@ impl World<'_> {
         unit: &mut DamageUnit,
         hand: Option<Side>,
         armor_percent: u16,
-    ) -> u16 {
+    ) -> Absorbed {
         let mut rolls = self.combat_state().armor;
         let added = self.protect_layers(unit, armor_percent, &mut rolls, |armor, shield| {
             hand.map_or_else(
@@ -207,19 +216,22 @@ impl World<'_> {
 
     /// The contact determines which garment covers the hit. Field contacts
     /// have their own random stream, independent of subsequent melee rolls.
-    /// Returns how much relics raised the damage, as `protect` does.
     pub(in crate::world) fn protect_layers(
         &mut self,
         unit: &mut DamageUnit,
         armor_percent: u16,
         rolls: &mut Random,
         covered: impl Fn(crate::ArmorStats, Option<Side>) -> Option<u8>,
-    ) -> u16 {
+    ) -> Absorbed {
         if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
-            return 0;
+            return Absorbed { added: 0, left: 0. };
         }
         let mut added = self.relic_protect(unit);
+        // A game with the natural body keeps the fraction of each layer. Its
+        // integer twin in `unit` still pays for wear and penetration.
+        let natural = self.natural_body();
+        let mut left = f32::from(unit.amount);
         let mut layers: Vec<_> = self
             .worn_armor_ids()
             .filter_map(|id| {
@@ -231,18 +243,25 @@ impl World<'_> {
             .collect();
         layers.sort_by_key(|(_, _, _, profile)| profile.layer);
         for (id, item, coverage, profile) in layers.into_iter().rev() {
+            let before = unit.amount;
             added = added.saturating_add(self.relic_item_armor(id, unit));
+            left = (left + f32::from(unit.amount) - f32::from(before)).max(0.);
             // A later layer's relic can raise the damage from zero again.
-            if unit.amount == 0 {
+            if (natural && left <= 0.) || (!natural && unit.amount == 0) {
                 continue;
             }
             if rolls.below(100) >= u64::from(coverage) {
                 continue;
             }
             let damage = self.armor_damage(id).expect("worn armor");
-            let incoming = *unit;
+            let mut incoming = *unit;
+            if natural {
+                incoming.amount = left as u16;
+            }
             let resistance = u32::from(profile.resistance(unit.kind, damage));
+            let spent = resistance.min(u32::from(unit.penetration));
             absorb(unit, resistance, armor_percent);
+            left = (left - ((resistance - spent) * u32::from(armor_percent)) as f32 / 100.).max(0.);
             let reinforced = self.garment_reinforced(id);
             let increment = wear(rolls, profile, incoming, reinforced);
             if increment == 0 {
@@ -250,7 +269,7 @@ impl World<'_> {
             }
             self.wear_armor(id, item, profile, increment);
         }
-        added
+        Absorbed { added, left }
     }
 
     /// Blocking with a shield and absorbing a hit both wear the same copy.
@@ -349,12 +368,25 @@ impl World<'_> {
                 }
             });
             guard.apply(&mut unit, percent);
-            raw = raw.saturating_add(self.protect(part, &mut unit, hand, percent));
-            self.implant_protect(part, &mut unit, percent);
-            self.shell_protect(part, &mut unit, percent);
-            unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
-            unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
-            let damage = DamageReport::mitigated(unit.kind, raw, unit.amount, impact.scale);
+            let worn = self.protect(part, &mut unit, hand, percent);
+            raw = raw.saturating_add(worn.added);
+            let damage = if self.natural_body() {
+                // Acid on a hand meets the hand, not the arm with its health.
+                let site = match hand {
+                    Some(Side::Left) => BodySite::HandL,
+                    Some(Side::Right) => BodySite::HandR,
+                    None => part.into(),
+                };
+                let left = self.passive_protect(site, part, &unit, worn.left, percent);
+                let raw = f64::from(raw) * self.bone_factor(unit.kind);
+                DamageReport::absorbed(unit.kind, raw, left, impact.scale)
+            } else {
+                self.implant_protect(part, &mut unit, percent);
+                self.shell_protect(part, &mut unit, percent);
+                unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
+                unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
+                DamageReport::mitigated(unit.kind, raw, unit.amount, impact.scale)
+            };
             blocked = blocked.saturating_add(damage.blocked);
             report.damage.push(damage);
         }

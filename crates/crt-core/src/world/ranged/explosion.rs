@@ -191,6 +191,7 @@ pub(super) fn blast_report(defender: Combatant) -> AttackReport {
         attack_roll: 0,
         dodge_roll: 0,
         retaliation: false,
+        mutation: None,
         part: None,
         damage: Vec::new(),
     }

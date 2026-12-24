@@ -560,6 +560,11 @@ fn field_assignment_in(
         if here == gate {
             break;
         }
+        // The burden of the clothes slows a dodge, so a zombie can grab here.
+        if s.mission.world.grabbed() {
+            s.replay("@g").unwrap();
+            continue;
+        }
         s.key('>').unwrap();
         // A monster pulled beside the route stops the guide; fight it and go on.
         if s.mission.world.player() == here {
@@ -576,6 +581,7 @@ fn field_assignment_in(
             }
         }
     }
+    assert_eq!(s.mission.world.player(), gate, "the gate was not reached");
     s.key('d').unwrap();
     resume(&s)
 }

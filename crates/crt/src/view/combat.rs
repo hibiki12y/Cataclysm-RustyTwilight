@@ -89,10 +89,12 @@ fn thrown(attack: &AttackReport) -> bool {
 impl View {
     pub(super) fn strike_message(&self, game: &Mission, outcome: Outcome) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        let attack = game.world.combat_report().and_then(|log| {
-            log.attacks
-                .iter()
-                .find(|attack| matches!(attack.attacker, Combatant::Player))
+        let report = game.world.combat_report();
+        // Natural attacks come before the blow in the log, so skip them.
+        let attack = report.and_then(|log| {
+            log.attacks.iter().find(|attack| {
+                matches!(attack.attacker, Combatant::Player) && attack.mutation.is_none()
+            })
         });
         let Some(attack) = attack else {
             return match outcome {
@@ -108,7 +110,18 @@ impl View {
             (HitResult::Dodge, _) => tr("적 회피", "Enemy dodged"),
             _ => self.language.hit_result(&attack.result),
         };
-        format!("{label}  {}", self.actor(game, &attack.defender))
+        let mut message = format!("{label}  {}", self.actor(game, &attack.defender));
+        let natural: u32 = report
+            .into_iter()
+            .flat_map(|log| &log.attacks)
+            .filter(|a| a.mutation.is_some())
+            .flat_map(|a| &a.damage)
+            .map(|row| u32::from(row.dealt))
+            .sum();
+        if natural > 0 {
+            message.push_str(&format!("   {} +{natural}", tr("변이", "Natural")));
+        }
+        message
     }
 
     /// Keep the warning on screen across a wait or reload, while the
@@ -379,7 +392,8 @@ impl View {
                 let target = attack.part.map_or("", |part| self.language.body_part(part));
                 let suffix = format!("   {result}  {target}");
                 let attacker = self.attacker(game, attack);
-                let defender = self.actor(game, &attack.defender);
+                let defender_name = self.actor(game, &attack.defender);
+                let defender = defender_name;
                 // Keep the arrow and both roles even when the attacker has
                 // a long translated name and the result includes a body part.
                 let room = width.saturating_sub(suffix.width() + " → ".width());
@@ -474,6 +488,13 @@ impl View {
                     ),
                 };
                 lines.push(line(&rolls));
+                let natural = super::natural::label(self.language, world, attack, defender_name);
+                if let Some(name) = natural {
+                    lines.push(line(&format!(
+                        "{}  {name}",
+                        tr("변이 공격", "Natural attack")
+                    )));
+                }
                 if let Some(block) = &attack.block {
                     let label = if block.intercepted {
                         tr("가로막음", "Intercept")

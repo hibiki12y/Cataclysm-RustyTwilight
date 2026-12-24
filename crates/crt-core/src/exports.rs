@@ -274,6 +274,7 @@ pub use crate::world::MonsterGunStatus;
 pub use crate::world::MonsterLook;
 pub use crate::world::MountFall;
 pub use crate::world::MountStairBlock;
+pub use crate::world::MutationStrike;
 pub use crate::world::NamedClock;
 pub use crate::world::NativeLesson;
 pub use crate::world::NativeModifier;

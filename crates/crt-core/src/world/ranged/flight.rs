@@ -950,6 +950,7 @@ impl World<'_> {
             result: contact.result,
             part: None,
             retaliation: false,
+            mutation: None,
             attack_roll: contact.size,
             dodge_roll: contact.error,
             damage: Vec::new(),
@@ -1006,6 +1007,7 @@ impl World<'_> {
         load: Load,
     ) -> Option<Passed> {
         let mut report = AttackReport {
+            mutation: None,
             technique: None,
             trajectory: None,
             aimed_mount: None,

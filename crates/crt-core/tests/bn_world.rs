@@ -1474,6 +1474,13 @@ fn native_resident_equipment_drops_on_the_correct_floor() {
                 n["body"]["torso"]["hp_cur"] = json!(1);
             }
         });
+        if !parked {
+            // Bare hands at strength 8 bounce off the jacket under npc-defense.
+            edit_native(&f, "test.sav", |r| {
+                r["player"]["str_max"] = json!(20);
+                r["player"]["dex_max"] = json!(20);
+            });
+        }
         let save = f.load().unwrap();
         let make = || if parked { layered(&save) } else { start(&save) };
         let mut w = make();

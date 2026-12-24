@@ -150,7 +150,8 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
     // walks and moving away from the player at the end of the errand.
     let bike = "aeddvawssssssssssssssss1aaa$x3.$i1/horn_bi";
     let garden = "aeddvawsssssssssssssssss|6t.|6s*2.|6";
-    let bank = "\"a....222223666988888888777887788";
+    // The burden of the bag lowers dodge, so four blows break the grab at the door.
+    let bank = "\"a....22222ssss3666988888888777887788";
     let errand = "2233333333333333333333333333333332233322222222144478888\"";
     let cases: [(&[&str], &str, &str); 14] = [
         (&["--campaign"], "aeddva g>>>>", ">>>>"),

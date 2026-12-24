@@ -11,6 +11,7 @@ use crt_core::{
 
 fn attack(attacker: Combatant, result: HitResult) -> AttackReport {
     AttackReport {
+        mutation: None,
         trajectory: None,
         spell: None,
         block: None,

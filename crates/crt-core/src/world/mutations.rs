@@ -4,7 +4,7 @@
 mod abilities;
 mod allergies;
 mod armor;
-mod attacks;
+pub(in crate::world) mod attacks;
 mod effects;
 mod perks;
 mod phobias;
@@ -23,6 +23,10 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 pub(super) struct Mutations {
     rules: u64,
+    /// The data of natural armor, attacks and burden. Games without those
+    /// rules have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<u64>,
     base: BTreeSet<String>,
     // BN stores the currently active branches without the order in which
     // their prerequisites were replaced. Keep them apart from CRT rolls.
@@ -265,8 +269,15 @@ impl<'a> World<'a> {
                 "unknown or duplicate trait {id}"
             );
         }
+        let body = if self.natural_body() {
+            data.check_mutation_traits()?;
+            Some(data.natural_body_hash()?)
+        } else {
+            None
+        };
         let mut state = Mutations {
             rules: data.mutation_hash()?,
+            body,
             base,
             imported: BTreeSet::new(),
             spell_classes: BTreeSet::new(),
@@ -442,6 +453,7 @@ impl<'a> World<'a> {
             saved.base == initial.base
                 && saved.spell_classes == initial.spell_classes
                 && saved.rules == initial.rules
+                && saved.body == initial.body
                 && saved.acquired.len() <= self.map.catalog().mutations().len()
                 && saved.imported.is_subset(&initial.imported)
                 && initial.imported.difference(&saved.imported).all(|id| self

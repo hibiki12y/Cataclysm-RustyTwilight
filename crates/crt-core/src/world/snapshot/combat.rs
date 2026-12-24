@@ -241,6 +241,9 @@ impl Combat {
                         || world.in_wave(2) && attack.attacker != Combatant::Player,
                     "invalid unseen attacker"
                 );
+                if let Some(strike) = &attack.mutation {
+                    validate_natural(world, attack, strike)?;
+                }
                 ensure!(
                     possible_pair(world, attack),
                     "invalid attack by or on a resident or vehicle"
@@ -270,6 +273,47 @@ impl Combat {
     }
 }
 
+/// One natural attack of the last action. The survivor need not have the
+/// mutation any more: the same action can end with a changed body.
+fn validate_natural(
+    world: &World<'_>,
+    attack: &AttackReport,
+    strike: &crate::MutationStrike,
+) -> Result<()> {
+    use crate::HitResult;
+    let rolled = AttackReport::new(
+        attack.attacker.clone(),
+        attack.defender.clone(),
+        attack.attack_roll,
+        attack.dodge_roll,
+    );
+    let kinds: std::collections::BTreeSet<_> = attack.damage.iter().map(|d| d.kind).collect();
+    ensure!(
+        world.natural_body()
+            && match attack.defender {
+                // People always hit and roll nothing before residents defend.
+                Combatant::Resident(_) if !world.residents_defend() => {
+                    attack.attack_roll == 0 && attack.dodge_roll == 0
+                }
+                Combatant::Resident(_) => {
+                    attack.dodge_roll >= 0
+                        && attack.part.is_some() == (attack.result == HitResult::Hit)
+                }
+                _ => true,
+            }
+            && attack.result == rolled.result
+            && (attack.result == HitResult::Hit || attack.damage.is_empty())
+            && kinds.len() == attack.damage.len()
+            && world
+                .map
+                .catalog()
+                .mutation(&strike.id)
+                .is_some_and(|m| usize::from(strike.attack) < m.traits.attacks.len()),
+        "invalid mutation strike"
+    );
+    Ok(())
+}
+
 /// Whether a rule makes such an attack by or on a resident or a vehicle. A
 /// new kind of attack on them adds its form here. `validate_path` checks the
 /// details of a shot.
@@ -282,6 +326,21 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.weapon_attack.is_none()
         && !attack.retaliation;
     let plain = unadorned && attack.aimed_mount.is_none();
+    if attack.mutation.is_some() {
+        let part = match &attack.defender {
+            Resident(_) if world.residents_defend() => {
+                attack.part.is_some() == (attack.result == HitResult::Hit)
+            }
+            _ => attack.part.is_none(),
+        };
+        return matches!(
+            (&attack.attacker, &attack.defender),
+            (Player, Monster(_) | Resident(_))
+        ) && plain
+            && attack.source == AttackSource::Melee
+            && attack.trajectory.is_none()
+            && part;
+    }
     let struck = matches!(attack.result, HitResult::Hit | HitResult::Critical);
     // Shots meet residents on their way.
     let lined = world.in_wave(COMBAT_LINE_OF_FIRE);
@@ -482,7 +541,11 @@ fn validate_path(
                                 // severity() peaks at 1.5, and noncritical weapons cap at 1.1.
                                 let cap = if gun.no_crits { 1.1 } else { 1.5 };
                                 row.kind == u.kind
-                                    && row.raw <= (f64::from(u.amount) * cap).round() as u16
+                                    && row.raw
+                                        <= (f64::from(u.amount)
+                                            * cap
+                                            * world.bone_bound(attack, u.kind))
+                                        .round() as u16
                             })),
                 "invalid firearm projectile"
             );

@@ -8,10 +8,12 @@ use super::{
     targets::Target,
     AttackPath, AttackReport, Combatant, Impact, Random,
 };
-use crate::world::{death::KillCredit, gates, items::has_flag, ranged::BlastQueue};
+use crate::world::{
+    death::KillCredit, gates, items::has_flag, mutations::attacks::Combo, ranged::BlastQueue,
+};
 use crate::{
-    BodyPart, CombatCondition, DamageType, DamageUnit, Direction, HitResult, Outcome, Point, Side,
-    Technique, World, MOVES_PER_TURN,
+    BodyPart, BodySite, CombatCondition, DamageType, DamageUnit, Direction, HitResult, Outcome,
+    Point, Side, Technique, World, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
 
@@ -140,6 +142,8 @@ pub(super) struct ThrowingBlow<'t> {
     /// Only the blow that the player pays for can take the survivor along.
     pub primary: bool,
     pub credit: KillCredit,
+    /// Whether fangs and horns follow if the target survives the throw.
+    pub natural: bool,
 }
 
 /// What Character::impact strikes against.
@@ -284,6 +288,7 @@ impl World<'_> {
         index: usize,
         report: &mut AttackReport,
         blow: ThrowingBlow<'_>,
+        combo: &mut Combo,
         rolls: &mut Random,
         blasts: &mut BlastQueue,
     ) -> Outcome {
@@ -293,6 +298,7 @@ impl World<'_> {
             now,
             primary,
             credit,
+            natural,
         } = blow;
         let slot = self.zombies[index].spawn_index;
         let kind = self.zombies[index].kind;
@@ -356,9 +362,19 @@ impl World<'_> {
             self.last_target = Some(kind);
             return Outcome::Killed;
         };
-        let outcome = self.damage_monster(i, report, blasts);
+        if natural && self.natural_body() {
+            let dodge = {
+                let target = &self.zombies[i];
+                let defenses = self.monster_defenses(target);
+                self.dodge_roll_of(target, defenses.as_deref(), now)
+            };
+            let accuracy = self.natural_accuracy(now);
+            *combo = self.natural_strikes(i, accuracy, dodge, rolls);
+        }
+        let outcome = self.damage_with_combo(i, report, combo, credit, blasts);
         if outcome == Outcome::Blocked {
             *self = before;
+            *combo = Combo::default();
         }
         outcome
     }
@@ -387,10 +403,14 @@ impl World<'_> {
     fn hurts_to_step(&self, p: Point) -> bool {
         let flag = |at, name| self.map.at(at).is_some_and(|c| has_flag(c, name));
         let new = |name| flag(p, name) && !flag(self.player, name);
+        let foot = |side| match side {
+            Side::Left => BodySite::FootL,
+            Side::Right => BodySite::FootR,
+        };
         if new("ROUGH")
-            && [Side::Left, Side::Right]
-                .into_iter()
-                .any(|side| self.worn_resistance(DamageType::Bash, |a, _| a.covers_foot(side)) < 5)
+            && [Side::Left, Side::Right].into_iter().any(|side| {
+                self.worn_resistance(foot(side), DamageType::Bash, |a, _| a.covers_foot(side)) < 5
+            })
         {
             return true;
         }
@@ -401,16 +421,20 @@ impl World<'_> {
                 .into_iter()
                 .chain([BodyPart::Eyes])
                 .any(|part| {
-                    self.worn_resistance(DamageType::Cut, |a, worn| a.covers_on(part, worn)) < 10
+                    self.worn_resistance(part.into(), DamageType::Cut, |a, worn| {
+                        a.covers_on(part, worn)
+                    }) < 10
                 })
                 || [Side::Left, Side::Right].into_iter().any(|side| {
-                    self.worn_resistance(DamageType::Cut, |a, _| a.covers_foot(side)) < 10
+                    self.worn_resistance(foot(side), DamageType::Cut, |a, _| a.covers_foot(side))
+                        < 10
                 }))
     }
 
     /// The armor of the worn layers that `covers` picks, plus the mutations.
     fn worn_resistance(
         &self,
+        site: BodySite,
         kind: DamageType,
         covers: impl Fn(crate::ArmorStats, Option<Side>) -> bool,
     ) -> u32 {
@@ -424,7 +448,12 @@ impl World<'_> {
                     .then(|| u32::from(self.armor_profile(item)?.resistance(kind, damage)).into())?
             })
             .fold(0, u32::saturating_add);
-        worn + u32::from(self.mutation_armor(kind))
+        let natural = if self.natural_body() {
+            self.mutation_resistance(site, kind) as u32
+        } else {
+            u32::from(self.mutation_armor(kind))
+        };
+        worn + natural
     }
 
     /// The first records of a flight of a character go before its damage.
@@ -1191,6 +1220,7 @@ mod tests {
             let mut report =
                 AttackReport::landed(Combatant::Player, Combatant::Monster("mon_zombie".into()));
             let mut rolls = Random(seed);
+            let mut combo = Combo::default();
             let outcome = w.throwing_blow(
                 0,
                 &mut report,
@@ -1199,7 +1229,9 @@ mod tests {
                     now: 0,
                     primary: true,
                     credit: KillCredit::Survivor,
+                    natural: false,
                 },
+                &mut combo,
                 &mut rolls,
                 &mut BlastQueue::default(),
             );

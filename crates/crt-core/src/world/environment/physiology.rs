@@ -273,7 +273,12 @@ impl World<'_> {
 
     fn environmental_damage(&mut self, harm: EnvironmentalHarm, n: u16) {
         let kind = harm.kind();
-        let n = n.saturating_sub(self.mutation_armor(kind));
+        let n = if self.natural_body() {
+            let skin = self.mutation_resistance(crate::BodySite::Torso, kind);
+            (f32::from(n) - skin).max(0.) as u16
+        } else {
+            n.saturating_sub(self.mutation_armor(kind))
+        };
         if self.hp == 0 || n == 0 || self.hazard_immune(kind) {
             return;
         }

@@ -531,6 +531,115 @@ fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
     }
 }
 
+/// A campaign with the natural body whose two traits strike at each blow.
+fn horned(data: &Catalog, seed: u64) -> Session<'_> {
+    let mut mission = arena_with_data(data, 1, false, None).mission;
+    let world = &mut mission.world;
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.seed_combat(seed);
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_mutations(&["tusks", "zapper"]).unwrap();
+    world.enable_combat().unwrap();
+    Session::new(mission)
+}
+
+/// What: the log page and the map message of natural attacks. Why: a player
+/// must see which extra strike did what, in both languages and at both sizes.
+/// How: strike with two sure attacks, one with a known and one with an unknown
+/// text, then read the message and the pages.
+#[test]
+fn natural_attacks_have_their_own_pages_and_names() {
+    let attack = |text: &str, amount: u8| {
+        serde_json::json!({"attack_text_u":text,"attack_text_npc":"%1$s %2$s","chance":1,
+            "base_damage":{"damage_type":"bash","amount":amount}})
+    };
+    let data = Catalog::from_json(&serde_json::json!([
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"mutation","id":"tusks","attacks":attack("You gore %s with your tusks", 7)},
+        {"type":"mutation","id":"zapper","attacks":attack("You zap %s", 5)},
+        {"type":"MONSTER","id":"mon_zombie","hp":500,"speed":100,"vision_night":4,
+         "melee_dice":1,"melee_dice_sides":1}
+    ]).to_string()).unwrap();
+    let mut game = (0..200)
+        .find_map(|seed| {
+            let mut game = horned(&data, seed);
+            game.key('d').unwrap();
+            let log = game.mission.world.combat_report()?;
+            let landed = log
+                .attacks
+                .iter()
+                .take(3)
+                .all(|a| a.result == HitResult::Hit);
+            landed.then_some(game)
+        })
+        .expect("three hits");
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let map = sized_frame(&game, lang, cols, rows);
+            assert!(map.contains(tr("변이 +12", "Natural +12")), "{map}");
+        }
+    }
+    game.key('?').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let first = sized_frame(&game, lang, cols, rows);
+            for label in [
+                tr("변이 공격", "Natural attack"),
+                tr("엄니 들이받기", "Tusks"),
+                tr("명중 판정", "Attack roll"),
+                tr("타격", "Bash"),
+            ] {
+                assert!(first.contains(label), "{label}: {first}");
+            }
+            game.key(']').unwrap();
+            let second = sized_frame(&game, lang, cols, rows);
+            assert!(second.contains("You zap "), "{second}");
+            assert!(!second.contains("%s"), "{second}");
+            game.key(']').unwrap();
+            let blow = sized_frame(&game, lang, cols, rows);
+            assert!(!blow.contains(tr("변이 공격", "Natural attack")), "{blow}");
+            game.replay("[[").unwrap();
+        }
+    }
+}
+
+/// What: the names of the shipped attack texts. Why: a new text in the data
+/// would show in English in the Korean game. How: read every `attack_text_u`
+/// of the data and the bundled mods.
+#[test]
+fn every_shipped_attack_text_has_a_name() {
+    let mut folders = vec![std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../data"
+    ))];
+    let mut found = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for part in text.split("\"attack_text_u\"").skip(1) {
+                let Some(value) = part.split('"').nth(1) else {
+                    continue;
+                };
+                let name = crate::view::natural::name(Language::Ko, value, "X");
+                assert!(!name.contains('X'), "{value} in {path:?}");
+                found += 1;
+            }
+        }
+    }
+    assert!(found >= 36, "{found}");
+}
+
 /// Two factions beside a survivor whom only the brawlers care about.
 fn faction_catalog() -> Catalog {
     let beast = |id: &str, name: &str, faction: &str, aggression: i32| {

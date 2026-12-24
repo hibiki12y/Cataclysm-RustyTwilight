@@ -271,11 +271,17 @@ impl World<'_> {
         };
         let mut incoming = raw;
         if self.combat_enabled() {
-            incoming = raw.saturating_add(self.protect(part, &mut unit, Some(Side::Right), 100));
-            self.implant_protect(part, &mut unit, 100);
-            self.shell_protect(part, &mut unit, 100);
-            unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
-            unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
+            let worn = self.protect(part, &mut unit, Some(Side::Right), 100);
+            incoming = raw.saturating_add(worn.added);
+            if self.natural_body() {
+                let site = crate::BodySite::HandR;
+                unit.amount = self.passive_protect(site, part, &unit, worn.left, 100) as u16;
+            } else {
+                self.implant_protect(part, &mut unit, 100);
+                self.shell_protect(part, &mut unit, 100);
+                unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
+                unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
+            }
         }
         self.blocked_damage = incoming.saturating_sub(unit.amount);
         self.last_hit = Some((part, self.blocked_damage));
