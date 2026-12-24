@@ -192,19 +192,7 @@ impl<'a> World<'a> {
         }))
     }
 
-    /// Break open a `reveal_contents` item (e.g. `geode`), drop the rolled
-    /// contents at the survivor's feet, and consume one copy.
-    pub fn reveal_contents(&mut self, id: u64) -> Result<Vec<(Item, u16)>> {
-        ensure!(
-            self.in_wave(gates::MISC_INSTRUMENTS_METERS),
-            "reveal_contents requires a newer rule wave"
-        );
-        let (kind, def) = self.carried_instrument(id)?;
-        ensure!(
-            has_use(def, "reveal_contents"),
-            "item cannot reveal contents"
-        );
-        let group = reveal_group(self.item_id(kind)).context("unknown reveal_contents group")?;
+    fn crack_open(&self, id: u64, group: &str) -> Result<(World<'a>, Vec<(Item, u16)>)> {
         let seed = self.environment.as_ref().map_or(0, |e| e.seed);
         let mut rng = Random(Random(seed ^ REVEAL_SEED).next() ^ self.elapsed_moves ^ id);
         let pieces = self.map.catalog().cargo_group(group, &mut rng)?;
@@ -220,7 +208,24 @@ impl<'a> World<'a> {
             next.insert_items(out_kind, count, Some(next.player))?;
             placed.push((out_kind, count));
         }
-        next.items.consume_one(id);
+        next.dismiss_item(id);
+        Ok((next, placed))
+    }
+
+    /// Break open a `reveal_contents` item (e.g. `geode`), drop the rolled
+    /// contents at the survivor's feet, and consume one copy.
+    pub fn reveal_contents(&mut self, id: u64) -> Result<Vec<(Item, u16)>> {
+        ensure!(
+            self.in_wave(gates::MISC_INSTRUMENTS_METERS),
+            "reveal_contents requires a newer rule wave"
+        );
+        let (kind, def) = self.carried_instrument(id)?;
+        ensure!(
+            has_use(def, "reveal_contents"),
+            "item cannot reveal contents"
+        );
+        let group = reveal_group(self.item_id(kind)).context("unknown reveal_contents group")?;
+        let (next, placed) = self.crack_open(id, group)?;
         *self = next;
         Ok(placed)
     }
@@ -228,20 +233,7 @@ impl<'a> World<'a> {
     pub(super) fn reveal_contents_use(&self, id: u64) -> Option<Result<Used<'a>, UseDenial>> {
         let kind = self.instance(id)?.kind;
         let group = reveal_group(self.item_id(kind))?;
-        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
-        let mut rng = Random(Random(seed ^ REVEAL_SEED).next() ^ self.elapsed_moves ^ id);
-        let pieces = self.map.catalog().cargo_group(group, &mut rng).ok()?;
-        let mut next = self.clone();
-        for piece in pieces {
-            let Some(out_kind) = next.map.catalog().item_kind(&piece.id) else {
-                continue;
-            };
-            let count = u16::try_from(piece.charges.unwrap_or(1))
-                .unwrap_or(u16::MAX)
-                .max(1);
-            next.insert_items(out_kind, count, Some(next.player)).ok()?;
-        }
-        next.items.consume_one(id);
+        let (next, _) = self.crack_open(id, group).ok()?;
         Some(Ok(Used {
             world: next,
             report: UseReport {
@@ -421,5 +413,34 @@ mod tests {
         let mut old = world(Wave::of_release("0.209.0"));
         let old_geode = give(&mut old, "geode");
         assert!(old.reveal_contents(old_geode).is_err());
+    }
+
+    /// Cracking open a wielded `geode` clears the weapon slot (no dangling id)
+    /// and the resulting state saves and restores cleanly.
+    #[test]
+    fn geode_wielded_or_stacked_dismisses_and_restores_cleanly() {
+        let mut w = world(Some(Wave::CURRENT));
+        let geode = give(&mut w, "geode");
+        let second = give(&mut w, "geode");
+        let wielded = matches!(w.apply(Action::ToggleInstance(geode)), Outcome::Wielded(_));
+        let slot = w
+            .item_uses()
+            .into_iter()
+            .find(|u| u.item == geode && u.action.action == "reveal_contents")
+            .unwrap()
+            .slot;
+        let report = w.use_item(geode, slot).unwrap();
+        assert_eq!(report.moves, 0);
+        if wielded {
+            assert!(w.weapon_instance().is_none());
+        }
+        assert!(w.instance(geode).is_none());
+        assert!(w.instance(second).is_some());
+        let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let saved = serde_json::from_value(saved).unwrap();
+        let mut fresh = world(Some(Wave::CURRENT));
+        fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert!(fresh.weapon_instance().is_none());
+        assert!(fresh.instance(second).is_some());
     }
 }
