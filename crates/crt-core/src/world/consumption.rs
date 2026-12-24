@@ -6,13 +6,14 @@ mod alcohol;
 mod diet;
 mod drugs;
 pub(super) mod history;
-mod marloss;
+pub(in crate::world) mod marloss;
 mod meal;
 mod smoking;
 mod stimulant;
 
 pub use diet::{MealRefusal, MealWarning, Taste};
 pub use drugs::{DoseDenial, DoseNote, DosePreview};
+pub use marloss::MarlossNote;
 pub use meal::MealPreview;
 pub(in crate::world) use smoking::Smoke;
 pub(in crate::world) use stimulant::{stamina_gain, BLACKOUT, FATIGUE, NAUSEA, SHAKES, SPASM};
@@ -101,6 +102,10 @@ const SOURCES: &[Source] = &[
     Source {
         gate: Some(gates::SM_DRUGS),
         stats: |world, kind, survivor| survivor.then(|| world.drug_source_stats(kind)).flatten(),
+    },
+    Source {
+        gate: Some(gates::SM_MARLOSS),
+        stats: |world, kind, survivor| survivor.then(|| world.datura_source_stats(kind)).flatten(),
     },
 ];
 
@@ -213,6 +218,13 @@ const BEFORE: &[Effect] = &[
         apply: |world, serving| world.apply_dose_action(serving),
         preview: None,
         moves: Some(|world, kind, moves| world.drug_moves(kind, moves)),
+    },
+    Effect {
+        gate: Some(gates::SM_MARLOSS),
+        attempt: Some(|world, serving| world.marloss_refusal(serving)),
+        apply: |world, serving| world.eat_marloss(serving),
+        preview: None,
+        moves: None,
     },
 ];
 
@@ -401,6 +413,9 @@ impl World<'_> {
                 .needs()
                 .is_some_and(|needs| self.diet_no_bloat(serving, needs));
         let bypass = self.bypasses_stomach(serving.kind);
+        if !bypass {
+            self.ingest_vitamins(serving.kind);
+        }
         let drug = self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind);
         let rates = self.map.catalog().needs_rates();
         let stim_before = self.needs().map_or(0, |n| n.stimulant);

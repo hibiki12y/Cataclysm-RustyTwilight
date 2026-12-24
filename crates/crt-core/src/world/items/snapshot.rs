@@ -33,6 +33,8 @@ pub(in crate::world) struct Inventory {
     shield_side: Option<Side>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     splints: Vec<WornSplint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    layer_order: Vec<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     craft: Option<crate::crafting::CraftActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -549,6 +551,7 @@ impl World<'_> {
             attack: self.items.attack.clone(),
             worn: self.worn_armor_ids().collect(),
             shield_side: self.shield_side(),
+            layer_order: self.items.worn.order().to_vec(),
             splints: self
                 .splints()
                 .iter()
@@ -748,6 +751,7 @@ impl World<'_> {
                         || self.in_wave(crate::world::gates::B_ITEM_LABELS))
                     && batch.units() == 1
                     && (!loose_liquid
+                        || self.genome_dna(kind)
                         || (self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)
                             && state.only_taint()))
                     && state.valid()
@@ -807,7 +811,8 @@ impl World<'_> {
             self.active_tools_enabled()
                 && !installed
                 && active::is_tool(def)
-                && active::cannot_run(def, self.cells_of(def)).is_none()
+                && (active::cannot_run(def, self.cells_of(def)).is_none()
+                    || self.externally_powered(kind))
                 && active::left_running(self.map.catalog(), self.item_id(kind))
                 && (self.map.catalog().thrown_tool(kind).is_none()
                     || self.in_wave(gates::COMBAT_INCENDIARIES)),
@@ -1308,6 +1313,7 @@ impl World<'_> {
             );
             self.items.worn = self.items.worn.splinted_with(item, limb);
         }
+        self.restore_layer_order(&saved.layer_order)?;
         if let Some(id) = &saved.attack {
             ensure!(
                 self.weapon_attacks().any(|a| a.id == *id),

@@ -302,6 +302,8 @@ impl Spell {
             && self.targets.contains("hostile");
         // Unscaled monster-only attacks use the monster spell actor. There is
         // no player spellbook path for those automatic summons.
+        // A conjured vehicle that stays (BN `spawn_summoned_vehicle`).
+        let conjures = matches!(self.rite, Some(crate::Rite::Vehicle(_)));
         let permanent = extended
             && self.scale_int
             && name == "summon"
@@ -326,7 +328,7 @@ impl Spell {
             .iter()
             .any(|k| self.flags.contains(*k))
             || self.flags.contains("SWAP_POS") && !blink && !swap
-            || self.flags.contains("PERMANENT") && !creates && !permanent
+            || self.flags.contains("PERMANENT") && !creates && !permanent && !conjures
             || (self.energy.base < 0 || self.time.base < 0) && !melee
             || self.level_cap > 60
         {

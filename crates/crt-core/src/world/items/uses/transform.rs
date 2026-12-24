@@ -58,7 +58,7 @@ impl<'a> World<'a> {
             }
         }
         let def = self.item_definition(to).filter(|_| rule.active)?;
-        if !is_tool(def) {
+        if !is_tool(def) || self.externally_powered(to) {
             return None;
         }
         cannot_run(def, self.cells_of(def))
@@ -72,7 +72,9 @@ impl<'a> World<'a> {
     ) -> Option<Result<Used<'a>, UseDenial>> {
         let from = self.items.batch(id)?.1.kind;
         self.transform_target(from, &rule.change)?;
-        let level = self.power(id).map_or(0, |(_, level)| level);
+        let level = self
+            .armor_power(from)
+            .unwrap_or_else(|| self.power(id).map_or(0, |(_, level)| level));
         if rule.set_charges > 0 && level < rule.set_charges {
             return Some(Err(UseDenial::Empty));
         }

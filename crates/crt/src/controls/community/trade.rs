@@ -301,7 +301,35 @@ impl Session<'_> {
             '.' => {
                 // The rows of the record are those before the trade.
                 let draft = menu.draft();
-                let keys = menu.record(world, npc, &draft);
+                let mut keys = menu.record(world, npc, &draft);
+                if menu.confirm {
+                    keys.push('y');
+                } else if menu.lockout(world, npc).is_some() {
+                    // A lesson that cannot start reports why. The question
+                    // about a lost surplus is asked before this one.
+                    let mut trial = world.clone();
+                    let surplus = !draft.warned
+                        && matches!(
+                            menu.quote(world, npc).and_then(|q| q.refusal),
+                            Some(Refusal::Surplus(_))
+                        );
+                    if !surplus {
+                        let lesson = draft
+                            .lesson
+                            .and_then(|row| menu.lesson_choice(world, npc, row))
+                            .context("no private lesson")?;
+                        let action = NpcAction::Barter {
+                            deal: draft.deal(draft.warned),
+                            lesson: Some(Box::new(lesson.0)),
+                        };
+                        if let Err(error) = trial.interact_npc(npc.id, action) {
+                            menu.blocked = true;
+                            return Err(error);
+                        }
+                        menu.confirm = true;
+                        return Ok(());
+                    }
+                }
                 match self.mission.trade_draft(&mut self.community) {
                     Err(error) => {
                         self.community.blocked = true;

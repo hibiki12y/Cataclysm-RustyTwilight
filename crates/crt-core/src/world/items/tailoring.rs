@@ -178,6 +178,17 @@ impl World<'_> {
             .unwrap_or(true)
     }
 
+    /// BN's nanofabricator sets FIT on a garment of variable size.
+    pub(in crate::world) fn fit_new_garment(&mut self, id: u64) {
+        let varsize = self
+            .instance(id)
+            .and_then(|it| self.item_definition(it.kind))
+            .is_some_and(|d| d.flags.contains("VARSIZE"));
+        if varsize && self.tailoring_enabled() {
+            self.fit_products(&[id]);
+        }
+    }
+
     /// The same fitting rule applies to byproducts and to variable-size
     /// components taken from an already fitted item.
     pub(super) fn fit_products(&mut self, ids: &[u64]) {

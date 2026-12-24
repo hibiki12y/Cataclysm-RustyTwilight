@@ -228,7 +228,7 @@ fn the_science_card_is_spent_only_by_a_successful_swipe() {
     let no_card = "]!wwwwwwwwwwwwwwwwwwww|7c.";
     let refused = crt.run(&[&args[..], &[no_card]].concat());
     assert!(!refused.status.success() && refused.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("no science ID card"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("no ID card"));
     let run = "ddddu,/id_science..aaaab]!wwwwwwwwwwwwwww";
     let crossing = crt.replay(&[&args[..], &[run, "--save", SAVE]].concat());
     let guard = crossing["monsters"]

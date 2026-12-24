@@ -14,6 +14,7 @@ PERMANENT = ("beartrap", "dermatik")
 # BN adds visuals while the hallucinations last. CRT has a rule for that
 # effect, so it is one of the timed effects and not in this list.
 # A dressing goes with the wounds, and the haze of exhaustion runs in play.
+# So does the attention of the nether.
 PLAYING = (
     "took_prozac",
     "took_flumed",
@@ -22,6 +23,7 @@ PLAYING = (
     "disinfected",
     "hallu",
     "grabbed",
+    "attention",
 )
 
 

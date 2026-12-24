@@ -42,6 +42,8 @@ mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
+#[cfg(test)]
+mod powered_tests;
 mod profile;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
@@ -65,6 +67,7 @@ pub use wear::GunModDamage;
 mod zones;
 
 pub use ammunition::RangedWeaponState;
+pub use armor::WearDenial;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
 pub use crafting::{Breakage, BrokenPart, PartFate};
@@ -1120,6 +1123,7 @@ impl World<'_> {
                 } else if self
                     .armor_stats(kind)
                     .is_some_and(|armor| self.free_armor_slot(kind, armor))
+                    && self.wear_denial_of(kind).is_none()
                 {
                     Outcome::Worn(kind)
                 } else {
@@ -1374,6 +1378,9 @@ impl World<'_> {
                 Outcome::Worn(kind)
             }
         } else if let Some(stats) = self.armor_stats(kind) {
+            if self.wear_denial(id).is_some() {
+                return Outcome::Blocked;
+            }
             let worn = if item.equipped {
                 self.items.worn.without(id)
             } else {
@@ -1535,7 +1542,12 @@ impl World<'_> {
         {
             return WeaponStats::melee(self.item_definition(item)?, false).ok();
         }
-        if self.ranged_enabled() && self.map.catalog().gun_stats(item).is_some() {
+        let gun = self
+            .map
+            .catalog()
+            .gun_stats(item)
+            .or_else(|| self.ups_gun(item));
+        if self.ranged_enabled() && gun.is_some() {
             let def = self.item_definition(item)?;
             return WeaponStats::melee(def, def.weight_mg == 0 && def.volume_ml == 0).ok();
         }
@@ -1569,8 +1581,13 @@ impl World<'_> {
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
         if self.expedition_badge(item)
             || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
+            // The mask reader of Foodplace asks for a worn mask.
+            || self.mask_token(item)
         {
             return Some(ArmorStats::badge());
+        }
+        if let Some((stats, _)) = self.powered_armor(item) {
+            return Some(stats);
         }
         if let Some(stats) = self.dive_tank_armor(item) {
             return Some(stats);

@@ -456,12 +456,10 @@ fn regions_without_an_extra_are_the_same_map() {
     same(&region(&off, coord), &region(&old, coord));
 }
 
-/// What: a function extra without a builder changes nothing. Why: the builders come with later
-/// packages. How: force `mx_crater` on a house.
+/// What: `mx_null` changes nothing. Why: it has no method, only a weight in the region tables.
+/// How: force it on a house.
 #[test]
-fn a_missing_function_changes_nothing() {
-    assert!(apply(&base("house_01", 3), "mx_crater", 4).is_none());
-    // `mx_null` has no method.
+fn an_extra_without_a_method_changes_nothing() {
     assert!(apply(&base("house_01", 3), "mx_null", 4).is_none());
 }
 

@@ -1469,6 +1469,11 @@ impl NativeMonster {
         Ok(())
     }
 
+    /// BN `no_extra_death_drops`: only what the monster carries is left.
+    pub(in crate::world) fn drops_nothing_more(&self) -> bool {
+        self.no_extra_death_drops
+    }
+
     /// The BN type of the saved record. A later monster::poly changes the
     /// actor's type, not this record.
     pub(in crate::world) fn kind(&self) -> &str {

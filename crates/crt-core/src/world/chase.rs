@@ -279,6 +279,12 @@ impl World<'_> {
                 self.struggle_monster_web(index);
                 continue;
             }
+            if self.zombies[index].timers.thrall {
+                if self.advance_thrall(index, now) {
+                    continue;
+                }
+                return;
+            }
             #[cfg(feature = "lua")]
             if self.lua_ai_turn(index, now) {
                 return;

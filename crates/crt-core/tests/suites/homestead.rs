@@ -5,14 +5,22 @@
 mod barter;
 #[path = "../building.rs"]
 mod building;
+#[path = "../card_readers.rs"]
+mod card_readers;
 #[path = "../community.rs"]
 mod community;
+#[path = "../core_events_others.rs"]
+mod core_events_others;
 #[path = "../deconstruct.rs"]
 mod deconstruct;
 #[path = "../deployables.rs"]
 mod deployables;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../dig.rs"]
+mod dig;
+#[path = "../fluid_fixtures.rs"]
+mod fluid_fixtures;
 #[path = "../fluid_network.rs"]
 mod fluid_network;
 #[path = "../forage.rs"]
@@ -25,6 +33,8 @@ mod locks;
 mod loot_sorting;
 #[path = "../machine_payment.rs"]
 mod machine_payment;
+#[path = "../machines.rs"]
+mod machines;
 #[path = "../metal_cutting.rs"]
 mod metal_cutting;
 #[path = "../monster_vehicles.rs"]
@@ -35,6 +45,8 @@ mod nested_moves;
 mod nested_use;
 #[path = "../npc_outfit.rs"]
 mod npc_outfit;
+#[path = "../plumbing.rs"]
+mod plumbing;
 #[path = "../robot_overflow.rs"]
 mod robot_overflow;
 #[path = "../settlement.rs"]
@@ -83,6 +95,8 @@ mod vehicle_towing;
 mod vehicle_turrets;
 #[path = "../vehicle_turrets_auto.rs"]
 mod vehicle_turrets_auto;
+#[path = "../vehicle_workshop.rs"]
+mod vehicle_workshop;
 #[path = "../vehicles.rs"]
 mod vehicles;
 #[path = "../work_helpers.rs"]

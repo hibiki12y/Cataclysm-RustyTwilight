@@ -66,6 +66,7 @@ pub enum DoseDenial {
 /// Transient feedback produced by a dose, stimulant tick or burning smoke.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DoseNote {
+    Marloss(super::MarlossNote),
     TooMuch,
     Hollow,
     Shakes,
@@ -517,7 +518,7 @@ impl<'a> World<'a> {
                 }
             }
         }
-        self.drug_vitamins(drug);
+        self.drug_vitamins(&drug.vitamins);
         for (consumable, &needed) in &drug.charges_needed {
             if needed <= 0 {
                 continue;
@@ -539,9 +540,6 @@ impl<'a> World<'a> {
             }
         }
     }
-
-    /// Hook for `sm-vitamins`. Does not draw random numbers until implemented.
-    fn drug_vitamins(&mut self, _drug: &DrugUse) {}
 
     /// Apply `NO_INGEST` medicine values of `kind` (`health_target`,
     /// `stimulant` with cap + STIMBOOST, `fatigue_mod`, and morale).

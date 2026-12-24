@@ -57,6 +57,10 @@ struct Region {
     npcs: Vec<Value>,
     #[serde(default)]
     electric_grid_connections: Vec<Vec<Abs>>,
+    #[serde(default)]
+    fluid_grid_connections: Vec<Vec<Abs>>,
+    #[serde(default)]
+    fluid_grid_storage: Vec<super::fluids::Record>,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +189,7 @@ impl Nearby {
         inventory: &mut Inventory<'_>,
         hordes: bool,
         keep_hallucinations: bool,
+        mut fluids: Option<&mut super::fluids::Grids>,
     ) -> Result<crate::world::settlement::Wiring> {
         let start = self.origin;
         let mut areas = std::iter::once(self)
@@ -221,6 +226,15 @@ impl Nearby {
                 &region.electric_grid_connections,
                 inventory.warnings,
             )?;
+            if let Some(fluids) = fluids.as_deref_mut() {
+                fluids.read(
+                    [mx, my],
+                    &region.fluid_grid_connections,
+                    region.fluid_grid_storage,
+                    inventory.data,
+                    inventory.warnings,
+                )?;
+            }
             for area in &mut areas {
                 let [ox, oy, z] = area.origin;
                 let (x0, y0) = (ox / 24, oy / 24);

@@ -383,6 +383,10 @@ fn screen(language: Language, page: &PageText) -> Vec<String> {
     let tr = |ko, en| language.text(ko, en);
     match page {
         PageText::Note(Some(text)) => wrapped(text),
+        PageText::Lines(lines) => lines
+            .iter()
+            .flat_map(|(ko, en)| wrapped(tr(ko, en)))
+            .collect(),
         PageText::Note(None) => wrapped(tr("자료가 없습니다.", "No data found.")),
         PageText::Recording { number, text } => {
             let heading = language
@@ -468,6 +472,7 @@ pub(crate) fn done(report: TerminalReport, action: &str) -> Message {
             "경고: 접근 시도가 기록되었습니다.",
             "Warning: attempt logged.",
         ),
+        TerminalReport::Ran => (Tone::Good, "명령을 실행했습니다.", "Command executed."),
         TerminalReport::Recording { alerted: false } | TerminalReport::Screen => {
             (Tone::Good, "기록을 읽습니다.", "You read the record.")
         }
@@ -512,6 +517,10 @@ pub(crate) fn hacked(report: HackReport, action: &str) -> Message {
             fixed("콘솔이 꺼졌습니다.", "The console shuts down."),
         ),
         HackReport::Alarm => (Tone::Danger, fixed("경보가 울립니다!", "An alarm sounds!")),
+        HackReport::Amigara => (
+            Tone::Danger,
+            fixed("동굴 전체가 흔들립니다!", "The entire cavern shakes!"),
+        ),
         HackReport::Manhacks(count) => (Tone::Danger, robots(count)),
         HackReport::Secubots(0) => (Tone::Warn, robots(0)),
         HackReport::Secubots(_) => (

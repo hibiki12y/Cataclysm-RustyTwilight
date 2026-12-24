@@ -81,6 +81,20 @@ impl Boarding {
     }
 }
 
+impl Boarding {
+    /// A carrier lost the parts of its racked vehicles.
+    pub(in crate::world) fn renumber(&mut self, moved: &BTreeMap<u32, Vec<Option<usize>>>) {
+        let Some(map) = moved.get(&self.vehicle) else {
+            return;
+        };
+        let new = |i: usize| map.get(i).copied().flatten().unwrap_or(i);
+        self.seat = new(self.seat);
+        for index in self.passengers.values_mut() {
+            *index = new(*index);
+        }
+    }
+}
+
 impl BnSave {
     pub fn includes_native_boarding(&self) -> bool {
         self.nearby
@@ -95,6 +109,7 @@ impl Nearby {
         floors: &mut [Nearby],
         player: &Value,
         position: Abs,
+        keep_seated: bool,
         inventory: &mut Inventory<'_>,
     ) -> Result<Abs> {
         let aboard = player["in_vehicle"] == true;
@@ -170,7 +185,8 @@ impl Nearby {
                     .iter()
                     .position(|n| n.id == id)
                     .context("unknown BN occupant")?;
-                if area.stands(area.actors.residents[i].position, inventory)? {
+                let at = area.actors.residents[i].position;
+                if area.stands(at, inventory)? || keep_seated && area.seated(at, inventory)? {
                     standing += usize::from(claimed.contains(&id));
                     continue;
                 }

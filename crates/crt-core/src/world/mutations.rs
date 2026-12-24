@@ -17,6 +17,7 @@ use anyhow::{ensure, Context, Result};
 use powers::BodyState;
 pub use powers::{BodyPower, Meal, NectarReport, ShellForm, SLIMESPRING_HEMMED_IN};
 use progression::DoseEvent;
+pub(in crate::world) use progression::MarlossOp;
 pub use purification::PurificationPreview;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -38,6 +39,8 @@ pub(super) struct Mutations {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     spell_classes: BTreeSet<String>,
     acquired: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marloss: Vec<progression::MarlossStep>,
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     appearance: std::collections::BTreeMap<String, String>,
@@ -46,6 +49,9 @@ pub(super) struct Mutations {
     progression: Option<Vec<DoseEvent>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     powered: Option<std::collections::BTreeMap<String, u64>>,
+    /// Powers that a BN save left on, with the turn of their next payment.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    resumed: std::collections::BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     smart: bool,
     #[serde(default, skip_serializing_if = "BodyState::is_empty")]
@@ -118,6 +124,7 @@ impl Mutations {
             });
         }
         self.active.extend(self.imported.iter().cloned());
+        self.marloss_traits(true);
         self.body_powers.replaying(&mut self.active);
         for id in std::mem::take(&mut self.acquired) {
             let m = data.mutation(&id).context("unknown acquired trait")?;
@@ -128,6 +135,7 @@ impl Mutations {
             self.acquire(data, m);
             self.body_powers.replaying(&mut self.active);
         }
+        self.marloss_traits(false);
         #[cfg(feature = "lua")]
         for (kind, id) in &self.appearance {
             let def = data.mutation(id).context("missing appearance trait")?;
@@ -157,6 +165,7 @@ impl Mutations {
         if let Some(on) = &mut self.powered {
             on.retain(|id, _| self.active.contains(id));
         }
+        self.resumed.retain(|id, _| self.active.contains(id));
         if self.progression.is_some() {
             self.update_modifiers(data);
         }
@@ -295,8 +304,10 @@ impl<'a> World<'a> {
             imported: BTreeSet::new(),
             spell_classes: BTreeSet::new(),
             acquired: Vec::new(),
+            marloss: Vec::new(),
             progression: None,
             powered: None,
+            resumed: Default::default(),
             smart: false,
             body_powers: Default::default(),
             phobias: Default::default(),
@@ -486,6 +497,10 @@ impl<'a> World<'a> {
                     <= self.elapsed_moves,
             "changed mutation rules"
         );
+        ensure!(
+            saved.valid_marloss(self.elapsed_moves, self.in_wave(gates::SM_MARLOSS)),
+            "invalid marloss history"
+        );
         #[cfg(feature = "lua")]
         ensure!(
             saved.appearance.is_empty() || (self.has_lua_haircut() && self.elapsed_moves > 0),
@@ -504,6 +519,14 @@ impl<'a> World<'a> {
             "lost imported mutation prerequisites"
         );
         ensure!(next.powered == saved.powered, "missing powered trait");
+        ensure!(
+            next.resumed == saved.resumed
+                && saved
+                    .resumed
+                    .iter()
+                    .all(|(id, due)| initial.resumed.get(id) == Some(due)),
+            "invalid resumed mutation"
+        );
         saved.body_powers.check(self.elapsed_moves)?;
         ensure!(
             next.body_powers == saved.body_powers

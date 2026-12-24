@@ -14,6 +14,9 @@ pub(super) struct Devices {
     /// BN charge_time is one turn for supported toggled generators.
     startup: BTreeSet<String>,
     auto_start: BTreeMap<String, u8>,
+    /// Free seconds of the devices of a BN import.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) timers: BTreeMap<String, u32>,
 }
 impl Devices {
     pub(super) fn validate(&self, data: &Catalog, state: &Bionics) -> Result<()> {
@@ -40,14 +43,20 @@ impl Devices {
             "invalid generator control"
         );
         ensure!(self.heat <= 1000, "invalid implant heat");
+        super::timers::validate(data, state, &self.timers)?;
         Bionics::validate_fuel(data, &state.installed, &self.fuel)
     }
     pub(super) fn same_reserves(&self, initial: &Self) -> bool {
         self.fuel == initial.fuel
             && self.heat == initial.heat
             && self.auto_start == initial.auto_start
+            && self.timers.keys().eq(initial.timers.keys())
     }
     pub(super) fn switch(&mut self, b: &Bionic, on: bool) {
+        // BN starts the charge time again.
+        if let Some(left) = self.timers.get_mut(&b.id).filter(|_| on) {
+            *left = b.time;
+        }
         if on && (b.generator() || added_kind(&b.id) == Some(Kind::Switch)) && b.time == 1 {
             self.startup.insert(b.id.clone());
         } else {
@@ -69,6 +78,7 @@ impl Devices {
         free
     }
     pub(super) fn remove(&mut self, b: &Bionic) {
+        self.timers.remove(&b.id);
         self.startup.remove(&b.id);
         self.auto_start.remove(&b.id);
         for id in &b.fuel_options {

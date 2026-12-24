@@ -3,10 +3,10 @@
 //! [`Subsystem`] on `World::features` (omitted from saves when empty).
 
 pub(super) mod furnaces;
-mod mill;
-mod multicooker;
-mod smoker;
-mod vats;
+pub(in crate::world) mod mill;
+pub(in crate::world) mod multicooker;
+pub(super) mod smoker;
+pub(in crate::world) mod vats;
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};

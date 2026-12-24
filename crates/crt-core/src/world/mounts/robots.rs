@@ -107,6 +107,13 @@ impl Monster<'_> {
     }
 
     pub(in crate::world) fn allegiance(&self) -> Allegiance {
+        if self.timers.thrall {
+            return Allegiance {
+                friendly: true,
+                pet: Some(1),
+                paid_until: None,
+            };
+        }
         self.timers
             .allegiance
             .unwrap_or_else(|| self.native_allegiance())

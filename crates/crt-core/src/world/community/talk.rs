@@ -1432,6 +1432,7 @@ impl<'d> World<'d> {
             &reply.failure
         };
         self.apply_outcome(id, out, item.as_deref(), report)?;
+        self.core_dialogue_callback(&out.next);
         let mut busy = chance.is_some() || out.acts();
         let parting = self.parting_words(id, &out.next, item.as_deref());
         if self.turn_hostile(id) {

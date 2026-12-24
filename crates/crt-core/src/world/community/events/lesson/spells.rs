@@ -114,6 +114,7 @@ impl Enrollment {
         data: &Catalog,
         book: Option<&SpellTraining>,
         student: Option<&crate::character::Training>,
+        confirmed: bool,
     ) -> bool {
         let Self::Spell(course) = self else {
             return true;
@@ -123,7 +124,7 @@ impl Enrollment {
         };
         data.spell(&course.spell).is_some_and(|spell| {
             spell.lesson_class().map_or(true, |class| {
-                data.spell_class_allowed(class, course.student.is_some(), |id| {
+                data.spell_class_allowed(class, course.student.is_some(), confirmed, |id| {
                     book.classes.contains(id) || student.is_some_and(|t| t.has_trait(id))
                 })
             })
@@ -205,11 +206,6 @@ impl SpellTraining {
         if self.classes.contains(class) {
             return Ok(());
         }
-        ensure!(
-            data.spell_class_cancels(class)
-                .is_some_and(BTreeSet::is_empty),
-            "class requires confirmation"
-        );
         self.classes.insert(class.into());
         for (other, &level) in data
             .spell_class_grants(class)
@@ -223,6 +219,18 @@ impl SpellTraining {
             self.grant(data, other, level)?;
         }
         Ok(())
+    }
+
+    /// Another lesson or book may have given an opposing class since the
+    /// enrollment. BN then cannot teach the spell.
+    fn opposed(&self, data: &Catalog, id: &str) -> bool {
+        data.spell(id)
+            .and_then(|spell| spell.lesson_class())
+            .is_some_and(|class| {
+                self.classes
+                    .iter()
+                    .any(|held| data.spell_classes_oppose(class, held))
+            })
     }
 
     pub(super) fn complete(
@@ -276,9 +284,11 @@ impl SpellTraining {
                 course.student.is_none() && !self.minimum.contains_key(id),
                 "spell was already known"
             );
-            self.grant_spell_class(data, spell)?;
-            self.grant(data, id, 0)?;
-            lesson.new_spell = true;
+            if !self.opposed(data, id) {
+                self.grant_spell_class(data, spell)?;
+                self.grant(data, id, 0)?;
+                lesson.new_spell = true;
+            }
         }
         Ok(())
     }
@@ -346,6 +356,30 @@ impl World<'_> {
             .filter(|ids| !ids.is_empty())
     }
 
+    /// BN asks its question when a lesson ends. CRT asks at enrollment, so
+    /// an imported lesson asks before its first session here. The answer is
+    /// the class name and the names of the traits that it locks out.
+    pub fn lesson_lockout(&self, id: u32) -> Option<(&str, Vec<&str>)> {
+        let lesson = self.pending_lesson(id)?;
+        let Enrollment::Spell(course) = &lesson.subject else {
+            return None;
+        };
+        let history = &self.community.as_ref()?.state.events.as_ref()?.history;
+        if course.student.is_some() || history.iter().any(|e| e.giver == id) {
+            return None;
+        }
+        self.spell_class_lockout(&course.spell)
+    }
+
+    /// The question for a new spell, if it needs one.
+    pub fn spell_class_lockout(&self, spell: &str) -> Option<(&str, Vec<&str>)> {
+        let data = self.map.catalog();
+        let class = data.spell(spell)?.lesson_class()?;
+        let locked = self.spell_lockout(Some(class), self.learned_spell_level(spell).is_some());
+        let name = data.spell_class_names(class)?.0;
+        (!locked.is_empty()).then_some((name, locked))
+    }
+
     pub fn inactive_class_spells(&self) -> Option<&BTreeMap<String, u8>> {
         self.spell_lessons()
             .map(|s| &s.inactive)
@@ -398,7 +432,7 @@ impl World<'_> {
         let rules = spell.rules.as_ref()?;
         let student = self.learned_spell_level(&spell.id);
         let class = spell.lesson_class();
-        if class.is_some_and(|id| !self.can_study_spell_class(id, student.is_some())) {
+        if class.is_some_and(|id| !self.can_take_spell_class(id, student.is_some())) {
             return None;
         }
         Some(TeacherSpell {
@@ -409,6 +443,7 @@ impl World<'_> {
             difficulty: rules.difficulty,
             skill: &rules.skill,
             class,
+            locks_out: self.spell_lockout(class, student.is_some()),
             required: lesson.required,
             expert: course.expert()?,
         })
@@ -494,7 +529,7 @@ impl State {
             if lesson.is_spell() && lesson.finished_at == Some(now) {
                 let id = lesson.subject_id();
                 ensure!(
-                    xp.contains_key(id) && xp.get(id) == s.minimum.get(id),
+                    (xp.contains_key(id) || s.opposed(data, id)) && xp.get(id) == s.minimum.get(id),
                     "changed final spell experience"
                 );
             }

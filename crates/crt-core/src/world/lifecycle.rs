@@ -28,7 +28,8 @@ mod offspring;
 pub(super) use offspring::Offspring;
 mod restore;
 mod spores;
-mod thralls;
+pub(in crate::world) mod thralls;
+pub use thralls::Zlave;
 mod yields;
 mod zombify;
 pub use zombify::BurnResult;
@@ -94,6 +95,9 @@ pub struct Corpse {
     /// Cumulative burn damage accumulated on this corpse. Omitted when zero.
     #[serde(default, skip_serializing_if = "zombify::no_burn")]
     pub burnt: u32,
+    /// Cut to rise as a zombie slave, BN's item variable `zlave`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zlave: Option<Zlave>,
 }
 
 fn cut_body<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Carved, D::Error> {
@@ -339,11 +343,13 @@ impl<'a> Monster<'a> {
                 def.flags.contains("CANPLAY")
             }
         });
+        let thrall = self.timers.thrall;
         let mut state = std::mem::take(&mut self.timers.state);
         state.change_species(def);
         self.timers = Default::default();
         self.timers.state = state;
         self.timers.disarmed = disarmed;
+        self.timers.thrall = thrall;
         self.timers.friendly_until = friendly_until;
         if def.flammable() {
             self.timers.burning_until = burning_until;
@@ -782,6 +788,10 @@ impl World<'_> {
             rot_remainder: 0,
             water_left: None,
             burnt: 0,
+            zlave: actor
+                .timers
+                .thrall
+                .then(|| thralls::remains_of_thrall(s.seed, slot, now)),
         });
     }
 

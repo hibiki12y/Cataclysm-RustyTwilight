@@ -317,6 +317,9 @@ impl World<'_> {
         let weapon = self.items.batch(id)?.1.kind;
         let catalog = self.map.catalog();
         let gun = &*self.fitted_gun_stats(id)?;
+        if let Some(state) = self.ups_ranged(id, gun) {
+            return Some(state);
+        }
         let installed = self.items.ammo.installed.get(&id);
         let magazine = installed.map(|m| m.batch.kind);
         let magazine_id = installed.map(|m| m.id);
@@ -830,6 +833,14 @@ impl World<'_> {
     pub(in crate::world) fn consume_round(&mut self) -> Option<Item> {
         let weapon = self.weapon_instance()?;
         let gun = self.fitted_gun_stats(weapon)?;
+        let drain = self.ups_drain(weapon);
+        if drain > self.gun_power() {
+            return None;
+        }
+        if self.fires_power(weapon, &gun) {
+            self.draw_gun_power(drain);
+            return Some(self.items.batch(weapon)?.1.kind);
+        }
         let required = gun.ammo_to_fire;
         let holder = self
             .items
@@ -854,6 +865,7 @@ impl World<'_> {
         if load.rounds == 0 {
             self.items.ammo.loads.remove(&holder);
         }
+        self.draw_gun_power(drain);
         Some(ammo)
     }
 

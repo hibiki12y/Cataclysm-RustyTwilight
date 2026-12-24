@@ -900,6 +900,40 @@ impl View {
                     .map_or_else(|| tr("최대", "Max").into(), |n| n.to_string());
                 lines.push(line(&format!("{} {amount}", tr("* 수량", "* amount"))));
             }
+            // BN names the jack, or the strength that does without one.
+            let work = match menu.input {
+                Install | Extend if !menu.part.is_empty() => Some(menu.part.clone()),
+                Extend => v.parts.get(menu.index).map(|p| p.part.clone()),
+                _ => None,
+            }
+            .map(|part| crt_core::vehicles::VehicleWork::Install {
+                part,
+                offset: [0, 0],
+            })
+            .or_else(|| {
+                (menu.input == Remove)
+                    .then_some(crt_core::vehicles::VehicleWork::Remove(menu.index))
+            });
+            if let Some(need) = work.and_then(|work| world.vehicle_jacking(v.id, &work)) {
+                let text = format!(
+                    "{} {} {} {}  ({})",
+                    tr("필요: 잭", "Needs jack"),
+                    need.level,
+                    tr("또는 힘", "or strength"),
+                    need.strength,
+                    if need.met() {
+                        tr("충족", "met")
+                    } else {
+                        tr("부족", "missing")
+                    }
+                );
+                let text = line(&text);
+                lines.push(if need.met() {
+                    text
+                } else {
+                    self.paint(DANGER, text)
+                });
+            }
         }
         if menu.blocked && world.rider() && menu.input == Drive {
             let moving = v.speed != 0;

@@ -29,6 +29,7 @@ mod descriptions;
 pub use descriptions::Described;
 mod dreams;
 pub use dreams::Dream;
+mod earth;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
 mod emit;
@@ -58,6 +59,7 @@ mod protection;
 mod ranged;
 pub(crate) mod records;
 mod scores;
+pub use scores::{ScoreLine, ScoresCatalog};
 mod settlement;
 mod stamina;
 pub(crate) mod status;
@@ -91,6 +93,7 @@ pub(crate) use cover::Cover;
 pub use emit::Emission;
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
+pub(crate) use fluid::{FluidRule, FluidTransform};
 pub(crate) use food::duration;
 pub(crate) use food::DietTraits;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
@@ -102,7 +105,7 @@ pub use injury::{
 pub(crate) use items::{after_turn, sun_power, turns, Fuel};
 pub use items::{
     AmmoBelt, BatteryStats, ContainerStats, DelayedTransform, DeployTent, DrugUse, EffectDose,
-    Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, SetTransform,
+    Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap, SetTransform,
     SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
 };
 pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
@@ -332,6 +335,7 @@ pub struct Catalog {
     salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
     achievements: std::sync::OnceLock<crate::AchievementsCatalog>,
+    scores: std::sync::OnceLock<crate::ScoresCatalog>,
     perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     monster_gun_payloads: std::sync::OnceLock<MonsterGuns>,
@@ -600,6 +604,15 @@ impl Catalog {
         Ok(self.achievements.get_or_init(|| catalog))
     }
 
+    /// BN's score definitions (`data/json/scores.json`).
+    pub fn scores_catalog(&self) -> Result<&crate::ScoresCatalog> {
+        if let Some(catalog) = self.scores.get() {
+            return Ok(catalog);
+        }
+        let catalog = self.optional("scores", scores::ScoresCatalog::load_layers)?;
+        Ok(self.scores.get_or_init(|| catalog))
+    }
+
     /// BN's perk definitions (`data/json/perks.json`).
     pub fn perk_catalog(&self) -> Result<&PerkCatalog> {
         if let Some(catalog) = self.perks.get() {
@@ -774,6 +787,12 @@ impl Catalog {
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
         self.items.armor.get(&item).copied()
+    }
+
+    /// Power armor. A campaign asks [`crate::World::armor_stats`], which
+    /// knows its rule wave.
+    pub(crate) fn powered_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.powered.get(&item).copied()
     }
 
     /// Maximum damage absorbed by the item on a covered hit.
@@ -1525,6 +1544,7 @@ impl Sources {
             salvage: Default::default(),
             statistics: Default::default(),
             achievements: Default::default(),
+            scores: Default::default(),
             perks: Default::default(),
             monster_guns: Default::default(),
             monster_gun_payloads: Default::default(),
@@ -1673,6 +1693,7 @@ impl Fields {
         self.site.apply(&source.site);
         if let Some(dig) = &source.digging_results {
             self.diggable = dig["result_ter"].as_str().is_some_and(|id| id != "t_null");
+            self.site.earth.read_dig(dig);
         }
         if let Some(id) = &source.trap {
             self.trap = (id != "tr_null").then(|| id.clone());

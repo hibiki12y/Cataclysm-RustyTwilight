@@ -889,7 +889,7 @@ impl World<'_> {
         for &burst in &cookoff.bursts {
             queue.push_item(at, burst, credit);
         }
-        // Payloads that are no explosion belong to their own packages.
+        self.cookoff_effects(load.kind, at);
         let gone = 1 + rng.below(u64::from(load.count)) as u16;
         Some(Load {
             count: load.count - gone,
@@ -932,6 +932,7 @@ impl World<'_> {
             for _ in 0..gone {
                 self.spend_portion(id);
             }
+            self.cookoff_effects(item.kind, at);
             return true;
         }
         let held = self.blast_held(id);

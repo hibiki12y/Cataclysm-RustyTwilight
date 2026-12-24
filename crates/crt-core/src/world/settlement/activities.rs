@@ -243,6 +243,51 @@ impl World<'_> {
         })
     }
 
+    /// A copy of the world in which the survivor stands on `stand`, to ask
+    /// what a blueprint chore could build from there.
+    pub(in crate::world) fn standing_at(&self, stand: Point) -> Self {
+        let mut probe = self.clone();
+        probe.player = stand;
+        probe
+    }
+
+    /// Whether `id` could be started on `p` now, materials aside. False means
+    /// that only the light is lacking.
+    pub(in crate::world) fn blueprint_fit(
+        &self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<bool> {
+        let (plan, _) = self.blueprint(p, id, skills, Stage::Start)?;
+        Ok(self.check_build_light(plan, Stage::Start).is_ok())
+    }
+
+    /// The end of a construction whose time a chore has already paid. An
+    /// error changes nothing.
+    pub(in crate::world) fn construct_now(
+        &mut self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<()> {
+        let mut next = self.clone();
+        let (plan, cell) = next.blueprint(p, id, skills, Stage::Finish)?;
+        let recipes = next.map.catalog().recipe_catalog().ok();
+        let recipes = recipes.context("missing recipes")?;
+        let needs = recipes.resolve(&plan.requirements)?;
+        next.consume_requirements(recipes, &needs, 1)?;
+        next.finish_build(p, plan, cell)?;
+        // A job that was paused on this square has nothing left to do.
+        if next.current_build().is_some_and(|job| job.target == p) {
+            next.cancel_build();
+        }
+        #[cfg(feature = "lua")]
+        next.lua_on_construction_complete(p, id);
+        *self = next;
+        Ok(())
+    }
+
     /// Direction points from the survivor to the furniture in both commands.
     pub fn push_furniture(&mut self, d: Direction) -> Result<()> {
         self.shift_furniture(d, false)

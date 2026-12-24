@@ -9,7 +9,7 @@ use crate::controls::{PanelMenu, Session};
 
 /// The statistics that BN's data names, in the order of the list. The rows
 /// after the first one have these ids plus two.
-const ROWS: [(&str, &str, &str); 14] = [
+pub(super) const ROWS: [(&str, &str, &str); 14] = [
     ("num_avatar_kills", "처치한 괴물", "Monsters killed"),
     ("num_moves", "이동한 칸", "Squares moved"),
     ("num_moves_walked", "걸은 칸", "Walked"),

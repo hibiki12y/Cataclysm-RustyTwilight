@@ -273,6 +273,8 @@ impl BnSave {
             area.fleet
                 .iter()
                 .any(|v| !v.cables.is_empty() || !v.grid_cables.is_empty())
+                || self.in_wave(crate::world::gates::B_VEHICLE_LINKS)
+                    && area.fleet.iter().any(|v| v.links.tower.is_some())
                 || area.conditions.iter().flat_map(|c| &c.devices).any(|t| {
                     matches!(&t.state, TileState::Connector { vehicles } if !vehicles.is_empty())
                 })

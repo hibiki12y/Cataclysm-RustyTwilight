@@ -8,6 +8,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::traits::Special;
 use crate::FieldKind;
 
 /// One field that a round lays: a chance for each square, an intensity
@@ -49,6 +50,8 @@ struct Record {
     trail: Option<Spread>,
     landing: Option<Spread>,
     unsupported: Vec<&'static str>,
+    flash: bool,
+    emp: bool,
 }
 
 /// Every `ammo_effect` record, by id.
@@ -136,6 +139,8 @@ impl Effects {
         if record["explosion"].get("fragment_effect").is_some() {
             row.unsupported.push("explosion.fragment_effect");
         }
+        row.flash = record["do_flashbang"] == true;
+        row.emp = record["do_emp_blast"] == true;
         row.unsupported.sort_unstable();
         row.unsupported.dedup();
         self.records.insert(id.to_owned(), row);
@@ -150,6 +155,20 @@ impl Effects {
             fields.landing.extend(row.landing);
         }
         fields
+    }
+
+    /// What a cooked off special round of these effects does apart from its
+    /// explosions.
+    pub(crate) fn special(&self, ids: &BTreeSet<String>) -> Special {
+        let rows: Vec<_> = ids.iter().filter_map(|id| self.records.get(id)).collect();
+        Special {
+            fields: Fields {
+                trail: Vec::new(),
+                landing: rows.iter().filter_map(|r| r.landing).collect(),
+            },
+            flash: rows.iter().any(|r| r.flash),
+            emp: rows.iter().any(|r| r.emp),
+        }
     }
 
     /// Entries that CRT reads and does not play, as (id, entry).

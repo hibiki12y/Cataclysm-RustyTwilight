@@ -69,7 +69,32 @@ impl ComputerAction {
     pub(super) fn is_supported(self) -> bool {
         matches!(
             self,
-            Self::DownloadSoftware | Self::CompleteDisableExternalPower | Self::RepeaterMod
+            Self::DownloadSoftware
+                | Self::CompleteDisableExternalPower
+                | Self::RepeaterMod
+                | Self::AmigaraLog
+                | Self::AmigaraStart
+                | Self::BloodAnal
+                | Self::Conveyor
+                | Self::DataAnal
+                | Self::ExtractRadSource
+                | Self::Irradiator
+                | Self::MapSewer
+                | Self::MapSubway
+                | Self::Maps
+                | Self::Release
+                | Self::ReleaseBionics
+                | Self::Sample
+                | Self::Shutters
+                | Self::Sr1Mess
+                | Self::Sr2Mess
+                | Self::Sr3Mess
+                | Self::Sr4Mess
+                | Self::Srcf1Mess
+                | Self::Srcf2Mess
+                | Self::Srcf3Mess
+                | Self::SrcfSeal
+                | Self::SrcfSealOrder
         )
     }
 

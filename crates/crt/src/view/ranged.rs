@@ -493,6 +493,23 @@ impl View {
                 )
             };
         }
+        let power = world.ups_gun_type(gun.weapon).map(|no_round| {
+            let power = world.gun_power();
+            (no_round, power)
+        });
+        if let Some((true, power)) = power {
+            return if compact {
+                format!("⚡{power}")
+            } else {
+                format!(
+                    "{} {power}   {} {}",
+                    tr("전력", "Power"),
+                    tr("발사 가능", "Shots"),
+                    gun.rounds
+                )
+            };
+        }
+        let power = power.map_or_else(String::new, |(_, n)| format!(" ⚡{n}"));
         if gun.capacity == 0 {
             return tr("탄창 없음", "No mag").into();
         }
@@ -507,9 +524,9 @@ impl View {
         }
         let count = format!("{}/{}", gun.rounds, gun.capacity);
         if compact {
-            count
+            format!("{count}{power}")
         } else {
-            format!("{} {count}", tr("장전", "Ammo"))
+            format!("{} {count}{power}", tr("장전", "Ammo"))
         }
     }
 
@@ -708,6 +725,16 @@ impl View {
         self.paint(WATER, fit_name(&line, usize::from(cols)))
     }
 
+    /// As [`View::ranged_error`], but a UPS gun without power says so.
+    pub(super) fn shot_error(&self, world: &World, outcome: Outcome) -> &'static str {
+        if outcome == Outcome::NoAmmo && world.gun_power_short() {
+            return self
+                .language
+                .text("UPS 전력이 부족합니다.", "Not enough UPS power.");
+        }
+        self.ranged_error(outcome)
+    }
+
     pub(super) fn ranged_error(&self, outcome: Outcome) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
         match outcome {
@@ -825,7 +852,10 @@ impl View {
         if let Some(mag) = gun.magazine_id {
             text.push_str(&format!("  {} #{mag}", tr("탄창", "Mag")));
         }
-        if let Some(ammo) = gun.ammo {
+        if let Some(ammo) = gun
+            .ammo
+            .filter(|_| world.ups_gun_type(gun.weapon) != Some(true))
+        {
             text.push_str(&format!("   {}", self.item(game, ammo).1));
         }
         Some(self.paint(
@@ -1086,7 +1116,7 @@ impl View {
         rows
     }
 
-    pub(super) fn aim_hint(&self, sight: &Sight) -> String {
+    pub(super) fn aim_hint(&self, world: &World, sight: &Sight) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         if let Some(turret) = &sight.turret {
             if let Some(fault) = turret.fault {
@@ -1103,7 +1133,7 @@ impl View {
             }
         }
         match &sight.preview {
-            Err(outcome) => self.paint(DANGER, format!("  {}", self.ranged_error(*outcome))),
+            Err(outcome) => self.paint(DANGER, format!("  {}", self.shot_error(world, *outcome))),
             Ok(_) => self.paint(
                 WATER,
                 tr(

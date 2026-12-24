@@ -193,13 +193,16 @@ impl World<'_> {
                     "invalid custom chassis"
                 );
             }
-            let packed = v.folded_item.is_some();
-            let racked = v.systems.racked.is_some();
+            ensure!(self.converted_vehicle_ok(v), "invalid folding item");
+            let gone = v.vanished();
+            let packed = v.folded_item.is_some() && !gone;
+            let racked = v.systems.racked.is_some() || gone;
             if let Some(item) = v.folded_item {
                 // Fire leaves the record of a burnt package.
-                let burnt = item == NO_PACKAGE && self.burns_fuel();
+                let gone = gone || item == NO_PACKAGE && self.dismissed_vehicle(v.id);
+                let burnt = item == NO_PACKAGE && (self.burns_fuel() || gone);
                 ensure!(
-                    (burnt || packages.remove(&item))
+                    (burnt || v.converts_to.is_some() || packages.remove(&item))
                         && saved.boarded != Some(v.id)
                         && v.cargo.is_empty()
                         && !v.lights_on
@@ -244,7 +247,10 @@ impl World<'_> {
                 ensure!(p.hp <= d.durability, "invalid vehicle part health");
                 if packed {
                     ensure!(
-                        d.flags.contains("FOLDABLE") && map.at(at).is_some(),
+                        (v.converts_to.is_some()
+                            || d.flags.contains("FOLDABLE")
+                            || self.dismissed_vehicle(v.id))
+                            && map.at(at).is_some(),
                         "invalid packed part"
                     );
                 } else if racked {
@@ -425,7 +431,7 @@ impl World<'_> {
         for v in &saved.vehicles {
             if let Some(id) = v.folded_item {
                 ensure!(
-                    self.folded_dimensions(id).is_some(),
+                    self.folded_dimensions(id).is_some() || v.converts_to.is_some(),
                     "invalid vehicle dimensions"
                 );
             }

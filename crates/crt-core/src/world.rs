@@ -445,6 +445,7 @@ pub struct World<'a> {
     lifecycle: Option<lifecycle::Lifecycle>,
     timed_events: timed_events::TimedEvents,
     backlog: backlog::Backlog,
+    vitamins: vitamins::Vitamins,
     arts: Option<martial::Arts>,
     magic: Option<magic::Magic>,
     bionics: Option<bionics::Bionics>,
@@ -577,6 +578,7 @@ impl<'a> World<'a> {
             lifecycle: None,
             timed_events: Default::default(),
             backlog: Default::default(),
+            vitamins: Default::default(),
             arts: None,
             magic: None,
             bionics: None,
@@ -867,7 +869,9 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
-        self.apply_action(action, true)
+        let outcome = self.apply_action(action, true);
+        self.minirose_dead_mans_switch();
+        outcome
     }
 
     fn apply_action(&mut self, action: Action, explicit_wait: bool) -> Outcome {
@@ -1091,6 +1095,12 @@ impl<'a> World<'a> {
                     silent = true;
                     cost = vehicles::OPEN_MOVES;
                     Outcome::Opened
+                } else if let Some(floor) = self.ramp_exit(target).filter(|_| walking && !car) {
+                    let Some(moves) = self.ramp_walk(&floor, target) else {
+                        return Outcome::Blocked;
+                    };
+                    cost = moves;
+                    Outcome::Moved
                 } else if car && !matches!(action, Action::Step(_)) {
                     // Opening does not ask who stands there. Nothing reaches
                     // the ground below a vehicle.
@@ -1174,6 +1184,7 @@ impl<'a> World<'a> {
                             let (from, gait) = (self.elevation(), self.move_gait());
                             self.arrive(target);
                             self.moved_to(from, gait);
+                            self.slip_on_fields();
                             cost = cost.saturating_add(self.auto_mop_on_walk(gait));
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
@@ -1356,6 +1367,8 @@ impl<'a> World<'a> {
         if self.hp > 0 && fall_delay > 0 {
             self.advance_clock(Outcome::Waited, 0, fall_delay, self.load());
         }
+        // Sludge charges moves even where no symptom collects them.
+        let symptom_delay = symptom_delay.saturating_add(std::mem::take(&mut self.suffer_delay));
         if cost != 0 && self.hp > 0 && symptom_delay > 0 {
             self.advance_clock(
                 Outcome::Waited,

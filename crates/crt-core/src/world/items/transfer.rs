@@ -351,7 +351,7 @@ impl World<'_> {
     /// Divide `count` charges off a divisible pack. The new pack stays where
     /// the old one is; the old one keeps its id and the other charges. A new
     /// pack in a hold is not yet in the lists of the vehicle.
-    fn divide_pack(&mut self, id: u64, count: u32) -> Result<u64> {
+    pub(in crate::world) fn divide_pack(&mut self, id: u64, count: u32) -> Result<u64> {
         let units = self.item_units(id);
         ensure!(
             count > 0 && count < units && self.divisible(id),

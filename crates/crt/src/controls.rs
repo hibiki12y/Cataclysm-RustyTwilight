@@ -20,6 +20,7 @@ mod layers;
 mod levels;
 pub(crate) mod look;
 pub(crate) mod messages;
+mod minirose;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
 mod panel_list;
@@ -909,6 +910,7 @@ impl<'a> Session<'a> {
         }
         self.body_news()?;
         self.remember();
+        self.leave_memorial();
         Ok(slept)
     }
 

@@ -858,10 +858,11 @@ fn imported_spell_experience_and_knowledge_survive_without_source() {
         .any(|b| b["id"] == "bio_flashlight" && b["active"] == true));
     assert_eq!(start["learned_recipes"], json!(["cattail_jelly"]));
     assert!(start["inventory"].get("wizard_beginner").is_none());
-    let direct = crt.replay(&[&options[..], &["--replay", ".."]].concat());
+    // The flashlight came with a timer of one second, which it runs for free.
+    let direct = crt.replay(&[&options[..], &["--replay", "..."]].concat());
     fs::remove_file(crt.dir.join(path)).unwrap();
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
-    let later = crt.replay(&["--load", SAVE, "--replay", "..", "--save", SAVE]);
+    let later = crt.replay(&["--load", SAVE, "--replay", "...", "--save", SAVE]);
     assert_eq!(later, direct);
     assert!(later["powers"]["power_j"].as_u64().unwrap() < 12_000);
     assert_eq!(later, crt.replay(&["--load", SAVE, "--replay", ""]));

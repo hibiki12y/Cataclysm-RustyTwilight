@@ -140,6 +140,8 @@ mod tuition;
 mod vehicle_cables;
 #[path = "bn_world/vehicle_contents.rs"]
 mod vehicle_contents;
+#[path = "bn_world/vehicle_links.rs"]
+mod vehicle_links;
 #[path = "bn_world/vehicle_part_state.rs"]
 mod vehicle_part_state;
 #[path = "bn_world/vehicle_tank_state.rs"]
@@ -1269,6 +1271,34 @@ fn a_monster_without_birth_clock_or_time_limit_loads() {
     assert_eq!(tactical(&files.load().unwrap()).monsters().len(), 1);
 }
 
+/// BN dates an animal long before the import, so its next young can be due at
+/// once. A save made after that date is known must open again.
+#[test]
+fn an_imported_birth_date_survives_a_save() {
+    let files = Files::new();
+    actors(
+        &files,
+        json!([{
+            "typeid":"mon_chicken","pos_abs":[-6,-6,0],"hp":8,
+            "reproduces":true,"baby_timer":1
+        }]),
+    );
+    let save = files.load().unwrap();
+    let mut w = tactical(&save);
+    w.advance_time(100).unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    let dates = &saved["features"]["breeding"]["next"];
+    assert!(dates.as_object().is_some_and(|d| !d.is_empty()), "{dates}");
+    let mut copy = tactical(&save);
+    copy.restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        saved
+    );
+}
+
 /// BN saves the mods that are sewn into a garment as tags of the item. They
 /// must reach the new world and its save, or the garment loses protection.
 #[test]
@@ -1376,6 +1406,9 @@ fn native_monster_inventory_drops_once_even_after_revival() {
     assert_eq!(w.kills(), 1);
     let drops = clubs(&w);
     assert_eq!(drops.len(), 1);
+    // Only the bat and the cell in the battery slot, with its charge and corpse.
+    let body = drops[0].position;
+    assert!(w.instances().filter(|it| it.position == body).count() <= 3);
     assert_eq!(drops[0].position, Some(Point { x: 62, y: 62 }));
     assert_eq!(w.weapon_condition(drops[0].id).unwrap().damage, 2);
     assert!(w
@@ -2673,6 +2706,8 @@ fn mission_rewards_remove_the_patients_medicine_once() {
     assert!(!paid.mission_rewards().unwrap().residents[&1].infection);
 }
 
+#[path = "bn_world/native_fluids.rs"]
+mod native_fluids;
 #[path = "bn_world/native_followups.rs"]
 mod native_followups;
 

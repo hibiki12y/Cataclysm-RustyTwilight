@@ -104,6 +104,32 @@ fn build_world<'a>(
     w
 }
 
+/// The rock that a switch raises pushes a monster to a free square and leaves
+/// the floor under the survivor. A creature inside rock would make a save
+/// that does not load, so the world has to survive a save here.
+#[test]
+fn a_switch_closes_no_creature_in_rock() {
+    let data = temple_data();
+    let rows = ["1rr.......", ".........."];
+    let start = || {
+        let mut w = build_world(&data, &rows, Point { x: 1, y: 0 }, Some(Wave::CURRENT));
+        w.spawn_monster(Point { x: 2, y: 0 }, "mon_dermatik")
+            .unwrap();
+        w
+    };
+    let mut w = start();
+    assert_eq!(w.flip_temple_switch(Point { x: 0, y: 0 }).unwrap(), 1);
+    let id = |x| w.map().at(Point { x, y: 0 }).unwrap().terrain.id.clone();
+    assert_eq!(
+        (id(1).as_str(), id(2).as_str()),
+        ("t_floor_red", "t_rock_red")
+    );
+    assert_ne!(w.monsters()[0].position, Point { x: 2, y: 0 });
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+}
+
 /// `fswitch` toggles matching colored rock/floor tiles within `y..=y+5`
 /// (`t_switch_even` only toggles odd row offsets) and schedules
 /// `TempleSpawn` in 3 seconds.

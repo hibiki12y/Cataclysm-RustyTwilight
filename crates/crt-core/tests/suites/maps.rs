@@ -1,12 +1,18 @@
 //! Maps: mapgen, the overmap, sites and their levels, terrain, fields, traps, light, weather and time.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../alarms.rs"]
+mod alarms;
+#[path = "../atlas.rs"]
+mod atlas;
 #[path = "../calendar.rs"]
 mod calendar;
 #[path = "../checkout.rs"]
 mod checkout;
 #[path = "../collapse.rs"]
 mod collapse;
+#[path = "../console_actions.rs"]
+mod console_actions;
 #[path = "../console_hacking.rs"]
 mod console_hacking;
 #[path = "../consoles.rs"]
@@ -37,6 +43,8 @@ mod library;
 mod look;
 #[path = "../map_annotations.rs"]
 mod map_annotations;
+#[path = "../map_extra_nature.rs"]
+mod map_extra_nature;
 #[path = "../map_extra_wrecks.rs"]
 mod map_extra_wrecks;
 #[path = "../map_extras.rs"]

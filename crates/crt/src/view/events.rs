@@ -58,6 +58,16 @@ impl View {
 
     /// Tell of what a waiting event did during the last action.
     pub(super) fn timed_event_line(&self, session: &Session, cols: u16) -> Option<String> {
+        if session
+            .mission
+            .world
+            .alarm_sounded_since(session.action_start())
+        {
+            let text = self
+                .language
+                .text("  경보가 울립니다!", "  An alarm goes off!");
+            return Some(self.paint(DANGER, fit_name(text, cols.into())));
+        }
         let report = session.mission.world.timed_event_report()?;
         if report.second * u64::from(MOVES_PER_TURN) <= session.action_start() {
             return None;

@@ -45,6 +45,9 @@ impl<'a> World<'a> {
         parts: &[crate::Item],
     ) -> Result<Cow<'a, GunStats>, GunModError> {
         let data = self.map.catalog();
+        if self.ups_gun(weapon).is_some() {
+            return data.assembled_mounted(weapon, parts, self.gun_mod_rules());
+        }
         let by_hand = if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
             &[]
         } else {
@@ -113,7 +116,7 @@ impl<'a> World<'a> {
             .map(|m| (m.id, m.batch.kind))
     }
 
-    pub(super) fn mod_kinds(&self, weapon: u64) -> Vec<Item> {
+    pub(in crate::world) fn mod_kinds(&self, weapon: u64) -> Vec<Item> {
         self.gun_mods(weapon).map(|(_, k)| k).collect()
     }
 
@@ -159,7 +162,8 @@ impl<'a> World<'a> {
     ) -> Option<Cow<'a, GunStats>> {
         let data = self.map.catalog();
         if !self.gun_mods_enabled() {
-            return data.gun_stats(kind).map(Cow::Borrowed);
+            let gun = data.gun_stats(kind).or_else(|| self.ups_gun(kind));
+            return gun.map(Cow::Borrowed);
         }
         let parts = self.mod_kinds(id);
         let mut gun = self.assembled(kind, &parts).ok()?;

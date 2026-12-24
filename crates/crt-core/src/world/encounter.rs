@@ -102,6 +102,7 @@ impl Monster<'_> {
     /// Sides that never turn on the survivor again.
     fn pledged(&self) -> bool {
         self.mission_pet.is_some()
+            || self.timers.thrall
             || self.is_rescue_dog()
             || self.tamed_by_feeding()
             || self.summon.as_ref().is_some_and(|s| s.friendly())
@@ -323,8 +324,14 @@ impl<'a> World<'a> {
         let mut actor = Monster::spawned(slot, position, def, data, seed)?;
         apply(&mut actor)?;
         let footing = self.map.perch(position);
+        let spared = actor
+            .native
+            .as_ref()
+            .is_some_and(|m| m.drops_nothing_more());
         let index = self.insert_monster_at(actor, ridden, footing)?;
-        self.record_drop_state(slot, def, seed)?;
+        if !spared {
+            self.record_drop_state(slot, def, seed)?;
+        }
         self.drop_rolls = rolls;
         Ok(index)
     }

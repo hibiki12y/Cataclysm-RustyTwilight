@@ -38,6 +38,13 @@ subsystems! {
     pickup_rules: super::items::auto_pickup::Rules,
     addictions: super::addiction::Addictions,
     processing: super::settlement::processing::Processing,
+    mill_smoker: super::settlement::processing::mill::Timers,
     source_missions: super::community::SourceMissions,
     signs: super::worksite::interior::Signs,
+    vats: super::settlement::processing::vats::Vats,
+    atlas: super::atlas::Atlas,
+    cookers: super::settlement::processing::multicooker::Cookers,
+    fluid_fixtures: super::settlement::fluid::fixtures::Fixtures,
+    conjured: super::magic::Conjured,
+    cloning_vats: super::worksite::machines::Vats,
 }

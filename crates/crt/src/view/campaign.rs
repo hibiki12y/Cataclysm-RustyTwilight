@@ -36,6 +36,16 @@ pub(super) struct Exit {
     kind: RegionKind,
 }
 
+/// The letter of a region that only a map item has shown, by its kind.
+fn atlas(game: &Mission, coord: RegionCoord) -> Option<char> {
+    game.map_shows(coord).then(|| match game.kind_of(coord) {
+        RegionKind::City => 'C',
+        RegionKind::Road => 'R',
+        RegionKind::Wilderness => 'W',
+        RegionKind::Valley | RegionKind::Special => 'S',
+    })
+}
+
 /// Query the four boundaries once per view. The map can contain hundreds
 /// of visible tiles, but only the gate at each boundary permits crossing.
 pub(super) fn exits(game: &Mission) -> Vec<Exit> {
@@ -444,10 +454,13 @@ impl View {
                                 tile == [x.div_euclid(24), y.div_euclid(24), z]
                             })
                     });
+                    let tile = game.world.atlas_tile(at);
+                    let mapped = game.world.charts().any(|chart| chart.shows(tile, label));
                     let marker = match (selected, target) {
                         (true, true) => "@*",
                         (true, false) => "@",
                         (false, true) => "*",
+                        _ if mapped => "+",
                         _ => " ",
                     };
                     let cell = format!("{marker}{}", fit_name(label, width - marker.len()));
@@ -512,10 +525,17 @@ impl View {
                 lines.extend(self.stair_list(session));
             }
             lines.push(
-                tr(
-                    "@ 현재 위치   ? 지도 없음   M 닫기   Q 종료",
-                    "@ current tile   ? no map   M close   Q quit",
-                )
+                if game.world.charts().next().is_none() {
+                    tr(
+                        "@ 현재 위치   ? 지도 없음   M 닫기   Q 종료",
+                        "@ current tile   ? no map   M close   Q quit",
+                    )
+                } else {
+                    tr(
+                        "@ 현재  + 지도로 안 곳  ? 지도 없음  M 닫기  Q 종료",
+                        "@ here  + mapped  ? no map  M close  Q quit",
+                    )
+                }
                 .into(),
             );
             return lines;
@@ -582,7 +602,11 @@ impl View {
                     (Some(p), _) if p == here => (AMBER, '@'),
                     (_, Some(glyph)) => (RUST, glyph),
                     (Some(p), _) if visited.contains(&p) => (MINT, '●'),
-                    (Some(p), _) if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
+                    (Some(p), _) => match atlas(game, p) {
+                        Some(glyph) => (PALE, glyph),
+                        None if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
+                        None => (DIM, '·'),
+                    },
                     _ => (DIM, '·'),
                 };
                 if selected.is_some_and(|e| Some(e.destination) == coord) {
@@ -597,10 +621,18 @@ impl View {
             }
             lines.push(line.trim_end().to_owned());
         }
-        lines.push(self.paint(
-            DIM,
-            format!("  {}", "─".repeat(usize::from(cols.saturating_sub(4)))),
-        ));
+        lines.push(if game.world.charts().next().is_none() {
+            self.paint(
+                DIM,
+                format!("  {}", "─".repeat(usize::from(cols.saturating_sub(4)))),
+            )
+        } else {
+            let key = tr(
+                "지도로 안 곳: C 도시 R 도로 W 자연 S 특수",
+                "Mapped: C city  R road  W wild  S special",
+            );
+            self.paint(PALE, format!("  {key}"))
+        });
         if game.levels_enabled() && game.world.elevation() != 0 {
             lines.push(format!(
                 "  {}",
@@ -730,5 +762,128 @@ impl View {
             .into(),
         );
         lines
+    }
+}
+
+#[cfg(test)]
+mod atlas_tests {
+    use crt_core::{Survivor, Wave};
+
+    use crate::controls::Session;
+    use crate::mission::Start;
+    use crate::view::{Language, View};
+
+    fn session() -> Session<'static> {
+        let (data, maps) = crate::client::tests::checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        Session::new(start.build(data, Some(maps)).unwrap())
+    }
+
+    /// Reading needs light, which the core tests cover. Show what the road map
+    /// names, as a reading here would.
+    fn show_roads(session: &mut Session) {
+        let world = &mut session.mission.world;
+        let catalog = world.map().catalog();
+        let kind = catalog.item_kind("roadmap").unwrap();
+        let uses = &catalog.item_definition("roadmap").unwrap().uses;
+        let crt_core::UseRule::RevealMap(map) = &uses["reveal_map"].rule else {
+            panic!("{kind:?}");
+        };
+        let at = world.atlas_position();
+        assert!(world.reveal_terrain(at, map.radius, &map.terrain));
+    }
+
+    fn chart(session: &Session, language: Language, cols: u16, rows: u16) -> Vec<String> {
+        let view = View {
+            language,
+            color: false,
+        };
+        view.campaign_map(session, cols, rows)
+    }
+
+    /// What: reading a road map marks regions on the campaign chart by their kind.
+    /// Why: they must differ from visited ones and fit both terminal sizes. How:
+    /// read the map in the shelter and compare the chart before and after.
+    #[test]
+    fn a_read_map_marks_the_chart() {
+        let mut run = session();
+        if !run.mission.world.in_wave(crt_core::gates::W_ATLAS) {
+            run.mission.world.enable_wave(Wave::CURRENT).unwrap();
+        }
+        let before = chart(&run, Language::En, 80, 24);
+        assert!(!before.iter().any(|line| line.contains("Mapped:")));
+
+        show_roads(&mut run);
+
+        for language in [Language::En, Language::Ko] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let lines = chart(&run, language, cols, rows);
+                assert!(lines.len() <= usize::from(rows), "{lines:#?}");
+                let key = match language {
+                    Language::En => "Mapped: C city",
+                    _ => "지도로 안 곳",
+                };
+                assert!(lines.iter().any(|line| line.contains(key)), "{lines:#?}");
+                // The roads through the valley lead to roads and cities.
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line.contains(" C ") || line.contains(" R ")),
+                    "{lines:#?}"
+                );
+            }
+        }
+    }
+
+    /// An imported BN game with one known overmap tile, at the middle of the chart.
+    fn imported() -> Session<'static> {
+        let (data, maps) = crate::client::tests::checkout();
+        let root = std::env::temp_dir().join(format!("crt-atlas-import-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+        let character = serde_json::json!({"turn":123,"player":{"id":1,"name":"Kai",
+            "abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+        let map = serde_json::json!([{"version":30,"coordinates":[-1,-1,0],
+            "terrain":[["t_floor",144]]}]);
+        let path = root.join("test.sav");
+        std::fs::write(&path, format!("# version 30\n{character}")).unwrap();
+        std::fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+        let save = crt_core::BnSave::load_world(&path, data).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        let mut source = serde_json::to_value(save).unwrap();
+        source["nearby"]["actors"]["labels"] = serde_json::json!({"7": "road_ns", "8": "forest"});
+        let save = serde_json::from_value(source).unwrap();
+        let mut game = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let setup = crate::compat::Options::default()
+            .setup(data, None, Some(save))
+            .unwrap();
+        crate::compat::activate(&mut game, data, setup, &[]).unwrap();
+        Session::new(game)
+    }
+
+    /// What: an imported map marks only tiles that the save knows. Why: CRT has
+    /// no other terrain there, and must not invent regions. How: a road and a
+    /// forest are known, the other tiles are "?"; read a road map.
+    #[test]
+    fn an_imported_map_marks_only_known_tiles() {
+        let mut run = imported();
+        let before = chart(&run, Language::En, 80, 24)[2..7].join("\n");
+        assert_eq!(before.matches('+').count(), 0, "{before}");
+        show_roads(&mut run);
+        let grid = chart(&run, Language::En, 80, 24)[2..7].join("\n");
+        assert!(grid.contains("+road_ns"), "{grid}");
+        assert_eq!(grid.matches('+').count(), 1, "{grid}");
+        assert_eq!(grid.matches('?').count(), 23, "{grid}");
     }
 }

@@ -69,6 +69,10 @@ impl World<'_> {
         }
         next.validate_livestock()?;
         next.validate_mount()?;
+        if next.mech_recon_vision() {
+            next.invalidate_visibility();
+            next.observe();
+        }
         *self = next;
         Ok(())
     }

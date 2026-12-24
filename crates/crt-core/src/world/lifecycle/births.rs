@@ -130,11 +130,13 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
     &crate::world::timed_events::temple::TEMPLE_SPAWN_CAUSE,
     &crate::world::console::CONSOLE_FAILURE,
+    &crate::world::console::AMIGARA_HORROR,
     &imported::RISEN[0],
     &imported::RISEN[1],
     &imported::RISEN[2],
     &imported::RISEN[3],
     &super::breeding::LITTER,
+    &crate::world::consumption::marloss::MARLOSS_SPORE,
     &crate::world::fishing::CATCH,
     &crate::world::tactics::DEPLOY_BIRTH,
     &crate::world::tactics::bosses::DARKMAN_SHADOW,
@@ -638,6 +640,8 @@ impl Fate {
         let row = world.zombies.partition_point(|m| m.spawn_index < slot);
         let mut risen = Monster::from_definition(slot, at, def);
         risen.hp = def.hp.div_ceil(2);
+        let bound = |c: &super::Corpse| c.zlave == Some(super::Zlave::Bound);
+        risen.timers.thrall = self.remains.as_ref().is_some_and(bound);
         world.zombies.insert(row, risen);
         self.remains = None;
         self.dead = false;

@@ -226,6 +226,10 @@ impl World<'_> {
                 contact.moves += roll(&mut rng, 10 * n, 30 * n);
                 contact.damage += roll(&mut rng, 4, 7 * n);
             }
+            let new = self.new_field_exposure(i, second);
+            contact.damage += new.damage;
+            contact.moves += new.moves;
+            contact.ignition = contact.ignition.max(new.ignition);
             let previous = self.zombies[i].burning_until();
             if let Some(seconds) = contact.ignition {
                 contact.damage += self.ignite_monster(i, seconds);

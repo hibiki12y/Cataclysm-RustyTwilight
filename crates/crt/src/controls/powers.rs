@@ -964,6 +964,15 @@ impl Session<'_> {
                     menu.typing = true;
                 }
             }
+            '.' if menu.page == PowersPage::Implants
+                && world
+                    .installed_bionics()
+                    .nth(menu.index)
+                    .is_some_and(|(b, _)| b.id == "bio_minirose")
+                && world.minirose_asks() =>
+            {
+                self.open_panel(super::minirose::ID)?;
+            }
             '.' => {
                 let result = menu.apply(&mut self.mission);
                 menu.blocked = result.is_err();

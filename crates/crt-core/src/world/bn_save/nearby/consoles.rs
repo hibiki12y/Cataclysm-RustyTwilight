@@ -394,9 +394,14 @@ mod tests {
         assert_eq!(all.options.len(), ALL_ACTIONS.len());
         assert_eq!(all.failures.len(), ALL_FAILURES.len());
         assert_eq!(all.options[0].name, "Run amigara_log");
-        assert!(!all.options[0].action.is_supported());
-        assert!(!all.options[0].selectable(false));
-        assert!(all.options[0].disabled_reason(false).is_some());
+        let cascade = all
+            .options
+            .iter()
+            .find(|o| o.name == "Run cascade")
+            .unwrap();
+        assert!(!cascade.action.is_supported());
+        assert!(!cascade.selectable(false));
+        assert!(cascade.disabled_reason(false).is_some());
 
         let secured = &consoles[1];
         assert_eq!(secured.security, 5);

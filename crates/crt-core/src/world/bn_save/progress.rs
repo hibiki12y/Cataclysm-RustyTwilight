@@ -32,7 +32,7 @@ impl Native {
     }
 }
 #[derive(Deserialize)]
-struct Implant {
+pub(super) struct Implant {
     id: String,
     #[serde(default)]
     powered: bool,
@@ -42,6 +42,8 @@ struct Implant {
     charge: i32,
     #[serde(default)]
     auto_start_threshold: Option<f64>,
+    #[serde(default)]
+    energy_stored: Value,
 }
 #[derive(Deserialize)]
 struct Spellbook {
@@ -77,6 +79,8 @@ pub(in crate::world) struct Progress {
     recipes: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(in crate::world) perks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "body::ImportedBody::is_empty")]
+    body: body::ImportedBody,
 }
 
 pub(super) const CAPPED_SPELL_XP: &str = "Spell experience limited to the maximum level.";
@@ -157,6 +161,7 @@ impl Progress {
         let input = std::mem::take(&mut player.progress);
         ensure!(input.my_bionics.len() <= 4096, "too many BN implants");
         let mut result = Self::default();
+        let resumes = wave.reaches(crate::world::gates::SM_IMPORT_BODY);
         let standalone_class =
             |id: &str| data.mutation(id).is_none() && data.spell_class_grants(id).is_some();
         player.traits.retain(|id| {
@@ -187,18 +192,42 @@ impl Progress {
                 warnings
                     .insert("Some mutation names are retained without all their effects.".into());
             }
-            if state["powered"] == true {
+            if resumes {
+                result.body.read_mutation(data, id, state, warnings)?;
+            } else if state["powered"] == true {
                 warnings.insert("Active mutation timers were reset.".into());
             }
+        }
+        // What every import kept takes its slots first.
+        let earlier = |id: &str| {
+            data.bionic(id).is_some_and(|b| {
+                data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
+            })
+        };
+        let mut slots = body::Slots::default();
+        for module in input.my_bionics.iter().filter(|m| earlier(&m.id)) {
+            slots.add(data, &module.id);
         }
         for module in input.my_bionics {
             ensure!(valid_id(&module.id), "invalid BN implant id");
             let Some(b) = data.bionic(&module.id).filter(|b| {
-                data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
+                data.bionic_support(b, Some(wave))
+                    || b.food_parasite_immune
+                    || b.taste_blocker()
+                    || body::keeps(&b.id, wave)
+                    || ups_bionic(b, wave)
             }) else {
-                warnings.insert("Unsupported bionic modules were omitted.".into());
+                warnings.insert(if resumes {
+                    body::omitted(&module.id)
+                } else {
+                    "Unsupported bionic modules were omitted.".into()
+                });
                 continue;
             };
+            if !earlier(&module.id) && !slots.take(data, &module.id) {
+                warnings.insert(body::crowded(&module.id));
+                continue;
+            }
             if data.implant_rules() && b.generator() && b.time == 1 {
                 if module.powered && module.charge > 0 {
                     ensure!(module.charge == 1, "invalid generator timer");
@@ -221,7 +250,16 @@ impl Progress {
             if switch && module.powered && module.charge > 0 {
                 result.startup.insert(module.id.clone());
             }
-            if module.powered && (data.surgical_switch(b) || b.taste_blocker() || switch) {
+            let on = module.powered
+                && (data.surgical_switch(b)
+                    || b.taste_blocker()
+                    || switch
+                    || body::keeps_on(&b.id, wave)
+                    || ups_bionic(b, wave));
+            if resumes {
+                result.body.read_module(data, wave, &module, on)?;
+            }
+            if on {
                 result.active.insert(module.id.clone());
             } else if module.powered || module.ammo_count != 0 {
                 warnings.insert("Some bionic activation or ammunition states were reset.".into());
@@ -315,6 +353,7 @@ impl Progress {
     }
 
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        self.body.validate(save)?;
         ensure!(
             self.mutations.is_disjoint(&save.profile.traits)
                 && self.spell_classes.is_disjoint(&save.profile.traits)
@@ -396,6 +435,7 @@ impl Progress {
         world.enable_surgery(&installed, self.power_j, intelligence)?;
         world.activate_imported_bionics(&self.active)?;
         world.import_implant_fuel(&self.fuel, &self.startup, &self.auto_start)?;
+        self.body.apply(world)?;
         if !self.perks.is_empty() {
             world.import_perks(&self.perks)?;
         }
@@ -443,4 +483,9 @@ impl BnSave {
             .flat_map(|p| &p.recipes)
             .map(String::as_str)
     }
+}
+
+/// The Unified Power System, which `enable_bionics` allows by the same rule.
+fn ups_bionic(b: &crate::Bionic, wave: crate::Wave) -> bool {
+    b.id == "bio_ups" && wave.reaches(crate::world::gates::ITEMS_UPS)
 }

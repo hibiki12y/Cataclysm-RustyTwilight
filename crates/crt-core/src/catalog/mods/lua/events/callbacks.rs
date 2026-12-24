@@ -523,6 +523,7 @@ mod tests {
             linked_devices: None,
             messages: std::collections::VecDeque::new(),
             last_weather: None,
+            mapgen: std::sync::Arc::from([]),
         };
         assert!(session.has_general_callbacks());
         assert!(!session.has_callbacks());

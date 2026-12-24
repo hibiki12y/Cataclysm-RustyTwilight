@@ -12,7 +12,7 @@ use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHin
 use crate::mission::Mission;
 use crt_core::{
     community::{
-        Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
+        Duty, Goal, LaborKind, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
         ResidentEffect, ResidentMood, TrainingBlock, TrainingOffer, TrainingRoute,
     },
     BodyPart, Point, World,
@@ -64,6 +64,15 @@ impl Language {
         }
     }
 
+    pub(super) fn labor(self, kind: LaborKind) -> &'static str {
+        match kind {
+            LaborKind::Sort => self.text("물품 정리", "Sort items"),
+            LaborKind::Till => self.text("밭 갈기", "Till plots"),
+            LaborKind::ChopTrees => self.text("벌목", "Chop trees"),
+            LaborKind::Fish => self.text("낚시", "Fish"),
+        }
+    }
+
     fn topic(self, input: CommunityInput) -> &'static str {
         use CommunityInput::*;
         match input {
@@ -80,6 +89,8 @@ impl Language {
             Guard => self.text("경계 요청", "Guard"),
             Settle => self.text("정착 요청", "Settle"),
             Forage => self.text("채집 요청", "Forage"),
+            Work(kind) => self.labor(kind),
+            StopWork => self.text("작업 중지", "Stop work"),
             Accept => self.text("의뢰 수락", "Accept mission"),
             Complete => self.text("의뢰 완료", "Complete mission"),
             ClaimVictory => self.text("허위 보고", "False report"),
@@ -433,6 +444,26 @@ fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String
 }
 
 impl View {
+    /// The keys of the work that `npc` can take up now, and the one that ends it.
+    fn labor_orders(&self, world: &World, npc: &Npc) -> Vec<String> {
+        let kinds = [
+            (5, LaborKind::Sort),
+            (6, LaborKind::Till),
+            (7, LaborKind::ChopTrees),
+            (8, LaborKind::Fish),
+        ];
+        let mut orders: Vec<_> = kinds
+            .into_iter()
+            .filter(|&(_, kind)| world.labor_ready(npc.id, kind))
+            .map(|(key, kind)| format!("{key} {} ", self.language.labor(kind)))
+            .collect();
+        if world.resident_labor(npc.id).is_some() {
+            let stop = self.language.text("작업 중지", "Stop work");
+            orders.push(format!("9 {stop} "));
+        }
+        orders
+    }
+
     /// The carried items that a sale list leaves out, with the reason. A stock
     /// is a count without room for a label or for some contents, such as a
     /// liquid. The two reasons share `limit` lines.
@@ -893,6 +924,39 @@ impl View {
                 line(tr("Y 허용   N 취소", "Y allow   N cancel")),
                 close,
             ];
+        }
+        if let Some(npc) = menu.selected(world).filter(|_| menu.confirm) {
+            if let Some((class, locked)) = menu.lockout(world, npc) {
+                let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+                let question = [
+                    tr(
+                        "이 주문을 배우면 다음 클래스가 됩니다:",
+                        "Learning this spell makes you this class:",
+                    )
+                    .to_owned(),
+                    class.to_owned(),
+                    tr(
+                        "그리고 다음은 영원히 얻을 수 없습니다:",
+                        "It also locks you out of:",
+                    )
+                    .to_owned(),
+                ];
+                lines.extend(question.iter().map(|s| line(s)));
+                let names: Vec<_> = locked.iter().map(|&s| s.to_owned()).collect();
+                let space = usize::from(rows).saturating_sub(12).max(1);
+                lines.extend(
+                    wrap("", &names, width, space)
+                        .iter()
+                        .map(|s| self.paint(AMBER, line(s))),
+                );
+                lines.push(line(tr("계속할까요?", "Continue?")));
+                lines.push(line(tr(
+                    "Y 배우기   N 취소 (비용 없음)",
+                    "Y learn   N cancel (no cost)",
+                )));
+                lines.push(close);
+                return lines;
+            }
         }
         if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
             return self.draft_panel(session, npc, cols, rows);
@@ -1698,6 +1762,10 @@ impl View {
                 ),
             ));
         }
+        let work = self.labor_orders(world, npc);
+        if !work.is_empty() {
+            state.extend(wrap("", &work, width, 2).iter().map(|s| line(s.trim())));
+        }
         if state.is_empty() {
             state.push(rule.clone());
         }
@@ -1709,7 +1777,9 @@ impl View {
                     "[ ] {}/{}   {}   HP {}/{}   {}",
                     menu.npc + 1,
                     count,
-                    lang.duty(npc.duty),
+                    world
+                        .resident_labor(npc.id)
+                        .map_or_else(|| lang.duty(npc.duty), |kind| lang.labor(kind)),
                     npc.hp,
                     npc.max_hp(),
                     npc.name

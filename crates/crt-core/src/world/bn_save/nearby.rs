@@ -694,6 +694,10 @@ impl BnSave {
         let keep_hallucinations = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::gates::COMBAT_HALLUCINATIONS));
+        let mut fluids = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_FLUID_STORAGE))
+            .then(fluids::Grids::default);
         save.wiring = Some(area.read_actors(
             &mut floors,
             &mut source,
@@ -702,9 +706,23 @@ impl BnSave {
             &mut inventory,
             hordes,
             keep_hallucinations,
+            fluids.as_mut(),
         )?);
+        save.fluids = fluids.and_then(|f| {
+            let areas = std::iter::once(&area).chain(&floors);
+            f.finish(areas, inventory.warnings)
+        });
+        let links = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS));
         let position =
-            area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
+            area.resolve_boarding(&mut floors, &body["player"], player, links, &mut inventory)?;
+        if links {
+            let corner = vehicles::bubble_corner(&body);
+            for current in std::iter::once(&mut area).chain(&mut floors) {
+                current.join_vehicle_links(corner, &mut inventory)?;
+            }
+        }
         let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
             current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
@@ -935,6 +953,9 @@ impl BnSave {
         self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        if let Some(fluids) = &self.fluids {
+            next.install_native_fluids(fluids)?;
+        }
         self.stage_memory(&mut next)?;
         self.plant_crops(&mut next)?;
         next.tend_fuses();

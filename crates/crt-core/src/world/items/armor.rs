@@ -5,6 +5,8 @@ mod burden;
 mod layers;
 mod powered;
 
+pub use powered::WearDenial;
+
 use super::{Item, ItemInstance, Outcome, World};
 use crate::crafting::GarmentSize;
 use crate::world::gates;
@@ -19,6 +21,9 @@ pub(in crate::world) struct Worn {
     shield: Option<(u64, Side)>,
     /// Splints and their limbs. They are no armor.
     splints: Vec<(u64, BodyPart)>,
+    /// Order of the armor, inner first, after the player changed it. Empty
+    /// while the order of the layers holds.
+    order: Vec<u64>,
 }
 
 impl Worn {
@@ -55,6 +60,7 @@ impl Worn {
     }
 
     pub(super) fn remove(&mut self, id: u64) {
+        self.order.retain(|&old| old != id);
         self.layers.retain(|&old| old != id);
         self.splints.retain(|&(old, _)| old != id);
         if self.gloves == Some(id) {
@@ -66,6 +72,14 @@ impl Worn {
 
     pub(in crate::world) fn splints(&self) -> &[(u64, BodyPart)] {
         &self.splints
+    }
+
+    pub(in crate::world) fn order(&self) -> &[u64] {
+        &self.order
+    }
+
+    pub(super) fn set_order(&mut self, order: Vec<u64>) {
+        self.order = order;
     }
 
     pub(super) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
@@ -103,6 +117,9 @@ impl World<'_> {
     }
 
     pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
+        if let Some((_, profile)) = self.powered_armor(item) {
+            return Some(profile);
+        }
         if self.shield_gear {
             if let Some(shield) = self.map.catalog().blocking_armor(item) {
                 return Some(shield.1);
@@ -472,10 +489,19 @@ impl World<'_> {
             // must still displace the first one.
             return data.filter_hood(old).is_some() && data.filter_hood(new).is_some();
         }
+        // Power armor never takes the place of another garment. Its own
+        // rules refuse a piece that does not fit.
+        if self.powered_armor(old).is_some() || self.powered_armor(new).is_some() {
+            return false;
+        }
         if old == new {
             return true;
         }
-        if self.expedition_badge(old) || self.expedition_badge(new) {
+        if self.expedition_badge(old)
+            || self.expedition_badge(new)
+            || self.mask_token(old)
+            || self.mask_token(new)
+        {
             return false;
         }
         if !self.combat_enabled() {

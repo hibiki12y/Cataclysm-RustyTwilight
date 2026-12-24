@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::{index, point, Map, Point, World};
 use crate::world::gates;
 
+mod import;
+mod pairs;
+pub(in crate::world) use import::NativeFluids;
+
 /// Overmap-tile coordinate `(omt_x, omt_y, z)`.
 pub type FluidOmt = (i32, i32, i32);
 
@@ -40,33 +44,10 @@ pub struct FluidStats {
 pub(in crate::world::settlement) struct FluidNetworks {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     links: BTreeSet<(FluidOmt, FluidOmt)>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "rows")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "pairs")]
     stores: BTreeMap<FluidOmt, BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     assigned: BTreeMap<String, BTreeMap<u32, String>>,
-}
-
-/// A JSON object cannot have a tile as its key, so the stores are saved as
-/// pairs of a tile and its liquids.
-mod rows {
-    use super::{BTreeMap, FluidOmt};
-    use serde::{de::Error, Deserialize, Deserializer, Serializer};
-
-    type Stores = BTreeMap<FluidOmt, BTreeMap<String, u64>>;
-
-    pub(super) fn serialize<S: Serializer>(stores: &Stores, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_seq(stores)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Stores, D::Error> {
-        let rows = Vec::<(FluidOmt, BTreeMap<String, u64>)>::deserialize(from)?;
-        let count = rows.len();
-        let stores: Stores = rows.into_iter().collect();
-        if stores.len() != count {
-            return Err(D::Error::custom("repeated fluid store"));
-        }
-        Ok(stores)
-    }
 }
 
 fn edge(a: FluidOmt, b: FluidOmt) -> (FluidOmt, FluidOmt) {
@@ -84,7 +65,7 @@ fn orthogonal(a: FluidOmt, b: FluidOmt) -> bool {
     dx.saturating_add(dy).saturating_add(dz) == 1
 }
 
-fn omt_at(map: &Map<'_>, p: Point) -> FluidOmt {
+pub(super) fn omt_at(map: &Map<'_>, p: Point) -> FluidOmt {
     let [x, y, z] = map.absolute_position(p).unwrap_or([
         i32::from(p.x),
         i32::from(p.y),
@@ -478,6 +459,59 @@ impl World<'_> {
         }
         self.prune_fluid_networks();
         Ok(drained)
+    }
+
+    /// Run up to `batches` of a transformer of BN on the network at `omt`.
+    /// Inputs and free room limit it. Unlike pouring, the result does not mix
+    /// with what is stored (BN `process_transformers_at`).
+    pub(super) fn fluid_transform(
+        &mut self,
+        omt: FluidOmt,
+        inputs: &[(String, u64)],
+        outputs: &[(String, u64)],
+        batches: u64,
+    ) {
+        let stats = self.fluid_storage_stats_at(omt);
+        let mut store = stats.stored_by_type;
+        let mut scale = batches as f64;
+        for (id, ml) in inputs {
+            scale = scale.min(store.get(id).copied().unwrap_or(0) as f64 / *ml as f64);
+        }
+        let net = outputs.iter().map(|o| o.1 as f64).sum::<f64>()
+            - inputs.iter().map(|i| i.1 as f64).sum::<f64>();
+        if net > 0.0 {
+            let free = stats.capacity_ml.saturating_sub(stats.stored_ml);
+            scale = scale.min(free as f64 / net);
+        }
+        if scale <= 0.0 {
+            return;
+        }
+        let mut changed = false;
+        for (id, ml) in inputs {
+            let used = (*ml as f64 * scale) as u64;
+            if let Some(held) = store.get_mut(id) {
+                *held = held.saturating_sub(used);
+                changed |= used > 0;
+            }
+        }
+        for (id, ml) in outputs {
+            let made = (*ml as f64 * scale) as u64;
+            if made > 0 && is_supported_liquid(self, id) {
+                *store.entry(id.clone()).or_insert(0) += made;
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        store.retain(|_, ml| *ml > 0);
+        let anchor = FluidNetworks::anchor(&self.fluid_grid_at(omt));
+        if store.is_empty() {
+            self.fluid_networks_mut().stores.remove(&anchor);
+        } else {
+            self.fluid_networks_mut().stores.insert(anchor, store);
+        }
+        self.prune_fluid_networks();
     }
 
     /// BN `fluid_grid::add_grid_connection`: connects two orthogonally adjacent

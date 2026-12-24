@@ -176,6 +176,11 @@ pub(in crate::catalog) struct Items {
     /// What sets each item off, until the item loader has its materials.
     pub(in crate::catalog) cookoffs: BTreeMap<Item, Cookoff>,
     transforms: Vec<(Item, String, Option<u16>)>,
+    /// BN `ups_charges_multiplier` and `ups_charges_modifier` of gun mods
+    /// that bring no other effect of their own.
+    pub(super) ups_mods: BTreeMap<Item, (f32, i32)>,
+    /// BN `ups_eff_mult` of a UPS: the power that one of its charges gives.
+    ups_efficiency: BTreeMap<Item, u32>,
     aliases: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -214,6 +219,15 @@ impl Slot {
             .map(Vec::deserialize)
             .transpose()
             .context("invalid thrown_damage")?;
+        for key in [
+            "ups_eff_mult",
+            "ups_charges_multiplier",
+            "ups_charges_modifier",
+        ] {
+            if let Some(value) = record.get(key) {
+                slot[key] = value.clone();
+            }
+        }
         if let Some(data) = record.get("gunmod_data") {
             self.modification
                 .get_or_insert_with(Default::default)
@@ -340,6 +354,43 @@ impl Slot {
     }
 }
 
+impl crate::Catalog {
+    /// A gun that a hand holds and that draws UPS power for each shot.
+    pub(crate) fn ups_gun(&self, item: Item) -> Option<&GunStats> {
+        let (power, gun) = self.items.ranged.mounted.get(&item)?;
+        let loads = gun.ammo_types.is_empty() || gun.clip_size > 0 || !gun.magazines.is_empty();
+        (*power > 0 && loads).then_some(gun)
+    }
+
+    /// Whether this gun mod fits this UPS gun for its effect on the power.
+    pub(crate) fn ups_part(&self, weapon: Item, part: Item) -> bool {
+        self.ups_gun(weapon).is_some() && self.items.ranged.ups_mods.contains_key(&part)
+    }
+
+    /// BN `item::get_gun_ups_drain`: the power for one shot.
+    pub(crate) fn ups_drain(&self, weapon: Item, parts: &[Item]) -> u32 {
+        let Some(&(power, _)) = self
+            .ups_gun(weapon)
+            .and_then(|_| self.items.ranged.mounted.get(&weapon))
+        else {
+            return 0;
+        };
+        let (mut multiplier, mut modifier) = (1.0_f32, 0_i32);
+        for part in parts {
+            if let Some(&(times, plus)) = self.items.ranged.ups_mods.get(part) {
+                multiplier *= times;
+                modifier = modifier.saturating_add(plus);
+            }
+        }
+        (power as f32 * multiplier + modifier as f32).max(0.0) as u32
+    }
+
+    /// The power that one charge of this UPS gives.
+    pub(crate) fn ups_efficiency(&self, ups: Item) -> u32 {
+        self.items.ranged.ups_efficiency.get(&ups).map_or(1, |&n| n)
+    }
+}
+
 /// The stats of one `GUN` record. `integrated` guns take no round.
 fn gun_stats(
     def: &ItemDefinition,
@@ -461,6 +512,17 @@ impl Items {
         if let Some(mut part) = slot.modification.take() {
             part.finish(def);
             self.mods.insert(item, *part);
+        }
+        if let Some(n) = data["ups_eff_mult"].as_u64() {
+            let n = u32::try_from(n).context("invalid ups_eff_mult")?;
+            self.ups_efficiency.insert(item, n.max(1));
+        }
+        let multiplier = data["ups_charges_multiplier"].as_f64();
+        let modifier = data["ups_charges_modifier"].as_i64();
+        if (multiplier.is_some() || modifier.is_some()) && data.get("ammo_effects").is_none() {
+            let modifier = i32::try_from(modifier.unwrap_or(0))?;
+            self.ups_mods
+                .insert(item, (multiplier.unwrap_or(1.0) as f32, modifier));
         }
         match def.kind.as_str() {
             "GUN" => {
@@ -720,6 +782,11 @@ impl Items {
             rounds,
             slot,
             bursts,
+            special: if special {
+                rules.ammo.special(effects)
+            } else {
+                Default::default()
+            },
         };
         if cookoff.triggers() || cookoff.slot.is_some() {
             self.cookoffs.insert(item, cookoff);

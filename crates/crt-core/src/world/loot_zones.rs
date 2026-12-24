@@ -9,6 +9,7 @@ mod import;
 mod query;
 #[cfg(test)]
 mod tests;
+mod vehicle;
 
 pub(crate) use data::RECORDS as LOOT_RECORDS;
 pub use data::{Blueprint, LootCatalog, ZoneGroup, ZoneType};

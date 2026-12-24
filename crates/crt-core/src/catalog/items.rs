@@ -8,11 +8,12 @@ mod callbacks;
 mod definitions;
 mod firestarter;
 mod members;
+mod processed;
 mod toolmods;
 pub use actions::{
     AmmoBelt, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff, FireweaponOn,
-    Instrument, SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction,
-    UseActions, UseRule,
+    Instrument, RevealMap, SetTransform, SetTransformed, SkillPractice, Transform, Unpack,
+    UseAction, UseActions, UseRule,
 };
 pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -273,6 +274,9 @@ pub struct ItemDefinition {
     /// The `manualnoise` actor, for tools of furniture.
     #[serde(skip)]
     pub(crate) manual_noise: Option<ManualNoise>,
+    /// The `unfold_vehicle` action.
+    #[serde(skip)]
+    pub(crate) unfold: Option<crate::vehicles::UnfoldVehicle>,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -416,6 +420,9 @@ pub struct ItemDefinition {
     pub cbm_upgrade: bool,
     #[serde(skip)]
     pub fuel_j: u32,
+    /// What a millstone or a smoking rack makes of the item.
+    #[serde(skip)]
+    pub(crate) processed: Option<Box<processed::Processed>>,
 }
 
 impl ItemDefinition {
@@ -471,6 +478,9 @@ pub(super) struct ItemCatalog {
     /// Members that could not be read, for [`Catalog::tolerated_rows`].
     pub(super) tolerated: Vec<String>,
     pub(super) rotting_materials: BTreeSet<String>,
+    /// The `vitamin` records and the option NO_VITAMINS.
+    pub(super) vitamins: BTreeMap<String, super::vitamins::VitaminKind>,
+    pub(super) no_vitamins: bool,
     /// All materials, for the durability of bodies under a blast.
     pub(super) materials: BTreeMap<String, super::protection::Material>,
     pub(super) blast: BTreeMap<Item, ranged::BlastTraits>,
@@ -495,6 +505,7 @@ pub(super) struct ItemCatalog {
     filter_hoods: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
     pub(super) split: BTreeMap<Item, super::SplitArmor>,
+    pub(super) powered: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     sense_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
@@ -956,6 +967,8 @@ impl Sources {
             .map(|(id, _)| id.clone())
             .collect();
         self.nutrition.resolve();
+        catalog.vitamins = self.nutrition.kinds.clone();
+        catalog.no_vitamins = self.nutrition.no_vitamins;
         let opened = self
             .concrete
             .values()
@@ -1091,6 +1104,14 @@ impl Sources {
                 .with_context(|| format!("{}: {id}", loaded.location))?;
                 if let Some(split) = split {
                     catalog.split.insert(item, split);
+                }
+                if let Some(stats) = ArmorStats::powered(def, &loaded.slot)
+                    .with_context(|| format!("{}: {id}", loaded.location))?
+                {
+                    let max = loaded.max_damage.unwrap_or(4);
+                    if let Ok(profile) = ArmorProfile::read(stats, def, &loaded.slot, &cloth, max) {
+                        catalog.powered.insert(item, (stats, profile));
+                    }
                 }
                 if armor.is_none() {
                     if let Some(stats) = ArmorStats::blocking_armor(def, &loaded.slot) {
@@ -1374,6 +1395,7 @@ impl Loaded {
         }
         actions::apply(record.row, &mut def.uses);
         def.manual_noise = ManualNoise::apply(record.row, def.manual_noise);
+        def.unfold = crate::vehicles::UnfoldVehicle::apply(record.row, def.unfold.take());
         if let Some(capacity) = CreatureSize::capacity_property(record.row) {
             def.creature_capacity = capacity;
         }
@@ -1607,6 +1629,7 @@ impl Loaded {
                 .map(str::to_owned)
                 .collect();
         }
+        processed::read(&mut def.processed, record);
         if let Some(interval) = record.get("countdown_interval").and_then(Value::as_u64) {
             def.countdown_interval = u32::try_from(interval).unwrap_or(u32::MAX);
         }

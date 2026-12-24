@@ -8,10 +8,12 @@ use generators::Devices;
 mod senses;
 mod surgery;
 mod survival;
+mod timers;
 pub(in crate::world) use survival::{marked_volume, recycled, whole_water, FILTERED};
 pub use survival::{ImplantSign, SignKind};
 mod travel;
 mod weapons;
+use super::core_scripts::minirose;
 use super::{gates, rules::Wave, Outcome, World, MOVES_PER_TURN};
 use crate::catalog::Kind;
 use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
@@ -109,7 +111,11 @@ impl Bionics {
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::supported_in_wave(&b.id, wave)
+                    || minirose::in_rules(&b.id, wave)
                     || defense::supported_in_wave(&b.id, wave)
+                    || interface_in_wave(&b.id, wave)
+                    || (id == "bio_fingerhack"
+                        && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -158,7 +164,9 @@ impl Bionics {
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::switch_in_wave(&b.id, wave)
+                    || minirose::in_rules(&b.id, wave)
                     || defense::switch_in_wave(&b.id, wave)
+                    || interface_in_wave(&b.id, wave)
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -196,12 +204,15 @@ impl Bionics {
     fn drain(&self, data: &Catalog) -> u64 {
         self.active
             .iter()
+            .filter(|id| *id != defense::SHIELD)
             .map(|id| u64::from(data.bionic(id).expect("known").upkeep_j))
             .sum()
     }
     /// Pay large idle intervals in batches. On a shortfall resolve devices
     /// in stable id order, then bulk-pay the ones that remain.
-    fn advance(&mut self, data: &Catalog, mut seconds: u64) {
+    fn advance(&mut self, data: &Catalog, seconds: u64) {
+        self.charge_shield(seconds);
+        let mut seconds = self.pay_timed(data, seconds);
         if seconds > 0 && self.pay_first_second(data) {
             seconds -= 1;
         }
@@ -224,7 +235,7 @@ impl Bionics {
     fn pay_second(&mut self, data: &Catalog, free: &[String]) {
         self.active.retain(|id| {
             let cost = u64::from(data.bionic(id).expect("known").upkeep_j);
-            if free.contains(id) {
+            if free.contains(id) || id == defense::SHIELD {
                 return true;
             }
             if cost > self.power {
@@ -335,6 +346,12 @@ impl<'a> World<'a> {
     pub fn bionic_power_j(&self) -> u64 {
         self.bionics.as_ref().map_or(0, |s| s.power)
     }
+    /// Drain up to `joules` of bionic power.
+    pub(in crate::world) fn drain_bionic_power_j(&mut self, joules: u64) {
+        if let Some(b) = &mut self.bionics {
+            b.power = b.power.saturating_sub(joules);
+        }
+    }
     /// Drain up to `max_kj` kilojoules of bionic power (in whole kJ), returning
     /// the kilojoules drained.
     pub(in crate::world) fn drain_bionic_power_kj(&mut self, max_kj: u64) -> u64 {
@@ -409,7 +426,9 @@ impl<'a> World<'a> {
                 && self.in_wave(crate::world::gates::ITEMS_UPS))
             || (self.bionics_enabled()
                 && (weapons::switch_in_wave(&b.id, self.wave())
-                    || defense::switch_in_wave(&b.id, self.wave())))
+                    || minirose::in_rules(&b.id, self.wave())
+                    || defense::switch_in_wave(&b.id, self.wave())
+                    || interface_in_wave(&b.id, self.wave())))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
@@ -424,6 +443,16 @@ impl<'a> World<'a> {
         s.installed.insert(id.into(), 1);
         s.validate(self.map.catalog())
     }
+    /// Take an implant that spends itself, such as the minirose, out of the
+    /// body, after it paid `cost`.
+    pub(in crate::world) fn use_up_bionic(&mut self, id: &str, cost: u32) {
+        if let Some(state) = &mut self.bionics {
+            state.power = state.power.saturating_sub(u64::from(cost));
+            state.installed.remove(id);
+            state.active.remove(id);
+        }
+    }
+
     pub fn set_bionic(&mut self, id: &str, on: bool) -> Result<()> {
         let b = self.map.catalog().bionic(id).context("unknown bionic")?;
         ensure!(
@@ -679,7 +708,14 @@ impl<'a> World<'a> {
             ensure!(self.bionics.is_none(), "missing bionic rules");
             return Ok(());
         };
-        let initial = self.bionics.as_ref().context("unexpected bionics")?;
+        let mut initial = self.bionics.clone().context("unexpected bionics")?;
+        // A minirose that went off has left the body.
+        if minirose::in_rules("bio_minirose", initial.wave)
+            && !saved.installed.contains_key("bio_minirose")
+        {
+            initial.installed.remove("bio_minirose");
+        }
+        let initial = &initial;
         ensure!(
             saved.rules == initial.rules && saved.support == initial.support,
             "changed implant rules"
@@ -745,4 +781,12 @@ impl<'a> World<'a> {
         self.bionics = Some(next);
         Ok(())
     }
+}
+
+/// The Power Armor Interfaces, from `gates::ITEMS_POWER_ARMOR` on.
+fn interface_in_wave(id: &str, wave: Option<crate::Wave>) -> bool {
+    matches!(
+        id,
+        "bio_power_armor_interface" | "bio_power_armor_interface_mkII"
+    ) && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_POWER_ARMOR))
 }

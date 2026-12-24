@@ -158,9 +158,11 @@ fn ads_time_freeze_uncanny_dodge_and_cqb() {
 
     // `bio_ads` charges 10 kJ/turn and absorbs damage.
     w.set_bionic("bio_ads", true).unwrap();
-    w.tick_ads();
-    w.tick_ads();
+    let power = w.bionic_power_j();
+    w.advance_time(200).unwrap();
     assert_eq!(w.ads_stored_j(), 20_000);
+    // The shield takes the only power, so it costs nothing once it is full.
+    assert_eq!(w.bionic_power_j(), power - 20_000);
     assert_eq!(w.ads_absorb(5), 3);
     assert_eq!(w.ads_stored_j(), 0);
 

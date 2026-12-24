@@ -663,7 +663,7 @@ fn what_crt_lacks_is_refused_before_it_costs() {
             "amigara",
             3,
             &[("unlock", 0)][..],
-            &["amigara"][..],
+            &["pump_explode"][..],
             HackBlock::Failure,
         ),
         (
@@ -674,9 +674,9 @@ fn what_crt_lacks_is_refused_before_it_costs() {
             HackBlock::Failure,
         ),
         (
-            "maps",
+            "idle",
             3,
-            &[("maps", 0)][..],
+            &[("elevator_on", 0)][..],
             &["alarm"][..],
             HackBlock::Commands,
         ),
@@ -692,7 +692,12 @@ fn what_crt_lacks_is_refused_before_it_costs() {
         assert!(w.hack_terminal(AT).is_err());
         assert_eq!(save(&w), before);
     }
-    let data = Scene::new(record(0, &[("unlock", 3), ("maps", 3)], &["amigara"])).load("closed");
+    let data = Scene::new(record(
+        0,
+        &[("unlock", 3), ("elevator_on", 3)],
+        &["pump_explode"],
+    ))
+    .load("closed");
     let mut w = data.world(NOVICE);
     let view = w.terminal(AT).unwrap();
     assert_eq!(
@@ -706,7 +711,8 @@ fn what_crt_lacks_is_refused_before_it_costs() {
     }
     assert_eq!(save(&w), before);
 
-    let data = Scene::new(record(3, &[("unlock", 0), ("maps", 0)], &["alarm"])).load("mixed");
+    let data =
+        Scene::new(record(3, &[("unlock", 0), ("elevator_on", 0)], &["alarm"])).load("mixed");
     let row = data.world(NOVICE).terminal(AT).unwrap().login.unwrap();
     assert_eq!((row.block, row.idle), (None, 1));
 }

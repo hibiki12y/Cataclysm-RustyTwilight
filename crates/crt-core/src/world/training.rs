@@ -294,9 +294,10 @@ impl World<'_> {
                 }
             }
             Outcome::Fired | Outcome::Misfire => {
-                let gun = self
-                    .wielded_ranged()
-                    .and_then(|g| self.map.catalog().gun_stats(g.weapon));
+                let gun = self.wielded_ranged().and_then(|g| {
+                    let gun = self.map.catalog().gun_stats(g.weapon);
+                    gun.or_else(|| self.ups_gun(g.weapon))
+                });
                 if let Some(gun) = gun {
                     self.practice(
                         &gun.skill,

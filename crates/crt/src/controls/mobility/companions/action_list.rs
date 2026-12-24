@@ -25,4 +25,6 @@ pub(in crate::controls::mobility) const ACTIONS: &[&AnimalAction] = &[
     &robots::UNLOAD,
     &pets::ORDERS,
     &robots::DEACTIVATE,
+    &thrall::LOAD,
+    &thrall::SLAUGHTER,
 ];

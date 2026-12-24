@@ -10,7 +10,7 @@ pub(in crate::world) mod interior;
 mod ledge;
 pub(in crate::world) mod locks;
 mod logging;
-mod machines;
+pub(in crate::world) mod machines;
 mod marloss;
 mod payment;
 pub use payment::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};
@@ -56,4 +56,32 @@ pub(super) const JOBS: &[&Job] = &[
     &interior::PEEPHOLE,
     &interior::CURTAIN_PEEK,
     &interior::CURTAIN_TEAR,
+    &marloss::HARVEST,
+    &ledge::LEAP,
+    &ledge::CLIMB_DOWN,
+    &ledge::CLIMB_UP,
+    &ledge::PULL_UP,
+    &dig::DIG_PIT,
+    &dig::DIG_CHANNEL,
+    &dig::FILL_PIT,
+    &dig::COVER_PIT,
+    &dig::UNCOVER_PIT,
+    &dig::CLEAR_RUBBLE,
+    &dig::PICKAXE,
+    &dig::JACKHAMMER,
+    &super::settlement::fluid::fixtures::DRINK,
+    &super::settlement::fluid::fixtures::FILL,
+    &super::settlement::fluid::fixtures::ASSIGN,
+    &super::settlement::fluid::fixtures::UNASSIGN,
+    &machines::NANOFAB,
+    &machines::NANOFORGE,
+    &machines::VAT_START,
+    &machines::VAT_CANCEL,
+    &machines::VAT_TAKE,
+    &machines::EGG_SACK,
+    &machines::GENOME,
+    &hacking::HACK,
+    &hacking::SWIPE,
+    &hacking::PRESS_MASK,
+    &hacking::LOCK_DOORS,
 ];

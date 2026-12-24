@@ -13,6 +13,11 @@ use std::{
 pub(super) struct SpellClass {
     grants: BTreeMap<String, u8>,
     cancels: BTreeSet<String>,
+    // Shown in the question only, so the magic fingerprint stays the same.
+    #[serde(skip)]
+    name: String,
+    #[serde(skip)]
+    locked: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -24,7 +29,7 @@ struct RawClass {
 }
 
 impl SpellClass {
-    fn read(row: &Value, data: &Catalog) -> Result<Self> {
+    fn read(row: &Value, data: &Catalog, names: &BTreeMap<String, String>) -> Result<Self> {
         let raw = RawClass::deserialize(row)?;
         let mut grants = BTreeMap::new();
         let mut cancels = BTreeSet::new();
@@ -36,7 +41,10 @@ impl SpellClass {
                 "missing or duplicate class spell {id}"
             );
         }
+        let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
+        let mut locked = Vec::new();
         for id in raw.cancels {
+            locked.push(name(&id));
             ensure!(
                 !id.trim().is_empty()
                     && id.len() <= 256
@@ -45,7 +53,12 @@ impl SpellClass {
                 "invalid spell class cancellation"
             );
         }
-        Ok(Self { grants, cancels })
+        Ok(Self {
+            grants,
+            cancels,
+            name: optional::id(row).map(name)?,
+            locked,
+        })
     }
 }
 
@@ -59,10 +72,20 @@ impl Catalog {
         );
         let used: BTreeSet<_> = self.spells().filter_map(|s| s.lesson_class()).collect();
         let mut classes = BTreeMap::new();
-        for row in optional::load(&root.join("traits"), &optional::all(&["mutation"]))? {
+        let rows = optional::load(&root.join("traits"), &optional::all(&["mutation"]))?;
+        // A class may lock out traits of the base game as well as of the pack.
+        let names: BTreeMap<_, _> = rows
+            .iter()
+            .filter_map(|row| {
+                let name = &row["name"];
+                let name = name.as_str().or_else(|| name["str"].as_str())?;
+                Some((row["id"].as_str()?.to_owned(), name.to_owned()))
+            })
+            .collect();
+        for row in rows {
             let id = optional::id(&row)?;
             if used.contains(id) {
-                let class = SpellClass::read(&row, self)?;
+                let class = SpellClass::read(&row, self, &names)?;
                 ensure!(
                     classes.insert(id.to_owned(), class).is_none(),
                     "duplicate spell class {id}"
@@ -85,18 +108,32 @@ impl Catalog {
         Some(&self.magic.teachers.as_ref()?.get(class)?.cancels)
     }
 
+    /// The display name of a class, and of each trait that it locks out.
+    pub(crate) fn spell_class_names<'a>(&'a self, class: &str) -> Option<(&'a str, Vec<&'a str>)> {
+        let def = self.magic.teachers.as_ref()?.get(class)?;
+        let locked = def.locked.iter().map(String::as_str).collect();
+        Some((&def.name, locked))
+    }
+
+    /// Whether either class locks out the other.
+    pub(crate) fn spell_classes_oppose(&self, a: &str, b: &str) -> bool {
+        let cancels = |a: &str, b| self.spell_class_cancels(a).is_some_and(|c| c.contains(b));
+        cancels(a, b) || cancels(b, a)
+    }
+
     /// The menu and replay check the same class relationships. Replay must
     /// use the classes held at enrollment, before any later lesson grants.
     pub(crate) fn spell_class_allowed(
         &self,
         class: &str,
         knows: bool,
+        confirmed: bool,
         active: impl Fn(&str) -> bool,
     ) -> bool {
         let Some(cancels) = self.spell_class_cancels(class) else {
             return false;
         };
-        (knows || active(class) || cancels.is_empty())
+        (knows || confirmed || active(class) || cancels.is_empty())
             && !cancels.iter().any(|id| active(id))
             && !self.opposing_spell_classes(class).any(active)
     }

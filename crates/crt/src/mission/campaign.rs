@@ -775,6 +775,24 @@ impl Mission<'_> {
         self.campaign.iter().flat_map(|c| c.names.keys().copied())
     }
 
+    pub(crate) fn kind_of(&self, coord: RegionCoord) -> RegionKind {
+        self.campaign
+            .as_ref()
+            .map_or(RegionKind::Valley, |c| c.plan.kind(coord))
+    }
+
+    /// Whether a map that was read shows the region at `coord`.
+    pub(crate) fn map_shows(&self, coord: RegionCoord) -> bool {
+        let campaign = self.campaign.as_ref().filter(|c| !c.imported);
+        campaign.is_some_and(|c| {
+            let catalog = self.world.map().catalog();
+            self.world.charts().any(|chart| {
+                chart.covers([coord.x, coord.y])
+                    && c.plan.shows(catalog, c.maps, coord, &chart.terrain)
+            })
+        })
+    }
+
     pub fn neighbor_kind(&self, dir: Direction) -> Option<RegionKind> {
         Some(
             self.campaign

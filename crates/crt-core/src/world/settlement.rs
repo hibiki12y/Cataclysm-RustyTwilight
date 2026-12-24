@@ -13,7 +13,8 @@ mod crops;
 pub(in crate::world) mod cutting;
 pub(super) mod deployables;
 pub(super) mod examine;
-mod fluid;
+pub(in crate::world) mod fluid;
+pub(super) use fluid::NativeFluids;
 pub use fluid::{FluidOmt, FluidStats};
 mod fungal_terrain;
 mod grid;
@@ -42,8 +43,8 @@ use crate::{
 };
 pub use activities::BuildActivity;
 pub use construction::{
-    BuildReport, Piece, StairKind, StairReport, TakedownBlock, TakedownChange, TakedownFailure,
-    Takedowned,
+    BuildReport, Piece, RampKind, RampReport, StairKind, StairReport, TakedownBlock,
+    TakedownChange, TakedownFailure, Takedowned,
 };
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
@@ -428,6 +429,14 @@ impl<'a> World<'a> {
 
     pub(super) fn edit_site(&mut self, p: Point, cell: Cell<'a>) {
         self.set_site_tile(p, cell);
+        self.refresh_senses();
+    }
+
+    /// Change many tiles of the active floor and look around once.
+    pub(super) fn edit_sites(&mut self, cells: impl IntoIterator<Item = (Point, Cell<'a>)>) {
+        for (p, cell) in cells {
+            self.set_site_tile(p, cell);
+        }
         self.refresh_senses();
     }
 

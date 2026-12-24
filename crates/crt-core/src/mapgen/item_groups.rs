@@ -459,6 +459,12 @@ impl ItemGroups {
 
     /// Quest membership is independent of a loot draw. Traverse only the
     /// actual items, excluding packaging and zero-probability entries.
+    /// The names that start with `prefix`, in order.
+    pub(crate) fn names_starting(&self, prefix: &str) -> Vec<&str> {
+        let names = self.0.keys().map(String::as_str);
+        names.filter(|name| name.starts_with(prefix)).collect()
+    }
+
     pub(crate) fn members(&self, name: &str) -> Option<Vec<String>> {
         use std::collections::BTreeSet;
         let mut seen = BTreeSet::from([name]);

@@ -44,6 +44,11 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        action: "reveal_map",
+        wave: gates::W_ATLAS,
+        label: "Read",
+    },
+    Rule {
         action: "transform",
         wave: 2,
         label: "Transform",
@@ -152,6 +157,11 @@ const RULES: &[Rule] = &[
         action: combat_tools::PASSIVE_NOISE,
         wave: gates::COMBAT_TOOLS,
         label: "Make noise",
+    },
+    Rule {
+        action: "unfold_vehicle",
+        wave: gates::VEH_WORKSHOP,
+        label: "Unfold vehicle",
     },
     Rule {
         action: "deploy_furn",
@@ -317,6 +327,8 @@ pub enum UseDenial {
     Conjured,
     /// A part of a set that only its main piece switches.
     MainPiece,
+    /// Items that must be carried and are not.
+    MissingItems(Vec<String>),
     /// A carrier for a creature.
     Carrier(CarrierDenial),
     /// A drug or remedy tool refused before anything was spent.
@@ -332,6 +344,12 @@ pub enum UseDenial {
     Incompatible,
     /// Waiting until a `delayed_transform` item reaches its age (seconds left).
     NotReady(u32),
+    /// A map is read on the surface.
+    Underground,
+    /// Too dark to read.
+    TooDark,
+    /// This map showed all that it has.
+    NothingNew,
 }
 
 /// What a use did to the item.
@@ -455,6 +473,18 @@ impl<'a> World<'a> {
             | UseRule::Cauterize(_)
             | UseRule::DeployFurn { .. }
             | UseRule::DeployTent(_) => None,
+            UseRule::RevealMap(rule) => {
+                let kind = self.instance(id)?.kind;
+                Some(self.read_map(id, rule).map(|world| Used {
+                    world,
+                    report: UseReport {
+                        before: kind,
+                        after: kind,
+                        moves: 0,
+                        care: None,
+                    },
+                }))
+            }
             UseRule::FireweaponOff(rule) => self.fireweapon_off(id, rule),
             UseRule::FireweaponOn(rule) => self.fireweapon_on(id, rule),
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
@@ -519,6 +549,8 @@ impl<'a> World<'a> {
                     } else if action.action == carriers::CAPTURE {
                         // A carrier needs a square, so nothing is tried here.
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
+                    } else if action.action == "unfold_vehicle" {
+                        self.unfold_denial(item).err()
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(

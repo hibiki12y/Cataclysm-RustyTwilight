@@ -104,6 +104,8 @@ pub struct BnSave {
     /// The squares, notes and traps that the survivor remembered.
     #[serde(default, skip_serializing_if = "nearby::Memory::is_empty")]
     memory: nearby::Memory,
+    #[serde(default, skip_serializing_if = "super::vitamins::Vitamins::is_empty")]
+    vitamins: super::vitamins::Vitamins,
     turn: u32,
     name: String,
     position: Option<[i32; 3]>,
@@ -134,6 +136,8 @@ pub struct BnSave {
     nearby: Option<nearby::Nearby>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wiring: Option<super::settlement::Wiring>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fluids: Option<super::settlement::NativeFluids>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     floors: Option<Vec<nearby::Nearby>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -481,6 +485,7 @@ impl BnSave {
                 per_upgrade,
             })
         };
+        let raw_vitamins = vitamins::read(&root["player"])?;
         let raw_underwater = root["player"]
             .get("underwater")
             .and_then(Value::as_bool)
@@ -526,6 +531,11 @@ impl BnSave {
             addictions
         } else {
             Vec::new()
+        };
+        let vitamins = if wave.reaches(super::gates::SM_VITAMINS) {
+            raw_vitamins
+        } else {
+            Default::default()
         };
         let stat_growth = raw_stat_growth.filter(|_| wave.reaches(super::gates::SM_STAT_GROWTH));
         if climate.as_ref().is_some_and(|c| c.limited) {
@@ -713,6 +723,7 @@ impl BnSave {
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
+            vitamins,
             caged_animals: native_world.then_some(cages),
             carried_animals,
             native_pet_leashes: native_world,
@@ -752,6 +763,7 @@ impl BnSave {
             underwater,
             nearby: None,
             wiring: None,
+            fluids: None,
             floors: None,
             actors,
             missions,
@@ -1110,6 +1122,7 @@ impl BnSave {
         self.validate_floor_set()?;
         self.validate_extras()?;
         self.validate_wiring()?;
+        self.validate_fluids()?;
         if let Some(journal) = &self.missions {
             journal.validate(self)?;
         }
@@ -1200,6 +1213,10 @@ impl BnSave {
         );
         self.loot_zones.validate(self.in_wave(2))?;
         self.memory.validate(self)?;
+        ensure!(
+            self.vitamins.is_empty() || self.in_wave(super::gates::SM_VITAMINS),
+            "BN vitamins from a newer rule"
+        );
         ensure!(
             self.has_known_fields(),
             "BN fields need the rules of wave 1"
@@ -1626,6 +1643,7 @@ impl World<'_> {
         if !save.addictions.is_empty() {
             next.set_addictions(save.addictions.clone());
         }
+        next.import_vitamins(&save.vitamins);
         if let Some(growth) = &save.stat_growth {
             if let Some(training) = next.training.as_mut() {
                 training.stat_growth = Some(growth.clone());

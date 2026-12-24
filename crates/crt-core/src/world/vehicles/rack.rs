@@ -270,6 +270,8 @@ impl World<'_> {
     fn candidate_rackable(&self, carrier: &Vehicle, cand: &Vehicle) -> bool {
         if cand.id == carrier.id
             || cand.zone != carrier.zone
+            || self.conjured_vehicle(cand.id)
+            || self.conjured_vehicle(carrier.id)
             || cand.folded_item.is_some()
             || cand.systems.racked.is_some()
             || !self.racked_vehicles(cand.id).is_empty()

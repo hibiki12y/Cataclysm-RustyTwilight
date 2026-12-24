@@ -9,7 +9,9 @@ use crt_core::{
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
-    controls::{extraction, messages::ERASE, Notice, PanelMenu, Session},
+    controls::{
+        extraction, messages::ERASE, HomesteadInput, HomesteadReport, Notice, PanelMenu, Session,
+    },
     messages::Message,
     mission::Mission,
 };
@@ -62,6 +64,13 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
     }
     if fresh {
         news.extend(reports(game));
+    }
+    // A trap that goes off while another is laid ends that work at once.
+    let laid = |r: &HomesteadReport| r.input == HomesteadInput::Deploy && !r.completed;
+    if !passed && fresh && game.homestead_report().is_some_and(laid) {
+        news.extend(both(Tone::Warn, |view| {
+            view.trap_feedback(game, Place::Log)
+        }));
     }
     if passed {
         // Only the line of the outcome names lost health on its own.

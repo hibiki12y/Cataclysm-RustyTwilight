@@ -73,6 +73,10 @@ impl World<'_> {
     ) -> Result<VehicleReport> {
         use VehicleWork::*;
         ensure!(!self.grabbed(), "break the grab first");
+        ensure!(
+            !self.conjured_vehicle(id),
+            "a conjured vehicle cannot be worked on"
+        );
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         ensure!(
             self.hp > 0
@@ -120,6 +124,9 @@ impl World<'_> {
                 .checked_mul(MOVES_PER_TURN)
                 .context("work time overflow")?,
         };
+        if !matches!(work, Repair(_)) {
+            self.ensure_jacked(&v, name)?;
+        }
         let at = v.position(offset).context("part outside map")?;
         ensure!(self.can_access_items(at), "mount out of reach");
         let mut requirements = recipes.resolve(rule)?;

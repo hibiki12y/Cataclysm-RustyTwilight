@@ -31,6 +31,8 @@ mod hygiene;
 mod implants;
 #[path = "../magic.rs"]
 mod magic;
+#[path = "../marloss.rs"]
+mod marloss;
 #[path = "../mobility.rs"]
 mod mobility;
 #[path = "../mod_options.rs"]
@@ -63,6 +65,8 @@ mod spell_effects;
 mod spell_progression;
 #[path = "../spell_rules.rs"]
 mod spell_rules;
+#[path = "../spell_world.rs"]
+mod spell_world;
 #[path = "../stat_growth.rs"]
 mod stat_growth;
 #[path = "../thermal.rs"]
@@ -75,3 +79,5 @@ mod trait_symptoms;
 mod translocation;
 #[path = "../treatment.rs"]
 mod treatment;
+#[path = "../vitamins.rs"]
+mod vitamins;

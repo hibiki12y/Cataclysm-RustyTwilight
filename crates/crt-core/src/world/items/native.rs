@@ -131,6 +131,11 @@ impl World<'_> {
         self.items.native.get(id)
     }
 
+    /// The DNA of a genome workstation is a liquid that keeps its specimen.
+    pub(in crate::world) fn genome_dna(&self, kind: Item) -> bool {
+        self.in_wave(crate::world::gates::W_MACHINES) && self.item_id(kind) == "dna"
+    }
+
     /// How much damage fire has done to this item.
     pub fn burnt(&self, id: u64) -> u32 {
         self.item_state(id).map_or(0, |state| state.burnt)
@@ -370,7 +375,7 @@ impl World<'_> {
         let running = state.running;
         change(&mut state);
         ensure!(
-            !loose || state.only_taint(),
+            !loose || state.only_taint() || self.genome_dna(kind),
             "a loose liquid has no state of its own"
         );
         ensure!(state.running == running, "only a use switches a tool");

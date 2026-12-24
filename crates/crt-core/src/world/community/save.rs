@@ -293,9 +293,9 @@ impl World<'_> {
             community,
             self.elapsed_moves,
             &starting_factions,
-            self.training(),
-            initial,
+            [initial, self.training()],
             self.map.catalog(),
+            self.in_wave(super::super::gates::NPC_CLASS_LESSON),
         )?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())

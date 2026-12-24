@@ -188,7 +188,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::SetTransformed(set) => Some(&set.change),
         UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
         UseRule::Heal(_) | UseRule::Cauterize(_) => None,
-        UseRule::Unpack(_) | UseRule::AmmoBelt(_) => None,
+        UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => None,
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
         UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
         UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
@@ -533,6 +533,20 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
                 format!("You need a tool with {}.", names(Language::En)),
             )
         }
+        UseDenial::MissingItems(missing) => {
+            let names = missing
+                .iter()
+                .map(|id| {
+                    let def = world.map().catalog().item_definition(id);
+                    def.map_or(id.as_str(), |def| language.item_name(def))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!("가지고 있어야 합니다: {names}"),
+                format!("You need to carry: {names}."),
+            )
+        }
         UseDenial::Equipped => (
             "바뀐 물품은 그대로 장비할 수 없습니다. 먼저 벗거나 내려놓으세요.".to_owned(),
             "The result cannot stay equipped. Take it off or stow it first.".to_owned(),
@@ -575,6 +589,18 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::NoPartHelped => (
             "이 물품이 도움이 될 부위가 없습니다.".to_owned(),
             "No limb would benefit from it.".to_owned(),
+        ),
+        UseDenial::Underground => (
+            "지상에 올라가서 읽으세요.".to_owned(),
+            format!("You should read your {item} when you get to the surface."),
+        ),
+        UseDenial::TooDark => (
+            "너무 어두워 읽을 수 없습니다.".to_owned(),
+            "It's too dark to read.".to_owned(),
+        ),
+        UseDenial::NothingNew => (
+            format!("{item}에는 새로운 것이 없습니다."),
+            format!("There isn't anything new on the {item}."),
         ),
         UseDenial::NotReady(seconds) => (
             format!("{seconds}초 남았습니다."),
@@ -661,6 +687,9 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         }
         _ => {}
     }
+    if let UseRule::RevealMap(map) = &action.rule {
+        return Message::new(Tone::Good, map_read(&map.message), &map.message);
+    }
     let (before, after) = (name(world, report.before), name(world, report.after));
     if action.action == "CONTACTS" {
         let korean = format!("{before}: 눈에 끼웠습니다.");
@@ -676,6 +705,74 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         None => format!("{before} → {after}"),
     };
     Message::new(Tone::Good, &korean, &english)
+}
+
+/// The messages of BN's maps in Korean. A map of a mod has the plain sentence.
+fn map_read(message: &str) -> &'static str {
+    const KOREAN: &[(&str, &str)] = &[
+        (
+            "You add the hidden stations to your map",
+            "숨겨진 역을 지도에 표시했습니다.",
+        ),
+        (
+            "You add the regional transportation systems to your map.",
+            "지역 교통 시설을 지도에 표시했습니다.",
+        ),
+        (
+            "You add roads and facilities to your map.",
+            "도로와 군사 시설을 지도에 표시했습니다.",
+        ),
+        (
+            "You add roads and possible supply points to your map.",
+            "도로와 보급 후보지를 지도에 표시했습니다.",
+        ),
+        (
+            "You add roads and points of interest to your map.",
+            "도로와 주요 장소를 지도에 표시했습니다.",
+        ),
+        (
+            "You add subway lines and underground stations to your map.",
+            "지하철 노선과 지하 역을 지도에 표시했습니다.",
+        ),
+        (
+            "You add the local sewer systems to your map.",
+            "인근 하수도를 지도에 표시했습니다.",
+        ),
+        (
+            "You mark potential entry points and underground routes in the margins of your map.",
+            "동굴 입구와 지하 통로를 지도 여백에 표시했습니다.",
+        ),
+        (
+            "You add trails and trailheads to your map.",
+            "산길과 산길 입구를 지도에 표시했습니다.",
+        ),
+        (
+            "You add roads and tourist attractions to your map.",
+            "도로와 관광 명소를 지도에 표시했습니다.",
+        ),
+        (
+            "You add roads and restaurants to your map.",
+            "도로와 음식점을 지도에 표시했습니다.",
+        ),
+        (
+            "You add local waterways and notable features on the shore to your map.",
+            "인근 물길과 물가의 명소를 지도에 표시했습니다.",
+        ),
+        (
+            "You add roads and abandoned buildings to your map.",
+            "도로와 버려진 건물을 지도에 표시했습니다.",
+        ),
+        (
+            "You add terrain and roads to your map.",
+            "지형과 도로를 지도에 표시했습니다.",
+        ),
+        (
+            "You add refugee centers, evac shelters, and connecting roads to your map.",
+            "피난민 센터, 대피소와 연결 도로를 지도에 표시했습니다.",
+        ),
+    ];
+    let known = KOREAN.iter().find(|row| row.0 == message);
+    known.map_or("새 지역을 지도에 표시했습니다.", |row| row.1)
 }
 
 /// What a remedy did to the body part.

@@ -5,8 +5,8 @@ starts from the fresh save and waits to the same midnights instead. The
 survivor would die of thirst on the way, which BN's test never met, so the
 needs in the CRT checkpoint are reset before each day.
 
-The import does not carry BN's baby_timer: CRT dates each animal from its
-import. That is BN's own date for the fresh save and for newly placed young.
+The import carries BN's baby_timer. A date that has passed becomes due at the
+import, and an animal without one is dated from its import, as in BN.
 """
 
 import json
@@ -134,7 +134,16 @@ def verify(stage):
     stage.play("dated", ["--load", stage.name], ".")
     start = source["turn"]
     wanted = sorted(
-        start + DAYS[m["id"]] * DAY for m in stage.report["monsters"] if m["id"] in DAYS
+        start + DAYS[m["typeid"]] * DAY
+        if m["baby_timer"] is None
+        else max(start, m["baby_timer"])
+        for m in source["active_monsters"]
+        if m["typeid"] in DAYS
+    )
+    # Young that BN still keeps as spawn points come after the placed animals.
+    young = stage.report["monsters"][len(source["active_monsters"]) :]
+    wanted = sorted(
+        wanted + [start + DAYS[m["id"]] * DAY for m in young if m["id"] in DAYS]
     )
     actual = dates(world_of(stage.slot.with_name("dated")), start)
     check(actual == wanted, f"{stage.name} CRT dates {actual}")
@@ -183,7 +192,10 @@ def wait_until(run, report, start, turn):
             report["elapsed_moves"] > before and report["hp"] == 100,
             "the wait stopped",
         )
-    return run.play("waited", ["--load", "waited"], ".")
+    # A hungry animal can eat an egg in its next turn, so keep this moment too.
+    arrived = run.play("arrived", ["--load", "waited"], "")
+    run.play("waited", ["--load", "waited"], ".")
+    return arrived
 
 
 def resume(run):
@@ -218,6 +230,7 @@ def resume(run):
             for m in report["monsters"]
             if m["id"] == "mon_chicken" and m["robot"]["friendly"]
         ]
+        world = world_of(run.folder / "arrived")
         friendly = world["features"]["breeding"]["friendly_eggs"]
         check(
             [
@@ -230,6 +243,6 @@ def resume(run):
         )
         run.say("Verified the eggs of the hens at BN's midnight")
     check(
-        run.play("again", ["--load", "waited"], "") == report,
+        run.play("again", ["--load", "arrived"], "") == report,
         "the waited world changed on reload",
     )

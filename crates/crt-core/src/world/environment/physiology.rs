@@ -204,6 +204,12 @@ impl World<'_> {
         }
     }
 
+    /// Protection of the mouth and the eyes, and whether a suit is gas proof.
+    pub(super) fn breathing_guard(&self) -> (u16, u16, bool) {
+        let gear = self.climate_gear();
+        (gear.mouth, gear.eyes, gear.gas_proof)
+    }
+
     /// Use the same protection for the report, the weather panel and the next breath.
     pub fn environmental_protection(&self) -> Option<EnvironmentalProtection> {
         self.fungal_infections_enabled().then(|| {

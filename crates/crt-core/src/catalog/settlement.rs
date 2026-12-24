@@ -169,6 +169,9 @@ pub struct Bash {
     /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
     #[serde(skip)]
     pub(crate) fail_volume: Option<u8>,
+    /// BN `bash.explosive`, the strength of the blast that follows a break.
+    #[serde(skip)]
+    pub(crate) explosive: u16,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -228,6 +231,7 @@ impl Bash {
             fail_volume: v["sound_fail_vol"]
                 .as_str()
                 .and_then(|text| text.split_whitespace().next()?.parse().ok()),
+            explosive: force("explosive").unwrap_or(0),
         })
     }
 }
@@ -256,6 +260,8 @@ pub(super) struct Source {
     pub(super) nail_pull_result: Option<Value>,
     pub(super) nail_pull_items: Option<Value>,
     harvest_by_season: Option<Vec<Value>>,
+    fill_result: Option<String>,
+    fill_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -264,6 +270,10 @@ pub struct SiteRules {
     /// Bound by the opt-in trap effects hash, separately from the site rules.
     #[serde(skip)]
     pub(crate) tank_ml: Option<u32>,
+    /// A plumbed fixture, machine or rain collector. Like `tank_ml`, outside
+    /// the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) fluid: Option<Box<super::fluid::FluidRule>>,
     pub required_strength: Option<u16>,
     pub device: Option<Device>,
     pub bash: Option<Bash>,
@@ -326,6 +336,9 @@ pub struct SiteRules {
     /// BN `harvest_by_season`. Bound by `Catalog::forage_hash`.
     #[serde(skip)]
     pub(crate) harvest: super::forage::Seasons,
+    /// Digging and filling.
+    #[serde(skip)]
+    pub(crate) earth: super::earth::Earth,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -432,6 +445,8 @@ impl SiteRules {
 
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
+        self.earth
+            .read_fill(s.fill_result.as_deref(), s.fill_minutes);
         if let Some(tools) = &s.crafting_pseudo_item {
             let list = tools
                 .as_array()
@@ -444,6 +459,7 @@ impl SiteRules {
         // BN resets the blocks on every record.
         self.cuts = Cuts::read(s.hacksaw.as_ref(), s.boltcut.as_ref(), s.oxytorch.as_ref());
         if let Some(grid) = &s.fluid_grid {
+            self.fluid = super::fluid::FluidRule::read(grid).map(Box::new);
             self.tank_ml = (grid["role"] == "tank"
                 && grid["allow_input"] == true
                 && grid["allow_output"] == true

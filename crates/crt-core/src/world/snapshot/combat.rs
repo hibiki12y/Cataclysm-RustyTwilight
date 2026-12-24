@@ -836,6 +836,9 @@ pub(super) fn validate_ranged(
                     "invalid laser projectile"
                 );
                 gun.powered_shot()
+            } else if w.fires_power(burst.weapon, &gun) {
+                ensure!(load.weapon == ammo, "invalid laser projectile");
+                gun.powered_shot()
             } else {
                 data.configured_shot(&gun, ammo, 8)
                     .context("invalid burst ammo")?
@@ -843,13 +846,18 @@ pub(super) fn validate_ranged(
             // A dry magazine, lethal blast or firing fault can end a burst.
             // The mode can change for free after firing, so check the mode
             // stored in this report independently of the current selection.
+            // A UPS can end a burst before the rounds do.
+            let dry = w.ups_drain(burst.weapon) > 0 && w.gun_power_short();
             let spent = if gun.reload_and_shoot {
                 burst.fired == 1
+            } else if w.fires_power(burst.weapon, &gun) {
+                burst.fired == burst.requested || dry || w.hp == 0
             } else {
                 load.ammo.map_or(true, |round| round == ammo)
                     && burst.fired <= load.capacity.saturating_sub(load.rounds) / gun.ammo_to_fire
                     && (burst.fired == burst.requested
                         || load.rounds < gun.ammo_to_fire
+                        || dry
                         || state.gun_event.is_some_and(|event| event.failure.is_some())
                         || w.hp == 0)
             };

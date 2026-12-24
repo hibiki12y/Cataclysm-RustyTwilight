@@ -6,6 +6,7 @@ mod reveal;
 pub(super) mod roads;
 
 pub use bridges::BridgePart;
+pub use reveal::{any_target, OterMatch, TerrainTarget};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
