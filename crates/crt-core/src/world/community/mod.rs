@@ -76,6 +76,8 @@ mod supply;
 mod survival;
 pub use survival::{Deed, ResidentDeed};
 mod talk;
+pub(in crate::world) use talk::SourceMissions;
+pub use talk::{dialogue_mission_gaps, SourceMission};
 pub use talk::{TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};

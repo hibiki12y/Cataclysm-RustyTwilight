@@ -25,6 +25,8 @@ mod conditions;
 mod effects;
 mod papers;
 mod progress;
+pub(in crate::world) use progress::SourceMissions;
+pub use progress::{dialogue_mission_gaps, SourceMission};
 mod risk;
 mod topics;
 mod variables;

@@ -30,4 +30,5 @@ subsystems! {
     haul: super::items::Haul,
     diet: super::consumption::history::History,
     smoke: super::consumption::Smoke,
+    source_missions: super::community::SourceMissions,
 }

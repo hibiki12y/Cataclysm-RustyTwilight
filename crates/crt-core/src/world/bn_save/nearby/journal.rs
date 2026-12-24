@@ -874,6 +874,10 @@ impl Journal {
     }
 
     /// BN counts some residents of old saves as allies by what they do.
+    pub(in crate::world) fn has_dialogue_vars(&self, id: i32) -> bool {
+        self.npc_dialogue.contains_key(&id)
+    }
+
     pub(in crate::world) fn legacy_ally(&self, id: i32) -> bool {
         self.contacts.get(&id).is_some_and(|c| c.legacy_ally)
     }
