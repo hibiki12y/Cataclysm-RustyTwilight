@@ -100,7 +100,11 @@ fn the_rejection_hurts_and_ends_the_colors() {
     say(&mut w, "Black out.");
     assert!(w.has_mutation("MARLOSS_AVOID"));
     assert!(!w.has_mutation("MARLOSS_BLUE"));
-    assert!(w.pain() >= 130, "{}", w.pain());
+    assert!(
+        w.injuries().expect("injuries").pain() >= 130,
+        "{}",
+        w.injuries().expect("injuries").pain()
+    );
     assert!(w.hp() < hp);
 }
 
@@ -111,9 +115,9 @@ fn an_older_campaign_is_not_force_fed() {
     for reply in ["Uh, sure?", "Black out."] {
         let mut w = start(old, &["MARLOSS"]);
         w.interact_npc(ID, NpcAction::Open).unwrap();
-        let (hp, pain) = (w.hp(), w.pain());
+        let (hp, pain) = (w.hp(), w.injuries().expect("injuries").pain());
         say(&mut w, reply);
-        assert_eq!((w.hp(), w.pain()), (hp, pain));
+        assert_eq!((w.hp(), w.injuries().expect("injuries").pain()), (hp, pain));
         assert!(w.has_mutation("MARLOSS") && !w.has_mutation("MARLOSS_AVOID"));
         assert!(w.addictions().map_or(true, |a| a.is_empty()));
         state(&w);
