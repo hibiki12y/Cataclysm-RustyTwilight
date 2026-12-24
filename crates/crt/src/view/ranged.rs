@@ -1,6 +1,7 @@
 //! Aiming reuses the normal local map. The preview shows the engine's
 //! trajectory up to the first obstacle and never advances the simulation.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use crt_core::{
@@ -52,6 +53,12 @@ impl Sight {
                 || matches!(self.line.stop, Some(ShotStop::Corner { walls, .. }) if walls.contains(&point))
         }) {
             Some((DANGER, '×'))
+        } else if self
+            .preview
+            .as_ref()
+            .is_ok_and(|p| p.cover_at == Some(point))
+        {
+            Some((AMBER, '•'))
         } else if self.path.contains(&point) {
             Some((WATER, '•'))
         } else {
@@ -313,63 +320,130 @@ impl View {
         ))
     }
 
-    pub(super) fn projectile_message(&self, game: &Mission, thrown: bool) -> &'static str {
+    /// What the shot broke or went through, if the survivor sees it.
+    fn cover_message(&self, game: &Mission, thrown: bool) -> Option<String> {
+        use crt_core::CoverEffect::*;
+        let hit = game.world.ranged_report()?.cover.as_ref()?;
+        if game.world.senses_enabled() && !game.world.can_see(hit.at) {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        let name = match hit.id.as_str() {
+            "t_window" | "t_window_domestic" => tr("창문", "window"),
+            "t_door_c" => tr("문", "door"),
+            "t_wall" => tr("벽", "wall"),
+            "f_table" => tr("탁자", "table"),
+            "f_bookcase" => tr("책장", "bookcase"),
+            _ => game.world.cover_name(hit)?,
+        };
+        let (ko, en) = if thrown {
+            ("던진 물건이", "The throw")
+        } else {
+            ("탄이", "The shot")
+        };
+        let (ko, en) = match hit.effect {
+            Struck => (
+                format!("{ko} {name}에 맞았습니다."),
+                format!("{en} strikes the {name}."),
+            ),
+            Stopped => (
+                format!("{ko} {name}에 막혔습니다."),
+                format!("{en} is stopped by the {name}."),
+            ),
+            Pierced => (
+                format!("{ko} {name} 뒤로 관통했습니다."),
+                format!("{en} punches through the {name}."),
+            ),
+            Broken if thrown => (
+                format!("던진 물건에 부서졌습니다: {name}"),
+                format!("{en} breaks the {name}."),
+            ),
+            Broken => (
+                format!("탄에 부서졌습니다: {name}"),
+                format!("{en} breaks the {name}."),
+            ),
+        };
+        Some(self.language.text(&ko, &en).to_owned())
+    }
+
+    pub(super) fn projectile_message(&self, game: &Mission, thrown: bool) -> Cow<'static, str> {
+        self.fixed_message(game, thrown)
+            .map_or_else(|text| text, Cow::Borrowed)
+    }
+
+    /// `Err` carries the news of cover, which has a name in it.
+    fn fixed_message(
+        &self,
+        game: &Mission,
+        thrown: bool,
+    ) -> Result<&'static str, Cow<'static, str>> {
         let tr = |ko, en| self.language.text(ko, en);
         if let Some(event) = game.world.gun_event() {
             use crt_core::GunFailure::*;
             match event.failure {
                 Some(SpentChamber) => {
-                    return tr(
+                    return Ok(tr(
                         "탄피가 걸려 연사가 멈췄습니다.",
                         "Burst stopped. Spent casing.",
-                    )
+                    ))
                 }
                 Some(Fouled) => {
-                    return if game
-                        .world
-                        .gun_condition(event.weapon)
-                        .is_some_and(|state| state.dirt > 7800)
-                    {
-                        tr("오염으로 불발. 재장전하세요.", "Fouled. Unload and reload.")
-                    } else {
-                        tr("오염으로 불발. 다시 발사하세요.", "Fouled. Try again.")
-                    }
+                    return Ok(
+                        if game
+                            .world
+                            .gun_condition(event.weapon)
+                            .is_some_and(|state| state.dirt > 7800)
+                        {
+                            tr("오염으로 불발. 재장전하세요.", "Fouled. Unload and reload.")
+                        } else {
+                            tr("오염으로 불발. 다시 발사하세요.", "Fouled. Try again.")
+                        },
+                    )
                 }
                 Some(Underwater) => {
-                    return tr(
+                    return Ok(tr(
                         "수중 불발. 방수 장치가 필요합니다.",
                         "Wet misfire. Fit seals.",
-                    )
+                    ))
                 }
                 Some(Mechanical) => {
-                    return tr(
+                    return Ok(tr(
                         "총기 작동 불량. 다시 발사하세요.",
                         "Malfunction. Try again.",
-                    )
+                    ))
                 }
                 Some(Recycled) => {
-                    return tr("재생탄 불발. 다시 발사하세요.", "Reloaded round misfired.")
+                    return Ok(tr(
+                        "재생탄 불발. 다시 발사하세요.",
+                        "Reloaded round misfired.",
+                    ))
                 }
                 None if event.attachment.is_some_and(|part| part.destroyed) => {
-                    return tr(
+                    return Ok(tr(
                         "발사 중 부착물이 파괴됐습니다.",
                         "Attachment destroyed while firing.",
-                    )
+                    ))
                 }
                 None if event.attachment.is_some() => {
-                    return tr(
+                    return Ok(tr(
                         "발사 중 부착물이 손상됐습니다.",
                         "Attachment damaged while firing.",
-                    )
+                    ))
                 }
                 None if event.accuracy_lost && event.damage == 1 => {
-                    return tr("정밀 조정이 풀렸습니다.", "The fine adjustment is lost.")
+                    return Ok(tr(
+                        "정밀 조정이 풀렸습니다.",
+                        "The fine adjustment is lost.",
+                    ))
                 }
                 None if event.damage > 0 => {
-                    return tr("발사 중 총기가 손상됐습니다.", "Gun damaged while firing.")
+                    return Ok(tr(
+                        "발사 중 총기가 손상됐습니다.",
+                        "Gun damaged while firing.",
+                    ))
                 }
                 None if event.cycled => {
-                    return tr("탄피를 빼고 발사했습니다.", "Cycled and fired.")
+                    return Ok(tr("탄피를 빼고 발사했습니다.", "Cycled and fired."))
                 }
                 None => {}
             }
@@ -381,8 +455,19 @@ impl View {
             .flat_map(|log| &log.attacks);
         let attacks = shooters(attacks, game.world.faction_fights());
         let grazed = game.world.ranged_report().is_some_and(|r| r.grazed);
-        let (ko, en) = result_text(attacks, game.world.grades_shots(), grazed, thrown);
-        tr(ko, en)
+        let graded = game.world.grades_shots();
+        let attacks: Vec<_> = attacks.collect();
+        // The news of cover comes before a miss, not before a hit.
+        let struck = attacks.iter().any(|a| {
+            a.source == AttackSource::Projectile
+                && (!graded || a.attacker == Combatant::Player && a.spell.is_none())
+                && matches!(a.result, HitResult::Hit | HitResult::Critical)
+        });
+        if let Some(text) = self.cover_message(game, thrown).filter(|_| !struck) {
+            return Err(Cow::Owned(text));
+        }
+        let (ko, en) = result_text(attacks.into_iter(), graded, grazed, thrown);
+        Ok(tr(ko, en))
     }
 
     pub(super) fn ranged_supplies(&self, game: &Mission, nearby: usize, cols: u16) -> String {
@@ -665,6 +750,11 @@ impl View {
                 let at = |ko, en, point: Point| {
                     label(&format!("{} {},{}", tr(ko, en), point.x, point.y))
                 };
+                let cover = preview.cover_at.filter(|&point| {
+                    preview.blocked_at.is_none()
+                        && !matches!(sight.line.stop, Some(ShotStop::Corner { .. }))
+                        && (!world.senses_enabled() || world.can_see(point))
+                });
                 rows.push(if let Some(meets) = sight.line.meets {
                     let row = if meets.resident {
                         at("! 사선에 주민", "! Resident", meets.at)
@@ -672,6 +762,8 @@ impl View {
                         at("! 사선에 생물", "! In the way", meets.at)
                     };
                     self.paint(AMBER, row)
+                } else if let Some(point) = cover {
+                    self.paint(AMBER, at("엄폐물", "Cover", point))
                 } else {
                     match sight.line.stop {
                         Some(ShotStop::Corner { behind, .. }) => {

@@ -259,6 +259,7 @@ impl Slot {
             "modes",
             "shot",
             "explosion",
+            "drop",
         ] {
             if let Some(value) = record.get(key) {
                 slot[key] = value.clone();
@@ -379,7 +380,11 @@ impl Items {
                         primitive: def.flags.contains("PRIMITIVE_RANGED_WEAPON"),
                         non_fouling: def.flags.contains("NON_FOULING"),
                         waterproof: def.flags.contains("WATERPROOF_GUN"),
-                        effects: super::FiringEffects::from_tags(&slot.effects),
+                        effects: {
+                            let mut effects = super::FiringEffects::from_tags(&slot.effects);
+                            effects.flight.no_recovery |= def.flags.contains("NO_RECOVER_AMMO");
+                            effects
+                        },
                     },
                     wear_dispersion: rules.wear_dispersion.unwrap_or(30),
                     wear_level: 0,
@@ -411,7 +416,12 @@ impl Items {
                         } else {
                             loudness
                         },
-                        effects: super::FiringEffects::from_tags(&slot.effects),
+                        effects: {
+                            let mut effects = super::FiringEffects::from_tags(&slot.effects);
+                            effects.flight.leaves_item =
+                                data["drop"].as_str().is_some_and(|id| id != "null");
+                            effects
+                        },
                         ammo_type: ammo_type.to_owned(),
                         default_for_type: rules.default_ammo.get(ammo_type) == Some(&def.id),
                         dont_recover_one_in,

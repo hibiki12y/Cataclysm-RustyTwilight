@@ -10,10 +10,10 @@ use super::{DamageType, DamageUnit};
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(super) struct Impact {
     pub(super) kind: DamageType,
-    amount: f32,
-    penetration: f32,
-    armor_multiplier: f32,
-    damage_multiplier: f32,
+    pub(super) amount: f32,
+    pub(super) penetration: f32,
+    pub(super) armor_multiplier: f32,
+    pub(super) damage_multiplier: f32,
 }
 
 impl Impact {

@@ -113,6 +113,9 @@ impl World<'_> {
     /// shuts such a window from outside, and smashing it is the way in.
     /// Earlier rules take each block whole.
     pub(in crate::world) fn bash_rule<'s>(&self, site: &'s SiteRules) -> Option<&'s Bash> {
+        if self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            return site.whole.bash.as_ref();
+        }
         site.whole_bash
             .as_ref()
             .filter(|_| self.in_wave(gates::W_LOCKS))

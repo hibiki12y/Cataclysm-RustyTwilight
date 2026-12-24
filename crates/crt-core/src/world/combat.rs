@@ -4,6 +4,8 @@ mod armor;
 mod brittle;
 mod contact;
 mod cover;
+pub(in crate::world) use cover::{line_beyond, Passed, Reach};
+pub use cover::{CoverEffect, CoverHit, CoverKind};
 mod fling;
 mod ignition;
 mod knockback;

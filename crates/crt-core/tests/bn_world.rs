@@ -31,6 +31,13 @@ fn data() -> &'static Catalog {
 #[path = "common/older.rs"]
 mod older;
 use older::rewind;
+
+/// The import as 0.209.0 wrote it, before shots passed cover.
+fn before_cover(s: &BnSave) -> BnSave {
+    let mut import = serde_json::to_value(s).unwrap();
+    rewind(&mut import, "0.209.0");
+    serde_json::from_value(import).unwrap()
+}
 #[path = "bn_world/boarding.rs"]
 mod boarding;
 #[path = "bn_world/evolution.rs"]

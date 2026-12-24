@@ -99,25 +99,35 @@ impl World<'_> {
 
     /// What the survivor can see of the way to `target`.
     pub fn shot_line(&self, target: Point) -> ShotLine {
-        let path = self.projectile_path(target);
+        let cover = self.in_wave(crate::gates::COMBAT_COVER_DAMAGE);
+        let path = self.shot_path(target);
         let seen = |p: Point| !self.senses_enabled() || self.can_see(p);
         let mut line = ShotLine {
             reach: path.clone(),
             ..ShotLine::default()
         };
+        // The first closed corner on the way. From the cover rules on the
+        // shot can go on behind it, so the line does not end there.
+        let mut before = self.player;
+        let corner = path.iter().find_map(|&p| {
+            let from = std::mem::replace(&mut before, p);
+            Some((p, self.vehicle_corner(from, p)?))
+        });
         if let Some(&last) = path.last() {
-            let before = path.iter().rev().nth(1).copied().unwrap_or(self.player);
-            if let Some(walls) = self.vehicle_corner(before, last) {
-                line.reach.pop();
+            if let Some((behind, walls)) = corner {
+                if !cover {
+                    line.reach.pop();
+                }
                 line.stop = Some(if walls.iter().all(|&p| seen(p)) {
-                    ShotStop::Corner {
-                        walls,
-                        behind: last,
-                    }
+                    ShotStop::Corner { walls, behind }
                 } else {
                     ShotStop::Hidden
                 });
-            } else if self.obstacle(last) {
+            } else if if cover {
+                self.shot_wall_for_sure(last)
+            } else {
+                self.obstacle(last)
+            } {
                 line.stop = Some(if seen(last) {
                     ShotStop::Obstacle(last)
                 } else {
@@ -1011,9 +1021,11 @@ mod tests {
             assert!(w.vehicle_corner(from, to).is_some(), "{from:?}");
         }
         assert_eq!(w.projectile_path(at(8, 16)), [at(7, 17), at(8, 16)]);
-        assert_eq!(w.blocked_at(at(8, 16)), Some(at(8, 16)));
+        // From the cover rules on a wall of the corner is shot and what is
+        // left flies on, so nothing blocks for sure and the line goes on.
+        assert_eq!(w.blocked_at(at(8, 16)), None);
         let line = w.shot_line(at(8, 16));
-        assert_eq!(line.reach, [at(7, 17)]);
+        assert_eq!(line.reach, [at(7, 17), at(8, 16)]);
         assert!(matches!(line.stop, Some(ShotStop::Corner { .. })));
 
         for wave in earlier() {
@@ -1106,6 +1118,91 @@ mod tests {
         assert_eq!(shot.result, HitResult::Miss);
         let saved = save(&w);
         assert_eq!(save(&load(start(), &saved).unwrap()), saved);
+    }
+
+    /// From the cover rules on a resident does not end a round: it goes on
+    /// with what their body let through (creature.cpp). Stand a hulk behind
+    /// a resident and fire past them with many seeds, as the survivor at open
+    /// ground and as a turret at the hulk, until one round hits both. A body
+    /// also shortens the reach, so the survivor aims past the hulk.
+    #[test]
+    fn a_round_goes_through_a_resident_and_hits_behind() {
+        let zombie = Combatant::Monster("mon_zombie_hulk".into());
+        let both = |w: &World<'_>| {
+            let hits: Vec<_> = attacks(w)
+                .into_iter()
+                .filter(|a| matches!(a.result, HitResult::Hit | HitResult::Critical))
+                .map(|a| a.defender)
+                .collect();
+            hits == [Combatant::Resident(1), zombie.clone()]
+        };
+        let line = |home, resident, behind| {
+            let mut w = field(Some(Wave::CURRENT), home, 9);
+            w.spawn_npc(BROKER, at(20, 20)).unwrap();
+            w.npc_mut(1).position = resident;
+            w.spawn_monster(behind, "mon_zombie_hulk").unwrap();
+            w
+        };
+        let survivor = (0..80).any(|seed| {
+            // Arm before placing the creatures so the hulk does not move or
+            // smash the survivor back while picking up and loading the gun.
+            let mut w = armed(field(Some(Wave::CURRENT), at(4, 10), 9));
+            w.spawn_npc(BROKER, at(20, 20)).unwrap();
+            w.npc_mut(1).position = at(5, 10);
+            w.spawn_monster(at(6, 10), "mon_zombie_hulk").unwrap();
+            w.seed_combat(seed);
+            w.apply(Action::Shoot(at(8, 10)));
+            both(&w)
+        });
+        assert!(survivor, "no round of the survivor passed the resident");
+        let turret = (0..80).any(|seed| {
+            let mut w = line(at(1, 1), at(6, 10), at(8, 10));
+            w.spawn_monster(at(4, 10), TURRET).unwrap();
+            w.seed_combat(seed);
+            let gun = &data().0.monster_guns().unwrap().for_kind(TURRET)[0];
+            let round = gun.rounds.iter().find(|r| r.id == "9mmfmj").unwrap();
+            let slot = w.zombies[0].spawn_index;
+            w.fire_at(1, Target::Monster(slot), gun, round, 0, 0);
+            both(&w)
+        });
+        assert!(turret, "no round of the turret passed the resident");
+    }
+
+    /// BN shoots a wall of a closed corner and goes on with what is left
+    /// (map.cpp shoot). Leave one point on both walls of a turned car and fire
+    /// a turret at a resident behind them with many seeds, until a round
+    /// arrives.
+    #[test]
+    fn a_round_breaks_through_a_weak_corner() {
+        let reached = (0..80).any(|seed| {
+            let mut w = car_field(Some(Wave::CURRENT), SouthEast, at(1, 1));
+            let car = w.vehicle(1).unwrap().clone();
+            let weak: Vec<_> = (0..car.parts.len())
+                .filter(|&i| {
+                    let p = car.position(car.parts[i].offset);
+                    p == Some(at(7, 16)) || p == Some(at(8, 17))
+                })
+                .collect();
+            for i in weak {
+                w.vehicle_mut(1).parts[i].hp = 1;
+            }
+            w.spawn_monster(at(6, 18), "mon_turret_antimateriel")
+                .unwrap();
+            w.spawn_npc(BROKER, at(20, 20)).unwrap();
+            w.npc_mut(1).position = at(8, 16);
+            w.seed_combat(seed);
+            let gun = &data()
+                .0
+                .monster_guns()
+                .unwrap()
+                .for_kind("mon_turret_antimateriel")[0];
+            let round = &gun.rounds[0];
+            w.fire_at(0, Target::Resident(1), gun, round, 0, 0);
+            !on_resident(&w)
+                .into_iter()
+                .all(|a| a.result == HitResult::Miss)
+        });
+        assert!(reached, "no round passed the corner");
     }
 
     /// A boomer's spray lands on one of the two walls (BN one_in(2)) and does

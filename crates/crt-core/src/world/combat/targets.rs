@@ -289,11 +289,20 @@ mod tests {
 
     /// Fire at a resident and at a car until each is hit. The report names
     /// the target and the health it lost. The shot is aimed at one part of
-    /// the car, so no other part of it loses health. A game saved after the hit opens
-    /// and the next shot has the same result. A changed name is refused.
+    /// the car, so no other part of it loses health. With the cover rules of BN a
+    /// shot picks the part of the square by chance and does stab damage. A game
+    /// saved after the hit opens and the next shot has the same result. A changed
+    /// name is refused.
     #[test]
     fn a_shot_hurts_a_resident_or_a_car_and_its_report_survives_a_save() {
-        let begin = || range(NOON, Some(Wave::CURRENT));
+        for wave in [Wave::of_release("0.209.0"), Some(Wave::CURRENT)] {
+            hurts_and_reports(wave);
+        }
+    }
+
+    fn hurts_and_reports(wave: Option<Wave>) {
+        let begin = || range(NOON, wave);
+        let cover = wave == Some(Wave::CURRENT);
         let resident = Target::Resident(1);
         // The first square of the car on the way to its middle. The frame
         // there shrugs off a 9 mm bullet, as in BN, so aim at the door on it.
@@ -318,21 +327,41 @@ mod tests {
             (car, json!({"vehicle":1}), json!({"vehicle":2})),
         ] {
             let mut w = begin();
-            let full = health(&w, target, None);
-            let hit = (0..20)
-                .map(|_| shoot(&mut w, target))
-                .find(|shot| shot.result == HitResult::Hit)
-                .expect("a hit in twenty shots");
+            let parts = |w: &World<'_>| w.vehicle(1).unwrap().parts.clone();
+            let chance = target == car && cover;
+            let (before, hit) = (0..40)
+                .find_map(|_| {
+                    let before_parts = parts(&w);
+                    let before_hp = health(&w, target, None);
+                    let shot = shoot(&mut w, target);
+                    let dealt: u16 = shot.damage.iter().map(|row| row.dealt).sum();
+                    (shot.result == HitResult::Hit && dealt > 0)
+                        .then_some(((before_hp, before_parts), shot))
+                })
+                .expect("a hit that hurts in forty shots");
             let dealt: u16 = hit.damage.iter().map(|row| row.dealt).sum();
-            assert!(dealt > 0);
-            assert_eq!(full - health(&w, target, hit.part), dealt);
-            if target == car {
-                let lost = |(a, b): &(&_, &_)| a != b;
-                let (old, new) = (begin(), &w);
-                let parts = |w: &World<'_>| w.vehicle(1).unwrap().parts.clone();
-                assert_eq!(parts(&old).iter().zip(&parts(new)).filter(lost).count(), 1);
+            if chance {
+                // The report names the loss of the part that chance picked.
+                let after = parts(&w);
+                assert!(before
+                    .1
+                    .iter()
+                    .zip(&after)
+                    .any(|(a, b)| a.hp - b.hp == dealt));
+            } else {
+                assert_eq!(before.0 - health(&w, target, hit.part), dealt);
             }
-            assert_eq!(hit.damage[0].kind, DamageType::Bullet);
+            if target == car && !cover {
+                let lost = |(a, b): &(&_, &_)| a != b;
+                let old = begin();
+                assert_eq!(parts(&old).iter().zip(&parts(&w)).filter(lost).count(), 1);
+            }
+            let kind = if chance {
+                DamageType::Stab
+            } else {
+                DamageType::Bullet
+            };
+            assert_eq!(hit.damage[0].kind, kind);
             assert_eq!(hit.part.is_some(), target == resident);
             assert_eq!(
                 hit.trajectory.as_ref().unwrap().landing,
@@ -350,6 +379,19 @@ mod tests {
             let mut again = load(begin(), saved.clone()).unwrap();
             assert_eq!(shoot(&mut again, target), shoot(&mut w, target));
             assert_eq!(save(&again), save(&w));
+
+            if chance {
+                // No round of the gun gives this much, nor this kind.
+                for (field, value) in [("raw", json!(65535)), ("kind", json!("heat"))] {
+                    let mut forged = saved.clone();
+                    let row = &mut forged.pointer_mut(&path).unwrap()["damage"][0];
+                    row[field] = value;
+                    if field == "raw" {
+                        row["blocked"] = json!(65535 - row["dealt"].as_u64().unwrap());
+                    }
+                    assert!(load(begin(), forged).is_err(), "{field}");
+                }
+            }
 
             for (field, value) in [("defender", unknown), ("part", json!("torso"))] {
                 if (target, field) == (resident, "part") {
@@ -466,11 +508,19 @@ mod tests {
     }
 
     /// A wild burst at a car from the next square. Some shots miss the car but
-    /// still cross the aimed square. They end there and land in front of it,
-    /// like a shot at a wall. They hurt nothing, and the save opens again.
+    /// still cross the aimed square. In a game of 0.209.0 they end there and
+    /// land in front of it, like a shot at a wall, and hurt nothing. With the
+    /// cover rules the square is shot as BN shoots it, and the car is hurt.
+    /// Each save opens again.
     #[test]
     fn a_shot_that_misses_a_blocking_car_does_not_fly_through_it() {
-        let begin = || range(NOON, Some(Wave::CURRENT));
+        misses_a_blocking_car(Wave::of_release("0.209.0"));
+        misses_a_blocking_car(Some(Wave::CURRENT));
+    }
+
+    fn misses_a_blocking_car(wave: Option<Wave>) {
+        let begin = || range(NOON, wave);
+        let cover = wave == Some(Wave::CURRENT);
         let mut start = begin();
         let mut way = at(4, 10).line_to(at(10, 17));
         let square = way.find(|&p| start.vehicle_obstacle(p)).unwrap();
@@ -481,11 +531,16 @@ mod tests {
             .find(|&p| start.target_at(p).is_none())
             .unwrap();
         start.zombies[0].position = muzzle;
-        let mut stopped = 0;
+        let (mut stopped, mut hurt) = (0, 0);
         for seed in 0..200 {
             let mut w = start.clone();
             w.combat_state().rolls = crate::random::Random(seed);
             let shot = shoot_nth(&mut w, car, 100);
+            if cover {
+                hurt += usize::from(w.vehicles().next() != start.vehicles().next());
+                assert_eq!(save(&load(begin(), save(&w)).unwrap()), save(&w));
+                continue;
+            }
             let trail = shot.trajectory.unwrap();
             if shot.result != HitResult::Miss || !trail.path.contains(&square) {
                 continue;
@@ -496,7 +551,7 @@ mod tests {
             assert_eq!(w.vehicles().next(), start.vehicles().next());
             assert_eq!(save(&load(begin(), save(&w)).unwrap()), save(&w));
         }
-        assert!(stopped > 0);
+        assert!(if cover { hurt > 0 } else { stopped > 0 });
     }
 
     /// No rule of an earlier campaign aims at a resident or a car. If one

@@ -16,6 +16,7 @@ pub use grid::{GridCable, GridEntry};
 mod comfort;
 mod damage;
 pub use damage::BrokenPart;
+pub(in crate::world) use damage::PartShot;
 mod data;
 mod drive;
 mod farming;
@@ -386,7 +387,11 @@ impl World<'_> {
                 }
             }
         }
-        let reads = self.systems().reads();
+        let mut reads = self.systems().reads();
+        // Shots read the stab and heat resistance and find rotors.
+        if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
+            reads.extend(["damage_reduction", "rotor_diameter"]);
+        }
         if !reads.is_empty() {
             data.record_extra(&mut hash, &reads)?;
         }
@@ -434,6 +439,12 @@ impl World<'_> {
         v.mount_at(p)
             .is_some_and(|offset| v.tread(data, offset) == Some(2))
     }
+    /// The item of a part that the vehicle rules of this game have.
+    pub(in crate::world) fn vehicle_part_item(&self, id: &str) -> Option<&str> {
+        let part = self.fleet.as_ref()?.data.parts().get(id)?;
+        Some(&part.item)
+    }
+
     /// The walls of one vehicle close the step, see [`Vehicle::closes`].
     pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
         self.vehicle_at(walls[0]).is_some_and(|vehicle| {

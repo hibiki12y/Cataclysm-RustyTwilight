@@ -856,6 +856,11 @@ impl<'a> World<'a> {
                 == s.ranged.as_ref().and_then(RangedState::pulse_rules),
             "robot pulse rules changed"
         );
+        ensure!(
+            self.ranged.as_ref().and_then(RangedState::cover_rules)
+                == s.ranged.as_ref().and_then(RangedState::cover_rules),
+            "cover rules changed"
+        );
         self.ranged = s.ranged.clone();
         if let Some(state) = &self.ranged {
             combat::validate_ranged(self, initial, state, last)?;

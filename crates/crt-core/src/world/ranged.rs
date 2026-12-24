@@ -38,6 +38,8 @@ pub struct RangedPreview {
     pub move_cost: u32,
     pub aim_cost: u32,
     pub blocked_at: Option<Point>,
+    /// The first square on the way that can take part of the shot.
+    pub cover_at: Option<Point>,
     /// Shots possible with the current load, distinct from pellets per shot.
     pub shots: u16,
     pub burst_penalty: u32,
@@ -68,6 +70,13 @@ pub struct RangedReport {
     pub thrown: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst: Option<BurstReport>,
+    /// What the first projectile broke or went through.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cover: Option<crate::CoverHit>,
     /// The action hit something, and every hit was a graze.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grazed: bool,
@@ -110,6 +119,10 @@ pub(super) struct RangedState {
         skip_serializing_if = "Option::is_none"
     )]
     pulses: Option<PulseState>,
+    /// The cover data of a game with the cover rules, which a restored game
+    /// must share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cover_rules: Option<u64>,
     pub(super) aim: Option<Point>,
     #[serde(with = "recoil_bits")]
     pub(super) recoil: f64,
@@ -133,6 +146,10 @@ struct PulseState {
 impl RangedState {
     pub(super) fn pulse_rules(&self) -> Option<u64> {
         self.pulses.map(|s| s.pulse_rules)
+    }
+
+    pub(super) fn cover_rules(&self) -> Option<u64> {
+        self.cover_rules
     }
 
     pub(super) fn reseed(&mut self, seed: u64) {
@@ -181,7 +198,12 @@ impl World<'_> {
             self.elapsed_moves == 0 && !self.ranged_enabled(),
             "ranged weapons must be enabled once before play begins"
         );
+        let cover_rules = self
+            .in_wave(super::gates::COMBAT_COVER_DAMAGE)
+            .then(|| self.map.catalog().cover_hash(0))
+            .transpose()?;
         self.ranged = Some(RangedState {
+            cover_rules,
             rolls: Random(self.combat.0 ^ RANGED_SEED),
             pulses: None,
             aim: None,
@@ -500,6 +522,7 @@ impl World<'_> {
             burst_penalty,
             move_cost,
             blocked_at: self.blocked_at(target),
+            cover_at: self.cover_at(target),
             dispersion: dispersion.maximum(),
         };
         Ok(Shot {
@@ -604,6 +627,7 @@ impl World<'_> {
             aim_cost: 0,
             dispersion: u32::try_from(dispersion).unwrap_or(u32::MAX),
             blocked_at: self.blocked_at(target),
+            cover_at: self.cover_at(target),
         })
     }
 

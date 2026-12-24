@@ -79,6 +79,7 @@ pub use bionics::{Bionic, Extras};
 pub(crate) use body::HitTable;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub(crate) use cover::Cover;
 pub use emit::Emission;
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
@@ -126,6 +127,7 @@ pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub(crate) use ranged::{Energy, FlightTags, Tire};
 pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};

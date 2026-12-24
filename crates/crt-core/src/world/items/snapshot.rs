@@ -884,6 +884,8 @@ impl World<'_> {
                 },
             );
         }
+        // A broken tile drops its loose rounds too, such as a few nails.
+        let covered = self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE);
         let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
         // By-products of construction merge into stacks above the pack size.
         let built = self.settlement_enabled()
@@ -904,6 +906,7 @@ impl World<'_> {
                     // A transfer or a haul can merge rounds past one pack.
                     && (((self.ranged_enabled()
                         || salvaged
+                        || covered
                         || built
                         || taken
                         || self.in_wave(gates::UI_ADVANCED_INVENTORY)

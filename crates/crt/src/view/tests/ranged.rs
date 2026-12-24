@@ -879,6 +879,63 @@ fn gun_wear_shows_part_damage_and_destruction_in_both_languages() {
     check_views(&game, &[("부착물이 파괴", "Attachment destroyed")]);
 }
 
+/// A shot at a zombie behind a window: aiming names the cover square and the
+/// shot says that it broke, in both languages at the smallest and the usual
+/// screen. An older game shows the window as an obstacle, as before.
+#[test]
+fn cover_is_marked_and_the_broken_window_is_named() {
+    for wave in [Some(crt_core::Wave::CURRENT), None] {
+        let data = crate::tests::catalog();
+        let mut rows = vec![".".repeat(46); 18];
+        rows[6].replace_range(6..7, "w");
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": rows, "fill_ter":"t_floor", "terrain":{"w":"t_window"}
+        }))
+        .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 4, y: 6 }).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        if let Some(wave) = wave {
+            world.enable_wave(wave).unwrap();
+        }
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world
+            .enable_settlement(crt_core::Calendar::default())
+            .unwrap();
+        for id in ["glock_19", "glockmag", "9mm"] {
+            world.place_single_by_id(Point { x: 5, y: 6 }, id).unwrap();
+        }
+        let mut mission = encounter(34, false).mission;
+        mission.world = world;
+        let mut game = Session::new(mission);
+        game.replay("d;1e:").unwrap();
+        game.replay("*ddd").unwrap();
+        let target = Point { x: 8, y: 6 };
+        assert_eq!(game.aim.unwrap().target, target);
+        let mark = if wave.is_some() {
+            ("엄폐물 6,6", "Cover 6,6")
+        } else {
+            ("× 장애물 6,6", "× Blocked 6,6")
+        };
+        check_views(&game, &[mark]);
+        game.key('*').unwrap();
+        // A steady aim, so that the round goes through the window.
+        for _ in 0..20 {
+            game.mission.apply(crt_core::Action::Aim(target));
+        }
+        game.mission.apply(crt_core::Action::Shoot(target));
+        assert_eq!(game.mission.last.unwrap().0, Outcome::Fired);
+        for lang in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = sized_frame(&game, lang, cols, rows);
+                let text = lang.text("탄에 부서졌습니다: 창문", "The shot breaks the window.");
+                assert_eq!(screen.contains(text), wave.is_some(), "{screen}");
+            }
+        }
+    }
+}
+
 /// The range with a resident and, when asked, a car turned to the south-east,
 /// in the rules of a release or of the newest wave.
 fn people(release: Option<&str>, hour: u8, car: bool) -> Session<'static> {

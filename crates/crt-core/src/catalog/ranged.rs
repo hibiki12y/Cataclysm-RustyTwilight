@@ -25,6 +25,7 @@ use serde::Serialize;
 use super::{Catalog, DamageType, DamageUnit, ItemDefinition};
 use crate::Item;
 use damage::Impact;
+pub(crate) use energy::{Energy, FlightTags, Tire};
 pub(super) use load::{Items, Rules, Slot};
 
 /// Values used by ranged::handle_gun_damage. Durability determines the
@@ -50,6 +51,8 @@ pub(crate) struct FiringEffects {
     pub(crate) non_fouling: bool,
     #[serde(skip)]
     pub(crate) skips_mod_wear: bool,
+    #[serde(skip)]
+    pub(crate) flight: FlightTags,
     // The grading facts. `item_rules` records them, so released campaigns
     // that hash this struct do not change.
     #[serde(skip)]
@@ -75,6 +78,7 @@ impl FiringEffects {
             skips_mod_wear: ["LASER", "PLASMA", "EMP"]
                 .iter()
                 .any(|&key| tags.contains(key)),
+            flight: FlightTags::from_tags(tags),
             nogib: tags.contains("NOGIB"),
             no_damage: tags.contains("NO_DAMAGE"),
             wide: ["WIDE", "SHOT", "BOUNCE"]
@@ -191,6 +195,7 @@ impl GunStats {
             pellets: 1,
             half_angle: 0,
             explosion: None,
+            flight: self.reliability.effects.flight,
         }
     }
 
@@ -333,6 +338,9 @@ pub struct ShotStats {
     pub half_angle: u16,
     pub explosion: Option<ExplosionStats>,
     impacts: Vec<Impact>,
+    /// Kept out of the hash of monster rounds.
+    #[serde(skip)]
+    pub(crate) flight: FlightTags,
 }
 
 impl ShotStats {
@@ -471,7 +479,24 @@ impl Catalog {
             pellets: round.pellets,
             half_angle: round.half_angle,
             explosion: self.explosion_stats(ammo),
+            flight: weapon.reliability.effects.flight.join(round.effects.flight),
         })
+    }
+
+    pub(super) fn record_flight_tags(
+        &self,
+        hash: &mut crate::fingerprint::Fingerprint,
+    ) -> anyhow::Result<()> {
+        let guns = self.items.ranged.guns.iter();
+        let powered = self.items.ranged.powered.iter().map(|(k, v)| (k, &v.1));
+        let mut tags: BTreeMap<&str, FlightTags> = guns
+            .chain(powered)
+            .map(|(&item, gun)| (self.item_id(item), gun.reliability.effects.flight))
+            .collect();
+        for (&item, round) in &self.items.ranged.ammo {
+            tags.insert(self.item_id(item), round.effects.flight);
+        }
+        Ok(hash.record(&tags)?)
     }
 
     /// Only explicit thrown_damage overrides need their own checkpoint field.

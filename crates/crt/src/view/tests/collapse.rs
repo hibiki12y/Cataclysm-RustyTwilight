@@ -10,12 +10,12 @@ use crate::{
 use crt_core::{Direction, Wave};
 use serde_json::{json, Value};
 
-fn house(rules: CampaignRules) -> Session<'static> {
+fn house(rules: CampaignRules, seed: u64) -> Session<'static> {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
         campaign_rules: rules,
-        seed: Some(13),
+        seed: Some(seed),
         survivor: Some(Survivor {
             strength: 20,
             ..Survivor::new(data)
@@ -71,17 +71,17 @@ fn tile<'a>(game: &'a Session, at: Point) -> &'a str {
 }
 
 /// The empty frame of a window carries the roof. Knock out the glass and the
-/// frame with real keys. The last blow brings down three floors inside with
-/// the dice of this seed. Save just before it, let both games strike, and
-/// check the result in both languages and sizes.
+/// frame with real keys. The last blow brings down floors inside with the
+/// dice of this seed, away from the survivor. Save just before it, let both
+/// games strike, and check the result in both languages and sizes.
 #[test]
 fn breaking_a_window_frame_brings_down_the_room_behind_it() {
     let (data, maps) = checkout();
-    let mut game = house(CampaignRules::default());
+    let mut game = house(CampaignRules::default(), 45);
     let (at, dir, keys) = window(&game);
     game.replay(&keys).unwrap();
     let blow = format!("|{}x.", step_key(dir));
-    game.replay(&blow.repeat(11)).unwrap();
+    game.replay(&blow.repeat(10)).unwrap();
     assert_eq!(tile(&game, at), "t_window_empty");
     assert!(rubble(&game).is_empty());
 
@@ -92,7 +92,7 @@ fn breaking_a_window_frame_brings_down_the_room_behind_it() {
         assert_eq!(tile(run, at), "t_rock_floor_no_roof");
         assert_eq!(
             rubble(run),
-            [(111, 114), (112, 114), (112, 115)].map(|(x, y)| Point { x, y })
+            [(15, 18), (16, 19)].map(|(x, y)| Point { x, y })
         );
     }
     let bytes = encode(&game);
@@ -126,7 +126,7 @@ fn an_earlier_campaign_keeps_its_window_frames() {
         (CampaignRules::DeathBlasts, "0.206.0"),
         (CampaignRules::Wave(last), "0.208.0"),
     ] {
-        let mut old = house(rules);
+        let mut old = house(rules, 13);
         let (at, dir, keys) = window(&old);
         old.replay(&keys).unwrap();
         let blow = format!("|{}x.", step_key(dir));
@@ -151,7 +151,7 @@ fn an_earlier_campaign_keeps_its_window_frames() {
 /// time to nothing as such a death does, and read the line in both languages.
 #[test]
 fn a_strike_without_time_names_no_duration() {
-    let mut game = house(CampaignRules::default());
+    let mut game = house(CampaignRules::default(), 45);
     let (_, dir, keys) = window(&game);
     game.replay(&keys).unwrap();
     game.replay(&format!("|{}x.", step_key(dir))).unwrap();

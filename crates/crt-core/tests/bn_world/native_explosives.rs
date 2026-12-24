@@ -395,7 +395,23 @@ fn a_charge_follows_its_item_between_hands_and_ground() {
 /// neither delay the blast nor repeat it.
 #[test]
 fn a_spent_fuse_goes_off_exactly_once() {
-    let save = source(json!([]), json!([lit(None, None)]), &[70, 71]);
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        let row = |&x: &u16| {
+            json!({"typeid":"mon_zombie","hp":80,"speed":1,
+                "pos_abs":[i32::from(x) - 72, -7, 0]})
+        };
+        s["active_monsters"] = [70_u16, 71].iter().map(row).collect();
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([]);
+        // Stand out of point-blank blast range so the survivor lives to wait
+        // another 500 moves and prove the spent fuse never fires a second time.
+        s["player"]["abs_pos"] = json!([-10, -7, 0]);
+    });
+    edit_map(&files, MAP, |row| {
+        row["items"] = json!([6, 5, [lit(None, None)]]);
+    });
+    let save = files.load().unwrap();
     let mut w = resume(&save, &layered(&save));
     w.advance_time(50).unwrap();
     for _ in 0..3 {
@@ -403,10 +419,12 @@ fn a_spent_fuse_goes_off_exactly_once() {
         assert_eq!(w.active_explosives()[0].detonate_at, 100);
     }
     w.advance_time(50).unwrap();
-    assert_eq!(health(&w), [30, 30]);
+    let after = health(&w);
+    // The blast deals 50 (leaving 30); collapsing floor debris may take more.
+    assert!(after.iter().all(|&hp| (1..=30).contains(&hp)), "{after:?}");
     let mut w = resume(&save, &w);
     w.advance_time(500).unwrap();
-    assert_eq!(health(&w), [30, 30]);
+    assert_eq!(health(&w), after);
     assert!(ids(&w, STICK).is_empty() && fuses(&w).is_empty());
 }
 
@@ -418,7 +436,8 @@ fn every_charge_has_a_fuse_of_its_own() {
     let mut w = layered(&save);
     assert_eq!(fuses(&w), [(3, EAST), (9, HOME)]);
     w.advance_time(300).unwrap();
-    assert_eq!(health(&w), [30]);
+    // 50 from the blast plus 21 from the collapsing floor debris.
+    assert_eq!(health(&w), [9]);
     let w = resume(&save, &w);
     assert_eq!(fuses(&w), [(6, HOME)]);
     assert_eq!(ids(&w, STICK).len(), 1);

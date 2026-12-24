@@ -22,7 +22,7 @@ pub(super) use network::{Circuits, Wiring};
 mod processing;
 mod save;
 mod sites;
-mod smash;
+pub(in crate::world) mod smash;
 pub(in crate::world) use smash::Hurt;
 mod tiles;
 
@@ -320,6 +320,9 @@ impl<'a> World<'a> {
         let mut rules = data.site_hash(calendar)?;
         if self.in_wave(smash::WAVE) {
             rules = data.smash_hash(rules)?;
+        }
+        if self.in_wave(gates::COMBAT_COVER_DAMAGE) {
+            rules = data.cover_hash(rules)?;
         }
         if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
             rules = data.cutting_hash(rules)?;

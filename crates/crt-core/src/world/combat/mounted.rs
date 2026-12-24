@@ -91,8 +91,11 @@ impl World<'_> {
         index: usize,
         mut report: AttackReport,
         impact: Impact<'_>,
-    ) {
+    ) -> super::Passed {
         self.monster_hit_units(index, &mut report, impact);
+        // Read before the health cuts the rows. The deaths that follow add
+        // reports of their own.
+        let passed = super::Passed::of(&report.damage);
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
         let mut blasts = Default::default();
@@ -114,6 +117,7 @@ impl World<'_> {
         }
         self.combat_state().record(report);
         blasts.resolve(self);
+        passed
     }
 
     pub(in crate::world) fn mech_melee_damage(&self) -> Option<u16> {

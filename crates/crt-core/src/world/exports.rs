@@ -29,6 +29,7 @@ pub use super::combat::EquipmentBlock;
 pub use super::combat::Gunshot;
 pub use super::combat::HitResult;
 pub use super::combat::WeaponAttackUse;
+pub use super::combat::{CoverEffect, CoverHit, CoverKind};
 pub use super::combat::{Meeting, ShotLine, ShotStop};
 pub use super::conditions::Binding;
 pub use super::conditions::ConditionView;

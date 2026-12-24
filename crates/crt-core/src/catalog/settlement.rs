@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{cutting::Cuts, duration, Catalog};
+use super::{cover::Breakage, cutting::Cuts, duration, Catalog};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Seed {
@@ -203,7 +203,7 @@ impl Debris {
 }
 
 impl Bash {
-    fn read(v: &Value) -> Option<Self> {
+    pub(super) fn read(v: &Value) -> Option<Self> {
         let min = u16::try_from(v["str_min"].as_u64()?).ok()?;
         let max = u16::try_from(v["str_max"].as_u64()?).ok()?;
         let force = |key: &str| v[key].as_u64().and_then(|n| u16::try_from(n).ok());
@@ -279,6 +279,12 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// `bash` with every member inherited on its own, as BN reads it, and
+    /// what a shot reads from it. Bound by `Catalog::cover_hash`.
+    #[serde(skip)]
+    pub(super) source: Value,
+    #[serde(skip)]
+    pub(crate) whole: Breakage,
     /// What a saw, bolt cutters and a torch do here. Bound by
     /// `Catalog::cutting_hash`.
     #[serde(skip)]
@@ -457,6 +463,16 @@ impl SiteRules {
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
+            // One level only: a written `ranged` or `items` replaces the
+            // inherited one as a whole.
+            if let Some(members) = bash.as_object() {
+                if !self.source.is_object() {
+                    self.source = Value::Object(Default::default());
+                }
+                let source = self.source.as_object_mut().expect("object");
+                source.extend(members.clone());
+                self.whole = Breakage::read(&self.source);
+            }
             let members = bash.as_object().into_iter().flatten();
             self.bash_members
                 .extend(members.map(|(key, v)| (key.clone(), v.clone())));

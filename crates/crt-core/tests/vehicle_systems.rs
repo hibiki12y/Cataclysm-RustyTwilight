@@ -139,7 +139,8 @@ fn hp(w: &World<'_>, part: usize) -> u16 {
 
 /// The constant above comes from the build before the systems. A vehicle
 /// without any must still be written like that, with the same rules number,
-/// and must load from it. A new wave alone changes nothing either.
+/// and must load from it. A new wave alone changes nothing either, except that
+/// the cover rules read the armor of parts, so their rules number differs.
 #[test]
 fn a_vehicle_without_systems_keeps_its_bytes() {
     let mut w = parked(&cars());
@@ -149,13 +150,20 @@ fn a_vehicle_without_systems_keeps_its_bytes() {
     older["vehicles"] = serde_json::from_str(PARKED).unwrap();
     assert_eq!(save(&reload(&cars(), &older)), saved);
 
-    let mut newer = World::new(w.map().clone(), p(10, 9)).unwrap();
-    newer.enable_wave(Wave::CURRENT).unwrap();
-    newer
-        .enable_vehicles(&catalog(&cars()), Calendar::default())
-        .unwrap();
-    newer.spawn_vehicle("truck", p(10, 10), East, 50).unwrap();
-    assert_eq!(save(&newer)["vehicles"].to_string(), PARKED);
+    for wave in [Wave::of_release("0.209.0").unwrap(), Wave::CURRENT] {
+        let mut newer = World::new(w.map().clone(), p(10, 9)).unwrap();
+        newer.enable_wave(wave).unwrap();
+        newer
+            .enable_vehicles(&catalog(&cars()), Calendar::default())
+            .unwrap();
+        newer.spawn_vehicle("truck", p(10, 10), East, 50).unwrap();
+        let mut vehicles = save(&newer)["vehicles"].clone();
+        if wave == Wave::CURRENT {
+            assert_ne!(vehicles["rules"], saved["vehicles"]["rules"]);
+            vehicles["rules"] = saved["vehicles"]["rules"].clone();
+        }
+        assert_eq!(vehicles.to_string(), PARKED);
+    }
     // Nothing is broken yet, so nothing is reported.
     let report = serde_json::to_value(w.vehicle_action(1, Board).unwrap()).unwrap();
     assert!(report.get("broken").is_none());
