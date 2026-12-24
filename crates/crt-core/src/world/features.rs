@@ -33,4 +33,5 @@ subsystems! {
     smoke: super::consumption::Smoke,
     translocators: super::translocation::Translocators,
     recreation: super::recreation::Recreation,
+    devices: super::devices::Devices,
 }
