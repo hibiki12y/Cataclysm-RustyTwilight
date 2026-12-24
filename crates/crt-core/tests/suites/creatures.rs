@@ -45,6 +45,8 @@ mod plant_attacks;
 mod support_attacks;
 #[path = "../swarm_attacks.rs"]
 mod swarm_attacks;
+#[path = "../robot_nurse.rs"]
+mod robot_nurse;
 #[path = "../tactics.rs"]
 mod tactics;
 #[path = "../uncanny_attacks.rs"]
