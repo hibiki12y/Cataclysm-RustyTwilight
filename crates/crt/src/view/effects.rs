@@ -140,6 +140,7 @@ const NAMES: &[Names] = &[
             ("RX11 각성 효과", "RX11 Stimulant Rush"),
         ],
     ),
+    ("stung", &[("벌에 쏘임", "Stung")]),
     ("supercharged", &[("과충전", "Supercharged")]),
     ("teargas", &[("최루 가스", "Tear gas")]),
     ("tpollen", &[("꽃가루 흡입", "Pollen Inhalation")]),

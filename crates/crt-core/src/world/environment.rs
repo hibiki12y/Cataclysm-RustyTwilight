@@ -147,6 +147,7 @@ impl World<'_> {
         };
         let tick = if e.here.felt(&self.map, self.player)
             || self.restless_fields()
+            || self.field_contact_due()
             || e.hazards.as_ref().is_some_and(hazards::Hazards::corroding)
             || self.radiation_tick_needed()
         {
@@ -208,6 +209,7 @@ impl World<'_> {
                 .as_ref()
                 .and_then(|e| e.hazards.as_ref())
                 .is_some_and(hazards::Hazards::corroding);
+            let occupied = occupied || self.field_contact_due();
             let tick = if occupied
                 || radiation
                 || corroding
