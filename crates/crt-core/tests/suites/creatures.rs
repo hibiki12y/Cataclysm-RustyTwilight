@@ -37,6 +37,8 @@ mod monster_traits;
 mod monsters;
 #[path = "../pet_habits.rs"]
 mod pet_habits;
+#[path = "../swarm_attacks.rs"]
+mod swarm_attacks;
 #[path = "../tactics.rs"]
 mod tactics;
 #[path = "../uncanny_attacks.rs"]

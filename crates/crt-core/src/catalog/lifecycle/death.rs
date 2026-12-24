@@ -112,6 +112,10 @@ impl MonsterDefinition {
             })
     }
 
+    pub(crate) fn is_brainblob_death(&self) -> bool {
+        self.life.death_functions.contains("BRAINBLOB")
+    }
+
     pub(crate) fn death_fields(&self) -> impl Iterator<Item = FieldRelease> + '_ {
         self.life
             .death_functions

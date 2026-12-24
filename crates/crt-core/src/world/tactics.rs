@@ -16,7 +16,7 @@ mod self_destruct;
 mod speech;
 mod spellcasting;
 mod support;
-mod swarm;
+pub(in crate::world) mod swarm;
 mod trails;
 pub(in crate::world) mod uncanny;
 pub(super) use deployers::DEPLOY_BIRTH;

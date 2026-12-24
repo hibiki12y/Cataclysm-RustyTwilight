@@ -35,4 +35,13 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::uncanny::FLESH_TENDRIL,
     &super::super::uncanny::STRETCH_BITE,
     &super::super::uncanny::DOGTHING,
+    &super::super::swarm::FORMBLOB,
+    &super::super::swarm::CALLBLOBS,
+    &super::super::swarm::SLIMESPRING,
+    &super::super::swarm::ABSORB_MEAT,
+    &super::super::swarm::ANTQUEEN,
+    &super::super::swarm::LEECH_SPAWNER,
+    &super::super::swarm::MON_LEECH_EVOLUTION,
+    &super::super::swarm::DERMATIK,
+    &super::super::swarm::RATKING,
 ];

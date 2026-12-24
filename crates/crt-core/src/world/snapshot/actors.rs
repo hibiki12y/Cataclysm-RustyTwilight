@@ -161,6 +161,33 @@ impl Actor {
             None => None,
         };
         let source = reshaped.as_ref().unwrap_or(source);
+        // A creature morphed or sped up by a swarm attack is rebuilt from its source.
+        let swarmed = match self.timers.state.swarm.as_deref() {
+            Some(change) if change.morph.is_some() || change.speed.is_some() => {
+                ensure!(
+                    world.in_wave(super::super::gates::COMBAT_SWARM_ATTACKS),
+                    "unexpected swarm change of a monster"
+                );
+                let mut actor = source.clone();
+                if let Some(id) = change.morph.as_deref() {
+                    ensure!(
+                        super::super::tactics::swarm::is_allowed_morph(id),
+                        "invalid swarm morph target {id}"
+                    );
+                    let def = data
+                        .monster_definition(id)
+                        .context("missing swarm morph target")?;
+                    actor.transform(def);
+                }
+                if let Some(speed) = change.speed {
+                    ensure!(speed > 0, "a monster without speed");
+                    actor.stats.speed = speed;
+                }
+                Some(actor)
+            }
+            _ => None,
+        };
+        let source = swarmed.as_ref().unwrap_or(source);
         ensure!(
             super::super::dogs::PlayTask::can_replace(
                 source.timers.pet_play,

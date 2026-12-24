@@ -95,6 +95,7 @@ slots! {
     wander: super::bn_save::monsters::pursuit::Wander,
     summon_limit: super::bn_save::monsters::pursuit::SummonLimit,
     drag: super::bn_save::monsters::pursuit::Drag,
+    swarm: super::tactics::swarm::SwarmState,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }
