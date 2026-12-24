@@ -67,12 +67,41 @@ fn heater_cooler_camera_round_trip_and_wave_gate() {
     assert_eq!(old.vehicle_cabin_temp_delta_c(Point { x: 10, y: 10 }), 0.0);
 }
 
-/// What: `PartSystems` omits `comfort_on` when default (`false`). Why: empty
-/// state omitted and released saves unchanged. How: serialize default
-/// `PartSystems` and confirm `comfort_on` is absent.
+/// What: `PartSystems` omits `comfort_on` when default (`false`), and toggling
+/// a real comfort device persists `comfort_on` across `snapshot()` /
+/// `restore_snapshot()` while rejecting it on `0.209.0`. Why: review finding on
+/// `veh-comfort` (`COMFORT.name == "comfort_on"`).
 #[test]
 fn part_systems_omits_default_comfort_on() {
     let sys = PartSystems::default();
     let val = serde_json::to_value(&sys).unwrap();
     assert!(val.get("comfort_on").is_none());
+
+    let vcat = vehicles();
+    let mut w = yard(Some(Wave::CURRENT));
+    let v = w
+        .spawn_vehicle("autotractor", Point { x: 10, y: 10 }, Direction::East, 100)
+        .unwrap();
+    let idx = w
+        .vehicle(v)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| {
+            vcat.parts()
+                .get(&p.part)
+                .is_some_and(|d| d.flags.contains("CAMERA"))
+        })
+        .expect("autotractor ships with CAMERA");
+    assert!(w.toggle_vehicle_comfort(v, idx).unwrap());
+    assert!(w.vehicle_comfort_active(v, idx));
+    assert!(!w.vehicle_cameras_active(v).is_empty());
+
+    let snap = w.snapshot().unwrap();
+    let mut copy = yard(Some(Wave::CURRENT));
+    copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(copy.vehicle_comfort_active(v, idx));
+
+    let mut old = yard(Wave::of_release("0.209.0"));
+    assert!(old.restore_snapshot(&snap, |_| unreachable!()).is_err());
 }

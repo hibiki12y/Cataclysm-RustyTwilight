@@ -14,7 +14,7 @@ const HEATER_DELTA_C: f32 = 15.0;
 const COOLER_DELTA_C: f32 = -15.0;
 
 pub(super) const COMFORT: System = System {
-    name: "comfort",
+    name: "comfort_on",
     wave: gates::VEH_COMFORT,
     reads: &[],
     check: Some(check),
@@ -80,7 +80,7 @@ impl World<'_> {
             .state
             .vehicles
             .iter()
-            .find(|v| v.id == vehicle)
+            .find(|v| v.id == vehicle && v.zone == self.active_zone())
             .context("unknown vehicle")?;
         let part = v.parts.get(part_index).context("unknown part")?;
         let def = fleet
@@ -230,7 +230,7 @@ impl World<'_> {
                 let water: u32 = v
                     .parts
                     .iter()
-                    .filter(|part| part.fuel.as_deref() == Some("water"))
+                    .filter(|part| part.hp > 0 && part.fuel.as_deref() == Some("water"))
                     .map(|part| part.charges)
                     .sum();
                 best = best.max(water);
