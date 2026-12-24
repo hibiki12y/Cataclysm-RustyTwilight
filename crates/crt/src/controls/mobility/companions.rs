@@ -3,6 +3,7 @@
 mod action_list;
 #[cfg(test)]
 mod sample;
+mod thrall;
 
 use super::{
     actions::{pets, robots, AnimalAction},
