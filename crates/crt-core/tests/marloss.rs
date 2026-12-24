@@ -9,8 +9,6 @@ use crt_core::{
 };
 use serde_json::{json, Value};
 
-
-
 const HERE: Point = Point { x: 4, y: 4 };
 const PLANT: Point = Point { x: 5, y: 4 };
 const PANTRY: Point = Point { x: 3, y: 4 };
@@ -194,15 +192,7 @@ fn mycus_fruit_completes_the_change() {
     }
     let fungal = (1..8)
         .flat_map(|x| (1..8).map(move |y| Point { x, y }))
-        .filter(|&p| {
-            after
-                .map()
-                .at(p)
-                .unwrap()
-                .terrain
-                .flags
-                .contains("FUNGUS")
-        })
+        .filter(|&p| after.map().at(p).unwrap().terrain.flags.contains("FUNGUS"))
         .count();
     assert!(fungal > 10, "{fungal}");
     let mut after = resume(&start, &after);
