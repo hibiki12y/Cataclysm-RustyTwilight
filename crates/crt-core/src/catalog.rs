@@ -109,7 +109,7 @@ pub use martial::{
 };
 pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
-pub(crate) use monsters::{Firearm, MonsterGuns, Round};
+pub(crate) use monsters::{Firearm, GunPayload, MonsterGuns, Round};
 pub(crate) use morale::EffectMood;
 pub use morale::MoraleType;
 pub use mutations::{
@@ -325,6 +325,7 @@ pub struct Catalog {
     salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
+    monster_gun_payloads: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
@@ -1417,6 +1418,7 @@ impl Sources {
             salvage: Default::default(),
             statistics: Default::default(),
             monster_guns: Default::default(),
+            monster_gun_payloads: Default::default(),
             descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,

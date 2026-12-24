@@ -137,9 +137,14 @@ impl<'a> World<'a> {
         {
             return &[];
         }
-        self.map
-            .catalog()
-            .monster_guns()
+        let data = self.map.catalog();
+        if self.in_wave(crate::world::gates::COMBAT_GUN_PAYLOADS) {
+            return data
+                .monster_gun_payloads()
+                .expect("enabled gun payload catalog")
+                .for_kind(m.kind.id());
+        }
+        data.monster_guns()
             .expect("enabled gun catalog")
             .for_kind(m.kind.id())
     }

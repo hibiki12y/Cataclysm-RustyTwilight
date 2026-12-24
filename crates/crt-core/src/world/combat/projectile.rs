@@ -807,6 +807,7 @@ impl World<'_> {
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);
         }
+        self.finish_gun_payload(shot, landing);
         landing
     }
 
@@ -1067,6 +1068,7 @@ mod tests {
             id: loaded.id.clone(),
             volume: loaded.volume,
             shot: loaded.shot.clone(),
+            payload: loaded.payload,
         };
         round.shot.flight.stops = true;
         let mut over = 0;

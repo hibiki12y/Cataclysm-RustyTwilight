@@ -199,12 +199,14 @@ impl<'a> World<'a> {
                 }
                 None
             };
-            let count = ammo.get_mut(&round.id).expect("loaded cartridge");
-            *count -= u32::from(gun.ammo_per_shot);
-            if *count == 0 {
-                ammo.remove(&round.id);
+            if gun.ammo_per_shot > 0 {
+                let count = ammo.get_mut(&round.id).expect("loaded cartridge");
+                *count -= u32::from(gun.ammo_per_shot);
+                if *count == 0 {
+                    ammo.remove(&round.id);
+                }
             }
-            self.fire_cartridge(shooter, defender, gun, round, ordinal, now);
+            self.fire_gun_payload(shooter, defender, gun, round, ordinal, now);
         }
         if let Ok(i) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
             self.zombies[i].set_ammunition(ammo);

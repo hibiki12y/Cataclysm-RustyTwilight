@@ -12,7 +12,7 @@ use unicode_width::UnicodeWidthStr;
 mod contact;
 mod guns;
 mod traits;
-pub(crate) use guns::{Firearm, GunAttack, MonsterGuns, Round};
+pub(crate) use guns::{Firearm, GunAttack, GunPayload, MonsterGuns, Round};
 
 use super::combat::MonsterSource;
 use super::items::{assigned, tags};
