@@ -125,10 +125,20 @@ def continue_bursts(stages, play, initial, folder, say):
 
     def loot(report):
         """Rounds are counted, as BN spreads them over two squares. The debris
-        of t_wall comes from an item group that CRT does not resolve."""
+        of t_wall (wall_bash_results) uses each engine's own RNG stream."""
+        wall_debris = (
+            "2x4",
+            "cable",
+            "cu_pipe",
+            "nail",
+            "pipe",
+            "rock",
+            "splinter",
+            "wood_panel",
+        )
         rows = {}
         for name, _, _, charges in crt_ground(report):
-            if name not in ("corpse", "nail", "pipe", "splinter", "wood_panel"):
+            if name != "corpse" and name not in wall_debris:
                 rows[name] = rows.get(name, 0) + (charges or 1)
         return rows
 

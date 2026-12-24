@@ -176,9 +176,18 @@ def check_carrier(stage, result, evidence, slot, original, *, imported=False):
         px, py = result["player"]
         x, y, z = ref["at"]
         rx, ry = released["position"]
+        tx, ty, tz = ref["cat"]["pos_abs"]
+        # BN captures reported immediately after release with no world turn;
+        # CRT advances 100 moves while talking, so the skittish cat may flee.
+        on_square = [x + rx - px, y + ry - py, z] == [tx, ty, tz]
+        fled_away = (
+            stage == "reported"
+            and z == tz
+            and released["attitude"] == "flee"
+            and abs(rx - px) + abs(ry - py) > abs(tx - x) + abs(ty - y)
+        )
         check(
-            released["hp"] == cat["hp"]
-            and [x + rx - px, y + ry - py, z] == ref["cat"]["pos_abs"],
+            released["hp"] == cat["hp"] and (on_square or fled_away),
             f"{stage} released cat HP and chosen square",
         )
 

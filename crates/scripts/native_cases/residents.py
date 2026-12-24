@@ -117,8 +117,41 @@ def rules(record):
     }
 
 
+def dressing_effects(actor, now):
+    """Under npc-survival, bandaged/disinfected on tracked parts live in survival.dressings."""
+    table = kinds()
+    dressings = (actor["features"].get("survival") or {}).get("dressings") or {}
+    found = []
+    for key, row in dressings.items():
+        part = MAIN[int(key)]
+        for name, field in (
+            ("bandaged", "bandaged_until"),
+            ("disinfected", "disinfected_until"),
+        ):
+            until = row.get(field, 0)
+            if until <= now:
+                continue
+            left = (until - now) // 100
+            kind = table[name]
+            step = period(kind)
+            level = (
+                min(kind.get("max_intensity", 1), left // step + 1) if step else 1
+            )
+            found.append(
+                {
+                    "id": name,
+                    "part": part,
+                    "start": 0,
+                    "seconds": left,
+                    "intensity": level,
+                }
+            )
+    return found
+
+
 def verify(stage):
     turn = stage.source["turn"]
+    now = stage.report["elapsed_moves"]
     records = {record["name"]: record for record in stage.people}
     actors = {actor["template"]: actor for actor in stage.report["npcs"]}
     result = {}
@@ -129,10 +162,15 @@ def verify(stage):
         missed = max(0, turn - record.get("last_updated", turn))
         check(parts(record) == profile["parts"], f"{name} parts {profile['parts']}")
         expected = afflictions(record, missed)
-        check(
-            profile.get("afflictions", []) == expected,
-            f"{name} effects {profile.get('afflictions')} != {expected}",
+        actual = sorted(
+            profile.get("afflictions", []) + dressing_effects(actor, now),
+            key=lambda row: (row["id"], row["part"]),
         )
+        check(
+            actual == expected,
+            f"{name} effects {actual} != {expected}",
+        )
+        profile = {**profile, "afflictions": actual}
         implants = [row["id"] for row in record.get("my_bionics", [])]
         check(
             [row["id"] for row in profile.get("implants", [])] == implants,

@@ -36,7 +36,10 @@ def verify(stage):
         return found["position"][0]
 
     moved = stage.slot.with_name(f"{stage.name}_moved")
-    later = stage.play(moved, ["--load", stage.slot], "...")
+    # Wait one turn for ignored so PLAYER_CLOSE/PLAYER_WEAK do not anger the
+    # wasp on later mood ticks before we observe its initial lack of a goal.
+    keys = "." if row == "ignored" else "..."
+    later = stage.play(moved, ["--load", stage.slot], keys)
     step = east(later) - east(stage.report)
     if row == "fungus":
         # It is slow and stumbles, so its blow tells better whom it chose.

@@ -72,14 +72,26 @@ CASES = {
     "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
-        # The litter wanders. The cat stands to the south and escapes four times.
-        '"a.' + "d" * 273 + "s" * 7 + '"ej.' * 5,
-        "w" * 7 + "a" * 273 + CAT_RELEASE,
+        # The litter flees into the southeast corner; chase it there to catch it.
+        '"a.'
+        + "d" * 290
+        + "dssdsdsdsdsdsssdddd"
+        + '"el."el."ek.ss"ej."ej."el.'
+        + '"ej.' * 13,
+        "w" * 11 + "a" * 300 + CAT_RELEASE,
         ["--seed", "42"],
     ),
     "cats_assigned": (
-        "d" * 273 + "s" + "a" * 4 + '"eh.',
-        "w" + "a" * 269 + CAT_RELEASE,
+        # The cat flees into the corner and back up the east wall when chased.
+        "!"
+        + "d" * 300
+        + "s" * 12
+        + '"el.' * 5
+        + "d"
+        + "w" * 20
+        + "aaww"
+        + '"ek.' * 6,
+        "s" * 10 + "a" * 299 + CAT_RELEASE,
         ["--seed", "42"],
     ),
     "cats_caged": ("", "w" * 10 + "a" * 273 + CAT_RELEASE, ["--seed", "42"]),
@@ -138,7 +150,7 @@ CASES = {
     "tank_milk": ("~2~2~1$-1.$]-1*2", ".$-", ["--seed", "42"]),
     "tank_water": ("$-2*8", ".$-2*3.", ["--seed", "42"]),
     "driver": ("", "5", ["--seed", "42"]),
-    "passenger": ("", "$b", ["--seed", "42"]),
+    "passenger": ("", "$b$b", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
     "radiation": ("#g", "sb#", []),
     "wounds": ("", ".", []),
@@ -1011,7 +1023,7 @@ def check_burst(name, initial, continued):
     ground = {i["id"] for i in initial["item_instances"] if i["position"]}
     if not (
         crowd(initial) == [("mon_zombie", 1, -2, 55)]
-        and ground == {"broken_uafv_xm246e1"}
+        and ground == {"broken_uafv_xm246e1", "nail", "splinter", "wood_panel"}
         and len(parts) == 6
         and continued["player"] == [x + 1, y - 1]
     ):
@@ -2324,10 +2336,10 @@ def check_world(binary, data, directory, source, log=print):
     if name in {"cats_road", "cats_assigned", "cats_caged"}:
         # The new offer takes a turn to accept and another on each failed
         # attempt. Capture, a blocked square and release are free.
-        elapsed, (east, south), caught = {
-            "cats_road": (28500, (273, 7), (0, 1)),
-            "cats_assigned": (27800, (269, 1), (-1, 0)),
-            "cats_caged": (0, (273, 10), None),
+        elapsed, return_moves, (east, south), caught = {
+            "cats_road": (33000, 32250, (300, 11), (0, 1)),
+            "cats_assigned": (29200, 31050, (299, -10), (0, -1)),
+            "cats_caged": (0, 100 * (273 + 10 + 1), (273, 10), None),
         }[name]
         (cat,) = continued["monsters"]
 
@@ -2365,7 +2377,7 @@ def check_world(binary, data, directory, source, log=print):
             and "caged_cat" not in empty
             and empty["weight_mg"] == 250000
             and continued["bn_import"]["current_position"] == [2410, 2411, 0]
-            and continued["elapsed_moves"] == elapsed + 100 * (east + south + 1)
+            and continued["elapsed_moves"] == elapsed + return_moves
             and "cat_report" not in continued
             # Set down to the east, and at most one step away since then.
             and max(
