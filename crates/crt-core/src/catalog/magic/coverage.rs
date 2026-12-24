@@ -77,7 +77,7 @@ impl Rite {
             | Self::Morale(_)
             | Self::Mutate(_)
             | Self::Flashbang { .. }
-            | Self::Charm => None,
+            | Self::Charm => Some(crate::world::gates::SM_SPELL_BODY),
             // The map, the overmap and vehicles.
             Self::Translocate
             | Self::Event(_)

@@ -126,6 +126,15 @@ fn damage(name: &str) -> Option<DamageType> {
     }
 }
 impl Spell {
+    /// Scaled BN `min_duration`/`max_duration`/`duration_increment` in moves.
+    pub(crate) fn duration_moves(&self, level: u8) -> u64 {
+        let min = self.original["min_duration"].as_i64().unwrap_or(0);
+        let max = self.original["max_duration"].as_i64().unwrap_or(min);
+        let inc = self.original["duration_increment"].as_f64().unwrap_or(0.0);
+        let raw = (min as f64 + inc * f64::from(level)).round() as i64;
+        raw.clamp(min.min(max), min.max(max)).max(0) as u64
+    }
+
     /// A spell trap can still deal its immediate hit when its secondary
     /// effect or field cannot be cast by the player.
     pub(crate) fn trap_damage(&self) -> Option<DamageType> {

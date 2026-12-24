@@ -462,7 +462,9 @@ impl<'a> World<'a> {
             SpellEffect::Noise => {
                 self.senses_enabled() && (spell.targets.contains("ground") || target == self.player)
             }
-            SpellEffect::Rite => false,
+            SpellEffect::Rite => {
+                self.in_wave(crate::gates::SM_SPELL_BODY) && self.spell_accepts(spell, target)
+            }
         };
         ensure!(valid, "invalid target for {id}");
         if let Some(req) = spell.rules.as_ref().and_then(|r| r.components.as_ref()) {
@@ -705,7 +707,11 @@ impl<'a> World<'a> {
             SpellEffect::Wonder => {
                 return self.cast_wonder(spell, cast, power, result, staged);
             }
-            SpellEffect::Rite => self.perform_rite(spell)?,
+            SpellEffect::Rite => {
+                let fallback = [cast.target];
+                let targets = cells.as_deref().unwrap_or(&fallback);
+                self.perform_rite(spell, cast, power, targets)?
+            }
             SpellEffect::Push | SpellEffect::Dash | SpellEffect::Swap => {
                 self.displace(spell, cast, power, result)?
             }

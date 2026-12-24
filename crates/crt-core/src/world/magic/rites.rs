@@ -505,9 +505,18 @@ impl<'a> World<'a> {
         u16::from(rolls.below(10) < corrosion_chance(stored))
     }
 
-    /// No wave plays a rite yet, and an unplayed one is never learned.
-    pub(super) fn perform_rite(&mut self, spell: &Spell) -> Result<()> {
+    /// Dispatch a spell rite to its domain module.
+    pub(super) fn perform_rite(
+        &mut self,
+        spell: &Spell,
+        cast: SpellPreview,
+        power: i32,
+        cells: &[Point],
+    ) -> Result<()> {
         let rite = spell.rite.as_ref().context("missing rite")?;
+        if self.perform_body_rite(rite, spell, cast, power, cells)? {
+            return Ok(());
+        }
         bail!("no rule plays {rite:?}")
     }
 }

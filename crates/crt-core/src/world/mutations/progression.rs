@@ -438,4 +438,39 @@ impl<'a> World<'a> {
         *self = next;
         Ok(())
     }
+
+    /// Apply a mutation triggered by `spell_effect::mutate` (`sm-spell-body`),
+    /// reusing the existing mutation progression graph and rules.
+    pub(in crate::world) fn mutate_by_spell(
+        &mut self,
+        category: Option<&str>,
+        trait_id: Option<&str>,
+        threshold: bool,
+    ) {
+        let data = self.map.catalog();
+        let Some(mut state) = self.mutations.take() else {
+            return;
+        };
+        if let Some(id) = trait_id {
+            if let Some(m) = data.mutation(id) {
+                state.acquire(data, m);
+            }
+        } else if let Some(cat_id) = category {
+            if threshold {
+                if let Some(cat) = data.mutation_category(cat_id) {
+                    state.try_cross(data, cat, 1);
+                }
+            }
+            state.mutate(data, cat_id);
+            if threshold {
+                if let Some(cat) = data.mutation_category(cat_id) {
+                    state.try_cross(data, cat, 1);
+                }
+            }
+        }
+        state.update(data);
+        self.mutations = Some(state);
+        self.displace_mutation_gear();
+        self.invalidate_visibility();
+    }
 }
