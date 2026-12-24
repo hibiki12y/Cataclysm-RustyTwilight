@@ -32,10 +32,12 @@ def verify(stage):
     """Verify the imported plant/triffid snapshot loads cleanly in CRT."""
     slot = json.loads(stage.slot.read_bytes())
     world = slot["game"]["state"]["world"]
-    check(stage.name, "elapsed_moves" in world, "missing elapsed_moves in world")
+    check("elapsed_moves" in world, f"{stage.name}: missing elapsed_moves in world")
     check(
-        stage.name,
-        isinstance(stage.source, (str, bytes)) or stage.source.exists(),
-        "missing native source save",
+        isinstance(stage.source, dict),
+        f"{stage.name}: expected native source dict",
     )
-    check(stage.name, isinstance(stage.report, dict), "missing import report")
+    check(
+        isinstance(stage.report, dict),
+        f"{stage.name}: expected import report dict",
+    )
