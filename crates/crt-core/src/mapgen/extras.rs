@@ -4,6 +4,7 @@
 //! An extra either paints an `update_mapgen` record (`nested/update.rs`) or calls a builder of
 //! [`FUNCTIONS`].
 
+mod nature;
 mod wrecks;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use super::library::{Body, MapLibrary};
 use super::nested::{self, Update};
 use super::weights::Weighted;
 use super::GeneratedMap;
+use crate::annotations::Snippets;
 use crate::catalog::optional::Row;
 use crate::{random::Random, world::gates, Catalog, Point, Wave};
 
@@ -58,14 +60,17 @@ struct Function {
     build: Option<(u16, Builder)>,
 }
 
-const fn missing(name: &'static str) -> Function {
-    Function { name, build: None }
-}
-
 const fn wrecks(name: &'static str, build: Builder) -> Function {
     Function {
         name,
         build: Some((gates::W_EXTRAS_WRECKS, build)),
+    }
+}
+
+const fn nature(name: &'static str, build: Builder) -> Function {
+    Function {
+        name,
+        build: Some((gates::W_EXTRAS_NATURE, build)),
     }
 }
 
@@ -84,24 +89,24 @@ const FUNCTIONS: &[Function] = &[
     wrecks("mx_looters", wrecks::looters),
     wrecks("mx_corpses", wrecks::corpses),
     // The builders of w-extras-nature.
-    missing("mx_crater"),
-    missing("mx_portal"),
-    missing("mx_portal_in"),
-    missing("mx_house_spider"),
-    missing("mx_house_wasp"),
-    missing("mx_spider"),
-    missing("mx_shia"),
-    missing("mx_jabberwock"),
-    missing("mx_grove"),
-    missing("mx_shrubbery"),
-    missing("mx_clearcut"),
-    missing("mx_pond"),
-    missing("mx_clay_deposit"),
-    missing("mx_dead_vegetation"),
-    missing("mx_point_dead_vegetation"),
-    missing("mx_burned_ground"),
-    missing("mx_point_burned_ground"),
-    missing("mx_grave"),
+    nature("mx_crater", nature::crater),
+    nature("mx_portal", nature::portal),
+    nature("mx_portal_in", nature::portal_in),
+    nature("mx_house_spider", nature::house_spider),
+    nature("mx_house_wasp", nature::house_wasp),
+    nature("mx_spider", nature::spider),
+    nature("mx_shia", nature::shia),
+    nature("mx_jabberwock", nature::jabberwock),
+    nature("mx_grove", nature::grove),
+    nature("mx_shrubbery", nature::shrubbery),
+    nature("mx_clearcut", nature::clearcut),
+    nature("mx_pond", nature::pond),
+    nature("mx_clay_deposit", nature::clay_deposit),
+    nature("mx_dead_vegetation", nature::dead_vegetation),
+    nature("mx_point_dead_vegetation", nature::point_dead_vegetation),
+    nature("mx_burned_ground", nature::burned_ground),
+    nature("mx_point_burned_ground", nature::point_burned_ground),
+    nature("mx_grave", nature::grave),
 ];
 
 fn builder(table: &[Function], name: &str, wave: Wave) -> Option<Builder> {
@@ -155,6 +160,8 @@ pub(super) struct Extras {
     groups: BTreeMap<String, Group>,
     terrain: BTreeMap<String, Terrain>,
     updates: BTreeMap<String, Body>,
+    /// The labels of `mx_grave`.
+    snippets: Snippets,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +188,10 @@ fn count(name: &str, value: i64) -> Result<u32> {
 }
 
 impl Extras {
+    pub(super) fn add_snippet(&mut self, row: &Value) {
+        self.snippets.add(row);
+    }
+
     /// A later `default` region replaces the table as a whole.
     fn add_region(&mut self, row: &Value) -> Result<()> {
         if row["id"] != "default" {
@@ -383,7 +394,17 @@ impl MapLibrary {
             None | Some(Kind::Nothing) => Ok(None),
             Some(Kind::Update(id)) => self.extras.update(library, catalog, base, id, extra.seed),
             Some(Kind::Function(name)) => match builder(FUNCTIONS, name, wave) {
-                Some(build) => run_function(build, catalog, base, extra.seed, around),
+                Some(build) => {
+                    let mut made = run_function(build, catalog, base, extra.seed, around)?;
+                    if let Some(made) = &mut made {
+                        nature::label_graves(
+                            made,
+                            self.extras.snippets.get("grave_label"),
+                            extra.seed,
+                        );
+                    }
+                    Ok(made)
+                }
                 None => Ok(None),
             },
         }
@@ -461,7 +482,7 @@ mod tests {
 
     /// What: the table holds BN's 29 function extras, a builder runs only from its gate on and
     /// sees the neighbors. Why: a builder of a later release must not change older games. How:
-    /// the names without a builder are pinned, and a table with one builder is asked for both
+    /// every name has a builder, and a table with one builder is asked for both
     /// rules.
     #[test]
     fn missing_functions_are_listed_and_gated() {
@@ -476,30 +497,7 @@ mod tests {
             .filter(|f| f.build.is_none())
             .map(|f| f.name)
             .collect();
-        assert_eq!(
-            without,
-            [
-                "mx_crater",
-                "mx_portal",
-                "mx_portal_in",
-                "mx_house_spider",
-                "mx_house_wasp",
-                "mx_spider",
-                "mx_shia",
-                "mx_jabberwock",
-                "mx_grove",
-                "mx_shrubbery",
-                "mx_clearcut",
-                "mx_pond",
-                "mx_clay_deposit",
-                "mx_dead_vegetation",
-                "mx_point_dead_vegetation",
-                "mx_burned_ground",
-                "mx_point_burned_ground",
-                "mx_grave",
-            ],
-            "remove the names that got a builder"
-        );
+        assert!(without.is_empty(), "{without:?}");
         let table = [Function {
             name: "mx_a",
             build: Some((gates::W_EXTRAS_CORE, reads_around as Builder)),
