@@ -28,7 +28,7 @@ pub(super) fn creature_damage(
 /// Character::crit_chance with the active survivor's perception. A `clean`
 /// hit beats the dodge roll by half and needs only two of the three chances.
 /// The sum is a probability only while none of the three exceeds one.
-fn critical_chance(
+pub(in crate::world) fn critical_chance(
     survivor: Survivor,
     perception: u8,
     weapon_stats: Weapon<'_>,
@@ -85,14 +85,14 @@ struct NaturalDamage {
 }
 
 #[derive(Clone, Copy)]
-struct Weapon<'a> {
+pub(in crate::world) struct Weapon<'a> {
     profile: Option<&'a crate::MeleeAttack>,
     level: u8,
-    attack_skill: u8,
+    pub(in crate::world) attack_skill: u8,
     bash_skill: u8,
     cut_skill: u8,
     stab_skill: u8,
-    to_hit: i32,
+    pub(in crate::world) to_hit: i32,
     bash: u16,
     edge: DamageType,
     cutting: u16,
@@ -100,7 +100,7 @@ struct Weapon<'a> {
     unarmed: bool,
     empty: bool,
     natural: NaturalDamage,
-    condition_multiplier: f32,
+    pub(in crate::world) condition_multiplier: f32,
     relic: MeleeRelic,
 }
 
@@ -115,7 +115,7 @@ fn cutting_scale(skill: u8) -> f32 {
 impl Weapon<'_> {
     /// BN applies armor to the unscaled amount, then multiplies and truncates
     /// the remainder. A critical slash bypasses the first five armor points.
-    fn roll(
+    pub(in crate::world) fn roll(
         self,
         survivor: Survivor,
         crit: bool,
@@ -297,6 +297,55 @@ impl Weapon<'_> {
             }
         }
         result
+    }
+}
+
+impl<'a> Weapon<'a> {
+    /// The swing of a resident: the default attack of the held item, or bare
+    /// hands. `skills` are unarmed, bashing, cutting and stabbing.
+    pub(in crate::world) fn of_resident(
+        def: Option<&'a crate::ItemDefinition>,
+        level: u8,
+        [unarmed_skill, bashing, cutting, stabbing]: [u8; 4],
+    ) -> Self {
+        let profile = def.and_then(crate::ItemDefinition::default_melee_attack);
+        let unarmed = def.map_or(true, |d| d.flags.contains("UNARMED_WEAPON"));
+        let edge = def.map_or(DamageType::Cut, crate::ItemDefinition::edge_type);
+        let cut = def.map_or(0, |d| d.cutting_at_level(level));
+        let bash = def.map_or(0, |d| {
+            profile.map_or_else(|| d.bashing_at_level(level), |a| a.bash(d, level))
+        });
+        let skill = |kind| match kind {
+            DamageType::Bash => Some(bashing),
+            DamageType::Cut => Some(cutting),
+            DamageType::Stab => Some(stabbing),
+            _ => None,
+        };
+        // BN takes the skill of the last damage with one. Bare hands have no
+        // damage of their own, so their criticals count no skill.
+        let attack_skill = match profile {
+            Some(p) => p.damage.iter().rev().find_map(|u| skill(u.kind)),
+            None if cut > 0 => skill(edge),
+            None => (bash > 0).then_some(bashing),
+        };
+        Weapon {
+            profile,
+            level,
+            attack_skill: attack_skill.unwrap_or(0),
+            bash_skill: if unarmed { unarmed_skill } else { bashing },
+            cut_skill: cutting,
+            stab_skill: stabbing,
+            to_hit: def.map_or(0, |d| profile.map_or(d.to_hit, |a| a.to_hit)),
+            bash,
+            edge,
+            cutting: cut,
+            piercing: 0,
+            unarmed,
+            empty: def.is_none(),
+            natural: NaturalDamage::default(),
+            condition_multiplier: 1.,
+            relic: MeleeRelic::default(),
+        }
     }
 }
 
@@ -1019,7 +1068,7 @@ impl<'a> World<'a> {
     }
 
     /// Apply bleeding after HP loss, independently of who landed the hit.
-    pub(super) fn bleed_from_hit(&mut self, index: usize, rows: &[DamageReport]) {
+    pub(in crate::world) fn bleed_from_hit(&mut self, index: usize, rows: &[DamageReport]) {
         if self
             .monster_definition(self.zombies[index].kind)
             .is_some_and(|def| def.combat.can_bleed)

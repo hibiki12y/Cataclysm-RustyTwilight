@@ -505,9 +505,16 @@ fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
         ..Default::default()
     };
     let mut game = Session::new(start.build(data, Some(maps)).unwrap());
-    game.key('.').unwrap();
-    let report = game.mission.world.combat_report().unwrap();
-    let last = report.attacks.last().unwrap();
+    // The resident rolls to hit, so the 1 HP zombie may dodge or answer first.
+    let last = (0..10)
+        .find_map(|_| {
+            game.key('.').unwrap();
+            let last = game.mission.world.combat_report()?.attacks.last()?.clone();
+            (matches!(last.attacker, Combatant::Resident(_))
+                && matches!(last.defender, Combatant::Monster(_)))
+            .then_some(last)
+        })
+        .expect("resident hits the zombie");
     assert!(matches!(last.attacker, Combatant::Resident(_)), "{last:?}");
     assert!(matches!(last.defender, Combatant::Monster(_)), "{last:?}");
     for lang in [Language::Ko, Language::En] {

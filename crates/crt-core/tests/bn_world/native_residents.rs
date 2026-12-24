@@ -236,9 +236,12 @@ fn native_residents_warn_about_state_that_does_not_act() {
 
 /// The profile survives the stored import and a snapshot, and an effect ends
 /// at the same move after a resume as without one: 60 s are 6000 moves.
+/// Clear the test monster so the wounded, unarmed neighbor lives to the end.
 #[test]
 fn native_residents_save_and_resume() {
-    let (save, _) = imported(full);
+    let files = edited(full);
+    edit_native(&files, "test.sav", |s| s["active_monsters"] = json!([]));
+    let save = files.load().unwrap();
     let bytes = serde_json::to_vec(&save).unwrap();
     let save: BnSave = serde_json::from_slice(&bytes).unwrap();
     let mut w = start(&save);
@@ -570,6 +573,12 @@ fn native_residents_put_owned_effects_in_their_places() {
     w.enable_web_fields().unwrap();
     w.enable_resident_webs().unwrap();
     assert_eq!(w.npc(1).unwrap().webbed, 3);
+    assert_eq!(
+        w.resident_mood(1),
+        Some(crt_core::community::ResidentMood::Fleeing(10))
+    );
+    let combat = &serde_json::to_value(w.npc(1).unwrap()).unwrap()["features"]["combat"];
+    assert_eq!(combat, &json!({"run_until": 1000, "shy_until": 300}));
 }
 
 /// A resident one floor down is read like one on the floor of the survivor.

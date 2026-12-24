@@ -480,28 +480,32 @@ mod tests {
         let fire = |wave, seed| {
             let mut w = range(wave, seed);
             w.spawn_monster(at(4, 10), TURRET).unwrap();
+            let mut before = w.npc(1).unwrap().position;
             for _ in 0..6 {
+                before = w.npc(1).unwrap().position;
                 w.advance_time(100).unwrap();
                 if !on_resident(&w).is_empty() {
                     break;
                 }
             }
-            w
+            (w, before)
         };
         for wave in earlier() {
-            let w = fire(wave, 3);
+            let (w, _) = fire(wave, 3);
             assert_eq!(w.npc(1).unwrap().hp, w.npc(1).unwrap().max_hp());
             assert!(attacks(&w).is_empty(), "{wave:?}");
         }
         let mut hurt = 0;
         for seed in 0..30 {
-            let w = fire(Some(Wave::CURRENT), seed);
+            // A resident of this release moves against the turret.
+            let (w, before) = fire(Some(Wave::CURRENT), seed);
             let lost = w.npc(1).unwrap().max_hp() - w.npc(1).unwrap().hp;
             hurt += u32::from(lost > 0);
             for report in on_resident(&w) {
                 if report.result == HitResult::Hit || report.result == HitResult::Critical {
                     assert!(report.part.is_some() && report.dodge_roll >= 200);
-                    assert_eq!(report.trajectory.unwrap().landing, at(10, 10));
+                    let landing = report.trajectory.unwrap().landing;
+                    assert!([before, w.npc(1).unwrap().position].contains(&landing));
                 }
             }
             let saved = save(&w);

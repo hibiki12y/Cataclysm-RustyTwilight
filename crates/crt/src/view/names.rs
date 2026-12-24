@@ -224,6 +224,12 @@ impl View {
             name,
             tail: mods_tail(world, id),
         };
+        if let Some(moves) = world.fish_trap_left(id) {
+            // Hours and minutes until a set trap has caught, rounded up.
+            let minutes = moves.div_ceil(100).div_ceil(60);
+            let (hours, minutes) = (minutes / 60, minutes % 60);
+            item.tail.push_str(&format!(" ({hours}:{minutes:02})"));
+        }
         if let Some(n) = world.conjured_seconds(id) {
             item.tail.push_str(&format!(" ({n}s)"));
         }

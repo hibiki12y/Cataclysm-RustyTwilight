@@ -28,6 +28,7 @@ const DEADLY: [&str; 4] = ["t_lava", "t_pit", "t_pit_spiked", "t_pit_glass"];
 pub(in crate::world) static CONSOLE_FAILURE: BirthCause = BirthCause {
     name: "console_failure",
     wave: gates::W_CONSOLE_CORE_HACKING,
+    body_only: false,
     allows: |_, birth| {
         birth.maker.is_none()
             && birth.side == Side::Wild

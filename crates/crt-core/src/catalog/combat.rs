@@ -137,6 +137,19 @@ impl MonsterCombat {
         }
     }
 
+    /// A body of medium size that only has armor, as the debug monsters of
+    /// BN that weapons are compared against.
+    pub(crate) fn armored(dodge: u16, armor: &[(DamageType, u32)]) -> Self {
+        let mut body = Self {
+            dodge,
+            ..Self::default()
+        };
+        for &(kind, value) in armor {
+            body.resistance[kind as usize] = value;
+        }
+        body
+    }
+
     pub fn resistance(&self, kind: DamageType) -> u32 {
         self.resistance[kind as usize]
     }

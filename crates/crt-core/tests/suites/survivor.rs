@@ -13,6 +13,8 @@ mod character;
 mod diet;
 #[path = "../drugs.rs"]
 mod drugs;
+#[path = "../fishing.rs"]
+mod fishing;
 #[path = "../implants.rs"]
 mod implants;
 #[path = "../magic.rs"]

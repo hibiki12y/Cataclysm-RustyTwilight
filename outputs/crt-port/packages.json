@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 4,
+ "merged_waves": 5,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -14528,7 +14528,7 @@
   },
   "b-tainted-food": {
    "title": "독·방사능·오염 식품과 오염된 탱크",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B05"

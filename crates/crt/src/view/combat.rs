@@ -453,7 +453,10 @@ impl View {
                         tr("던져진 피해", "Damage from the throw").into()
                     }
                     (AttackSource::Melee, None)
-                        if unrolled(attack)
+                        if (unrolled(attack)
+                            // A resident who judges rolls, also two zeros.
+                            && !(matches!(attack.attacker, Combatant::Resident(_))
+                                && world.resident_judges()))
                             || (attack.attacker == Combatant::Player
                                 && (attack.attack_roll, attack.dodge_roll) == (0, 0)
                                 && world

@@ -349,7 +349,7 @@ impl World<'_> {
     }
 
     /// BN prices obtaining the selected quantity separately from inserting it.
-    fn round_handling(&self, ammo: Item, count: u16) -> u32 {
+    pub(in crate::world) fn round_handling(&self, ammo: Item, count: u16) -> u32 {
         let def = self.item_definition(ammo).expect("round");
         let left = self.hand_encumbrance(Side::Left);
         let right = self.hand_encumbrance(Side::Right);
