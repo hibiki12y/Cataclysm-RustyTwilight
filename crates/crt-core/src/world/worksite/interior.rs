@@ -1,5 +1,6 @@
 //! Interior site interactions (`src/iexamine.cpp`): curtains, door peephole,
-//! light switches, readable/writable signs, and slot machines. Every rule is
+//! light switches and
+//! readable/writable signs. Every rule is
 //! strictly gated on [`gates::W_INTERIOR`].
 
 use std::collections::BTreeMap;
@@ -8,11 +9,13 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    random::Random,
     world::{
         features::subsystem::Subsystem,
         gates,
-        work::{Finish, Interruption, Job, Order, Plan, Target, Words, Work, Worker},
+        work::{
+            Answer, Ask, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work,
+            Worker,
+        },
         World,
     },
     Point,
@@ -20,8 +23,6 @@ use crate::{
 
 const MAX_SIGN_BYTES: usize = 256;
 const CURTAIN_TEAR_MOVES: u32 = 1000;
-const SLOT_PRICE_CENTS: i64 = 1000;
-const SLOT_SALT: u64 = 0x736c_6f74_6d61_6368;
 
 /// Player-written sign text per visited zone and square coordinate `"x,y"`.
 /// Stored via `features::subsystems!` so empty state is omitted from snapshots
@@ -113,18 +114,6 @@ fn is_curtain_terrain(ter: &crate::Definition) -> bool {
         || ter.id == "t_window_curtains"
         || ter.flags.contains("BARRICADABLE_WINDOW_CURTAINS")
         || ter.close.as_deref() == Some("t_curtains")
-}
-
-fn toggled_light_id(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "f_light_switch" => "f_light_switch_on",
-        "f_light_switch_on" => "f_light_switch",
-        "f_olight_off" => "f_olight_on",
-        "f_olight_on" => "f_olight_off",
-        "f_olight_nogrid_off" => "f_olight_nogrid",
-        "f_olight_nogrid" => "f_olight_nogrid_off",
-        _ => return None,
-    })
 }
 
 fn curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
@@ -251,53 +240,6 @@ pub(super) const PEEPHOLE: Job = Job {
 };
 
 impl<'a> World<'a> {
-    /// Open or close a window with curtains, refreshing sight/lighting.
-    pub fn toggle_curtains(&mut self, p: Point) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::W_INTERIOR),
-            "interior rules are not active in this wave"
-        );
-        ensure!(is_adjacent(self.player, p), "not adjacent to curtains");
-        let cell = self.map.at(p).context("invalid tile")?;
-        ensure!(
-            is_curtain_terrain(cell.terrain),
-            "tile is not a window with curtains"
-        );
-        let next_id = match cell.terrain.id.as_str() {
-            "t_curtains" => "t_window_domestic".to_owned(),
-            "t_window_domestic" => "t_curtains".to_owned(),
-            _ => {
-                if let Some(open) = cell
-                    .terrain
-                    .open
-                    .as_deref()
-                    .filter(|&id| id != cell.terrain.id)
-                {
-                    open.to_owned()
-                } else if let Some(close) = cell
-                    .terrain
-                    .close
-                    .as_deref()
-                    .filter(|&id| id != cell.terrain.id)
-                {
-                    close.to_owned()
-                } else {
-                    anyhow::bail!("tile cannot toggle curtains");
-                }
-            }
-        };
-        let ter = self
-            .map
-            .catalog()
-            .terrain(&next_id)
-            .context("unknown curtain terrain")?;
-        let mut updated = cell;
-        updated.terrain = ter;
-        self.set_site_tile(p, updated);
-        self.refresh_senses();
-        Ok(())
-    }
-
     /// Tear down curtains at `p`, replacing the tile with `t_window_domestic`
     /// and dropping BN's `4` nails, `2` sheets, `1` stick, and `1` `string_36`.
     pub fn tear_down_curtains(&mut self, p: Point) -> Result<()> {
@@ -331,104 +273,74 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// Flip all lights matching the switch's `L_OFF` / `L_ON` furniture flag on
-    /// the active zone (`src/iexamine.cpp:1149-1159`), transforming each tile
-    /// to its own paired furniture id and refreshing lighting.
-    pub fn toggle_lights(&mut self, switch: Point) -> Result<usize> {
-        ensure!(
-            self.in_wave(gates::W_INTERIOR),
-            "interior rules are not active in this wave"
-        );
-        ensure!(is_adjacent(self.player, switch), "not adjacent to switch");
-        let cell = self.map.at(switch).context("invalid switch tile")?;
-        let furn = cell.furniture.context("no light switch furniture here")?;
-        let from_flag = if furn.flags.contains("L_OFF") {
-            "L_OFF"
-        } else if furn.flags.contains("L_ON") {
-            "L_ON"
-        } else {
-            anyhow::bail!("furniture is not a light switch");
-        };
-        let w = self.map.width();
-        let h = self.map.height();
-        let mut updates = Vec::new();
-        for y in 0..h {
-            for x in 0..w {
-                let p = Point { x, y };
-                if let Some(f) = self.map.at(p).and_then(|c| c.furniture) {
-                    if f.flags.contains(from_flag) {
-                        if let Some(next_id) = toggled_light_id(&f.id) {
-                            updates.push((p, next_id));
-                        }
-                    }
-                }
-            }
-        }
+    /// BN `toggle_lights`: every lamp of the switch's overmap tile that has
+    /// the flag of the switch turns into its `transforms_into`.
+    fn toggle_lights(&mut self, switch: Point) -> Result<usize> {
+        let furniture = self.map.at(switch).and_then(|c| c.furniture);
+        let off = furniture.is_some_and(|f| f.flags.contains("L_OFF"));
+        let flag = if off { "L_OFF" } else { "L_ON" };
         let data = self.map.catalog();
-        let mut count = 0_usize;
-        for (p, next_id) in updates {
-            let Some(next_furn) = data.furniture(next_id) else {
-                continue;
-            };
-            if let Some(mut c) = self.map.at(p) {
-                c.furniture = Some(next_furn);
-                self.set_site_tile(p, c);
-                count += 1;
+        let tile = |v: u16| v / 24 * 24;
+        let mut count = 0;
+        for y in tile(switch.y)..tile(switch.y).saturating_add(24).min(self.map.height()) {
+            for x in tile(switch.x)..tile(switch.x).saturating_add(24).min(self.map.width()) {
+                let p = Point { x, y };
+                let Some(mut cell) = self.map.at(p) else {
+                    continue;
+                };
+                let next = cell
+                    .furniture
+                    .filter(|f| f.flags.contains(flag))
+                    .and_then(|f| data.furniture(f.site.transforms_into.as_deref()?));
+                if let Some(next) = next {
+                    cell.furniture = Some(next);
+                    self.set_site_tile(p, cell);
+                    count += 1;
+                }
             }
         }
         self.refresh_senses();
         Ok(count)
     }
 
-    /// Read signage at `p`: player-written text first, then mapgen sign text.
-    /// Returns `None` if the survivor is `ILLITERATE` or there is no text.
-    pub fn read_sign(&self, p: Point) -> Option<String> {
-        if !self.in_wave(gates::W_INTERIOR) || self.has_mutation("ILLITERATE") {
+    /// Whether a sign stands on this square.
+    fn is_sign(&self, p: Point) -> bool {
+        self.map
+            .at(p)
+            .and_then(|c| c.furniture)
+            .is_some_and(|f| f.site.examine.as_deref() == Some("sign"))
+    }
+
+    /// What the survivor wrote on the sign of this square. The writing of the
+    /// map stays below it.
+    pub fn written_sign(&self, p: Point) -> Option<&str> {
+        if !self.in_wave(gates::W_INTERIOR) || !self.is_sign(p) {
             return None;
         }
-        if let Some(text) = self
-            .features
+        self.features
             .signs
             .as_ref()
             .and_then(|s| s.get(self.active_zone(), p))
-        {
-            return Some(text.to_owned());
-        }
-        None
     }
 
-    /// Write (or clear, when `text.trim().is_empty()`) player-authored sign
-    /// text at adjacent tile `p`. Persists via `features.signs` (omitted when
-    /// empty).
-    pub fn write_sign(&mut self, p: Point, text: &str) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::W_INTERIOR),
-            "interior rules are not active in this wave"
-        );
-        ensure!(is_adjacent(self.player, p), "not adjacent to sign");
-        ensure!(self.map.at(p).is_some(), "sign coordinate out of bounds");
-        ensure!(
-            !self.has_mutation("ILLITERATE"),
-            "cannot write sign while illiterate"
-        );
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            let zone = self.active_zone().to_owned();
-            if let Some(signs) = self.features.signs.as_mut() {
-                if let Some(map) = signs.entries.get_mut(&zone) {
-                    map.remove(&Signs::key(p));
-                    if map.is_empty() {
-                        signs.entries.remove(&zone);
-                    }
-                }
-                if signs.is_empty() {
-                    self.features.signs = None;
+    /// Drop the written text of a sign that is gone.
+    pub(in crate::world) fn forget_sign(&mut self, zone: &str, p: Point) {
+        if let Some(signs) = self.features.signs.as_mut() {
+            if let Some(map) = signs.entries.get_mut(zone) {
+                map.remove(&Signs::key(p));
+                if map.is_empty() {
+                    signs.entries.remove(zone);
                 }
             }
-            return Ok(());
+            if signs.is_empty() {
+                self.features.signs = None;
+            }
         }
+    }
+
+    fn write_sign(&mut self, p: Point, text: &str) -> Result<()> {
         ensure!(
-            trimmed.len() <= MAX_SIGN_BYTES && !trimmed.chars().any(char::is_control),
+            !text.is_empty() && text.len() <= MAX_SIGN_BYTES && !text.chars().any(char::is_control),
             "invalid sign text"
         );
         let zone = self.active_zone().to_owned();
@@ -440,41 +352,115 @@ impl<'a> World<'a> {
             .entries
             .entry(zone)
             .or_default()
-            .insert(Signs::key(p), trimmed.to_owned());
+            .insert(Signs::key(p), text.to_owned());
         Ok(())
     }
 
-    /// Play a slot machine once (`src/iexamine.cpp:1575-1615`), returning the
-    /// net cash change in cents (`-$10` cost plus BN payout table:
-    /// `1/5 -> $10`, `1/20 -> $50`, `1/50 -> $200`).
-    pub fn play_slot_machine(&mut self, p: Point) -> Result<i64> {
-        ensure!(
-            self.in_wave(gates::W_INTERIOR),
-            "interior rules are not active in this wave"
-        );
-        ensure!(is_adjacent(self.player, p), "not adjacent to slot machine");
-        let cell = self.map.at(p).context("invalid slot machine tile")?;
-        ensure!(
-            cell.terrain.id == "t_slot_machine"
-                || cell.furniture.is_some_and(|f| f.id == "f_slot_machine"),
-            "no slot machine here"
-        );
-        let mut rolls = Random(
-            self.elapsed_moves
-                ^ u64::from(p.x).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                ^ u64::from(p.y).wrapping_mul(0xbf58_476d_1ce4_e5b9)
-                ^ SLOT_SALT,
-        );
-        let payout_cents: i64 = if rolls.below(5) == 0 {
-            1000
-        } else if rolls.below(20) == 0 {
-            5000
-        } else if rolls.below(50) == 0 {
-            20_000
-        } else {
-            0
-        };
-        self.advance_activity(100)?;
-        Ok(payout_cents - SLOT_PRICE_CENTS)
+    /// A carried pen, marker or spray can with something left in it.
+    fn writing_tool(&self) -> Option<u64> {
+        self.instances()
+            .filter(|it| it.position.is_none())
+            .filter(|it| {
+                self.item_definition(it.kind)
+                    .is_some_and(|def| def.flags.contains("WRITE_MESSAGE"))
+            })
+            .map(|it| it.id)
+            .find(|&id| self.tool_charges(id).is_some_and(|n| n > 0))
     }
 }
+
+/// The neighbouring furniture of the order, if it has this examine action.
+fn fixture(w: &World<'_>, worker: Worker, target: &Target, action: &str) -> Option<Point> {
+    if worker != Worker::Survivor || !w.in_wave(gates::W_INTERIOR) {
+        return None;
+    }
+    let p = square_of(target)?;
+    let near = p == w.player || is_adjacent(w.player, p);
+    let examine = w.map.at(p)?.furniture?.site.examine.as_deref();
+    (near && examine == Some(action)).then_some(p)
+}
+
+/// BN `iexamine::toggle_lights`, without a cost in moves.
+pub(super) const LIGHT_SWITCH: Job = Job {
+    id: "light_switch",
+    wave: gates::W_INTERIOR,
+    name: ("불 켜고 끄기", "Switch the lights"),
+    choices: |w, worker, target| only_if(fixture(w, worker, target, "toggle_lights").is_some()),
+    plan: |w, order: &Order| {
+        fixture(w, order.worker, &order.target, "toggle_lights")
+            .ok_or_else(|| words("스위치가 없습니다.", "There is no switch here."))?;
+        Ok(Plan::default())
+    },
+    finish: |w: &mut World<'_>, work: &mut Work| {
+        let p = fixture(w, work.order.worker, &work.order.target, "toggle_lights")
+            .context("no switch here")?;
+        w.toggle_lights(p)?;
+        Ok(Finish {
+            said: vec![words("딸깍.", "Click.")],
+            next: None,
+        })
+    },
+    ..Job::PLAIN
+};
+
+/// BN `iexamine::sign`: write over a sign, 20 moves and one charge of the pen.
+pub(super) const SIGN: Job = Job {
+    id: "write_sign",
+    wave: gates::W_INTERIOR,
+    name: ("표지판에 쓰기", "Write on the sign"),
+    interruption: Interruption::Restart,
+    choices: |w, worker, target| {
+        let Some(p) = fixture(w, worker, target, "sign") else {
+            return Vec::new();
+        };
+        let now = w.written_sign(p).unwrap_or_default().to_owned();
+        vec![Choice {
+            ask: Ask::Text {
+                limit: MAX_SIGN_BYTES,
+                now,
+            },
+            ..Choice::default()
+        }]
+    },
+    plan: |w, order: &Order| {
+        fixture(w, order.worker, &order.target, "sign")
+            .ok_or_else(|| words("표지판이 없습니다.", "There is no sign here."))?;
+        if w.writing_tool().is_none() {
+            return Err(words(
+                "글을 쓸 도구가 없습니다.",
+                "You have nothing to write with.",
+            ));
+        }
+        let moves = match &order.answer {
+            Answer::Text(text) if !text.trim().is_empty() => {
+                20 * u32::try_from(text.trim().len()).unwrap_or(u32::MAX / 20)
+            }
+            Answer::None => 0,
+            _ => {
+                return Err(words(
+                    "표지판을 그대로 둡니다.",
+                    "You leave the sign alone.",
+                ))
+            }
+        };
+        Ok(Plan { moves, note: None })
+    },
+    finish: |w: &mut World<'_>, work: &mut Work| {
+        let p = fixture(w, work.order.worker, &work.order.target, "sign")
+            .context("the sign is gone")?;
+        let Answer::Text(text) = &work.order.answer else {
+            anyhow::bail!("nothing to write");
+        };
+        let pen = w.writing_tool().context("nothing to write with")?;
+        w.write_sign(p, text.trim())?;
+        w.spend_tool_charges(pen, 1);
+        Ok(Finish {
+            said: vec![words(
+                "표지판에 글을 적었습니다.",
+                "You graffiti a message onto the sign.",
+            )],
+            next: None,
+        })
+    },
+    ..Job::PLAIN
+};

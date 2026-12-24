@@ -1,6 +1,8 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+#[cfg(test)]
+mod machine_tests;
 mod takedown;
 pub(super) mod work;
 pub use takedown::{BuildRow, TakedownNote};

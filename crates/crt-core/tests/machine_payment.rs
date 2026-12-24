@@ -1,48 +1,36 @@
-//! Vending machines, ATMs and gas pumps (`w-payment`, BN `src/iexamine.cpp`:
-//! `vending`, `atm`, `pay_gas`, `gaspump`). Tests cover cash card debit, ATM
-//! fees/times, gas pump prepayment/dispensing/refund limits, KO/EN status
-//! formatting, snapshot persistence, and pre-wave rejection.
+//! Cash machines, vending machines, slot machines and gas stations (BN
+//! `src/iexamine.cpp`), used as a client uses them: through the offers of the
+//! work menu, on the stations and parks that map generation places.
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{AtmAction, BnSave, Catalog, MapSpec, Point, Wave, World, MOVES_PER_TURN};
-use serde_json::{json, Value};
+use crt_core::{
+    work::{Answer, Offer, Target, WorkEnd},
+    BnSave, Calendar, Catalog, MapLibrary, MapSpec, Point, Survivor, Wave, World,
+};
+use serde_json::json;
 
-const HOME: Point = Point { x: 3, y: 3 };
-const MACHINE: Point = Point { x: 4, y: 3 };
-const CONTAINER_SPOT: Point = Point { x: 2, y: 3 };
-
-fn data() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
+fn data() -> &'static (Catalog, MapLibrary) {
+    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
     DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_with_maps(&root).unwrap()
     })
 }
 
-fn world(terrain_id: &str, furniture_id: Option<&str>, wave: Option<Wave>) -> World<'static> {
-    let mut rows = vec![".......".to_owned(); 7];
-    rows[3] = "....T..".into();
-    let mut terrain = serde_json::Map::new();
-    terrain.insert("T".into(), json!(terrain_id));
-    let mut furniture = serde_json::Map::new();
-    if let Some(id) = furniture_id {
-        furniture.insert("T".into(), json!(id));
-    }
-    let spec: MapSpec = serde_json::from_value(json!({
-        "rows": rows,
-        "fill_ter": "t_dirt",
-        "terrain": terrain,
-        "furniture": furniture,
-    }))
-    .unwrap();
-    let mut w = World::new(spec.build(data()).unwrap(), HOME).unwrap();
-    if let Some(wave) = wave {
-        w.enable_wave(wave).unwrap();
-    }
-    w
+fn has(world: &World<'_>, at: Point, id: &str) -> bool {
+    world.map().at(at).is_some_and(|cell| match cell.furniture {
+        Some(furniture) => furniture.id == id,
+        None => cell.terrain.id == id,
+    })
 }
 
-fn give_cash_card(w: &mut World<'static>, cents: u32) -> u64 {
+fn squares(width: u16, height: u16) -> impl Iterator<Item = Point> {
+    (0..height).flat_map(move |y| (0..width).map(move |x| Point { x, y }))
+}
+
+/// A survivor with a backpack and a cash card, as a BN save has them.
+fn give_cash_card(world: &mut World<'static>, cents: u32) {
     let mut root = json!({
         "turn": 0,
         "player": {
@@ -60,202 +48,235 @@ fn give_cash_card(w: &mut World<'static>, cents: u32) -> u64 {
     for part in crt_core::BodyPart::MAIN {
         root["player"]["body"][part.id()] = json!({"hp_cur": 84, "hp_max": 84});
     }
-    let save = BnSave::parse(&format!("# version 30\n{root}"), data()).unwrap();
-    w.import_bn_save(&save).unwrap();
-    w.instances()
-        .find(|it| w.item_id(it.kind) == "cash_card")
-        .unwrap()
-        .id
+    let save = BnSave::parse(&format!("# version 30\n{root}"), &data().0).unwrap();
+    world.import_bn_save(&save).unwrap();
 }
 
-/// ATM purchases a cash card for $10.00 (10s), deposits/withdraws card cents
-/// (15s), deposits/withdraws $400 money bundles, combines cards (10 moves per
-/// source card), and persists bank balance across snapshot restore.
-#[test]
-fn atm_fees_timings_and_snapshot_persistence() {
-    let mut w = world("t_atm", None, Some(Wave::CURRENT));
-    give_cash_card(&mut w, 5_000);
-    w.set_bank_balance(100_000).unwrap();
-
-    // Deposit $30.00 from cash card -> bank $1030.00, card $20.00, +15s.
-    let before = w.elapsed_moves();
-    let s = w
-        .use_atm(MACHINE, AtmAction::DepositCard { cents: 3_000 })
-        .unwrap();
-    assert_eq!((s.bank_cents, s.card_cents), (103_000, 2_000));
-    assert_eq!(w.elapsed_moves() - before, u64::from(15 * MOVES_PER_TURN));
-
-    // Purchase a new cash card -> -$10.00 fee, +1 card, +10s.
-    let before = w.elapsed_moves();
-    let s = w.use_atm(MACHINE, AtmAction::PurchaseCard).unwrap();
-    assert_eq!((s.bank_cents, s.card_count), (102_000, 2));
-    assert_eq!(w.elapsed_moves() - before, u64::from(10 * MOVES_PER_TURN));
-    // Verify quantities.carried is not double-counted.
-    let carried_cards: u32 = w
-        .inventory()
-        .filter(|&(kind, _)| w.item_id(kind) == "cash_card")
-        .map(|(_, count)| count)
-        .sum();
-    assert_eq!(carried_cards, 2);
-
-    // Withdraw $50.00 onto first cash card -> bank $970.00, card $70.00, +15s.
-    let before = w.elapsed_moves();
-    let s = w
-        .use_atm(MACHINE, AtmAction::WithdrawCard { cents: 5_000 })
-        .unwrap();
-    assert_eq!((s.bank_cents, s.card_cents), (97_000, 7_000));
-    assert_eq!(w.elapsed_moves() - before, u64::from(15 * MOVES_PER_TURN));
-
-    // Withdraw 1 money bundle ($400.00) -> bank $570.00, 1 bundle, +10s.
-    let before = w.elapsed_moves();
-    let s = w
-        .use_atm(MACHINE, AtmAction::WithdrawBundles { count: 1 })
-        .unwrap();
-    assert_eq!((s.bank_cents, s.bundle_count), (57_000, 1));
-    assert_eq!(w.elapsed_moves() - before, u64::from(10 * MOVES_PER_TURN));
-    let carried_bundles: u32 = w
-        .inventory()
-        .filter(|&(kind, _)| w.item_id(kind) == "money_bundle")
-        .map(|(_, count)| count)
-        .sum();
-    assert_eq!(carried_bundles, 1);
-
-    // Deposit 1 money bundle back -> bank $970.00, 0 bundles, +15s.
-    let before = w.elapsed_moves();
-    let s = w
-        .use_atm(MACHINE, AtmAction::DepositBundles { count: 1 })
-        .unwrap();
-    assert_eq!((s.bank_cents, s.bundle_count), (97_000, 0));
-    let carried_bundles: u32 = w
-        .inventory()
-        .filter(|&(kind, _)| w.item_id(kind) == "money_bundle")
-        .map(|(_, count)| count)
-        .sum();
-    assert_eq!(carried_bundles, 0);
-    assert_eq!(w.elapsed_moves() - before, u64::from(15 * MOVES_PER_TURN));
-
-    // KO/EN status output includes balances.
-    let en = w.format_payment_status(MACHINE, false).unwrap();
-    let ko = w.format_payment_status(MACHINE, true).unwrap();
-    assert!(en.contains("Bank: $970.00") && en.contains("Card: $70.00"));
-    assert!(ko.contains("은행: $970.00") && ko.contains("카드: $70.00"));
-
-    // Snapshot persistence.
-    let snap = w.snapshot().unwrap();
-    let raw: Value = serde_json::to_value(&snap).unwrap();
-    assert_eq!(raw["payment"]["bank_cents"], 97_000);
-    let mut resumed = world("t_atm", None, Some(Wave::CURRENT));
-    give_cash_card(&mut resumed, 5_000);
-    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
-    assert_eq!(resumed.bank_balance(), 97_000);
-    assert_eq!(resumed.cash_card_balance(), 7_000);
+/// A generated map with the survivor beside the first `id` of it.
+fn beside(mapgen: &str, id: &str, wave: Wave) -> (World<'static>, Point) {
+    carrying(mapgen, id, wave, None)
 }
 
-/// Vending machine lists items with prices, deducts cash card balance on
-/// purchase, moves the item into inventory, spends 5 seconds, and rejects
-/// unaffordable purchases without changing state.
-#[test]
-fn vending_purchase_deducts_cash_card_and_moves_item() {
-    let mut w = world("t_dirt", Some("f_vending_c"), Some(Wave::CURRENT));
-    let item_id = w.place_single_by_id(MACHINE, "cola").unwrap();
-    let offers = w.vending_offers(MACHINE).unwrap();
-    assert_eq!(offers.len(), 1);
-    let price = offers[0].price_cents;
-    assert!(price > 0);
-
-    give_cash_card(&mut w, (price as u32) + 250);
-
-    let en = w.format_payment_status(MACHINE, false).unwrap();
-    let ko = w.format_payment_status(MACHINE, true).unwrap();
-    assert!(en.contains("Vending") && en.contains(&format!("${:.2}", price as f64 / 100.0)));
-    assert!(ko.contains("자판기") && ko.contains(&format!("${:.2}", price as f64 / 100.0)));
-
-    let before = w.elapsed_moves();
-    let remaining = w.buy_vending(MACHINE, item_id).unwrap();
-    assert_eq!(remaining, 250);
-    assert_eq!(w.elapsed_moves() - before, u64::from(5 * MOVES_PER_TURN));
-    assert!(w.vending_offers(MACHINE).unwrap().is_empty());
-    assert!(w.instance(item_id).unwrap().position.is_none());
-
-    // Refused unaffordable purchase leaves cash card balance and stock untouched.
-    let expensive = w.place_single_by_id(MACHINE, "crowbar").unwrap();
-    assert!(w.buy_vending(MACHINE, expensive).is_err());
-    assert_eq!(w.cash_card_balance(), 250);
-    assert_eq!(w.vending_offers(MACHINE).unwrap().len(), 1);
-
-    // Snapshot keeps updated card balance.
-    let snap = w.snapshot().unwrap();
-    let mut resumed = world("t_dirt", Some("f_vending_c"), Some(Wave::CURRENT));
-    resumed.place_single_by_id(MACHINE, "cola").unwrap();
-    give_cash_card(&mut resumed, (price as u32) + 250);
-    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
-    assert_eq!(resumed.cash_card_balance(), 250);
+/// As [`beside`], with this many cents on a carried card.
+fn carrying(mapgen: &str, id: &str, wave: Wave, cents: Option<u32>) -> (World<'static>, Point) {
+    let (catalog, maps) = data();
+    for seed in 0..8 {
+        let build = || maps.build_populated(catalog, mapgen, seed).unwrap();
+        let map = build().map;
+        let (width, height) = (map.width(), map.height());
+        let at = squares(width, height).find(|&p| {
+            map.at(p)
+                .is_some_and(|cell| cell.furniture.map_or(cell.terrain.id == id, |f| f.id == id))
+        });
+        let Some(at) = at else { continue };
+        let near = squares(width, height)
+            .filter(|p| p.x.abs_diff(at.x) <= 1 && p.y.abs_diff(at.y) <= 1 && *p != at);
+        for home in near {
+            let Ok(mut world) = World::from_frontier(build(), seed, home) else {
+                continue;
+            };
+            world.enable_wave(wave).unwrap();
+            match cents {
+                Some(cents) => give_cash_card(&mut world, cents),
+                None => world.set_survivor(Survivor::new(catalog)).unwrap(),
+            }
+            assert!(has(&world, at, id));
+            return (world, at);
+        }
+    }
+    panic!("{mapgen} has no {id}");
 }
 
-/// Gas pump prepays using cash cards at BN's base $14.00/L, dispenses fuel
-/// bounded by container capacity and paid units, refunds undispensed fuel,
-/// and persists pump remaining/paid fuel across snapshot restore.
-#[test]
-fn gas_pump_prepay_dispense_refund_and_persistence() {
-    let mut w = world("t_gas_pump", None, Some(Wave::CURRENT));
-    give_cash_card(&mut w, 5_000);
-    w.set_pump_fuel(MACHINE, 5_000).unwrap();
-
-    // Cannot prepay more liters than pump holds.
-    assert!(w.pay_gas_pump(MACHINE, 6).is_err());
-
-    // Prepay 2 liters ($28.00 = 2800 cents), leaving 3000ml available and 2000ml paid.
-    let status = w.pay_gas_pump(MACHINE, 2).unwrap();
-    assert_eq!(status.available_units, 3_000);
-    assert_eq!(status.paid_units, 2_000);
-    assert_eq!(status.card_cents, 2_200);
-
-    // Snapshot keeps pump state.
-    let snap = w.snapshot().unwrap();
-    let mut resumed = world("t_gas_pump", None, Some(Wave::CURRENT));
-    give_cash_card(&mut resumed, 5_000);
-    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
-    let after = resumed.gas_pump_status(MACHINE).unwrap();
-    assert_eq!((after.available_units, after.paid_units), (3_000, 2_000));
-
-    // Unreachable container is refused without spending paid fuel.
-    let far_bottle = resumed
-        .place_single_by_id(Point { x: 0, y: 0 }, "bottle_plastic")
-        .unwrap();
-    assert!(resumed.dispense_gas(MACHINE, far_bottle, 1_000).is_err());
-    assert_eq!(resumed.gas_pump_status(MACHINE).unwrap().paid_units, 2_000);
-
-    // Dispense into a reachable bottle (bounded by bottle capacity).
-    let bottle = resumed
-        .place_single_by_id(CONTAINER_SPOT, "bottle_plastic")
-        .unwrap();
-    let dispensed = resumed.dispense_gas(MACHINE, bottle, 2_000).unwrap();
-    assert!(dispensed > 0 && dispensed <= 2_000);
-    let mid = resumed.gas_pump_status(MACHINE).unwrap();
-    assert_eq!(mid.paid_units, 2_000 - dispensed);
-
-    // Refund remaining prepaid fuel.
-    let refunded = resumed.refund_gas_pump(MACHINE).unwrap();
-    assert_eq!(refunded.paid_units, 0);
-    assert_eq!(refunded.available_units, 5_000 - dispensed);
-    assert!(refunded.card_cents > 2_200);
+fn offers(world: &World<'_>, job: &str, at: Point) -> Vec<Offer> {
+    let all = world.nearby_offers().into_iter();
+    all.filter(|o| o.job.id == job && o.order.target == Target::Square(at))
+        .collect()
 }
 
-/// Default payment state is omitted from snapshots, and earlier-wave worlds
-/// reject payment operations and tampered payment state.
+fn offer(world: &World<'_>, job: &str, at: Point, pick: &str) -> Offer {
+    offers(world, job, at)
+        .into_iter()
+        .find(|o| o.order.pick == pick)
+        .unwrap_or_else(|| panic!("no {job} {pick}"))
+}
+
+fn run(world: &mut World<'_>, job: &str, at: Point, pick: &str, amount: Option<u64>) {
+    let mut order = offer(world, job, at, pick).order;
+    if let Some(amount) = amount {
+        order.answer = Answer::Amount(amount);
+    }
+    let report = world.start_work(job, order, 100_000).unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+}
+
+fn refused(world: &World<'_>, job: &str, at: Point, pick: &str) -> String {
+    offer(world, job, at, pick).plan.unwrap_err().en
+}
+
+/// The units of this item on a square, or carried.
+fn units(world: &World<'_>, name: &str, at: Option<Point>) -> u32 {
+    let all = world.instances().filter(|it| it.position == at);
+    all.filter(|it| world.item_id(it.kind) == name)
+        .map(|it| u32::from(world.pack_charges(it.id).unwrap_or(it.count)))
+        .sum()
+}
+
+fn reload(world: &World<'_>, fresh: World<'static>) -> World<'static> {
+    let text = serde_json::to_string(&world.snapshot().unwrap()).unwrap();
+    let mut copy = fresh;
+    copy.restore_snapshot(&serde_json::from_str(&text).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&copy.snapshot().unwrap()).unwrap(),
+        text
+    );
+    copy
+}
+
+/// A cash card with this much on it, bought at an ATM.
+fn card(world: &mut World<'_>, atm: Point, cents: u64) {
+    world.set_bank_balance(1_000 + cents as i64).unwrap();
+    run(world, "atm", atm, "purchase", None);
+    run(world, "atm", atm, "withdraw_card", Some(cents));
+}
+
+/// What: the ATM of a generated market sells a card, moves cents and
+/// $400 bundles both ways and keeps the account across a save. Why: BN
+/// `atm_menu`. How: each line of the menu in turn.
 #[test]
-fn empty_payment_state_is_omitted_and_earlier_wave_is_rejected() {
-    let w = world("t_atm", None, Some(Wave::CURRENT));
-    let snap = w.snapshot().unwrap();
-    let raw: Value = serde_json::to_value(&snap).unwrap();
-    assert!(raw.get("payment").is_none());
+fn the_atm_of_a_generated_market_keeps_an_account() {
+    let (mut world, atm) = beside("cs_market_small", "t_atm", Wave::CURRENT);
+    assert!(refused(&world, "atm", atm, "purchase").contains("$10.00"));
+    card(&mut world, atm, 5_000);
+    assert_eq!(world.bank_balance(), 0);
+    assert_eq!(world.cash_card_balance(), 5_000);
+    run(&mut world, "atm", atm, "deposit_card", Some(3_000));
+    assert_eq!(world.bank_balance(), 3_000);
+    world.set_bank_balance(100_000).unwrap();
+    run(&mut world, "atm", atm, "withdraw_cash", Some(2));
+    assert_eq!(world.bank_balance(), 20_000);
+    assert_eq!(units(&world, "money_bundle", None), 2);
+    run(&mut world, "atm", atm, "deposit_cash", Some(1));
+    assert_eq!(world.bank_balance(), 60_000);
+    run(&mut world, "atm", atm, "purchase", None);
+    run(&mut world, "atm", atm, "combine", None);
+    assert_eq!(world.cash_card_balance(), 2_000);
+    let copy = reload(&world, beside("cs_market_small", "t_atm", Wave::CURRENT).0);
+    assert_eq!(copy.bank_balance(), 59_000);
+}
 
-    let mut old = world("t_atm", None, None);
-    assert!(old.atm_status(MACHINE).is_err());
-    assert!(old.set_bank_balance(100).is_err());
+/// What: the vending machine of a generated market offers the items that map
+/// generation put in it, takes their BN price from a card and hands one over.
+/// Why: BN `iexamine::vending`. How: the first row without money, then with a
+/// charged card.
+#[test]
+fn a_generated_vending_machine_sells_its_stock() {
+    let machine = |cents| carrying("cs_market_small", "f_vending_c", Wave::CURRENT, Some(cents));
+    let (world, at) = machine(0);
+    let stock = |w: &World<'_>| w.instances().filter(|it| it.position == Some(at)).count();
+    assert!(stock(&world) > 0, "map generation left the machine empty");
+    let first = offers(&world, "vending", at).remove(0);
+    assert!(first.plan.unwrap_err().en.contains("Not enough money"));
 
-    let mut tampered = raw;
-    tampered["payment"] = json!({"bank_cents": 500});
-    let parsed: crt_core::WorldSnapshot = serde_json::from_value(tampered).unwrap();
-    assert!(old.restore_snapshot(&parsed, |_| unreachable!()).is_err());
+    let (mut world, _) = machine(100_000);
+    let held = stock(&world);
+    let row = offers(&world, "vending", at).remove(0);
+    let label = row.label.unwrap().en;
+    let id: u64 = row.order.pick.parse().unwrap();
+    run(&mut world, "vending", at, &row.order.pick, None);
+    assert_eq!(stock(&world), held - 1);
+    assert!(world
+        .instances()
+        .any(|it| it.id == id && it.position.is_none()));
+    let paid = 100_000 - world.cash_card_balance();
+    let price = format!("${}.{:02} ", paid / 100, paid % 100);
+    assert!(paid > 0 && label.starts_with(&price), "{label} {paid}");
+    reload(&world, machine(100_000).0);
+}
+
+/// What: the console takes money for liters of the tank's gasoline, which
+/// then lies in the pump; a carried can takes it there, and the rest goes
+/// back for money. Why: BN `iexamine::pay_gas` and `gaspump`. No map that
+/// generation supports has a station, so the data's terrain is laid by hand.
+/// How: buy 3 liters, save, fill a jerrycan, refund.
+#[test]
+fn a_station_sells_the_fuel_of_its_tank() {
+    let console = Point { x: 3, y: 1 };
+    let pump = Point { x: 2, y: 2 };
+    let tank = Point { x: 3, y: 2 };
+    let fuel = |w: &World<'_>, at| units(w, "gasoline", Some(at));
+    let make = || {
+        let mut world = station(Wave::CURRENT);
+        let can = data().0.item_kind("jerrycan").unwrap();
+        let can = world.give_starting_item(can).unwrap();
+        (world, can)
+    };
+    let (mut world, can) = make();
+    let stock = fuel(&world, tank);
+    assert!(stock >= 3_000, "{stock}");
+    assert!(refused(&world, "pay_gas", console, "buy/1").contains("Not enough money"));
+    assert!(refused(&world, "gas_pump", pump, "").contains("Out of order"));
+    card(&mut world, Point { x: 1, y: 1 }, 10_000);
+    assert_eq!(
+        offer(&world, "pay_gas", console, "buy/1").ask,
+        crt_core::work::Ask::Amount {
+            most: u64::from(stock / 1_000).min(7)
+        }
+    );
+    run(&mut world, "pay_gas", console, "buy/1", Some(3));
+    assert_eq!(world.cash_card_balance(), 10_000 - 4_200);
+    assert_eq!(
+        (fuel(&world, tank), fuel(&world, pump)),
+        (stock - 3_000, 3_000)
+    );
+    let mut world = reload(&world, make().0);
+
+    run(&mut world, "gas_pump", pump, &can.to_string(), None);
+    let left = fuel(&world, pump);
+    let poured = world.contents(can).map_or(0, |s| u32::from(s.charges));
+    assert!(left < 3_000, "{left}");
+    if poured > 0 {
+        assert_eq!(poured, 3_000 - left);
+    } else {
+        assert_eq!(fuel(&world, world.player()), 3_000 - left);
+    }
+    if left > 0 {
+        run(&mut world, "pay_gas", console, "refund/1", None);
+        assert_eq!(fuel(&world, tank), stock - 3_000 + left);
+        let back = u64::from(left) * 1_400 / 1_000;
+        assert_eq!(world.cash_card_balance(), 5_800 + back);
+    }
+}
+
+fn station(wave: Wave) -> World<'static> {
+    let map: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", ".A.C.", "..PT.", "....."],
+        "fill_ter": "t_floor",
+        "terrain": {"A": "t_atm", "P": "t_gas_pump", "T": "t_gas_tank"},
+        "furniture": {"C": "f_aut_gas_console"},
+        "place_item": [{"item": "gasoline", "x": 3, "y": 2, "repeat": 40}],
+    }))
+    .unwrap();
+    let catalog = &data().0;
+    let map = map.build_populated(catalog, 1).unwrap();
+    let mut world = World::from_frontier(map, 1, Point { x: 2, y: 1 }).unwrap();
+    world.enable_wave(wave).unwrap();
+    world.set_survivor(Survivor::new(catalog)).unwrap();
+    world
+        .enable_settlement(Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    world
+}
+
+/// What: a campaign of the rules before this package offers none of these
+/// jobs and saves no account. Why: released saves replay unchanged. How: the
+/// released wave beside every machine.
+#[test]
+fn an_older_campaign_has_no_payment_jobs() {
+    let world = station(Wave::of_release("0.209.0").unwrap());
+    let jobs = ["atm", "vending", "slot_machine", "pay_gas", "gas_pump"];
+    assert!(world
+        .nearby_offers()
+        .iter()
+        .all(|o| !jobs.contains(&o.job.id)));
 }

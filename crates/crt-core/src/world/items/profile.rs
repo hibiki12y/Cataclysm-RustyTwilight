@@ -60,6 +60,10 @@ impl World<'_> {
             "starting equipment requires a new survivor with empty inventory"
         );
         let mut next = self.clone();
+        // BN keeps the money of the profession on an account.
+        if next.in_wave(crate::gates::W_PAYMENT) {
+            next.set_bank_balance(profile.cash.into())?;
+        }
         let survivor = profile.survivor(self.map.catalog());
         if self.injuries.is_none() {
             next.set_survivor(survivor)?;

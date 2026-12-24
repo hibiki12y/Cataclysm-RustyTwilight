@@ -77,6 +77,11 @@ pub use gas_mask::GasMask;
 pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
+
+/// BN keeps the fuel of a station in its tank and pumps, sealed or not.
+pub(crate) fn stores_fuel(terrain: &str) -> bool {
+    matches!(terrain, "t_gas_tank" | "t_gas_pump" | "t_diesel_pump")
+}
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub(super) use native::{inherited, serving_poison};
 pub use native::{Marks, TaintTags};
@@ -686,9 +691,13 @@ impl World<'_> {
     /// terrain and quantity checks as other ground stacks.
     pub(super) fn place_ground_stack(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
         ensure!(count > 0, "empty item stack at {pos:?}");
+        let catalog = self.map.catalog();
+        let liquid = catalog.definition_for_item(item).is_some_and(|d| d.liquid);
         ensure!(
             self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
-                && (cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))),
+                && (cell.terrain.cost > 0
+                    || has_flag(cell, "PLACE_ITEM")
+                    || liquid && stores_fuel(&cell.terrain.id))),
             "invalid item position {pos:?}"
         );
         match item {
