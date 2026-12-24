@@ -185,6 +185,12 @@ impl crate::Map<'_> {
         })
     }
 
+    /// The mapgen id of the elevator that serves this floor in `dir`.
+    #[cfg(feature = "lua")]
+    pub(crate) fn lift_name(&self, dir: Vertical) -> Option<&str> {
+        Some(&self.lift_section(dir)?.0.map)
+    }
+
     pub(in crate::overmap) fn lift_level(&self, dir: Vertical) -> Option<i8> {
         Some(self.lift_section(dir)?.1)
     }

@@ -20,6 +20,7 @@ use anyhow::Result;
 
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
 const REQUEST_STREAM: u64 = 0x7665_685f_7265_7175;
+const FAULT_STREAM: u64 = 0x656e_6766_6175_6c74;
 const REACTOR_STREAM: u64 = 0x7665_685f_7265_6163;
 const CRASH_STREAM: u64 = 0x7665_685f_6372_6173;
 const CART: &str = "shopping_cart";
@@ -132,6 +133,10 @@ impl World<'_> {
                     let health = (u32::from(part.hp) * u32::from(request.wear) / 100).max(1);
                     v.set_health(i, durability, health);
                 }
+                if request.status != 0 && self.in_wave(crate::world::gates::ITEMS_ENGINE_FAULTS) {
+                    let stream = seed ^ FAULT_STREAM ^ ((number as u64) << 32) ^ index as u64;
+                    v.add_engine_faults(false, &data, items, &mut Random(stream));
+                }
                 if self.generators_enabled() {
                     let stream = seed ^ REACTOR_STREAM ^ ((number as u64) << 32) ^ index as u64;
                     let fuel = i32::from(request.fuel);
@@ -176,6 +181,7 @@ impl World<'_> {
             }
             fleet.state.vehicles.push(v);
         }
+        self.stock_turrets(made, seed)?;
         for &id in &cond_locks {
             self.apply_condition_lock(id, true);
         }
@@ -243,6 +249,12 @@ impl World<'_> {
         let mut v = Draft::of(v, &data, items);
         condition.apply(&mut v, &data, items, &mut rolls);
         v.locked = Some(condition.locked);
+        if self.in_wave(crate::world::gates::ITEMS_ENGINE_FAULTS) {
+            if let Some(destroyed) = condition.engine_wear() {
+                let mut rolls = Random(note.seed ^ FAULT_STREAM);
+                v.add_engine_faults(destroyed, &data, items, &mut rolls);
+            }
+        }
         if self.generators_enabled() {
             // Its own stream, so that the rest of the vehicle stays as it was.
             let mut rolls = Random(note.seed ^ REACTOR_STREAM);

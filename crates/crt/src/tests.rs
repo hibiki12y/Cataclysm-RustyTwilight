@@ -1,6 +1,9 @@
 //! Exercise the same mission, controller and frame builder used by the interactive client.
 
+mod accost;
+mod buyback;
 mod dialogue;
+mod lift;
 mod look;
 mod refusals;
 mod safe_mode;
@@ -792,6 +795,8 @@ mod campaign;
 mod combat_routes;
 mod hand_armor;
 mod injury_routes;
+#[cfg(feature = "lua")]
+mod lua_tables;
 mod pickup;
 mod pouring;
 mod ranged_routes;

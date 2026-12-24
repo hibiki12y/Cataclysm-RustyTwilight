@@ -7,7 +7,7 @@
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     crafting::{Quality, Requirements},
-    world::items::active::{cannot_run, is_tool, ToolEffect},
+    world::items::active::{is_tool, ToolEffect},
     world::items::{ammunition::Load, Item},
     SetTransform, SetTransformed, Transform, UseRule,
 };
@@ -61,7 +61,7 @@ impl<'a> World<'a> {
         if !is_tool(def) || self.externally_powered(to) {
             return None;
         }
-        cannot_run(def, self.cells_of(def))
+        self.refused_run(def)
     }
 
     /// The main piece changes, and then every worn part that waits for it.
@@ -320,19 +320,6 @@ impl<'a> World<'a> {
         state.fuse = Some(fuse);
         self.items.native.insert(id, state);
         self.tend_fuses();
-    }
-
-    /// Turn an item into its lit type and burn its fuse from now on.
-    #[allow(dead_code)]
-    pub(in crate::world) fn light_item(&mut self, id: u64, lit: Item) -> Option<()> {
-        let fuse = self.map.catalog().fresh_fuse(lit)?;
-        self.convert_type(id, lit, None, None)?;
-        if self.weapon_instance() == Some(id) && self.weapon_stats(lit).is_none() {
-            self.items.weapon = None;
-            self.items.attack = None;
-        }
-        self.arm_item_fuse(id, fuse);
-        Some(())
     }
 
     pub(super) fn light_firecracker(

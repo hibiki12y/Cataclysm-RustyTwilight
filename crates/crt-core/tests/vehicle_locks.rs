@@ -2,13 +2,15 @@
 //! with linked panels, `NEEDS_WINDOW`/`DOOR_MOTOR` mount rules and previews,
 //! save/load round-trip, and earlier-wave invariance (`veh-door-fittings`).
 use crt_core::{
+    character::CharacterProfile,
     crafting::RecipeCatalog,
     vehicles::{
         DoorRefusal, MotorAction, MotorRefusal, VehicleAction::*, VehicleCatalog, VehicleWork,
         DOOR_MOTOR_COST_J,
     },
+    work::{Target, Worker},
     Calendar, Catalog,
-    Direction::East,
+    Direction::{self, East},
     MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::json;
@@ -279,34 +281,6 @@ fn locked_door_state_round_trips_and_older_wave_rejects_it() {
         .is_err());
 }
 
-/// Checks that lockpicking a locked vehicle door uses `w-locks` mechanics,
-/// requires a lockpick item in reach, and unlocks the door when successful.
-#[test]
-fn pick_vehicle_door_uses_w_locks_with_perfect_pick() {
-    let here = Point { x: 10, y: 12 };
-    let door_at = Point { x: 10, y: 11 };
-    let mut w = make_world(Wave::CURRENT, here);
-    let id = w
-        .spawn_vehicle("sedan", Point { x: 10, y: 10 }, East, 50)
-        .unwrap();
-    let door_idx = w
-        .vehicle(id)
-        .unwrap()
-        .parts
-        .iter()
-        .position(|p| p.part == "t_door")
-        .unwrap();
-    let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    snap["vehicles"]["vehicles"][0]["parts"][door_idx]["systems"]["locked"] = json!(true);
-    let mut w = make_world(Wave::CURRENT, here);
-    w.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
-        .unwrap();
-
-    // Missing tool fails cleanly.
-    assert!(w.pick_vehicle_door(door_at, None, 42).is_err());
-    assert!(w.vehicle_door_locked(door_at));
-}
-
 /// Checks `DOOR_MOTOR` returns `Occupied` when someone stands on an open
 /// motor-driven door that is asked to close.
 #[test]
@@ -331,4 +305,202 @@ fn door_motor_refuses_to_close_occupied_door() {
         Err(MotorRefusal::NotDriver)
     );
     let _ = motor_door;
+}
+
+/// What: the lock-picking job opens the locked door of a car, and leaves it
+/// locked without a tool. Why: picking a vehicle door was a rule that no job
+/// reached. How: lock a door through a saved game, offer the job on its
+/// square before and after a lockpick is in hand, and run it until it opens.
+#[test]
+fn the_lockpick_job_opens_a_locked_vehicle_door() {
+    let here = Point { x: 10, y: 12 };
+    let door_at = Point { x: 10, y: 11 };
+    let skilled = || {
+        let map = json!({"rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let survivor = Survivor::new(data());
+        let mut profile = CharacterProfile::valley(survivor, 0);
+        profile.skills.insert("mechanics".into(), 10);
+        w.set_survivor(profile.survivor(data())).unwrap();
+        w.enable_training(&profile).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        w.enable_settlement(noon).unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_senses(noon).unwrap();
+        w.enable_vehicles(garage(), noon).unwrap();
+        w
+    };
+    let mut parked = skilled();
+    let id = parked
+        .spawn_vehicle("sedan", Point { x: 10, y: 10 }, East, 50)
+        .unwrap();
+    let door = parked
+        .vehicle(id)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "t_door")
+        .unwrap();
+    let mut snap = serde_json::to_value(parked.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["parts"][door]["systems"]["locked"] = json!(true);
+    let mut locked = skilled();
+    locked
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let ready = |w: &World<'_>| {
+        w.work_offers(Worker::Survivor, &Target::Square(door_at))
+            .into_iter()
+            .find(|o| o.job.id == "pick_lock")
+            .and_then(|o| o.plan.ok().map(|_| o.order))
+    };
+    assert!(ready(&locked).is_none(), "no tool, no job");
+    locked
+        .give_starting_item(data().item_kind("picklocks").unwrap())
+        .unwrap();
+    let opened = (0..200).find_map(|seed| {
+        let mut w = locked.clone();
+        w.seed_combat(seed);
+        w.start_work("pick_lock", ready(&w)?, 2_000_000).unwrap();
+        (!w.vehicle_door_locked(door_at)).then_some(w)
+    });
+    let opened = opened.expect("some seed opens the lock");
+    assert!(opened.elapsed_moves() > locked.elapsed_moves());
+}
+
+/// What: a loud attempt at a car door rings the alarm of the car, a quiet one
+/// does not. Why: BN calls the attention of everybody only for a loud pick.
+/// How: a car of BN's data, which has an alarm and a charged battery, with a
+/// door locked through a saved game, and one run of the job for each seed.
+#[test]
+fn a_loud_pick_sets_off_the_car_alarm() {
+    let noon = Calendar::new(0, 12, 14).unwrap();
+    let cars = data().vehicle_catalog().unwrap();
+    let world = |here| {
+        let map = json!({"rows": vec![".".repeat(30); 30], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_settlement(noon).unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_senses(noon).unwrap();
+        w.enable_vehicles(cars, noon).unwrap();
+        w
+    };
+    let parked = |here| {
+        let mut w = world(here);
+        let id = w
+            .spawn_vehicle("car", Point { x: 12, y: 12 }, East, 50)
+            .unwrap();
+        (w, id)
+    };
+    let (seen, id) = parked(Point { x: 1, y: 1 });
+    let car = seen.vehicle(id).unwrap();
+    let (door, door_at, here) = car
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.part.starts_with("door"))
+        .find_map(|(i, p)| {
+            let at = car.position(p.offset)?;
+            let mut around = Direction::ALL.into_iter().filter_map(|d| at.neighbor(d));
+            let here = around.find(|&p| seen.vehicle_at(p).is_none())?;
+            Some((i, at, here))
+        })
+        .unwrap();
+    let mut snap = serde_json::to_value(parked(here).0.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["parts"][door]["systems"]["locked"] = json!(true);
+    let mut locked = world(here);
+    locked
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+    locked
+        .give_starting_item(data().item_kind("picklocks").unwrap())
+        .unwrap();
+    let mut rang = [0, 0];
+    for seed in 0..60 {
+        let mut w = locked.clone();
+        w.seed_combat(seed);
+        let order = w
+            .work_offers(Worker::Survivor, &Target::Square(door_at))
+            .into_iter()
+            .find(|o| o.job.id == "pick_lock" && o.plan.is_ok())
+            .unwrap()
+            .order;
+        w.start_work("pick_lock", order, 2_000_000).unwrap();
+        rang[usize::from(w.vehicle(id).unwrap().alarm())] += 1;
+    }
+    assert!(rang[0] > 0 && rang[1] > 0, "quiet and loud: {rang:?}");
+}
+
+/// What: the Fingerpick implant opens the locked door of a car. Why: the menu
+/// offered the job on a vehicle door and then refused it. How: a small catalog
+/// that makes the implant installable, a door locked through a saved game, and
+/// one run of the job.
+#[test]
+fn the_fingerpick_opens_a_locked_vehicle_door() {
+    let records = serde_json::json!([
+        {"type":"terrain","id":"t_pavement","name":"pavement","symbol":".","move_cost":2,
+         "flags":["TRANSPARENT","FLAT"]},
+        {"type":"GENERIC","id":"steel_chunk","name":"chunk","volume":"1 L","weight":"1 kg"},
+        {"type":"GENERIC","id":"storage_battery","name":"battery","volume":"1 L","weight":"1 kg"},
+        {"type":"activity_type","id":"ACT_LOCKPICK","activity_level":"NO_EXERCISE",
+         "verb":"picking lock","based_on":"speed",
+         "complex_moves":{"speed":true,"stats":[["DEX"]]}},
+        {"type":"bionic","id":"bio_lockpick","name":"Fingerpick","description":"",
+         "capacity":"200 J","act_cost":"50 J","flags":["BIONIC_TOOLS"]}
+    ]);
+    let dir = std::env::temp_dir().join(format!("crt-vehicle-locks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("records.json"), records.to_string()).unwrap();
+    let catalog = Catalog::load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let here = Point { x: 10, y: 12 };
+    let door_at = Point { x: 10, y: 11 };
+    let world = || {
+        let map = json!({"rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(&catalog).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&catalog)).unwrap();
+        w.enable_bionics(&["bio_lockpick"], 120).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        w.enable_settlement(noon).unwrap();
+        w.enable_vehicles(garage(), noon).unwrap();
+        w
+    };
+    let mut parked = world();
+    let id = parked
+        .spawn_vehicle("sedan", Point { x: 10, y: 10 }, East, 50)
+        .unwrap();
+    let door = parked
+        .vehicle(id)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "t_door")
+        .unwrap();
+    let mut snap = serde_json::to_value(parked.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["parts"][door]["systems"]["locked"] = json!(true);
+    let mut locked = world();
+    locked
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let offer = locked
+        .work_offers(Worker::Survivor, &Target::Square(door_at))
+        .into_iter()
+        .find(|o| o.job.id == "pick_lock_bionic")
+        .expect("the job is listed on the door");
+    assert!(offer.plan.is_ok(), "{:?}", offer.plan.err());
+    let power = locked.bionic_power_j();
+    locked
+        .start_work("pick_lock_bionic", offer.order, 2_000_000)
+        .unwrap();
+    assert!(!locked.vehicle_door_locked(door_at));
+    assert_eq!(locked.bionic_power_j(), power - 50);
 }

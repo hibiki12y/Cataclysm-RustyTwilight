@@ -87,6 +87,9 @@ pub(super) struct Nearby {
         skip_serializing_if = "Option::is_none"
     )]
     extras: Option<extras::Extras>,
+    /// Set fish traps: the square and the seconds since BN set them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) fish_traps: Vec<(Point, i64)>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -346,6 +349,7 @@ impl Nearby {
             boarding: None,
             fleet: vec![],
             extras: None,
+            fish_traps: Vec::new(),
         };
         let mut conditions = Conditions::default();
         let mut extras = extras::Extras::default();
@@ -422,7 +426,19 @@ impl Nearby {
                             serde_json::from_value(row[1].clone())?,
                         )?;
                         let stack_index = area.ground.len();
-                        let raw_items = row[2].as_array().context("invalid BN ground items")?;
+                        let mut raw_items = row[2]
+                            .as_array()
+                            .context("invalid BN ground items")?
+                            .clone();
+                        if inventory.traps_enabled {
+                            for it in &mut raw_items {
+                                if let Some(age) = inventory.set_trap_age(it) {
+                                    // CRT keeps the wait, not a running item.
+                                    it["active"] = false.into();
+                                    area.fish_traps.push((pos, age));
+                                }
+                            }
+                        }
                         if starting {
                             for (place, it) in raw_items.iter().enumerate() {
                                 if let Some(id) = it.get("id").and_then(activities::safe_ref) {
@@ -651,6 +667,9 @@ impl BnSave {
             import_state: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_IMPORT_STATE)),
+            traps_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ANIMAL_FISHING)),
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,
@@ -964,6 +983,9 @@ impl BnSave {
         }
         next.items.imported_targets = Default::default();
         if let Some(clock) = self.native_evolution() {
+            if let Some(mode) = clock.options.rust {
+                next.set_skill_rust(mode)?;
+            }
             next.start_native_evolution(clock);
         }
         *world = next;
@@ -977,5 +999,18 @@ impl Nearby {
             .states
             .iter()
             .any(|m| m.mission == Some((uid, origin)))
+    }
+}
+
+impl Inventory<'_> {
+    /// The seconds since BN set the fish trap that `raw` records, if it is one
+    /// that waits in the water.
+    fn set_trap_age(&self, raw: &serde_json::Value) -> Option<i64> {
+        let def = self.data.item_definition(raw["typeid"].as_str()?)?;
+        if raw["active"] != true || !def.use_actions.contains("FISH_TRAP") {
+            return None;
+        }
+        let born = raw["bday"].as_i64().unwrap_or(self.cataclysm);
+        Some(i64::from(self.turn).saturating_sub(born))
     }
 }

@@ -303,60 +303,6 @@ impl World<'_> {
         Some((raw / 100).max(1) as u32)
     }
 
-    /// Buy back a stocked container with its exact contents from this resident.
-    pub fn npc_buy_item(&mut self, id: u32, item: u64) -> Result<NpcReport> {
-        self.check_npc_range(id, false)?;
-        let price = self.npc_buy_item_price(id, item).context("not in stock")?;
-        let mut next = self.clone();
-        let mut report = NpcReport {
-            id,
-            ..NpcReport::default()
-        };
-        if next.barters() {
-            let n = next.npc(id).context("unknown NPC")?;
-            let (credit_limit, _) = next.trade_limits(n);
-            let owed = n.balance();
-            let balance = owed.saturating_sub(i64::from(price));
-            ensure!(
-                next.is_ally(n) || balance.saturating_add(credit_limit) >= 0,
-                "credit is limited to {credit_limit} cents"
-            );
-            let n = next.npc_mut(id);
-            let pos = n
-                .stocked_items
-                .iter()
-                .position(|&x| x == item)
-                .context("not in stock")?;
-            n.stocked_items.remove(pos);
-            if balance >= 0 {
-                n.credit = u32::try_from(balance).context("credit overflow")?;
-                n.debt = 0;
-            } else {
-                n.credit = 0;
-                n.debt = u32::try_from(balance.unsigned_abs()).context("debt overflow")?;
-            }
-        } else {
-            let n = next.npc_mut(id);
-            n.credit = n
-                .credit
-                .checked_sub(price)
-                .context("insufficient trade credit")?;
-            let pos = n
-                .stocked_items
-                .iter()
-                .position(|&x| x == item)
-                .context("not in stock")?;
-            n.stocked_items.remove(pos);
-        }
-        next.release_stocked_container(item)?;
-        next.record_trade(id, -i64::from(price));
-        next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
-        report.elapsed = next.elapsed_moves - self.elapsed_moves;
-        report.credit = next.npc(id).expect("registered").credit;
-        *self = next;
-        Ok(report)
-    }
-
     fn plain_price(&self, id: u32, item: u64) -> Option<u32> {
         if self.occupied_carrier(item) || self.carried_creature(item).is_some() {
             return None;

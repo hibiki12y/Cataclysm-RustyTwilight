@@ -87,6 +87,10 @@ impl World<'_> {
             wave: self.wave,
         };
         let id = self.active_zone().to_owned();
+        #[cfg(feature = "lua")]
+        let mut lua_session = self.lua_session.take();
+        #[cfg(feature = "lua")]
+        let ask = self.in_wave(crate::world::gates::LUA_CREATURE_HOOKS);
         let mut lost = Vec::new();
         let population = self
             .lifecycle
@@ -124,6 +128,16 @@ impl World<'_> {
             if !next.age_native(self.map.catalog(), clock, at, key, resets) {
                 continue;
             }
+            // A refused upgrade stays due. The placement of an import is not
+            // asked: a restored world rebuilds it without scripts.
+            #[cfg(feature = "lua")]
+            if at > 0 && next.kind.id() != actor.kind.id() {
+                let (from, into) = (actor.kind.id(), next.kind.id());
+                let session = lua_session.as_mut().filter(|_| ask);
+                if !crate::world::lua_creature_evolve(session, from, from, into) {
+                    continue;
+                }
+            }
             if next.hp == 0 {
                 lost.push((slot, key));
                 continue;
@@ -137,6 +151,10 @@ impl World<'_> {
                     .native_checks
                     .push(at);
             }
+        }
+        #[cfg(feature = "lua")]
+        {
+            self.lua_session = lua_session;
         }
         let mut blasts = Default::default();
         for (slot, key) in lost.into_iter().rev() {

@@ -13,7 +13,6 @@ mod logging;
 pub(in crate::world) mod machines;
 mod marloss;
 mod payment;
-pub use payment::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};
 mod pry;
 mod temple;
 
@@ -56,6 +55,13 @@ pub(super) const JOBS: &[&Job] = &[
     &interior::PEEPHOLE,
     &interior::CURTAIN_PEEK,
     &interior::CURTAIN_TEAR,
+    &interior::LIGHT_SWITCH,
+    &interior::SIGN,
+    &payment::ATM,
+    &payment::VENDING,
+    &payment::SLOT,
+    &payment::GAS_PAY,
+    &payment::GAS_PUMP,
     &marloss::HARVEST,
     &ledge::LEAP,
     &ledge::CLIMB_DOWN,
@@ -73,6 +79,8 @@ pub(super) const JOBS: &[&Job] = &[
     &super::settlement::fluid::fixtures::FILL,
     &super::settlement::fluid::fixtures::ASSIGN,
     &super::settlement::fluid::fixtures::UNASSIGN,
+    &super::settlement::fluid::plumbing::ASSIGN,
+    &super::settlement::fluid::plumbing::UNASSIGN,
     &machines::NANOFAB,
     &machines::NANOFORGE,
     &machines::VAT_START,

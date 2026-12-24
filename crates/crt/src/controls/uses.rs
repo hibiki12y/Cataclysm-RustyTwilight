@@ -2,15 +2,16 @@
 //! and their list are in `world::items::uses` of the core.
 use crate::messages::Message;
 use anyhow::{bail, Context, Result};
-use crt_core::{combat_tool_needs_square, ItemUse};
+use crt_core::{combat_tool_needs_square, Direction, ItemUse, CAMERA_WIPE_SLOT};
 
 use super::{
-    panels::{Deed, PanelDef, Step},
+    care, gadget_uses,
+    panels::{Deed, PanelDef, Said, Step},
     treatment_choices, Session,
 };
 use crate::view::{
     marks::Tone,
-    uses::{carried, combat_tool_done, done, list},
+    uses::{carried, combat_tool_done, done, list, ups_toggled},
 };
 
 pub(crate) const PANEL: PanelDef = PanelDef {
@@ -28,6 +29,8 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     content: list,
     choose,
 };
+
+mod recreation;
 
 /// Room for the actions of one item type. No item of BN has more than nine.
 const SLOTS: u64 = 64;
@@ -51,7 +54,16 @@ fn unpacked(row: u64) -> Result<(u64, usize)> {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    if super::gear::owns(row) {
+        return super::gear::choose(game, row, deed);
+    }
     let (item, slot) = unpacked(row)?;
+    if gadget_uses::owns(&game.mission.world, row, item, slot) {
+        return gadget_uses::choose(game, row, item, slot, deed);
+    }
+    if slot >= CAMERA_WIPE_SLOT {
+        return care::wipe(game, item, deed);
+    }
     let world = &mut game.mission.world;
     let (_, action) = world.use_action(item, slot).context("no such item")?;
     // The capture action of BN is the one that asks for a square.
@@ -61,8 +73,20 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
     }
+    if care::handles(&action.action) {
+        return care::choose(game, item, &action.action, deed);
+    }
     if action.action == "unfold_vehicle" {
         return unfold(game, item, deed);
+    }
+    if action.action == "deploy_furn" {
+        return deploy(game, item, deed);
+    }
+    if action.action == "deploy_tent" {
+        return put_up(game, item, deed);
+    }
+    if recreation::takes(&action.action) {
+        return recreation::choose(game, item, &action.action, deed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
@@ -76,7 +100,11 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         _ => bail!("no such action"),
     };
     let report = world.use_item_on(item, slot, part)?;
-    let message = done(world, report, action);
+    let message = if action.action == "TOGGLE_UPS_CHARGING" {
+        ups_toggled(world, report.after, world.ups_charging_enabled(item))
+    } else {
+        done(world, report, action)
+    };
     game.tell(message);
     Ok(Step::Changed)
 }
@@ -129,6 +157,97 @@ fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
         "You unfold the vehicle.",
     ));
     Ok(Step::Changed)
+}
+
+/// Set up portable furniture on an adjacent square.
+fn deploy(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            return Ok(Step::Square {
+                from: world.player(),
+            })
+        }
+        _ => bail!("no such action"),
+    };
+    world
+        .deploy_furniture(item, at)
+        .map_err(|refused| Said(deploy_refusal(&refused.to_string())))?;
+    game.tell(Message::new(
+        Tone::Good,
+        "가구를 설치했습니다.",
+        "You set up the furniture.",
+    ));
+    Ok(Step::Changed)
+}
+
+/// Put up a tent. The chosen adjacent square gets its door.
+fn put_up(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    use Direction::*;
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => return Ok(Step::Square { from: here }),
+        _ => bail!("no such action"),
+    };
+    let toward = [
+        North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest,
+    ]
+    .into_iter()
+    .find(|&dir| here.neighbor(dir) == Some(at))
+    .context("choose an adjacent square")
+    .and_then(|dir| world.deploy_tent(item, dir));
+    toward.map_err(|refused| Said(tent_refusal(&refused.to_string())))?;
+    game.tell(Message::new(
+        Tone::Good,
+        "텐트를 쳤습니다. 가운데에서 다시 접습니다.",
+        "The tent is up. Pack it at its center.",
+    ));
+    Ok(Step::Changed)
+}
+
+fn tent_refusal(reason: &str) -> Message {
+    let (ko, en) = match reason {
+        "empty the item first" => ("먼저 안을 비우세요.", "Empty it first."),
+        "terrain is not suitable for a tent" => (
+            "그쪽 바닥에는 텐트를 칠 수 없습니다.",
+            "The ground there does not suit a tent.",
+        ),
+        "there is already furniture there" => (
+            "텐트 칠 자리에 가구가 있습니다.",
+            "Furniture is in the way of the tent.",
+        ),
+        "vehicle is in the way" => (
+            "텐트 칠 자리에 차량이 있습니다.",
+            "A vehicle is in the way of the tent.",
+        ),
+        "creature is in the way" => (
+            "텐트 칠 자리에 누가 있습니다.",
+            "Someone is in the way of the tent.",
+        ),
+        _ => (
+            "그쪽에는 텐트를 칠 수 없습니다.",
+            "You cannot put up the tent there.",
+        ),
+    };
+    Message::new(Tone::Plain, ko, en)
+}
+
+fn deploy_refusal(reason: &str) -> Message {
+    let (ko, en) = match reason {
+        "empty the item first" => ("먼저 안을 비우세요.", "Empty it first."),
+        "cannot deploy furniture on that terrain" => (
+            "그런 바닥에는 설치할 수 없습니다.",
+            "You cannot set it up on that ground.",
+        ),
+        _ => (
+            "그곳에는 설치할 수 없습니다.",
+            "You cannot set it up there.",
+        ),
+    };
+    Message::new(Tone::Plain, ko, en)
 }
 
 /// Use a directional combat tool (`TAZER`, `TAZER2`, `EXTINGUISHER`) on an

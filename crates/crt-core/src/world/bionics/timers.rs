@@ -1,7 +1,7 @@
-//! The charge timers of the devices of a BN import. BN runs a device for the
-//! turns that its timer holds, then takes the cost and starts `time - 1` free
-//! turns. A device that play switches on takes every second, so only a device
-//! that came with a timer waits.
+//! The charge timers of devices. BN runs a device for the turns that its
+//! timer holds, then takes the cost and starts `time - 1` free turns. A BN
+//! import brings its timers, and play starts one for a device with a charge
+//! time above one second.
 
 use super::{Bionics, World};
 use crate::world::gates;

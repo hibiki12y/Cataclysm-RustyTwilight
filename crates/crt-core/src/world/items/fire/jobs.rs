@@ -164,6 +164,8 @@ impl Ignition {
     }
 }
 
+const NOT_ENOUGH: &str = "You need to light more.";
+
 fn lit() -> Finish {
     Finish {
         said: vec![Words::new(
@@ -559,7 +561,26 @@ impl<'a> World<'a> {
             self.practice("survival", notes.gain, 5);
             self.light_fire(square(&work.order)?);
         }
-        Ok(lit())
+        Ok(match self.fire_lit_by_tool() {
+            None => lit(),
+            Some(true) => Finish {
+                said: vec![Words::new(
+                    "즐겁게 불을 붙였습니다.",
+                    "You happily light a fire.",
+                )],
+                next: None,
+            },
+            Some(false) => Finish {
+                said: vec![
+                    Words::new(
+                        "불을 붙였지만 성에 차지 않습니다.",
+                        "You light a fire, but it isn't enough.",
+                    ),
+                    Words::new("더 질러야 합니다.", NOT_ENOUGH),
+                ],
+                next: None,
+            },
+        })
     }
 
     fn check_ignition(&self, work: &Work) -> Result<()> {
@@ -615,7 +636,9 @@ impl<'a> World<'a> {
         let p = self.finger_refusal(&work.order)?;
         let cost = self.map.catalog().bionic(LIGHTER).map(|b| b.activation_j);
         self.change_implant_power(-i64::from(cost.unwrap_or(0)));
-        self.add_field(p, FieldKind::Fire, 1)
+        self.add_field(p, FieldKind::Fire, 1)?;
+        self.fire_lit_by_bionic();
+        Ok(())
     }
 
     /// Whether new fires are lit by a job in this game, not by
@@ -693,8 +716,16 @@ impl<'a> World<'a> {
     /// something stops the work. Whether it burns.
     /// `budget` limits the world moves; [`World::continue_work`] goes on.
     pub fn light_by_job(&mut self, p: Point, budget: u32) -> anyhow::Result<bool> {
+        Ok(self.light_by_job_report(p, budget)?.0)
+    }
+
+    /// [`World::light_by_job`], and whether the fire left a pyromaniac
+    /// wanting more.
+    pub fn light_by_job_report(&mut self, p: Point, budget: u32) -> anyhow::Result<(bool, bool)> {
         let (job, order, _) = self.quickest_fire(p)?;
-        Ok(self.start_work(job, order, budget)?.end == WorkEnd::Finished)
+        let report = self.start_work(job, order, budget)?;
+        let unsated = report.said.iter().any(|w| w.en == NOT_ENOUGH);
+        Ok((report.end == WorkEnd::Finished, unsated))
     }
 
     /// BN `map::clear_path` with a move cost of at least one: nothing

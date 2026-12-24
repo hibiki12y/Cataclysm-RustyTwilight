@@ -54,6 +54,7 @@ impl World<'_> {
                     .then_some((it.id, moves, charges))
             })
             .min_by_key(|&(id, time, _)| (time, id));
+        let by_tool = ignition.is_some();
         let moves = if let Some((tool, moves, charges)) = ignition {
             self.spend_tool_charges(tool, charges);
             moves
@@ -71,6 +72,11 @@ impl World<'_> {
         };
         self.consume_material(fuel.id, 1);
         self.add_field(p, Fire, 1)?;
+        if by_tool {
+            self.fire_lit_by_tool();
+        } else {
+            self.fire_lit_by_bionic();
+        }
         self.work(moves)
     }
 

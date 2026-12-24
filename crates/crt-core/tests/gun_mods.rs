@@ -458,3 +458,37 @@ mod maintenance;
 
 #[path = "gun_mods/wear.rs"]
 mod wear;
+
+/// What: a BN rifle keeps its masterkey with the shells in it and the selected
+/// shotgun mode. Why: BN saves them in the contents and `mode` of the gun.
+/// How: import, then reload from a CRT save.
+#[test]
+fn a_bn_save_keeps_a_loaded_underbarrel_gun_and_its_mode() {
+    let contents = json!([{"typeid":"masterkey","contents":{"items":
+        [{"typeid":"shot_00","charges":3}]}}]);
+    let source = native("m4a1", contents).replace(
+        "\"contents\"",
+        "\"mode\":\"MASTERKEY_DEFAULT\",\"contents\"",
+    );
+    let save = BnSave::parse(&source, data()).unwrap();
+    // The client starts every import in a game of the newest rules.
+    let current = || {
+        let mut w = fresh();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w
+    };
+    let mut w = current();
+    w.import_bn_save(&save).unwrap();
+    let saved = w.snapshot().unwrap();
+    let mut restored = current();
+    restored.import_bn_save(&save).unwrap();
+    restored
+        .restore_snapshot(&saved, |_| unreachable!())
+        .unwrap();
+    for w in [&w, &restored] {
+        let gun = w.weapon_instance().unwrap();
+        let barrel = w.selected_auxiliary(gun).expect("shotgun mode");
+        assert_eq!(barrel.kind, kind("masterkey"));
+        assert_eq!((barrel.rounds, barrel.ammo), (3, Some(kind("shot_00"))));
+    }
+}

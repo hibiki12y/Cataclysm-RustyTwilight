@@ -25,7 +25,6 @@ pub(in crate::world) use effects::GOO_GLOW;
 pub(super) use named::AttackStates;
 pub(super) use named::{import_limit, NamedTurn};
 pub use named::{AttackNotice, AttackSupport, AttackText, NamedClock};
-pub use speech::{PhotoOutcome, SpeechLine};
 
 use super::{actor_state::ActorState, gates, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
@@ -797,7 +796,8 @@ impl<'a> World<'a> {
             self.monster_noise(actor.kind, actor.position, 60, now);
         }
         let slot = self.zombies[index].spawn_index;
-        let hit = self.monster_strike(index, now, Some(kind));
+        let evaded = kind == SpecialAttack::Smash && self.uncanny_evade(now);
+        let hit = !evaded && self.monster_strike(index, now, Some(kind));
         if kind == SpecialAttack::Smash && hit && self.hp > 0 {
             if let Some(actor) = self.zombies.get(index).filter(|m| {
                 m.spawn_index == slot

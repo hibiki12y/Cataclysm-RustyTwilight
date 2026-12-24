@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{index, point, Map, Point, World};
+use super::{index, Map, Point, World};
 use crate::world::gates;
 
 mod import;
@@ -258,10 +258,8 @@ impl FluidNetworks {
             let limit = u32::from(map.width()) * u32::from(map.height());
             for (&key, id) in tiles {
                 ensure!(key < limit, "invalid fluid tank key");
-                let cell = map.at(point(map, key)).context("fluid tile outside map")?;
                 ensure!(
-                    cell.furniture.and_then(|f| f.site.tank_ml).is_some()
-                        && is_supported_liquid(world, id),
+                    is_supported_liquid(world, id),
                     "invalid fluid tank assignment"
                 );
             }
@@ -593,20 +591,23 @@ impl World<'_> {
         Ok(())
     }
 
-    /// BN `fluid_grid::assign_tank_liquid`: assigns a liquid type to a tank tile.
+    fn tank_ml(&self, p: Point) -> Option<u32> {
+        self.map.at(p)?.furniture?.site.tank_ml
+    }
+
+    /// BN `fluid_grid::assign_tank_liquid`: assigns a liquid type to a tank
+    /// tile. A tank holds to its liquid until it is unassigned.
     pub fn fluid_assign_tank_liquid(&mut self, p: Point, liquid_id: &str) -> Result<()> {
         self.require_fluid_network()?;
-        ensure!(
-            self.map
-                .at(p)
-                .and_then(|c| c.furniture)
-                .and_then(|f| f.site.tank_ml)
-                .is_some(),
-            "tile has no fluid tank"
-        );
+        ensure!(self.tank_ml(p).is_some(), "tile has no fluid tank");
         ensure!(
             is_supported_liquid(self, liquid_id),
             "unsupported liquid {liquid_id}"
+        );
+        ensure!(
+            self.fluid_assigned_tank_liquid(p)
+                .map_or(true, |held| held == liquid_id),
+            "the tank is assigned to a different liquid"
         );
         let zone = self.active_zone().to_owned();
         let key = index(&self.map, p);
@@ -618,9 +619,64 @@ impl World<'_> {
         Ok(())
     }
 
-    /// BN `fluid_grid::unassign_tank_liquid`: clears a tank tile's assigned liquid.
+    /// Whether the rest of the network can hold what is stored without the
+    /// tank at `p` (BN `unassign_tank_liquid`).
+    pub(super) fn fluid_tank_is_spare(&self, p: Point) -> bool {
+        let (Some(own), Some(liquid)) = (self.tank_ml(p), self.fluid_assigned_tank_liquid(p))
+        else {
+            return false;
+        };
+        let omt = self.fluid_omt_of(p);
+        let stats = self.fluid_storage_stats_at(omt);
+        let held = stats.stored_by_type.get(liquid).copied().unwrap_or(0);
+        stats.stored_ml <= stats.capacity_ml.saturating_sub(u64::from(own))
+            && held <= self.fluid_room_for(&self.fluid_grid_at(omt), liquid, p)
+    }
+
+    /// The capacity of the other tanks of the network that can take `liquid`.
+    fn fluid_room_for(&self, grid: &BTreeSet<FluidOmt>, liquid: &str, skip: Point) -> u64 {
+        let mut room = 0_u64;
+        for zone in self.visited_zones() {
+            let Some(map) = self.zone_map(zone) else {
+                continue;
+            };
+            let assigned = self.fluid_networks().and_then(|net| net.assigned.get(zone));
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let p = Point { x, y };
+                    let Some(ml) = map
+                        .at(p)
+                        .and_then(|c| c.furniture)
+                        .and_then(|f| f.site.tank_ml)
+                    else {
+                        continue;
+                    };
+                    let other = assigned.and_then(|tiles| tiles.get(&index(map, p)));
+                    if (zone == self.active_zone() && p == skip)
+                        || !grid.contains(&omt_at(map, p))
+                        || other.is_some_and(|id| id != liquid)
+                    {
+                        continue;
+                    }
+                    room = room.saturating_add(u64::from(ml));
+                }
+            }
+        }
+        room
+    }
+
+    /// BN `fluid_grid::unassign_tank_liquid`: clears a tank tile's assigned
+    /// liquid, if the rest of the network can hold what is stored.
     pub fn fluid_unassign_tank_liquid(&mut self, p: Point) -> Result<()> {
         self.require_fluid_network()?;
+        ensure!(
+            self.fluid_assigned_tank_liquid(p).is_some(),
+            "the tank is not assigned"
+        );
+        ensure!(
+            self.fluid_tank_is_spare(p),
+            "the rest of the fluid grid cannot hold this tank's liquid"
+        );
         let zone = self.active_zone().to_owned();
         let key = index(&self.map, p);
         let net = self.fluid_networks_mut();
@@ -634,8 +690,10 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Returns the liquid assigned to the tank at `p`, if any.
+    /// Returns the liquid assigned to the tank at `p`, if any. A tank that is
+    /// gone has no assignment.
     pub fn fluid_assigned_tank_liquid(&self, p: Point) -> Option<&str> {
+        self.tank_ml(p)?;
         let zone = self.active_zone();
         let key = index(&self.map, p);
         self.fluid_networks()?
@@ -643,5 +701,36 @@ impl World<'_> {
             .get(zone)?
             .get(&key)
             .map(String::as_str)
+    }
+
+    /// Whether the two neighbouring tiles have a plumbing connection.
+    pub fn fluid_connected(&self, lhs: FluidOmt, rhs: FluidOmt) -> bool {
+        self.fluid_networks()
+            .is_some_and(|n| n.links.contains(&edge(lhs, rhs)))
+    }
+
+    /// Move what a save holds in the old sprinkler tanks into the network
+    /// store. Nothing is lost, also when it is more than the tanks take.
+    pub(super) fn fluid_take_over(&mut self, omt: FluidOmt, liquid_id: &str, charges: u32) {
+        let Some(ml) = volume_from_charges(self, liquid_id, charges).filter(|&ml| ml > 0) else {
+            return;
+        };
+        let grid = self.fluid_grid_at(omt);
+        let anchor = FluidNetworks::anchor(&grid);
+        let allow_mixed = self.grid_tank_metrics(&grid).1 > 1;
+        let store = self.fluid_networks_mut().stores.entry(anchor).or_default();
+        add_liquid_to_store(store, liquid_id, ml, allow_mixed);
+    }
+
+    /// The whole charges of one liquid on the network at `omt`, and how many
+    /// more would fit.
+    pub(super) fn fluid_charges_and_room(&self, omt: FluidOmt, liquid_id: &str) -> (u32, u32) {
+        let stats = self.fluid_storage_stats_at(omt);
+        let held = stats.stored_by_type.get(liquid_id).copied().unwrap_or(0);
+        let free = stats.capacity_ml.saturating_sub(stats.stored_ml);
+        (
+            charges_from_volume(self, liquid_id, held),
+            charges_from_volume(self, liquid_id, free),
+        )
     }
 }

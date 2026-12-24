@@ -889,7 +889,8 @@ impl<'a> World<'a> {
             self.protect(BodyPart::Torso, &mut unit, None, 100);
             self.implant_protect(BodyPart::Torso, &mut unit, 100);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
-            self.receive_units(BodyPart::Torso, [(unit.kind, unit.amount)], false);
+            let amount = self.shield_absorb(unit.kind, unit.amount);
+            self.receive_units(BodyPart::Torso, [(unit.kind, amount)], false);
         } else if unit.amount > 0 {
             self.spell_hit_player(spell, crate::AttackSource::Projectile, unit);
         }

@@ -15,6 +15,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &containers::PUT_IN,
     &toolmods::PANEL,
     &vehicles::DEVICE_LIST,
+    &vehicles::handling::PANEL,
     &turrets::PANEL,
     &messages::PANEL,
     &mobility::actions::PANEL,
@@ -32,6 +33,9 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &extraction::PANEL,
     &diary::PANEL,
     &crate::safe_mode::PANEL,
+    &pickup_rules::PANEL,
     &layers::PANEL,
     &minirose::PANEL,
+    &translocator::PANEL,
+    &crate::view::achievements::PANEL,
 ];

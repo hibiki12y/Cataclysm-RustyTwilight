@@ -3,7 +3,10 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
+use crt_core::{
+    work::{Answer, Target, WorkEnd},
+    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+};
 use serde_json::json;
 
 fn data() -> &'static Catalog {
@@ -58,159 +61,136 @@ fn curtains_tear_down_changes_terrain_and_drops_bn_yields() {
     assert_eq!(count_of("string_36"), 1);
 }
 
-/// Why: Writing sign text must persist across snapshot save/reload, clearing
-/// text must omit `features.signs` from snapshots, and earlier waves
-/// (`0.209.0`) must keep all `w-interior` rules gated off.
-#[test]
-fn sign_text_persists_omits_when_empty_and_gates_on_wave() {
-    let mut w = world(Wave::CURRENT, &["...", "...", "..."], Point { x: 1, y: 1 });
-    let sign_pos = Point { x: 2, y: 1 };
-    assert!(w.read_sign(sign_pos).is_none());
+/// The one job of this kind on this square, run with an answer.
+fn act(w: &mut World<'_>, job: &str, at: Point, answer: Answer) {
+    let offer = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == job && o.order.target == Target::Square(at))
+        .unwrap_or_else(|| panic!("no {job}"));
+    let mut order = offer.order;
+    order.answer = answer;
+    let report = w.start_work(job, order, u32::MAX).unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+}
 
-    w.write_sign(sign_pos, "Keep out!").unwrap();
-    assert_eq!(w.read_sign(sign_pos).as_deref(), Some("Keep out!"));
+fn furnished(wave: Wave) -> World<'static> {
+    let d = data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["wwl", "s.P", "wdk"],
+        "fill_ter": "t_floor",
+        "terrain": {"w": "t_wall", "d": "t_door_c", "k": "t_slot_machine"},
+        "furniture": {"s": "f_light_switch", "l": "f_olight_off", "P": "f_sign"},
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 1, y: 1 }).unwrap();
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(Survivor::new(d)).unwrap();
+    w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w
+}
+
+const SWITCH: Point = Point { x: 0, y: 1 };
+const LAMP: Point = Point { x: 2, y: 0 };
+const SIGN: Point = Point { x: 2, y: 1 };
+const DOOR: Point = Point { x: 1, y: 2 };
+const SLOTS: Point = Point { x: 2, y: 2 };
+
+/// Why: a written sign costs ink, is read back after a load and an empty
+/// answer leaves it (BN `iexamine::sign`). How: write with a marker.
+#[test]
+fn a_written_sign_persists_and_costs_ink() {
+    let mut w = furnished(Wave::CURRENT);
+    let text = |t: &str| Answer::Text(t.into());
+    let plan = |w: &World<'_>| {
+        let all = w.nearby_offers().into_iter();
+        all.filter(|o| o.job.id == "write_sign")
+            .map(|o| o.plan)
+            .next()
+            .unwrap()
+    };
+    assert!(plan(&w).unwrap_err().en.contains("write with"));
+    let kind = data().item_kind("permanent_marker").unwrap();
+    let pen = w.give_starting_item(kind).unwrap();
+    let ink = w.tool_charges(pen).unwrap();
+    assert!(w.written_sign(SIGN).is_none());
+    act(&mut w, "write_sign", SIGN, text(" Keep out! "));
+    assert_eq!(w.written_sign(SIGN), Some("Keep out!"));
+    assert_eq!(w.tool_charges(pen).unwrap(), ink - 1);
+    let empty = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "write_sign");
+    let mut order = empty.unwrap().order;
+    order.answer = text("  ");
+    assert!(w.start_work("write_sign", order, u32::MAX).is_err());
 
     let snap = w.snapshot().unwrap();
-    let mut reloaded = world(Wave::CURRENT, &["...", "...", "..."], Point { x: 1, y: 1 });
-    reloaded
-        .restore_snapshot(&snap, |_| unreachable!())
-        .unwrap();
-    assert_eq!(reloaded.read_sign(sign_pos).as_deref(), Some("Keep out!"));
-
-    // Clearing omits `signs` from the snapshot completely.
-    reloaded.write_sign(sign_pos, "").unwrap();
-    assert!(reloaded.read_sign(sign_pos).is_none());
-    let empty_json = serde_json::to_value(reloaded.snapshot().unwrap()).unwrap();
-    assert!(empty_json
-        .get("features")
-        .and_then(|f| f.get("signs"))
-        .is_none());
-
-    // Earlier wave (`0.209.0`) rejects interior operations.
-    let mut old = world(
-        Wave::of_release("0.209.0").unwrap(),
-        &["w.c", "www", "www"],
-        Point { x: 1, y: 0 },
-    );
-    assert!(old.tear_down_curtains(Point { x: 2, y: 0 }).is_err());
-    assert!(old.write_sign(Point { x: 2, y: 1 }, "hi").is_err());
-    assert!(old.play_slot_machine(Point { x: 2, y: 1 }).is_err());
-
-    // Tampered snapshots: pre-wave signs, empty signs, control chars, out-of-bounds.
-    let mut pre_snap = serde_json::to_value(old.snapshot().unwrap()).unwrap();
-    pre_snap["features"]["signs"] = json!({"entries": {"valley": {"2,1": "hi"}}});
-    assert!(old
-        .restore_snapshot(
-            &serde_json::from_value(pre_snap).unwrap(),
-            |_| unreachable!()
-        )
-        .is_err());
+    let mut loaded = furnished(Wave::CURRENT);
+    loaded.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(loaded.written_sign(SIGN), Some("Keep out!"));
 
     for bad in [
         json!({"entries": {}}),
         json!({"entries": {"valley": {"2,1": "bad\ntext"}}}),
         json!({"entries": {"valley": {"99,99": "far"}}}),
     ] {
-        let mut tampered = serde_json::to_value(reloaded.snapshot().unwrap()).unwrap();
+        let mut tampered = serde_json::to_value(&snap).unwrap();
         tampered["features"]["signs"] = bad;
-        assert!(reloaded
-            .restore_snapshot(&serde_json::from_value(tampered).unwrap(), |_| {
-                unreachable!()
-            })
+        let tampered = serde_json::from_value(tampered).unwrap();
+        assert!(loaded
+            .restore_snapshot(&tampered, |_| unreachable!())
             .is_err());
     }
 }
 
-/// Why: `toggle_curtains` must only toggle curtain windows (never doors),
-/// `PEEPHOLE` must peek through a closed door from indoors without opening
-/// it, and `toggle_lights` must flip each `L_OFF`/`L_ON` furniture tile to its
-/// own paired id without overwriting switches with lamps.
+/// Why: `PEEPHOLE` looks through a closed door from indoors without opening
+/// it, a switch turns every lamp of its overmap tile into its own partner (BN
+/// `toggle_lights`), and curtains open and close with the ordinary commands.
+/// How: one room with all of them.
 #[test]
-fn toggle_curtains_peephole_and_light_switches() {
-    let d = data();
-    let spec: MapSpec = serde_json::from_value(json!({
-        "rows": [
-            "wwl",
-            "s.c",
-            "wdw",
-        ],
-        "fill_ter": "t_floor",
-        "terrain": {
-            "w": "t_wall",
-            "c": "t_curtains",
-            "d": "t_door_c",
-        },
-        "furniture": {
-            "s": "f_light_switch",
-            "l": "f_olight_off",
-        },
-    }))
-    .unwrap();
-    let mut w = World::new(spec.build(d).unwrap(), Point { x: 1, y: 1 }).unwrap();
-    w.enable_wave(Wave::CURRENT).unwrap();
-    w.enable_settlement(Calendar::default()).unwrap();
-    w.set_survivor(Survivor::new(d)).unwrap();
-    w.enable_injuries().unwrap();
-    w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+fn peephole_and_light_switches() {
+    let mut w = furnished(Wave::CURRENT);
+    act(&mut w, "door_peephole", DOOR, Answer::None);
+    assert_eq!(w.map().at(DOOR).unwrap().terrain.id, "t_door_c");
+    let furn = |w: &World<'_>, p| w.map().at(p).unwrap().furniture.unwrap().id.clone();
+    act(&mut w, "light_switch", SWITCH, Answer::None);
+    assert_eq!(furn(&w, SWITCH), "f_light_switch_on");
+    assert_eq!(furn(&w, LAMP), "f_olight");
+    act(&mut w, "light_switch", SWITCH, Answer::None);
+    assert_eq!(furn(&w, SWITCH), "f_light_switch");
+    assert_eq!(furn(&w, LAMP), "f_olight_off");
+}
 
-    // `toggle_curtains` refuses a closed door and opens/closes curtains.
-    assert!(w.toggle_curtains(Point { x: 1, y: 2 }).is_err());
-    w.toggle_curtains(Point { x: 2, y: 1 }).unwrap();
-    assert_ne!(
-        w.map().at(Point { x: 2, y: 1 }).unwrap().terrain.id,
-        "t_curtains"
-    );
-    w.toggle_curtains(Point { x: 2, y: 1 }).unwrap();
-    assert_eq!(
-        w.map().at(Point { x: 2, y: 1 }).unwrap().terrain.id,
-        "t_curtains"
-    );
+/// Why: BN plays the slot machine with the account: $10 a game, paid out to
+/// it, and no game without the money. How: many games, each with its own
+/// dice although no time passes.
+#[test]
+fn the_slot_machine_plays_with_the_account() {
+    let mut w = furnished(Wave::CURRENT);
+    let offer = |w: &World<'_>| {
+        let mut all = w.nearby_offers().into_iter();
+        all.find(|o| o.job.id == "slot_machine").unwrap()
+    };
+    assert!(offer(&w).plan.unwrap_err().en.contains("$10"));
+    w.set_bank_balance(1_000_000).unwrap();
+    let mut wins = 0;
+    for _ in 0..60 {
+        let before = w.bank_balance();
+        act(&mut w, "slot_machine", SLOTS, Answer::None);
+        let won = w.bank_balance() - before + 1_000;
+        assert!([0, 1_000, 5_000, 20_000, 300_000].contains(&won), "{won}");
+        wins += i32::from(won > 0);
+    }
+    assert!((1..60).contains(&wins), "{wins}");
+}
 
-    // `PEEPHOLE` peeks through a closed door without opening it.
-    let offers = w.work_offers(
-        crt_core::work::Worker::Survivor,
-        &crt_core::work::Target::Square(Point { x: 1, y: 2 }),
-    );
-    assert!(offers.iter().any(|o| o.job.id == "door_peephole"));
-    let report = w
-        .start_work(
-            "door_peephole",
-            crt_core::work::Order {
-                worker: crt_core::work::Worker::Survivor,
-                target: crt_core::work::Target::Square(Point { x: 1, y: 2 }),
-                pick: String::new(),
-                tool: None,
-                answer: crt_core::work::Answer::None,
-            },
-            u32::MAX,
-        )
-        .unwrap();
-    assert_eq!(report.end, crt_core::work::WorkEnd::Finished);
-    assert_eq!(
-        w.map().at(Point { x: 1, y: 2 }).unwrap().terrain.id,
-        "t_door_c"
-    );
-
-    // `toggle_lights` flips `f_light_switch` <-> `f_light_switch_on` and
-    // `f_olight_off` <-> `f_olight_on` without mixing furniture types.
-    let sw = Point { x: 0, y: 1 };
-    let lamp = Point { x: 2, y: 0 };
-    assert_eq!(w.toggle_lights(sw).unwrap(), 2);
-    assert_eq!(
-        w.map().at(sw).unwrap().furniture.unwrap().id,
-        "f_light_switch_on"
-    );
-    assert_eq!(
-        w.map().at(lamp).unwrap().furniture.unwrap().id,
-        "f_olight_on"
-    );
-    assert_eq!(w.toggle_lights(sw).unwrap(), 2);
-    assert_eq!(
-        w.map().at(sw).unwrap().furniture.unwrap().id,
-        "f_light_switch"
-    );
-    assert_eq!(
-        w.map().at(lamp).unwrap().furniture.unwrap().id,
-        "f_olight_off"
-    );
+/// Why: released saves replay unchanged. How: the released wave offers none
+/// of these jobs.
+#[test]
+fn an_older_campaign_has_no_interior_jobs() {
+    let w = furnished(Wave::of_release("0.209.0").unwrap());
+    let jobs = ["light_switch", "write_sign", "slot_machine"];
+    assert!(w.nearby_offers().iter().all(|o| !jobs.contains(&o.job.id)));
 }

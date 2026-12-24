@@ -265,8 +265,10 @@ fn a_running_suit_draws_from_a_ups_and_stops_without_it() {
     assert!(on < off, "{on} {off}");
     let before = w.available_ups_charges();
     wait(&mut w, 4);
-    // 2.25 kW: nine charges in four seconds.
-    assert_eq!(before - w.available_ups_charges(), 9);
+    // 2.25 kW: nine units in four seconds. A charge of an advanced UPS holds
+    // two, and BN pays a half charge of an odd draw by chance.
+    let spent = before - w.available_ups_charges();
+    assert!([8, 10].contains(&spent), "{spent}");
     let mut twin = resume(&w);
     wait(&mut w, 3);
     wait(&mut twin, 3);

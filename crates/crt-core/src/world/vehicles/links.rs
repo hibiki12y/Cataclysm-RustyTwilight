@@ -55,6 +55,11 @@ pub(in crate::world) struct Imported {
     pub loose: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<Carried>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autopilot: Option<super::autopilot::BnAutopilot>,
+    /// Whether BN had the engine on, for the autopilot.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub engine_on: bool,
     /// Charge of each battery part, until its rack record is read.
     #[serde(skip)]
     charge: BTreeMap<usize, u64>,
@@ -94,6 +99,7 @@ impl Imported {
             && !self.locked
             && !self.loose
             && self.summon.is_none()
+            && self.autopilot.is_none()
             && self.tower.is_none()
             && self.cable.is_none()
             && self.zones.is_empty()

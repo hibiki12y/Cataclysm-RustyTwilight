@@ -3,6 +3,7 @@
 
 pub(in crate::world) mod fixtures;
 mod network;
+pub(in crate::world) mod plumbing;
 pub(super) use network::FluidNetworks;
 pub(in crate::world) use network::NativeFluids;
 pub use network::{FluidOmt, FluidStats};
@@ -60,7 +61,13 @@ impl Site {
 
 impl World<'_> {
     /// Return the liquid and charge count in an adjacent plumbed tank.
+    ///
+    /// With the fluid network rules the tank is one window on the store of its
+    /// network, and the answer is what that store holds of the tank's liquid.
     pub fn sprinkler_tank(&self, p: Point) -> Option<(&str, u16)> {
+        if self.pooled_fluids() {
+            return self.plumbed_tank(p);
+        }
         if !self.trap_scripts_enabled() {
             return None;
         }
@@ -74,6 +81,9 @@ impl World<'_> {
     }
 
     pub fn tank_transfer(&self, p: Point, id: u64) -> u16 {
+        if self.pooled_fluids() {
+            return self.plumbed_transfer(p, id);
+        }
         let Some((_, stored)) = self.sprinkler_tank(p) else {
             return 0;
         };
@@ -97,6 +107,10 @@ impl World<'_> {
     pub fn supply_sprinkler(&mut self, p: Point, id: u64) -> Result<u16> {
         let n = self.tank_transfer(p, id);
         ensure!(n > 0, "no compatible liquid for this tank");
+        if self.pooled_fluids() {
+            self.pour_into_network(p, id, n)?;
+            return Ok(n);
+        }
         let kind = self
             .item_id(self.contents(id).expect("checked vessel").kind)
             .to_owned();
@@ -117,6 +131,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn fluid_at(&self, p: Point) -> Option<(&str, u16)> {
+        if self.pooled_fluids() {
+            return self.network_spray(p);
+        }
         let mut total = 0u16;
         let mut name = None;
         for (&key, tank) in &self.site()?.tanks {
@@ -130,6 +147,10 @@ impl World<'_> {
 
     #[cfg(feature = "lua")]
     pub(in crate::world) fn drain_sprinkler(&mut self, p: Point, mut n: u16) {
+        if self.pooled_fluids() {
+            self.drain_network_spray(p, n);
+            return;
+        }
         let mut tanks = std::mem::take(&mut self.site_mut().tanks);
         tanks.retain(|&key, tank| {
             if omt(&self.map, p) == omt(&self.map, point(&self.map, key)) {

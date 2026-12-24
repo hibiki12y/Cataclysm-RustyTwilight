@@ -89,7 +89,7 @@ fn native_carrier_keeps_an_imported_cat_and_its_attack_clock() {
     assert_eq!(cat.native.as_ref().unwrap().items.len(), 2);
     assert_eq!(cat.special_ready_at(SpecialAttack::Scratch), Some(800));
     let slot = cat.spawn_index;
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.monsters().len(), 2);
     assert_eq!(w.kills, 0);
@@ -100,7 +100,7 @@ fn native_carrier_keeps_an_imported_cat_and_its_attack_clock() {
     let mut w = resume(&start, &w);
     assert!(!w.quest_ready(1));
     assert!(matches!(w.native_cat_action(), Some((7, _, true))));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.native_cat_cage(7), None);
     let released = &w.monsters()[named(&w)];
@@ -135,7 +135,7 @@ fn native_carrier_first_turn_and_forged_sources() {
     let cat = w.monsters()[i].clone();
     approach(&mut w, cat.position);
     assert_eq!(w.elapsed_moves(), 0);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.monsters().len(), 3);
     for (key, value) in [
@@ -155,7 +155,7 @@ fn native_carrier_first_turn_and_forged_sources() {
         .restore_snapshot(&duplicate.snapshot().unwrap(), |_| unreachable!())
         .is_err());
     assert_eq!(bytes(&copy), bytes(&start));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let w = resume(&start, &w);
     assert_eq!(w.monsters()[named(&w)].spawn_index, cat.spawn_index);
     assert_eq!(w.monsters().len(), 4);
@@ -178,12 +178,12 @@ fn native_carrier_accounts_for_each_death_once() {
         lost.npc(1).unwrap().quest.as_ref().unwrap().status,
         QuestStatus::Failed
     );
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut litter = w.clone();
     assert!(litter.kill_monster(0));
     let mut litter = resume(&start, &litter);
     litter.enter_zone("valley", None).unwrap();
-    litter.interact_field().unwrap();
+    litter.interact_field_at(0).unwrap();
     let litter = resume(&start, &litter);
     assert_eq!(litter.monsters()[named(&litter)].hp, 9);
     assert_eq!(
@@ -191,7 +191,7 @@ fn native_carrier_accounts_for_each_death_once() {
         QuestStatus::Failed
     );
     w.enter_zone("valley", None).unwrap();
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     let death = w.monsters()[named(&w)].position;
     assert!(w.kill_monster(named(&w)));

@@ -871,7 +871,32 @@ fn embryo_override_deploys_without_revert_to_itype() {
         .any(|m| m.kind.id() == "mon_zombie" && m.deployed_robot()));
 }
 
-/// Checks `trigger_radio_robot` (non-`RADIO_MOD` refusal) and verifies that a
+/// A button of the remote control deploys a robot item that is tuned to its
+/// channel. No item of BN's data is both a robot and fit for a radio mod, so
+/// the channel is set by hand; the rest is the path of the button.
+#[test]
+fn a_radio_signal_deploys_a_tuned_robot() {
+    use crt_core::character::RadioChannel;
+    let s = yard(
+        json!([{"typeid":"bot_haulerbot"}, {"typeid":"radiocontrol"},
+            {"typeid":"light_battery_cell", "charges": 20}]),
+        json!([]),
+    );
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot = ids(&w, "bot_haulerbot")[0];
+    let control = ids(&w, "radiocontrol")[0];
+    w.update_item_state(bot, |state| state.radio_channel = Some(RadioChannel::Blue))
+        .unwrap();
+
+    w.emit_radio_signal(control, RadioChannel::Red).unwrap();
+    assert!(w.instance(bot).is_some(), "another channel");
+    w.emit_radio_signal(control, RadioChannel::Blue).unwrap();
+    assert!(w.instance(bot).is_none());
+    assert!(w.monsters().iter().any(|m| m.deployed_robot()));
+}
+
+/// Checks `trigger_radio_robot` (refusal of a robot without a radio mod) and verifies that a
 /// tampered `0.209.0` snapshot carrying non-`Manual` `mode` or
 /// `override_monster` is rejected on restore.
 #[test]
@@ -880,8 +905,9 @@ fn radio_robot_guard_and_legacy_wave_rejection() {
     let mut w = reloading(&s);
     w.enable_wave(crt_core::Wave::CURRENT).unwrap();
     let bot = ids(&w, "bot_haulerbot")[0];
-    // Non-RADIO_MOD robot refuses radio trigger.
-    assert_eq!(w.trigger_radio_robot(bot, 1).unwrap(), None);
+    // A robot without a radio mod refuses the radio trigger.
+    let red = crt_core::character::RadioChannel::Red;
+    assert_eq!(w.trigger_radio_robot(bot, red).unwrap(), None);
     assert!(w.instance(bot).is_some());
 
     // Tampered 0.209.0 snapshot with non-Manual mode is rejected.

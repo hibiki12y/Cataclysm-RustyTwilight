@@ -358,7 +358,7 @@ impl World<'_> {
     pub fn crafted_from(&self, id: u64) -> Option<&str> {
         self.items.provenance.get(&id).map(|h| h.recipe.as_str())
     }
-    pub(super) fn repair_limit(&self, kind: Item) -> u32 {
+    pub(in crate::world) fn repair_limit(&self, kind: Item) -> u32 {
         self.wreck_limit(kind).unwrap_or_else(|| {
             self.weapon_durability(kind)
                 .map_or(0, |d| d.max_damage)

@@ -1,105 +1,262 @@
-//! World-level dispatch into BN Lua data tables (`L01:tables.actions`),
-//! gated strictly on [`gates::LUA_DATA_TABLES_ACTIONS`]. Budget or script
-//! errors are recorded via `session.report_error` so only the failing action
-//! aborts and the game continues.
+//! When the game calls the entries of BN's Lua data tables: examining, Lua
+//! activities, recipes, spells, mutations and the lines of a conversation.
+//! Everything is behind `gates::LUA_DATA_TABLES_ACTIONS`. A script error
+//! becomes one message and only that callback is lost.
 
 use super::World;
-use crate::world::gates;
-use anyhow::{ensure, Result};
+use crate::mods::{Called, CraftResultParams, LuaActivity, Session};
+use crate::{world::gates, Point, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use std::collections::{BTreeSet, VecDeque};
+
+/// Lua activities that one action may run, one after the other.
+const MAX_ACTIVITIES: usize = 16;
 
 impl World<'_> {
-    /// Invoke a callback registered in one of BN's Lua data tables. Returns
-    /// `Ok(false)` when gated off or no Lua session/handler is active.
-    pub fn lua_call_table(&mut self, table: &str, key: &str, arg: &str) -> Result<bool> {
-        ensure!(
-            self.in_wave(gates::LUA_DATA_TABLES_ACTIONS),
-            "Lua data tables are not enabled"
-        );
-        let Some(session) = &mut self.lua_session else {
-            return Ok(false);
-        };
-        session.call_table(table, key, arg)
+    fn lua_tables(&mut self) -> Option<&mut Session> {
+        if !self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
+            return None;
+        }
+        self.lua_session.as_mut()
     }
 
-    fn run_lua_table_action(
-        &mut self,
-        call: impl FnOnce(&mut crate::mods::Session) -> Result<bool>,
-    ) -> bool {
-        if !self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
-            return false;
-        }
-        let Some(session) = &mut self.lua_session else {
-            return false;
+    /// The `lua:NAME` of an `examine_action`: the furniture, else the terrain.
+    fn lua_examine_name(&self, p: Point) -> Option<&str> {
+        let cell = self.map.at(p)?;
+        cell.furniture
+            .and_then(|f| f.site.examine.as_deref())
+            .or(cell.terrain.site.examine.as_deref())?
+            .strip_prefix("lua:")
+    }
+
+    /// Whether a mod of this campaign answers the examination of a square.
+    pub fn lua_examinable(&self, p: Point) -> bool {
+        self.in_wave(gates::LUA_DATA_TABLES_ACTIONS)
+            && self.lua_examine_name(p).is_some_and(|name| {
+                self.lua_session
+                    .as_ref()
+                    .is_some_and(|s| s.has_entry("examine_functions", name))
+            })
+    }
+
+    /// Whether a square within reach of the survivor can be examined.
+    pub fn lua_examinable_nearby(&self) -> bool {
+        let near = |d| self.player.neighbor(d);
+        std::iter::once(self.player)
+            .chain(crate::Direction::ALL.into_iter().filter_map(near))
+            .any(|p| self.lua_examinable(p))
+    }
+
+    /// BN `iexamine::lua_examine`, and the activities that it assigns.
+    pub fn lua_examine_at(&mut self, p: Point) -> Result<()> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(
+            p == self.player
+                || crate::Direction::ALL
+                    .into_iter()
+                    .any(|d| self.player.neighbor(d) == Some(p)),
+            "too far to examine"
+        );
+        ensure!(self.lua_examinable(p), "nothing here to examine");
+        let name = self.lua_examine_name(p).context("checked")?.to_owned();
+        let cell = self.map.at(p).context("checked")?;
+        let terrain = cell.terrain.id.clone();
+        let furniture = cell.furniture.map(|f| f.id.clone());
+        let pos = (p.x.into(), p.y.into(), self.elevation().into());
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        let called = next.lua_session.as_mut().context("checked")?.call_examine(
+            &name,
+            pos,
+            &terrain,
+            furniture.as_deref(),
+        );
+        next.lua_run_called(called);
+        next.observe();
+        *self = next;
+        Ok(())
+    }
+
+    /// Run what a callback assigned. A failure becomes one message.
+    fn lua_run_called(&mut self, called: Option<Called>) {
+        let Some(called) = called else {
+            return;
         };
-        match call(session) {
-            Ok(ran) => ran,
-            Err(err) => {
-                session.report_error(err);
-                false
+        if called.activities.is_empty() {
+            return;
+        }
+        if let Err(e) = self.lua_run_activities(called.activities.into()) {
+            if let Some(session) = &mut self.lua_session {
+                session.report_error(e);
             }
         }
     }
 
-    pub fn lua_examine(&mut self, key: &str, arg: &str) -> bool {
-        self.run_lua_table_action(|s| s.call_examine(key, arg))
+    /// Spend the time of each activity turn by turn, with `on_turn` after
+    /// each and `on_finish` at the end. Danger stops an interruptable one.
+    fn lua_run_activities(&mut self, mut queue: VecDeque<LuaActivity>) -> Result<()> {
+        for _ in 0..MAX_ACTIVITIES {
+            let Some(act) = queue.pop_front() else {
+                return Ok(());
+            };
+            let tick = MOVES_PER_TURN;
+            let mut left = self.elapsed_cost(act.turns.saturating_mul(tick));
+            let mut harm = (self.damage_taken, self.blocked_damage);
+            let mut stopped = false;
+            self.damage_taken = 0;
+            self.blocked_damage = 0;
+            while left > 0 && self.hp > 0 && !stopped {
+                let step = left.min(tick);
+                let calm = self.advance_guided_activity(step, |_| true)?;
+                harm.0 = harm.0.saturating_add(self.damage_taken);
+                harm.1 = harm.1.saturating_add(self.blocked_damage);
+                self.damage_taken = 0;
+                self.blocked_damage = 0;
+                left -= step;
+                if !act.on_turn.is_empty() && self.hp > 0 {
+                    let turns = left.div_ceil(tick);
+                    if let Some(session) = &mut self.lua_session {
+                        if let Some(c) = session.call_activity(&act.on_turn, &act, turns) {
+                            queue.extend(c.activities);
+                        }
+                    }
+                }
+                stopped = !calm && left > 0 && act.interruptable;
+            }
+            (self.damage_taken, self.blocked_damage) = harm;
+            if self.hp == 0 {
+                return Ok(());
+            }
+            let Some(session) = &mut self.lua_session else {
+                return Ok(());
+            };
+            if stopped {
+                session.notice("활동이 중단되었습니다. / The activity was interrupted.".into());
+                return Ok(());
+            }
+            if !act.on_finish.is_empty() {
+                if let Some(c) = session.call_activity(&act.on_finish, &act, 0) {
+                    queue.extend(c.activities);
+                }
+            }
+        }
+        ensure!(queue.is_empty(), "too many Lua activities in a row");
+        Ok(())
     }
 
-    pub fn lua_activity(&mut self, key: &str, arg: &str) -> bool {
-        self.run_lua_table_action(|s| s.call_activity(key, arg))
+    /// BN `game.recipe_functions[id].on_craft`, after `on_craft_result`.
+    pub(in crate::world) fn lua_recipe_crafted(&mut self, data: CraftResultParams<'_>) {
+        let called = self.lua_tables().and_then(|s| s.call_recipe(data));
+        self.lua_run_called(called);
     }
 
-    pub fn lua_dialogue_fn(&mut self, key: &str, arg: &str) -> bool {
-        self.run_lua_table_action(|s| s.call_dialogue(key, arg))
+    /// BN `on_try_cast`: a result that is false in Lua stops the cast.
+    pub(in crate::world) fn lua_spell_try(&mut self, id: &str) -> bool {
+        self.lua_tables()
+            .and_then(|s| s.call_spell(id, None))
+            .map_or(true, |c| !c.falsy)
     }
 
-    pub fn lua_recipe(&mut self, key: &str, arg: &str) -> bool {
-        self.run_lua_table_action(|s| s.call_recipe(key, arg))
+    /// BN `on_cast`, after the spell took effect.
+    pub(in crate::world) fn lua_spell_cast(&mut self, id: &str, target: Point) {
+        let at = (target.x.into(), target.y.into(), self.elevation().into());
+        let called = self.lua_tables().and_then(|s| s.call_spell(id, Some(at)));
+        self.lua_run_called(called);
     }
 
-    pub fn lua_spell(&mut self, key: &str, arg: &str) -> bool {
-        self.run_lua_table_action(|s| s.call_spell(key, arg))
+    /// The traits held and, of those, the powers that are on.
+    fn lua_trait_state(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        let held: BTreeSet<String> = self.mutations().map(|m| m.id.clone()).collect();
+        let on = held
+            .iter()
+            .filter(|id| self.mutation_powered(id))
+            .cloned()
+            .collect();
+        (held, on)
     }
 
-    pub fn lua_mutation(&mut self, key: &str, arg: &str) -> bool {
-        self.run_lua_table_action(|s| s.call_mutation(key, arg))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Catalog, MapSpec, Point, Wave};
-
-    fn world_at(data: &Catalog, wave: Wave) -> World<'_> {
-        let spec: MapSpec =
-            serde_json::from_value(serde_json::json!({"rows": ["."], "fill_ter": "t_floor"}))
-                .unwrap();
-        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
-        w.enable_wave(wave).unwrap();
-        w
+    /// Remember the traits, so that only later changes are told to the mods.
+    pub(super) fn lua_trait_baseline(&mut self) {
+        if !self
+            .lua_tables()
+            .is_some_and(|s| s.has_table("mutation_functions"))
+        {
+            return;
+        }
+        let state = self.lua_trait_state();
+        if let Some(session) = &mut self.lua_session {
+            session.traits = Some(state);
+        }
     }
 
-    #[test]
-    fn world_helpers_respect_wave_gate_and_tolerate_absent_session() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let data = Catalog::load(&root).unwrap();
+    /// BN `game.mutation_functions`: `on_gain`, `on_loss`, `on_activate` and
+    /// `on_deactivate`, for every change since the last look.
+    pub(in crate::world) fn lua_sync_mutations(&mut self) {
+        if self
+            .lua_session
+            .as_ref()
+            .map_or(true, |s| s.traits.is_none())
+        {
+            return;
+        }
+        let now = self.lua_trait_state();
+        let Some(session) = &mut self.lua_session else {
+            return;
+        };
+        let Some(old) = session.traits.replace(now.clone()) else {
+            return;
+        };
+        if old == now {
+            return;
+        }
+        let mut activities = VecDeque::new();
+        for (field, ids) in [
+            ("on_deactivate", old.1.difference(&now.1)),
+            ("on_loss", old.0.difference(&now.0)),
+            ("on_gain", now.0.difference(&old.0)),
+            ("on_activate", now.1.difference(&old.1)),
+        ] {
+            for id in ids {
+                if let Some(c) = session.call_mutation(id, field) {
+                    activities.extend(c.activities);
+                }
+            }
+        }
+        self.lua_run_called(Some(Called {
+            activities: activities.into(),
+            ..Called::default()
+        }));
+    }
 
-        let mut old = world_at(&data, Wave::of_release("0.209.0").unwrap());
-        assert!(old.lua_call_table("examine_functions", "k", "").is_err());
-        assert!(!old.lua_examine("k", ""));
-        assert!(!old.lua_activity("k", ""));
-        assert!(!old.lua_dialogue_fn("k", ""));
-        assert!(!old.lua_recipe("k", ""));
-        assert!(!old.lua_spell("k", ""));
-        assert!(!old.lua_mutation("k", ""));
+    /// The use of a power. A toggle is told by the change of its state; any
+    /// other power is activated each time it is used.
+    pub(in crate::world) fn lua_mutation_used(&mut self, id: &str, toggle: bool) {
+        if !toggle {
+            let called = self
+                .lua_tables()
+                .and_then(|s| s.call_mutation(id, "on_activate"));
+            self.lua_run_called(called);
+        }
+        self.lua_sync_mutations();
+    }
 
-        let mut cur = world_at(&data, Wave::CURRENT);
-        assert!(!cur.lua_call_table("examine_functions", "k", "").unwrap());
-        assert!(!cur.lua_examine("k", ""));
-        assert!(!cur.lua_activity("k", ""));
-        assert!(!cur.lua_dialogue_fn("k", ""));
-        assert!(!cur.lua_recipe("k", ""));
-        assert!(!cur.lua_spell("k", ""));
-        assert!(!cur.lua_mutation("k", ""));
+    /// BN `game.dialogue_functions`, keyed by the topic that the chosen line
+    /// leads to. A returned string names the topic to go to instead.
+    pub(in crate::world) fn lua_dialogue_next(&mut self, npc: u32, topic: &str) -> Option<String> {
+        let name = self.npc(npc)?.name.clone();
+        let called = self
+            .lua_tables()
+            .and_then(|s| s.call_dialogue(topic, &name));
+        let redirect = called.as_ref().and_then(|c| c.text.clone());
+        self.lua_run_called(called);
+        redirect.filter(|r| !r.is_empty() && r != topic)
+    }
+
+    /// A script named a topic that no one has. The talk goes on as written.
+    pub(in crate::world) fn lua_dialogue_unknown(&mut self, topic: &str) {
+        if let Some(session) = &mut self.lua_session {
+            session.report_error(anyhow::anyhow!("unsupported Lua dialogue topic {topic}"));
+        }
     }
 }

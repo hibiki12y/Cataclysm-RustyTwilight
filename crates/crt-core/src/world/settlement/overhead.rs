@@ -97,12 +97,17 @@ impl<'a> World<'a> {
         plan: &Construction,
         cell: Cell<'a>,
     ) -> Result<u32> {
-        if self.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
-            return self.finish_with_leftovers(p, plan, cell);
+        let leftovers = if self.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            self.finish_with_leftovers(p, plan, cell)?
+        } else {
+            self.place_tile(p, plan, cell);
+            self.refresh_senses();
+            0
+        };
+        if let Some(special) = plan.rules.special {
+            self.run_build_special(p, special)?;
         }
-        self.place_tile(p, plan, cell);
-        self.refresh_senses();
-        Ok(0)
+        Ok(leftovers)
     }
 
     pub(super) fn place_tile(&mut self, p: Point, plan: &Construction, cell: Cell<'a>) {

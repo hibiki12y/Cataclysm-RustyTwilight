@@ -451,6 +451,7 @@ impl World<'_> {
             self.vehicle_farming_enabled(),
             "vehicle farming is not enabled in this wave"
         );
+        self.ensure_switches(vehicle)?;
         let data = self
             .fleet
             .as_ref()
@@ -471,7 +472,20 @@ impl World<'_> {
             p.part
         );
         let next = !p.systems.farming;
-        self.vehicle_mut(vehicle).parts[part].systems.farming = next;
+        // BN switches all attachments of a kind together.
+        let kind = FARMING_FLAGS
+            .into_iter()
+            .find(|&flag| def.flags.contains(flag))
+            .context("not a farming attachment")?;
+        for part in &mut self.vehicle_mut(vehicle).parts {
+            let same = data
+                .parts()
+                .get(&part.part)
+                .is_some_and(|d| d.flags.contains(kind));
+            if same && part.hp > 0 {
+                part.systems.farming = next;
+            }
+        }
         Ok(next)
     }
 }

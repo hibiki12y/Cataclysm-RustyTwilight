@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Training;
+use super::{combat_skill, Training};
 
 /// BN's `SKILL_RUST` option values. Defaults to [`SkillRust::Off`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -60,48 +60,87 @@ impl Training {
     /// Set the `SKILL_RUST` mode. `Off` is stored as `None` so saves omit it.
     pub(crate) fn set_rust_mode(&mut self, mode: SkillRust) {
         self.rust_mode = (mode != SkillRust::Off).then_some(mode);
+        if self.rust_mode.is_none() {
+            self.practiced.clear();
+        }
     }
 
-    /// Apply one hour of BN skill rust in deterministic `BTreeMap` order.
-    /// Does nothing (and never touches RNG) when `SKILL_RUST` is off.
-    pub(crate) fn rust_hour(&mut self, intelligence: u8) {
-        let mode = self.rust_mode();
-        let rate = rust_rate(mode, intelligence);
-        if rate == 0 {
-            return;
-        }
-        let drops = mode.drops_levels();
-        let keys: Vec<String> = self.skills.keys().cloned().collect();
-        for skill in keys {
-            let level = self.level(&skill);
-            if level == 0 {
-                continue;
-            }
-            // BN rust probability scales linearly with `rust_rate`.
-            // At rate == 100, each elapsed hour applies `rust_loss` XP.
-            let loss = (rate / 100) + u32::from(self.rolls.below(100) < u64::from(rate % 100));
-            if loss == 0 {
-                continue;
-            }
-            let xp = self.practice.get(&skill).copied().unwrap_or(0);
-            if xp >= loss {
-                let left = xp - loss;
-                if left == 0 {
-                    self.practice.remove(&skill);
-                } else {
-                    self.practice.insert(skill, left);
-                }
-            } else if drops {
-                // Record peak level so `Training::award` grants 2x XP during recovery.
-                let entry = self.recovery.entry(skill.clone()).or_insert(level);
-                *entry = (*entry).max(level);
-                let new_level = level - 1;
-                self.skills.insert(skill.clone(), new_level);
-                let new_max = 100 * (u32::from(new_level) + 1).pow(2);
-                self.practice.insert(skill, new_max.saturating_sub(1));
-            } else {
-                self.practice.remove(&skill);
-            }
+    /// BN `SkillLevel::practice`: note the turn, which puts off the rust.
+    pub(crate) fn practiced_at(&mut self, skill: &str, turn: u64) {
+        if self.rust_mode.is_some() && self.skills.contains_key(skill) {
+            self.practiced.insert(skill.to_owned(), turn);
         }
     }
+
+    /// BN `do_skill_rust` for the turns after `from` up to `to`. A skill
+    /// rusts each time its interval since the last practice has passed.
+    /// Returns how often the Memory Coprocessor spent power to keep one.
+    pub(crate) fn rust(&mut self, from: u64, to: u64, rust: &Rust) -> u32 {
+        let drops = self.rust_mode().drops_levels();
+        let mut saves = 0;
+        if rust.rate == 0 {
+            return saves;
+        }
+        let keys: Vec<String> = self.skills.keys().cloned().collect();
+        for skill in keys {
+            if rust.predator && combat_skill(&skill) {
+                continue;
+            }
+            let last = self.practiced.get(&skill).copied().unwrap_or(0);
+            let mut turn = from.max(last);
+            loop {
+                let level = self.level(&skill);
+                if level == 0 {
+                    break;
+                }
+                let interval = (1u64 << (18 - level.min(7))) * u64::from(rust.rate) / 100;
+                if interval == 0 {
+                    break;
+                }
+                turn = last + ((turn - last) / interval + 1) * interval;
+                if turn > to {
+                    break;
+                }
+                // A charged coprocessor keeps the skill and, at times, pays.
+                if rust.coprocessor {
+                    saves += u32::from(self.rolls.below(5) == 0);
+                    continue;
+                }
+                self.rust_once(&skill, level, drops);
+            }
+        }
+        saves
+    }
+
+    /// One loss of `level` exercise, as BN `SkillLevel::rust`.
+    fn rust_once(&mut self, skill: &str, level: u8, drops: bool) {
+        let loss = u32::from(level);
+        let xp = self.practice.get(skill).copied().unwrap_or(0);
+        let left = if xp >= loss {
+            xp - loss
+        } else if drops {
+            // Record the peak so `Training::award` grants 2x XP on the way back.
+            let peak = self.recovery.entry(skill.to_owned()).or_insert(level);
+            *peak = (*peak).max(level);
+            self.skills.insert(skill.to_owned(), level - 1);
+            100 * u32::from(level).pow(2) - 1
+        } else {
+            0
+        };
+        if left == 0 {
+            self.practice.remove(skill);
+        } else {
+            self.practice.insert(skill.to_owned(), left);
+        }
+    }
+}
+
+/// What the character adds to the rust of each skill.
+pub(crate) struct Rust {
+    /// BN `rust_rate()` with the mutations, in percent.
+    pub rate: u32,
+    /// `bio_memory` is on and has power for its trigger cost.
+    pub coprocessor: bool,
+    /// `PRED2` to `PRED4` never forget a combat skill.
+    pub predator: bool,
 }

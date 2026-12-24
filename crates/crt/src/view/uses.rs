@@ -2,12 +2,13 @@
 use crt_core::{
     CareReport, CarrierDenial, CarrierOutcome, CarrierReport, CombatToolOutcome, CombatToolReport,
     Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+    CAMERA_WIPE_SLOT,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
     controls::{
-        treatment_choices,
+        gadget_uses, treatment_choices,
         uses::{row, PANEL},
         PanelMenu, Session,
     },
@@ -20,15 +21,19 @@ const LABELS: &[(&str, &str)] = &[
     ("Activate Flashlight", "손전등 켜기"),
     ("Capture/place", "가두기/내려놓기"),
     ("Arm mininuke", "소형 핵폭탄 장전하기"),
+    ("Breathe from it", "들이쉬기"),
     ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
     ("Consume", "복용"),
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
+    ("Deploy", "설치하기"),
     ("Disarm bomb", "폭탄 해체"),
+    ("Draw blood", "피 뽑기"),
     ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),
+    ("Feed it to a person", "사람에게 먹이기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
     ("Heal", "치료"),
@@ -48,15 +53,22 @@ const LABELS: &[(&str, &str)] = &[
     ("Loosen Limbs (medium)", "활대 풀기 (중)"),
     ("Lower", "내리기"),
     ("Make noise", "소리 내기"),
+    ("Meditate", "명상하기"),
+    ("Play a game", "게임하기"),
+    ("Play a video game", "비디오 게임하기"),
+    ("Play music", "연주하기"),
     ("Plug in", "끼우기"),
     ("Open cover", "덮개 열기"),
+    ("Practise", "연습하기"),
     ("Pull pin", "안전핀 뽑기"),
     ("Put in the lenses", "렌즈 끼기"),
+    ("Put up", "텐트 치기"),
     ("Raise", "올리기"),
     ("Release pheromones", "페로몬 분사"),
     ("Retract", "줄이기"),
     ("Roll up", "말아 두기"),
     ("Strike the striker", "점화하기"),
+    ("Switch regulator", "조절기 여닫기"),
     ("Switch mode", "방식 바꾸기"),
     ("Tazer", "전기충격기"),
     ("Tighten", "조이기"),
@@ -64,6 +76,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Tighten Limbs (medium)", "활대 조이기 (중)"),
     ("Tighten Limbs", "활대 조이기"),
     ("Tip", "젖히기"),
+    ("Toggle UPS charging", "UPS 충전 전환"),
     ("Transform", "바꾸기"),
     ("Turn off", "끄기"),
     ("Turn off flashlight", "손전등 끄기"),
@@ -74,6 +87,8 @@ const LABELS: &[(&str, &str)] = &[
     ("Unroll", "펴기"),
     ("Unwrap badge", "배지 포장 뜯기"),
     ("Unzip", "지퍼 열기"),
+    ("Use towel", "수건으로 닦기"),
+    ("Wipe storage", "저장 공간 지우기"),
     ("Wrap tighter", "더 단단히 감기"),
     ("Zip up", "지퍼 올리기"),
 ];
@@ -115,11 +130,23 @@ fn strength(language: Language, level: i32) -> &'static str {
     language.text(ko, en)
 }
 
+/// The words of a note of the turn, for a message of a use.
+pub(crate) fn note_words(language: Language, world: &World, note: crt_core::DoseNote) -> String {
+    super::needs::dose_note_words(language, world, note)
+}
+
 pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    if let Some(page) = gadget_uses::page(game, menu, language) {
+        return page;
+    }
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
+    if let Some(page) = menu.pages.last() {
+        return super::gear::page(game, page.key, menu, language);
+    }
     let uses = world.item_uses();
-    let title = if uses.is_empty() {
+    let gear = super::gear::entries(game, language);
+    let title = if uses.is_empty() && gear.is_empty() {
         tr(
             "물품 사용: 사용할 물품이 없습니다",
             "Use item: nothing to use",
@@ -162,12 +189,17 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             Some(entry)
         })
         .collect();
+    list.rows.extend(gear);
     list.action('.', tr("사용", "Use"));
     // The keys of the parts that the chosen remedy can treat.
     let chosen = uses
         .iter()
         .find(|it| menu.row.is_some() && row(it) == menu.row)
         .or(uses.first());
+    let own = chosen.is_some_and(|it| it.action.action == "BLOOD_DRAW" && it.denial.is_none());
+    if own && world.can_draw_corpse_blood() {
+        list.action('o', tr("내 피", "Own blood"));
+    }
     if let Some(it) = chosen.filter(|it| it.denial.is_none()) {
         let parts = world.remedy_parts(&it.action.rule);
         for (key, part) in treatment_choices() {
@@ -176,6 +208,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             }
         }
     }
+    gadget_uses::decorate(world, &uses, chosen, &mut list, language);
     list
 }
 
@@ -213,9 +246,63 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
     }
 }
 
+/// What a use with a call of its own would do.
+fn care_preview(language: Language, world: &World, it: &ItemUse) -> Option<String> {
+    let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    if it.slot >= CAMERA_WIPE_SLOT {
+        let photos = world.camera_photos(it.item).len();
+        return Some(tr(
+            &format!("사진 {photos}장을 지웁니다."),
+            &format!("Erase {photos} photographs."),
+        ));
+    }
+    Some(match it.action.action.as_str() {
+        "BLOOD_DRAW" if world.can_draw_corpse_blood() => tr(
+            "여기 시체에서 뽑습니다. O는 내 피.",
+            "Draw from the corpse here. O: own blood.",
+        ),
+        "BLOOD_DRAW" => tr(
+            "자신의 피를 뽑습니다. 갈증과 통증.",
+            "Draw your own blood: thirst and pain.",
+        ),
+        "PETFOOD" => tr(
+            "정말 사람에게 먹입니까? 옆 사람을 고르세요.",
+            "Really feed a person? Choose who.",
+        ),
+        "TOWEL" => tr("몸을 닦거나 말립니다.", "Wipe or dry yourself."),
+        "DIVE_TANK" if world.tool_running(it.item) => tr("끄고 뗍니다.", "Turn it off."),
+        "DIVE_TANK" => tr(
+            "물속에서 숨을 쉽니다. 1분에 충전 1.",
+            "Breathe under water: 1 charge a minute.",
+        ),
+        "OXYGEN_BOTTLE" => {
+            let left = world.tool_charges(it.item).unwrap_or(0);
+            tr(
+                &format!("10초. 연기와 천식을 덜어 줍니다. 충전 {left}."),
+                &format!("10 s. Clears smoke and asthma. {left} left."),
+            )
+        }
+        _ => return None,
+    })
+}
+
 /// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
+    if it.action.action == "TOGGLE_UPS_CHARGING" {
+        return if world.ups_charging_enabled(it.item) {
+            tr(
+                "UPS 충전 중입니다. 고르면 끕니다.",
+                "Charges from a UPS. Turns it off.",
+            )
+        } else {
+            tr("고르면 UPS로 충전합니다.", "Will charge from a UPS.")
+        }
+        .to_owned();
+    }
+    if let Some(text) = care_preview(language, world, it) {
+        return text;
+    }
     if it.action.action == "CAPTURE_MONSTER_ACT" {
         return carrier_preview(language, world, it.item);
     }
@@ -490,6 +577,14 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "먼저 착용해야 합니다.".to_owned(),
             format!("You need to wear the {item} before activating it."),
         ),
+        UseDenial::TooWet => (
+            format!("{item}: 너무 젖어 더 닦을 수 없습니다."),
+            format!("That {item} is too wet to soak up any more liquid!"),
+        ),
+        UseDenial::Full => (
+            format!("{item}이(가) 가득 차 있습니다!"),
+            format!("That {item} is full!"),
+        ),
         UseDenial::NotWielded => (
             "먼저 손에 들어야 합니다.".to_owned(),
             format!("You need to wield the {item} before activating it."),
@@ -618,6 +713,24 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 }
 
 /// BN's own message in English, and what happened in Korean.
+/// What the toggle of the use menu did, with BN's words.
+pub(crate) fn ups_toggled(world: &World, item: Item, on: bool) -> Message {
+    let item = name(world, item);
+    if on {
+        Message::new(
+            Tone::Good,
+            &format!("{item}: 가진 UPS로 충전합니다."),
+            &format!("You will recharge the {item} using any available Unified Power System."),
+        )
+    } else {
+        Message::new(
+            Tone::Good,
+            &format!("{item}: UPS 충전을 끕니다."),
+            &format!("You will no longer recharge the {item} via UPS."),
+        )
+    }
+}
+
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);

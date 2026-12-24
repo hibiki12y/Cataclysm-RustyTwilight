@@ -65,7 +65,7 @@ pub(super) fn approach_scene(w: &mut World<'static>, route: &[Area]) {
     enter(w, route, 0);
     let at = w.convoy_status().unwrap().corpse.unwrap();
     assert_eq!(at, Point { x: 14, y: 17 });
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     // Use the normal death and drop path, then follow the walking route.
     while !w.monsters().is_empty() {
         assert!(w.kill_monster(0));
@@ -155,7 +155,7 @@ fn convoy_recording_keeps_a_dexterity_above_twenty() {
         accept(&mut w);
         approach_scene(&mut w, &route);
         assert_eq!(w.convoy_status().unwrap().moves, moves);
-        w.interact_field().unwrap();
+        w.interact_field_at(0).unwrap();
         restore(&w, &route[0], &initial);
         let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         let recorded = &mut saved["community"]["convoy"]["recording"]["dexterity"];
@@ -216,11 +216,11 @@ fn convoy_resume_and_return_the_selected_card_once() {
     let mut resumed = restore(&w, &route[0], &initial);
     for game in [&mut w, &mut resumed] {
         for _ in 0..16 {
-            game.interact_field().unwrap();
+            game.interact_field_at(0).unwrap();
         }
         assert_eq!(game.elapsed_moves() - before, 1_020_000);
         assert!(game.quest_ready(1));
-        assert!(game.interact_field().is_err());
+        assert!(game.interact_field_at(0).is_err());
         let state = game.convoy_status().unwrap();
         assert_eq!(state.download.unwrap().drive, spare);
         assert_eq!(state.download.unwrap().file, "mind_scan_robofac");
@@ -235,7 +235,7 @@ fn convoy_resume_and_return_the_selected_card_once() {
         ));
         let after_drop = game.elapsed_moves();
         assert!(!game.quest_ready(1));
-        assert!(game.interact_field().is_err());
+        assert!(game.interact_field_at(0).is_err());
         let misplaced = game.convoy_status().unwrap();
         assert_eq!(misplaced.download.unwrap().drive, spare);
         assert_eq!(misplaced.cards, [issued]);
@@ -301,7 +301,7 @@ fn convoy_minimum_duration_and_missing_kit() {
     let kit = status.kit;
     assert_eq!(status.moves, 180_000);
     for _ in 0..3 {
-        w.interact_field().unwrap();
+        w.interact_field_at(0).unwrap();
     }
     assert!(w.quest_ready(1));
     w.enter_zone("valley", None).unwrap();
@@ -332,7 +332,7 @@ fn a_recorded_card_in_a_box_keeps_its_recording() {
     approach_scene(&mut w, &route);
     // Each call records at most one segment.
     while w.convoy_status().unwrap().download.is_none() {
-        w.interact_field().unwrap();
+        w.interact_field_at(0).unwrap();
     }
     let status = w.convoy_status().unwrap();
     let card = status.card.unwrap();
@@ -350,7 +350,7 @@ fn a_recorded_card_in_a_box_keeps_its_recording() {
     assert_eq!((misplaced.card, misplaced.remaining), (Some(card), 0));
     assert!(misplaced.download.is_some() && !misplaced.ready);
     assert!(misplaced.cards.contains(&spare) && !misplaced.cards.contains(&card));
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     w.take_out(card).unwrap();
     assert!(w.convoy_status().unwrap().ready);
 }
@@ -395,7 +395,7 @@ fn convoy_camp_survives_early_visits_and_does_not_restock() {
         accept(&mut w);
         approach_scene(&mut w, &route);
         for _ in 0..3 {
-            w.interact_field().unwrap();
+            w.interact_field_at(0).unwrap();
         }
         if early {
             enter(&mut w, &route, 1);

@@ -117,8 +117,12 @@ impl View {
     }
 
     pub(super) fn rest_panel(&self, session: &Session, cols: u16) -> Vec<String> {
+        if session.alarm_menu {
+            return self.alarm_panel(session, cols);
+        }
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
+        let alarm = crate::controls::alarm::offered(&game.world);
         let calendar = game.calendar().expect("campaign clock");
         let elapsed = game.world.elapsed_moves();
         let now = calendar.at(elapsed);
@@ -264,25 +268,32 @@ impl View {
             let sleep = tr("Z 수면으로 전환   ", "Z switch to sleep   ");
             let sleep = game.world.needs().map_or("", |_| sleep);
             let warning = tr("전투, 피격, 폭발 시 중단", "Attacks and blasts end a wait");
+            let warning = if alarm {
+                tr("A 알람   전투·폭발 시 중단", "A alarm   Attacks end a wait")
+            } else {
+                warning
+            };
             rows.push(self.paint(AMBER, line(&format!("{sleep}{warning}"))));
             rows.push(exits);
             return rows;
         }
         if game.world.needs().is_some() {
-            rows.push(self.paint(
-                AMBER,
-                line(if session.sleeping {
-                    tr(
-                        "Z 대기로 전환   1~8 수면 시작",
-                        "Z switch to wait   1–8 sleep",
-                    )
-                } else {
-                    tr(
-                        "Z 수면으로 전환   1~8 대기 시작",
-                        "Z switch to sleep   1–8 wait",
-                    )
-                }),
-            ));
+            let mut hint = if session.sleeping {
+                tr(
+                    "Z 대기로 전환   1~8 수면 시작",
+                    "Z switch to wait   1–8 sleep",
+                )
+            } else {
+                tr(
+                    "Z 수면으로 전환   1~8 대기 시작",
+                    "Z switch to sleep   1–8 wait",
+                )
+            }
+            .to_owned();
+            if alarm {
+                hint.push_str(tr("   A 알람", "   A alarm"));
+            }
+            rows.push(self.paint(AMBER, line(&hint)));
         }
         rows.extend([
             line(

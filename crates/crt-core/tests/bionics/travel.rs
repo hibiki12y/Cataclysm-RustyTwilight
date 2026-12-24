@@ -150,11 +150,16 @@ fn teleport_and_probability_travel_respect_obstacles_and_power() {
 
     // Insufficient power refuses probability travel across a 3-tile wall (300 kJ).
     let before = (w.player(), w.bionic_power_j());
-    assert!(w.probability_travel(Direction::East).is_err());
+    assert!(w
+        .use_bionic(
+            "bio_probability_travel",
+            w.player().neighbor(Direction::East)
+        )
+        .is_err());
     assert_eq!((w.player(), w.bionic_power_j()), before);
 
     // Insufficient power refuses teleport (250 kJ).
-    assert!(w.bionic_teleport().is_err());
+    assert!(w.use_bionic("bio_teleport", None).is_err());
     assert_eq!((w.player(), w.bionic_power_j()), before);
 
     // With enough power, probability travel crosses all 3 wall tiles to (13, 7).
@@ -172,19 +177,29 @@ fn teleport_and_probability_travel_respect_obstacles_and_power() {
     .unwrap();
     // Open adjacent tile is refused without spending power.
     let power_before = w.bionic_power_j();
-    assert!(w.probability_travel(Direction::West).is_err());
+    assert!(w
+        .use_bionic(
+            "bio_probability_travel",
+            w.player().neighbor(Direction::West)
+        )
+        .is_err());
     assert_eq!(w.bionic_power_j(), power_before);
 
-    let landed = w.probability_travel(Direction::East).unwrap();
+    w.use_bionic(
+        "bio_probability_travel",
+        w.player().neighbor(Direction::East),
+    )
+    .unwrap();
+    let landed = w.player();
     assert_eq!(landed, Point { x: 13, y: 7 });
-    assert_eq!(w.player(), landed);
     assert_eq!(w.bionic_power_j(), power_before - 300_000);
     assert!(w.map().standing_cost(landed).is_some());
 
     // Teleport lands on an open, unoccupied tile and spends 250 kJ.
     let power_before_tp = w.bionic_power_j();
     let origin = w.player();
-    let tp = w.bionic_teleport().unwrap();
+    w.use_bionic("bio_teleport", None).unwrap();
+    let tp = w.player();
     assert_ne!(tp, origin);
     assert!(w.map().standing_cost(tp).is_some());
     assert_eq!(w.bionic_power_j(), power_before_tp - 250_000);
@@ -221,8 +236,13 @@ fn teleport_and_probability_travel_refuse_while_boarded() {
         .unwrap();
 
     let before = (w.player(), w.bionic_power_j());
-    assert!(w.bionic_teleport().is_err());
-    assert!(w.probability_travel(Direction::East).is_err());
+    assert!(w.use_bionic("bio_teleport", None).is_err());
+    assert!(w
+        .use_bionic(
+            "bio_probability_travel",
+            w.player().neighbor(Direction::East)
+        )
+        .is_err());
     assert_eq!((w.player(), w.bionic_power_j()), before);
     assert!(w.boarded_vehicle().is_some());
 }
@@ -237,7 +257,7 @@ fn magnet_pulls_ferrous_items_preserving_ids_and_counts() {
         .unwrap();
 
     // Insufficient power (needs 10 kJ).
-    assert!(w.magnet_pull().is_err());
+    assert!(w.use_bionic("bio_magnet", None).is_err());
 
     let mut w = yard(&rows, Point { x: 12, y: 7 }, &[]);
     w.enable_bionics(&["bio_power_storage", "bio_magnet"], 50_000)
@@ -264,8 +284,7 @@ fn magnet_pulls_ferrous_items_preserving_ids_and_counts() {
     let far_id = id_at(&w, far_pos);
 
     let total_before = w.instances().count();
-    let pulled = w.magnet_pull().unwrap();
-    assert_eq!(pulled, 1);
+    w.use_bionic("bio_magnet", None).unwrap();
     assert_eq!(w.bionic_power_j(), 40_000);
     assert_eq!(w.instances().count(), total_before);
 
@@ -292,4 +311,32 @@ fn older_wave_rejects_sense_bionics() {
     assert!(!w.ground_sonar());
     assert!(!w.scent_masked());
     assert!(!w.earplugs_active());
+}
+
+/// What: a switched-on scent mask runs its sixty seconds before it takes
+/// power again, also after a save and load. Why: BN pays per charge time, and
+/// CRT took the cost every second. How: switch it on in a surgery world, wait
+/// a minute, then one second more.
+#[test]
+fn a_slow_device_pays_once_per_charge_time() {
+    let rows = vec!["................."; 15];
+    let build = || {
+        let mut w = yard(&rows, Point { x: 8, y: 7 }, &[]);
+        w.enable_surgery(&["bio_power_storage", "bio_scent_mask"], 50_000, 8)
+            .unwrap();
+        w
+    };
+    let mut w = build();
+    w.set_bionic("bio_scent_mask", true).unwrap();
+    let power = w.bionic_power_j();
+    w.advance_time(3_000).unwrap();
+    let saved = w.snapshot().unwrap();
+    let mut w = build();
+    w.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    w.advance_time(3_000).unwrap();
+    assert_eq!(w.bionic_power_j(), power);
+    w.advance_time(100).unwrap();
+    assert_eq!(w.bionic_power_j(), power - 1_000);
+    w.advance_time(5_900).unwrap();
+    assert_eq!(w.bionic_power_j(), power - 1_000);
 }

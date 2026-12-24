@@ -176,14 +176,17 @@ impl World<'_> {
                 .into_iter()
                 .filter(|&part| stats.covers(part))
                 .count() as i32;
-            gear.warmth += i32::from(def.warmth) * (covered + 2 * i32::from(torso)) / 8;
+            gear.warmth +=
+                i32::from(self.garment_warmth(id, def)) * (covered + 2 * i32::from(torso)) / 8;
             if torso {
                 gear.waterproof |= def.flags.contains("WATERPROOF");
                 gear.sealed |= def.flags.contains("RAD_PROOF");
                 if let Some(armor) = self.armor_profile(kind) {
-                    gear.heat = gear
-                        .heat
-                        .saturating_add(armor.resistance(DamageType::Heat, damage));
+                    gear.heat = gear.heat.saturating_add(self.modded_resistance(
+                        id,
+                        DamageType::Heat,
+                        armor.resistance(DamageType::Heat, damage),
+                    ));
                 }
             }
         }
@@ -269,7 +272,7 @@ impl World<'_> {
         if self.injuries.is_some() {
             self.receive_units(part, [(harm.kind(), n)], false);
         } else {
-            self.receive_damage(part, n, super::super::InjuryKind::Bash);
+            self.receive_unshielded(part, n, super::super::InjuryKind::Bash);
             self.reset_aim();
         }
         let lost = self.damage_taken.saturating_sub(before);

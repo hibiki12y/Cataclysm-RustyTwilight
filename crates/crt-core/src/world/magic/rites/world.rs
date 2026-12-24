@@ -29,6 +29,9 @@ pub struct Conjured {
     gone: BTreeSet<u32>,
     /// The clock of the last step.
     seen: u64,
+    /// The clock and name of the last one that left in sight, for the news.
+    #[serde(skip)]
+    vanished: Option<(u64, String)>,
 }
 
 /// No BN spell lasts longer than this, with room for a mod.
@@ -67,6 +70,14 @@ impl Subsystem for Conjured {
         for id in over {
             state_of(world).active.remove(&id);
             state_of(world).gone.insert(id);
+            let seen = world.vehicle(id).and_then(|v| {
+                let mut squares = v.parts.iter().filter_map(|p| v.position(p.offset));
+                let in_sight = squares.any(|p| world.can_see(p));
+                in_sight.then(|| v.prototype.clone())
+            });
+            if let Some(name) = seen {
+                state_of(world).vanished = Some((now, name));
+            }
             world.dismiss_vehicle(id);
         }
     }
@@ -157,6 +168,19 @@ impl<'a> World<'a> {
     /// The moves that a conjured vehicle has left, if it has a limit.
     pub fn conjured_moves_left(&self, id: u32) -> Option<u64> {
         *self.features.conjured.as_deref()?.active.get(&id)?
+    }
+
+    /// The type of a conjured vehicle that left in sight since `start`.
+    pub fn vanished_vehicle_since(&self, start: u64) -> Option<&str> {
+        let (at, name) = self.features.conjured.as_deref()?.vanished.as_ref()?;
+        (*at > start).then_some(name.as_str())
+    }
+
+    /// The known spells that travel to a translocator gate.
+    pub fn translocation_spells(&self) -> impl Iterator<Item = &'a Spell> + '_ {
+        self.known_spells()
+            .map(|(spell, _)| spell)
+            .filter(|spell| spell.rite == Some(Rite::Translocate))
     }
 
     /// Cast a translocation spell and travel to a registered gate. Nothing is

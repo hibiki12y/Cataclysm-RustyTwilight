@@ -132,7 +132,7 @@ fn resolved(rows: &[Value]) -> BTreeSet<(String, String)> {
 }
 
 /// The ids without a rule, as the port plan lists them.
-const MISSING: &str = "BOOMER_GLOW CHICKENBOT PARROT PARROT_AT_DANGER PHOTOGRAPH \
+const MISSING: &str = "BOOMER_GLOW CHICKENBOT \
     ghost_static_bolt spell";
 
 /// Every pair of species and attack in the base game is known to CRT, and
@@ -161,9 +161,9 @@ fn every_attack_of_the_base_game_is_known_or_missing() {
     // The gun rules cannot shoot every weapon.
     assert_eq!(ids(|s| s == AttackSupport::Gun { fired: true }).0, 27);
     assert_eq!(ids(|s| s == AttackSupport::PaidBot).0, 2);
-    assert_eq!(ids(|s| s == AttackSupport::Named).0, 187);
+    assert_eq!(ids(|s| s == AttackSupport::Named).0, 266);
     let missing = ids(|s| s == AttackSupport::Missing);
-    assert_eq!(missing.0, 116);
+    assert_eq!(missing.0, 37);
     assert_eq!(
         missing.1,
         MISSING.split_whitespace().collect::<BTreeSet<_>>()

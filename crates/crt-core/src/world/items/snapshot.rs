@@ -744,8 +744,7 @@ impl World<'_> {
                     && (!state.singed() || self.burns_fuel())
                     && (!state.carries_import_state()
                         || self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE))
-                    && ((!state.heats_food && state.heated.is_none())
-                        || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
+                    && (!state.heats_food || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                     && (state.radio_channel.is_none() || self.in_wave(gates::ITEMS_RADIO_CONTROL))
                     && (state.recipes.is_empty() && state.books.is_empty()
                         || self.in_wave(crate::world::gates::B_ITEM_LABELS))
@@ -801,7 +800,7 @@ impl World<'_> {
         let def = self.item_definition(kind).context("running non-item")?;
         if self.in_wave(gates::ITEMS_RUNNING_EFFECTS)
             && !installed
-            && !def.emits.is_empty()
+            && (!def.emits.is_empty() || self.lit_canister(kind))
             && def.countdown_interval > 0
         {
             ensure!(used < def.countdown_interval, "invalid emitter countdown");
@@ -811,8 +810,7 @@ impl World<'_> {
             self.active_tools_enabled()
                 && !installed
                 && active::is_tool(def)
-                && (active::cannot_run(def, self.cells_of(def)).is_none()
-                    || self.externally_powered(kind))
+                && (self.refused_run(def).is_none() || self.externally_powered(kind))
                 && active::left_running(self.map.catalog(), self.item_id(kind))
                 && (self.map.catalog().thrown_tool(kind).is_none()
                     || self.in_wave(gates::COMBAT_INCENDIARIES)),
@@ -974,12 +972,8 @@ impl World<'_> {
         // Taking a tile apart stacks more than a pack of rounds on one square.
         let taken = self.settlement_enabled() && self.takedowns_open();
         if let Some(rounds) = rec.loose {
-            let dive_tank = self.diving_enabled()
-                && data
-                    .definition_for_item(batch.kind)
-                    .is_some_and(|d| d.use_actions.contains("DIVE_TANK"));
             ensure!(
-                (rounds > 0 || dive_tank)
+                rounds > 0
                     && batch.units() == 1
                     // A transfer or a haul can merge rounds past one pack.
                     && (((self.ranged_enabled()
@@ -998,10 +992,6 @@ impl World<'_> {
                         || (batch.kind != Item::Bandage
                             && data.definition_for_item(batch.kind).is_some_and(|d| {
                                 d.count_by_charges && rounds <= d.default_charges
-                                    || dive_tank && {
-                                        let max = d.tool_capacity.max(u32::from(d.default_charges));
-                                        max == 0 || u32::from(rounds) <= max
-                                    }
                             })))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
@@ -1282,7 +1272,9 @@ impl World<'_> {
             let kind = batch.kind;
             if Some(id) == saved.weapon {
                 ensure!(
-                    self.implant_weapon().is_none() && self.weapon_stats(kind).is_some(),
+                    self.implant_weapon().is_none()
+                        && (self.weapon_stats(kind).is_some()
+                            || self.item_id(kind) == "e_handcuffs"),
                     "invalid wielded weapon"
                 );
                 self.items.equip_weapon(Some(id));

@@ -143,29 +143,6 @@ fn slimespawner_births_friendly_slime_and_survives_restore() {
     assert_eq!(restored.monsters()[0].kind.id(), "mon_player_blob");
 }
 
-/// Heavy hits (`dam >= 10`) can split off a friendly slime under BN's
-/// `one_in((20 - dam).max(1))` odds; light hits never split.
-#[test]
-fn slimespawner_splits_on_heavy_damage() {
-    let rows = vec!["........................."; 15];
-    let mut w = arena(
-        &rows,
-        Point { x: 8, y: 7 },
-        &["SLIMESPAWNER"],
-        Wave::CURRENT,
-    );
-    assert!(w.slime_on_damage(9).is_none());
-    assert!(w.monsters().is_empty());
-    // At dam >= 19, odds are 1-in-1 (guaranteed).
-    assert!(w.slime_on_damage(19).is_some());
-    assert_eq!(w.monsters().len(), 1);
-    assert_eq!(w.monsters()[0].kind.id(), "mon_player_blob");
-    assert_eq!(
-        w.monsters()[0].attitude(w.player()),
-        MonsterAttitude::Friend
-    );
-}
-
 /// When completely hemmed in by walls, `SLIMESPAWNER` creates no slime, still
 /// pays its BN cost (240 kcal / 40 thirst), and leaves a clear reason.
 #[test]

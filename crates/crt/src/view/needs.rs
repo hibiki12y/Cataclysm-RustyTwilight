@@ -325,6 +325,8 @@ impl View {
 
     fn active_drug_summary(&self, world: &World) -> Vec<String> {
         let mut pkill_s = 0u32;
+        // Every burning part has a row of its own, and one line names them.
+        let mut fire_s = 0u32;
         let mut entries = Vec::new();
         for m in world.native_modifiers() {
             let secs = (m.remaining_moves / 100) as u32;
@@ -333,6 +335,10 @@ impl View {
             }
             if matches!(m.id, "pkill1" | "pkill2" | "pkill3" | "pkill_l") {
                 pkill_s = pkill_s.max(secs);
+                continue;
+            }
+            if m.id == "onfire" {
+                fire_s = fire_s.max(secs);
                 continue;
             }
             let Some(name) = effect_name(self.language, m.id) else {
@@ -362,6 +368,10 @@ impl View {
                     format_duration(self.language, pkill_s)
                 ),
             );
+        }
+        if let Some(name) = effect_name(self.language, "onfire").filter(|_| fire_s > 0) {
+            let time = format_duration(self.language, fire_s);
+            entries.insert(0, format!("{name} {time}"));
         }
         entries
     }
@@ -756,6 +766,7 @@ pub(super) fn effect_name(language: Language, id: &str) -> Option<&'static str> 
         "visuals" => ("시각 왜곡", "Visuals"),
         "nausea" => ("메스꺼움", "Nausea"),
         "sleep" => ("수면", "Sleep"),
+        "onfire" => ("불붙음", "On fire"),
         _ => return None,
     };
     Some(language.text(ko, en))
@@ -884,6 +895,64 @@ pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote)
             "You take a puff from your inhaler.",
         )
         .into(),
+        DoseNote::CuffsShock => tr(
+            "아야, 수갑에서 전기가 옵니다!",
+            "Ouch, the cuffs shock you!",
+        )
+        .into(),
+        DoseNote::CuffsGrounded => tr(
+            "수갑이 전기를 주려 하지만 막혔습니다.",
+            "The cuffs try to shock you, but you're protected.",
+        )
+        .into(),
+        DoseNote::CuffsSpark => tr(
+            "전자 수갑에서 불꽃이 튑니다!",
+            "The electronic handcuffs spark with electricity!",
+        )
+        .into(),
+        DoseNote::CuffsOpened => tr(
+            "손의 전자 수갑이 열렸습니다!",
+            "The electronic handcuffs on your hands opened!",
+        )
+        .into(),
+        DoseNote::CuffsSwitchedOff => tr(
+            "전자 수갑이 저절로 꺼졌습니다!",
+            "The electronic handcuffs automatically turned off!",
+        )
+        .into(),
+        DoseNote::CuffsBionic => tr(
+            "생체 전기가 흘러 수갑이 풀립니다!",
+            "Your bionic shocks the cuffs, and they come off!",
+        )
+        .into(),
+        DoseNote::CuffsPulsed => tr(
+            "수갑이 불꽃을 튀기고 손을 풀어 줍니다!",
+            "The cuffs spark briefly, then release your hands!",
+        )
+        .into(),
+        DoseNote::CuffsDrained => tr(
+            "방전이 전자 수갑에도 흐른 듯합니다.",
+            "The cuffs seem to be affected by the discharge.",
+        )
+        .into(),
+        DoseNote::CuffsClamped => tr(
+            "수갑이 손목을 꽉 조여 벗을 수 없습니다.",
+            "The cuffs are clamped tightly. You can't take them off.",
+        )
+        .into(),
+        DoseNote::CuffsDischarged => tr(
+            "방전된 수갑은 벗을 수 있습니다.",
+            "The cuffs have discharged and can be taken off.",
+        )
+        .into(),
+        DoseNote::RadioCarBlocked => tr(
+            "장애물에 부딪히는 소리가 납니다.",
+            "Sound of a collision with an obstacle.",
+        )
+        .into(),
+        DoseNote::RadioCarGone => {
+            tr("연결된 무선 자동차가 없습니다.", "No radio car connected.").into()
+        }
         DoseNote::FinishedSmoke(kind) => {
             let name = world
                 .item_definition(kind)

@@ -71,6 +71,8 @@ const ACTIONS: &[&str] = &[
     "FOODPERSON",
     "BULLET_VIBE_ON",
     "NOTE_BIONICS",
+    // The regulator of a diving tank only supplies breath (`use_oxygen`).
+    "DIVE_TANK",
 ];
 
 /// The reasons for actions that a tick would run. Any action that is not in
@@ -104,12 +106,40 @@ pub(in crate::world) fn cannot_run(
     cells: &BTreeSet<String>,
 ) -> Option<ToolEffect> {
     let draws = def.power_draw > 0 || def.turns_per_charge > 0;
+    // The radio tools are left running by their own uses.
+    let effects = (!super::radio::radio_runs(def)).then(|| refusal(def));
     let unpowered = def.tool_capacity == 0 && cells.is_empty();
-    refusal(def).or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
+    effects
+        .flatten()
+        .or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
+}
+
+impl World<'_> {
+    /// [`cannot_run`], with the effects that this game has rules for.
+    pub(in crate::world) fn refused_run(&self, def: &ItemDefinition) -> Option<ToolEffect> {
+        let music =
+            self.in_wave(gates::SM_RECREATION) && crate::world::recreation::plays_music(def);
+        cannot_run(def, self.cells_of(def)).filter(|_| !music)
+    }
 }
 
 /// Whether some switch of the catalog leaves the type `id` running.
 pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
+    // The regulator switches on by its own use and not by a transform.
+    let regulator = id.ends_with("_on")
+        && data
+            .item_kind(id)
+            .and_then(|kind| data.definition_for_item(kind))
+            .is_some_and(is_regulator);
+    if regulator {
+        return true;
+    }
+    if data
+        .item_definition(id)
+        .is_some_and(super::radio::radio_runs)
+    {
+        return true;
+    }
     let mut uses = data.item_definitions().flat_map(|def| def.uses.values());
     uses.any(|a| {
         let rule = match &a.rule {
@@ -135,6 +165,10 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
 
 pub(in crate::world) fn is_tool(def: &ItemDefinition) -> bool {
     matches!(def.kind.as_str(), "TOOL" | "TOOL_ARMOR")
+}
+
+pub(in crate::world) fn is_regulator(def: &ItemDefinition) -> bool {
+    def.use_actions.contains("DIVE_TANK")
 }
 
 /// Whether the type has a rule for its time, so it shines only while it runs.
@@ -173,7 +207,7 @@ fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
     let fire = super::flaming::has_fireweapon_on(def);
-    cannot_run(def, cells).is_none()
+    (cannot_run(def, cells).is_none() || crate::world::recreation::plays_music(def))
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
@@ -287,7 +321,7 @@ impl World<'_> {
     }
 
     /// The running tools of this floor and of the vehicles, by id.
-    fn running_tools(&self) -> Vec<u64> {
+    pub(in crate::world) fn running_tools(&self) -> Vec<u64> {
         let ids = self.items.native.ids_running();
         ids.filter(|&id| self.place(id).is_some())
             .filter(|&id| !self.tool_externally_powered(id))
@@ -429,6 +463,10 @@ impl World<'_> {
         let Some(def) = self.tool_kind(id).and_then(|k| self.item_definition(k)) else {
             return false;
         };
+        // BN switches a regulator off when its tank is not worn.
+        if is_regulator(def) {
+            return !self.worn_armor_ids().any(|worn| worn == id);
+        }
         dependency(def).is_some_and(|flag| {
             !matches!(self.place(id), Some(Place::Carried))
                 || self.main_pieces(flag).next().is_none()
@@ -493,6 +531,7 @@ impl World<'_> {
                 self.part_off(id);
             }
         }
+        self.tick_radio_cars();
         self.tick_powered_armor(from, to);
         self.tick_running_effects(from, to);
         self.tick_emitters(from, to);
@@ -626,13 +665,18 @@ impl World<'_> {
                 _ => None,
             });
         }
+        // A car that runs dry is off; a remote control only goes dark.
+        let radio = super::radio::radio_runs(def);
+        if radio && next.is_none() && def.uses.values().any(|a| a.action == "RADIOCARON") {
+            next = data.item_kind("radio_car");
+        }
         let carried = matches!(self.place(id), Some(Place::Carried));
         let name = self.item_id(kind).to_owned();
         self.set_running(id, None);
         self.eject_tool_cell(id);
         match next {
             Some(to) => self.retype(id, to),
-            None if cause == ToolStop::Empty => self.destroy_tool(id),
+            None if cause == ToolStop::Empty && !radio => self.destroy_tool(id),
             None => {}
         }
         if carried {
@@ -672,10 +716,16 @@ impl World<'_> {
         let data = self.map.catalog();
         let def = self.tool_kind(id).and_then(|k| self.item_definition(k));
         let to = def.and_then(|d| {
-            d.uses.values().find_map(|a| match &a.rule {
-                UseRule::SetTransformed(rule) => data.item_kind(&rule.change.target),
-                _ => None,
-            })
+            d.uses
+                .values()
+                .find_map(|a| match &a.rule {
+                    UseRule::SetTransformed(rule) => data.item_kind(&rule.change.target),
+                    _ => None,
+                })
+                .or_else(|| {
+                    let off = d.revert_to.as_deref().filter(|_| is_regulator(d));
+                    off.and_then(|off| data.item_kind(off))
+                })
         });
         self.set_running(id, None);
         self.eject_tool_cell(id);
@@ -778,7 +828,7 @@ impl World<'_> {
     }
 
     /// A tool without a type to revert to is gone, like a burned candle.
-    fn destroy_tool(&mut self, id: u64) {
+    pub(in crate::world) fn destroy_tool(&mut self, id: u64) {
         let Some(batch) = self.items.cargo.remove(&id) else {
             self.dismiss_item(id);
             return;

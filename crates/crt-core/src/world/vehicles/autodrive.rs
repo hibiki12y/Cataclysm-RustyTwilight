@@ -25,6 +25,9 @@ use std::{
 /// Hard cap on A* node expansions so pathfinding always terminates quickly.
 pub const AUTODRIVE_MAX_NODES: usize = 2048;
 
+/// How far behind a road gate a vehicle may have to stop its origin.
+const GATE_REACH: u16 = 6;
+
 /// Alert noise emitted when autodrive aborts for a hazard or obstacle.
 const ALERT_NOISE: u8 = 60;
 
@@ -272,6 +275,10 @@ fn compute_path(
         }
     }
     None
+}
+
+fn opposite(dir: Direction) -> Direction {
+    FACINGS[(heading_index(dir) + 4) % 8]
 }
 
 fn direction_toward_zone(from: RegionCoord, to: RegionCoord) -> Option<Direction> {
@@ -557,9 +564,23 @@ impl World<'_> {
             if report.collision {
                 return Ok(Some(self.stop_autodrive(id, AutodriveStop::Collision)));
             }
+            // The next map is where this run was going.
+            if self.active_zone() == target_zone {
+                return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
+            }
             return Ok(None);
         }
-        if v.origin == gate && v.facing != dir {
+        // Parts ahead of the origin keep it short of the edge: aim for the
+        // closest square where the whole body still fits, facing the gate.
+        let stand = (0..GATE_REACH)
+            .scan(Some(gate), |at, _| {
+                let here = (*at)?;
+                *at = here.neighbor(opposite(dir));
+                Some(here)
+            })
+            .find(|&at| footprint_clear(self, &v, at, dir))
+            .unwrap_or(gate);
+        if v.origin == stand && v.facing != dir {
             let cur = heading_index(v.facing);
             let want = heading_index(dir);
             let cw = (want + 8 - cur) % 8;
@@ -573,7 +594,7 @@ impl World<'_> {
             }
             return Ok(None);
         }
-        let Some(path) = compute_path(self, &v, gate, AUTODRIVE_MAX_NODES) else {
+        let Some(path) = compute_path(self, &v, stand, AUTODRIVE_MAX_NODES) else {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
         };
         if let Some(&step) = path.first() {

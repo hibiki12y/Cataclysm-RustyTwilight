@@ -325,12 +325,8 @@ impl World<'_> {
 
     /// A terminal, a marked animal and a peaceful assassination target
     /// require a confirmed action. Rejected actions spend no time or items.
-    pub fn interact_field(&mut self) -> Result<()> {
-        self.interact_field_at(0)
-    }
-
-    /// Confirm the selected physical storage card for a convoy scan.
-    /// Other field interactions have a single, implicit selection.
+    /// `index` selects the physical storage card of a convoy scan; other
+    /// field interactions have a single, implicit selection (0).
     pub fn interact_field_at(&mut self, index: usize) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         let mut next = self.clone();

@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use super::{
     battery_level, fit_name, grams, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
 };
-use crate::controls::{Mode, PowerMode, Session, Sort};
+use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
 /// Preserve exact measurements when a long name and the item state
@@ -337,7 +337,8 @@ impl View {
             };
             let (weight, volume) = world.dimensions(*it);
             let name = self.instance_name(&session.mission, *it);
-            let prefix = format!("{marker} #{:<3} ", it.id);
+            let letter = world.item_letter(it.id).unwrap_or(' ');
+            let prefix = format!("{marker}{letter}#{:<3} ", it.id);
             let quantity = self.item_quantity(&session.mission, *it);
             let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));
             let detail = if prefix.width() + name.width() + detail.width() > width {
@@ -516,6 +517,9 @@ impl View {
         } else {
             String::new()
         };
+        let detail = menu
+            .letter
+            .map_or(detail, |prompt| self.letter_prompt(prompt));
         lines.push(self.paint(WATER, line(&detail)));
         if let Some(it) = selected {
             let values = world.unsupported_relic_values(it.id);
@@ -1229,6 +1233,23 @@ impl View {
                 "Dismount before repairing the gun.",
             ),
         }
+    }
+}
+
+impl View {
+    /// What the next key does while an item letter is asked for.
+    fn letter_prompt(&self, prompt: LetterPrompt) -> String {
+        match prompt {
+            LetterPrompt::Assign { .. } => self.language.text(
+                "글자를 누르세요 (Space 지우기, Enter 취소)",
+                "Press a letter (Space clears, Enter cancels)",
+            ),
+            LetterPrompt::Jump => self.language.text(
+                "이동할 글자를 누르세요 (Enter 취소)",
+                "Press the letter to go to (Enter cancels)",
+            ),
+        }
+        .into()
     }
 }
 

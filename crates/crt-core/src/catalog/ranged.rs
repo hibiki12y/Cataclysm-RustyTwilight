@@ -27,7 +27,7 @@ use serde::Serialize;
 use super::{Catalog, DamageType, DamageUnit, ItemDefinition};
 use crate::Item;
 use damage::Impact;
-pub(crate) use energy::{Energy, FlightTags, Tire};
+pub(crate) use energy::{Disabling, Energy, FlightTags, Tire};
 pub(super) use load::{Items, Rules, Slot};
 
 /// Values used by ranged::handle_gun_damage. Durability determines the
@@ -140,6 +140,20 @@ pub struct GunStats {
 }
 
 impl GunStats {
+    /// Range and damage of a gun that shoots no cartridge, as the built-in
+    /// guns of implants do.
+    pub(crate) fn own_shot(&self) -> (u16, Vec<DamageUnit>) {
+        let units = self.projectile.damage.iter().map(|d| DamageUnit {
+            kind: d.kind,
+            amount: d.amount.max(0.) as u16,
+            penetration: d.penetration.max(0.) as u16,
+        });
+        (
+            self.projectile.range.clamp(0, i32::from(u16::MAX)) as u16,
+            units.collect(),
+        )
+    }
+
     /// Apply imported per-item ranged bonuses (`I20`).
     pub(crate) fn apply_item_bonuses(&mut self, bonuses: &crate::character::ItemBonuses) {
         self.projectile.range = self.projectile.range.saturating_add(bonuses.range).max(0);
@@ -234,6 +248,7 @@ impl GunStats {
             2.0 - handling
         };
         ShotStats {
+            drop: None,
             damage: impacts
                 .iter()
                 .map(Impact::unit)
@@ -307,6 +322,9 @@ pub struct AmmoStats {
     pub half_angle: u16,
     #[serde(skip)]
     pub cone: Option<ConeShape>,
+    /// The item that the round leaves, such as the bolas of a cartridge.
+    #[serde(skip)]
+    pub(crate) drop: Option<String>,
     projectile: Projectile,
 }
 
@@ -425,6 +443,9 @@ pub struct ShotStats {
     /// The fields of the effects of the gun and of the round.
     #[serde(skip)]
     pub(crate) fields: effects::Fields,
+    /// The `drop` item of the round.
+    #[serde(skip)]
+    pub(crate) drop: Option<String>,
 }
 
 impl ShotStats {
@@ -610,6 +631,7 @@ impl Catalog {
                 .or_else(|| Some(self.items.ranged.liquid_blasts.get(&ammo)?.0)),
             flight: weapon.reliability.effects.flight.join(round.effects.flight),
             fields: weapon.fields.join(&round.fields),
+            drop: round.drop.clone(),
         })
     }
 

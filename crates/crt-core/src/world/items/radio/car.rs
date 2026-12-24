@@ -1,27 +1,41 @@
 //! Remote-controlled car (`radio_car` / `radio_car_on`) payload loading,
-//! power toggling, driving, and impact triggering (BN `iuse::radiocar`,
-//! `iuse::radiocaron`).
+//! power toggling and driving (BN `iuse::radiocar`, `iuse::radiocaron`,
+//! `rcdrive`).
+//!
+//! A remote control in control of a car is a running tool that holds the id
+//! of the car in `NativeItemState::vars`, so this adds no saved state.
 
 use anyhow::{ensure, Context, Result};
 
 use super::{super::World, RADIO_SOUND_VOLUME};
-use crate::{gates, Direction, Point};
+use crate::{gates, world::consumption::DoseNote, Direction, Point};
 
 /// BN `src/iuse.cpp` payload size limits for RC cars.
 const MAX_PAYLOAD_VOLUME_ML: i64 = 1250;
 const MAX_PAYLOAD_WEIGHT_MG: i64 = 2_000_000;
+/// BN's seconds for putting a bomb on a car and for taking it off.
+const LOAD_MOVES: u32 = 300;
+const UNLOAD_MOVES: u32 = 200;
+/// BN `rcdrive`: moves of one square.
+const DRIVE_MOVES: u32 = 50;
+const COLLISION_VOLUME: u8 = 65;
+const CAR_VAR: &str = "remote_car";
+
+/// Whether the use of a radio tool leaves it running.
+pub fn radio_runs(def: &crate::ItemDefinition) -> bool {
+    def.uses
+        .values()
+        .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"))
+}
 
 /// Result of commanding an active RC car to move one tile.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RcCarReport {
     /// New square of the car when movement succeeded.
     pub moved_to: Option<Point>,
-    /// True when the car struck an obstacle (wall, creature, vehicle, or edge).
+    /// True when the car struck an obstacle (wall, furniture, vehicle or
+    /// edge).
     pub impact: bool,
-    /// Payload items activated on impact.
-    pub activated: Vec<u64>,
-    /// Payload explosives detonated on impact.
-    pub detonated: Vec<u64>,
 }
 
 impl World<'_> {
@@ -77,7 +91,7 @@ impl World<'_> {
         self.items.isolate(root);
         self.items.nested.insert(car_id, item_id, batch);
         self.invalidate_visibility();
-        Ok(())
+        self.work(self.elapsed_cost(LOAD_MOVES))
     }
 
     /// Remove a payload item from an RC car, placing it on the car's square
@@ -109,6 +123,12 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Take the bomb off a car, which takes BN's two seconds.
+    pub fn disarm_rc_car(&mut self, car_id: u64, item_id: u64) -> Result<()> {
+        self.unload_rc_car(car_id, item_id)?;
+        self.work(self.elapsed_cost(UNLOAD_MOVES))
+    }
+
     /// Switch an RC car on (`radio_car` -> `radio_car_on`), consuming 1 charge
     /// from its battery or a compatible carried cell.
     pub fn turn_on_rc_car(&mut self, car_id: u64) -> Result<()> {
@@ -127,13 +147,18 @@ impl World<'_> {
             .catalog()
             .item_kind("radio_car_on")
             .context("catalog missing radio_car_on")?;
-        let (cell, level) = self.power(car_id).context("RC car needs a battery")?;
+        let (holder, level) = self.power(car_id).context("RC car needs a battery")?;
         ensure!(level >= 1, "RC car battery is empty");
-        let _ = self.change_battery(cell, 1, false);
+        ensure!(self.drain(holder, 1), "RC car battery is empty");
+        self.items.isolate(car_id);
         ensure!(
             self.retype_radio_item(car_id, on_kind),
             "failed to turn on RC car"
         );
+        if self.active_tools_enabled() {
+            self.switch_tool(car_id, true, Some(holder), None)
+                .context("RC car needs a battery")?;
+        }
         Ok(())
     }
 
@@ -154,6 +179,9 @@ impl World<'_> {
             .catalog()
             .item_kind("radio_car")
             .context("catalog missing radio_car")?;
+        if self.tool_running(car_id) {
+            self.switch_tool(car_id, false, None, None);
+        }
         ensure!(
             self.retype_radio_item(car_id, off_kind),
             "failed to turn off RC car"
@@ -161,9 +189,84 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Active RC cars on the ground, which a remote control can take.
+    pub fn active_rc_cars(&self) -> Vec<u64> {
+        self.items
+            .batches()
+            .filter(|(_, b)| b.position.is_some() && self.has_use_action(b.kind, "RADIOCARON"))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The carried remote control that drives a car, if one does.
+    pub fn rc_controller(&self) -> Option<u64> {
+        if !self.in_wave(gates::ITEMS_RADIO_CONTROL) || !self.active_tools_enabled() {
+            return None;
+        }
+        self.items.batches().map(|(id, _)| id).find(|&id| {
+            self.tool_running(id)
+                && self.instance(id).is_some_and(|it| it.position.is_none())
+                && self
+                    .item_state(id)
+                    .is_some_and(|s| s.vars.contains_key(CAR_VAR))
+        })
+    }
+
+    /// The car of the controller, while it is still on the ground and on.
+    pub fn rc_car_controlled(&self) -> Option<u64> {
+        let state = self.item_state(self.rc_controller()?)?;
+        let car = state.vars.get(CAR_VAR)?.parse().ok()?;
+        self.active_rc_cars().contains(&car).then_some(car)
+    }
+
+    /// BN "Take control of RC car": the control takes one charge and stays on.
+    pub fn take_rc_control(&mut self, controller_id: u64, car_id: u64) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::ITEMS_RADIO_CONTROL) && self.active_tools_enabled(),
+            "radio control needs wave {}",
+            gates::ITEMS_RADIO_CONTROL
+        );
+        let controller = self
+            .instance(controller_id)
+            .filter(|it| it.position.is_none())
+            .context("remote control must be carried")?;
+        ensure!(
+            self.has_use_action(controller.kind, "RADIOCONTROL"),
+            "item is not a radio remote control"
+        );
+        ensure!(
+            self.rc_controller().is_none(),
+            "a car is under control already"
+        );
+        ensure!(
+            self.active_rc_cars().contains(&car_id),
+            "no active RC car on the ground"
+        );
+        let (holder, _) = self
+            .power(controller_id)
+            .context("the remote control has no charges")?;
+        self.pay_control(controller_id, 1)?;
+        self.items.isolate(controller_id);
+        self.switch_tool(controller_id, true, Some(holder), None)
+            .context("the remote control has no battery")?;
+        self.update_item_state(controller_id, |state| {
+            state.vars.insert(CAR_VAR.to_owned(), car_id.to_string());
+        })
+    }
+
+    /// BN "Stop controlling RC car".
+    pub fn stop_rc_control(&mut self) -> Result<()> {
+        let id = self.rc_controller().context("no car is under control")?;
+        self.update_item_state(id, |state| {
+            state.vars.remove(CAR_VAR);
+        })?;
+        self.switch_tool(id, false, None, None);
+        Ok(())
+    }
+
     /// Command an active RC car on the ground to move one square in `dir`.
-    /// On impact with a wall, creature, vehicle, or map edge, any loaded
-    /// payload triggers immediately using the shared radio trigger path.
+    /// A wall, furniture or vehicle stops it with a loud collision; creatures
+    /// do not.
     pub fn drive_rc_car(&mut self, car_id: u64, dir: Direction) -> Result<RcCarReport> {
         ensure!(
             self.in_wave(gates::ITEMS_RADIO_CONTROL),
@@ -177,53 +280,69 @@ impl World<'_> {
         );
         let from = car.position.context("RC car must be on the ground")?;
         let next = from.neighbor(dir);
-        let blocked = next.map_or(true, |to| self.rc_car_blocked(to));
-        if blocked {
-            self.noise(from, RADIO_SOUND_VOLUME, self.elapsed_moves);
-            let payload = self.rc_car_payload(car_id);
-            let mut report = RcCarReport {
+        let Some(to) = next.filter(|&to| !self.rc_car_blocked(to)) else {
+            self.noise(next.unwrap_or(from), COLLISION_VOLUME, self.elapsed_moves);
+            return Ok(RcCarReport {
                 moved_to: None,
                 impact: true,
-                ..Default::default()
-            };
-            for child in payload {
-                let (activated, detonated) = self.trigger_radio_item(child, from);
-                if activated {
-                    report.activated.push(child);
-                }
-                if detonated {
-                    report.detonated.push(child);
-                }
-            }
-            return Ok(report);
-        }
-        let to = next.expect("checked");
+            });
+        };
         let batch = self.items.isolate(car_id);
         let kind = batch.kind;
         let count = u32::from(batch.count);
         batch.position = Some(to);
         self.items.remove_ground(from, kind, count);
         self.items.add_ground(to, kind, count);
-        self.noise(to, RADIO_SOUND_VOLUME, self.elapsed_moves);
+        self.noise(from, RADIO_SOUND_VOLUME, self.elapsed_moves);
         self.invalidate_visibility();
         Ok(RcCarReport {
             moved_to: Some(to),
             impact: false,
-            ..Default::default()
         })
     }
 
+    /// One press of a movement key while a remote control is on. Returns the
+    /// moves of the survivor.
+    pub(in crate::world) fn drive_controlled_car(&mut self, dir: Direction) -> u32 {
+        let report = self
+            .rc_car_controlled()
+            .and_then(|car| self.drive_rc_car(car, dir).ok());
+        match report {
+            Some(report) if report.impact => {
+                self.push_dose_note(DoseNote::RadioCarBlocked);
+                0
+            }
+            Some(_) => DRIVE_MOVES,
+            None => {
+                self.push_dose_note(DoseNote::RadioCarGone);
+                let _ = self.stop_rc_control();
+                0
+            }
+        }
+    }
+
+    /// The buzz of the cars that are on (BN `iuse::radiocaron`).
+    pub(in crate::world) fn tick_radio_cars(&mut self) {
+        if !self.in_wave(gates::ITEMS_RADIO_CONTROL) {
+            return;
+        }
+        let cars: Vec<Point> = self
+            .active_rc_cars()
+            .into_iter()
+            .filter(|&id| self.tool_running(id))
+            .filter_map(|id| self.instance(id)?.position)
+            .collect();
+        for at in cars {
+            self.noise(at, RADIO_SOUND_VOLUME, self.elapsed_moves);
+        }
+    }
+
     fn rc_car_blocked(&self, to: Point) -> bool {
-        if self.map.at(to).and_then(|c| c.move_cost()).is_none() {
-            return true;
-        }
-        if self.vehicle_at(to).is_some() {
-            return true;
-        }
-        if self.zombies.iter().any(|z| z.position == to) {
-            return true;
-        }
-        false
+        let open = self
+            .map
+            .at(to)
+            .is_some_and(|c| c.move_cost().is_some() && c.furniture.is_none());
+        !open || self.vehicle_at(to).is_some()
     }
 }
 

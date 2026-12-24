@@ -54,7 +54,7 @@ impl StairKind {
     }
 }
 
-/// Summary of a stair passage connecting two adjacent floors.
+/// Summary of a finished stair job.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StairReport {
     pub kind: StairKind,
@@ -62,43 +62,16 @@ pub struct StairReport {
     pub from_zone: String,
     pub to_zone: String,
     pub from_terrain: &'static str,
-    pub to_terrain: &'static str,
+    /// `None` where the work met lava or water and stopped.
+    pub to_terrain: Option<&'static str>,
 }
 
 impl<'a> World<'a> {
-    /// Check whether a stair of `kind` can be built at `p` without mutating
-    /// either floor. Returns the `(from_zone, to_zone, from_terrain, to_terrain)`
-    /// pair on success.
-    fn plan_stairs(
-        &self,
-        p: Point,
-        kind: StairKind,
-    ) -> Result<(String, String, &'static str, &'static str)> {
-        ensure!(
-            self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_STAIRS),
-            "stair construction is not enabled"
-        );
-        let _here = self.work_square(p)?;
-        let dir = kind.direction();
-        ensure!(
-            self.level_coord().and_then(|c| c.neighbor(dir)).is_some(),
-            "cannot build stairs past the map height limit"
-        );
-        let from_zone = self.active_zone().to_owned();
-        let to_zone = self
-            .floor_beside(&from_zone, dir)
-            .context("adjacent floor is not loaded")?;
-        let dest = self
-            .zone_map(&to_zone)
-            .and_then(|m| m.at(p))
-            .context("stair square is outside the adjacent floor")?;
-        let (from_terrain, to_terrain) = match kind {
+    /// The tiles of a passage that nothing is in the way of.
+    fn stair_tiles(kind: StairKind, dest: Cell<'_>) -> (&'static str, &'static str) {
+        match kind {
             StairKind::WoodUp => ("t_wood_stairs_up", "t_wood_stairs_down"),
             StairKind::DigDown | StairKind::MineDown => {
-                ensure!(
-                    dest.terrain.id != "t_lava",
-                    "cannot dig or mine stairs into lava"
-                );
                 let below = if dest.move_cost().is_none() {
                     "t_stairs_up"
                 } else {
@@ -106,56 +79,96 @@ impl<'a> World<'a> {
                 };
                 ("t_stairs_down", below)
             }
-            StairKind::MineUp => {
-                ensure!(
-                    dest.terrain.id != "t_lava",
-                    "cannot mine stairs up into lava"
-                );
-                ensure!(
-                    !LIQUID_TERRAINS.contains(&dest.terrain.id.as_str()),
-                    "cannot mine stairs up into liquid"
-                );
-                ("t_stairs_up", "t_stairs_down")
+            StairKind::MineUp => ("t_stairs_up", "t_stairs_down"),
+        }
+    }
+
+    /// The other floor of a passage from the active one.
+    fn stair_floor(&self, p: Point, kind: StairKind) -> Result<(String, Cell<'a>)> {
+        let dir = kind.direction();
+        ensure!(
+            self.level_coord().and_then(|c| c.neighbor(dir)).is_some(),
+            "cannot build stairs past the map height limit"
+        );
+        let to_zone = self
+            .floor_beside(self.active_zone(), dir)
+            .context(match dir {
+                Vertical::Up => "visit the floor above first",
+                Vertical::Down => "visit the floor below first",
+            })?;
+        let dest = self
+            .zone_map(&to_zone)
+            .and_then(|m| m.at(p))
+            .context("stair square is outside the adjacent floor")?;
+        Ok((to_zone, dest))
+    }
+
+    /// Whether a stair job of `kind` can start at `p`. BN finds lava and water
+    /// only when the work is done, so neither is asked here.
+    pub(super) fn stairs_ready(&self, p: Point, kind: StairKind) -> Result<()> {
+        let (to_zone, dest) = self.stair_floor(p, kind)?;
+        self.keeps_stairs(p, &to_zone, Self::stair_tiles(kind, dest).1)
+    }
+
+    /// BN `done_wood_stairs`, `done_dig_stair`, `done_mine_downstair` and
+    /// `done_mine_upstair`. BN asks whether to go on over lava; CRT takes the
+    /// answer no.
+    pub fn build_stairs(&mut self, p: Point, kind: StairKind) -> Result<StairReport> {
+        ensure!(
+            self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_STAIRS),
+            "stair construction is not enabled"
+        );
+        let (to_zone, dest) = self.stair_floor(p, kind)?;
+        let from_zone = self.active_zone().to_owned();
+        let liquid = LIQUID_TERRAINS.contains(&dest.terrain.id.as_str());
+        let failed = match kind {
+            StairKind::WoodUp => None,
+            StairKind::DigDown if dest.terrain.id == "t_lava" => Some(("t_pit", 8)),
+            StairKind::MineDown if dest.terrain.id == "t_lava" => Some(("t_pit", 12)),
+            StairKind::MineUp if dest.terrain.id == "t_lava" || liquid => {
+                Some(("t_rock_floor", 12))
+            }
+            _ => None,
+        };
+        let (from_terrain, to_terrain) = match failed {
+            Some((id, _)) => (id, None),
+            None => {
+                let (from, to) = Self::stair_tiles(kind, dest);
+                (from, Some(to))
             }
         };
         let data = self.map.catalog();
-        data.terrain(from_terrain)
-            .with_context(|| format!("unknown stair terrain {from_terrain}"))?;
-        data.terrain(to_terrain)
-            .with_context(|| format!("unknown stair terrain {to_terrain}"))?;
-        Ok((from_zone, to_zone, from_terrain, to_terrain))
-    }
-
-    /// Build a stair passage at `p` connecting the active floor and its
-    /// vertical neighbor atomically. Refuses cleanly with zero mutation if
-    /// gated off, out of height bounds, blocked by lava/liquid, or missing
-    /// the adjacent floor.
-    pub fn build_stairs(&mut self, p: Point, kind: StairKind) -> Result<StairReport> {
-        let (from_zone, to_zone, from_terrain, to_terrain) = self.plan_stairs(p, kind)?;
-        let data = self.map.catalog();
-        let from_def = data.terrain(from_terrain).expect("checked terrain");
-        let to_def = data.terrain(to_terrain).expect("checked terrain");
-
+        let terrain = |id: &str| {
+            data.terrain(id)
+                .with_context(|| format!("unknown stair terrain {id}"))
+        };
         let from_cell = Cell {
-            terrain: from_def,
-            furniture: self.map.at(p).expect("work square").furniture,
+            terrain: terrain(from_terrain)?,
+            furniture: self.map.at(p).context("work square")?.furniture,
         };
-        let to_cell = Cell {
-            terrain: to_def,
-            furniture: self
-                .zone_map(&to_zone)
-                .expect("checked floor")
-                .at(p)
-                .expect("checked square")
-                .furniture,
-        };
-
         let mut next = self.clone();
         next.edit_floor(&from_zone, p, from_cell)?;
-        next.edit_floor(&to_zone, p, to_cell)?;
+        if let Some(to) = to_terrain {
+            let to_cell = Cell {
+                terrain: terrain(to)?,
+                furniture: dest.furniture,
+            };
+            next.edit_floor(&to_zone, p, to_cell)?;
+        }
+        if let Some((_, lumber)) = failed {
+            for (id, count) in [("rope_30", 1), ("2x4", lumber)] {
+                let item = data
+                    .item_kind(id)
+                    .with_context(|| format!("unknown item {id}"))?;
+                next.place_ground_stack(next.player, item, count)?;
+            }
+        }
+        // BN charges a dig down before it sees the lava, a dig up only after.
+        if failed.is_none() || kind != StairKind::MineUp {
+            next.tire_from_stairs(kind);
+        }
         next.refresh_senses();
         *self = next;
-
         Ok(StairReport {
             kind,
             at: p,
@@ -196,6 +209,10 @@ mod tests {
                     {"type":"terrain","id":"t_stairs_up","name":"stairs up","move_cost":2,"symbol":"<","flags":["TRANSPARENT","GOES_UP"]},
                     {"type":"terrain","id":"t_stairs_down","name":"stairs down","move_cost":2,"symbol":">","flags":["TRANSPARENT","GOES_DOWN"]},
                     {"type":"terrain","id":"t_ladder_up","name":"ladder up","move_cost":2,"symbol":"<","flags":["TRANSPARENT","GOES_UP"]},
+                    {"type":"terrain","id":"t_pit","name":"pit","move_cost":8,"symbol":"0","flags":["TRANSPARENT"]},
+                    {"type":"GENERIC","id":"rope_30","name":"rope","weight":"1 g","volume":"1 ml"},
+                    {"type":"AMMO","id":"2x4","name":"2x4","ammo_type":"components","weight":"1 g","volume":"1 ml","count":1},
+                    {"type":"ammunition_type","id":"components","name":"components","default":"2x4"},
                     {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,"autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h","base_wind_season_variation":100,"temperature_noise_amplitude":0,"temperature_daily_amplitude":0,"weather_types":["clear"]},
                     {"type":"weather_type","id":"clear","precip":"none"}
                 ])
@@ -249,7 +266,7 @@ mod tests {
         let (mut w, lower_id, upper_id) = two_floors(&[".."], &[".."], Wave::CURRENT);
         let report = w.build_stairs(STAIR, StairKind::WoodUp).unwrap();
         assert_eq!(report.from_terrain, "t_wood_stairs_up");
-        assert_eq!(report.to_terrain, "t_wood_stairs_down");
+        assert_eq!(report.to_terrain, Some("t_wood_stairs_down"));
         assert_eq!(w.map().at(STAIR).unwrap().terrain.id, "t_wood_stairs_up");
         assert!(Vertical::Up.available(w.map().at(STAIR).unwrap()));
         let upper_cell = w.zone_map(&upper_id).unwrap().at(STAIR).unwrap();
@@ -291,10 +308,10 @@ mod tests {
         );
     }
 
-    /// `DigDown` and `MineDown` choose `t_stairs_up` into solid rock,
-    /// `t_ladder_up` into open space, and refuse `t_lava` without mutating.
+    /// `DigDown` and `MineDown` choose `t_stairs_up` into solid rock and
+    /// `t_ladder_up` into open space.
     #[test]
-    fn dig_and_mine_downstairs_choose_stairs_or_ladder_and_refuse_lava() {
+    fn dig_and_mine_downstairs_choose_stairs_or_ladder() {
         let region = RegionCoord::new(0, 0);
         let upper_id = LevelCoord::surface(region).zone_id();
         let lower_id = LevelCoord { region, z: -1 }.zone_id();
@@ -306,7 +323,7 @@ mod tests {
         let r = rock.build_stairs(STAIR, StairKind::DigDown).unwrap();
         assert_eq!(
             (r.from_terrain, r.to_terrain),
-            ("t_stairs_down", "t_stairs_up")
+            ("t_stairs_down", Some("t_stairs_up"))
         );
 
         let mut open = floor(&[".f"], STAND, Wave::CURRENT);
@@ -316,62 +333,57 @@ mod tests {
         let r = open.build_stairs(STAIR, StairKind::MineDown).unwrap();
         assert_eq!(
             (r.from_terrain, r.to_terrain),
-            ("t_stairs_down", "t_ladder_up")
-        );
-
-        let mut lava = floor(&[".d"], STAND, Wave::CURRENT);
-        lava.enter_zone(&lower_id, Some(floor(&[".l"], STAND, Wave::CURRENT)))
-            .unwrap();
-        lava.enter_zone(&upper_id, None).unwrap();
-        assert!(lava.build_stairs(STAIR, StairKind::DigDown).is_err());
-        assert_eq!(lava.map().at(STAIR).unwrap().terrain.id, "t_dirt");
-        assert_eq!(
-            lava.zone_map(&lower_id)
-                .unwrap()
-                .at(STAIR)
-                .unwrap()
-                .terrain
-                .id,
-            "t_lava"
+            ("t_stairs_down", Some("t_ladder_up"))
         );
     }
 
-    /// `MineUp` connects both floors with stairs and refuses lava or liquid above.
+    /// `MineUp` connects both floors with stairs.
     #[test]
-    fn mine_upstair_connects_floors_and_refuses_lava_or_water() {
-        let (mut ok, _, upper_id) = two_floors(&[".r"], &[".."], Wave::CURRENT);
-        let r = ok.build_stairs(STAIR, StairKind::MineUp).unwrap();
+    fn mine_upstair_connects_floors() {
+        let (mut w, _, upper_id) = two_floors(&[".r"], &[".."], Wave::CURRENT);
+        let r = w.build_stairs(STAIR, StairKind::MineUp).unwrap();
         assert_eq!(
             (r.from_terrain, r.to_terrain),
-            ("t_stairs_up", "t_stairs_down")
+            ("t_stairs_up", Some("t_stairs_down"))
         );
-        assert_eq!(
-            ok.zone_map(&upper_id)
-                .unwrap()
-                .at(STAIR)
-                .unwrap()
-                .terrain
-                .id,
-            "t_stairs_down"
-        );
+        let above = w.zone_map(&upper_id).unwrap().at(STAIR).unwrap();
+        assert_eq!(above.terrain.id, "t_stairs_down");
+    }
 
+    /// What: BN stops a mine or a dig at lava or water, leaves a half made
+    /// square and gives back a rope and lumber. How: mine up into water and
+    /// dig down into lava; the other floor does not change.
+    #[test]
+    fn water_above_and_lava_below_stop_the_work_and_return_lumber() {
+        let dropped = |w: &World<'_>, id: &str| -> u32 {
+            w.items_at(STAND)
+                .iter()
+                .filter(|&&(kind, _)| w.item_id(kind) == id)
+                .map(|&(_, n)| n)
+                .sum()
+        };
         let (mut water, _, upper_id) = two_floors(&[".r"], &[".w"], Wave::CURRENT);
-        assert!(water.build_stairs(STAIR, StairKind::MineUp).is_err());
-        assert_eq!(water.map().at(STAIR).unwrap().terrain.id, "t_rock");
+        let r = water.build_stairs(STAIR, StairKind::MineUp).unwrap();
+        assert_eq!((r.from_terrain, r.to_terrain), ("t_rock_floor", None));
         assert_eq!(
-            water
-                .zone_map(&upper_id)
-                .unwrap()
-                .at(STAIR)
-                .unwrap()
-                .terrain
-                .id,
-            "t_water_sh"
+            (dropped(&water, "rope_30"), dropped(&water, "2x4")),
+            (1, 12)
         );
+        let above = water.zone_map(&upper_id).unwrap().at(STAIR).unwrap();
+        assert_eq!(above.terrain.id, "t_water_sh");
 
-        let (mut lava, _, _) = two_floors(&[".r"], &[".l"], Wave::CURRENT);
-        assert!(lava.build_stairs(STAIR, StairKind::MineUp).is_err());
-        assert_eq!(lava.map().at(STAIR).unwrap().terrain.id, "t_rock");
+        let region = RegionCoord::new(0, 0);
+        let lower_id = LevelCoord { region, z: -1 }.zone_id();
+        let mut lava = floor(&[".d"], STAND, Wave::CURRENT);
+        lava.enter_zone(&lower_id, Some(floor(&[".l"], STAND, Wave::CURRENT)))
+            .unwrap();
+        lava.enter_zone(&LevelCoord::surface(region).zone_id(), None)
+            .unwrap();
+        let r = lava.build_stairs(STAIR, StairKind::DigDown).unwrap();
+        assert_eq!((r.from_terrain, r.to_terrain), ("t_pit", None));
+        assert_eq!((dropped(&lava, "rope_30"), dropped(&lava, "2x4")), (1, 8));
+        let below = lava.zone_map(&lower_id).unwrap().at(STAIR).unwrap();
+        assert_eq!(below.terrain.id, "t_lava");
     }
 
     /// `from_special` maps all 4 BN stair pairs, and earlier waves refuse cleanly.

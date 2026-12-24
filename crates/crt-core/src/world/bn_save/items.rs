@@ -59,6 +59,8 @@ pub(super) struct Inventory<'a> {
     pub(super) emitters_enabled: bool,
     /// Whether `gates::ITEMS_CLOTHING_MODS` keeps the mods sewn into a garment.
     pub(super) tailoring_enabled: bool,
+    /// Whether `gates::ANIMAL_FISHING` goes on with the set fish traps.
+    pub(super) traps_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
@@ -445,6 +447,12 @@ impl Inventory<'_> {
                 gear.gun_mods.push(part);
                 continue;
             }
+            if self.data.gun_stats(row.kind).is_some() && self.aux_part(kind) {
+                gear.gun_mods
+                    .push(self.auxiliary_part(child, row.depth + 1)?);
+                mods.push(kind);
+                continue;
+            }
             if self.data.gun_stats(row.kind).is_some()
                 && self.data.gun_mod_stats(kind).is_some_and(|m| {
                     m.supported
@@ -466,6 +474,42 @@ impl Inventory<'_> {
         Ok(mods)
     }
 
+    /// An underbarrel gun with its own rounds.
+    fn aux_part(&self, kind: Item) -> bool {
+        Wave::CURRENT.reaches(gates::ITEMS_GUN_AUXILIARY_AUX)
+            && self
+                .data
+                .gun_mod_stats(kind)
+                .is_some_and(|m| m.auxiliary.is_some())
+    }
+
+    /// The part with the rounds in its barrel. BN keeps them as an ammo item
+    /// in the contents of the mod.
+    fn auxiliary_part(&mut self, child: &Value, depth: u8) -> Result<StartingItem> {
+        let mut bare = child.clone();
+        if let Some(record) = bare.as_object_mut() {
+            for key in ["contents", "curammo", "charges", "mode"] {
+                record.remove(key);
+            }
+        }
+        let mut part = self.item(&bare, None, depth)?;
+        let loaded = children(child)?;
+        ensure!(loaded.len() <= 1, "ambiguous BN ammunition");
+        if let Some(round) = loaded.first() {
+            let id = round["typeid"].as_str().context("missing BN gun content")?;
+            ensure!(
+                self.data
+                    .item_kind(id)
+                    .is_some_and(|k| self.data.ammo_stats(k).is_some()),
+                "unsupported BN gunmod contents"
+            );
+            let rounds = count(round)?.filter(|&n| n > 0).unwrap_or(1);
+            part.ammo = Some(id.to_owned());
+            part.charges = Some(rounds);
+        }
+        Ok(part)
+    }
+
     fn ups_row(&self, kind: Item) -> bool {
         Wave::CURRENT.reaches(gates::ITEMS_GUN_AUXILIARY_UPS) && self.data.ups_gun(kind).is_some()
     }
@@ -483,6 +527,8 @@ impl Inventory<'_> {
         let rules = crate::catalog::GunModRules::Wear;
         let configured = if self.ups_row(row.kind) {
             data.assembled_mounted(row.kind, &mods, rules)
+        } else if mods.iter().any(|&kind| self.aux_part(kind)) {
+            data.gun_with_parts_aux(row.kind, &mods, rules, &[], true)
         } else {
             data.assembled_gun(row.kind, &mods, rules)
         };
@@ -492,7 +538,7 @@ impl Inventory<'_> {
         );
         let gun = configured.as_deref().ok();
         if let Some(gun) = gun {
-            self.read_gun_settings(row, gun, gear)?;
+            self.read_gun_settings(row, gun, &mods, gear)?;
         }
         let mut loaded = None;
         if let Some(ammo) = row.raw.get("curammo").and_then(Value::as_str) {
@@ -666,12 +712,25 @@ impl Inventory<'_> {
         &mut self,
         row: &Row<'_>,
         gun: &crate::GunStats,
+        mods: &[Item],
         gear: &mut StartingItem,
     ) -> Result<()> {
         if let Some(mode) = row.raw.get("mode").or_else(|| row.vars.get("item::mode")) {
             let id = mode.as_str().context("invalid BN firing mode")?;
             if id != "DEFAULT" {
-                if gun.modes.contains_key(id) {
+                // BN names the mode of an underbarrel gun after its mod.
+                let barrel = mods.iter().find(|&&kind| {
+                    let part = self.data.item_id(kind).to_ascii_uppercase();
+                    self.aux_part(kind)
+                        && id
+                            .strip_prefix(part.as_str())
+                            .is_some_and(|rest| rest.starts_with('_'))
+                });
+                if let Some(&kind) = barrel {
+                    let part = self.data.item_id(kind);
+                    gear.fire_mode =
+                        Some(format!("{}{part}", super::super::items::AUX_MODE_PREFIX));
+                } else if gun.modes.contains_key(id) {
                     gear.fire_mode = Some(id.to_owned());
                 } else {
                     self.warnings

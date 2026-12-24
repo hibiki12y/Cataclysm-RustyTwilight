@@ -2,18 +2,13 @@
 //! `bio_flashbang`, `bio_shockwave`, `bio_cqb`). Every rule is strictly gated
 //! on [`gates::SM_BIONIC_COMBAT`].
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 
 use super::super::{gates, World};
-use crate::{catalog::Flash, Point};
-
-/// Power costs matching `data/json/bionics.json`.
-pub(super) const LASER_COST_J: u64 = 10_000;
-pub(super) const RAILGUN_COST_J: u64 = 1_000;
-pub(super) const LIGHTNING_COST_J: u64 = 50_000;
-pub(super) const FLASHBANG_COST_J: u64 = 10_000;
-pub(super) const SHOCKWAVE_COST_J: u64 = 250_000;
-const CQB_MIN_POWER_J: u64 = 20;
+use crate::{
+    catalog::{DamageType, DamageUnit, Flash},
+    Item, ItemDefinition, Point,
+};
 
 /// BN `BIO_CQB_LEVEL` (`src/character.cpp:7105`, `src/melee.cpp`).
 const BIO_CQB_LEVEL: u8 = 5;
@@ -63,16 +58,25 @@ impl World<'_> {
         self.in_wave(gates::SM_BIONIC_COMBAT) && self.bionics.is_some()
     }
 
-    /// Apply bionic damage to a monster slot through the normal death pipeline
-    /// so lethal hits cleanly remove the monster (never leaving 0-HP entries).
-    fn damage_monster_bionic(&mut self, slot: usize, damage: u16) -> bool {
+    /// Damage a monster through its armor and the normal death pipeline, so
+    /// lethal hits cleanly remove the monster.
+    fn damage_monster_bionic(&mut self, slot: usize, units: &[DamageUnit]) -> bool {
         let Some(idx) = self.monster_index(slot) else {
             return false;
         };
         let mut blasts = crate::world::ranged::BlastQueue::default();
+        let mut damage = 0_u32;
+        let defenses = self.monster_defenses(&self.zombies[idx]);
+        for &unit in units {
+            let mut applied = unit;
+            if let Some(stats) = &defenses {
+                stats.mitigate(&mut applied);
+            }
+            damage += u32::from(applied.amount);
+        }
         self.strike_as(
             idx,
-            u32::from(damage),
+            damage,
             crate::world::death::KillCredit::Survivor,
             &mut blasts,
         );
@@ -80,27 +84,39 @@ impl World<'_> {
         true
     }
 
-    /// Fire `bio_laser`, `bio_railgun`, or `bio_chain_lightning` at `target`,
-    /// spending bionic power as ammunition.
-    pub fn fire_bionic_weapon(&mut self, id: &str, target: Point) -> Result<BionicShot> {
+    /// Fire `bio_laser` or `bio_chain_lightning` at `target`: the built-in
+    /// gun that the implant names, with bionic power as ammunition. The
+    /// charge of chain lightning jumps on to monsters near the last one.
+    pub(super) fn fire_bionic_weapon(&mut self, id: &str, target: Point) -> Result<BionicShot> {
         ensure!(self.combat_bionics(), "combat bionics are not active");
         ensure!(self.hp > 0, "the survivor is dead");
-        ensure!(self.has_bionic(id), "bionic is not installed: {id}");
+        let chain = id == "bio_chain_lightning";
+        ensure!(chain || id == "bio_laser", "not a bionic weapon: {id}");
+        let data = self.map.catalog();
+        let gun = data
+            .bionic(id)
+            .and_then(|b| b.fake_item.as_deref())
+            .and_then(|gun| data.item_kind(gun))
+            .and_then(|gun| data.mounted_gun(gun))
+            .map(|(_, gun)| gun)
+            .context("unknown bionic gun")?;
+        let (range, units) = gun.own_shot();
+        ensure!(
+            target != self.player && self.distance_to(self.player, target) <= range,
+            "target is out of range"
+        );
         ensure!(
             self.map.sees(self.player, target),
             "target is not in line of sight"
         );
-        let (cost, damage, chain) = match id {
-            "bio_laser" => (LASER_COST_J, 20_u16, false),
-            "bio_railgun" => (RAILGUN_COST_J, 12_u16, false),
-            "bio_chain_lightning" => (LIGHTNING_COST_J, 24_u16, true),
-            _ => anyhow::bail!("not a bionic weapon: {id}"),
-        };
-        let have = self.bionic_power_j();
-        ensure!(have >= cost, "insufficient bionic power");
-        if let Some(b) = &mut self.bionics {
-            b.power = b.power.saturating_sub(cost);
-        }
+        ensure!(
+            self.zombies
+                .iter()
+                .any(|m| m.hp > 0 && m.position == target),
+            "nothing to shoot at"
+        );
+        let cost = data.bionic(id).map_or(0, |b| u64::from(b.activation_j));
+        self.pay_activation(id)?;
 
         let mut hit_slots = Vec::new();
         let mut cursor = target;
@@ -128,7 +144,7 @@ impl World<'_> {
         }
         let mut hits = 0_usize;
         for slot in hit_slots {
-            if self.damage_monster_bionic(slot, damage) {
+            if self.damage_monster_bionic(slot, &units) {
                 hits += 1;
             }
         }
@@ -142,20 +158,10 @@ impl World<'_> {
 
     /// Trigger `bio_flashbang` at the survivor's square (100 moves), reusing
     /// C02's `World::flashbang` with `spares_survivor: true`.
-    pub fn bionic_flashbang(&mut self) -> Result<()> {
+    pub(super) fn bionic_flashbang(&mut self) -> Result<()> {
         ensure!(self.combat_bionics(), "combat bionics are not active");
         ensure!(self.hp > 0, "the survivor is dead");
-        ensure!(
-            self.has_bionic("bio_flashbang"),
-            "bio_flashbang is not installed"
-        );
-        ensure!(
-            self.bionic_power_j() >= FLASHBANG_COST_J,
-            "insufficient bionic power"
-        );
-        if let Some(b) = &mut self.bionics {
-            b.power = b.power.saturating_sub(FLASHBANG_COST_J);
-        }
+        self.pay_activation("bio_flashbang")?;
         let now = self.elapsed_moves.saturating_add(100);
         let salt = now ^ 0x666c_6173_6862_616e;
         self.flashbang(
@@ -173,20 +179,10 @@ impl World<'_> {
     /// Trigger `bio_shockwave` (`src/bionics.cpp:1014-1025`): knocks back
     /// living monsters within radius 3 up to 4 tiles away from the survivor,
     /// deals collision damage against impassable terrain, and stuns them.
-    pub fn bionic_shockwave(&mut self) -> Result<usize> {
+    pub(super) fn bionic_shockwave(&mut self) -> Result<usize> {
         ensure!(self.combat_bionics(), "combat bionics are not active");
         ensure!(self.hp > 0, "the survivor is dead");
-        ensure!(
-            self.has_bionic("bio_shockwave"),
-            "bio_shockwave is not installed"
-        );
-        ensure!(
-            self.bionic_power_j() >= SHOCKWAVE_COST_J,
-            "insufficient bionic power"
-        );
-        if let Some(b) = &mut self.bionics {
-            b.power = b.power.saturating_sub(SHOCKWAVE_COST_J);
-        }
+        self.pay_activation("bio_shockwave")?;
         let now = self.elapsed_moves.saturating_add(100);
         let origin = self.player;
 
@@ -245,7 +241,14 @@ impl World<'_> {
                 m.timers.stunned_until = m.stunned_until().max(now + SHOCKWAVE_STUN_MOVES);
             }
             if slammed {
-                self.damage_monster_bionic(slot, SHOCKWAVE_WALL_DAMAGE);
+                self.damage_monster_bionic(
+                    slot,
+                    &[DamageUnit {
+                        kind: DamageType::Bash,
+                        amount: SHOCKWAVE_WALL_DAMAGE,
+                        penetration: 0,
+                    }],
+                );
             }
         }
         self.advance_activity(100)?;
@@ -268,15 +271,35 @@ impl World<'_> {
         }
     }
 
-    /// Turn off `bio_cqb` automatically when power drops below its upkeep.
-    pub fn tick_bio_cqb(&mut self) {
-        if !self.combat_bionics() || !self.bionic_active("bio_cqb") {
-            return;
+    /// Whether `bio_railgun` accelerates a throw of this item (BN
+    /// `src/ranged.cpp:1875`): iron or steel thrown by hand.
+    pub(in crate::world) fn railgun_throws(&self, item: Item) -> bool {
+        self.combat_bionics()
+            && self.bionic_active("bio_railgun")
+            && self.throw_assist().is_none()
+            && self
+                .item_definition(item)
+                .is_some_and(|d| ["iron", "steel"].iter().any(|m| d.materials.contains(*m)))
+    }
+
+    /// How far a throw reaches. The railgun doubles it, up to BN's cap.
+    pub(in crate::world) fn throw_reach(
+        &self,
+        item: Item,
+        strength: u8,
+        weight: u64,
+        volume: u64,
+    ) -> u16 {
+        let range = ItemDefinition::throw_range_for(strength, weight, volume);
+        if range == 0 || !self.railgun_throws(item) {
+            return range;
         }
-        if self.bionic_power_j() < CQB_MIN_POWER_J {
-            if let Some(b) = &mut self.bionics {
-                b.active.remove("bio_cqb");
-            }
-        }
+        let cap = u16::from(strength) * 3 + u16::from(self.cqb_skill("throw"));
+        (range * 2).min(cap).max(1)
+    }
+
+    /// The level of a combat skill with the floor of `bio_cqb`.
+    pub(in crate::world) fn cqb_skill(&self, skill: &str) -> u8 {
+        self.bio_cqb_skill(skill, self.skill(skill))
     }
 }

@@ -1,12 +1,14 @@
 //! Browse friendly survivors in talking range for free. Only a confirmed NPC
 //! action changes the world and enters the replay history.
 
+mod accost;
 mod dialogue;
 mod markers;
 pub(crate) mod orders;
 mod trade;
 #[cfg(test)]
 mod work_tests;
+pub(crate) use accost::{Accost, ATTACK, DISARM};
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
 pub(crate) use trade::{deals, Draft};
 
@@ -153,6 +155,9 @@ pub struct CommunityMenu {
     pub(crate) confirm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) deal: Option<Draft>,
+    /// An attack or a grab that waits for Y or N.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) accost: Option<Accost>,
     #[serde(skip)]
     pub blocked: bool,
     #[cfg(feature = "lua")]
@@ -309,6 +314,19 @@ impl CommunityMenu {
             return Vec::new();
         }
         if self.input == CommunityInput::Buy {
+            // Sold containers come back whole, in a draft only.
+            let held = world
+                .npc_stocked_items(npc.id)
+                .iter()
+                .filter(|_| deals(world));
+            let held = held.filter_map(|&id| {
+                Some(TradeRow {
+                    name: world.item_id(world.cargo_item(id)?.kind).into(),
+                    physical: Some(id),
+                    price: Some(world.npc_buy_item_price(npc.id, id)?),
+                    quantity: 1,
+                })
+            });
             return npc
                 .stock
                 .iter()
@@ -320,6 +338,7 @@ impl CommunityMenu {
                         quantity,
                     })
                 })
+                .chain(held)
                 .collect();
         }
         world
@@ -520,6 +539,12 @@ impl CommunityMenu {
         let world = &game.world;
         if game.phase.finished() || !world.community_enabled() || game.campaign.is_none() {
             return false;
+        }
+        if let Some(accost) = self.accost {
+            let selected = self.selected(world);
+            if self.field || !selected.is_some_and(|npc| accost.possible(world, npc.id)) {
+                return false;
+            }
         }
         if self.cat_direction.is_some() && !self.field {
             return false;
@@ -858,6 +883,9 @@ impl Session<'_> {
         } else {
             key
         };
+        if let Some(result) = self.accost_key(key) {
+            return result;
+        }
         if let Some(result) = self.draft_key(key) {
             return result;
         }

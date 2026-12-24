@@ -24,6 +24,86 @@ pub(crate) struct FlightTags {
     /// IGNITE sets creatures alight. Kept out of the hash of the tags.
     #[serde(skip)]
     pub ignite: bool,
+    /// The effects that hold or weaken what is hit. Also kept out.
+    #[serde(skip)]
+    pub disabling: Disabling,
+}
+
+/// The ammo effects, or thrown item flags, that disable a creature.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Disabling {
+    pub tangle: bool,
+    pub net: bool,
+    pub blinds: bool,
+    pub paralyze: bool,
+    pub poison: bool,
+    pub beanbag: bool,
+    pub large_beanbag: bool,
+}
+
+/// The effect ids of `Disabling`, in the order of its fields.
+const DISABLING: [&str; 7] = [
+    "TANGLE",
+    "NET_TANGLE",
+    "BLINDS_EYES",
+    "PARALYZEPOISON",
+    "POISON",
+    "BEANBAG",
+    "LARGE_BEANBAG",
+];
+
+impl Disabling {
+    pub(crate) fn from_tags(tags: &BTreeSet<String>) -> Self {
+        let has = DISABLING.map(|id| tags.contains(id));
+        let [tangle, net, blinds, paralyze, poison, beanbag, large_beanbag] = has;
+        Self {
+            tangle,
+            net,
+            blinds,
+            paralyze,
+            poison,
+            beanbag,
+            large_beanbag,
+        }
+    }
+
+    fn flags(self) -> [bool; 7] {
+        [
+            self.tangle,
+            self.net,
+            self.blinds,
+            self.paralyze,
+            self.poison,
+            self.beanbag,
+            self.large_beanbag,
+        ]
+    }
+
+    pub(crate) fn any(self) -> bool {
+        self.flags().contains(&true)
+    }
+
+    pub(crate) fn join(self, other: Self) -> Self {
+        Self {
+            tangle: self.tangle || other.tangle,
+            net: self.net || other.net,
+            blinds: self.blinds || other.blinds,
+            paralyze: self.paralyze || other.paralyze,
+            poison: self.poison || other.poison,
+            beanbag: self.beanbag || other.beanbag,
+            large_beanbag: self.large_beanbag || other.large_beanbag,
+        }
+    }
+
+    /// The ids of the effects that are set.
+    pub(crate) fn ids(self) -> BTreeSet<String> {
+        DISABLING
+            .iter()
+            .zip(self.flags())
+            .filter(|&(_, set)| set)
+            .map(|(&id, _)| id.to_owned())
+            .collect()
+    }
 }
 
 impl FlightTags {
@@ -40,6 +120,7 @@ impl FlightTags {
             no_recovery: any(&["IGNITE", "EXPLOSIVE"]),
             leaves_item: false,
             ignite: any(&["IGNITE"]),
+            disabling: Disabling::from_tags(tags),
         }
     }
 
@@ -56,6 +137,7 @@ impl FlightTags {
             no_recovery: self.no_recovery || other.no_recovery,
             leaves_item: self.leaves_item || other.leaves_item,
             ignite: self.ignite || other.ignite,
+            disabling: self.disabling.join(other.disabling),
         }
     }
 }

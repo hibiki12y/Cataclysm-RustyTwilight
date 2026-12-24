@@ -1,12 +1,16 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+#[cfg(test)]
+mod machine_tests;
+#[cfg(test)]
+mod plumbing_tests;
 mod takedown;
 pub(super) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, Construction, Direction, ItemInstance, Point};
+use crt_core::{gates, BuildSpecial, Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Notice, Session};
@@ -35,10 +39,12 @@ pub enum HomesteadInput {
     Descend,
     Disarm,
     Deploy,
+    /// BN `examine` of a square that a Lua mod answers.
+    Examine,
 }
 
 impl HomesteadInput {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Inspect,
         Self::Build,
         Self::Till,
@@ -58,6 +64,7 @@ impl HomesteadInput {
         Self::Descend,
         Self::Disarm,
         Self::Deploy,
+        Self::Examine,
     ];
 
     pub(crate) fn available(self, game: &Mission) -> bool {
@@ -75,6 +82,10 @@ impl HomesteadInput {
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
             Self::Deploy => game.world.trap_deployment_enabled(),
+            #[cfg(feature = "lua")]
+            Self::Examine => game.world.lua_examinable_nearby(),
+            #[cfg(not(feature = "lua"))]
+            Self::Examine => false,
             _ => true,
         }
     }
@@ -100,6 +111,29 @@ impl HomesteadInput {
             Self::Descend => 'n',
             Self::Disarm => 'y',
             Self::Deploy => 'o',
+            Self::Examine => ';',
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildNews {
+    /// A dig down met lava and left a pit.
+    LavaBelow,
+    /// A mine upward met lava or water.
+    BlockedAbove,
+    Curtains,
+}
+
+impl BuildNews {
+    fn of(special: BuildSpecial, after: &str) -> Option<Self> {
+        use crt_core::StairKind::*;
+        match (special, after) {
+            (BuildSpecial::Stairs(DigDown | MineDown), "t_pit") => Some(Self::LavaBelow),
+            (BuildSpecial::Stairs(MineUp), "t_rock_floor") => Some(Self::BlockedAbove),
+            (BuildSpecial::Curtains, _) => Some(Self::Curtains),
+            _ => None,
         }
     }
 }
@@ -127,6 +161,12 @@ pub struct HomesteadReport {
     pub reclaimed: Option<crt_core::Reclaimed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takedown: Option<TakedownNote>,
+    /// What a finished construction with a handler of BN has to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news: Option<BuildNews>,
+    /// A pyromaniac's new fire was not enough.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -292,6 +332,7 @@ impl HomesteadMenu {
             || game.training().is_none()
             || neighbor(game, self.target).is_none()
             || self.underfoot
+                && self.input != HomesteadInput::Examine
                 && (!game.world.trap_deployment_enabled()
                     || !matches!(self.input, HomesteadInput::Deploy | HomesteadInput::Disarm))
             || (self.destination.is_some()
@@ -373,6 +414,10 @@ impl<'a> Mission<'a> {
     fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
         use HomesteadInput::*;
         let mut target = menu.square(self).context("invalid work site")?;
+        #[cfg(feature = "lua")]
+        if menu.input == Examine {
+            return self.examine_lua(target);
+        }
         let destination = menu.destination_square(self);
         let training = self.training().context("missing skills")?;
         // Work can spend materials and time before its last fallible step.
@@ -380,13 +425,19 @@ impl<'a> Mission<'a> {
         let mut next = self.world.clone();
         let mut harvested = 0;
         let mut winch = None;
+        let mut unsated = false;
         let mut leftovers = 0;
         let mut takedown = None;
+        let mut special = None;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
+            Examine => bail!("no Lua mod to examine for"),
             Build => {
                 let rows = menu.rows(self);
                 let plan = *rows.get(menu.index).context("no matching construction")?;
+                if let BuildRow::Build(plan) = plan {
+                    special = plan.rules.special;
+                }
                 if plan.takedown() && self.levels_enabled() {
                     self.check_takedown_passages(target)?;
                 }
@@ -451,7 +502,11 @@ impl<'a> Mission<'a> {
                 true
             }
             Bash => next.bash_at(target)?,
-            Light if next.lights_by_job() => next.light_by_job(target, u32::MAX)?,
+            Light if next.lights_by_job() => {
+                let (lit, wanting) = next.light_by_job_report(target, u32::MAX)?;
+                unsated = wanting;
+                lit
+            }
             Light => {
                 next.ignite_at(target)?;
                 true
@@ -512,6 +567,10 @@ impl<'a> Mission<'a> {
         } else {
             target
         };
+        let news = special.filter(|_| completed).and_then(|special| {
+            let cell = next.map().at(target)?;
+            BuildNews::of(special, &cell.terrain.id)
+        });
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.finish_homestead(
             next,
@@ -526,8 +585,23 @@ impl<'a> Mission<'a> {
                 winch,
                 reclaimed: None,
                 takedown,
+                news,
+                unsated,
             },
         )
+    }
+
+    /// The callback tells its own result in the Lua messages, so no work
+    /// report is kept.
+    #[cfg(feature = "lua")]
+    fn examine_lua(&mut self, target: Point) -> Result<()> {
+        self.world.lua_examine_at(target)?;
+        self.clear_work_reports();
+        self.last = None;
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        Ok(())
     }
 
     /// Finish the unfinished construction at `target`, or take it down.
@@ -537,6 +611,12 @@ impl<'a> Mission<'a> {
         let mut completed = false;
         let mut leftovers = 0;
         let mut reclaimed = None;
+        let plan = self.world.build_site(target).and_then(|site| site.plan);
+        let special = self
+            .world
+            .special_builds()
+            .find(|p| Some(p.id.as_str()) == plan)
+            .and_then(|p| p.rules.special);
         if take_down {
             reclaimed = Some(next.cancel_site(target)?);
         } else {
@@ -548,6 +628,9 @@ impl<'a> Mission<'a> {
         if completed && self.levels_enabled() {
             self.check_passages(&next, target)?;
         }
+        let news = special
+            .filter(|_| completed)
+            .and_then(|special| BuildNews::of(special, &next.map().at(target)?.terrain.id));
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.finish_homestead(
             next,
@@ -562,6 +645,8 @@ impl<'a> Mission<'a> {
                 winch: None,
                 reclaimed,
                 takedown: None,
+                news,
+                unsated: false,
             },
         )
     }
@@ -813,8 +898,9 @@ impl Session<'_> {
                 menu.index = n - 1;
                 menu.number = Some(n);
             }
-            '5' if matches!(menu.input, Deploy | Disarm)
-                && self.mission.world.trap_deployment_enabled() =>
+            '5' if menu.input == Examine
+                || matches!(menu.input, Deploy | Disarm)
+                    && self.mission.world.trap_deployment_enabled() =>
             {
                 menu.select(menu.input);
                 menu.underfoot = true;

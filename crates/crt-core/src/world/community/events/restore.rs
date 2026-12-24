@@ -234,6 +234,9 @@ impl State {
                 );
                 continue;
             }
+            if event.phase == Phase::Accept && n.gave(&event.mission) {
+                n.put_first(&event.mission)?;
+            }
             let slot = n
                 .quests()
                 .position(|q| q.id == event.mission && q.native_uid == event.uid)

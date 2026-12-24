@@ -739,6 +739,7 @@ impl<'a> World<'a> {
         );
         next.validate_mana()?;
         next.validate_features(self)?;
+        next.pool_sprinkler_tanks();
         *self = next;
         Ok(())
     }

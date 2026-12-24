@@ -478,7 +478,7 @@ fn perform_science(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perfo
         ScienceKind::Radiation => {
             let dose = 20 + rolls.below(31);
             world.combat_state().rolls = rolls;
-            if world.radiation_enabled() {
+            if world.radiation_enabled() && !world.uncanny_evade(turn.now) {
                 world.expose_to_strike(dose * 100, false);
             }
         }

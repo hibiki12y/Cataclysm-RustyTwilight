@@ -11,9 +11,10 @@
 
 use super::{
     births::{BodyCause, BodyEffect},
-    Corpse, World,
+    Corpse, Lifecycle, World,
 };
-use crate::world::gates;
+use crate::world::{environment::roll_remainder, gates};
+use crate::{random::Random, Catalog, Point};
 use anyhow::{Context, Result};
 
 /// BN `units::legacy_volume_factor`: 250 ml.
@@ -76,10 +77,84 @@ pub(super) fn should_zombify(data: &crate::Catalog, body: &Corpse) -> Option<u64
     Some(data.corpse_shelf_seconds(def))
 }
 
+impl Lifecycle {
+    /// Fire on a body that the BN save left on the map. It burns away but,
+    /// having no record of its own, turns into nothing. `None` when the
+    /// body of `slot` is not one of these.
+    fn burn_body(
+        &mut self,
+        data: &Catalog,
+        zone: &str,
+        slot: usize,
+        added: u32,
+    ) -> Result<Option<BurnResult>> {
+        let Some(area) = self.zones.get_mut(zone) else {
+            return Ok(None);
+        };
+        if area.changed.get(&slot).is_some_and(|f| f.remains.is_some()) {
+            return Ok(None);
+        }
+        let Some(body) = area
+            .bodies
+            .iter_mut()
+            .find(|b| b.remains.as_ref().is_some_and(|c| c.slot == slot))
+        else {
+            return Ok(None);
+        };
+        let corpse = body.remains.as_mut().context("corpse already gone")?;
+        let def = data
+            .monster_definition(&corpse.monster)
+            .context("unknown corpse")?;
+        corpse.burnt = corpse.burnt.saturating_add(added);
+        if u64::from(corpse.burnt) >= (def.volume_ml / LEGACY_VOLUME_ML).max(1) * 3 {
+            body.remains = None;
+            return Ok(Some(BurnResult::Consumed));
+        }
+        Ok(Some(BurnResult::Unchanged))
+    }
+}
+
 impl World<'_> {
     /// Whether the zombifying and scorching corpse rules apply in this game.
     pub(in crate::world) fn zombify_corpses_enabled(&self) -> bool {
         self.in_wave(gates::COMBAT_ZOMBIFIED_CORPSES)
+    }
+
+    /// Fire of `intensity` takes the bodies on the active square `p`, as BN
+    /// burns a corpse like any other item. Returns the fuel that they give.
+    pub(in crate::world) fn burn_corpses_at(
+        &mut self,
+        p: Point,
+        (intensity, contained): (u8, bool),
+        rng: &mut Random,
+    ) -> i64 {
+        if !self.zombify_corpses_enabled() {
+            return 0;
+        }
+        let here: Vec<_> = self
+            .corpses()
+            .filter(|c| c.position == p)
+            .map(|c| (c.slot, c.monster.clone()))
+            .collect();
+        if here.is_empty() {
+            return 0;
+        }
+        let data = self.map.catalog();
+        let zone = self.active_zone().to_owned();
+        let mut fuel = 0_f32;
+        for (slot, monster) in here {
+            let Some(def) = data.monster_definition(&monster) else {
+                continue;
+            };
+            let heat = data.scorch_body(def, intensity, contained);
+            fuel += heat.fuel;
+            let added = roll_remainder(f64::from(heat.burn), rng).clamp(0, 1_000) as u32;
+            if added > 0 {
+                let burnt = self.burn_corpse(&zone, slot, added);
+                debug_assert!(burnt.is_ok(), "{burnt:?}");
+            }
+        }
+        fuel as i64
     }
 
     /// Apply `burn_added` points of fire to corpse `slot` on `zone`.
@@ -96,6 +171,9 @@ impl World<'_> {
         let mut life = self.lifecycle.take().context("no lifecycle")?;
         let rules = (life.corpse_rules(), life.decay_rules.is_some());
         let outcome = (|| -> Result<BurnResult> {
+            if let Some(result) = life.burn_body(data, zone, slot, burn_added)? {
+                return Ok(result);
+            }
             let fate = life
                 .zones
                 .get_mut(zone)

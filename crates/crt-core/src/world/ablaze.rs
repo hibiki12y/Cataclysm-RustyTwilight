@@ -1,7 +1,8 @@
 //! Survivor fire rules (`sm-ablaze`, BN `src/player_hardcoded_effects.cpp`:
-//! `eff_fun_onfire`, `src/character_turn.cpp`: rolling/dousing flames,
-//! `src/game.cpp`: extinguishing in water, `src/character.cpp:9819`: burning
-//! outermost worn clothing on heat damage).
+//! `eff_fun_onfire`, `src/creature.cpp`: ignition by heat,
+//! `src/character_turn.cpp`: rolling/dousing flames, `src/game.cpp`:
+//! extinguishing in water, `src/character.cpp`: burning of the outermost
+//! worn clothing on heat damage).
 //!
 //! Per-part `onfire` is stored in the timed-effect schedule (`ailments`) so
 //! released saves stay unchanged and earlier-wave saves cannot carry it.
@@ -9,14 +10,23 @@
 
 use anyhow::{ensure, Result};
 
+use super::environment::roll_remainder;
 use super::World;
-use crate::{gates, random::Random, BodyPart, Dose, FieldKind};
+use crate::{
+    gates, random::Random, BodyPart, CombatCondition, DamageType, DamageUnit, Dose,
+    EnvironmentalHarm, FieldKind, Item,
+};
 
 const ONFIRE: &str = "onfire";
 const DOWNED: &str = "downed";
 const STANDING_DOUSE_SECONDS: u32 = 5;
 const ROLL_THRESHOLD_SECONDS: u32 = 3;
-const DOWNED_SECONDS: u32 = 2;
+const DOWNED_SECONDS: u16 = 2;
+/// BN `onfire` int_dur_factor.
+const ONFIRE_STEP: u32 = 5;
+/// BN `fire_data frd{ 2 }`.
+const GARMENT_FIRE: u8 = 2;
+const SECOND: u64 = crate::MOVES_PER_TURN as u64;
 
 impl World<'_> {
     fn check_ablaze_wave(&self) -> Result<()> {
@@ -54,36 +64,145 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Chance-based ignition from direct heat damage on `part`, seeded
-    /// deterministically by the caller.
-    pub fn maybe_ignite_from_heat(
+    /// BN `Creature::deal_damage_handle_type`, `DT_HEAT`: a hot blow sets the
+    /// part alight with a chance of the damage in a hundred, for 1 to 3 s.
+    fn maybe_ignite_from_heat(
         &mut self,
         part: BodyPart,
-        heat_damage: u32,
-        seed: u64,
+        damage: u32,
+        rolls: &mut Random,
     ) -> Result<bool> {
-        self.check_ablaze_wave()?;
-        if heat_damage == 0 {
+        // BN rng( 0, 100 ) has both ends.
+        if damage == 0 || rolls.below(101) >= u64::from(damage) {
             return Ok(false);
         }
-        let mut rolls = Random(seed);
-        // Higher heat damage increases ignition probability smoothly toward 1.
-        if rolls.below(u64::from(heat_damage) + 20) >= u64::from(heat_damage) {
-            return Ok(false);
-        }
-        let turns = 3 + rolls.below(8) as u32;
+        let turns = 1 + rolls.below(3) as u32;
         self.ignite_part(part, turns)?;
         Ok(true)
     }
 
-    /// Beat or roll out flames for one turn (BN `src/character_turn.cpp:1186`).
-    /// Standing removes `5s` per burning part and drops the survivor (`downed`)
-    /// when fire remains (`remaining_after > 3`) and the current tile is not
-    /// on fire; rolling removes `dur / 2 + 2` per burning part. Returns total
-    /// seconds removed.
+    /// Whether flames can reach the survivor in this world.
+    fn flammable(&self) -> bool {
+        self.in_wave(gates::SM_ABLAZE) && self.ailments_enabled() && self.hp > 0
+    }
+
+    /// Heat got through to `part`. Without dice of its own the draw comes
+    /// from those of the armor, which only heat spends here.
+    pub(super) fn heat_landed(&mut self, part: BodyPart, dealt: u16, rolls: Option<&mut Random>) {
+        if dealt == 0 || !self.flammable() {
+            return;
+        }
+        let dealt = u32::from(dealt);
+        let lit = if let Some(rolls) = rolls {
+            self.maybe_ignite_from_heat(part, dealt, rolls)
+        } else {
+            let mut rolls = self.combat_state().armor;
+            let lit = self.maybe_ignite_from_heat(part, dealt, &mut rolls);
+            self.combat_state().armor = rolls;
+            lit
+        };
+        debug_assert!(lit.is_ok(), "{lit:?}");
+    }
+
+    /// BN `Character::absorb_hit`: burning clothing feeds the flames on the
+    /// part for one turn more than the fuel that it gave off.
+    pub(super) fn catch_fire(&mut self, part: BodyPart, fuel: u32) {
+        if fuel == 0 || !self.flammable() {
+            return;
+        }
+        let lit = self.ignite_part(part, fuel + 1);
+        debug_assert!(lit.is_ok(), "{lit:?}");
+    }
+
+    /// BN `item::burn` with a fire of strength 2 on a worn garment.
+    pub(super) fn burn_garment(&mut self, id: u64, item: Item, rolls: &mut Random) -> Burnt {
+        let kept = Burnt {
+            fuel: 0,
+            destroyed: false,
+        };
+        if !self.in_wave(gates::SM_ABLAZE) {
+            return kept;
+        }
+        let data = self.map.catalog();
+        let Some(def) = data.definition_for_item(item) else {
+            return kept;
+        };
+        let heat = data.scorch(def, GARMENT_FIRE, false);
+        let fuel = roll_remainder(f64::from(heat.fuel), rolls).clamp(0, 1_000) as u32;
+        let added = roll_remainder(f64::from(heat.burn), rolls).clamp(0, 1_000) as u32;
+        if added == 0 {
+            return Burnt { fuel, ..kept };
+        }
+        let burnt = self.burnt(id).saturating_add(added);
+        // An animal inside must get out before the garment can go.
+        let destroyed =
+            u64::from(burnt) >= data.burn_limit(def) && self.release_before_breaking(id);
+        if destroyed {
+            self.destroy_armor(id);
+        } else {
+            // A conjured garment takes no record.
+            let _ = self.update_item_state(id, |state| state.burnt = burnt);
+        }
+        Burnt { fuel, destroyed }
+    }
+
+    /// The flames on `part` in the second that ends at `second`.
+    fn burning_at(&self, part: BodyPart, second: u64) -> Option<u32> {
+        self.part_effect_during(ONFIRE, part.id(), second)
+    }
+
+    /// BN `eff_fun_onfire`: every turn each burning part takes heat of its
+    /// intensity to twice that, through the clothing.
+    pub(super) fn advance_ablaze(&mut self, start: u64) {
+        if !self.flammable() || !self.combat_enabled() {
+            return;
+        }
+        for second in start / SECOND + 1..=self.elapsed_moves / SECOND {
+            for part in BodyPart::MAIN {
+                if self.hp == 0 {
+                    return;
+                }
+                let Some(left) = self.burning_at(part, second) else {
+                    continue;
+                };
+                let intensity = (left / ONFIRE_STEP + 1).min(3);
+                let amount =
+                    intensity + self.combat_state().rolls.below(u64::from(intensity) + 1) as u32;
+                self.burn_survivor(part, amount as u16);
+            }
+        }
+    }
+
+    fn burn_survivor(&mut self, part: BodyPart, amount: u16) {
+        let mut unit = DamageUnit {
+            kind: DamageType::Heat,
+            amount,
+            penetration: 0,
+        };
+        let worn = self.protect(part, &mut unit, None, 100);
+        self.body_protect(part.into(), part, &mut unit, worn.left);
+        let lost = unit
+            .amount
+            .min(self.injuries().expect("combat").part(part).hp);
+        if lost == 0 {
+            return;
+        }
+        if self.environment.is_some() {
+            self.take_harm(part, EnvironmentalHarm::Heat, unit.amount);
+        } else {
+            self.receive_units(part, [(DamageType::Heat, unit.amount)], false);
+        }
+        self.heat_landed(part, lost, None);
+    }
+
+    /// Beat or roll out flames for one turn (BN `character_turn.cpp`, the
+    /// pause of a burning character). Standing removes 5 s from each burning
+    /// part, rolling on the ground half of it and 2 s. With more than 3 s of
+    /// flames before the turn and no fire underfoot, the survivor then drops
+    /// down to roll. Returns the seconds that went out.
     pub fn douse_flames_turn(&mut self, rolling: bool) -> Result<u32> {
         self.check_ablaze_wave()?;
-        let mut remaining_after = 0_u32;
+        let mut total_left = 0_u32;
         let mut total_removed = 0_u32;
         for part in BodyPart::MAIN {
             let Some(left) = self.part_on_fire(part) else {
@@ -94,27 +213,47 @@ impl World<'_> {
             } else {
                 STANDING_DOUSE_SECONDS
             };
-            if removed >= left {
-                let _ = self.end_effect(ONFIRE, Some(part.id()))?;
-                total_removed = total_removed.saturating_add(left);
-            } else {
-                let next_left = left - removed;
-                let _ = self.end_effect(ONFIRE, Some(part.id()))?;
-                self.ignite_part(part, next_left)?;
-                remaining_after = remaining_after.saturating_add(next_left);
-                total_removed = total_removed.saturating_add(removed);
+            total_left = total_left.saturating_add(left);
+            total_removed = total_removed.saturating_add(removed.min(left));
+            let _ = self.end_effect(ONFIRE, Some(part.id()))?;
+            if removed < left {
+                self.ignite_part(part, left - removed)?;
             }
         }
         let on_fire_tile = self.field_at(self.player, FieldKind::Fire) > 0;
-        if !rolling && remaining_after > ROLL_THRESHOLD_SECONDS && !on_fire_tile {
-            let _ = self.take_dose(Dose {
-                id: DOWNED,
-                seconds: DOWNED_SECONDS,
-                part: None,
-                intensity: 0,
-            });
+        if total_left > ROLL_THRESHOLD_SECONDS && !on_fire_tile {
+            if self.combat_effects_enabled() {
+                let now = self.elapsed_moves;
+                self.inflict_if_active(CombatCondition::Downed, now, DOWNED_SECONDS);
+            } else {
+                let _ = self.take_dose(Dose {
+                    id: DOWNED,
+                    seconds: u32::from(DOWNED_SECONDS),
+                    part: None,
+                    intensity: 0,
+                });
+            }
         }
         Ok(total_removed)
+    }
+
+    /// A wait of a burning survivor works on the flames.
+    pub(super) fn beat_out_flames(&mut self) {
+        if !self.flammable() || !self.on_fire() {
+            return;
+        }
+        let rolling = self.knocked_down();
+        let out = self.douse_flames_turn(rolling);
+        debug_assert!(out.is_ok(), "{out:?}");
+    }
+
+    /// Water puts out a survivor who walks or swims into it.
+    pub(super) fn douse_in_water(&mut self) {
+        if !self.flammable() || !self.on_fire() {
+            return;
+        }
+        let out = self.extinguish_in_water();
+        debug_assert!(out.is_ok(), "{out:?}");
     }
 
     /// Immediately extinguish all `onfire` effects if the survivor stands on
@@ -136,45 +275,10 @@ impl World<'_> {
         }
         Ok(cleared)
     }
+}
 
-    /// Burn the outermost worn garment covering `part` after `heat_damage >= 1`
-    /// (BN `src/character.cpp:9819-9827`). Returns fuel turns added to `onfire`.
-    pub fn burn_outer_clothing(&mut self, part: BodyPart, heat_damage: u32) -> Result<u32> {
-        self.check_ablaze_wave()?;
-        if heat_damage == 0 {
-            return Ok(0);
-        }
-        let outer = self
-            .worn_armor_ids()
-            .filter_map(|id| {
-                let kind = self.instance(id)?.kind;
-                self.armor_stats(kind)
-                    .is_some_and(|a| a.covers(part))
-                    .then_some((id, kind))
-            })
-            .max_by_key(|&(_, kind)| self.armor_profile(kind).map(|p| p.layer));
-        let Some((garment_id, kind)) = outer else {
-            return Ok(0);
-        };
-        let flammable = self.item_definition(kind).is_some_and(|def| {
-            def.materials.iter().any(|m| {
-                matches!(
-                    m.as_str(),
-                    "cotton" | "wool" | "paper" | "leather" | "wood" | "plastic" | "fur" | "felt"
-                )
-            })
-        });
-        if !flammable {
-            return Ok(0);
-        }
-        let fuel_turns = (heat_damage / 5).max(1);
-        let next_turns = self.part_on_fire(part).unwrap_or(0).max(fuel_turns + 1);
-        let _ = self.end_effect(ONFIRE, Some(part.id()))?;
-        self.ignite_part(part, next_turns)?;
-        if heat_damage >= 10 && !self.holds_items(garment_id) && self.contents(garment_id).is_none()
-        {
-            self.dismiss_item(garment_id);
-        }
-        Ok(fuel_turns)
-    }
+/// What a garment did with one hot blow.
+pub(super) struct Burnt {
+    pub fuel: u32,
+    pub destroyed: bool,
 }

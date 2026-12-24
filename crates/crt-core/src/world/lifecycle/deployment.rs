@@ -4,7 +4,7 @@
 use super::{Monster, Population, World};
 use crate::{
     catalog::RobotUse,
-    character::RobotItemState,
+    character::{RadioChannel, RobotItemState},
     fingerprint::Fingerprint,
     random::Random,
     world::{items::snapshot::Ids, mounts::Allegiance},
@@ -529,32 +529,19 @@ impl<'a> World<'a> {
         self.deploy_at_point(id, landing, DeployMode::Thrown)
     }
 
-    /// Activate a `RADIO_MOD` robot remotely only when `signal_channel` matches
-    /// the item's `RADIO_CHANNEL` var.
+    /// Activate a robot item with a radio mod, when the signal of a remote
+    /// control has its channel. BN's signal uses the item.
     pub fn trigger_radio_robot(
         &mut self,
         id: u64,
-        signal_channel: u32,
+        signal: RadioChannel,
     ) -> Result<Option<DeployedRobot>> {
-        if !self.in_wave(crate::world::gates::ROBOT_DEPLOY) {
+        if self.radio_channel(id) != Some(signal) {
             return Ok(None);
         }
         let Some(it) = self.instance(id) else {
             return Ok(None);
         };
-        let Some(def) = self.item_definition(it.kind) else {
-            return Ok(None);
-        };
-        if !def.flags.contains("RADIO_MOD") {
-            return Ok(None);
-        }
-        let channel = self
-            .item_state(id)
-            .and_then(|s| s.vars.get("RADIO_CHANNEL"))
-            .and_then(|v| v.parse::<u32>().ok());
-        if channel != Some(signal_channel) {
-            return Ok(None);
-        }
         let center = it.position.unwrap_or(self.player);
         self.deploy_at_point(id, center, DeployMode::Radio)
     }

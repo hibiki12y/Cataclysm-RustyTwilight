@@ -64,12 +64,15 @@ impl Vehicle {
     }
     pub(super) fn source(&self, data: &VehicleCatalog, tile_cost: u16) -> Option<Source> {
         let mut pedals = None;
-        for (_, engine) in self
+        for (part, engine) in self
             .working(data)
             .filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
         {
             // A road tile costs two. Increase demand on rough ground.
-            let demand = u64::from(engine.consumption.max(1)) * u64::from(tile_cost.max(2)) / 2;
+            let demand = u64::from(engine.consumption.max(1))
+                * u64::from(tile_cost.max(2))
+                * u64::from(super::faults::fuel_factor(part))
+                / 2;
             for fuel in &engine.fuels {
                 match fuel.as_str() {
                     "muscle" => pedals = Some(Source::Pedals),
@@ -89,6 +92,13 @@ impl Vehicle {
             }
         }
         pedals
+    }
+    /// BN `is_alternator_on`: a broken drive belt stops the alternator of its
+    /// engine.
+    pub(super) fn belt_broken_at(&self, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
+        self.working(data).any(|(e, d)| {
+            e.offset == offset && d.flags.contains("ENGINE") && super::faults::belt_broken(e)
+        })
     }
     pub(super) fn run_engine(
         &mut self,
@@ -128,7 +138,11 @@ impl Vehicle {
         }
         let alternator: u64 = self
             .working(data)
-            .filter(|(_, d)| d.flags.contains("ALTERNATOR") && d.epower > 0)
+            .filter(|(a, d)| {
+                d.flags.contains("ALTERNATOR")
+                    && d.epower > 0
+                    && !self.belt_broken_at(data, a.offset)
+            })
             .map(|(_, d)| d.epower as u64)
             .sum();
         self.battery_j =
@@ -357,5 +371,6 @@ impl World<'_> {
             self.fleet = Some(fleet);
         }
         self.pass_vehicle_systems(start);
+        self.settle_vehicle_grab();
     }
 }

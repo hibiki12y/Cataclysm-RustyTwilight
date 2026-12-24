@@ -44,12 +44,14 @@ impl<'a> BuildRow<'a> {
 }
 
 /// The place of a construction in the whole list, which recorded commands
-/// use: the buildings as before, then the take-apart plans.
+/// use: the buildings as before, then the take-apart plans, then those with a
+/// handler of BN.
 pub(super) fn number(game: &Mission, id: &str) -> Result<usize> {
     let data = game.world.map().catalog();
     data.constructions()
         .map(|plan| plan.id.as_str())
         .chain(game.world.takedowns().map(|plan| plan.id.as_str()))
+        .chain(game.world.special_builds().map(|plan| plan.id.as_str()))
         .position(|row| row == id)
         .context("unknown construction")
 }
@@ -80,9 +82,18 @@ impl HomesteadMenu {
                 p.pre_furniture.as_ref(),
             ])
         });
+        let specials = game.world.special_builds().filter(|p| {
+            found([
+                Some(&p.id),
+                Some(&p.rules.group),
+                p.post_terrain.as_ref(),
+                p.post_furniture.as_ref(),
+            ])
+        });
         let mut rows: Vec<_> = builds
             .map(BuildRow::Build)
             .chain(takedowns.map(BuildRow::Takedown))
+            .chain(specials.map(BuildRow::Build))
             .collect();
         if !self.filter.is_empty() {
             let exact = rows

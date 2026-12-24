@@ -267,6 +267,16 @@ impl UserData for EffectView {
     }
 }
 
+/// An id as BN scripts see it, with `str()`.
+pub(super) fn id_view<'lua>(lua: &'lua Lua, id: &str) -> Result<mlua::AnyUserData<'lua>> {
+    lua.create_userdata(IdView(id.to_owned()))
+}
+
+/// The person of a conversation, as BN scripts see them.
+pub(super) fn talker<'lua>(lua: &'lua Lua, name: &str) -> Result<mlua::AnyUserData<'lua>> {
+    lua.create_userdata(npc_view(name))
+}
+
 struct CharacterView {
     is_avatar: bool,
     name: String,
@@ -282,6 +292,12 @@ impl UserData for CharacterView {
             })
         });
         m.add_method("get_name", |_, who, ()| Ok(who.name.clone()));
+        m.add_method("assign_lua_activity", |lua, who, options: Table| {
+            if !who.is_avatar {
+                return Err(Error::runtime("unsupported NPC activity"));
+            }
+            super::tables::assign_activity(lua, options)
+        });
         m.add_method("get_value", |lua, who, key: String| {
             if !who.is_avatar {
                 return Err(Error::runtime("unsupported NPC values"));

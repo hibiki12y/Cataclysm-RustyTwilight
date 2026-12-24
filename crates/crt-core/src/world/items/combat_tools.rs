@@ -14,6 +14,7 @@ use super::uses::{UseDenial, UseReport, Used};
 use super::{Item, World};
 use crate::character::CuffsState;
 use crate::random::Random;
+use crate::world::consumption::DoseNote;
 use crate::world::gates;
 use crate::{BodyPart, FieldKind, InjuryKind, MonsterCondition, Point, UseAction, UseRule};
 
@@ -34,7 +35,6 @@ const EHANDCUFFS_SHOCK_THRESHOLD: u32 = 1000;
 const EHANDCUFFS_SHOCK_PENALTY: u32 = 50;
 const EHANDCUFFS_SIREN_VOLUME: u8 = 70;
 const EHANDCUFFS_DEAD_VOLUME: u8 = 40;
-const SECOND: u64 = crate::MOVES_PER_TURN as u64;
 const MINUTE_SECONDS: u64 = 60;
 const BIO_SHOCK_ID: &str = "bio_shock";
 
@@ -130,7 +130,7 @@ impl<'a> World<'a> {
         None
     }
 
-    fn underwater(&self) -> bool {
+    pub(in crate::world) fn underwater(&self) -> bool {
         self.map
             .at(self.player)
             .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
@@ -372,6 +372,11 @@ impl<'a> World<'a> {
                         next.drain(holder, cost);
                     }
                 }
+                next.push_dose_note(if next.cuffs_state(id).is_some() {
+                    DoseNote::CuffsClamped
+                } else {
+                    DoseNote::CuffsDischarged
+                });
                 0
             }
             MANUAL_NOISE => {
@@ -467,6 +472,41 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// The active electronic handcuffs on the wrists. BN gives them
+    /// NO_UNWIELD until they open.
+    pub fn cuffs_locked(&self) -> Option<u64> {
+        if !self.combat_tools_enabled() {
+            return None;
+        }
+        self.items
+            .weapon
+            .filter(|&id| self.cuffs_state(id).is_some())
+    }
+
+    /// An electromagnetic pulse on the survivor opens the cuffs (BN
+    /// `explosion_handler::emp_blast`).
+    pub(in crate::world) fn pulse_cuffs(&mut self) {
+        if let Some(id) = self.cuffs_locked() {
+            self.clear_cuffs(id);
+            self.push_dose_note(DoseNote::CuffsPulsed);
+        }
+    }
+
+    /// BN `bio_dis_shock` drains the cuffs by one to three shocks.
+    pub(in crate::world) fn discharge_cuffs(&mut self, second: u64) {
+        let Some(id) = self.cuffs_locked() else {
+            return;
+        };
+        let Some(mut cuffs) = self.cuffs_state(id).cloned() else {
+            return;
+        };
+        let mut rng = self.combat_tool_rng(id, 0x4355_4646_5300_0006 ^ second);
+        let drained = rng_range(&mut rng, 1, 3) * EHANDCUFFS_SHOCK_PENALTY;
+        cuffs.remaining = cuffs.remaining.saturating_sub(drained).max(1);
+        self.set_cuffs(id, cuffs);
+        self.push_dose_note(DoseNote::CuffsDrained);
+    }
+
     /// Active state of electronic handcuffs on `id`, if cuffed.
     pub fn cuffs_state(&self, id: u64) -> Option<&CuffsState> {
         self.items.native.get(id)?.cuffs.as_ref()
@@ -506,29 +546,36 @@ impl<'a> World<'a> {
         let Some(mut cuffs) = self.cuffs_state(id).cloned() else {
             return;
         };
-        let Some(kind) = self.items.batch(id).map(|(_, b)| b.kind) else {
+        let Some(batch) = self.items.batch(id).map(|(_, b)| b) else {
             return;
         };
-        let max_charges = self.item_definition(kind).map_or(3000, |d| d.tool_capacity);
+        let max_charges = self
+            .item_definition(batch.kind)
+            .map_or(3000, |d| d.tool_capacity);
+        let at = batch.position.unwrap_or(self.player);
+        let carried = batch.position.is_none();
+        let wielded = self.items.weapon == Some(id);
         let swimmable = self
             .map
-            .at(self.player)
+            .at(at)
             .is_some_and(|c| c.terrain.flags.contains("SWIMMABLE"));
         if swimmable {
             self.clear_cuffs(id);
+            self.push_dose_note(DoseNote::CuffsSwitchedOff);
             return;
         }
-        let elapsed = (to - from) as u32;
+        let elapsed = u32::try_from(to - from).unwrap_or(u32::MAX);
         cuffs.remaining = cuffs.remaining.saturating_sub(elapsed);
         if cuffs.remaining == 0 {
-            if self.senses_enabled() {
-                let _ = self.emit_sound(self.player, EHANDCUFFS_DEAD_VOLUME);
-            }
+            self.noise(at, EHANDCUFFS_DEAD_VOLUME, self.elapsed_moves);
             self.clear_cuffs(id);
+            if wielded {
+                self.push_dose_note(DoseNote::CuffsOpened);
+            }
             return;
         }
         let mut rng = self.combat_tool_rng(id, 0x4355_4646_5300_0004 ^ to);
-        if self.bionic_active(BIO_SHOCK_ID) && rng.below(5) == 0 {
+        if carried && self.bionic_active(BIO_SHOCK_ID) && rng.below(5) == 0 {
             if let Some(cost) = self
                 .map
                 .catalog()
@@ -538,36 +585,41 @@ impl<'a> World<'a> {
                 if self.bionic_power_j() >= cost {
                     self.change_implant_power(-i64::try_from(cost).unwrap_or(i64::MAX));
                     self.clear_cuffs(id);
+                    self.push_dose_note(DoseNote::CuffsBionic);
                     return;
                 }
             }
         }
-        if to / MINUTE_SECONDS > from / MINUTE_SECONDS && self.senses_enabled() {
-            let _ = self.emit_sound(self.player, EHANDCUFFS_SIREN_VOLUME);
+        if to / MINUTE_SECONDS > from / MINUTE_SECONDS {
+            self.noise(at, EHANDCUFFS_SIREN_VOLUME, self.elapsed_moves);
         }
-        let moved = self.player.x != cuffs.x || self.player.y != cuffs.y;
+        let moved = at.x != cuffs.x || at.y != cuffs.y;
         if moved
             && max_charges > EHANDCUFFS_SHOCK_THRESHOLD
             && cuffs.remaining > max_charges - EHANDCUFFS_SHOCK_THRESHOLD
         {
-            let left_dmg = rng_range(&mut rng, 0, 2) as u16;
-            let right_dmg = rng_range(&mut rng, 0, 2) as u16;
-            if left_dmg > 0 {
-                let _ = self.injure_with(BodyPart::ArmL, left_dmg, InjuryKind::Bash);
+            if !wielded {
+                self.push_dose_note(DoseNote::CuffsSpark);
+            } else if self.shock_proof() {
+                if rng.below(10) == 0 {
+                    self.push_dose_note(DoseNote::CuffsGrounded);
+                }
+            } else {
+                self.push_dose_note(DoseNote::CuffsShock);
+                let left = rng_range(&mut rng, 0, 2) as u16;
+                let right = rng_range(&mut rng, 0, 2) as u16;
+                // Not injure_with, which starts the report of an action anew.
+                self.receive_damage(BodyPart::ArmL, left, InjuryKind::Bash);
+                self.receive_damage(BodyPart::ArmR, right, InjuryKind::Bash);
+                self.add_pain(rng_range(&mut rng, 2, 5) as u16);
             }
-            if right_dmg > 0 {
-                let _ = self.injure_with(BodyPart::ArmR, right_dmg, InjuryKind::Bash);
-            }
-            let pain = rng_range(&mut rng, 2, 5) as u16;
-            self.add_pain(pain);
             cuffs.remaining = cuffs
                 .remaining
                 .saturating_sub(EHANDCUFFS_SHOCK_PENALTY)
                 .max(1);
-            cuffs.x = self.player.x;
-            cuffs.y = self.player.y;
+            cuffs.x = at.x;
+            cuffs.y = at.y;
         }
-        let _ = SECOND;
         self.set_cuffs(id, cuffs);
     }
 

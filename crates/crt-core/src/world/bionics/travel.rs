@@ -6,8 +6,9 @@ use super::super::{items::has_flag, World};
 use crate::{random::Random, Direction, Point};
 use anyhow::{bail, ensure, Context, Result};
 
-/// Maximum radius of `bio_teleport` (BN's 25 feet ≈ 8 map squares).
-const TELEPORT_RANGE: u16 = 8;
+/// The distances of BN's `teleport::teleport`.
+const TELEPORT_RANGE: u16 = 12;
+const TELEPORT_MIN: u16 = 2;
 /// Maximum number of impassable tiles `bio_probability_travel` can cross.
 const MAX_TUNNEL: u16 = 24;
 /// Radius of `bio_magnet` in map squares (BN `src/bionics.cpp:952`).
@@ -36,7 +37,7 @@ impl World<'_> {
     /// BN `bio_teleport`: fold space to a random open, unoccupied square
     /// within [`TELEPORT_RANGE`]. Refuses without spending power if power is
     /// insufficient, mounted, or no valid landing square exists.
-    pub fn bionic_teleport(&mut self) -> Result<Point> {
+    pub(super) fn bionic_teleport(&mut self) -> Result<Point> {
         ensure!(
             self.sense_implants() && self.hp > 0,
             "cannot run this bionic"
@@ -70,7 +71,9 @@ impl World<'_> {
         for y in min_y..=max_y {
             for x in min_x..=max_x {
                 let p = Point { x, y };
-                if p != self.player && !self.tile_blocked_for_arrival(p) {
+                if self.distance_to(self.player, p) >= TELEPORT_MIN
+                    && !self.tile_blocked_for_arrival(p)
+                {
                     candidates.push(p);
                 }
             }
@@ -87,6 +90,7 @@ impl World<'_> {
 
         self.change_implant_power(-(cost as i64));
         self.player = dest;
+        self.apply_timed("teleglow", 30 * 60, 1);
         self.invalidate_visibility();
         self.observe();
         let _ = self.advance_time(100);
@@ -97,7 +101,7 @@ impl World<'_> {
     /// contiguous impassable tiles in `dir`. Costs `activation_j` per tile
     /// crossed. Never stops on a blocked tile and refuses when power is short
     /// or the first adjacent square is already passable.
-    pub fn probability_travel(&mut self, dir: Direction) -> Result<Point> {
+    pub(super) fn probability_travel(&mut self, dir: Direction) -> Result<Point> {
         ensure!(
             self.sense_implants() && self.hp > 0,
             "cannot run this bionic"
@@ -164,7 +168,7 @@ impl World<'_> {
         self.player = dest;
         self.invalidate_visibility();
         self.observe();
-        let moves = (50 + u32::from(tunnel) * 50).min(500);
+        let moves = 50 + u32::from(tunnel) * 50;
         let _ = self.advance_time(moves);
         Ok(dest)
     }
@@ -172,7 +176,7 @@ impl World<'_> {
     /// BN `bio_magnet`: pull the first iron/steel item on each unsealed ground
     /// tile within [`MAGNET_RANGE`] toward the survivor, preserving exact item
     /// IDs and counts. Refuses when power is insufficient.
-    pub fn magnet_pull(&mut self) -> Result<usize> {
+    pub(super) fn magnet_pull(&mut self) -> Result<usize> {
         ensure!(
             self.sense_implants() && self.hp > 0,
             "cannot run this bionic"

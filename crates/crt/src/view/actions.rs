@@ -313,6 +313,9 @@ impl Language {
                 ('.', tr("정비", "Maintain")),
                 ('l', tr("목록으로", "Back")),
             ],
+            Mode::Carried | Mode::Nearby if game.menu.letter.is_some() => {
+                vec![('.', tr("취소", "Cancel"))]
+            }
             Mode::Carried if game.menu.gun_mods => vec![
                 ('w', tr("이전 부착물", "Previous mod")),
                 ('s', tr("다음 부착물", "Next mod")),
@@ -350,6 +353,12 @@ impl Language {
                     actions.push(('f', tr("따르기", "Pour")));
                 }
                 actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
+                if world.item_letters_enabled() {
+                    if carried && !mission.phase.finished() {
+                        actions.push(('=', tr("글자 지정", "Set letter")));
+                    }
+                    actions.push(('\'', tr("글자로 이동", "Go to letter")));
+                }
                 if carried && world.ranged_enabled() {
                     actions.push(('@', tr("던지기", "Throw")));
                 }
@@ -487,6 +496,7 @@ impl Language {
                 }
                 actions
             }
+            Mode::Rest if game.alarm_menu => self.alarm_actions(game),
             Mode::Rest => {
                 let sleep = if game.sleeping {
                     tr("대기로 전환", "Wait instead")
@@ -497,6 +507,7 @@ impl Language {
                     .into_iter()
                     .filter(|&(key, _)| game.wait_moves(key).is_some())
                     .chain(world.needs().map(|_| ('z', sleep)))
+                    .chain(self.alarm_entry(world))
                     .collect()
             }
             Mode::Treat => crate::controls::treatment_choices()
@@ -538,7 +549,7 @@ impl Language {
                 {
                     tabs.push(('u', tr("Lua 장치", "Lua devices")));
                 }
-                if world.mutation_powers_enabled() {
+                if world.mutation_powers_enabled() || world.split_powers().next().is_some() {
                     tabs.push(('a', tr("능동 변이", "Abilities")));
                 }
                 if world.smart_purification_enabled() {

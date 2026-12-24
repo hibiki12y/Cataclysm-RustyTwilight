@@ -10,9 +10,7 @@ mod locks;
 pub(in crate::world) use locks::{
     fitting_remove_reason, fitting_support_reason, DOOR_STREAM, LOCKS,
 };
-pub use locks::{
-    DoorPickReport, MotorAction, MotorDoor, MotorRefusal, MotorReport, DOOR_MOTOR_COST_J,
-};
+pub use locks::{MotorAction, MotorDoor, MotorRefusal, MotorReport, DOOR_MOTOR_COST_J};
 #[cfg(test)]
 mod tests;
 

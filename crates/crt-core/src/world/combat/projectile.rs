@@ -824,6 +824,11 @@ impl World<'_> {
         now_left: Option<(Option<crate::ShotStats>, Vec<DamageUnit>)>,
     ) -> Option<Passed> {
         let kind = shot.special();
+        if defender == Target::Player && self.uncanny_evade(now) {
+            report.result = HitResult::Dodge;
+            self.combat_state().record(report);
+            return None;
+        }
         if kind == Some(Boomer) {
             if defender == Target::Player && self.combat_effects_enabled() {
                 self.inflict(CombatCondition::Blinded, now, 12);
@@ -968,7 +973,12 @@ impl World<'_> {
         let guard = self.incoming_guard(now, part, impact.units, &buffs, true);
         let part = guard.target(part);
         let previous = self.damage_taken;
+        let tangles = cartridge.is_some_and(|c| c.flight.disabling.tangle);
         self.resolve_impact(report, part, impact, false, None, guard);
+        // BN deal_projectile_attack: a net or bolas downs and stuns a person.
+        if tangles && self.hp > 0 && self.in_wave(crate::world::gates::COMBAT_DISABLING_AMMO) {
+            let _ = self.entangle_survivor();
+        }
         let dealt = self.damage_taken.saturating_sub(previous);
         if kind == Some(SpitSap) {
             let protection = self

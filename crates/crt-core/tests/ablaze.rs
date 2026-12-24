@@ -3,7 +3,9 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{BnSave, BodyPart, Catalog, MapSpec, Point, Wave, World};
+use crt_core::{
+    Action, BnSave, BodyPart, Catalog, Direction, MapSpec, Outcome, Point, Wave, World,
+};
 use serde_json::{json, Value};
 
 const HOME: Point = Point { x: 3, y: 3 };
@@ -93,58 +95,67 @@ fn water_extinguishes_onfire_immediately() {
     assert!(!w.on_fire());
 }
 
-/// Heat damage >= 1 burns flammable outer clothing and feeds `onfire`,
-/// destroying it on large heat bursts. Earlier waves refuse `SM_ABLAZE`.
+/// The flames on a part scorch the garment over it each turn that passes: it
+/// gains burn, and in the end it is gone. The survivor walks, so nothing
+/// beats the flames out. Earlier waves refuse `SM_ABLAZE`.
 #[test]
-fn outer_clothing_burns_and_old_wave_refuses() {
+fn flames_burn_the_clothing_until_it_is_gone() {
     let mut w = world("t_dirt", Some(Wave::CURRENT));
     import_player(&mut w, json!([{"typeid": "tshirt"}]));
-    let fuel = w.burn_outer_clothing(BodyPart::Torso, 20).unwrap();
-    assert!(fuel >= 1);
-    assert!(w.on_fire());
-    assert!(w.instances().all(|it| w.item_id(it.kind) != "tshirt"));
+    w.enable_mobility(0).unwrap();
+    w.ignite_part(BodyPart::Torso, 30).unwrap();
+    pace(&mut w, 1);
+    assert!(burnt(&w, "tshirt").unwrap() >= 1);
+    for turn in 0..40 {
+        if burnt(&w, "tshirt").is_none() {
+            break;
+        }
+        w.ignite_part(BodyPart::Torso, 2).unwrap();
+        pace(&mut w, turn);
+    }
+    assert_eq!(burnt(&w, "tshirt"), None, "it burns up in the end");
 
     let mut old = world("t_dirt", Some(Wave::of_release("0.209.0").unwrap()));
     assert!(old.ignite_part(BodyPart::Torso, 10).is_err());
 }
 
-/// Standing douse of a 4s fire completely extinguishes it and must not apply
-/// `downed` because zero fire remains after the douse.
+/// One step to and fro.
+fn pace(w: &mut World, turn: u32) {
+    let way = [Direction::East, Direction::West][turn as usize % 2];
+    assert_eq!(w.apply(Action::Step(way)), Outcome::Moved);
+}
+
+fn burnt(w: &World, id: &str) -> Option<u32> {
+    let item = w.instances().find(|it| w.item_id(it.kind) == id)?;
+    Some(w.burnt(item.id))
+}
+
+/// Standing douse of a 4s fire completely extinguishes it. BN counts the
+/// flames before the turn, so more than 3s of them still drop the survivor.
 #[test]
-fn standing_douse_extinguishes_short_fire_without_downed() {
+fn standing_douse_puts_out_a_short_fire_and_still_rolls() {
     let mut w = world("t_dirt", Some(Wave::CURRENT));
     import_player(&mut w, json!([]));
     w.ignite_part(BodyPart::Torso, 4).unwrap();
     let removed = w.douse_flames_turn(false).unwrap();
     assert_eq!(removed, 4);
     assert!(!w.on_fire());
-    assert!(
-        w.native_modifiers().all(|e| e.id != "downed"),
-        "downed must not trigger when douse extinguishes all fire"
-    );
+    assert!(w.native_modifiers().any(|e| e.id == "downed"));
+    w.ignite_part(BodyPart::ArmL, 3).unwrap();
+    assert_eq!(w.douse_flames_turn(false).unwrap(), 3);
 }
 
-/// When an inner garment has a higher spawn ID than an outer garment,
-/// `burn_outer_clothing` selects and burns the outermost layer covering `part`.
+/// When an inner garment has a higher spawn ID than an outer garment, the
+/// flames still burn the outermost layer over the part.
 #[test]
-fn burn_outer_clothing_picks_outermost_layer_over_spawn_id() {
+fn flames_burn_the_outermost_layer_over_spawn_id() {
     let mut w = world("t_dirt", Some(Wave::CURRENT));
-    import_player(
-        &mut w,
-        json!([{"typeid": "jacket_leather"}, {"typeid": "tshirt"}]),
-    );
-    let fuel = w.burn_outer_clothing(BodyPart::Torso, 20).unwrap();
-    assert!(fuel >= 1);
-    assert!(w.on_fire());
-    assert!(
-        w.instances()
-            .all(|it| w.item_id(it.kind) != "jacket_leather"),
-        "outer jacket_leather must burn before inner tshirt"
-    );
-    assert!(
-        w.instances().any(|it| w.item_id(it.kind) == "tshirt"),
-        "inner tshirt must remain untouched"
-    );
+    import_player(&mut w, json!([{"typeid": "hoodie"}, {"typeid": "tshirt"}]));
+    w.enable_mobility(0).unwrap();
+    w.ignite_part(BodyPart::Torso, 30).unwrap();
+    pace(&mut w, 0);
+    assert!(burnt(&w, "hoodie").unwrap() >= 1);
+    assert_eq!(burnt(&w, "tshirt"), Some(0), "the inner shirt is covered");
 }
 
 /// A `0.209.0` snapshot tampered to carry `onfire` is rejected by
@@ -165,4 +176,27 @@ fn old_wave_snapshot_with_onfire_is_rejected() {
         old.restore_snapshot(&tampered, |_| unreachable!()).is_err(),
         "0.209.0 snapshot carrying onfire must be rejected"
     );
+}
+
+/// A burning survivor walks on, taking harm each turn, and steps into
+/// shallow water. The steps themselves, not rules that the test calls, do
+/// both.
+#[test]
+fn flames_hurt_on_the_way_until_water_puts_them_out() {
+    let mut w = world("t_water_sh", Some(Wave::CURRENT));
+    import_player(&mut w, json!([]));
+    w.enable_mobility(0).unwrap();
+    assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+    w.ignite_part(BodyPart::Torso, 30).unwrap();
+    let whole = torso(&w);
+    assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+    assert!(torso(&w) < whole, "the flames did no harm");
+    assert!(w.on_fire());
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    assert!(!w.on_fire());
+}
+
+fn torso(w: &World) -> u16 {
+    w.injuries().unwrap().part(BodyPart::Torso).hp
 }

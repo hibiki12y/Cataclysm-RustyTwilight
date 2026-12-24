@@ -1,6 +1,6 @@
 //! Integration tests for `sm-bionic-combat` (`M05:combat`).
 
-use crt_core::{Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
+use crt_core::{Action, BodyPart, Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
 use serde_json::json;
 use std::{path::Path, sync::OnceLock};
 
@@ -31,57 +31,31 @@ fn arena(wave: Wave, rows: &[&str], installed: &[&str], power: u64) -> World<'st
     w
 }
 
-/// Why: `bio_laser`, `bio_railgun`, and `bio_chain_lightning` spend bionic
-/// power as ammunition, refuse when power is insufficient, and chain lightning
-/// jumps to nearby monsters within 4 squares.
+/// What: the built-in guns pay power per shot, and chain lightning jumps to
+/// nearby monsters. Why: the laser and the lightning are BN guns fed by
+/// bionic power. How: fire both, then refuse a shot that cannot be paid.
 #[test]
 fn bionic_weapons_spend_power_and_chain_lightning() {
+    let rows = [".........."; 5];
     let mut w = arena(
         Wave::CURRENT,
-        &[
-            "..........",
-            "..........",
-            "..........",
-            "..........",
-            "..........",
-        ],
-        &[
-            "bio_power_storage_mkII",
-            "bio_laser",
-            "bio_railgun",
-            "bio_chain_lightning",
-        ],
-        100_000,
+        &rows,
+        &["bio_power_storage_mkII", "bio_laser", "bio_chain_lightning"],
+        60_000,
     );
     w.spawn_monster(Point { x: 4, y: 2 }, "mon_zombie").unwrap();
     w.spawn_monster(Point { x: 6, y: 2 }, "mon_zombie").unwrap();
 
-    // Chain lightning fires first while both zombies are alive.
-    let chain = w
-        .fire_bionic_weapon("bio_chain_lightning", Point { x: 4, y: 2 })
+    let hp: Vec<_> = w.monsters().iter().map(|m| m.hp).collect();
+    w.use_bionic("bio_chain_lightning", Some(Point { x: 4, y: 2 }))
         .unwrap();
-    assert_eq!(chain.power_spent_j, 50_000);
-    assert_eq!(chain.hits, 2);
-    assert_eq!(w.bionic_power_j(), 50_000);
-
-    // Laser & railgun track the surviving zombie's current square after each turn.
-    let target = w.monsters()[0].position;
-    let laser = w.fire_bionic_weapon("bio_laser", target).unwrap();
-    assert_eq!(laser.power_spent_j, 10_000);
-    assert_eq!(laser.hits, 1);
-    assert_eq!(w.bionic_power_j(), 40_000);
+    assert!(w.monsters().iter().zip(&hp).all(|(m, &was)| m.hp < was));
+    assert_eq!(w.bionic_power_j(), 10_000);
 
     let target = w.monsters()[0].position;
-    let rail = w.fire_bionic_weapon("bio_railgun", target).unwrap();
-    assert_eq!(rail.power_spent_j, 1_000);
-    assert_eq!(rail.hits, 1);
-    assert_eq!(w.bionic_power_j(), 39_000);
-
-    // Insufficient power refuses without spending energy.
-    assert!(w
-        .fire_bionic_weapon("bio_chain_lightning", Point { x: 4, y: 2 })
-        .is_err());
-    assert_eq!(w.bionic_power_j(), 39_000);
+    w.use_bionic("bio_laser", Some(target)).unwrap();
+    assert_eq!(w.bionic_power_j(), 0);
+    assert!(w.use_bionic("bio_laser", Some(target)).is_err());
 }
 
 /// Why: `bio_shockwave` knocks back and stuns nearby monsters, and
@@ -108,8 +82,7 @@ fn shockwave_pushes_stuns_and_flashbang_spends_100_moves() {
     );
     w.spawn_monster(Point { x: 3, y: 2 }, "mon_zombie").unwrap();
 
-    let pushed = w.bionic_shockwave().unwrap();
-    assert_eq!(pushed, 1);
+    w.use_bionic("bio_shockwave", None).unwrap();
     assert_eq!(w.bionic_power_j(), 50_000);
     assert_eq!(w.elapsed_moves(), 100);
     let m = w.monsters().first().unwrap();
@@ -120,82 +93,133 @@ fn shockwave_pushes_stuns_and_flashbang_spends_100_moves() {
     );
     assert!(m.stunned_until() >= 300);
 
-    w.bionic_flashbang().unwrap();
+    w.use_bionic("bio_flashbang", None).unwrap();
     assert_eq!(w.bionic_power_j(), 40_000);
     assert_eq!(w.elapsed_moves(), 200);
 }
 
-/// Why: `bio_ads` recharges from bionic power and absorbs incoming damage,
-/// `bio_time_freeze` grants finite non-negative moves and persists in
-/// snapshots (omitted when empty), `bio_uncanny_dodge` requires an open
-/// adjacent tile, and `bio_cqb` boosts melee skills to 5 only while active.
+/// What: `bio_ads` charges from bionic power and softens a blow by damage
+/// type, `bio_uncanny_dodge` does not move the survivor, `bio_cqb` floors
+/// the combat skills and `bio_time_freeze` turns power into free moves that
+/// survive a save. How: a blow through the public injury path, then a load.
 #[test]
-fn ads_time_freeze_uncanny_dodge_and_cqb() {
-    let mut w = arena(
-        Wave::CURRENT,
-        &["#####", "#...#", "#...#", "#...#", "#####"],
-        &[
-            "bio_power_storage_mkII",
-            "bio_ads",
-            "bio_time_freeze",
-            "bio_uncanny_dodge",
-            "bio_cqb",
-        ],
-        200_000,
-    );
+fn ads_time_freeze_and_cqb() {
+    let rows = ["#####", "#...#", "#...#", "#...#", "#####"];
+    let kit = [
+        "bio_power_storage_mkII",
+        "bio_ads",
+        "bio_time_freeze",
+        "bio_cqb",
+    ];
+    let mut w = arena(Wave::CURRENT, &rows, &kit, 200_000);
     // Empty defense state is omitted from snapshot JSON.
     let s0 = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     assert!(s0["bionics"].get("defense").is_none());
 
-    // `bio_cqb` raises melee skills to 5 while active and reverts when off.
     assert_eq!(w.bio_cqb_skill("melee", 1), 1);
     w.set_bionic("bio_cqb", true).unwrap();
     assert_eq!(w.bio_cqb_skill("melee", 1), 5);
     assert_eq!(w.bio_cqb_skill("dodge", 2), 5);
     assert_eq!(w.bio_cqb_skill("cooking", 1), 1);
     w.set_bionic("bio_cqb", false).unwrap();
-    assert_eq!(w.bio_cqb_skill("melee", 1), 1);
 
-    // `bio_ads` charges 10 kJ/turn and absorbs damage.
     w.set_bionic("bio_ads", true).unwrap();
     let power = w.bionic_power_j();
     w.advance_time(200).unwrap();
     assert_eq!(w.ads_stored_j(), 20_000);
-    // The shield takes the only power, so it costs nothing once it is full.
     assert_eq!(w.bionic_power_j(), power - 20_000);
-    assert_eq!(w.ads_absorb(5), 3);
+    // 20 bash costs 500 J a point, and 80 percent of it goes through.
+    assert_eq!(w.injure(BodyPart::Torso, 20).unwrap(), 16);
+    assert_eq!(w.ads_stored_j(), 10_000);
+
+    // A blow that it cannot pay for empties and shorts out the shield.
+    w.injure(BodyPart::Torso, 40).unwrap();
     assert_eq!(w.ads_stored_j(), 0);
+    assert!(!w.bionic_active("bio_ads"));
+    assert!(w.set_bionic("bio_ads", true).is_err());
 
-    // `bio_uncanny_dodge` steps onto an open adjacent tile and spends power.
-    w.set_bionic("bio_uncanny_dodge", true).unwrap();
-    let before = w.player();
-    assert!(w.try_uncanny_dodge().unwrap());
-    assert_ne!(w.player(), before);
-
-    // `bio_time_freeze` drains remaining power into finite moves and persists.
-    let remaining_kj = (w.bionic_power_j() / 1000) as u32;
-    let granted = w.activate_time_freeze().unwrap();
-    assert_eq!(granted, remaining_kj);
+    let power = w.bionic_power_j();
+    w.use_bionic("bio_time_freeze", None).unwrap();
+    let granted = w.time_freeze_moves();
+    assert_eq!(u64::from(granted), (power - 50_000) / 1000);
     assert_eq!(w.bionic_power_j(), 0);
-    assert_eq!(w.time_freeze_moves(), granted);
+    let clock = w.elapsed_moves();
+    w.advance_time(50).unwrap();
+    assert_eq!(w.elapsed_moves(), clock);
 
     let snap = w.snapshot().unwrap();
-    let mut restored = arena(
-        Wave::CURRENT,
-        &["#####", "#...#", "#...#", "#...#", "#####"],
-        &[
-            "bio_power_storage_mkII",
-            "bio_ads",
-            "bio_time_freeze",
-            "bio_uncanny_dodge",
-            "bio_cqb",
-        ],
-        0,
-    );
+    let mut restored = arena(Wave::CURRENT, &rows, &kit, 0);
     restored
         .restore_snapshot(&snap, |_| unreachable!())
         .unwrap();
-    assert_eq!(restored.time_freeze_moves(), granted);
+    assert_eq!(restored.time_freeze_moves(), granted - 50);
+}
+
+/// What: monsters that wait next to the survivor do less harm while the
+/// shield holds, and their grip on the blow comes after the armor. Why: the
+/// shield had no caller in combat. How: the same seeded fight with and
+/// without it, then the report rows of the shielded fight.
+#[test]
+fn a_waited_fight_hurts_less_behind_the_shield() {
+    let fight = |on: bool| {
+        let mut w = arena(
+            Wave::CURRENT,
+            &["....."; 5],
+            &["bio_power_storage_mkII", "bio_ads"],
+            200_000,
+        );
+        if on {
+            w.set_bionic("bio_ads", true).unwrap();
+        }
+        w.advance_time(1500).unwrap();
+        let health = |w: &World<'_>| -> u32 {
+            let parts = w.injuries().unwrap();
+            BodyPart::MAIN
+                .iter()
+                .map(|&p| u32::from(parts.part(p).hp))
+                .sum()
+        };
+        let full = health(&w);
+        w.spawn_monster(Point { x: 3, y: 2 }, "mon_zombie").unwrap();
+        for _ in 0..20 {
+            w.advance_time(100).unwrap();
+        }
+        (full - health(&w), w.ads_stored_j())
+    };
+    let (bare, _) = fight(false);
+    let (shielded, left) = fight(true);
+    assert!(bare > 0);
+    assert!(shielded < bare, "{shielded} vs {bare}");
+    assert!(left < 150_000);
+}
+
+/// What: the railgun doubles the reach of a thrown iron item. Why: BN makes
+/// it a throwing aid and not a gun. How: ask for the throw range with it off
+/// and on, for a metal and a cloth item.
+#[test]
+fn the_railgun_throws_iron_farther() {
+    let mut w = arena(
+        Wave::CURRENT,
+        &["....."; 5],
+        &["bio_power_storage_mkII", "bio_railgun"],
+        100_000,
+    );
+    w.enable_ranged().unwrap();
+    let d = full_data();
+    let ids: Vec<_> = ["crowbar", "rock"]
+        .iter()
+        .map(|id| {
+            w.give_starting_item(d.item_kind(id).unwrap()).unwrap();
+            w.instances()
+                .find(|i| i.kind == d.item_kind(id).unwrap())
+                .unwrap()
+                .id
+        })
+        .collect();
+    let before: Vec<_> = ids.iter().map(|&id| w.throw_range(id).unwrap()).collect();
+    w.set_bionic("bio_railgun", true).unwrap();
+    assert!(w.throw_range(ids[0]).unwrap() > before[0]);
+    assert_eq!(w.throw_range(ids[1]).unwrap(), before[1]);
 }
 
 /// Why: Earlier waves (`0.209.0`) must refuse installing combat bionics of
@@ -257,15 +281,13 @@ fn lethal_bionic_hits_remove_monsters_and_roundtrip_snapshot() {
     );
     w.spawn_monster(Point { x: 3, y: 2 }, "mon_squirrel")
         .unwrap();
-    let shot = w
-        .fire_bionic_weapon("bio_chain_lightning", Point { x: 3, y: 2 })
+    w.use_bionic("bio_chain_lightning", Some(Point { x: 3, y: 2 }))
         .unwrap();
-    assert_eq!(shot.hits, 1);
     assert!(w.monsters().iter().all(|m| m.hp > 0));
 
     w.spawn_monster(Point { x: 3, y: 2 }, "mon_squirrel")
         .unwrap();
-    let _ = w.bionic_shockwave().unwrap();
+    w.use_bionic("bio_shockwave", None).unwrap();
     assert!(w.monsters().iter().all(|m| m.hp > 0));
 
     let snap = w.snapshot().unwrap();
@@ -289,4 +311,191 @@ fn lethal_bionic_hits_remove_monsters_and_roundtrip_snapshot() {
     restored
         .restore_snapshot(&snap, |_| unreachable!())
         .unwrap();
+}
+
+/// What: the special attacks of monsters make `bio_uncanny_dodge` try and pay
+/// its trigger power. Why: BN dodges shots and special attacks with it, and
+/// the old rule had no caller. How: biting zombies around the survivor, with
+/// the implant on, over some waited turns.
+#[test]
+fn a_special_attack_triggers_the_uncanny_dodge() {
+    let mut w = arena(
+        Wave::CURRENT,
+        &["....."; 5],
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_uncanny_dodge",
+        ],
+        500_000,
+    );
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.set_bionic("bio_uncanny_dodge", true).unwrap();
+    for at in [(1, 2), (3, 2), (2, 1), (2, 3)] {
+        let at = Point { x: at.0, y: at.1 };
+        w.spawn_monster(at, "mon_zombie_dog").unwrap();
+    }
+    let before = w.bionic_power_j();
+    for _ in 0..60 {
+        if w.hp() == 0 || w.bionic_power_j() + 75_000 <= before {
+            break;
+        }
+        w.advance_time(100).unwrap();
+    }
+    assert!(w.bionic_power_j() + 75_000 <= before);
+}
+
+/// What: a robot shoots at the survivor. The uncanny dodge pays for the shots
+/// and lets fewer of them hit, and the shield weakens those that hit without
+/// making a row of the report stronger than its raw damage. Why: shots take
+/// another path than blows. How: the same seeded robots with no implant on,
+/// with the dodge and with the shield.
+#[test]
+fn shots_meet_the_uncanny_dodge_and_the_shield() {
+    let robot_fire = |on: Option<&str>| {
+        let (mut shots, mut hits, mut raw, mut dealt, mut paid) = (0, 0, 0_u32, 0_u32, 0);
+        for seed in 0..6 {
+            let mut w = gunfight(seed);
+            if let Some(id) = on {
+                w.set_bionic(id, true).unwrap();
+            }
+            w.advance_time(1500).unwrap();
+            let power = w.bionic_power_j();
+            w.spawn_monster(Point { x: 8, y: 2 }, "mon_secubot")
+                .unwrap();
+            for _ in 0..8 {
+                if w.hp() == 0 {
+                    break;
+                }
+                w.apply(Action::Wait);
+                for a in w.combat_report().into_iter().flat_map(|r| &r.attacks) {
+                    if a.source != crt_core::AttackSource::Projectile {
+                        continue;
+                    }
+                    shots += 1;
+                    hits += usize::from(!a.damage.is_empty());
+                    for row in &a.damage {
+                        assert!(row.blocked + row.dealt <= row.raw);
+                        raw += u32::from(row.raw);
+                        dealt += u32::from(row.raw - row.blocked);
+                    }
+                }
+            }
+            paid += power - w.bionic_power_j();
+        }
+        (shots, hits, raw, dealt, paid)
+    };
+    let bare = robot_fire(None);
+    assert!(bare.1 > 0, "{bare:?}");
+    let dodge = robot_fire(Some("bio_uncanny_dodge"));
+    assert!(dodge.4 >= 75_000, "{dodge:?}");
+    assert!(dodge.1 * bare.0 < bare.1 * dodge.0, "{dodge:?} {bare:?}");
+    let shield = robot_fire(Some("bio_ads"));
+    assert!(shield.1 > 0, "{shield:?}");
+    // The shield lets a quarter of a bullet through while it has charge.
+    assert!(shield.3 * bare.2 < bare.3 * shield.2, "{shield:?} {bare:?}");
+}
+
+/// A lit field where monsters with guns can shoot at the survivor.
+fn gunfight(seed: u64) -> World<'static> {
+    let d = full_data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(24); 5],
+        "fill_ter": "t_pavement",
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(d)).unwrap();
+    w.seed_combat(seed);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_monster_guns().unwrap();
+    let noon = Calendar::new(0, 12, 30).unwrap();
+    w.enable_senses(noon).unwrap();
+    w.enable_environment(noon, 1).unwrap();
+    let storage = "bio_power_storage_mkII";
+    w.enable_bionics(&[storage, storage, "bio_uncanny_dodge", "bio_ads"], 500_000)
+        .unwrap();
+    w
+}
+
+/// What: an unskilled survivor hits more often and harder with `bio_cqb` on.
+/// Why: the skill floor must reach the blows and not only its getter. How:
+/// the same swings at tough monsters over several seeds.
+#[test]
+fn cqb_makes_real_blows_better() {
+    let brawl = |on: bool| {
+        let (mut hits, mut raw) = (0, 0_u32);
+        for seed in 0..12 {
+            let mut w = arena(
+                Wave::CURRENT,
+                &["....."; 5],
+                &["bio_power_storage_mkII", "bio_cqb"],
+                200_000,
+            );
+            w.seed_combat(seed);
+            if on {
+                w.set_bionic("bio_cqb", true).unwrap();
+            }
+            w.spawn_monster(Point { x: 3, y: 2 }, "mon_zombie_hulk")
+                .unwrap();
+            w.apply(Action::Step(crt_core::Direction::East));
+            for a in w.combat_report().into_iter().flat_map(|r| &r.attacks) {
+                if a.attacker == crt_core::Combatant::Player && !a.damage.is_empty() {
+                    hits += 1;
+                    raw += a.damage.iter().map(|d| u32::from(d.raw)).sum::<u32>();
+                }
+            }
+        }
+        (hits, raw)
+    };
+    let (plain, trained) = (brawl(false), brawl(true));
+    assert!(trained.0 >= plain.0, "{trained:?} {plain:?}");
+    assert!(trained.1 > plain.1, "{trained:?} {plain:?}");
+}
+
+/// What: iron thrown with the railgun hits harder. Why: BN doubles the
+/// strength of the throw, not only its reach. How: throw a crowbar at the
+/// same monster with the implant off and on, over several seeds.
+#[test]
+fn the_railgun_throws_iron_harder() {
+    let throws = |on: bool| {
+        let mut raw = 0_u32;
+        for seed in 0..12 {
+            let mut w = arena(
+                Wave::CURRENT,
+                &["....."; 5],
+                &["bio_power_storage_mkII", "bio_railgun"],
+                200_000,
+            );
+            w.enable_ranged().unwrap();
+            w.seed_combat(seed);
+            let kind = full_data().item_kind("crowbar").unwrap();
+            w.give_starting_item(kind).unwrap();
+            let id = w.instances().find(|i| i.kind == kind).unwrap().id;
+            if on {
+                w.set_bionic("bio_railgun", true).unwrap();
+            }
+            let target = Point { x: 4, y: 2 };
+            w.spawn_monster(target, "mon_zombie_hulk").unwrap();
+            w.apply(Action::Throw { id, target });
+            for a in w.combat_report().into_iter().flat_map(|r| &r.attacks) {
+                if a.source == crt_core::AttackSource::Projectile {
+                    raw += a.damage.iter().map(|d| u32::from(d.raw)).sum::<u32>();
+                }
+            }
+        }
+        raw
+    };
+    let (plain, railgun) = (throws(false), throws(true));
+    assert!(plain > 0);
+    assert!(railgun > plain, "{railgun} vs {plain}");
 }

@@ -26,6 +26,8 @@ pub struct BuildRules {
     /// The flags cannot be read. Older games never read them, so only a new
     /// game refuses the construction.
     pub malformed: bool,
+    /// Set for a construction of [`Catalog::special_builds`].
+    pub special: Option<super::BuildSpecial>,
 }
 
 impl BuildRules {
@@ -47,6 +49,7 @@ impl BuildRules {
             keep_items,
             byproducts: raw.get("byproducts").cloned(),
             malformed,
+            special: None,
         }
     }
 }

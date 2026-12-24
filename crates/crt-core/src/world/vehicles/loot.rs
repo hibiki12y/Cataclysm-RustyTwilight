@@ -2,8 +2,9 @@
 //!
 //! It is made only in the call that creates the vehicle, so nothing remembers
 //! which vehicles are stocked, and nothing new is saved: the loot is ordinary
-//! cargo. Turret ammunition belongs to the turret packages. When they load it,
-//! they do that before the rows below, from a stream of their own.
+//! cargo. Turret ammunition belongs to the turret packages: they load it,
+//! they do that before the rows below, from a stream of their own
+//! (`World::stock_turrets`).
 use super::{systems::System, Vehicle, VehiclePrototype, World};
 use crate::{
     fingerprint::Fingerprint,
@@ -20,7 +21,7 @@ use std::collections::BTreeMap;
 pub(super) const ROW: System = System {
     name: "loot",
     wave: crate::world::gates::VEH_LOOT,
-    reads: &["items"],
+    reads: &["items", "ammo", "ammo_types", "ammo_qty"],
     ..System::NONE
 };
 
@@ -151,6 +152,7 @@ impl World<'_> {
             return Ok(());
         }
         let mut next = self.clone();
+        next.stock_turrets(ids, seed)?;
         for &id in ids {
             let v = next
                 .vehicle(id)
@@ -308,6 +310,54 @@ mod tests {
             w.vehicle_mut(id).parts[0].hp = hp;
             w.stock_vehicles(&[id], 7).unwrap();
             assert_eq!(w.vehicle(id).unwrap().cargo.len(), count, "{hp}");
+        }
+    }
+
+    /// BN stocks the turrets of a new vehicle from the blueprint. The humvee
+    /// gun gets 3 to 30 rounds in 60 of 100 cases, the test vehicle always 100.
+    /// An old game stocks nothing, and the state survives a restore.
+    #[test]
+    fn new_turrets_come_with_the_rounds_of_the_blueprint() {
+        let data = crate::catalog::checkout::data();
+        let cars =
+            VehicleCatalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
+                .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec![".".repeat(24);24],"fill_ter":"t_pavement"}))
+                .unwrap();
+        for (wave, rounds) in [
+            (Wave::CURRENT, 100),
+            (Wave::of_release("0.209.0").unwrap(), 0),
+        ] {
+            let build = || {
+                let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+                w.enable_wave(wave).unwrap();
+                w.set_survivor(crate::Survivor::new(data)).unwrap();
+                w.enable_injuries().unwrap();
+                w.enable_combat().unwrap();
+                w.enable_ranged().unwrap();
+                w.enable_vehicles(&cars, Calendar::default()).unwrap();
+                w
+            };
+            let mut w = build();
+            let id = w
+                .spawn_stocked_vehicle("turret_test", Point { x: 12, y: 12 }, Direction::East, 0, 7)
+                .unwrap()
+                .unwrap();
+            let loaded: u64 = w
+                .vehicle_turrets(id)
+                .into_iter()
+                .filter_map(|at| w.turret(at))
+                .map(|view| view.rounds)
+                .sum();
+            assert_eq!(loaded, rounds, "{wave:?}");
+            let snap = w.snapshot().unwrap();
+            let mut again = build();
+            again.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+            assert_eq!(
+                serde_json::to_value(again.snapshot().unwrap()).unwrap(),
+                serde_json::to_value(snap).unwrap()
+            );
         }
     }
 }

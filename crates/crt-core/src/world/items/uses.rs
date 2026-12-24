@@ -7,18 +7,19 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod care;
 mod contacts;
 mod delayed;
 mod heating;
-pub use heating::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
 mod instruments;
 mod media;
 mod packages;
 mod personal;
-pub use personal::TowelOutcome;
+pub use care::CAMERA_WIPE_SLOT;
+pub use personal::{BloodDraw, TowelOutcome};
 mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
-pub use surface::TileMark;
+pub use surface::{Inscription, TileMark};
 mod survey;
 mod transform;
 pub(in crate::world) mod wiring;
@@ -159,6 +160,11 @@ const RULES: &[Rule] = &[
         label: "Make noise",
     },
     Rule {
+        action: "TOGGLE_UPS_CHARGING",
+        wave: gates::ITEMS_UPS,
+        label: "Toggle UPS charging",
+    },
+    Rule {
         action: "unfold_vehicle",
         wave: gates::VEH_WORKSHOP,
         label: "Unfold vehicle",
@@ -171,7 +177,7 @@ const RULES: &[Rule] = &[
     Rule {
         action: "deploy_tent",
         wave: gates::ITEMS_DEPLOYABLES,
-        label: "Set up tent",
+        label: "Put up",
     },
     Rule {
         action: "HOTPLATE",
@@ -264,6 +270,11 @@ const RULES: &[Rule] = &[
         label: "Play a game",
     },
     Rule {
+        action: "train_skill",
+        wave: gates::SM_EXERCISE,
+        label: "Practise",
+    },
+    Rule {
         action: "PORTABLE_GAME",
         wave: gates::SM_RECREATION,
         label: "Play a video game",
@@ -282,6 +293,56 @@ const RULES: &[Rule] = &[
         action: "MEDITATE",
         wave: gates::SM_RECREATION,
         label: "Meditate",
+    },
+    Rule {
+        action: "TOWEL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Use towel",
+    },
+    Rule {
+        action: "DIVE_TANK",
+        wave: gates::SM_DIVING,
+        label: "Switch regulator",
+    },
+    Rule {
+        action: "OXYGEN_BOTTLE",
+        wave: gates::SM_DIVING,
+        label: "Breathe from it",
+    },
+    Rule {
+        action: "BLOOD_DRAW",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Draw blood",
+    },
+    Rule {
+        action: "PETFOOD",
+        wave: gates::PET_HABITS,
+        label: "Feed it to a person",
+    },
+    Rule {
+        action: "MOP",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Mop",
+    },
+    Rule {
+        action: "inscribe",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Write",
+    },
+    Rule {
+        action: "paint_stuff",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Paint",
+    },
+    Rule {
+        action: "LADDER",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Set down",
+    },
+    Rule {
+        action: "countdown",
+        wave: gates::ITEMS_RUNNING_EFFECTS,
+        label: "Arm grenade",
     },
 ];
 
@@ -308,6 +369,10 @@ pub struct ItemUse<'a> {
 pub enum UseDenial {
     NotWorn,
     NotWielded,
+    /// A towel that is wet or soiled.
+    TooWet,
+    /// The test tube of a blood draw kit holds something.
+    Full,
     /// The item holds fewer charges than one use of it takes.
     NeedsCharges(u32),
     /// Too few charges for this action.
@@ -409,8 +474,14 @@ impl<'a> World<'a> {
         if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
             return self.toggle_heats_food(id);
         }
+        if action.action == "TOGGLE_UPS_CHARGING" {
+            return self.toggle_ups_use(id);
+        }
         if action.action == "CAMERA" {
             return self.use_camera(id);
+        }
+        if action.action == "countdown" {
+            return self.arm_canister(id);
         }
         match action.action.as_str() {
             "gps_device" => return self.use_gps_device(id),
@@ -539,11 +610,17 @@ impl<'a> World<'a> {
                 let liquid = batch.contents.map(|c| c.kind);
                 let liquid = liquid.into_iter().flat_map(move |kind| {
                     let uses = self.uses_of(kind).into_iter().flatten().enumerate();
-                    uses.filter(|(_, (_, a))| matches!(a.rule, UseRule::Heal(_)))
-                        .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
+                    uses.filter(|(_, (_, a))| {
+                        matches!(a.rule, UseRule::Heal(_)) || a.action == "PETFOOD"
+                    })
+                    .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
                 });
                 own.chain(liquid).filter_map(move |(kind, slot, action)| {
                     let rule = self.use_rule(action)?;
+                    // Pet food is only offered to a person who is there.
+                    if action.action == "PETFOOD" && !self.resident_beside() {
+                        return None;
+                    }
                     let denial = if is_remedy(action) {
                         self.remedy_denial(item, kind, action).err()
                     } else if action.action == carriers::CAPTURE {
@@ -551,6 +628,13 @@ impl<'a> World<'a> {
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else if action.action == "unfold_vehicle" {
                         self.unfold_denial(item).err()
+                    } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
+                        // It needs a square, so only the rider is asked here.
+                        self.is_riding().then_some(UseDenial::Mounted)
+                    } else if care::is_care(&action.action) {
+                        self.care_denial(item, &action.action)
+                    } else if let Some(denial) = self.tool_listing(item, action) {
+                        denial
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(
@@ -560,6 +644,7 @@ impl<'a> World<'a> {
                             | "musical_instrument"
                             | "MP3_ON"
                             | "MEDITATE"
+                            | "train_skill"
                     ) {
                         None
                     } else {
@@ -583,6 +668,7 @@ impl<'a> World<'a> {
                 })
             })
             .collect();
+        uses.extend(self.camera_wipe_rows());
         for (slot, (kind, action)) in self.remedy_implants().into_iter().enumerate() {
             let Some(rule) = self.use_rule(action) else {
                 continue;
@@ -660,6 +746,22 @@ impl<'a> World<'a> {
         }
         *self = next;
         Ok(report)
+    }
+
+    /// BN `toggle_ups_charging`: it takes no time.
+    fn toggle_ups_use(&self, id: u64) -> Option<Result<Used<'a>, UseDenial>> {
+        let kind = self.items.batch(id)?.1.kind;
+        let mut world = self.clone();
+        world.toggle_ups_charging(id).ok()?;
+        Some(Ok(Used {
+            world,
+            report: UseReport {
+                before: kind,
+                after: kind,
+                moves: 0,
+                care: None,
+            },
+        }))
     }
 
     /// Bind the parameters of the usable actions of one item type to the save.

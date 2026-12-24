@@ -55,9 +55,8 @@ impl BuildActivity {
 
     pub(in crate::world) fn validate(&self, w: &World<'_>) -> Result<()> {
         let map = w.zone_map(&self.zone).context("unknown work zone")?;
-        let data = map.catalog();
-        let total = data
-            .construction(&self.blueprint)
+        let total = w
+            .build_order_plan(&self.blueprint)
             .map(|plan| w.build_total(plan.duration_moves))
             .or_else(|| w.takedown_plan(&self.blueprint).map(|p| p.duration_moves))
             .context("unknown building project")?;

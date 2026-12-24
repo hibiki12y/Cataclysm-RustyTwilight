@@ -138,7 +138,7 @@ fn one_in(rng: &mut Random, n: u64) -> bool {
 }
 
 /// BN `roll_remainder`: the fraction is the chance of one more.
-fn roll_remainder(value: f64, rng: &mut Random) -> i64 {
+pub(in crate::world) fn roll_remainder(value: f64, rng: &mut Random) -> i64 {
     let whole = value.trunc();
     let rest = value - whole;
     if rest != 0. && rng.uniform() <= rest.abs() {
@@ -648,6 +648,9 @@ impl<'a> World<'a> {
             });
             let pile = piles.get(&p).map_or(&[][..], Vec::as_slice);
             fuel = self.burn_items(p, pile, (level, tile.contained), &mut rng);
+        }
+        if !tile.sealed {
+            fuel += self.burn_corpses_at(p, (level, tile.contained), &mut rng);
         }
         let tinder = self.tinder_around(p);
         let e = self.environment.as_mut().expect("enabled");

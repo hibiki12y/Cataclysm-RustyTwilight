@@ -139,3 +139,55 @@ fn a_turret_is_aimed_from_the_driver_seat_and_replays() {
     let copy = replayed(&game);
     assert_eq!(json!(copy.mission.world.snapshot().unwrap()), saved);
 }
+
+/// `t` in the list switches the automatic fire of a turret. It then shoots
+/// a foe by itself while the survivor waits, and a replay does the same.
+#[test]
+fn a_switched_on_turret_fires_by_itself() {
+    let mut initial = parked(true).initial.clone();
+    // On foot beside the vehicle, so that the wait key only waits.
+    let id = initial.world.boarded_vehicle().unwrap().id;
+    initial
+        .world
+        .vehicle_action(id, VehicleAction::Exit)
+        .unwrap();
+    let turret_at = {
+        let world = &initial.world;
+        world.turret(world.vehicle_turrets(id)[0]).unwrap().square
+    };
+    let foe = Point {
+        x: turret_at.x,
+        y: turret_at.y + 8,
+    };
+    initial.world.spawn_monster(foe, "mon_zombie").unwrap();
+    let mut game = Session::new(initial);
+    let turret = { game.mission.world.vehicle_turrets(id)[0] };
+    let health = game.mission.world.monsters()[0].hp;
+    game.open_panel(PANEL.id).unwrap();
+    for frame in frames(&game) {
+        assert!(
+            frame.contains("자동 사격") || frame.contains("Auto fire"),
+            "{frame}"
+        );
+    }
+    game.key('t').unwrap();
+    assert!(game.mission.world.turret_auto_fire(turret));
+    for frame in frames(&game) {
+        assert!(frame.contains("자동") || frame.contains("auto"), "{frame}");
+    }
+    game.key('\u{1b}').unwrap();
+    for _ in 0..3 {
+        game.key('.').unwrap();
+    }
+    let hurt = |game: &Session| {
+        game.mission
+            .world
+            .monsters()
+            .first()
+            .map_or(true, |m| m.hp < health)
+    };
+    assert!(hurt(&game));
+    let again = replayed(&game);
+    assert!(again.mission.world.turret_auto_fire(turret));
+    assert!(hurt(&again));
+}

@@ -57,7 +57,7 @@ fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'st
         .into_iter()
         .filter_map(|d| console.neighbor(d))
         .any(|p| w.map().route(w.player(), p, w.distance).is_some()));
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     while !w.monsters().is_empty() {
         assert!(w.kill_monster(0));
     }
@@ -74,7 +74,7 @@ fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'st
         .position;
     w.player = at;
     assert!(w.can_collect_sample());
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert_eq!(w.hospital_progress().unwrap().kit, kit);
     assert_eq!(w.item_id(w.contents(kit).unwrap().kind), "blood_tainted");
     let mut w = restore(&w, &b, &initial);
@@ -85,7 +85,7 @@ fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'st
             at.x.abs_diff(console.x).max(at.y.abs_diff(console.y)) == 1 && w.npc_square_free(at)
         })
         .unwrap();
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert!(matches!(
         w.apply(Action::Drop {
             id: kit,
@@ -103,10 +103,10 @@ fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'st
 fn hospital_blood_tracks_one_recorded_drive_and_the_correct_doctor() {
     let (mut w, initial, b, kit, drive) = hospital(None);
     let before = w.elapsed_moves();
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert_eq!(w.elapsed_moves() - before, 100);
     let mut w = restore(&w, &b, &initial);
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     let record = w.hospital_progress().unwrap().download.as_ref().unwrap();
     assert_eq!(record.drive, drive);
     assert_eq!(record.file, "software_blood_data");
@@ -199,7 +199,7 @@ fn hospital_blood_rejects_clutter_missing_drive_and_forged_history() {
     let (_, machine) = w.hospital_console().unwrap();
     let extra = w.place_single_by_id(machine, "rock").unwrap();
     let before = w.elapsed_moves();
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(w.elapsed_moves(), before);
     assert!(matches!(
         w.apply(Action::Pickup(extra)),
@@ -213,12 +213,12 @@ fn hospital_blood_rejects_clutter_missing_drive_and_forged_history() {
         }),
         Outcome::Dropped(_)
     ));
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert!(matches!(
         w.apply(Action::Pickup(drive)),
         Outcome::PickedUp(_)
     ));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     for path in [
         "/community/hospital/monster",
@@ -284,7 +284,7 @@ fn hospital_blood_doctor_software_followup_is_class_bound() {
 #[test]
 fn hospital_blood_can_be_recorded_again_after_the_drive_is_destroyed() {
     let (mut w, initial, b, kit, drive) = hospital(None);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(w.has_recording(drive));
     assert_eq!(
         destroy_on_scanner(&mut w, drive),
@@ -299,7 +299,7 @@ fn hospital_blood_can_be_recorded_again_after_the_drive_is_destroyed() {
         w.apply(Action::Pickup(spare)),
         Outcome::PickedUp(_)
     ));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(w.has_recording(spare));
     assert!(w.contents(kit).is_some());
     assert!(restore(&w, &b, &initial).quest_ready(1));

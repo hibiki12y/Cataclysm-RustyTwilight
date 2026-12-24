@@ -14,11 +14,14 @@ use anyhow::{ensure, Context, Result};
 use super::{Item, World};
 use crate::{character::RadioChannel, gates, Point, UseRule};
 
-pub use car::RcCarReport;
+pub use car::{radio_runs, RcCarReport};
 
 /// Sound volume emitted by an activated radio device (`"beep"`) and RC car
 /// movement (`"buzzz..."`), matching BN `src/iuse.cpp`.
 pub(super) const RADIO_SOUND_VOLUME: u8 = 50;
+
+/// BN `iuse::radiocontrol` takes two seconds for a button.
+const SIGNAL_MOVES: u32 = 200;
 
 /// What happened when a remote control emitted a signal on a channel.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -95,16 +98,56 @@ impl World<'_> {
             self.radio_channel(target_id) != Some(channel),
             "item is already set to that radio channel"
         );
+        // BN takes the old mod out and gives it back, so a change of the
+        // channel leaves the count of mods as it is.
+        let modded = self
+            .item_state(target_id)
+            .is_some_and(|s| s.radio_channel.is_some());
         self.update_item_state(target_id, |state| {
             state.radio_channel = Some(channel);
         })?;
-        self.dismiss_item(mod_id);
+        if !modded {
+            self.dismiss_item(mod_id);
+        }
         Ok(())
     }
 
-    /// Emit a signal on `channel` from a carried `RADIOCONTROL` device. Only
-    /// items tuned to `channel` respond (beeping with volume 50 and activating
-    /// or detonating).
+    /// The carried explosive that a signal on `channel` would set off.
+    pub fn radio_carried_bomb(&self, channel: RadioChannel) -> Option<u64> {
+        self.radio_targets(channel)
+            .into_iter()
+            .map(|(id, _)| id)
+            .find(|&id| {
+                let root = self.items.nested.root(id);
+                self.instance(root).is_some_and(|it| it.position.is_none())
+                    && self
+                        .kind_anywhere(id)
+                        .and_then(|kind| self.item_definition(kind))
+                        .is_some_and(|def| def.flags.contains("BOMB"))
+            })
+    }
+
+    /// Spend `charges` of a remote control, running or not.
+    fn pay_control(&mut self, controller_id: u64, charges: u32) -> Result<()> {
+        let (holder, level) = self
+            .power(controller_id)
+            .context("the remote control has no charges")?;
+        ensure!(level >= charges, "the remote control has no charges");
+        if self.running_cell(controller_id).is_some() {
+            self.drain_running(controller_id, charges);
+        } else {
+            ensure!(
+                self.drain(holder, charges),
+                "the remote control has no charges"
+            );
+        }
+        Ok(())
+    }
+
+    /// Press a button of a carried `RADIOCONTROL` device (BN
+    /// `iuse::radiocontrol`). Only items tuned to `channel` respond: they beep
+    /// with volume 50 and activate or detonate. It takes one charge and two
+    /// seconds, and is refused while a bomb of that channel is carried.
     pub fn emit_radio_signal(
         &mut self,
         controller_id: u64,
@@ -123,6 +166,11 @@ impl World<'_> {
             self.has_use_action(controller.kind, "RADIOCONTROL"),
             "item is not a radio remote control"
         );
+        ensure!(
+            self.radio_carried_bomb(channel).is_none(),
+            "a carried bomb would explode on this signal"
+        );
+        self.pay_control(controller_id, 1)?;
         let targets = self.radio_targets(channel);
         let mut report = RadioReport {
             channel: Some(channel),
@@ -138,6 +186,10 @@ impl World<'_> {
             if detonated {
                 report.detonated.push(id);
             }
+        }
+        // The blast of an explosive next to the survivor can end the game.
+        if self.hp > 0 {
+            self.work(self.elapsed_cost(SIGNAL_MOVES))?;
         }
         Ok(report)
     }
@@ -157,12 +209,18 @@ impl World<'_> {
                 ids.insert(id);
             }
         }
+        for &id in self.items.cargo.keys() {
+            if self.radio_channel(id) == Some(channel) {
+                ids.insert(id);
+            }
+        }
         ids.into_iter()
             .map(|id| {
                 let root = self.items.nested.root(id);
                 let pos = self
                     .instance(root)
                     .and_then(|it| it.position)
+                    .or_else(|| self.cargo_tile(root).map(|(at, _)| at))
                     .unwrap_or(self.player);
                 (id, pos)
             })
@@ -178,6 +236,13 @@ impl World<'_> {
         let Some(kind) = self.kind_anywhere(id) else {
             return (false, false);
         };
+        let robot = self
+            .item_definition(kind)
+            .is_some_and(|def| def.robot_use.is_some());
+        if let Some(channel) = self.radio_channel(id).filter(|_| robot) {
+            let deployed = self.trigger_radio_robot(id, channel);
+            return (matches!(deployed, Ok(Some(_))), false);
+        }
         let stats = self
             .map
             .catalog()
@@ -189,9 +254,22 @@ impl World<'_> {
                 .instance(self.items.nested.root(id))
                 .and_then(|it| it.position)
                 .is_some();
-            self.dismiss_item(id);
+            if self.items.cargo.contains_key(&id) {
+                self.destroy_tool(id);
+            } else {
+                self.dismiss_item(id);
+            }
             self.detonate_tool(&item_id, at, stats, self.elapsed_moves, on_ground);
             return (true, true);
+        }
+        // A canister grenade: the signal pulls the pin.
+        if self.lit_canister(kind) {
+            if let Some(car) = self.items.nested.parent(id) {
+                if self.unload_rc_car(car, id).is_err() {
+                    return (false, false);
+                }
+            }
+            return (self.start_emitter(id).is_ok(), false);
         }
         let target = self
             .uses_of(kind)
@@ -363,6 +441,8 @@ mod tests {
         let red_bomb = give(&mut w, "grenade");
         let blue_bomb = give(&mut w, "grenade");
         let green_light = give(&mut w, "electric_lantern");
+        let cell = give(&mut w, "light_battery_cell");
+        w.set_initial_charge(cell, 10).unwrap();
 
         w.install_radio_mod(red_mod, red_bomb, RadioChannel::Red)
             .unwrap();
@@ -384,16 +464,8 @@ mod tests {
             Outcome::Dropped(_)
         ));
 
-        let report = w.emit_radio_signal(ctrl, RadioChannel::Red).unwrap();
-        assert_eq!(report.channel, Some(RadioChannel::Red));
-        assert_eq!(report.beeps, 1);
-        assert_eq!(report.activated, vec![red_bomb]);
-        assert_eq!(report.detonated, vec![red_bomb]);
-        assert!(w.instance(red_bomb).is_none());
-        assert!(w.instance(blue_bomb).is_some());
-        assert!(w.instance(green_light).is_some());
-        assert!(w.sound_at(EAST) >= RADIO_SOUND_VOLUME.saturating_sub(5));
-
+        // The light goes first: the blast reaches the survivor, who stands next
+        // to the grenade, in the two seconds of the button.
         let green_report = w.emit_radio_signal(ctrl, RadioChannel::Green).unwrap();
         assert_eq!(green_report.beeps, 1);
         assert_eq!(green_report.activated, vec![green_light]);
@@ -403,14 +475,23 @@ mod tests {
             "electric_lantern_on"
         );
         assert_eq!(w.radio_channel(green_light), Some(RadioChannel::Green));
+        let report = w.emit_radio_signal(ctrl, RadioChannel::Red).unwrap();
+        assert_eq!(report.channel, Some(RadioChannel::Red));
+        assert_eq!(report.beeps, 1);
+        assert_eq!(report.activated, vec![red_bomb]);
+        assert_eq!(report.detonated, vec![red_bomb]);
+        assert!(w.instance(red_bomb).is_none());
+        assert!(w.instance(blue_bomb).is_some());
+        assert!(w.sound_at(EAST) >= RADIO_SOUND_VOLUME.saturating_sub(5));
+
         assert!(w.instance(blue_bomb).is_some());
     }
 
     /// Verify RC car loads allowed items (rejecting unmodded/non-RADIOCARITEM),
     /// turns on consuming battery power, drives across open floor emitting a
-    /// sound, and triggers its payload on wall impact.
+    /// sound, and stops at a wall with its payload still aboard, as BN's does.
     #[test]
-    fn rc_car_loads_drives_and_detonates_payload_on_impact() {
+    fn rc_car_loads_drives_and_stops_at_a_wall() {
         let mut w = world(Some(Wave::CURRENT));
         let car = give(&mut w, "radio_car");
         let cell = give(&mut w, "light_minus_battery_cell");
@@ -432,9 +513,11 @@ mod tests {
         assert!(w.instance(bomb).is_none());
 
         // Turns on and consumes 1 charge.
+        // The running car holds its cell.
         w.turn_on_rc_car(car).unwrap();
         assert_eq!(w.item_id(w.instance(car).unwrap().kind), "radio_car_on");
-        assert_eq!(w.battery(cell).unwrap().charges, 9);
+        assert_eq!(w.running_charges(car), Some(9));
+        assert!(w.battery(cell).is_none());
 
         // Place on floor at EAST (2,1). Open tile at (3,1), wall at (4,1).
         assert!(matches!(w.drop_item(car, 1, EAST), Outcome::Dropped(_)));
@@ -442,14 +525,12 @@ mod tests {
         let step = w.drive_rc_car(car, Direction::East).unwrap();
         assert_eq!(step.moved_to, Some(FAR));
         assert!(!step.impact);
-        assert!(step.detonated.is_empty());
         assert_eq!(w.instance(car).unwrap().position, Some(FAR));
 
         let hit = w.drive_rc_car(car, Direction::East).unwrap();
         assert_eq!(hit.moved_to, None);
         assert!(hit.impact);
-        assert_eq!(hit.detonated, vec![bomb]);
-        assert!(w.rc_car_payload(car).is_empty());
+        assert_eq!(w.rc_car_payload(car), vec![bomb]);
     }
 
     /// Verify radio channel and RC car payload survive snapshot save/restore,
@@ -483,6 +564,11 @@ mod tests {
         let ctrl = give(&mut rt, "radiocontrol");
         let cell = give(&mut rt, "light_minus_battery_cell");
         rt.set_initial_charge(cell, 10).unwrap();
+        // Each running car holds a cell, and so does the control's signal.
+        for _ in 0..2 {
+            let spare = give(&mut rt, "light_minus_battery_cell");
+            rt.set_initial_charge(spare, 10).unwrap();
+        }
         let car_carried = give(&mut rt, "radio_car");
         let car_ground = give(&mut rt, "radio_car");
         let lantern_mod = give(&mut rt, "radio_mod");

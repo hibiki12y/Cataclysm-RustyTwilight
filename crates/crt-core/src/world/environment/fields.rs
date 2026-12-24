@@ -2,6 +2,7 @@
 //! door prevents spread, and a fire must find flammable fuel to ignite.
 
 mod fire;
+pub(in crate::world) use fire::roll_remainder;
 mod kinds;
 pub(in crate::world::environment) use kinds::Clock;
 mod spill;

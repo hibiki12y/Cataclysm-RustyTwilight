@@ -9,6 +9,7 @@ pub use growth::{GrowableStat, StatGrowth, DEFAULT_XP_COEFF};
 pub(crate) use ledger::{Ledger, MoodRules};
 pub use ledger::{MoraleGain, MoraleSource, MoraleSubject};
 pub(crate) use play::PetPlayMorale;
+pub(crate) use rust::Rust;
 pub use rust::{rust_rate, SkillRust};
 pub(crate) use taste::FungicideMorale;
 
@@ -35,6 +36,9 @@ pub struct Training {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) rust_mode: Option<SkillRust>,
+    /// The turn of the last practice of each skill, while skills rust.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    practiced: BTreeMap<String, u64>,
     /// BN's per-skill switch applies to practice, including spell study.
     /// A teacher can still grant exercise directly via SkillLevel::train.
     #[serde(
@@ -192,6 +196,7 @@ impl Training {
             practice: BTreeMap::new(),
             recovery: BTreeMap::new(),
             rust_mode: None,
+            practiced: BTreeMap::new(),
             disabled_training: BTreeSet::new(),
             stats: profile.stats,
             stat_growth: None,
@@ -427,6 +432,12 @@ impl Training {
             "invalid skill rust mode"
         );
         let rusts = self.rust_mode.is_some();
+        ensure!(
+            (rusts || self.practiced.is_empty())
+                && self.practiced.len() <= 4096
+                && self.practiced.keys().all(|id| self.skills.contains_key(id)),
+            "invalid practice times"
+        );
         let drops = self.rust_mode.is_some_and(SkillRust::drops_levels);
         // Promotions are irreversible unless optional skill rust drops levels.
         // A rusted skill records its peak in `recovery` for 2x recovery XP.

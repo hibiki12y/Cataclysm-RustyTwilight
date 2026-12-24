@@ -20,7 +20,7 @@ pub struct RangedWeaponState {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Load {
+pub(in crate::world) struct Load {
     pub(super) ammo: Item,
     pub(super) rounds: u16,
 }

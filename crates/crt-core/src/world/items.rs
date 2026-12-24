@@ -11,6 +11,7 @@ mod blast_tests;
 pub(in crate::world) mod cash;
 pub(in crate::world) use cash::Payment;
 mod clothing_mods;
+pub use clothing_mods::{ModOutcome, ModReport, SewOffer};
 mod combat_tools;
 mod commerce;
 mod crafting;
@@ -24,17 +25,21 @@ mod durability;
 mod fire;
 pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
 mod firing;
+pub(in crate::world) use firing::AUX_MODE_PREFIX;
 mod fish_traps;
 mod flaming;
 mod food;
 mod found;
 mod gas_mask;
+mod gear_denial;
 mod haul;
 mod holsters;
+pub use holsters::SewSpec;
 mod liquids;
 mod loot;
 pub(in crate::world) use loot::{LootRule, Room};
 mod marks;
+pub use marks::item_letter_allowed;
 pub(in crate::world) mod modifications;
 mod native;
 pub(in crate::world) use native::split_wear;
@@ -74,9 +79,15 @@ pub use crafting::{Breakage, BrokenPart, PartFate};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
+pub use gear_denial::GearDenial;
 pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
+
+/// BN keeps the fuel of a station in its tank and pumps, sealed or not.
+pub(crate) fn stores_fuel(terrain: &str) -> bool {
+    matches!(terrain, "t_gas_tank" | "t_gas_pump" | "t_diesel_pump")
+}
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub(super) use native::{inherited, serving_poison};
 pub use native::{Marks, TaintTags};
@@ -86,10 +97,8 @@ pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub(in crate::world) use uses::SurfaceMarks;
-pub use uses::{
-    HeatReport, Heater, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport, HEAT_MOVES,
-    THAW_MOVES,
-};
+pub use uses::CAMERA_WIPE_SLOT;
+pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
@@ -686,9 +695,13 @@ impl World<'_> {
     /// terrain and quantity checks as other ground stacks.
     pub(super) fn place_ground_stack(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
         ensure!(count > 0, "empty item stack at {pos:?}");
+        let catalog = self.map.catalog();
+        let liquid = catalog.definition_for_item(item).is_some_and(|d| d.liquid);
         ensure!(
             self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
-                && (cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))),
+                && (cell.terrain.cost > 0
+                    || has_flag(cell, "PLACE_ITEM")
+                    || liquid && stores_fuel(&cell.terrain.id))),
             "invalid item position {pos:?}"
         );
         match item {
@@ -1031,10 +1044,6 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn raw_pack_charges(&self, id: u64) -> Option<u16> {
-        self.items.portions.get(&id).copied()
-    }
-
     pub(super) fn set_pack_charges(&mut self, id: u64, charges: u16) {
         self.items.isolate(id);
         self.items.portions.insert(id, charges);
@@ -1197,6 +1206,9 @@ impl World<'_> {
             }
             return Ok(250);
         }
+        if self.cuffs_locked() == Some(id) {
+            return Err(Outcome::HandsBusy);
+        }
         if self.weapon_instance() == Some(id) {
             return Ok(0);
         }
@@ -1228,6 +1240,9 @@ impl World<'_> {
         count: u16,
         position: Point,
     ) -> Outcome {
+        if self.cuffs_locked() == Some(id) {
+            return Outcome::HandsBusy;
+        }
         let worn = self.worn_armor_ids().any(|it| it == id);
         // BN item::on_takeoff switches a part off while the survivor still has
         // it. A worn garment is one item, so placing it cannot fail after this.
@@ -1336,6 +1351,13 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
+        // Cuffs on the wrists stay, and nothing else can be taken in hand.
+        if self
+            .cuffs_locked()
+            .is_some_and(|cuffs| cuffs == id || self.weapon_stats(kind).is_some())
+        {
+            return Outcome::HandsBusy;
+        }
         if !item.equipped
             && (self.mutation_blocks_gear(kind)
                 || self.filter_limit_reached(kind)
@@ -1523,7 +1545,11 @@ impl World<'_> {
                 return Some(stats);
             }
         }
-        if self.implant_weapon() == Some(item) {
+        // A riot robot puts its cuffs into the hands, where every rule of a
+        // wielded thing needs numbers for them.
+        if self.implant_weapon() == Some(item)
+            || self.weapon() == Some(item) && self.item_id(item) == "e_handcuffs"
+        {
             let def = self.item_definition(item)?;
             return WeaponStats::melee(def, def.weight_mg <= 0 || def.volume_ml <= 0).ok();
         }
@@ -1677,10 +1703,10 @@ impl World<'_> {
                     self.armor_stats(item)?
                         .covers(crate::BodyPart::Torso)
                         .then_some(())?;
-                    Some(
-                        self.armor_profile(item)?
-                            .resistance(crate::DamageType::Bash, self.armor_damage(id)?),
-                    )
+                    let bash = self
+                        .armor_profile(item)?
+                        .resistance(crate::DamageType::Bash, self.armor_damage(id)?);
+                    Some(self.modded_resistance(id, crate::DamageType::Bash, bash))
                 })
                 .fold(0, u16::saturating_add);
         }

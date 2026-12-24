@@ -68,6 +68,13 @@ impl View {
                 .text("  경보가 울립니다!", "  An alarm goes off!");
             return Some(self.paint(DANGER, fit_name(text, cols.into())));
         }
+        let start = session.action_start();
+        if let Some(name) = session.mission.world.vanished_vehicle_since(start) {
+            let ko = format!("  당신의 {name} 이(가) 사라졌습니다.");
+            let en = format!("  Your {name} winks out of existence.");
+            let text = self.language.text(&ko, &en);
+            return Some(self.paint(DANGER, fit_name(text, cols.into())));
+        }
         let report = session.mission.world.timed_event_report()?;
         if report.second * u64::from(MOVES_PER_TURN) <= session.action_start() {
             return None;

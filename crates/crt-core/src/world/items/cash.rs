@@ -1,13 +1,11 @@
-//! Bank account, carried cash cards, money bundles and gas pump payment state.
+//! Bank account, carried cash cards and money bundles.
 //! Stored on `Items` and omitted from checkpoints while every value is default.
-
-use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Item, World};
-use crate::{gates, Point};
+use crate::gates;
 
 pub(in crate::world) const CASH_CARD_ID: &str = "cash_card";
 pub(in crate::world) const MONEY_BUNDLE_ID: &str = "money_bundle";
@@ -22,95 +20,18 @@ fn is_zero_i64(value: &i64) -> bool {
     *value == 0
 }
 
-fn is_zero_u32(value: &u32) -> bool {
-    *value == 0
-}
-
-fn pump_key(pos: Point) -> String {
-    format!("{},{}", pos.x, pos.y)
-}
-
-fn valid_pump_key(key: &str) -> bool {
-    let Some((x, y)) = key.split_once(',') else {
-        return false;
-    };
-    !x.is_empty() && !y.is_empty() && x.parse::<u16>().is_ok() && y.parse::<u16>().is_ok()
-}
-
-/// Fuel accounting for a single gas pump square.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub(in crate::world) struct PumpState {
-    /// Unsold fuel left in the pump tank, in liquid charges (ml).
-    #[serde(skip_serializing_if = "is_zero_u32")]
-    pub(in crate::world) available: u32,
-    /// Fuel already paid for at this pump and waiting to be dispensed (ml).
-    #[serde(skip_serializing_if = "is_zero_u32")]
-    pub(in crate::world) paid: u32,
-}
-
-impl PumpState {
-    pub(in crate::world) fn is_empty(self) -> bool {
-        self.available == 0 && self.paid == 0
-    }
-}
-
-/// Saved payment state for ATMs and gas pumps.
+/// Saved payment state.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(in crate::world) struct Payment {
     /// Bank account balance in cents. Negative values represent debt, as in BN.
     #[serde(skip_serializing_if = "is_zero_i64")]
     pub(in crate::world) bank_cents: i64,
-    /// Per-zone pump state keyed by `"x,y"`.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub(in crate::world) pumps: BTreeMap<String, BTreeMap<String, PumpState>>,
 }
 
 impl Payment {
     pub(in crate::world) fn is_empty(&self) -> bool {
-        self.bank_cents == 0 && self.pumps.values().all(BTreeMap::is_empty)
-    }
-
-    pub(in crate::world) fn validate(&self) -> Result<()> {
-        for (zone, pumps) in &self.pumps {
-            ensure!(
-                !zone.trim().is_empty() && !pumps.is_empty(),
-                "invalid payment zone"
-            );
-            for (key, state) in pumps {
-                ensure!(
-                    valid_pump_key(key) && !state.is_empty(),
-                    "invalid gas pump record"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    pub(in crate::world) fn pump(&self, zone: &str, pos: Point) -> PumpState {
-        self.pumps
-            .get(zone)
-            .and_then(|pumps| pumps.get(&pump_key(pos)))
-            .copied()
-            .unwrap_or_default()
-    }
-
-    pub(in crate::world) fn set_pump(&mut self, zone: &str, pos: Point, state: PumpState) {
-        let key = pump_key(pos);
-        if state.is_empty() {
-            if let Some(pumps) = self.pumps.get_mut(zone) {
-                pumps.remove(&key);
-                if pumps.is_empty() {
-                    self.pumps.remove(zone);
-                }
-            }
-        } else {
-            self.pumps
-                .entry(zone.to_owned())
-                .or_default()
-                .insert(key, state);
-        }
+        self.bank_cents == 0
     }
 }
 
@@ -131,7 +52,6 @@ impl World<'_> {
             self.in_wave(gates::W_PAYMENT),
             "payment state requires wave rules"
         );
-        payment.validate()?;
         self.items.payment = payment.clone();
         Ok(())
     }
@@ -149,15 +69,6 @@ impl World<'_> {
         );
         self.items.payment.bank_cents = cents;
         Ok(())
-    }
-
-    pub(in crate::world) fn pump_state(&self, pos: Point) -> PumpState {
-        self.items.payment.pump(self.active_zone(), pos)
-    }
-
-    pub(in crate::world) fn set_pump_state(&mut self, pos: Point, state: PumpState) {
-        let zone = self.active_zone().to_owned();
-        self.items.payment.set_pump(&zone, pos, state);
     }
 
     /// Carried cash cards in debit order: wielded card first, then lowest

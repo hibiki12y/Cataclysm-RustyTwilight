@@ -125,6 +125,10 @@ fn list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             if view.hand_only {
                 detail.push(lang.text("수동", "manual").into());
             }
+            if world.turret_auto_fire(view.at) {
+                // Early, so that a narrow screen keeps it.
+                detail.insert(1, lang.text("자동 사격", "auto").into());
+            }
             let id = turret_row(view.at);
             if menu.row == Some(id) || menu.row.is_none() && list.rows.is_empty() {
                 chosen = Some(view.clone());
@@ -157,6 +161,9 @@ fn list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         }
         if view.liquids.len() > 1 {
             list.action('f', lang.text("액체", "Liquid"));
+        }
+        if world.auto_turrets_enabled() && !view.hand_only {
+            list.action('t', lang.text("자동 사격", "Auto fire"));
         }
     }
     list
@@ -214,6 +221,7 @@ fn choose(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 'u' => world.unload_turret(at),
                 'm' => world.cycle_turret_mode(at),
                 'f' => world.cycle_turret_liquid(at),
+                't' => world.set_turret_auto_fire(at, !world.turret_auto_fire(at)),
                 _ => bail!("no such action"),
             }
             .map_err(refused)?;
@@ -248,6 +256,12 @@ fn tell_setting(session: &mut Session, at: TurretRef, key: char) {
                 view.mode,
                 view.shots
             ),
+            't' if game.world.turret_auto_fire(at) => lang
+                .text("포탑이 스스로 사격합니다.", "The turret fires on its own.")
+                .to_owned(),
+            't' => lang
+                .text("포탑의 자동 사격을 껐습니다.", "Auto fire is off.")
+                .to_owned(),
             _ => format!("{}: {ammo}", lang.text("액체", "Liquid")),
         }
     });

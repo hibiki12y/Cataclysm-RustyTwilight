@@ -687,6 +687,8 @@ pub(crate) struct Checkpoint {
     pub(crate) quest_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sleeping: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    alarm_menu: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) character: Option<crt_core::character::CharacterOptions>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1815,6 +1817,13 @@ pub fn restore_authorized<'a>(
     );
     session.guide_stair = saved.guide_stair;
     session.sleeping = saved.sleeping;
+    ensure!(
+        !saved.alarm_menu
+            || session.mode == Mode::Rest
+                && crate::controls::alarm::offered(&session.mission.world),
+        "invalid alarm menu"
+    );
+    session.alarm_menu = saved.alarm_menu;
     if let Some(menu) = list {
         session.restore_panel(menu)?;
     }
@@ -1831,6 +1840,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
         sleeping: session.sleeping,
+        alarm_menu: session.alarm_menu,
         character: session
             .initial
             .campaign

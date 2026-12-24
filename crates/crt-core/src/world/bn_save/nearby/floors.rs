@@ -380,6 +380,7 @@ impl BnSave {
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.change_zone(&id, Some(other), None)?;
+                w.resume_fish_traps(&area.fish_traps);
                 w.check_new_objects(w.items.last_id)?;
                 w.place_bn_residents(&area.actors.residents, self.missions.as_ref())?;
                 w.check_new_objects(w.items.last_id)?;
@@ -389,13 +390,20 @@ impl BnSave {
         if w.active_zone() != "valley" {
             w.change_zone("valley", None, None)?;
         }
+        w.resume_fish_traps(&start.fish_traps);
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;
         if let Some(seats) = &mut boarding {
             seats.renumber(&moved);
         }
+        let autopilots: Vec<_> = links
+            .iter()
+            .zip(&fleet)
+            .filter_map(|((_, r), v)| Some((v.id, r.engine_on, r.autopilot?)))
+            .collect();
         w.import_bn_fleet(fleet, boarding.as_ref())?;
+        w.import_bn_autopilots(&autopilots)?;
         w.import_grid_entries();
         let cooled = !coolers.is_empty();
         w.switch_on_grid_coolers(coolers);

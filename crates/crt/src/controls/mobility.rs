@@ -378,6 +378,8 @@ impl Session<'_> {
                 winch: None,
                 reclaimed: None,
                 takedown: None,
+                news: None,
+                unsated: false,
             });
         }
         if world.hp() == 0 {

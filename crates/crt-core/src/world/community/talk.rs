@@ -23,10 +23,10 @@ use std::{
 
 mod conditions;
 mod effects;
+mod given;
 mod papers;
 mod progress;
-pub(in crate::world) use progress::SourceMissions;
-pub use progress::{dialogue_mission_gaps, SourceMission};
+pub use progress::dialogue_mission_gaps;
 mod risk;
 mod topics;
 mod variables;
@@ -76,6 +76,9 @@ pub(super) struct Talk {
     traits: BTreeSet<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hostile: bool,
+    /// Missions that a reply gave.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    given: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1433,22 +1436,38 @@ impl<'d> World<'d> {
         };
         self.apply_outcome(id, out, item.as_deref(), report)?;
         self.core_dialogue_callback(&out.next);
+        let redirect = self.lua_redirect(id, &out.next);
+        let next = redirect.as_deref().unwrap_or(&out.next);
         let mut busy = chance.is_some() || out.acts();
-        let parting = self.parting_words(id, &out.next, item.as_deref());
+        let parting = self.parting_words(id, next, item.as_deref());
         if self.turn_hostile(id) {
             // Nobody trades with an enemy, and the next topic never comes up.
             let step = report.talk.get_or_insert_with(TalkStep::default);
             (step.menu, step.parting) = (None, parting);
             return Ok(busy);
         }
-        if out.next == "TALK_TRAIN" {
+        if next == "TALK_TRAIN" {
             // The lessons have a screen of their own. The topic stays open.
             report.talk.get_or_insert_with(TalkStep::default).menu = Some(TalkMenu::Train);
         } else {
-            self.follow_topic(id, &out.next, item);
+            self.follow_topic(id, next, item);
         }
         busy |= self.run_openers(id, report)?;
         Ok(busy)
+    }
+
+    /// The topic that a Lua mod answers with instead, if it is one to go to.
+    fn lua_redirect(&mut self, _id: u32, _next: &str) -> Option<String> {
+        #[cfg(feature = "lua")]
+        if let Some(topic) = self.lua_dialogue_next(_id, _next) {
+            let data = self.community.as_ref()?.data.clone();
+            if matches!(topic.as_str(), DONE | BACK | "TALK_TRAIN") || known(&data.0.topics, &topic)
+            {
+                return Some(topic);
+            }
+            self.lua_dialogue_unknown(&topic);
+        }
+        None
     }
 
     /// CRT books a false report and its payment in one step. Both end the

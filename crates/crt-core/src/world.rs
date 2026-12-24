@@ -41,11 +41,13 @@ mod injuries;
 pub use injuries::CareReport;
 mod instruments;
 mod items;
-pub use items::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
+pub use items::Inscription;
 mod lifecycle;
 mod loot_zones;
 #[cfg(feature = "lua")]
 mod lua;
+#[cfg(feature = "lua")]
+use lua::ask_evolve as lua_creature_evolve;
 #[cfg(not(feature = "lua"))]
 #[path = "world/lua/creature.rs"]
 mod lua_creature;
@@ -58,6 +60,7 @@ mod mounts;
 mod movement;
 mod mutations;
 mod needs;
+mod news;
 mod option_rules;
 mod parasites;
 mod perks;
@@ -503,6 +506,10 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// See [`World::take_news`].
+    news: Vec<news::WorldNews>,
+    /// Hits that can still split a slimespring off, see [`World::split_slimes`].
+    slime_hits: Vec<u16>,
     /// See [`World::rising`].
     rising: Option<lifecycle::Rising>,
     /// See [`World::faded_items`].
@@ -624,6 +631,8 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            news: Vec::new(),
+            slime_hits: Vec::new(),
             rising: None,
             faded: Vec::new(),
         })
@@ -869,7 +878,16 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
-        let outcome = self.apply_action(action, true);
+        let outcome = match action {
+            // The keys of a remote control go to its car, not to a held one.
+            Action::Step(dir)
+                if self.vehicle_grab().is_some() && self.rc_controller().is_none() =>
+            {
+                self.grabbed_step(dir)
+            }
+            _ => self.apply_action(action, true),
+        };
+        self.settle_vehicle_grab();
         self.minirose_dead_mans_switch();
         outcome
     }
@@ -913,6 +931,12 @@ impl<'a> World<'a> {
         let result = match action {
             Action::Step(_) | Action::Hurl { .. } if self.knocked_down() => {
                 self.try_stand();
+                Outcome::Waited
+            }
+            // BN's movement keys drive the car under remote control.
+            Action::Step(direction) if self.rc_controller().is_some() => {
+                cost = self.drive_controlled_car(direction);
+                silent = true;
                 Outcome::Waited
             }
             _ if struggle => {
@@ -1232,6 +1256,7 @@ impl<'a> World<'a> {
         let elapsed = movement::elapsed_at_speed(cost, speed);
         if explicit_wait && action == Action::Wait && !struggle {
             self.search_traps();
+            self.beat_out_flames();
             let now = self.elapsed_moves;
             self.trigger_buffs(
                 crate::catalog::BuffEvent::Pause,
@@ -1267,6 +1292,7 @@ impl<'a> World<'a> {
         load: Load,
         reach: bool,
     ) {
+        let elapsed = self.thaw(elapsed);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);
         self.tend_fuses();
@@ -1295,6 +1321,7 @@ impl<'a> World<'a> {
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);
+        self.recharge_from_ups(turns);
         self.advance_mutation_powers(start);
         #[cfg(feature = "lua")]
         self.lua_item_ticks(turns);
@@ -1325,6 +1352,7 @@ impl<'a> World<'a> {
         self.retire_buffs();
         self.use_oxygen(turns);
         self.advance_environment(start);
+        self.advance_ablaze(start);
         self.retire_combat_conditions();
         self.advance_lifecycle(start, false);
         self.advance_hordes(start);
@@ -1361,6 +1389,8 @@ impl<'a> World<'a> {
         // After everything that can still kill a resident in this step.
         self.settle_residents();
         self.observe();
+        #[cfg(feature = "lua")]
+        self.lua_sync_mutations();
         // A normal action also pays for the interruption. Explicit waits
         // already account for world time, and work stops at the symptom.
         let fall_delay = self.take_mount_fall_delay();

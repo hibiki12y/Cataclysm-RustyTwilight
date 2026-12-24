@@ -722,6 +722,7 @@ impl<'a> World<'a> {
 
     /// BN `delete_signage`, for every furniture that is taken apart.
     fn erase_sign(&mut self, spot: &Spot) {
+        self.forget_sign(&spot.zone, spot.at);
         let (map, site) = self.floor_parts(&spot.zone).expect("visited floor");
         if map.erase_sign(spot.at) {
             site.erased.insert(index(map, spot.at));

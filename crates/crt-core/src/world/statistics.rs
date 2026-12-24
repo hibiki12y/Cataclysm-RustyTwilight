@@ -32,11 +32,18 @@ impl World<'_> {
             // a dead survivor.
             Happening::Hurt { amount } if amount == 0 || self.hp == 0 => {}
             Happening::Healed { amount } if amount == 0 || self.hp == 0 => {}
-            event => self
-                .features
-                .statistics
-                .get_or_insert_with(Default::default)
-                .add(event, 1),
+            event => {
+                // As BN, only the goals that watch what changes are checked.
+                let goals = self.in_wave(gates::MISC_STATISTICS_GOALS);
+                let before = goals.then(|| self.features.statistics.clone().unwrap_or_default());
+                self.features
+                    .statistics
+                    .get_or_insert_with(Default::default)
+                    .add(event.clone(), 1);
+                if let Some(before) = before {
+                    self.evaluate_achievements(&before, &event);
+                }
+            }
         }
     }
 

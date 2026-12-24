@@ -1,8 +1,8 @@
 //! The list of a whole conversation, played as a client plays it, with the
 //! residents of the data.
 use crt_core::{
-    community::{NpcAction, TalkReply, TalkTrial},
-    Direction, Survivor, Wave,
+    community::{NpcAction, QuestStatus, TalkReply, TalkTrial},
+    Action, Direction, Survivor, Wave,
 };
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
@@ -616,4 +616,56 @@ fn story() -> (Session<'static>, u32) {
     say(&mut game, "What's your story?");
     say(&mut game, "is there a story there?");
     (game, id)
+}
+
+/// The mercenary of the Hub offers the gold job in the middle of the talk (BN
+/// `add_mission`), which is no job of its own chain. A save and a load keep
+/// it, and it is reported in a later talk for the coins.
+#[test]
+fn a_reply_that_gives_a_mission_starts_and_ends_it() {
+    let (mut game, id) = talk_with("robofac_merc_1");
+    for text in [
+        "Who are you?",
+        "I guess that makes two of us.",
+        "Alright.",
+        "Anything on your mind?",
+        "I guess I could help with that…",
+    ] {
+        say(&mut game, text);
+    }
+    let mut game = reload(&game);
+    say(&mut game, "We have a deal then.");
+    let job = |game: &Session| {
+        let npc = game.mission.world.npc(id).unwrap();
+        let job = npc.quest.clone().unwrap();
+        (job.id, job.status)
+    };
+    let gold = "MISSION_ROBOFAC_MERC_1_GOLD".to_owned();
+    assert_eq!(job(&game), (gold.clone(), QuestStatus::Active));
+    let mut game = reload(&game);
+    assert_eq!(job(&game), (gold.clone(), QuestStatus::Active));
+
+    let kind = checkout().0.item_kind("gold_small").unwrap();
+    let world = &mut game.mission.world;
+    let at = world.player();
+    let beside = Direction::ALL.into_iter().filter_map(|d| at.neighbor(d));
+    let mut beside = beside.filter(|&p| world.npc_at(p).is_none());
+    let pos = beside
+        .find(|&p| world.clone().place_item(p, kind, 200).is_ok())
+        .unwrap();
+    world.place_item(pos, kind, 200).unwrap();
+    let stack = world.instances().find(|i| i.kind == kind).unwrap().id;
+    world.apply(Action::Pickup(stack));
+    open(&mut game, id);
+    say(&mut game, "Yup!  Here it is!");
+    say(&mut game, "Glad to help.");
+    assert_eq!(job(&game), (gold.clone(), QuestStatus::Completed));
+    let coin = checkout().0.item_kind("RobofacCoin").unwrap();
+    let coins = |game: &Session| {
+        let held = game.mission.world.instances();
+        held.filter(|i| i.kind == coin)
+            .map(|i| u32::from(i.count))
+            .sum::<u32>()
+    };
+    assert_eq!(coins(&game), 8, "the reward of the data");
 }

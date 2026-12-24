@@ -130,6 +130,12 @@ impl World<'_> {
         if !hit {
             return false;
         }
+        if self.uncanny_evade(now) {
+            let mut report = report.take().expect("report");
+            report.result = HitResult::Dodge;
+            self.combat_state().record(report);
+            return false;
+        }
         let [low, high] = attack.scale;
         let multiplier = low + (high - low) * self.combat_state().rolls.uniform();
         let part = self.contact_part(&attack.parts);

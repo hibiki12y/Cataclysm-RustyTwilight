@@ -1,7 +1,8 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
-mod achievements;
+pub(crate) mod achievements;
 pub(crate) mod actions;
+mod alarm;
 pub(crate) mod body;
 pub(crate) mod butchery;
 mod campaign;
@@ -22,6 +23,8 @@ mod hands;
 mod held;
 mod homestead;
 pub(crate) use homestead::takedown_block_text;
+pub(crate) mod gear;
+pub(crate) mod gear_sewing;
 mod inventory;
 mod items;
 pub(crate) mod layers;
@@ -34,9 +37,9 @@ mod mobility;
 pub(crate) mod names;
 mod natural;
 mod needs;
+pub(crate) mod news;
 pub(crate) mod notices;
 pub(crate) mod panels;
-mod pickup_rules;
 mod powers;
 mod preview;
 pub(crate) mod question;
@@ -57,6 +60,7 @@ mod tactics;
 mod tests;
 pub(crate) mod toolmods;
 pub(crate) mod transfer;
+pub(crate) mod translocator;
 mod traps;
 mod treatment;
 pub(crate) mod unfinished;

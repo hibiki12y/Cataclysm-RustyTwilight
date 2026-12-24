@@ -65,10 +65,35 @@ impl World<'_> {
         traps.set.insert(id, trap);
     }
 
+    /// The traps that a BN save had set on the floor of this map: the square
+    /// and the seconds since then.
+    pub(in crate::world) fn resume_fish_traps(&mut self, saved: &[(Point, i64)]) {
+        if !self.in_wave(gates::ANIMAL_FISHING) {
+            return;
+        }
+        for &(position, age) in saved {
+            let set = self.features.fish_traps.as_ref();
+            // One record takes one trap with bait that waits for none yet.
+            let found = self.items.batches().find_map(|(first, batch)| {
+                if batch.position != Some(position) || !self.is_fish_trap(batch.kind) {
+                    return None;
+                }
+                (first..first + u64::from(batch.units())).find(|&id| {
+                    !set.is_some_and(|traps| traps.set.contains_key(&id))
+                        && self
+                            .floor_tool(self.active_zone(), id, position)
+                            .is_some_and(|(_, bait)| bait > 0)
+                })
+            });
+            if let Some(id) = found {
+                self.resume_fish_trap(id, position, age);
+            }
+        }
+    }
+
     /// Go on with a trap that a BN save had set `age` seconds ago, on the floor
-    /// of this map. For the import of running tools.
-    #[allow(dead_code)] // Until that import calls it.
-    pub(in crate::world) fn resume_fish_trap(&mut self, id: u64, position: Point, age: i64) {
+    /// of this map.
+    fn resume_fish_trap(&mut self, id: u64, position: Point, age: i64) {
         let zone = self.active_zone().to_owned();
         self.set_fish_trap(id, position);
         let due = self.elapsed_moves.saturating_add(wait_left(age));
@@ -217,3 +242,7 @@ mod tests {
         assert_eq!(wait_left(i64::MIN), 1_080_100);
     }
 }
+
+#[cfg(test)]
+#[path = "traps/import_tests.rs"]
+mod import_tests;

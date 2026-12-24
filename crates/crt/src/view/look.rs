@@ -483,11 +483,12 @@ impl<'w, 'a> Look<'w, 'a> {
             ));
         }
         let annotated = world.annotated_map();
-        if let Some(sign) = annotated.and_then(|map| map.sign_at(at)) {
+        let written = world.written_sign(at).map(str::to_owned);
+        if let Some(text) = written.or_else(|| Some(annotated?.sign_at(at)?.read(None))) {
             let text = if world.illiterate() {
                 "???".to_owned()
             } else {
-                sign.read(None)
+                text
             };
             lines.push((2, vec![tr("표지판", "Sign:"), text.clone()], text));
         }
@@ -507,6 +508,17 @@ impl<'w, 'a> Look<'w, 'a> {
         if let Some(trap) = self.gaze.known_trap(at) {
             let name = self.view.language.trap_name(trap).to_owned();
             lines.push((3, vec![tr("함정", "Trap"), name.clone()], name));
+        }
+        // What the survivor wrote and painted there.
+        if let Some(mark) = world.tile_mark(at) {
+            if let Some(paint) = &mark.paint {
+                let text = format!("{}: {paint}", tr("칠", "Paint"));
+                lines.push((4, vec![text.clone()], text));
+            }
+            if let Some(writing) = &mark.text {
+                let head = tr("쓴 글", "Written:");
+                lines.push((7, vec![head, writing.clone()], writing.clone()));
+            }
         }
         if let Some(writing) = annotated.and_then(|map| map.graffiti_at(at)) {
             // BN swaps the two words, and so does this.

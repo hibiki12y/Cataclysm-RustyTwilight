@@ -1,0 +1,750 @@
+//! The uses of the carried tools that ask for more than Enter: mops, markers,
+//! paint, ladders, radio mods, remote controls, RC cars, canister grenades and
+//! electronic handcuffs. They share the list and the panel of the use menu.
+//!
+//! A row of a further page holds everything that its choice needs, so a replay
+//! can decide from the row alone: the kind of page, the colour, the tool and
+//! the square or the other item.
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{character::RadioChannel, DoseNote, Inscription, ItemUse, Point, World};
+
+use super::{
+    panels::{After, Deed, Said, Step},
+    uses::PANEL,
+    PanelMenu, Session,
+};
+use crate::{
+    messages::Message,
+    view::{
+        marks::Tone,
+        panels::{ListPanel, PanelRow},
+        uses::note_words,
+        Language,
+    },
+};
+
+/// Fields of a row, from the top: 4 bits of page, 4 of colour, 24 of tool and
+/// 32 of square or item. Rows of the first page are below `1 << 60`.
+const PAGE_SHIFT: u64 = 60;
+const COLOR_SHIFT: u64 = 56;
+const TOOL_SHIFT: u64 = 32;
+const TOOL_LIMIT: u64 = 1 << 24;
+const PAYLOAD_LIMIT: u64 = 1 << 32;
+/// BN `string_input_popup` of an inscription.
+const TEXT_LIMIT: usize = 128;
+
+/// Colours that a painting tool offers.
+const COLORS: &[(&str, &str)] = &[
+    ("red", "빨강"),
+    ("orange", "주황"),
+    ("yellow", "노랑"),
+    ("green", "초록"),
+    ("blue", "파랑"),
+    ("black", "검정"),
+    ("white", "하양"),
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Page {
+    /// Writing on a square.
+    Ink,
+    /// What to put on a square with a painting tool.
+    Paint,
+    /// The items that a marker can write on.
+    Items,
+    /// The items that a radio mod fits.
+    Mods,
+    /// The RC cars that a remote control can take.
+    Cars,
+    /// The items that go onto an RC car.
+    Load,
+}
+
+const PAGES: [Page; 6] = [
+    Page::Ink,
+    Page::Paint,
+    Page::Items,
+    Page::Mods,
+    Page::Cars,
+    Page::Load,
+];
+
+#[derive(Clone, Copy)]
+struct Key {
+    page: Page,
+    color: u64,
+    tool: u64,
+    payload: u64,
+}
+
+impl Key {
+    fn new(page: Page, tool: u64, payload: u64) -> Option<Self> {
+        (tool < TOOL_LIMIT && payload < PAYLOAD_LIMIT).then_some(Self {
+            page,
+            color: 0,
+            tool,
+            payload,
+        })
+    }
+
+    fn row(self) -> u64 {
+        let page = PAGES.iter().position(|&p| p == self.page).unwrap_or(0) as u64 + 1;
+        page << PAGE_SHIFT | self.color << COLOR_SHIFT | self.tool << TOOL_SHIFT | self.payload
+    }
+
+    fn read(row: u64) -> Option<Self> {
+        let page = usize::try_from(row >> PAGE_SHIFT).ok()?.checked_sub(1)?;
+        Some(Self {
+            page: *PAGES.get(page)?,
+            color: row >> COLOR_SHIFT & 0xf,
+            tool: row >> TOOL_SHIFT & (TOOL_LIMIT - 1),
+            payload: row & (PAYLOAD_LIMIT - 1),
+        })
+    }
+}
+
+fn packed(at: Point) -> u64 {
+    u64::from(at.x) << 16 | u64::from(at.y)
+}
+
+fn square(payload: u64) -> Point {
+    Point {
+        x: (payload >> 16) as u16,
+        y: payload as u16,
+    }
+}
+
+/// The actions of BN that this file answers.
+const OWN: &[&str] = &[
+    "MOP",
+    "inscribe",
+    "paint_stuff",
+    "LADDER",
+    "RADIO_MOD",
+    "RADIOCONTROL",
+    "RADIOCAR",
+    "RADIOCARON",
+    "countdown",
+    "EHANDCUFFS",
+];
+
+fn refused<T>(ko: &str, en: &str) -> Result<T> {
+    Err(Said(Message::new(Tone::Warn, ko, en)).into())
+}
+
+fn good(game: &mut Session, ko: &str, en: &str) {
+    game.tell(Message::new(Tone::Good, ko, en));
+}
+
+fn name(world: &World, id: u64) -> String {
+    if let Some(label) = crate::view::names::label(world, id) {
+        return label;
+    }
+    let item = world.instance(id);
+    let def = item.and_then(|it| world.item_definition(it.kind));
+    def.map_or_else(|| "?".to_owned(), |def| def.name.clone())
+}
+
+/// Whether the row belongs here: a row of a further page, or a use of a tool
+/// that this file answers.
+pub(crate) fn owns(world: &World, row: u64, item: u64, slot: usize) -> bool {
+    row >> PAGE_SHIFT != 0
+        || world
+            .use_action(item, slot)
+            .is_some_and(|(_, action)| OWN.contains(&action.action.as_str()))
+}
+
+pub(crate) fn choose(
+    game: &mut Session,
+    row: u64,
+    item: u64,
+    slot: usize,
+    deed: &Deed,
+) -> Result<Step> {
+    if let Some(key) = Key::read(row) {
+        return on_page(game, key, deed);
+    }
+    let world = &game.mission.world;
+    let (_, action) = world.use_action(item, slot).context("no such item")?;
+    let action = action.action.clone();
+    let listed = world
+        .item_uses()
+        .iter()
+        .any(|it| it.item == item && it.slot == slot && it.denial.is_none());
+    ensure!(listed, "the item cannot be used now");
+    let player = world.player();
+    let page = |page, payload| {
+        Key::new(page, item, payload)
+            .map(|key| Step::Page(key.row()))
+            .context("too many items")
+    };
+    match (action.as_str(), deed) {
+        ("MOP", Deed::Act('.')) => mop(game, item),
+        ("inscribe" | "paint_stuff" | "LADDER", Deed::Act('.')) => {
+            Ok(Step::Square { from: player })
+        }
+        ("inscribe", Deed::Act('i')) => page(Page::Items, 0),
+        ("inscribe" | "paint_stuff" | "LADDER", &Deed::Square(at)) => {
+            if at.x.abs_diff(player.x) > 1 || at.y.abs_diff(player.y) > 1 {
+                return refused(
+                    "바로 옆 칸만 고를 수 있습니다.",
+                    "Choose a square next to you.",
+                );
+            }
+            match action.as_str() {
+                "inscribe" => page(Page::Ink, packed(at)),
+                "paint_stuff" if !world.paint_strips_only(item) => page(Page::Paint, packed(at)),
+                "paint_stuff" => paint(game, item, at, ""),
+                _ => ladder(game, item, at),
+            }
+        }
+        ("RADIO_MOD", Deed::Act('.')) => page(Page::Mods, 0),
+        ("RADIOCONTROL", Deed::Act('.')) => {
+            if world.rc_controller().is_some() {
+                game.mission.world.stop_rc_control()?;
+                good(
+                    game,
+                    "무선 자동차 조종을 그만둡니다.",
+                    "You stop controlling the RC car.",
+                );
+                return Ok(Step::Changed);
+            }
+            match world.active_rc_cars().as_slice() {
+                [] => refused(
+                    "가까운 바닥에 켜진 무선 자동차가 없습니다.",
+                    "No active RC cars on ground and in range.",
+                ),
+                &[car] => take_control(game, item, car),
+                _ => page(Page::Cars, 0),
+            }
+        }
+        ("RADIOCONTROL", Deed::Act(button @ ('1' | '2' | '3'))) => press(game, item, *button),
+        ("RADIOCAR", Deed::Act('.')) => {
+            if world.clone().turn_on_rc_car(item).is_err() {
+                return refused(
+                    "무선 자동차의 전지가 다 된 것 같습니다.",
+                    "The RC car's batteries seem to be dead.",
+                );
+            }
+            game.mission.world.turn_on_rc_car(item)?;
+            good(game, "무선 자동차를 켭니다.", "You turn on the RC car.");
+            Ok(Step::Changed)
+        }
+        ("RADIOCARON", Deed::Act('.')) => {
+            game.mission.world.turn_off_rc_car(item)?;
+            good(game, "무선 자동차를 끕니다.", "You turned off your RC car.");
+            Ok(Step::Changed)
+        }
+        ("RADIOCAR", Deed::Act('l')) => page(Page::Load, 0),
+        ("RADIOCAR", Deed::Act('u')) => {
+            let Some(&bomb) = world.rc_car_payload(item).first() else {
+                return refused("실린 것이 없습니다.", "Nothing is on the car.");
+            };
+            game.mission.world.disarm_rc_car(item, bomb)?;
+            good(
+                game,
+                "무선 자동차의 폭탄을 떼어 냅니다.",
+                "You disarmed your RC car.",
+            );
+            Ok(Step::Changed)
+        }
+        ("countdown", Deed::Act('.')) => {
+            let held = name(world, item);
+            game.mission.world.use_item_on(item, slot, None)?;
+            good(
+                game,
+                &format!("{held}의 안전핀을 뽑았습니다."),
+                &format!("You pull the pin on the {held}."),
+            );
+            Ok(Step::Changed)
+        }
+        ("EHANDCUFFS", Deed::Act('.')) => {
+            let locked = world.cuffs_state(item).is_some();
+            game.mission.world.use_item_on(item, slot, None)?;
+            let note = if locked {
+                DoseNote::CuffsClamped
+            } else {
+                DoseNote::CuffsDischarged
+            };
+            let words = |language| note_words(language, &game.mission.world, note);
+            let message = Message::new(Tone::Warn, &words(Language::Ko), &words(Language::En));
+            game.tell(message);
+            Ok(Step::Changed)
+        }
+        _ => bail!("no such action"),
+    }
+}
+
+fn mop(game: &mut Session, tool: u64) -> Result<Step> {
+    let mopped = game.mission.world.use_mop(tool)?;
+    if mopped == 0 {
+        return refused("닦을 것이 없습니다.", "There's nothing to mop there.");
+    }
+    good(game, "흘린 것을 닦아 냈습니다.", "You mop up the spill.");
+    Ok(Step::Changed)
+}
+
+fn ladder(game: &mut Session, tool: u64, at: Point) -> Result<Step> {
+    if game.mission.world.place_ladder(tool, at).is_err() {
+        return refused("거기에는 놓을 수 없습니다.", "Can't place it there.");
+    }
+    good(game, "사다리를 놓았습니다.", "You set down the ladder.");
+    Ok(Step::Then(After::Map))
+}
+
+fn paint(game: &mut Session, tool: u64, at: Point, color: &str) -> Result<Step> {
+    let world = &mut game.mission.world;
+    if color.is_empty() && !world.tile_mark(at).is_some_and(|mark| mark.paint.is_some()) {
+        return refused(
+            "거기에는 지울 칠이 없습니다.",
+            "There is no paint to remove there.",
+        );
+    }
+    world.paint_tile(tool, at, color)?;
+    if color.is_empty() {
+        good(game, "칠을 벗겨 냈습니다.", "You strip the paint.");
+    } else {
+        good(game, "바닥을 칠했습니다.", "You paint the floor.");
+    }
+    Ok(Step::Then(After::Map))
+}
+
+fn take_control(game: &mut Session, controller: u64, car: u64) -> Result<Step> {
+    let world = &mut game.mission.world;
+    if world.clone().take_rc_control(controller, car).is_err() {
+        return refused(
+            "조종기의 전지가 다 된 것 같습니다.",
+            "The remote control's batteries seem to be dead.",
+        );
+    }
+    world.take_rc_control(controller, car)?;
+    good(
+        game,
+        "무선 자동차를 조종합니다. 이동키가 자동차를 움직입니다.",
+        "You take control of the RC car. Movement keys drive it.",
+    );
+    Ok(Step::Then(After::Map))
+}
+
+fn press(game: &mut Session, controller: u64, button: char) -> Result<Step> {
+    let channel = match button {
+        '1' => RadioChannel::Red,
+        '2' => RadioChannel::Blue,
+        _ => RadioChannel::Green,
+    };
+    let world = &mut game.mission.world;
+    if world.radio_carried_bomb(channel).is_some() {
+        return refused(
+            "가진 폭탄이 터집니다. 먼저 내려놓으세요.",
+            "Your bomb would explode. Place it down first.",
+        );
+    }
+    if world
+        .clone()
+        .emit_radio_signal(controller, channel)
+        .is_err()
+    {
+        return refused(
+            "조종기의 전지가 다 된 것 같습니다.",
+            "The remote control's batteries seem to be dead.",
+        );
+    }
+    world.emit_radio_signal(controller, channel)?;
+    good(game, "딸깍.", "Click.");
+    Ok(Step::Changed)
+}
+
+fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
+    let row = key.row();
+    let listed = rows(game, key, Language::En)
+        .iter()
+        .any(|r| r.id == row && r.enabled);
+    ensure!(listed, "this row is gone");
+    let tool = key.tool;
+    match (key.page, deed) {
+        (Page::Ink, Deed::Act('.')) => Ok(ink_text(&game.mission.world, square(key.payload))),
+        (Page::Paint, Deed::Act('.')) => match key.color.checked_sub(1) {
+            None => Ok(ink_text(&game.mission.world, square(key.payload))),
+            Some(color) => {
+                let (color, _) = COLORS.get(color as usize).context("no such colour")?;
+                paint(game, tool, square(key.payload), color)
+            }
+        },
+        (Page::Ink | Page::Paint, Deed::Text { field, text }) if field == "ink" => {
+            let at = square(key.payload);
+            let world = &mut game.mission.world;
+            if text.trim().is_empty() && !world.tile_mark(at).is_some_and(|m| m.text.is_some()) {
+                return refused("지울 글이 없습니다.", "There is nothing to rub out.");
+            }
+            world.inscribe_tile(tool, at, text)?;
+            if text.trim().is_empty() {
+                good(game, "글을 지웠습니다.", "You rub out the writing.");
+            } else {
+                good(game, "바닥에 글을 썼습니다.", "You write on the floor.");
+            }
+            Ok(Step::Then(After::Map))
+        }
+        (Page::Items, Deed::Act(action @ ('.' | 'n'))) => {
+            let world = &game.mission.world;
+            let state = world.item_state(key.payload);
+            let (field, label, old) = if *action == '.' {
+                (
+                    "label",
+                    ("붙일 이름", "Label"),
+                    state.and_then(|s| s.label()),
+                )
+            } else {
+                ("note", ("적을 메모", "Note"), state.and_then(|s| s.note()))
+            };
+            Ok(Step::Text {
+                field,
+                label,
+                text: old.unwrap_or_default().to_owned(),
+                limit: TEXT_LIMIT,
+            })
+        }
+        (Page::Items, Deed::Text { field, text }) => {
+            let what = match field.as_str() {
+                "label" => Inscription::Label,
+                "note" => Inscription::Note,
+                _ => bail!("no such field"),
+            };
+            if game
+                .mission
+                .world
+                .clone()
+                .inscribe_item(tool, key.payload, what, text)
+                .is_err()
+            {
+                return refused("그렇게는 적을 수 없습니다.", "You cannot write that.");
+            }
+            game.mission
+                .world
+                .inscribe_item(tool, key.payload, what, text)?;
+            good(game, "물건에 글을 새겼습니다.", "You inscribe the item.");
+            Ok(Step::Changed)
+        }
+        (Page::Mods, Deed::Act(button @ ('1' | '2' | '3'))) => {
+            let channel = match button {
+                '1' => RadioChannel::Red,
+                '2' => RadioChannel::Blue,
+                _ => RadioChannel::Green,
+            };
+            if game.mission.world.radio_channel(key.payload) == Some(channel) {
+                return refused(
+                    "이미 그 신호로 개조되어 있습니다.",
+                    "It is modified this way already.",
+                );
+            }
+            game.mission
+                .world
+                .install_radio_mod(tool, key.payload, channel)?;
+            good(
+                game,
+                "무선 장치를 달았습니다.",
+                "You modify it with a radio mod.",
+            );
+            Ok(Step::Then(After::Map))
+        }
+        (Page::Cars, Deed::Act('.')) => take_control(game, tool, key.payload),
+        (Page::Load, Deed::Act('.')) => {
+            if game
+                .mission
+                .world
+                .clone()
+                .load_rc_car(tool, key.payload)
+                .is_err()
+            {
+                return refused(
+                    "무선 자동차에 실을 수 없습니다.",
+                    "You cannot put that on the car.",
+                );
+            }
+            let held = name(&game.mission.world, key.payload);
+            game.mission.world.load_rc_car(tool, key.payload)?;
+            good(
+                game,
+                &format!("무선 자동차에 {held}을(를) 실었습니다."),
+                &format!("You armed your RC car with {held}."),
+            );
+            Ok(Step::Then(After::Map))
+        }
+        _ => bail!("no such action"),
+    }
+}
+
+fn ink_text(world: &World, at: Point) -> Step {
+    let old = world.tile_mark(at).and_then(|mark| mark.text.clone());
+    Step::Text {
+        field: "ink",
+        label: ("바닥에 쓸 글", "Write on the floor"),
+        text: old.unwrap_or_default(),
+        limit: TEXT_LIMIT,
+    }
+}
+
+fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
+    let world = &game.mission.world;
+    let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    let entry = |payload: u64, color: u64, cells: [String; 3], detail: String| {
+        let id = Key::new(key.page, key.tool, payload).map(|k| Key { color, ..k }.row())?;
+        let mut row = PanelRow::new(id, cells);
+        row.detail = detail;
+        Some(row)
+    };
+    // Carried things, without the tool itself.
+    let carried = || {
+        world
+            .instances()
+            .filter(|it| it.position.is_none() && it.id != key.tool)
+    };
+    match key.page {
+        Page::Ink => {
+            let old = world.tile_mark(square(key.payload));
+            let old = old.and_then(|mark| mark.text.clone()).unwrap_or_default();
+            entry(
+                key.payload,
+                0,
+                [tr("글 쓰기", "Write"), old.clone(), String::new()],
+                tr(
+                    "Enter로 글을 씁니다. 비우면 지웁니다.",
+                    "Enter writes. An empty text rubs it out.",
+                ),
+            )
+            .into_iter()
+            .collect()
+        }
+        Page::Paint => {
+            let write = entry(
+                key.payload,
+                0,
+                [tr("글 쓰기", "Write"), String::new(), String::new()],
+                tr("바닥에 글을 씁니다.", "Write on the floor."),
+            );
+            let colors = COLORS.iter().zip(1..).filter_map(|(&(en, ko), color)| {
+                entry(
+                    key.payload,
+                    color,
+                    [tr("칠하기", "Paint"), tr(ko, en), String::new()],
+                    tr("바닥을 이 색으로 칠합니다.", "Paint the floor this colour."),
+                )
+            });
+            write.into_iter().chain(colors).collect()
+        }
+        Page::Items => carried()
+            .filter_map(|it| {
+                let note = world.item_state(it.id).and_then(|s| s.note());
+                let note = note.map_or_else(String::new, |note| {
+                    format!("{}: {note}", tr("메모", "Note"))
+                });
+                entry(
+                    it.id,
+                    0,
+                    [name(world, it.id), format!("×{}", it.count), String::new()],
+                    note,
+                )
+            })
+            .collect(),
+        Page::Mods => carried()
+            .filter(|it| {
+                world.radio_channel(it.id).is_some()
+                    || world
+                        .item_definition(it.kind)
+                        .is_some_and(|def| def.flags.contains("RADIO_MODABLE"))
+            })
+            .filter_map(|it| {
+                let now = match world.radio_channel(it.id) {
+                    Some(RadioChannel::Red) => tr("빨강", "Red"),
+                    Some(RadioChannel::Blue) => tr("파랑", "Blue"),
+                    Some(RadioChannel::Green) => tr("초록", "Green"),
+                    None => String::new(),
+                };
+                entry(
+                    it.id,
+                    0,
+                    [name(world, it.id), now, String::new()],
+                    tr(
+                        "1 빨강, 2 파랑, 3 초록 신호",
+                        "1 red, 2 blue, 3 green signal",
+                    ),
+                )
+            })
+            .collect(),
+        Page::Cars => world
+            .active_rc_cars()
+            .into_iter()
+            .filter_map(|id| {
+                let at = world.instance(id)?.position?;
+                entry(
+                    id,
+                    0,
+                    [
+                        name(world, id),
+                        format!("{}, {}", at.x, at.y),
+                        String::new(),
+                    ],
+                    tr("이 자동차를 조종합니다.", "Take control of this car."),
+                )
+            })
+            .collect(),
+        Page::Load => carried()
+            .filter(|it| world.clone().load_rc_car(key.tool, it.id).is_ok())
+            .filter_map(|it| {
+                entry(
+                    it.id,
+                    0,
+                    [name(world, it.id), format!("×{}", it.count), String::new()],
+                    tr("무선 자동차에 싣습니다.", "Put it on the RC car."),
+                )
+            })
+            .collect(),
+    }
+}
+
+/// The page above the use menu, if one is open.
+pub(crate) fn page(game: &Session, menu: &PanelMenu, language: Language) -> Option<ListPanel> {
+    let key = Key::read(menu.pages.last()?.key)?;
+    let tr = |ko, en| language.text(ko, en);
+    let title = match key.page {
+        Page::Ink => tr("바닥에 쓰기", "Write on the floor"),
+        Page::Paint => tr("칠하기", "Paint"),
+        Page::Items => tr("새길 물건", "Inscribe which item?"),
+        Page::Mods => tr("개조할 물건", "Modify which item?"),
+        Page::Cars => tr("조종할 자동차", "Choose car to control"),
+        Page::Load => tr("실을 물건", "Load which item?"),
+    };
+    let mut list = ListPanel::new(PANEL.id, title);
+    list.rows = rows(game, key, language);
+    if list.rows.is_empty() {
+        list.empty = Some(tr("고를 수 있는 물건이 없습니다.", "Nothing to choose.").into());
+        return Some(list);
+    }
+    match key.page {
+        Page::Items => {
+            list.action('.', tr("이름", "Label"));
+            list.action('n', tr("메모", "Note"));
+        }
+        Page::Mods => {
+            list.action('1', tr("빨강", "Red"));
+            list.action('2', tr("파랑", "Blue"));
+            list.action('3', tr("초록", "Green"));
+        }
+        _ => list.action('.', tr("결정", "Choose")),
+    }
+    Some(list)
+}
+
+/// What Enter does on a row of this file, with Korean words for BN's menu.
+fn words(world: &World, it: &ItemUse, language: Language) -> Option<(String, String)> {
+    let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    Some(match it.action.action.as_str() {
+        "MOP" => (
+            tr("닦기", "Mop"),
+            tr(
+                "주변에 흘린 것을 닦습니다.",
+                "Mop up the spills around you.",
+            ),
+        ),
+        "inscribe" => (
+            tr("글 새기기", "Write"),
+            tr(
+                "Enter 바닥에, i 물건에 씁니다.",
+                "Enter writes on a square, i on an item.",
+            ),
+        ),
+        "paint_stuff" if world.paint_strips_only(it.item) => (
+            tr("칠 벗기기", "Strip paint"),
+            tr("칠한 바닥을 골라 벗깁니다.", "Choose a painted square."),
+        ),
+        "paint_stuff" => (
+            tr("칠하기", "Paint"),
+            tr(
+                "옆 칸을 골라 칠하거나 씁니다.",
+                "Choose a square next to you.",
+            ),
+        ),
+        "LADDER" => (
+            tr("사다리 놓기", "Set down"),
+            tr(
+                "옆 빈 칸에 사다리를 놓습니다.",
+                "Set it on an empty square.",
+            ),
+        ),
+        "RADIO_MOD" => (
+            tr("무선 장치 달기", "Modify item"),
+            tr("개조할 물건을 고릅니다.", "Choose the item to modify."),
+        ),
+        "RADIOCONTROL" => {
+            let enter = if world.rc_controller().is_some() {
+                tr("Enter 조종 그만", "Enter stops the control")
+            } else {
+                tr("Enter 자동차 조종", "Enter takes control of a car")
+            };
+            let buttons = tr("1·2·3 신호 보내기", "1-3 send a signal");
+            (
+                tr("무선 조종", "Remote control"),
+                format!("{enter}, {buttons}."),
+            )
+        }
+        "RADIOCAR" => {
+            let load = match world.rc_car_payload(it.item).first() {
+                Some(&bomb) => format!("{} {}", tr("u 떼기:", "u takes off"), name(world, bomb)),
+                None => tr("l 폭탄 싣기", "l loads a bomb"),
+            };
+            (
+                tr("켜기", "Turn on"),
+                format!("{}, {load}.", tr("Enter 켜기", "Enter turns it on")),
+            )
+        }
+        "RADIOCARON" => (
+            tr("끄기", "Turn off"),
+            tr("무선 자동차를 끕니다.", "Turn off the RC car."),
+        ),
+        "countdown" => (
+            tr("안전핀 뽑기", "Arm grenade"),
+            tr("5초 뒤에 터져 나옵니다.", "It goes off after 5 seconds."),
+        ),
+        _ => return None,
+    })
+}
+
+/// Name the rows of this file and add the keys of the chosen one.
+pub(crate) fn decorate(
+    world: &World,
+    uses: &[ItemUse],
+    chosen: Option<&ItemUse>,
+    list: &mut ListPanel,
+    language: Language,
+) {
+    let tr = |ko, en| language.text(ko, en);
+    for it in uses.iter().filter(|it| it.denial.is_none()) {
+        let Some((action, detail)) = words(world, it, language) else {
+            continue;
+        };
+        let id = crate::controls::uses::row(it);
+        if let Some(row) = list.rows.iter_mut().find(|row| Some(row.id) == id) {
+            row.cells[1] = action.clone();
+            row.detail = format!("{action}: {detail}");
+        }
+    }
+    let Some(it) = chosen.filter(|it| it.denial.is_none()) else {
+        return;
+    };
+    match it.action.action.as_str() {
+        "inscribe" => list.action('i', tr("물건에", "Item")),
+        "RADIOCONTROL" => {
+            list.action('1', tr("빨강", "Red"));
+            list.action('2', tr("파랑", "Blue"));
+            list.action('3', tr("초록", "Green"));
+        }
+        "RADIOCAR" if world.rc_car_payload(it.item).is_empty() => {
+            list.action('l', tr("싣기", "Load"));
+        }
+        "RADIOCAR" => list.action('u', tr("떼기", "Take off")),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests;

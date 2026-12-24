@@ -127,7 +127,7 @@ impl World<'_> {
 
     /// BN `is_elec_immune`, as far as CRT has its sources. Unlike a hazard
     /// field, a console asks for what is worn in every game.
-    fn shock_proof(&self) -> bool {
+    pub(in crate::world) fn shock_proof(&self) -> bool {
         self.spell_immune(DamageType::Electric)
             || self.implant_immunity(DamageType::Electric)
             || self.worn_armor_ids().any(|id| {

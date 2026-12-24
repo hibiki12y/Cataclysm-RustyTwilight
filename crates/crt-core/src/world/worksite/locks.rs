@@ -173,6 +173,31 @@ fn lock_target<'a>(
         .then_some((at, cell, furniture))
 }
 
+/// The square with a locked vehicle door (BN `is_pickable`). Furniture with
+/// a lock of its own comes first, as `lock_target` decides.
+fn door_target(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+    let (at, cell) = square(world, worker, target)?;
+    (cell.furniture.is_none() && world.locked_vehicle_doors(at).is_some()).then_some(at)
+}
+
+/// Where a lock pick can work: a lock of the map or of a vehicle door.
+fn pickable(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+    lock_target(world, worker, target)
+        .map(|(at, ..)| at)
+        .or_else(|| door_target(world, worker, target))
+}
+
+/// The square is beside the worker and free. A vehicle door is part of the
+/// vehicle that stands there, so only a creature is in its way.
+fn workable(world: &World<'_>, at: Point) -> bool {
+    world.work_square(at).is_ok()
+        || world.locked_vehicle_doors(at).is_some()
+            && world.player.x.abs_diff(at.x) <= 1
+            && world.player.y.abs_diff(at.y) <= 1
+            && world.npc_at(at).is_none()
+            && !world.zombies.iter().any(|m| m.position == at)
+}
+
 /// Open the lock and say what BN says. Returns the square.
 fn open_lock(
     world: &mut World<'_>,
@@ -240,8 +265,8 @@ fn plan_pick(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     if world.is_riding() {
         return Err(riding_refusal());
     }
-    lock_target(world, order.worker, &order.target)
-        .filter(|&(at, ..)| world.work_square(at).is_ok())
+    pickable(world, order.worker, &order.target)
+        .filter(|&at| workable(world, at))
         .ok_or_else(blocked_refusal)?;
     // The fingerpick only works through its own job.
     let tool = world.lockpick(order.tool).ok_or_else(|| {
@@ -261,8 +286,9 @@ fn plan_pick(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
 
 fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let target = lock_target(world, work.order.worker, &work.order.target);
-    let (Some((at, cell, furniture)), Some(tool)) = (target, world.lockpick(work.order.tool))
-    else {
+    let door = door_target(world, work.order.worker, &work.order.target);
+    let at = target.map(|(at, ..)| at).or(door);
+    let (Some(at), Some(tool)) = (at, world.lockpick(work.order.tool)) else {
         return Ok(Finish::default());
     };
     let mechanics = world.skill("mechanics");
@@ -271,7 +297,13 @@ fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let mut said = Vec::new();
     let mut destroyed = false;
     if picked.open {
-        open_lock(world, at, cell, furniture, &mut said)?;
+        match target {
+            Some((at, cell, furniture)) => open_lock(world, at, cell, furniture, &mut said)?,
+            None => {
+                world.unlock_vehicle_doors(at);
+                said.push(Words::new("자물쇠가 열립니다…", "The lock opens…"));
+            }
+        }
     } else if picked.damaged && tool.wears {
         destroyed = world.damage_pick(&tool);
         said.push(if destroyed {
@@ -299,6 +331,13 @@ fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     });
     if picked.loud && alarmed {
         world.trip_alarm(90, &mut said);
+    } else if picked.loud && door.is_some() {
+        // BN sets off the alarm of a vehicle whose security works.
+        if let Some(id) = world.vehicle_at(at).map(|v| v.id) {
+            if world.set_off_alarm(id) {
+                said.push(Words::new("차량 경보가 울립니다!", "The car alarm sounds!"));
+            }
+        }
     }
     if destroyed {
         world.dismiss_item(tool.id);
@@ -330,8 +369,8 @@ fn read_lockpick(
 }
 
 fn lock_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
-    match lock_target(world, work.order.worker, &work.order.target) {
-        Some((at, ..)) if world.work_square(at).is_ok() => Ok(()),
+    match pickable(world, work.order.worker, &work.order.target) {
+        Some(at) if workable(world, at) => Ok(()),
         _ => Err(blocked_refusal()),
     }
 }
@@ -346,7 +385,7 @@ pub(super) const PICK: Job = Job {
     }],
     tools: &[Tool::Quality("LOCKPICK", 1)],
     interruption: Interruption::Restart,
-    choices: |world, worker, target| only(lock_target(world, worker, target).is_some()),
+    choices: |world, worker, target| only(pickable(world, worker, target).is_some()),
     plan: plan_pick,
     start: |world, work| world.pay_tool(work.order.tool),
     ready: |world, work| {
@@ -377,14 +416,14 @@ pub(super) const FINGERPICK: Job = Job {
     name: ("손가락 만능열쇠로 따기", "Pick with Fingerpick"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| {
-        only(world.has_bionic(FINGERPICK_BIONIC) && lock_target(world, worker, target).is_some())
+        only(world.has_bionic(FINGERPICK_BIONIC) && pickable(world, worker, target).is_some())
     },
     plan: |world, order| {
         if world.is_riding() {
             return Err(riding_refusal());
         }
-        lock_target(world, order.worker, &order.target)
-            .filter(|&(at, ..)| world.work_square(at).is_ok())
+        pickable(world, order.worker, &order.target)
+            .filter(|&at| workable(world, at))
             .ok_or_else(blocked_refusal)?;
         let cost = world.fingerpick_cost();
         if world.bionic_power_j() < cost {
@@ -405,13 +444,23 @@ pub(super) const FINGERPICK: Job = Job {
     ready: lock_ready,
     pace: |world, work| world.activity_pace("ACT_LOCKPICK", work.order.worker),
     finish: |world, work| {
-        let Some((at, cell, furniture)) = lock_target(world, work.order.worker, &work.order.target)
-        else {
+        let target = lock_target(world, work.order.worker, &work.order.target);
+        let door = door_target(world, work.order.worker, &work.order.target);
+        if target.is_none() && door.is_none() {
             return Ok(Finish::default());
-        };
+        }
         let picked = pick(&mut work.rolls, 0, 0, true, true);
         let mut said = Vec::new();
-        open_lock(world, at, cell, furniture, &mut said)?;
+        match (target, door) {
+            (Some((at, cell, furniture)), _) => {
+                open_lock(world, at, cell, furniture, &mut said)?;
+            }
+            (None, Some(at)) => {
+                world.unlock_vehicle_doors(at);
+                said.push(Words::new("자물쇠가 열립니다…", "The lock opens…"));
+            }
+            (None, None) => {}
+        }
         world.practice("mechanics", picked.practice, 99);
         Ok(Finish {
             said,

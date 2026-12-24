@@ -9,6 +9,8 @@ use crate::{
 use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
 use unicode_width::UnicodeWidthStr;
 
+mod body;
+
 fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
     world
         .map()
@@ -179,6 +181,7 @@ impl View {
             Implants if r.units == 3 => {
                 format!("{} +{}", tr("깨끗한 물", "Clean water"), r.hits)
             }
+            Implants if r.units == 4 => tr("모듈 발동", "Implant used").into(),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
             Install | Remove if game.world.surgery_enabled() => {
@@ -758,6 +761,7 @@ impl View {
                         );
                     }
                 }
+                self.body_power_rows(game, menu, &mut entries, &mut details);
                 tr(". 켜기 / 끄기 / 사용", ". toggle or use")
             }
             Purify => {
@@ -898,7 +902,9 @@ impl View {
             }
             Implants => {
                 for (i, (b, n)) in w.installed_bionics().enumerate() {
-                    let state = if w.bionic_runs(b) {
+                    let state = if w.bionic_use(&b.id).is_some() {
+                        tr("발동", "Use")
+                    } else if w.bionic_runs(b) {
                         tr("1회", "Once")
                     } else if !w.bionic_switchable(b) {
                         tr("상시", "Passive")
@@ -916,6 +922,12 @@ impl View {
                             tr("유지", "Upkeep"),
                             b.upkeep_j
                         ));
+                        if menu.bionic_aim(w).is_some() {
+                            details.push(match menu.bionic_target(w) {
+                                Some(p) => format!("{} {},{}", tr("목표", "Target"), p.x, p.y),
+                                None => tr("목표: h/l/u/n", "Target: h/l/u/n").into(),
+                            });
+                        }
                         if let Some(space) = w.tank_space(b) {
                             details.push(format!(
                                 "{} {}/{}  {} {}",

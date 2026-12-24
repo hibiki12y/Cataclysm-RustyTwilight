@@ -620,9 +620,21 @@ impl World<'_> {
         }
     }
     pub(super) fn receive_damage(&mut self, part: BodyPart, damage: u16, kind: InjuryKind) {
+        let damage = match kind {
+            InjuryKind::Bash => self.shield_absorb(DamageType::Bash, damage),
+            InjuryKind::Cut => self.shield_absorb(DamageType::Cut, damage),
+            InjuryKind::Stab => self.shield_absorb(DamageType::Stab, damage),
+            InjuryKind::Bullet => self.shield_absorb(DamageType::Bullet, damage),
+            InjuryKind::Bite => damage,
+        };
+        self.receive_unshielded(part, damage, kind);
+    }
+    /// Harm from within, which BN applies past armor and shields.
+    pub(super) fn receive_unshielded(&mut self, part: BodyPart, damage: u16, kind: InjuryKind) {
         if damage == 0 {
             return;
         }
+        self.note_slime_hit(damage);
         if self.injuries.is_none() {
             let lost = damage.min(self.hp);
             // Before the health changes, so that the fatal blow counts.
@@ -700,7 +712,7 @@ impl World<'_> {
         }
     }
 
-    fn effect_damage(&mut self, part: BodyPart, amount: i32, bypass_med: bool) {
+    pub(super) fn effect_damage(&mut self, part: BodyPart, amount: i32, bypass_med: bool) {
         let care = self.dressing_care();
         let target = &mut self.injuries.as_mut().expect("native injuries").parts[part.main_index()];
         let hp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
@@ -1004,7 +1016,9 @@ impl World<'_> {
                 return Ok(false);
             }
         }
-        self.spend(moves, until, load, explosives)
+        let done = self.spend(moves, until, load, explosives);
+        self.split_slimes();
+        done
     }
 
     /// Let `moves` pass in slices. Only wounds, traps and falls that happen

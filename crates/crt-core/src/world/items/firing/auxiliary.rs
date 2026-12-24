@@ -36,6 +36,29 @@ impl World<'_> {
         self.in_wave(gates::ITEMS_GUN_AUXILIARY_AUX)
     }
 
+    /// The rounds that an imported underbarrel gun holds: `Some(None)` for an
+    /// empty part and None for a load that the part cannot hold.
+    pub(in crate::world) fn starting_barrel(
+        &self,
+        kind: Item,
+        part: &crate::character::StartingItem,
+    ) -> Option<Option<Load>> {
+        let charges = part.charges.unwrap_or_default();
+        let Some(ammo) = &part.ammo else {
+            return (charges == 0).then_some(None);
+        };
+        let data = self.map.catalog();
+        let aux = data.gun_mod_stats(kind)?.auxiliary.as_ref()?;
+        let ammo = data.item_kind(ammo)?;
+        let fits = self.auxiliary_guns_enabled()
+            && data.ammo_stats(ammo).map(|a| a.ammo_type.as_str()) == aux.ammo.as_deref()
+            && (1..=u32::from(aux.clip_size)).contains(&charges);
+        fits.then_some(Some(Load {
+            ammo,
+            rounds: charges as u16,
+        }))
+    }
+
     /// Return the `AuxiliaryGun` definition for an installed mod on `weapon`.
     pub(in crate::world) fn auxiliary_spec(
         &self,
@@ -84,7 +107,11 @@ impl World<'_> {
 
     /// Select an installed auxiliary barrel on `weapon` (`None` returns to
     /// the parent weapon's `DEFAULT` mode).
-    pub fn select_auxiliary(&mut self, weapon: u64, mod_id: Option<u64>) -> Result<()> {
+    pub(in crate::world) fn select_auxiliary(
+        &mut self,
+        weapon: u64,
+        mod_id: Option<u64>,
+    ) -> Result<()> {
         ensure!(
             self.auxiliary_guns_enabled() && self.hp > 0,
             "auxiliary barrels disabled"
@@ -115,7 +142,12 @@ impl World<'_> {
 
     /// Load loose matching ammo from the survivor's inventory into the
     /// auxiliary barrel `mod_id` on `weapon` without touching the parent gun.
-    pub fn load_auxiliary(&mut self, weapon: u64, mod_id: u64) -> Result<u16, Outcome> {
+    /// Returns the rounds and the move cost, which the caller spends.
+    pub(in crate::world) fn load_auxiliary(
+        &mut self,
+        weapon: u64,
+        mod_id: u64,
+    ) -> Result<(u16, u32), Outcome> {
         if !self.auxiliary_guns_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
         }
@@ -129,10 +161,10 @@ impl World<'_> {
         let existing = self.items.ammo.loads.get(&mod_id).copied();
         let current_rounds = existing.map_or(0, |l| l.rounds);
         if current_rounds >= aux.clip_size {
-            return Err(Outcome::Blocked);
+            return Err(Outcome::MagazineFull);
         }
         let need = aux.clip_size - current_rounds;
-        let reload_moves = aux.reload;
+        let gun = aux.as_gun_stats();
         let data = self.map.catalog();
         let compatible = |kind: Item| {
             data.ammo_stats(kind)
@@ -142,38 +174,33 @@ impl World<'_> {
         let source = self
             .instances()
             .filter(|it| it.position.is_none() && !it.equipped && compatible(it.kind))
-            .map(|it| (it.id, it.kind, self.pack_charges(it.id).unwrap_or(1)))
+            .map(|it| (it.id, it.kind, self.loose_rounds(it.id).unwrap_or(1)))
             .next()
             .ok_or(Outcome::NoAmmo)?;
         let take = need.min(source.2);
         let ammo_item = source.1;
         let source_id = source.0;
-        let mut trial = self.clone();
-        trial.items.isolate(source_id);
-        let left = trial
-            .pack_charges(source_id)
-            .unwrap_or(1)
-            .saturating_sub(take);
-        if left > 0 {
-            trial.items.portions.insert(source_id, left);
-        } else {
-            trial.dismiss_item(source_id);
-        }
-        trial.items.ammo.loads.insert(
+        let strength = self.survivor.map_or(8, |s| s.strength);
+        let handling = self.round_handling(ammo_item, take);
+        let moves = (100 + handling).saturating_add(gun.reload_cost(strength, handling));
+        self.spend_loose(source_id, take);
+        self.items.ammo.loads.insert(
             mod_id,
             Load {
                 ammo: ammo_item,
                 rounds: current_rounds + take,
             },
         );
-        trial.work(reload_moves).map_err(|_| Outcome::Blocked)?;
-        *self = trial;
-        Ok(take)
+        Ok((take, moves))
     }
 
     /// Unload all rounds from auxiliary barrel `mod_id` onto the survivor's
     /// square and remove its load record.
-    pub fn unload_auxiliary(&mut self, weapon: u64, mod_id: u64) -> Result<u16, Outcome> {
+    pub(in crate::world) fn unload_auxiliary(
+        &mut self,
+        weapon: u64,
+        mod_id: u64,
+    ) -> Result<u16, Outcome> {
         if !self.auxiliary_guns_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
         }
@@ -198,6 +225,41 @@ impl World<'_> {
             return Err(Outcome::Blocked);
         }
         Ok(load.rounds)
+    }
+
+    /// Reload for the wielded gun: the selected barrel, or else the first
+    /// barrel that takes rounds when the gun itself takes none.
+    pub(in crate::world) fn reload_auxiliary_first(&mut self) -> Option<Result<u32, Outcome>> {
+        let weapon = self.weapon_instance()?;
+        let selected = self.selected_auxiliary(weapon)?.mod_id;
+        Some(
+            self.load_auxiliary(weapon, selected)
+                .map(|(_, moves)| moves),
+        )
+    }
+
+    /// Load the first barrel that can take rounds.
+    pub(in crate::world) fn reload_any_auxiliary(&mut self) -> Option<u32> {
+        let weapon = self.weapon_instance()?;
+        self.auxiliary_guns(weapon)
+            .into_iter()
+            .find_map(|aux| self.load_auxiliary(weapon, aux.mod_id).ok())
+            .map(|(_, moves)| moves)
+    }
+
+    /// Unload the selected barrel, else any loaded one.
+    pub(in crate::world) fn unload_barrel(&mut self, selected_only: bool) -> Option<u32> {
+        let weapon = self.weapon_instance()?;
+        let barrel = match self.selected_auxiliary(weapon) {
+            Some(aux) => aux,
+            None if selected_only => return None,
+            None => self
+                .auxiliary_guns(weapon)
+                .into_iter()
+                .find(|a| a.rounds > 0)?,
+        };
+        self.unload_auxiliary(weapon, barrel.mod_id).ok()?;
+        Some(100)
     }
 
     /// Shot statistics when firing the auxiliary barrel `mod_id`: uses the
@@ -310,7 +372,7 @@ mod tests {
         assert_eq!(aux_list[0].capacity, 2);
 
         let loaded = w.load_auxiliary(rifle, mod_id).unwrap();
-        assert_eq!(loaded, 2);
+        assert_eq!(loaded.0, 2);
         assert_eq!(w.auxiliary_guns(rifle)[0].rounds, 2);
         // Parent weapon has no magazine loaded.
         assert!(w.wielded_ranged().unwrap().ammo.is_none());
@@ -367,7 +429,7 @@ mod tests {
         w.install_mod(rifle, mod_id);
         let shells = w.place_single_by_id(at(1, 0), "ammo_aux").unwrap();
         w.apply(Action::Pickup(shells));
-        assert_eq!(w.load_auxiliary(rifle, mod_id).unwrap(), 2);
+        assert_eq!(w.load_auxiliary(rifle, mod_id).unwrap().0, 2);
         w.cycle_fire_mode().unwrap();
         assert!(w.wielded_ranged().unwrap().ammo.is_none());
 

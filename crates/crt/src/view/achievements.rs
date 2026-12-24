@@ -1,95 +1,86 @@
-//! Formatting for the achievements list screen (KO & EN, 56x21 and 80x24).
+//! The list of BN's achievements. It is read only: reading it costs no time
+//! and is not recorded. The rules are in `world::statistics::goals`.
 
-use crt_core::{AchievementState, AchievementView};
-use unicode_width::UnicodeWidthChar;
+use crt_core::{gates, AchievementState, AchievementView};
 
-/// Format one achievement row truncated cleanly to `width` terminal columns.
-#[allow(dead_code)]
-pub fn format_row(entry: &AchievementView, korean: bool, width: usize) -> String {
-    let badge = match entry.state {
-        AchievementState::Achieved { .. } => {
-            if korean {
-                "[달성]"
-            } else {
-                "[DONE]"
-            }
-        }
-        AchievementState::Failed => {
-            if korean {
-                "[실패]"
-            } else {
-                "[FAIL]"
-            }
-        }
-        AchievementState::Unachievable => {
-            if korean {
-                "[불가]"
-            } else {
-                "[N/A ]"
-            }
-        }
-        AchievementState::Pending => {
-            if korean {
-                "[진행]"
-            } else {
-                "[OPEN]"
-            }
-        }
-    };
-    let name = if entry.hidden {
-        "???"
-    } else {
-        entry.name.as_str()
-    };
-    let line = format!("{badge} {name}");
-    let mut out = String::new();
-    let mut used = 0usize;
-    for ch in line.chars() {
-        let w = ch.width().unwrap_or(0);
-        if used + w > width {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out
+use super::{panels::ListPanel, panels::PanelRow, Language};
+use crate::controls::{
+    panels::{Deed, PanelDef, Step},
+    PanelMenu, Session,
+};
+
+pub(crate) const PANEL: PanelDef = PanelDef {
+    id: "achievements",
+    key: None,
+    label: ("업적", "Achievements"),
+    // Also after the end, to read what happened.
+    available: |game| game.mission.world.in_wave(gates::MISC_STATISTICS_GOALS),
+    open: |_| Step::Free,
+    content: list,
+    choose,
+};
+
+fn choose(_: &mut Session, _: u64, _: &Deed) -> anyhow::Result<Step> {
+    anyhow::bail!("no such action in the achievements")
 }
 
-/// Format header summary counts (`achieved / total`).
-#[allow(dead_code)]
-pub fn format_header(entries: &[AchievementView], korean: bool) -> String {
+fn badge(state: AchievementState, language: Language) -> &'static str {
+    match state {
+        AchievementState::Achieved { .. } => language.text("[달성]", "[DONE]"),
+        AchievementState::Pending => language.text("[진행]", "[OPEN]"),
+        AchievementState::Failed => language.text("[실패]", "[FAIL]"),
+        AchievementState::Unachievable => language.text("[불가]", "[N/A]"),
+    }
+}
+
+/// Completed ones first, then those still open, then the lost ones. A goal
+/// whose prerequisite is missing stays hidden, as in BN.
+fn shown(entries: &[AchievementView]) -> Vec<(usize, &AchievementView)> {
+    let rank = |state| match state {
+        AchievementState::Achieved { .. } => 0,
+        AchievementState::Pending => 1,
+        AchievementState::Failed => 2,
+        AchievementState::Unachievable => 3,
+    };
+    let mut rows: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| !entry.hidden)
+        .collect();
+    rows.sort_by_key(|(_, entry)| rank(entry.state));
+    rows
+}
+
+fn when(seconds: u64, language: Language) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    if language.korean() {
+        format!("{days}일 {hours}시간 {minutes}분에 달성")
+    } else {
+        format!("completed at {days}d {hours}h {minutes}m")
+    }
+}
+
+pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+    let entries = game.mission.world.achievements().unwrap_or_default();
     let done = entries
         .iter()
         .filter(|e| matches!(e.state, AchievementState::Achieved { .. }))
         .count();
-    let total = entries.len();
-    if korean {
-        format!("업적 {done}/{total}")
-    } else {
-        format!("Achievements {done}/{total}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use unicode_width::UnicodeWidthStr;
-
-    /// Verify Korean achievement names truncate by terminal display width so
-    /// rows never overflow 56x21 or 80x24 screens.
-    #[test]
-    fn format_row_respects_korean_display_width() {
-        let entry = AchievementView {
-            id: "test".into(),
-            name: "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하"
-                .into(),
-            description: None,
-            state: AchievementState::Pending,
-            hidden: false,
-        };
-        let narrow = format_row(&entry, true, 56);
-        let wide = format_row(&entry, true, 80);
-        assert!(narrow.width() <= 56, "width={}", narrow.width());
-        assert!(wide.width() <= 80, "width={}", wide.width());
-    }
+    let title = language.text("업적", "Achievements");
+    let mut list = ListPanel::new("achievements", format!("{title} {done}/{}", entries.len()));
+    list.rows = shown(&entries)
+        .into_iter()
+        .map(|(at, entry)| {
+            let cells = [badge(entry.state, language).to_owned(), entry.name.clone()];
+            let mut row = PanelRow::new(at as u64 + 1, cells);
+            let mut detail = vec![entry.name.clone()];
+            detail.extend(entry.description.clone());
+            if let AchievementState::Achieved { at_seconds } = entry.state {
+                detail.push(when(at_seconds, language));
+            }
+            row.detail = detail.join(" - ");
+            row
+        })
+        .collect();
+    list
 }

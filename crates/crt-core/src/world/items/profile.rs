@@ -60,6 +60,10 @@ impl World<'_> {
             "starting equipment requires a new survivor with empty inventory"
         );
         let mut next = self.clone();
+        // BN keeps the money of the profession on an account.
+        if next.in_wave(crate::gates::W_PAYMENT) {
+            next.set_bank_balance(profile.cash.into())?;
+        }
         let survivor = profile.survivor(self.map.catalog());
         if self.injuries.is_none() {
             next.set_survivor(survivor)?;
@@ -586,14 +590,18 @@ impl Outfit {
             )?;
         }
         if let Some(mode) = &gear.fire_mode {
+            let barrel = mode.strip_prefix(super::AUX_MODE_PREFIX).is_some_and(|id| {
+                world.auxiliary_guns_enabled()
+                    && parts.iter().any(|&part| world.item_id(part) == id)
+            });
             ensure!(
-                world.burst_fire_enabled()
+                (barrel || world.burst_fire_enabled())
                     && gear.count == 1
                     && gear.container.is_none()
                     && mode != "DEFAULT"
                     && configured
                         .as_deref()
-                        .is_ok_and(|gun| gun.modes.contains_key(mode)),
+                        .is_ok_and(|gun| barrel || gun.modes.contains_key(mode)),
                 "invalid starting firing mode"
             );
         }
@@ -794,8 +802,7 @@ impl Outfit {
                         && part.fire_mode.is_none()
                         && part.gun_condition.is_none()
                         && part.magazine.is_none()
-                        && part.ammo.is_none()
-                        && part.charges.unwrap_or_default() == 0
+                        && world.starting_barrel(kind, part).is_some()
                         && part.container.is_none()
                         && part.flags.is_empty()
                         && part.shield_side.is_none()
@@ -835,14 +842,26 @@ impl Outfit {
                 }
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
+                if let Some(load) = world.starting_barrel(kind, part).flatten() {
+                    world.items.ammo.loads.insert(holder, load);
+                }
             }
             if let Some(state) = gear.gun_condition {
                 world.items.isolate(id);
                 world.items.ammo.condition.insert(id, state);
             }
             if let Some(mode) = &gear.fire_mode {
+                // A save names the barrel by its mod, the game by its item.
+                let mode = match mode.strip_prefix(super::AUX_MODE_PREFIX) {
+                    Some(part) => world
+                        .gun_mods(id)
+                        .find(|&(_, kind)| world.item_id(kind) == part)
+                        .map(|(holder, _)| super::firing::format_aux_mode(holder))
+                        .context("missing underbarrel gun")?,
+                    None => mode.clone(),
+                };
                 world.items.isolate(id);
-                world.items.ammo.modes.insert(id, mode.clone());
+                world.items.ammo.modes.insert(id, mode);
             }
             if let Some(mag) = magazine {
                 let holder = world.insert_items(mag, 1, None)?;

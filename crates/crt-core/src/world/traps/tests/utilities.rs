@@ -287,7 +287,8 @@ mod callbacks {
     }
 
     /// Each real BN liquid field must come from one compatible tank. Test
-    /// the dry gate, finite debits, radius, inactive OMT and forged capacity.
+    /// the dry gate, finite debits, radius, inactive OMT and forged capacity
+    /// under the rules before the fluid network, which keep their own store.
     #[test]
     fn utilities_sprinkler_requires_and_consumes_real_liquid() {
         for (liquid, field) in [
@@ -296,6 +297,8 @@ mod callbacks {
             ("acid", FieldKind::Acid),
         ] {
             let mut w = scripted(&[(15, "f_standing_tank_plumbed")]);
+            w.enable_wave(crate::Wave::of_release("0.209.0").unwrap())
+                .unwrap();
             let jug = give(&mut w, "jerrycan_big");
             let kind = data().item_kind(liquid).unwrap();
             let n = w.remaining_charges(jug, kind).min(60);
@@ -317,12 +320,44 @@ mod callbacks {
             let mut w = reload(&w, base.clone());
             trigger(&mut w);
             assert_eq!(w.sprinkler_tank(TANK).unwrap().1, n.saturating_sub(50));
+            assert!(w.fluid_assigned_tank_liquid(TANK).is_none());
             for p in crate::world::senses::square(&w.map, EAST, 1) {
                 assert_eq!(w.field_at(p, field), 2);
             }
             assert_eq!(w.field_at(Point { x: 4, y: 1 }, field), 0);
             reload(&w, base);
         }
+    }
+
+    /// What: a sprinkler sprays what was poured into the tank, out of the
+    /// fluid network, and a save that holds liquid in the earlier store of
+    /// the tanks loads it into the network. Why: pouring, sprinklers and
+    /// fixtures share one store, and no save may lose its liquid. How: pour
+    /// and trigger, then put the earlier record into a save and load it.
+    #[test]
+    fn utilities_sprinkler_shares_the_network_store_and_takes_over_old_tanks() {
+        let mut w = scripted(&[(15, "f_standing_tank_plumbed")]);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        let jug = give(&mut w, "jerrycan_big");
+        let water = data().item_kind("water").unwrap();
+        w.fill_empty_vessel(jug, water, 60).unwrap();
+        let base = w.clone();
+        deploy(&mut w, EAST, "sprinkler_trap");
+        assert_eq!(w.supply_sprinkler(TANK, jug).unwrap(), 60);
+        let omt = w.fluid_omt_of(TANK);
+        assert_eq!(w.fluid_storage_stats_at(omt).stored_ml, 15_000);
+        trigger(&mut w);
+        assert_eq!(w.sprinkler_tank(TANK), Some(("water", 10)));
+        let mut old = saved(&reload(&w, base.clone()));
+        old["settlement"]["zones"]["valley"]["tanks"] =
+            json!({"15": {"id": "water", "amount": 40}});
+        let mut loaded = base.clone();
+        loaded
+            .restore_snapshot(&serde_json::from_value(old).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(loaded.sprinkler_tank(TANK), Some(("water", 50)));
+        assert!(saved(&loaded)["settlement"]["zones"]["valley"]["tanks"].is_null());
+        reload(&loaded, base);
     }
 }
 
