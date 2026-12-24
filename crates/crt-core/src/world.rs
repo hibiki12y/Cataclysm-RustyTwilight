@@ -58,6 +58,7 @@ mod mounts;
 mod movement;
 mod mutations;
 mod needs;
+mod news;
 mod option_rules;
 mod parasites;
 mod perks;
@@ -503,6 +504,10 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// See [`World::take_news`].
+    news: Vec<news::WorldNews>,
+    /// Hits that can still split a slimespring off, see [`World::split_slimes`].
+    slime_hits: Vec<u16>,
     /// See [`World::rising`].
     rising: Option<lifecycle::Rising>,
     /// See [`World::faded_items`].
@@ -624,6 +629,8 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            news: Vec::new(),
+            slime_hits: Vec::new(),
             rising: None,
             faded: Vec::new(),
         })

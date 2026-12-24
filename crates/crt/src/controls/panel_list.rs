@@ -34,4 +34,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &crate::safe_mode::PANEL,
     &layers::PANEL,
     &minirose::PANEL,
+    &crate::view::achievements::PANEL,
 ];

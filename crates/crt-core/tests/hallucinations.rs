@@ -4,7 +4,10 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
+use crt_core::{
+    character::CharacterProfile, Action, Calendar, Catalog, HalluNews, MapSpec, Outcome, Point,
+    Survivor, Wave, World, WorldNews,
+};
 use serde_json::json;
 
 fn checkout() -> &'static Catalog {
@@ -32,6 +35,99 @@ fn world(wave: Option<Wave>) -> World<'static> {
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
     w
+}
+
+/// A hallucination fades on its own within some hundred turns.
+fn wait_until_gone(w: &mut World<'static>) {
+    for _ in 0..600 {
+        if !w.monsters().iter().any(|m| m.is_hallucination()) {
+            return;
+        }
+        w.apply(Action::Wait);
+    }
+    panic!("the hallucination stays");
+}
+
+/// A room to take a pink tab in, with a survivor who has all the needs.
+fn lounge() -> (World<'static>, u64) {
+    let data = checkout();
+    let rows = vec![".".repeat(25); 25];
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": rows, "fill_ter": "t_floor"})).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), Point { x: 12, y: 12 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.seed_combat(7);
+    let survivor = Survivor::new(data);
+    w.set_survivor(survivor).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_training(&CharacterProfile::valley(survivor, 0))
+        .unwrap();
+    w.enable_combat().unwrap();
+    w.enable_disease_progression().unwrap();
+    w.enable_parasites().unwrap();
+    w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 7)
+        .unwrap();
+    let tab = w.place_single_by_id(Point { x: 13, y: 12 }, "lsd").unwrap();
+    assert!(matches!(w.apply(Action::Pickup(tab)), Outcome::PickedUp(_)));
+    (w, tab)
+}
+
+/// What a whole trip brought: the lines, and how often and how long a
+/// hallucination was about.
+#[derive(Default)]
+struct Trip {
+    lines: Vec<HalluNews>,
+    most: usize,
+    faded: usize,
+    struck: usize,
+}
+
+fn take_the_tab() -> (Trip, World<'static>) {
+    let (mut w, tab) = lounge();
+    assert!(matches!(
+        w.apply(Action::Consume(tab)),
+        Outcome::Consumed(_)
+    ));
+    let mut trip = Trip::default();
+    let mut before = 0;
+    let hp = w.hp();
+    for _ in 0..3600 {
+        w.apply(Action::Wait);
+        let now = w.monsters().len();
+        trip.faded += usize::from(now < before);
+        trip.most = trip.most.max(now);
+        before = now;
+        for news in w.take_news() {
+            match news {
+                WorldNews::Hallu(line) => trip.lines.push(line),
+                WorldNews::PhantomHit(_) => trip.struck += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(w.hp(), hp, "a hallucination does no harm");
+    (trip, w)
+}
+
+/// A pink tab: BN's phases are told, and at the peak hallucinations appear,
+/// walk up, strike without harm and fade.
+#[test]
+fn a_pink_tab_brings_hallucinations_that_come_and_go() {
+    let (trip, w) = take_the_tab();
+    assert_eq!(
+        trip.lines.first(),
+        Some(&HalluNews::Strange),
+        "{:?}",
+        trip.lines
+    );
+    assert!(trip.lines.contains(&HalluNews::Fractals));
+    assert!(matches!(
+        trip.lines.last(),
+        Some(HalluNews::Boring | HalluNews::Normal)
+    ));
+    assert!(trip.most > 0 && trip.faded > 0 && trip.struck > 0);
+    assert!(w.kills() == 0);
 }
 
 /// Earlier rule wave refuses spawning a hallucination and rejects a tampered
@@ -77,8 +173,7 @@ fn hallucination_persists_and_vanishes_without_trace() {
 
     let items_before = restored.instances().count();
     let kills_before = restored.kills();
-    assert!(restored.vanish_hallucination(0));
-    assert!(restored.monsters().is_empty());
+    wait_until_gone(&mut restored);
     assert!(!restored.is_hallucination_at(at));
     assert_eq!(restored.instances().count(), items_before);
     assert_eq!(restored.kills(), kills_before);
@@ -125,13 +220,8 @@ fn hallucination_slot_does_not_collide_after_initial_kill() {
         .unwrap();
     let items_before = w.instances().count();
     let kills_before = w.kills();
-    // Kill hallucination via vanish and verify restore works with remaining monsters.
-    let hallu_idx = w
-        .monsters()
-        .iter()
-        .position(|m| m.is_hallucination())
-        .unwrap();
-    assert!(w.vanish_hallucination(hallu_idx));
+    // Let it fade and verify restore works with the remaining monsters.
+    wait_until_gone(&mut w);
     assert_eq!(w.instances().count(), items_before);
     assert_eq!(w.kills(), kills_before);
     // Spawn another hallucination at (3, 0) and restore.

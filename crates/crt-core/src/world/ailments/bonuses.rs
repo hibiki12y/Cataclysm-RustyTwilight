@@ -52,6 +52,18 @@ impl World<'_> {
         })
     }
 
+    /// The seconds that the effect `id` still has at `second`, and its whole
+    /// length, as BN reads them from `effect::get_duration`.
+    pub(in crate::world) fn effect_window(&self, id: &str, second: u64) -> Option<(u64, u64)> {
+        let schedule = self.native_modifiers.as_ref()?;
+        let span = schedule
+            .spans
+            .iter()
+            .find(|span| span.id == id && self.has_span(schedule, span, second))?;
+        let end = span.end();
+        Some((end.saturating_sub(second), end.saturating_sub(span.start)))
+    }
+
     /// Before wave 2 only poison had a last turn, and only with fungal rules.
     fn has_span(&self, schedule: &Schedule, span: &Span, second: u64) -> bool {
         let lingers = schedule.lingers || span.poison() && self.fungal_infections_enabled();
