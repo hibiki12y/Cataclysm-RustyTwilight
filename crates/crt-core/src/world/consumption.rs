@@ -6,13 +6,14 @@ mod alcohol;
 mod diet;
 mod drugs;
 pub(super) mod history;
-mod marloss;
+pub(in crate::world) mod marloss;
 mod meal;
 mod smoking;
 mod stimulant;
 
 pub use diet::{MealRefusal, MealWarning, Taste};
 pub use drugs::{DoseDenial, DoseNote, DosePreview};
+pub use marloss::MarlossNote;
 pub use meal::MealPreview;
 pub(in crate::world) use smoking::Smoke;
 pub(in crate::world) use stimulant::{stamina_gain, BLACKOUT, FATIGUE, NAUSEA, SHAKES, SPASM};
@@ -213,6 +214,13 @@ const BEFORE: &[Effect] = &[
         apply: |world, serving| world.apply_dose_action(serving),
         preview: None,
         moves: Some(|world, kind, moves| world.drug_moves(kind, moves)),
+    },
+    Effect {
+        gate: Some(gates::SM_MARLOSS),
+        attempt: Some(|world, serving| world.marloss_refusal(serving)),
+        apply: |world, serving| world.eat_marloss(serving),
+        preview: None,
+        moves: None,
     },
 ];
 

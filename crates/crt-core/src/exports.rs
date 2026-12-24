@@ -289,6 +289,7 @@ pub use crate::world::LootCatalog;
 pub use crate::world::LootItem;
 pub use crate::world::LootZone;
 pub use crate::world::Marks;
+pub use crate::world::MarlossNote;
 pub use crate::world::Meal;
 pub use crate::world::MealPreview;
 pub use crate::world::MealRefusal;

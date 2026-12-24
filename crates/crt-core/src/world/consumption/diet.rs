@@ -71,6 +71,8 @@ pub struct Taste {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MealRefusal {
+    MarlossAvoided,
+    MarlossUnneeded,
     NotFood,
     UnderWater,
     WrongForm,
