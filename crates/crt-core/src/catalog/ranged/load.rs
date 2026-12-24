@@ -181,6 +181,7 @@ pub(in crate::catalog) struct Items {
     pub(super) ups_mods: BTreeMap<Item, (f32, i32)>,
     /// BN `ups_eff_mult` of a UPS: the power that one of its charges gives.
     ups_efficiency: BTreeMap<Item, u32>,
+    ups_recharge: BTreeMap<Item, u32>,
     aliases: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -221,6 +222,7 @@ impl Slot {
             .context("invalid thrown_damage")?;
         for key in [
             "ups_eff_mult",
+            "ups_recharge_rate",
             "ups_charges_multiplier",
             "ups_charges_modifier",
         ] {
@@ -389,6 +391,11 @@ impl crate::Catalog {
     pub(crate) fn ups_efficiency(&self, ups: Item) -> u32 {
         self.items.ranged.ups_efficiency.get(&ups).map_or(1, |&n| n)
     }
+
+    /// The most power that this UPS gives for recharging in one turn.
+    pub(crate) fn ups_recharge_rate(&self, ups: Item) -> u32 {
+        self.items.ranged.ups_recharge.get(&ups).map_or(5, |&n| n)
+    }
 }
 
 /// The stats of one `GUN` record. `integrated` guns take no round.
@@ -512,6 +519,10 @@ impl Items {
         if let Some(mut part) = slot.modification.take() {
             part.finish(def);
             self.mods.insert(item, *part);
+        }
+        if let Some(n) = data["ups_recharge_rate"].as_u64() {
+            self.ups_recharge
+                .insert(item, u32::try_from(n).unwrap_or(u32::MAX));
         }
         if let Some(n) = data["ups_eff_mult"].as_u64() {
             let n = u32::try_from(n).context("invalid ups_eff_mult")?;

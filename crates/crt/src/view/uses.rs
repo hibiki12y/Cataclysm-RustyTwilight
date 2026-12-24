@@ -64,6 +64,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Tighten Limbs (medium)", "활대 조이기 (중)"),
     ("Tighten Limbs", "활대 조이기"),
     ("Tip", "젖히기"),
+    ("Toggle UPS charging", "UPS 충전 전환"),
     ("Transform", "바꾸기"),
     ("Turn off", "끄기"),
     ("Turn off flashlight", "손전등 끄기"),
@@ -216,6 +217,17 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
 /// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
+    if it.action.action == "TOGGLE_UPS_CHARGING" {
+        return if world.ups_charging_enabled(it.item) {
+            tr(
+                "UPS 충전 중입니다. 고르면 끕니다.",
+                "Charges from a UPS. Turns it off.",
+            )
+        } else {
+            tr("고르면 UPS로 충전합니다.", "Will charge from a UPS.")
+        }
+        .to_owned();
+    }
     if it.action.action == "CAPTURE_MONSTER_ACT" {
         return carrier_preview(language, world, it.item);
     }
@@ -618,6 +630,24 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 }
 
 /// BN's own message in English, and what happened in Korean.
+/// What the toggle of the use menu did, with BN's words.
+pub(crate) fn ups_toggled(world: &World, item: Item, on: bool) -> Message {
+    let item = name(world, item);
+    if on {
+        Message::new(
+            Tone::Good,
+            &format!("{item}: 가진 UPS로 충전합니다."),
+            &format!("You will recharge the {item} using any available Unified Power System."),
+        )
+    } else {
+        Message::new(
+            Tone::Good,
+            &format!("{item}: UPS 충전을 끕니다."),
+            &format!("You will no longer recharge the {item} via UPS."),
+        )
+    }
+}
+
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);

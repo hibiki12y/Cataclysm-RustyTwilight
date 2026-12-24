@@ -10,7 +10,7 @@ use super::{
 };
 use crate::view::{
     marks::Tone,
-    uses::{carried, combat_tool_done, done, list},
+    uses::{carried, combat_tool_done, done, list, ups_toggled},
 };
 
 pub(crate) const PANEL: PanelDef = PanelDef {
@@ -76,7 +76,11 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         _ => bail!("no such action"),
     };
     let report = world.use_item_on(item, slot, part)?;
-    let message = done(world, report, action);
+    let message = if action.action == "TOGGLE_UPS_CHARGING" {
+        ups_toggled(world, report.after, world.ups_charging_enabled(item))
+    } else {
+        done(world, report, action)
+    };
     game.tell(message);
     Ok(Step::Changed)
 }

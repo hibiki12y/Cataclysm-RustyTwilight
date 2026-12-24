@@ -2,17 +2,15 @@
 //! `battery_ups` toolmod power support, and solar backpack (`SOLARPACK`).
 //!
 //! Per-item UPS charging state is stored in `NativeItemState::vars` under
-//! `"UPS_CHARGE"` (`"0"` when disabled, omitted when enabled/default) so no
+//! `"UPS_CHARGE"` (`"1"` when the player turned it on, omitted when off) so no
 //! `WorldSnapshot` schema change is needed and empty state stays omitted.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 
 use super::{Item, World};
 use crate::world::gates;
 
 const UPS_CHARGE_VAR: &str = "UPS_CHARGE";
-/// Default efficiency multiplier for `IS_UPS` devices in BN.
-const DEFAULT_UPS_EFF_MULT: u32 = 1;
 /// Watts/J per turn contributed by an unfolded `solarpack_on` in daylight
 /// (matches `solar_efficiency: 0.04` scaled to BN bionic joules).
 const SOLARPACK_J_PER_TURN: u64 = 40;
@@ -23,16 +21,16 @@ impl<'a> World<'a> {
         self.in_wave(gates::ITEMS_UPS)
     }
 
-    /// Whether per-item UPS recharging is enabled for `id` (defaults to `true`;
-    /// `"UPS_CHARGE" == "0"` disables it).
+    /// Whether the player told this item to recharge from a UPS. BN
+    /// `toggle_ups_charging` puts `USE_UPS` on the item, so it starts off.
     pub fn ups_charging_enabled(&self, id: u64) -> bool {
         self.item_state(id)
             .and_then(|s| s.vars.get(UPS_CHARGE_VAR))
-            .map_or(true, |v| v != "0")
+            .is_some_and(|v| v == "1")
     }
 
     /// Toggle `TOGGLE_UPS_CHARGING` for `id`, returning the new enabled state.
-    pub fn toggle_ups_charging(&mut self, id: u64) -> Result<bool> {
+    pub(in crate::world) fn toggle_ups_charging(&mut self, id: u64) -> Result<bool> {
         ensure!(
             self.in_wave(gates::ITEMS_UPS),
             "UPS rules are not active in this wave"
@@ -41,16 +39,16 @@ impl<'a> World<'a> {
         let enable = !self.ups_charging_enabled(id);
         self.update_item_state(id, |state| {
             if enable {
-                state.vars.remove(UPS_CHARGE_VAR);
+                state.vars.insert(UPS_CHARGE_VAR.into(), "1".into());
             } else {
-                state.vars.insert(UPS_CHARGE_VAR.into(), "0".into());
+                state.vars.remove(UPS_CHARGE_VAR);
             }
         })?;
         Ok(enable)
     }
 
-    /// Whether item `id` draws from UPS (either `USE_UPS` flag on a non-power-
-    /// armor item, or a fitted `battery_ups` toolmod).
+    /// Whether item `id` draws from UPS: the `USE_UPS` flag, a fitted
+    /// `battery_ups` toolmod, or the player's toggle.
     pub fn uses_ups(&self, id: u64) -> bool {
         if !self.in_wave(gates::ITEMS_UPS) {
             return false;
@@ -58,170 +56,210 @@ impl<'a> World<'a> {
         let Some(it) = self.instance(id) else {
             return false;
         };
-        let Some(def) = self.item_definition(it.kind) else {
-            return false;
-        };
-        let mod_ups = self.toolmods(id).iter().any(|m| m.id == "battery_ups");
-        if mod_ups {
-            return true;
-        }
-        def.flags.contains("USE_UPS") && !def.flags.contains("POWERARMOR")
+        self.ups_charging_enabled(id)
+            || self.toolmods(id).iter().any(|m| m.id == "battery_ups")
+            || self
+                .item_definition(it.kind)
+                .is_some_and(|d| d.flags.contains("USE_UPS"))
     }
 
-    /// Total UPS charges currently available from active `bio_ups` and carried
-    /// `IS_UPS` items.
+    /// Each carried UPS with its own charges and the power of one of them.
+    fn ups_supplies(&self) -> Vec<(u64, Item, u32, u32)> {
+        let data = self.map.catalog();
+        self.items
+            .batches()
+            .filter(|(_, batch)| batch.position.is_none())
+            .filter(|&(_, batch)| {
+                self.item_definition(batch.kind)
+                    .is_some_and(|d| d.flags.contains("IS_UPS"))
+            })
+            .map(|(id, batch)| {
+                let charges = self.ups_item_charges(id, batch.kind);
+                (id, batch.kind, charges, data.ups_efficiency(batch.kind))
+            })
+            .collect()
+    }
+
+    /// BN `charges_of("UPS")`: an active `bio_ups` and the carried `IS_UPS`
+    /// items, each charge worth its `ups_eff_mult`.
+    pub(in crate::world) fn ups_power(&self) -> u32 {
+        let bionic = if self.bionic_active("bio_ups") {
+            u32::try_from(self.bionic_power_j() / 1000).unwrap_or(u32::MAX)
+        } else {
+            0
+        };
+        self.ups_supplies()
+            .into_iter()
+            .fold(bionic, |total, (_, _, charges, each)| {
+                total.saturating_add(charges.saturating_mul(each))
+            })
+    }
+
+    /// Total UPS charges currently available.
     pub fn available_ups_charges(&self) -> u32 {
+        if self.in_wave(gates::ITEMS_UPS) {
+            self.ups_power()
+        } else {
+            0
+        }
+    }
+
+    pub(in crate::world) fn spend_ups_charges(&mut self, qty: u32) -> u32 {
         if !self.in_wave(gates::ITEMS_UPS) {
             return 0;
         }
-        let mut total = 0_u32;
-        if self.bionic_active("bio_ups") {
-            let kj = (self.bionic_power_j() / 1000).min(u64::from(u32::MAX)) as u32;
-            total = total.saturating_add(kj);
-        }
-        for (&id, batch) in &self.items.batches {
-            if batch.position.is_some() {
-                continue;
-            }
-            let Some(def) = self.item_definition(batch.kind) else {
-                continue;
-            };
-            if !def.flags.contains("IS_UPS") {
-                continue;
-            }
-            let ch = self.ups_item_charges(id, batch.kind);
-            total = total.saturating_add(ch.saturating_mul(DEFAULT_UPS_EFF_MULT));
-        }
-        total
+        self.draw_ups_power(qty)
     }
 
-    /// Drain up to `qty` UPS charges following BN `Character::use_charges`
-    /// order (`src/character.cpp:11684-11711`): active `bio_ups` first, then
-    /// carried `IS_UPS` items in deterministic physical-id order.
-    pub(in crate::world) fn spend_ups_charges(&mut self, qty: u32) -> u32 {
-        if !self.in_wave(gates::ITEMS_UPS) || qty == 0 {
-            return 0;
+    /// Drain up to `qty` power in BN `Character::use_charges` order: `bio_ups`
+    /// first, then the carried UPS items by physical id.
+    pub(in crate::world) fn draw_ups_power(&mut self, qty: u32) -> u32 {
+        let mut left = qty;
+        if left > 0 && self.bionic_active("bio_ups") {
+            let paid = self.drain_bionic_power_kj(u64::from(left));
+            left = left.saturating_sub(u32::try_from(paid).unwrap_or(left));
         }
-        let mut remaining = qty;
-        // 1. Active `bio_ups` bionic power first (in kilojoules).
-        if self.bionic_active("bio_ups") {
-            let drained = self.drain_bionic_power_kj(u64::from(remaining));
-            remaining -= drained as u32;
-        }
-        if remaining == 0 {
-            return qty;
-        }
-        // 2. Carried `IS_UPS` items in deterministic physical-id order.
-        let candidates: Vec<(u64, Item)> = self
-            .items
-            .batches
-            .iter()
-            .filter(|(_, b)| b.position.is_none())
-            .filter(|(_, b)| {
-                self.item_definition(b.kind)
-                    .is_some_and(|d| d.flags.contains("IS_UPS"))
-            })
-            .map(|(&id, b)| (id, b.kind))
-            .collect();
-        for (id, kind) in candidates {
-            if remaining == 0 {
+        for (id, kind, charges, each) in self.ups_supplies() {
+            if left == 0 {
                 break;
             }
-            let have = self.ups_item_charges(id, kind);
-            if have == 0 {
+            let used = left.min(charges.saturating_mul(each));
+            if used == 0 {
                 continue;
             }
-            let take = remaining.min(have);
-            if self.drain_ups_item(id, kind, take) {
-                remaining -= take;
+            // BN item::use_ups_charges rounds a part of a charge by chance.
+            let mut taken = used / each;
+            let rest = used % each;
+            if rest > 0 {
+                taken += self.ranged.as_mut().map_or(1, |ranged| {
+                    u32::from(ranged.rolls.below(u64::from(each)) < u64::from(rest))
+                });
+            }
+            if taken == 0 || self.drain_ups_item(id, kind, taken.min(charges)) {
+                left -= used;
             }
         }
-        qty - remaining
+        qty - left
     }
 
-    /// Recharge a carried UPS-enabled device `id` from the player's UPS pool
-    /// up to `budget` charges. Returns `0` when charging is toggled off, when
-    /// `id` is uncarried, not UPS-powered, or itself an `IS_UPS` supply.
-    pub fn charge_ups_device(&mut self, id: u64, budget: u32) -> Result<u32> {
-        ensure!(
-            self.in_wave(gates::ITEMS_UPS),
-            "UPS rules are not active in this wave"
-        );
-        if budget == 0 || !self.ups_charging_enabled(id) {
-            return Ok(0);
+    /// BN `Character::process_items`: each turn the carried UPS refill the
+    /// items that draw from them, the wielded one first and the worn ones last.
+    pub(in crate::world) fn recharge_from_ups(&mut self, turns: u64) {
+        if !self.in_wave(gates::ITEMS_UPS) || turns == 0 {
+            return;
         }
-        let it = self.instance(id).context("unknown item")?;
-        if it.position.is_some() || !self.uses_ups(id) {
-            return Ok(0);
+        let turns = u32::try_from(turns).unwrap_or(u32::MAX);
+        let weapon = self.weapon_instance();
+        let worn: std::collections::BTreeSet<u64> = self.worn_armor_ids().collect();
+        let mut targets: Vec<u64> = self
+            .items
+            .batches()
+            .filter(|(_, batch)| batch.position.is_none())
+            .map(|(id, _)| id)
+            .filter(|&id| self.uses_ups(id))
+            .collect();
+        if targets.is_empty() {
+            return;
         }
+        targets.sort_by_key(|&id| (Some(id) != weapon, worn.contains(&id), id));
+        let data = self.map.catalog();
+        let mut budget =
+            self.ups_supplies()
+                .into_iter()
+                .fold(0_u32, |total, (_, kind, charges, each)| {
+                    let rate = data.ups_recharge_rate(kind).saturating_mul(turns);
+                    total.saturating_add(charges.saturating_mul(each).min(rate))
+                });
+        if self.bionic_active("bio_ups") {
+            let kj = u32::try_from(self.bionic_power_j() / 1000).unwrap_or(u32::MAX);
+            budget = budget.saturating_add(kj.min(turns.saturating_mul(10)));
+        }
+        for id in targets {
+            if budget == 0 {
+                break;
+            }
+            budget = budget.saturating_sub(self.charge_ups_device(id, budget));
+        }
+    }
+
+    /// Put up to `budget` power into one item that draws from UPS and return
+    /// the amount. A UPS does not charge a UPS. A cell must be rechargeable.
+    fn charge_ups_device(&mut self, id: u64, budget: u32) -> u32 {
+        let Some(it) = self.instance(id) else {
+            return 0;
+        };
         let kind = it.kind;
         if self
             .item_definition(kind)
             .is_some_and(|d| d.flags.contains("IS_UPS"))
         {
-            return Ok(0);
+            return 0;
         }
         enum Slot {
-            Installed { cur: u32, cap: u32 },
-            Nested { cell: u64, cur: u32, cap: u32 },
-            BuiltIn { cur: u32, cap: u32 },
+            Installed,
+            Nested(u64),
+            BuiltIn,
         }
-        let slot = if let Some(inst) = self.items.ammo.installed.get(&id) {
+        let rechargeable = |kind: Item| {
+            self.item_definition(kind)
+                .is_some_and(|d| d.flags.contains("RECHARGE"))
+        };
+        let (slot, cur, cap) = if let Some(inst) = self.items.ammo.installed.get(&id) {
+            if !rechargeable(inst.batch.kind) {
+                return 0;
+            }
             let cap = self
                 .item_definition(inst.batch.kind)
                 .and_then(|d| d.battery)
                 .map_or(0, |b| b.capacity);
-            let cur = inst.batch.stored_charges.unwrap_or(cap);
-            Slot::Installed { cur, cap }
-        } else {
-            let nested = self.inner_cells(id).find_map(|(cell, ch)| {
+            (
+                Slot::Installed,
+                inst.batch.stored_charges.unwrap_or(cap),
+                cap,
+            )
+        } else if self.inner_cells(id).next().is_some() {
+            let found = self.inner_cells(id).find_map(|(cell, charges)| {
                 let cap = self.battery(cell).map_or(0, |b| b.capacity);
-                (ch < cap).then_some((cell, ch, cap))
+                let fits = self
+                    .items
+                    .nested
+                    .get(cell)
+                    .is_some_and(|b| rechargeable(b.kind));
+                (fits && charges < cap).then_some((cell, charges, cap))
             });
-            if let Some((cell, cur, cap)) = nested {
-                Slot::Nested { cell, cur, cap }
-            } else {
-                let cap = self.tool_capacity(id);
-                let cur = self.ups_item_charges(id, kind);
-                Slot::BuiltIn { cur, cap }
-            }
+            let Some((cell, charges, cap)) = found else {
+                return 0;
+            };
+            (Slot::Nested(cell), charges, cap)
+        } else {
+            let cap = self.tool_capacity(id);
+            (Slot::BuiltIn, self.ups_item_charges(id, kind), cap)
         };
-        let (cur, cap) = match slot {
-            Slot::Installed { cur, cap }
-            | Slot::Nested { cur, cap, .. }
-            | Slot::BuiltIn { cur, cap } => (cur, cap),
-        };
-        let missing = cap.saturating_sub(cur);
-        let want = missing.min(budget);
+        let want = cap.saturating_sub(cur).min(budget);
         if want == 0 {
-            return Ok(0);
+            return 0;
         }
-        let avail = self.available_ups_charges();
-        let draw = want.min(avail);
-        if draw == 0 {
-            return Ok(0);
-        }
-        let spent = self.spend_ups_charges(draw);
+        let spent = self.draw_ups_power(want);
         if spent == 0 {
-            return Ok(0);
+            return 0;
         }
         let updated = Some(cur.saturating_add(spent).min(cap));
         match slot {
-            Slot::Installed { .. } => {
+            Slot::Installed => {
                 if let Some(inst) = self.items.ammo.installed.get_mut(&id) {
                     inst.batch.stored_charges = updated;
                 }
             }
-            Slot::Nested { cell, .. } => {
+            Slot::Nested(cell) => {
                 if let Some(batch) = self.items.nested.get_mut(cell) {
                     batch.stored_charges = updated;
                 }
             }
-            Slot::BuiltIn { .. } => {
+            Slot::BuiltIn => {
                 self.items.isolate(id).stored_charges = updated;
             }
         }
-        Ok(spent)
+        spent
     }
 
     /// Whether an unfolded `SOLARPACK_ON` worn outdoors in sunlight can charge
@@ -316,7 +354,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{world::Wave, Catalog, MapSpec, Point};
+    use crate::{world::Wave, Action, Catalog, MapSpec, Point};
 
     fn catalog() -> &'static Catalog {
         static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -354,72 +392,69 @@ mod tests {
         ups_id
     }
 
-    /// Why: `USE_UPS` items and `battery_ups` tools draw from UPS, and
-    /// `TOGGLE_UPS_CHARGING` persists in `NativeItemState::vars` (omitted when
-    /// enabled) and blocks UPS recharging when disabled.
+    /// Choose "Toggle UPS charging" in the use menu of the item.
+    fn toggle(w: &mut World<'static>, item: u64) {
+        let slot = w
+            .item_uses()
+            .iter()
+            .find(|u| u.item == item && u.action.action == "TOGGLE_UPS_CHARGING")
+            .expect("toggle row")
+            .slot;
+        w.use_item(item, slot).unwrap();
+    }
+
+    fn held(w: &World<'static>, item: u64) -> u32 {
+        let kind = w.items.batch(item).unwrap().1.kind;
+        w.ups_item_charges(item, kind)
+    }
+
+    fn give_phone(w: &mut World<'static>) -> u64 {
+        let id = w
+            .give_starting_item(catalog().item_kind("smart_phone").unwrap())
+            .unwrap();
+        w.items.isolate(id).stored_charges = Some(100);
+        id
+    }
+
+    /// What: after the use-menu toggle a phone takes 5 charges a turn from the
+    /// UPS, also after a save. Why: BN `toggle_ups_charging` and
+    /// `process_items`; it is off at first. How: wait turns and count both.
     #[test]
-    fn ups_toggle_persists_and_blocks_recharge() {
-        let d = catalog();
+    fn a_toggled_device_recharges_from_the_ups_each_turn() {
         let mut w = setup(Wave::CURRENT, &["...", "...", "..."]);
-        let _ups_id = give_ups_with_cell(&mut w, 500);
-        assert!(w.available_ups_charges() >= 500);
+        let ups = give_ups_with_cell(&mut w, 500);
+        let phone = give_phone(&mut w);
+        w.apply(Action::Wait);
+        assert_eq!((held(&w, phone), held(&w, ups)), (100, 500));
+        toggle(&mut w, phone);
+        w.apply(Action::Wait);
+        assert_eq!((held(&w, phone), held(&w, ups)), (105, 495));
 
-        let tool_id = w
-            .give_starting_item(d.item_kind("flashlight").unwrap())
-            .unwrap();
-        let cell_id = w
-            .give_starting_item(d.item_kind("light_battery_cell").unwrap())
-            .unwrap();
-        w.items.isolate(cell_id).stored_charges = Some(0);
-        let cell_batch = w.items.batches.remove(&cell_id).unwrap();
-        w.items.nested.insert(tool_id, cell_id, cell_batch);
-        // Mark tool as UPS-powered via a fitted `battery_ups` mod so
-        // `charge_ups_device` accepts it.
-        w.update_item_state(tool_id, |s| {
-            s.toolmods.push(crate::character::FittedToolMod {
-                id: "battery_ups".into(),
-                ..Default::default()
-            });
-        })
-        .unwrap();
-        assert!(w.ups_charging_enabled(tool_id));
+        let saved = w.snapshot().unwrap();
+        let mut w = setup(Wave::CURRENT, &["...", "...", "..."]);
+        w.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        w.apply(Action::Wait);
+        assert_eq!((held(&w, phone), held(&w, ups)), (110, 490));
+        toggle(&mut w, phone);
+        w.apply(Action::Wait);
+        assert_eq!((held(&w, phone), held(&w, ups)), (110, 490));
+    }
 
-        // Disable UPS charging on tool -> charge_ups_device returns 0.
-        assert!(!w.toggle_ups_charging(tool_id).unwrap());
-        assert!(!w.ups_charging_enabled(tool_id));
-        assert_eq!(w.charge_ups_device(tool_id, 50).unwrap(), 0);
-
-        // Toggle persists across snapshot save/reload.
-        let snap = w.snapshot().unwrap();
-        let mut reloaded = setup(Wave::CURRENT, &["...", "...", "..."]);
-        reloaded
-            .restore_snapshot(&snap, |_| unreachable!())
+    /// What: an advanced UPS gives two charges of power for one and recharges
+    /// 10 a turn. Why: BN `ups_eff_mult` and `ups_recharge_rate`. How: 50
+    /// charges count as 100 and one turn costs 5 of them.
+    #[test]
+    fn an_advanced_ups_counts_double_and_charges_faster() {
+        let mut w = setup(Wave::CURRENT, &["...", "...", "..."]);
+        let ups = w
+            .give_starting_item(catalog().item_kind("adv_UPS_off").unwrap())
             .unwrap();
-        assert!(!reloaded.ups_charging_enabled(tool_id));
-
-        // Test `charge_ups_device` on a tool whose `tool_capacity` > 0 (e.g.
-        // a flashlight with a `light_battery_cell` nested inside it; note
-        // `battery_ups` removes the magazine slot when `tool_ups_enabled()` is
-        // true). Here `tool_id` has `battery_ups` so we verify toggle
-        // persistence and key removal on re-enable, and verify
-        // `charge_ups_device` on a real `USE_UPS` item with capacity > 0.
-        let ups_item_id = reloaded
-            .give_starting_item(d.item_kind("flashlight").unwrap())
-            .unwrap();
-        let c2 = reloaded
-            .give_starting_item(d.item_kind("light_battery_cell").unwrap())
-            .unwrap();
-        reloaded.items.isolate(c2).stored_charges = Some(0);
-        let b2 = reloaded.items.batches.remove(&c2).unwrap();
-        reloaded.items.nested.insert(ups_item_id, c2, b2);
-        assert!(reloaded.toggle_ups_charging(tool_id).unwrap());
-        assert!(reloaded
-            .item_state(tool_id)
-            .map_or(true, |s| !s.vars.contains_key(UPS_CHARGE_VAR)));
-        assert_eq!(reloaded.charge_ups_device(tool_id, 20).unwrap(), 0);
-        // Verify non-UPS plain flashlight is refused while battery_ups tool
-        // toggle persists cleanly.
-        assert_eq!(reloaded.charge_ups_device(ups_item_id, 20).unwrap(), 0);
+        w.items.isolate(ups).stored_charges = Some(50);
+        assert_eq!(w.available_ups_charges(), 100);
+        let phone = give_phone(&mut w);
+        toggle(&mut w, phone);
+        w.apply(Action::Wait);
+        assert_eq!((held(&w, phone), held(&w, ups)), (110, 45));
     }
 
     /// Why: BN `Character::use_charges` drains active `bio_ups` power (kJ)
@@ -470,50 +505,28 @@ mod tests {
         );
     }
 
-    /// Why: Draining across multiple nested cells must not leave untouched
-    /// charges behind (free power), and `charge_ups_device` must refuse
-    /// uncarried items, non-UPS items, and `IS_UPS` self-drain.
+    /// Why: draining across several cells must not leave charges behind, and
+    /// a UPS does not charge itself.
     #[test]
-    fn multi_cell_drain_and_charge_validation() {
+    fn a_drain_empties_one_cell_after_the_other() {
         let d = catalog();
         let mut w = setup(Wave::CURRENT, &["...", "...", "..."]);
-        let ups_id = w
-            .give_starting_item(d.item_kind("UPS_off").unwrap())
-            .unwrap();
-        let c1 = w
+        let ups_id = give_ups_with_cell(&mut w, 40);
+        let second = w
             .give_starting_item(d.item_kind("heavy_battery_cell").unwrap())
             .unwrap();
-        let c2 = w
-            .give_starting_item(d.item_kind("heavy_battery_cell").unwrap())
-            .unwrap();
-        w.items.isolate(c1).stored_charges = Some(40);
-        w.items.isolate(c2).stored_charges = Some(40);
-        let b1 = w.items.batches.remove(&c1).unwrap();
-        let b2 = w.items.batches.remove(&c2).unwrap();
-        w.items.nested.insert(ups_id, c1, b1);
-        w.items.nested.insert(ups_id, c2, b2);
+        w.items.isolate(second).stored_charges = Some(40);
+        let batch = w.items.batches.remove(&second).unwrap();
+        w.items.nested.insert(ups_id, second, batch);
+        toggle_free(&mut w, ups_id);
+        w.apply(Action::Wait);
         assert_eq!(w.available_ups_charges(), 80);
-
-        // Self-charge on IS_UPS device is refused.
-        assert_eq!(w.charge_ups_device(ups_id, 20).unwrap(), 0);
-        // Non-UPS plain flashlight is refused.
-        let plain = w
-            .give_starting_item(d.item_kind("flashlight").unwrap())
-            .unwrap();
-        assert_eq!(w.charge_ups_device(plain, 20).unwrap(), 0);
-        // Ground (uncarried) item is refused.
-        let ground = w
-            .insert_items(
-                d.item_kind("flashlight").unwrap(),
-                1,
-                Some(Point { x: 1, y: 1 }),
-            )
-            .unwrap();
-        assert_eq!(w.charge_ups_device(ground, 20).unwrap(), 0);
-
-        // Drain 50 across 40 + 40 -> leaves exactly 30 total (0 + 30).
         assert_eq!(w.spend_ups_charges(50), 50);
         assert_eq!(w.available_ups_charges(), 30);
+    }
+
+    fn toggle_free(w: &mut World<'static>, id: u64) {
+        assert!(w.toggle_ups_charging(id).unwrap());
     }
 
     /// Why: `SOLARPACK_ON` charges only when worn outdoors in sunlight, and

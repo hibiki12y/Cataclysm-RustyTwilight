@@ -1295,6 +1295,7 @@ impl<'a> World<'a> {
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);
+        self.recharge_from_ups(turns);
         self.advance_mutation_powers(start);
         #[cfg(feature = "lua")]
         self.lua_item_ticks(turns);
