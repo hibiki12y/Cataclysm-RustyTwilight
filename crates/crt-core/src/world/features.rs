@@ -30,4 +30,5 @@ subsystems! {
     haul: super::items::Haul,
     diet: super::consumption::history::History,
     smoke: super::consumption::Smoke,
+    perks: super::perks::Perks,
 }

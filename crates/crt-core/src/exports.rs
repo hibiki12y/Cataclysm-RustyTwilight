@@ -76,6 +76,8 @@ pub use crate::catalog::NeedsRates;
 pub use crate::catalog::OptionFault;
 pub use crate::catalog::OptionMisfit;
 pub use crate::catalog::OptionValue;
+pub use crate::catalog::Perk;
+pub use crate::catalog::PerkCatalog;
 pub use crate::catalog::PulseRadii;
 pub use crate::catalog::PulseTool;
 pub use crate::catalog::Rite;

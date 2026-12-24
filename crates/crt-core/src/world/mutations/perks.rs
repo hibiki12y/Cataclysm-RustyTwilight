@@ -139,9 +139,11 @@ impl World<'_> {
     }
 
     /// Moves per nominal reading minute. The extra second for each missing
-    /// point of intelligence is added after the mutation multiplier.
+    /// point of intelligence is added after the mutation multiplier, unless a
+    /// perk such as `PROF_DICEMASTER` waives the complexity penalty.
     pub fn reading_minute(&self, required: u8) -> u32 {
         let base = self.training().map_or(8, |t| t.stats.intelligence);
+        let no_penalty = self.no_reading_complexity_penalty();
         #[cfg(feature = "lua")]
         if self.rpg_traits_enabled() {
             let int = self.effective_intelligence(base);
@@ -150,10 +152,20 @@ impl World<'_> {
                 .filter_map(|m| m.perks.reading_speed_multiplier)
                 .product();
             let moves = 6000 - 300 * (i32::from(int) - 8);
+            let extra = if no_penalty {
+                0
+            } else {
+                u32::from(required.saturating_sub(int)) * 100
+            };
             return ((moves as f32 * rate) as u32)
                 .max(100)
-                .saturating_add(u32::from(required.saturating_sub(int)) * 100);
+                .saturating_add(extra);
         }
-        6000 + u32::from(required.saturating_sub(base).min(10)) * 600
+        let extra = if no_penalty {
+            0
+        } else {
+            u32::from(required.saturating_sub(base).min(10)) * 600
+        };
+        6000 + extra
     }
 }

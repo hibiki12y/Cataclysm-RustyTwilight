@@ -13,6 +13,7 @@ mod clothing_mods;
 mod combat;
 mod construction;
 pub use construction::BuildRules;
+pub use perks::{Perk, PerkCatalog};
 mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
@@ -320,6 +321,7 @@ pub struct Catalog {
     loot: std::sync::OnceLock<crate::LootCatalog>,
     salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
+    perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
@@ -547,6 +549,15 @@ impl Catalog {
         }
         let catalog = self.optional("statistics", crate::StatisticsCatalog::load_layers)?;
         Ok(self.statistics.get_or_init(|| catalog))
+    }
+
+    /// BN's perk definitions (`data/json/perks.json`).
+    pub fn perk_catalog(&self) -> Result<&PerkCatalog> {
+        if let Some(catalog) = self.perks.get() {
+            return Ok(catalog);
+        }
+        let catalog = self.optional("perks", PerkCatalog::load_layers)?;
+        Ok(self.perks.get_or_init(|| catalog))
     }
 
     /// The kinds of loot zones and what decides where an item belongs.
@@ -1400,6 +1411,7 @@ impl Sources {
             loot: Default::default(),
             salvage: Default::default(),
             statistics: Default::default(),
+            perks: Default::default(),
             monster_guns: Default::default(),
             descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
