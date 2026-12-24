@@ -54,42 +54,101 @@ mod tests {
         })
     }
 
-    /// What: breaking a `SUPPORTS_ROOF` wall via `collapse_mission_support`
-    /// invokes `w-smash`'s `lose_support` rule and returns `Some(Collapse)` on
-    /// `Wave::CURRENT`, while returning `Ok(None)` on earlier waves.
-    /// Why: `N03:collapse` must reuse W10's collapse rule and respect its gate.
-    /// How: build a two-floor world with a `t_floor` ground room supporting a
-    /// ceiling above, remove support, and invoke `collapse_mission_support`.
-    #[test]
-    fn collapse_mission_support_respects_wave_gate_and_uses_w_smash() {
-        let (data, _, _) = real_data();
-        let make = |wave: Wave| {
-            let spec: MapSpec = serde_json::from_value(json!({
-                "fill_ter": "t_floor",
-                "rows": ["...", "...", "..."],
-                "terrain": {".": "t_floor"}
-            }))
-            .unwrap();
-            let mut w = World::new(spec.build(data).unwrap(), p(0, 0)).unwrap();
-            w.enable_wave(wave).unwrap();
-            w.set_survivor(Survivor::new(data)).unwrap();
-            w.enable_settlement(Calendar::default()).unwrap();
-            w
+    /// Minimal two-floor catalog where `t_wall` and `t_floor` carry `t_flat_roof`
+    /// above them, so removing support at `p(1, 1)` triggers a real collapse.
+    fn two_floor_catalog() -> Catalog {
+        let tile = |id: &str, cost: u16, flags: &[&str], roof: Option<&str>| {
+            let mut t = json!({"type":"terrain","id":id,"name":id,"symbol":".","move_cost":cost,"flags":flags});
+            if let Some(r) = roof {
+                t["roof"] = json!(r);
+            }
+            t
         };
-        let mut old = make(Wave::of_release("0.209.0").unwrap());
-        assert_eq!(old.collapse_mission_support(p(1, 1), 42).unwrap(), None);
-
-        let mut current = make(Wave::CURRENT);
-        assert!(current.collapse_mission_support(p(1, 1), 42).is_ok());
-        assert!(current.mission_collapse_has_route(p(0, 0), p(2, 2)));
+        Catalog::from_json(
+            &json!([
+                tile("t_dirt", 2, &["TRANSPARENT", "FLAT"], None),
+                tile("t_flat_roof", 2, &["TRANSPARENT", "FLAT", "ROOF"], None),
+                tile("t_open_air", 2, &["TRANSPARENT", "NO_FLOOR"], None),
+                tile("t_wall", 0, &["WALL", "SUPPORTS_ROOF"], Some("t_flat_roof")),
+                tile(
+                    "t_floor",
+                    2,
+                    &["TRANSPARENT", "FLAT", "SUPPORTS_ROOF", "COLLAPSES"],
+                    Some("t_flat_roof"),
+                ),
+                {"type":"furniture","id":"f_rubble","name":"rubble","symbol":"^","move_cost_mod":6,"required_str":-1,"flags":["TRANSPARENT","PLACE_ITEM"]},
+                {"type":"GENERIC","id":"splinter","weight":"1 g","volume":"5 ml"}
+            ])
+            .to_string(),
+        )
+        .unwrap()
     }
 
-    /// What: collapsed tower floor generation spawns BN `bash.debris` loot on
-    /// bashed tiles and always keeps a walkable path from the stairs to the
-    /// `template_photonics` objective.
-    /// Why: acceptance criteria #2 and #3 of `npc-mission-collapse`.
-    /// How: generate the `z = -1` floor for seeds `0..5` using real `data/json`
-    /// and check both debris item spawns and stair-to-objective connectivity.
+    /// What: removing support on a two-floor building triggers a real
+    /// `w-smash` collapse (`Ok(Some(_))` and upper roof changed) on
+    /// `Wave::CURRENT`, while returning `Ok(None)` on earlier waves.
+    /// Why: `N03:collapse` must reuse W10's collapse rule and respect its gate.
+    /// How: build a ground floor with an unsupported center tile (`t_dirt`)
+    /// under a `t_flat_roof` upper floor and call `collapse_mission_support`.
+    #[test]
+    fn collapse_mission_support_respects_wave_gate_and_uses_w_smash() {
+        let data = two_floor_catalog();
+        let make = |wave: Wave| {
+            let ground: MapSpec = serde_json::from_value(json!({
+                "fill_ter": "t_dirt",
+                "rows": ["...", "...", "..."],
+                "terrain": {".": "t_dirt"}
+            }))
+            .unwrap();
+            let upper: MapSpec = serde_json::from_value(json!({
+                "fill_ter": "t_flat_roof",
+                "rows": ["...", ".W.", "..."],
+                "terrain": {".": "t_flat_roof", "W": "t_wall"}
+            }))
+            .unwrap();
+            let mut upper_map = upper.build(&data).unwrap();
+            upper_map.set_elevation(1);
+            let mut w = World::new(ground.build(&data).unwrap(), p(0, 0)).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            let upper_world = World::new(upper_map, p(0, 0)).unwrap();
+            w.enter_zone_at("level/0/0/1", Some(upper_world), p(0, 0))
+                .unwrap();
+            w.enter_zone_at("valley", None, p(0, 0)).unwrap();
+            w
+        };
+
+        let mut old = make(Wave::of_release("0.209.0").unwrap());
+        assert_eq!(old.collapse_mission_support(p(1, 1), 42).unwrap(), None);
+        old.enter_zone_at("level/0/0/1", None, p(0, 0)).unwrap();
+        assert_eq!(
+            old.map().at(p(1, 1)).unwrap().terrain.id,
+            "t_wall",
+            "earlier wave must not collapse upper wall"
+        );
+
+        let mut current = make(Wave::CURRENT);
+        current.collapse_mission_support(p(1, 1), 42).unwrap();
+        current.enter_zone_at("level/0/0/1", None, p(0, 0)).unwrap();
+        assert_ne!(
+            current.map().at(p(1, 1)).unwrap().terrain.id,
+            "t_wall",
+            "upper wall over unsupported ground must collapse"
+        );
+    }
+
+    /// What: `collapsed_floor` (gated off / earlier waves) adds no debris
+    /// spawns, while `collapsed_floor_with_debris(..., true)` spawns valid
+    /// BN `bash.debris` items on both `z = 0` and `z = -1` and keeps a
+    /// walkable route from the stairs to `template_photonics`.
+    /// Why: acceptance criteria #2 and #3 of `npc-mission-collapse` plus
+    /// wave-gate safety for released saves.
+    /// How: compare `collapsed_floor` vs `collapsed_floor_with_debris` across
+    /// seeds `0..5` using the real `data/json` catalog.
     #[test]
     fn collapsed_tower_spawns_rubble_debris_and_keeps_objective_reachable() {
         let (data, maps, sites) = real_data();
@@ -101,23 +160,32 @@ mod tests {
                 .with_photonics(quest_id, None, data, maps, seed)
                 .unwrap();
             let quest: &MissionDefinition = rules.missions().get(quest_id).unwrap();
-            let floor = sites
-                .collapsed_floor(data, maps, -1, quest.route_updates(), seed)
-                .unwrap();
-            let debris_count = floor
-                .generated
-                .spawns
-                .iter()
-                .filter(|s| s.kind == SpawnKind::Item && s.id != "template_photonics")
-                .count();
-            assert!(
-                debris_count > 0,
-                "seed {seed}: collapsed tower must spawn bash debris loot"
-            );
-            assert!(
-                floor.generated.map.connected_to(p(59, 27))(p(10, 22)),
-                "seed {seed}: photonics objective must stay reachable from stairs"
-            );
+            for z in [0i8, -1i8] {
+                let without = sites
+                    .collapsed_floor(data, maps, z, quest.route_updates(), seed)
+                    .unwrap();
+                let with = sites
+                    .collapsed_floor_with_debris(data, maps, z, quest.route_updates(), seed, true)
+                    .unwrap();
+                assert!(
+                    with.generated.spawns.len() > without.generated.spawns.len(),
+                    "seed {seed} z={z}: expected bash debris spawns when enabled"
+                );
+                for spawn in &with.generated.spawns[without.generated.spawns.len()..] {
+                    assert_eq!(spawn.kind, SpawnKind::Item);
+                    assert!(
+                        data.item_kind(&spawn.id).is_some(),
+                        "unknown debris item {}",
+                        spawn.id
+                    );
+                }
+                if z == -1 {
+                    assert!(
+                        with.generated.map.connected_to(p(59, 27))(p(10, 22)),
+                        "seed {seed}: photonics objective must stay reachable from stairs"
+                    );
+                }
+            }
         }
     }
 }

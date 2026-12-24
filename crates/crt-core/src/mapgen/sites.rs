@@ -324,12 +324,24 @@ impl SiteCatalog {
         updates: &[serde_json::Value],
         seed: u64,
     ) -> Result<SiteFloor<'a>> {
+        self.collapsed_floor_with_debris(data, maps, z, updates, seed, false)
+    }
+
+    pub(crate) fn collapsed_floor_with_debris<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        z: i8,
+        updates: &[serde_json::Value],
+        seed: u64,
+        with_debris: bool,
+    ) -> Result<SiteFloor<'a>> {
         let plan = self
             .plans
             .get("office_tower_collapsed")
             .and_then(|floors| floors.get(&z))
             .context("missing collapsed tower")?;
-        let floor = maps.tower_floor(data, z, updates, seed)?;
+        let floor = maps.tower_floor(data, z, updates, seed, with_debris)?;
         ensure!(
             !plan.duplicate
                 && plan.cells.len() == floor.sections.len()
