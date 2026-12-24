@@ -20,12 +20,14 @@ GFX = True      for a BN test that needs the gfx folder, such as every use_real_
 MAGICAL_NIGHTS = True   to load that mod in BN and in CRT
 MODS            ids of other mods to load in BN and in CRT
 SEED, SEEDS     the CRT seed as text, for all stages and by stage; the default is 317
+avatar(stage)   the name of the survivor, for a world with more than one
 KEYS            the CRT keys that follow the import, or keys(stage, source) to choose
 more_maps(names)        chooses more map records from their names for stage.cells
 prepare(stage, avatar)  changes the copy of a BN save before CRT reads it
 """
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -231,7 +233,10 @@ def compare(case, args, folder, say):
             source, copied = raw / stage, root / "copies" / stage
             before = hashes(source)
             people, cells = copy_world(source, copied, scenario)
-            (avatar,) = copied.glob("*.sav")
+            pattern = "*.sav"
+            if whose := getattr(scenario, "avatar", None):
+                pattern = f"#{base64.b64encode(whose(stage).encode()).decode()}.sav"
+            (avatar,) = copied.glob(pattern)
             if prepare := getattr(scenario, "prepare", None):
                 prepare(stage, avatar)
             source_save = unpack(avatar.read_bytes())

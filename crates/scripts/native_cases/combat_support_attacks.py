@@ -1,7 +1,5 @@
 """Support, revival, buffing, fusion, and evolving-strike attacks (C10:support)."""
 
-import json
-
 from native_shared.common import check
 
 STAGES = (
@@ -22,22 +20,9 @@ STAGES = (
 )
 
 
-def _active_monsters(world):
-    zones = world.get("zones") or []
-    check(zones, "expected at least one world zone")
-    return zones[0].get("monsters") or []
-
-
 def verify(stage):
-    data = json.loads(stage.slot.read_bytes())
-    world = data["game"]["state"]["world"]
-    check(isinstance(world, dict), f"{stage.name} missing world state")
-    monsters = _active_monsters(world)
-    kinds = {
-        m["kind"]["id"]
-        for m in monsters
-        if isinstance(m.get("kind"), dict) and "id" in m["kind"]
-    }
+    monsters = stage.report["monsters"]
+    kinds = {row["id"] for row in monsters}
     if stage.name.startswith("resurrect_"):
         check("mon_zombie_necro" in kinds, f"{stage.name} missing mon_zombie_necro: {kinds}")
     elif stage.name.startswith("buff_"):
