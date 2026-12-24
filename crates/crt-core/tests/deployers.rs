@@ -52,7 +52,7 @@ fn fixture() -> Catalog {
                 "type":"deployer",
                 "cooldown":1,
                 "deployables":{
-                    "bot_c4_hack":{"message":" deploys a c4 hack","chance":1,"ammo_percentage":1.0,"range":2}
+                    "bot_c4_hack":{"message":"The test deployer deploys a c4 hack","chance":1,"ammo_percentage":1.0,"range":2}
                 }
             }],
             "flags":["SEES"]
@@ -96,6 +96,9 @@ fn deployer_spawns_up_to_ammo_switches_off_and_persists() {
     assert!(spawned
         .iter()
         .all(|m| m.attitude(w.player()) == MonsterAttitude::Attack));
+    assert!(w
+        .attack_notices()
+        .all(|n| !n.line.is_some_and(|l| l.en.starts_with("mon_"))));
     let deployer = w
         .monsters()
         .iter()

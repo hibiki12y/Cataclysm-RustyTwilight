@@ -90,26 +90,61 @@ fn grenadier_table(elite: bool) -> BTreeMap<String, Deployable> {
         );
     };
     if elite {
-        add("bot_grenade_hack", " deploys a grenade hack!", 1, 1.0);
-        add("bot_flashbang_hack", " deploys a flashbang hack!", 1, 1.0);
-        add("bot_gasbomb_hack", " deploys a tear gas hack!", 1, 1.0);
-        add("bot_c4_hack", " buzzes and deploys a C-4 hack!", 8, 0.75);
+        add(
+            "bot_grenade_hack",
+            "The {name} deploys a grenade hack!",
+            1,
+            1.0,
+        );
+        add(
+            "bot_flashbang_hack",
+            "The {name} deploys a flashbang hack!",
+            1,
+            1.0,
+        );
+        add(
+            "bot_gasbomb_hack",
+            "The {name} deploys a tear gas hack!",
+            1,
+            1.0,
+        );
+        add(
+            "bot_c4_hack",
+            "The {name} buzzes and deploys a C-4 hack!",
+            8,
+            0.75,
+        );
         add(
             "bot_mininuke_hack",
-            " blares a klaxon and deploys a mininuke hack!",
+            "A klaxon blares from {name} as it deploys a mininuke hack!",
             50,
             0.75,
         );
     } else {
         add(
             "bot_pacification_hack",
-            " deploys a pacification hack!",
+            "The {name} deploys a pacification hack!",
             1,
             1.0,
         );
-        add("bot_flashbang_hack", " deploys a flashbang hack!", 1, 1.0);
-        add("bot_gasbomb_hack", " deploys a tear gas hack!", 1, 1.0);
-        add("bot_c4_hack", " buzzes and deploys a C-4 hack!", 8, 1.0);
+        add(
+            "bot_flashbang_hack",
+            "The {name} deploys a flashbang hack!",
+            1,
+            1.0,
+        );
+        add(
+            "bot_gasbomb_hack",
+            "The {name} deploys a tear gas hack!",
+            1,
+            1.0,
+        );
+        add(
+            "bot_c4_hack",
+            "The {name} buzzes and deploys a C-4 hack!",
+            8,
+            1.0,
+        );
     }
     map
 }
@@ -224,6 +259,10 @@ fn perform_with_table(
     let actor = &world.zombies[index];
     let pos = actor.position;
     let maker = actor.definition.map(|d| d.id.clone()).unwrap_or_default();
+    let display = actor
+        .definition
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| maker.clone());
     let side = if is_friendly(actor, world.player) {
         Side::Friendly
     } else {
@@ -269,7 +308,11 @@ fn perform_with_table(
     if remaining == 0 {
         world.switch_off_attack(turn.slot, &turn.attack.id);
     }
-    let text = format!("{maker}{message}");
+    let text = if switch_off_when_empty {
+        message.replace("{name}", &display)
+    } else {
+        message
+    };
     Performed::Saying(AttackText {
         ko: text.clone().into(),
         en: text.into(),
@@ -298,4 +341,71 @@ fn empty_points_in_radius(world: &World<'_>, center: Point, radius: u16) -> Vec<
 
 fn is_friendly(actor: &Monster<'_>, player: Point) -> bool {
     actor.attitude(player) == MonsterAttitude::Friend
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, MapSpec, Survivor};
+    use serde_json::json;
+
+    /// A friendly deployer spawns a friendly bot (`Side::Friendly`) when a
+    /// hostile monster is in sight, and formats its notice with display name.
+    #[test]
+    fn friendly_deployer_spawns_friendly_bot() {
+        let data = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+            {
+                "type":"GENERIC","id":"bot_c4_hack","name":"c4 hack","symbol":"r",
+                "volume":"1 L","weight":"1 kg",
+                "use_action":{"type":"place_monster","monster_id":"mon_c4_hack","difficulty":4,"moves":100}
+            },
+            {
+                "type":"MONSTER","id":"mon_c4_hack","name":"c4 hack","hp":5,"speed":100,
+                "attack_cost":100,"aggression":100,"vision_day":20,"vision_night":20,
+                "default_faction":"zombie","flags":["SEES"]
+            },
+            {
+                "type":"MONSTER","id":"mon_ally_deployer","name":"ally deployer","hp":50,"speed":100,
+                "attack_cost":100,"aggression":100,"vision_day":30,"vision_night":20,
+                "default_faction":"zombie","starting_ammo":{"bot_c4_hack":1},
+                "special_attacks":[{
+                    "type":"deployer","cooldown":1,
+                    "deployables":{
+                        "bot_c4_hack":{"message":"The ally deployer deploys a c4 hack","chance":1,"ammo_percentage":1.0,"range":2}
+                    }
+                }],
+                "flags":["SEES"]
+            }
+        ]);
+        let catalog = Catalog::from_json(&data.to_string()).unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..............."; 15],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&catalog).unwrap(), Point { x: 2, y: 7 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&catalog)).unwrap();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_lifecycle(1).unwrap();
+        w.spawn_monster(Point { x: 4, y: 7 }, "mon_ally_deployer")
+            .unwrap();
+        w.zombies[0].timers.friendly_until = Some(w.elapsed_moves + 10_000);
+        assert_eq!(w.zombies[0].attitude(w.player), MonsterAttitude::Friend);
+        w.spawn_monster(Point { x: 7, y: 7 }, "mon_c4_hack")
+            .unwrap();
+        for _ in 0..4 {
+            let _ = w.apply(Action::Wait);
+        }
+        assert!(w.monsters().iter().any(
+            |m| m.kind.id() == "mon_c4_hack" && m.attitude(w.player) == MonsterAttitude::Friend
+        ));
+        assert!(w
+            .attack_notices()
+            .all(|n| !n.line.is_some_and(|l| l.en.starts_with("mon_"))));
+    }
 }
