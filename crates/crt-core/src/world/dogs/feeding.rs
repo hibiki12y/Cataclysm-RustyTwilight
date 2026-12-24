@@ -373,6 +373,7 @@ impl World<'_> {
             .context("no carried pet food")?;
         let at = self.player.neighbor(dir).context("no adjacent square")?;
         let npc = self.npc_at(at).context("no resident there")?;
+        ensure!(!npc.hostile, "resident is hostile");
         let resident_id = npc.id;
         let ally = self.is_ally(npc);
         if !confirm {
@@ -405,6 +406,111 @@ mod tests {
     use super::FeedingRules;
     use crate::{random::Random, Catalog, MapSpec, Point, Survivor, Wave, World};
     use serde_json::json;
+
+    /// Checks: `offer_resident_pet_food` refuses hostile residents, declines
+    /// without consuming when unconfirmed, lets allies always tolerate it,
+    /// and gives non-allies both `Tolerated` and `Angered` across seeds.
+    #[test]
+    fn resident_pet_food_rules() {
+        use super::ResidentFeedingOutcome::*;
+        use crate::{Direction, MOVES_PER_TURN};
+        let data = crate::catalog::checkout::data();
+        let make = |seed: u64, ally: bool, hostile: bool| {
+            let cell = crate::Cell {
+                terrain: data.terrain("t_dirt").unwrap(),
+                furniture: None,
+            };
+            let mut w = crate::World::new(
+                crate::Map::from_cells(data, 3, 3, vec![cell; 9]),
+                crate::Point { x: 1, y: 1 },
+            )
+            .unwrap();
+            w.set_survivor(crate::Survivor::new(data)).unwrap();
+            w.enable_wave(crate::Wave::CURRENT).unwrap();
+            w.enable_settlement(crate::Calendar::default()).unwrap();
+            w.enable_lifecycle(seed).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_environment(crate::Calendar::default(), 8).unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_senses(crate::Calendar::default()).unwrap();
+            w.enable_community(data.community_catalog().unwrap())
+                .unwrap();
+            let npc_id = w
+                .spawn_npc("NPC_evac_shelter_survivor", crate::Point { x: 2, y: 1 })
+                .unwrap();
+            if ally {
+                w.npc_mut(npc_id).duty = crate::world::community::Duty::Follow;
+            }
+            if hostile {
+                w.npc_mut(npc_id).hostile = true;
+            }
+            let food_id = w
+                .place_single_by_id(crate::Point { x: 1, y: 0 }, "dogfood")
+                .unwrap();
+            w.apply(crate::Action::Step(crate::Direction::North));
+            w.apply(crate::Action::Pickup(food_id));
+            w.apply(crate::Action::Step(crate::Direction::South));
+            (w, npc_id, food_id)
+        };
+
+        // Unconfirmed: Declined, food kept, clock unchanged.
+        let (mut w, _, food_id) = make(42, false, false);
+        let before = w.elapsed_moves;
+        assert_eq!(
+            w.offer_resident_pet_food(Direction::East, food_id, false)
+                .unwrap(),
+            Declined
+        );
+        assert_eq!(w.elapsed_moves, before);
+        assert!(w.instance(food_id).is_some());
+
+        // Hostile resident is rejected.
+        let (mut hostile_w, _, food_id) = make(42, false, true);
+        assert!(hostile_w
+            .offer_resident_pet_food(Direction::East, food_id, true)
+            .is_err());
+
+        // Ally always tolerates, spends 1 serving and 1 second.
+        for seed in 0..20 {
+            let (mut w, _, food_id) = make(seed, true, false);
+            let before = w.elapsed_moves;
+            let charges_before = w.pack_charges(food_id).unwrap_or(1);
+            assert_eq!(
+                w.offer_resident_pet_food(Direction::East, food_id, true)
+                    .unwrap(),
+                Tolerated
+            );
+            assert_eq!(w.elapsed_moves, before + u64::from(MOVES_PER_TURN));
+            let charges_after = w
+                .instance(food_id)
+                .map_or(0, |it| w.pack_charges(it.id).unwrap_or(1));
+            assert_eq!(charges_after, charges_before - 1);
+        }
+
+        // Non-ally tolerates ~90% and gets angry ~10% across seeds.
+        let (mut tolerated, mut angered) = (0, 0);
+        for seed in 0..40 {
+            let (mut w, npc_id, food_id) = make(seed, false, false);
+            w.combat = Random(seed);
+            match w
+                .offer_resident_pet_food(Direction::East, food_id, true)
+                .unwrap()
+            {
+                Tolerated => {
+                    assert!(!w.npc(npc_id).unwrap().hostile);
+                    tolerated += 1;
+                }
+                Angered => {
+                    assert!(w.npc(npc_id).unwrap().hostile);
+                    angered += 1;
+                }
+                Declined => panic!("unexpected decline"),
+            }
+        }
+        assert!(tolerated > 0 && angered > 0, "{tolerated}/{angered}");
+    }
 
     /// Checks: a bite that a relic makes worse counts nothing as blocked. Why:
     /// ARMOR may be positive, and the damage then exceeds the bite. How: the
