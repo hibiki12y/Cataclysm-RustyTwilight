@@ -198,6 +198,10 @@ impl World<'_> {
             }
             Remove(i) => {
                 self.systems().detach(&v, i)?;
+                ensure!(
+                    !self.rack_part_occupied(v.id, i),
+                    "unload racked vehicle before removing bike rack"
+                );
                 v.release_mount(i)?;
                 let old = v.parts.remove(i);
                 super::labels::keep(&mut v, &old);

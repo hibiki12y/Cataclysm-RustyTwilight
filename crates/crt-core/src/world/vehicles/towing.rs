@@ -242,8 +242,28 @@ impl World<'_> {
         power as u64
     }
 
-    /// Parts, tank contents and cargo, as BN `calc_mass_center` adds them.
+    /// Parts, tank contents, cargo, and any racked vehicles, as BN
+    /// `calc_mass_center` adds them.
     pub(super) fn vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
+        let mut mass = self.own_vehicle_mass_mg(v, data);
+        if self.in_wave(crate::world::gates::VEH_RACK) {
+            if let Some(fleet) = &self.fleet {
+                for other in &fleet.state.vehicles {
+                    if other
+                        .systems
+                        .racked
+                        .as_ref()
+                        .is_some_and(|m| m.carrier == v.id)
+                    {
+                        mass = mass.saturating_add(self.own_vehicle_mass_mg(other, data));
+                    }
+                }
+            }
+        }
+        mass
+    }
+
+    fn own_vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
         let items = self.map.catalog();
         let percent = |def: &super::PartDefinition, name| -> u64 {
             def.extra.get(name).ok().flatten().unwrap_or(100)

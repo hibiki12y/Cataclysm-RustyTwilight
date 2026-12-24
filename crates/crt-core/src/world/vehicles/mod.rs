@@ -274,6 +274,7 @@ impl Vehicle {
     }
     pub fn occupies(&self, at: Point) -> bool {
         self.folded_item.is_none()
+            && self.systems.racked.is_none()
             && self
                 .parts
                 .iter()
@@ -444,7 +445,7 @@ impl World<'_> {
         self.fleet
             .iter()
             .flat_map(|f| &f.state.vehicles)
-            .filter(|v| v.folded_item.is_none())
+            .filter(|v| v.folded_item.is_none() && v.systems.racked.is_none())
     }
     pub fn vehicle(&self, id: u32) -> Option<&Vehicle> {
         self.fleet

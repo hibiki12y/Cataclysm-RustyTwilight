@@ -203,6 +203,10 @@ impl World<'_> {
             systems.load(v, data) == 0,
             "switch off the vehicle before folding"
         );
+        ensure!(
+            self.racked_vehicles(id).is_empty(),
+            "unload racked vehicles before folding"
+        );
         (0..v.parts.len()).try_for_each(|part| systems.detach(v, part))?;
         ensure!(v.cargo.is_empty(), "unload cargo before folding");
         let at = v

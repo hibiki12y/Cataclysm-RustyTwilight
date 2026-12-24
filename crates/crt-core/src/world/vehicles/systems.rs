@@ -34,6 +34,7 @@ const SYSTEMS: &[System] = &[
     super::stains::BLOOD,
     super::labels::LABEL,
     super::loot::ROW,
+    super::rack::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -120,6 +121,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) autopilot: Option<super::autopilot::Autopilot>,
+    /// Stored on another vehicle's `BIKE_RACK_VEH` parts.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) racked: Option<super::rack::RackMount>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
