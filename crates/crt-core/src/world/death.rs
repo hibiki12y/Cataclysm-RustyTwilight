@@ -102,7 +102,7 @@ impl World<'_> {
         self.apply_monster_hit(index, u32::from(damage), KillCredit::Survivor)
     }
 
-    pub(super) fn apply_monster_hit(
+    pub(in crate::world) fn apply_monster_hit(
         &mut self,
         index: usize,
         damage: u32,

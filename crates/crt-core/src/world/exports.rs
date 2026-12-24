@@ -192,6 +192,7 @@ pub use super::mutations::Meal;
 pub use super::mutations::NectarReport;
 pub use super::mutations::PurificationPreview;
 pub use super::mutations::ShellForm;
+pub use super::mutations::SLIMESPRING_HEMMED_IN;
 pub use super::needs::NeedDeath;
 pub use super::needs::Needs;
 pub use super::parasites::Infestation;

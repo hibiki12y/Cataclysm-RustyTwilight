@@ -142,6 +142,7 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::traps::SHADOW_SNAKE,
     &crate::world::tactics::uncanny::TINDALOS_AFTERIMAGE,
     &crate::world::tactics::uncanny::FLESH_TENDRIL_SPAWN,
+    &crate::world::mutations::powers::SLIMESPRING,
     #[cfg(test)]
     &tests::NEST,
 ];
