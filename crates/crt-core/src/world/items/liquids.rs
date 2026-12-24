@@ -18,6 +18,7 @@ pub struct LiquidStack {
 }
 
 struct Pour {
+    loose: bool,
     source: Option<LiquidStack>,
     destination: LiquidStack,
 }
@@ -81,6 +82,24 @@ impl World<'_> {
             self.items.portions.insert(last, remainder);
         }
         Ok(first..=last)
+    }
+
+    /// Copy a spilled liquid's poison and taint flags onto each loose pack.
+    /// Does nothing before `ITEMS_SPILL_RECOVERY` or for clean liquid.
+    pub(in crate::world) fn spill_taint(
+        &mut self,
+        packs: std::ops::RangeInclusive<u64>,
+        poison: u8,
+        marks: Marks,
+    ) {
+        if !self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)
+            || (poison == 0 && marks.is_none())
+        {
+            return;
+        }
+        for pack in packs {
+            let _ = self.set_taint(pack, i32::from(poison), marks);
+        }
     }
 
     pub(in crate::world) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {
@@ -358,13 +377,51 @@ impl World<'_> {
         Ok(it)
     }
 
+    /// A loose spilled liquid on a reachable square, when spill recovery is on.
+    fn accessible_loose_liquid(&self, id: u64) -> Option<(ItemInstance, u16, u8, Marks)> {
+        if !self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY) {
+            return None;
+        }
+        let it = self.instance(id)?;
+        let pos = it.position?;
+        if !self.can_access_items(pos) {
+            return None;
+        }
+        let def = self.item_definition(it.kind)?;
+        if !def.liquid || !def.count_by_charges {
+            return None;
+        }
+        let charges = self.pack_charges_for(it)?;
+        if charges == 0 {
+            return None;
+        }
+        let (poison, marks) = self.taint_of(id);
+        let poison = super::serving_poison(poison);
+        Some((it, charges, poison, marks))
+    }
+
     fn plan_pour(&self, from: u64, to: u64) -> Result<Pour, Outcome> {
         if self.hp == 0 || from == to {
             return Err(Outcome::Blocked);
         }
-        let source = self.accessible_vessel(from)?;
+        let (loose, source, mut stack) = match self.accessible_loose_liquid(from) {
+            Some((it, charges, poison, marks)) => {
+                let stack = LiquidStack {
+                    id: 0,
+                    kind: it.kind,
+                    charges,
+                    poison,
+                    marks,
+                };
+                (true, it, stack)
+            }
+            None => {
+                let source = self.accessible_vessel(from)?;
+                let stack = self.contents(from).ok_or(Outcome::EmptyContainer)?;
+                (false, source, stack)
+            }
+        };
         let target = self.accessible_vessel(to)?;
-        let mut stack = self.contents(from).ok_or(Outcome::EmptyContainer)?;
         if self.capacity_for(to, stack.kind)? == 0 {
             return Err(Outcome::ContainerFull);
         }
@@ -401,9 +458,9 @@ impl World<'_> {
                 existing
             }
             None => LiquidStack {
-                // Moving the last charge preserves the id. Only a split
-                // into an empty vessel creates a new physical stack.
-                id: if stack.charges == 0 {
+                // Moving the last charge of a vessel preserves its id.
+                // A split or a recovered ground spill gets a fresh stack id.
+                id: if !loose && stack.charges == 0 {
                     stack.id
                 } else {
                     self.items.last_id.checked_add(1).ok_or(Outcome::Blocked)?
@@ -430,6 +487,7 @@ impl World<'_> {
             }
         }
         Ok(Pour {
+            loose,
             source: (stack.charges > 0).then_some(stack),
             destination,
         })
@@ -445,20 +503,252 @@ impl World<'_> {
 
     pub(in crate::world) fn pour(&mut self, from: u64, to: u64) -> Result<Item, Outcome> {
         let pour = self.plan_pour(from, to)?;
-        self.open_vessel(from);
-        let source = self.items.isolate(from);
-        let born = source.born_at;
-        let delta = source.rot_delta;
-        source.contents = pour.source;
-        if source.contents.is_none() {
-            source.born_at = 0;
-            source.rot_delta = 0;
-        }
+        let (born, delta) = if pour.loose {
+            let batch = self.items.batch(from).expect("checked loose liquid").1;
+            self.spend_portion(from);
+            (batch.born_at, batch.rot_delta)
+        } else {
+            self.open_vessel(from);
+            let source = self.items.isolate(from);
+            let born = source.born_at;
+            let delta = source.rot_delta;
+            source.contents = pour.source;
+            if source.contents.is_none() {
+                source.born_at = 0;
+                source.rot_delta = 0;
+            }
+            (born, delta)
+        };
         let target = self.items.isolate(to);
         // Combining a fresh drink with old contents must not reset its age.
         target.mix_age(born, delta, 1, pour.destination.charges);
         target.contents = Some(pour.destination);
         self.items.last_id = self.items.last_id.max(pour.destination.id);
         Ok(pour.destination.kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Action, Cell, Map, Point, Wave, WorldSnapshot};
+
+    const AT: Point = Point { x: 1, y: 1 };
+
+    fn start(wave: Wave) -> World<'static> {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data, 5, 3, vec![floor; 15]);
+        let mut w = World::new(map, Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w
+    }
+
+    fn loose_of(w: &World<'_>, kind: Item) -> u64 {
+        w.items
+            .batches
+            .iter()
+            .find(|(_, b)| b.position == Some(AT) && b.kind == kind)
+            .map(|(&id, _)| id)
+            .expect("loose liquid on ground")
+    }
+
+    fn loose_charges(w: &World<'_>, kind: Item) -> u16 {
+        w.items
+            .batches
+            .iter()
+            .filter(|(_, b)| b.position == Some(AT) && b.kind == kind)
+            .map(|(&id, b)| w.pack_charges(id).unwrap() * b.count)
+            .sum()
+    }
+
+    /// What: recovering loose spilled liquid into empty and matching vessels.
+    /// Why: players must be able to scoop up spills without losing overflow.
+    /// How: pour loose milk into a bottle until full, verifying remaining charges stay.
+    #[test]
+    fn spilled_liquid_fills_empty_and_matching_vessels_and_leaves_overflow() {
+        let mut w = start(Wave::CURRENT);
+        let milk = w.map.catalog().item_kind("milk").unwrap();
+        let bottle = w.place_single_by_id(AT, "bottle_glass").unwrap();
+        let capacity = w.remaining_charges(bottle, milk);
+        assert!(capacity >= 2);
+        let total = capacity + 2;
+        w.place_loose_liquid(AT, milk, total, None).unwrap();
+
+        let first = loose_of(&w, milk);
+        assert_eq!(w.pour_preview(first, bottle), Outcome::Poured(milk));
+        assert_eq!(
+            w.apply(Action::Pour {
+                from: first,
+                to: bottle,
+            }),
+            Outcome::Poured(milk)
+        );
+        assert_eq!(w.contents(bottle).unwrap().charges, 1);
+
+        // Matching vessel keeps accepting until full; overflow stays on the ground.
+        for _ in 1..capacity {
+            let next = loose_of(&w, milk);
+            assert_eq!(
+                w.apply(Action::Pour {
+                    from: next,
+                    to: bottle,
+                }),
+                Outcome::Poured(milk)
+            );
+        }
+        assert_eq!(w.contents(bottle).unwrap().charges, capacity);
+        let overflow = loose_of(&w, milk);
+        assert_eq!(w.pour_preview(overflow, bottle), Outcome::ContainerFull);
+        assert_eq!(
+            w.apply(Action::Pour {
+                from: overflow,
+                to: bottle,
+            }),
+            Outcome::ContainerFull
+        );
+        assert_eq!(loose_charges(&w, milk), 2);
+    }
+
+    fn with_water(mut w: World<'static>) -> World<'static> {
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+        w.enable_environment(crate::Calendar::default(), 42)
+            .unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_water_sources(42).unwrap();
+        w
+    }
+
+    /// What: freshness and taint travel from broken vessel to spill and back.
+    /// Why: spilling and recovering must not wash away spoilage or contamination.
+    /// How: shatter a tainted old milk bottle, scoop it up, and roundtrip a save.
+    #[test]
+    fn spilled_liquid_preserves_freshness_and_taint_across_spill_and_recovery() {
+        let mut w = with_water(start(Wave::CURRENT));
+        let milk = w.map.catalog().item_kind("milk").unwrap();
+        let source = w.place_single_by_id(AT, "bottle_glass").unwrap();
+        let target = w.place_single_by_id(AT, "bottle_glass").unwrap();
+        w.elapsed_moves = 2_000;
+        w.fill_empty_vessel(source, milk, 2).unwrap();
+        w.items.isolate(source).rot_delta = 1_234;
+        let marks = Marks {
+            dirty: true,
+            hidden_poison: true,
+            ..Marks::default()
+        };
+        w.taint_liquid(source, 3, marks);
+
+        w.elapsed_moves = 500_000;
+        w.shatter(source, AT);
+
+        let spill = loose_of(&w, milk);
+        let batch = w.items.batch(spill).unwrap().1;
+        assert_eq!((batch.born_at, batch.rot_delta), (2_000, 1_234));
+        assert_eq!(w.taint_of(spill), (3, marks));
+
+        assert_eq!(
+            w.apply(Action::Pour {
+                from: spill,
+                to: target,
+            }),
+            Outcome::Poured(milk)
+        );
+        let target_batch = w.items.batch(target).unwrap().1;
+        assert_eq!(target_batch.born_at, 2_000);
+        let target_age = (target_batch.born_at, target_batch.rot_delta);
+        let got = w.contents(target).unwrap();
+        assert_eq!(
+            (got.kind, got.charges, got.poison, got.marks),
+            (milk, 1, 3, marks)
+        );
+
+        let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let mut copy = with_water(start(Wave::CURRENT));
+        let saved: WorldSnapshot = serde_json::from_slice(&saved).unwrap();
+        copy.restore_snapshot(&saved, |_| panic!("one map"))
+            .unwrap();
+        let copy_batch = copy.items.batch(target).unwrap().1;
+        assert_eq!((copy_batch.born_at, copy_batch.rot_delta), target_age);
+        let copy_got = copy.contents(target).unwrap();
+        assert_eq!(
+            (
+                copy_got.kind,
+                copy_got.charges,
+                copy_got.poison,
+                copy_got.marks
+            ),
+            (milk, 1, 3, marks)
+        );
+    }
+
+    /// What: blasts also keep taint on spilled liquid.
+    /// Why: `drop_blast_contents` must match `shatter` for contamination.
+    /// How: blow up a tainted bottle and check the loose milk on the square.
+    #[test]
+    fn blast_spilled_liquid_keeps_taint() {
+        let mut w = start(Wave::CURRENT);
+        let milk = w.map.catalog().item_kind("milk").unwrap();
+        let bottle = w.place_single_by_id(AT, "bottle_glass").unwrap();
+        w.fill_empty_vessel(bottle, milk, 1).unwrap();
+        let marks = Marks {
+            dirty: true,
+            ..Marks::default()
+        };
+        w.taint_liquid(bottle, 4, marks);
+
+        w.drop_blast_contents(bottle, AT, true);
+        w.dismiss_item(bottle);
+
+        let spill = loose_of(&w, milk);
+        assert_eq!(w.taint_of(spill), (4, marks));
+    }
+
+    /// What: incompatible vessels are refused and older waves stay unchanged.
+    /// Why: never mix different liquids and keep pre-gate worlds untouched.
+    /// How: try pouring loose milk into water, then try with the gate closed.
+    #[test]
+    fn spilled_liquid_refuses_different_liquid_and_respects_gate() {
+        let mut w = start(Wave::CURRENT);
+        let milk = w.map.catalog().item_kind("milk").unwrap();
+        let water = w.map.catalog().item_kind("water").unwrap();
+        let bottle = w.place_single_by_id(AT, "bottle_glass").unwrap();
+        w.fill_empty_vessel(bottle, water, 1).unwrap();
+        let spill = *w.place_loose_liquid(AT, milk, 2, None).unwrap().start();
+
+        assert_eq!(w.pour_preview(spill, bottle), Outcome::IncompatibleLiquid);
+        assert_eq!(
+            w.apply(Action::Pour {
+                from: spill,
+                to: bottle,
+            }),
+            Outcome::IncompatibleLiquid
+        );
+        assert_eq!(w.contents(bottle).unwrap().kind, water);
+        assert_eq!(loose_charges(&w, milk), 2);
+
+        let mut old = start(Wave::try_from(crate::world::gates::ITEMS_SPILL_RECOVERY - 1).unwrap());
+        let old_milk = old.map.catalog().item_kind("milk").unwrap();
+        let old_bottle = old.place_single_by_id(AT, "bottle_glass").unwrap();
+        let old_spill = *old
+            .place_loose_liquid(AT, old_milk, 2, None)
+            .unwrap()
+            .start();
+        assert_eq!(
+            old.pour_preview(old_spill, old_bottle),
+            Outcome::NotContainer
+        );
+        assert_eq!(
+            old.apply(Action::Pour {
+                from: old_spill,
+                to: old_bottle,
+            }),
+            Outcome::NotContainer
+        );
+        assert!(old.contents(old_bottle).is_none());
     }
 }

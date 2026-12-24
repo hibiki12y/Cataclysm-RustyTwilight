@@ -173,9 +173,10 @@ impl World<'_> {
             let food = self.map.catalog().food_stats(stack.kind).is_some();
             let born_at = food.then_some(born_at);
             if let Ok(packs) = self.place_loose_liquid(at, stack.kind, stack.charges, born_at) {
-                for pack in packs.filter(|_| food) {
+                for pack in packs.clone().filter(|_| food) {
                     self.items.isolate(pack).rot_delta = rot_delta;
                 }
+                self.spill_taint(packs, stack.poison, stack.marks);
             }
         }
         self.invalidate_visibility();
