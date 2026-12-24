@@ -123,7 +123,8 @@ fn disarm_resident_drops_weapon_and_restores() {
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let saved = serde_json::from_value(saved).unwrap();
     let mut fresh = world(Some(Wave::CURRENT));
-    let _ = spawn_neutral(&mut fresh);
+    let id = spawn_neutral(&mut fresh);
+    fresh.clear_npc_gear(id);
     fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
     assert!(fresh
         .npc(id)
