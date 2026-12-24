@@ -7,6 +7,7 @@ mod animals;
 mod assembly;
 mod autodrive;
 mod autopilot;
+pub use autopilot::AutopilotMode;
 mod boarding;
 mod cables;
 mod grid;

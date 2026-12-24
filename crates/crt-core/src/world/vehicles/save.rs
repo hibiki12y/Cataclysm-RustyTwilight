@@ -182,7 +182,12 @@ impl World<'_> {
                 (zone.monsters.as_slice(), zone.player)
             };
             let aboard = saved.boarded == Some(v.id);
-            ensure!(aboard || !v.engine_on, "unattended engine");
+            let unattended_ok = self.in_wave(crate::world::gates::VEH_CRUISE)
+                && v.systems
+                    .autopilot
+                    .as_ref()
+                    .is_some_and(|a| a.controls_unattended());
+            ensure!(aboard || !v.engine_on || unattended_ok, "unattended engine");
             let mut driver = false;
             // BN leaves boats on lakes and rivers, and zombies in the aisles
             // of parked trucks. Such a vehicle is valid only where BN saved it.
@@ -322,6 +327,10 @@ impl World<'_> {
                 "invalid vehicle cargo"
             );
         }
+        ensure!(
+            saved.vehicles.iter().filter(|v| v.is_remote()).count() <= 1,
+            "multiple remotely controlled vehicles"
+        );
         self.validate_vehicle_cables(saved, &mut cargo)?;
         self.validate_tank_liquids(saved)?;
         ensure!(

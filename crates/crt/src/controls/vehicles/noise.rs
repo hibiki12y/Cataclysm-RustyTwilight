@@ -213,16 +213,28 @@ mod tests {
     #[test]
     fn every_sound_device_is_listed_with_its_state() {
         let (mut car, _) = beside("car", 50, true);
-        let expected = [("Horn 110 dB", true), ("Stereo off", true)];
+        let expected = [
+            ("Horn 110 dB", true),
+            ("Stereo off", true),
+            ("Cruise control off", true),
+        ];
         assert_eq!(shown(&mut car), texts(&expected));
         let (mut dead, _) = beside("car", 0, true);
-        let expected = [("Horn no power", false), ("Stereo no power", false)];
+        let expected = [
+            ("Horn no power", false),
+            ("Stereo no power", false),
+            ("Cruise control off", true),
+        ];
         assert_eq!(shown(&mut dead), texts(&expected));
         let (mut far, _) = beside("car", 50, false);
         let rows = shown(&mut far);
         assert_eq!(rows[1], ("Stereo controls too far".to_owned(), false));
         let (mut truck, _) = beside("icecream_truck", 50, true);
-        let expected = [("Horn 110 dB", true), ("Chimes off", true)];
+        let expected = [
+            ("Horn 110 dB", true),
+            ("Chimes off", true),
+            ("Cruise control off", true),
+        ];
         assert_eq!(shown(&mut truck), texts(&expected));
     }
 

@@ -382,14 +382,19 @@ impl VehicleMenu {
             return vec![v];
         }
         let here = world.player();
+        let remote = world
+            .cruise_enabled()
+            .then(|| world.remote_vehicle())
+            .flatten();
         world
             .vehicles()
             .filter(|v| {
                 v.zone == world.active_zone()
-                    && v.parts
-                        .iter()
-                        .filter_map(|part| v.position(part.offset))
-                        .any(|p| p.x.abs_diff(here.x) <= 1 && p.y.abs_diff(here.y) <= 1)
+                    && (remote == Some(v.id)
+                        || v.parts
+                            .iter()
+                            .filter_map(|part| v.position(part.offset))
+                            .any(|p| p.x.abs_diff(here.x) <= 1 && p.y.abs_diff(here.y) <= 1))
             })
             .collect()
     }
@@ -1178,6 +1183,133 @@ fn diagnostic_tail_cannot_split_a_part_id() {
         assert_eq!(&commands[history_offset(&commands)..], suffix);
     }
 }
+
+/// Cycle cruise target speed (off -> +1 -> +2 -> +3 -> +4 -> -1 -> -2 -> off).
+pub(super) const CRUISE: Device = Device {
+    number: 190,
+    moving: true,
+    mounts: |game, v| {
+        let at_wheel = game.world.boarded_vehicle().map(|b| b.id) == Some(v.id)
+            && !game.world.passenger_only()
+            || game.world.vehicle_remote_controlled(v.id);
+        (game.world.cruise_enabled() && at_wheel)
+            .then_some(None)
+            .into_iter()
+            .collect()
+    },
+    row: |game, v, _, lang| {
+        let state = match game.world.vehicle_cruise(v.id) {
+            Some(speed) => format!("{speed:+}"),
+            None => lang.text("끔", "off").into(),
+        };
+        DeviceRow {
+            name: lang.text("순항 제어", "Cruise control").into(),
+            state,
+            detail: lang
+                .text(
+                    "매 턴 목표 속도로 맞추고 연료를 씁니다.",
+                    "Matches target speed each turn using fuel.",
+                )
+                .into(),
+            enabled: true,
+        }
+    },
+    act: |game, id, _, deed| {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        let next = match game.world.vehicle_cruise(id) {
+            None => Some(1),
+            Some(1) => Some(2),
+            Some(2) => Some(3),
+            Some(3) => Some(4),
+            Some(4) => Some(-1),
+            Some(-1) => Some(-2),
+            _ => None,
+        };
+        game.world.set_vehicle_cruise(id, next)?;
+        Ok(Step::Changed)
+    },
+};
+
+/// Toggle autopilot follow mode on a vehicle with AUTOPILOT + electronics.
+pub(super) const AUTOPILOT: Device = Device {
+    number: 191,
+    moving: true,
+    mounts: |game, v| {
+        let has = game.world.cruise_enabled() && game.world.vehicle_has_autopilot(v.id);
+        has.then_some(None).into_iter().collect()
+    },
+    row: |game, v, _, lang| {
+        use crt_core::vehicles::AutopilotMode;
+        let state = match game.world.vehicle_autopilot_mode(v.id) {
+            AutopilotMode::Off => lang.text("끔", "off"),
+            AutopilotMode::Follow => lang.text("추적", "follow"),
+            AutopilotMode::Patrol => lang.text("순찰", "patrol"),
+        };
+        DeviceRow {
+            name: lang.text("자동 조종", "Autopilot").into(),
+            state: state.into(),
+            detail: lang
+                .text(
+                    "추적을 켜면 빈 차량이 따라옵니다.",
+                    "Follows you when unmanned.",
+                )
+                .into(),
+            enabled: true,
+        }
+    },
+    act: |game, id, _, deed| {
+        use crt_core::vehicles::AutopilotMode;
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        let next = match game.world.vehicle_autopilot_mode(id) {
+            AutopilotMode::Off => AutopilotMode::Follow,
+            _ => AutopilotMode::Off,
+        };
+        game.world.set_vehicle_autopilot(id, next, None, None)?;
+        Ok(Step::Changed)
+    },
+};
+
+/// Toggle remote control link on a vehicle with REMOTE_CONTROLS.
+pub(super) const REMOTE: Device = Device {
+    number: 192,
+    moving: true,
+    mounts: |game, v| {
+        let has = game.world.cruise_enabled() && game.world.vehicle_has_remote(v.id);
+        has.then_some(None).into_iter().collect()
+    },
+    row: |game, v, _, lang| {
+        let on = game.world.vehicle_remote_controlled(v.id);
+        let ready = on || game.world.remote_controller_item().is_some();
+        DeviceRow {
+            name: lang.text("원격 조작", "Remote control").into(),
+            state: if on {
+                lang.text("켜짐", "on").into()
+            } else {
+                lang.text("끔", "off").into()
+            },
+            detail: lang
+                .text(
+                    "원격 조종기로 밖에서 운전합니다.",
+                    "Drives remotely with a controller.",
+                )
+                .into(),
+            enabled: ready,
+        }
+    },
+    act: |game, id, _, deed| {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        if game.world.vehicle_remote_controlled(id) {
+            game.world.stop_remote_control(id)?;
+        } else {
+            let item = game
+                .world
+                .remote_controller_item()
+                .context("no powered remote controller")?;
+            game.world.start_remote_control(id, item)?;
+        }
+        Ok(Step::Changed)
+    },
+};
 
 #[cfg(test)]
 mod tests;

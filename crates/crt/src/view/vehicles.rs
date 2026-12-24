@@ -129,13 +129,28 @@ impl Language {
         } else {
             "   "
         };
-        format!(
+        let mut line = format!(
             "{wheels}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
             arrow(v.facing),
             v.speed,
             v.charge(),
             world.vehicle_capacity(v.id).unwrap_or_default()
-        )
+        );
+        if world.cruise_enabled() {
+            use crt_core::vehicles::AutopilotMode;
+            if let Some(target) = world.vehicle_cruise(v.id) {
+                line.push_str(&format!(" {} {target:+}", tr("순항", "Cruise")));
+            }
+            match world.vehicle_autopilot_mode(v.id) {
+                AutopilotMode::Follow => line.push_str(&format!(" {}", tr("추적", "Follow"))),
+                AutopilotMode::Patrol => line.push_str(&format!(" {}", tr("순찰", "Patrol"))),
+                AutopilotMode::Off => {}
+            }
+            if world.vehicle_remote_controlled(v.id) {
+                line.push_str(&format!(" {}", tr("원격", "Remote")));
+            }
+        }
+        line
     }
 }
 
