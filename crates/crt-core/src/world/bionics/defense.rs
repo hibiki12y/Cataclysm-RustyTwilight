@@ -57,6 +57,23 @@ impl DefenseState {
     pub(super) fn is_empty(self) -> bool {
         self.ads_stored_j == 0 && self.ads_hit_timer == 0 && self.time_freeze_moves == 0
     }
+
+    pub(super) fn validate(self, wave: Option<crate::Wave>) -> Result<()> {
+        ensure!(
+            wave.is_some_and(|w| w.reaches(gates::SM_BIONIC_COMBAT)),
+            "combat bionic defense state is not active in this wave"
+        );
+        ensure!(!self.is_empty(), "empty combat bionic defense state");
+        ensure!(
+            self.ads_stored_j <= ADS_MAX_STORED_J,
+            "ADS stored energy exceeds capacity"
+        );
+        ensure!(
+            self.ads_hit_timer <= ADS_HIT_SLOW_TURNS,
+            "invalid ADS hit timer"
+        );
+        Ok(())
+    }
 }
 
 impl World<'_> {
@@ -150,10 +167,13 @@ impl World<'_> {
     }
 
     /// Attempt `bio_uncanny_dodge` (`src/character_functions.cpp:702-720`):
-    /// steps onto the first open, monster-free adjacent tile and spends
-    /// trigger power only when such a tile exists.
+    /// steps onto the first open, unoccupied adjacent tile and spends trigger
+    /// power only when such a tile exists.
     pub fn try_uncanny_dodge(&mut self) -> Result<bool> {
         if !self.combat_bionics() || !self.bionic_active("bio_uncanny_dodge") {
+            return Ok(false);
+        }
+        if self.is_riding() || self.boarded_vehicle().is_some() {
             return Ok(false);
         }
         let cost = self
@@ -170,7 +190,9 @@ impl World<'_> {
         let open_tile: Option<Point> = Direction::ALL.into_iter().find_map(|d| {
             let next = origin.neighbor(d)?;
             let passable = self.map.at(next).is_some_and(|c| c.move_cost().is_some());
-            let occupied = self.zombies.iter().any(|m| m.hp > 0 && m.position == next);
+            let occupied = self.zombies.iter().any(|m| m.hp > 0 && m.position == next)
+                || self.npc_at(next).is_some()
+                || self.vehicle_at(next).is_some();
             (passable && !occupied).then_some(next)
         });
         let Some(dest) = open_tile else {
@@ -180,7 +202,10 @@ impl World<'_> {
             b.power = b.power.saturating_sub(cost);
         }
         self.player = dest;
-        self.invalidate_visibility();
+        self.stop_haul();
+        self.reset_aim();
+        self.enter_player_web();
+        self.refresh_senses();
         Ok(true)
     }
 }

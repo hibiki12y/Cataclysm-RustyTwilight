@@ -56,25 +56,25 @@ fn bionic_weapons_spend_power_and_chain_lightning() {
     w.spawn_monster(Point { x: 4, y: 2 }, "mon_zombie").unwrap();
     w.spawn_monster(Point { x: 6, y: 2 }, "mon_zombie").unwrap();
 
-    let laser = w
-        .fire_bionic_weapon("bio_laser", Point { x: 4, y: 2 })
-        .unwrap();
-    assert_eq!(laser.power_spent_j, 10_000);
-    assert_eq!(laser.hits, 1);
-    assert_eq!(w.bionic_power_j(), 90_000);
-
-    let rail = w
-        .fire_bionic_weapon("bio_railgun", Point { x: 4, y: 2 })
-        .unwrap();
-    assert_eq!(rail.power_spent_j, 1_000);
-    assert_eq!(rail.hits, 1);
-    assert_eq!(w.bionic_power_j(), 89_000);
-
+    // Chain lightning fires first while both zombies are alive.
     let chain = w
         .fire_bionic_weapon("bio_chain_lightning", Point { x: 4, y: 2 })
         .unwrap();
     assert_eq!(chain.power_spent_j, 50_000);
     assert_eq!(chain.hits, 2);
+    assert_eq!(w.bionic_power_j(), 50_000);
+
+    // Laser & railgun track the surviving zombie's current square after each turn.
+    let target = w.monsters()[0].position;
+    let laser = w.fire_bionic_weapon("bio_laser", target).unwrap();
+    assert_eq!(laser.power_spent_j, 10_000);
+    assert_eq!(laser.hits, 1);
+    assert_eq!(w.bionic_power_j(), 40_000);
+
+    let target = w.monsters()[0].position;
+    let rail = w.fire_bionic_weapon("bio_railgun", target).unwrap();
+    assert_eq!(rail.power_spent_j, 1_000);
+    assert_eq!(rail.hits, 1);
     assert_eq!(w.bionic_power_j(), 39_000);
 
     // Insufficient power refuses without spending energy.
@@ -197,7 +197,7 @@ fn ads_time_freeze_uncanny_dodge_and_cqb() {
 }
 
 /// Why: Earlier waves (`0.209.0`) must refuse installing combat bionics of
-/// `sm-bionic-combat`.
+/// `sm-bionic-combat`, and tampered defense state snapshots must be rejected.
 #[test]
 fn combat_bionics_wait_for_their_wave() {
     let d = full_data();
@@ -210,4 +210,81 @@ fn combat_bionics_wait_for_their_wave() {
     assert!(w.enable_bionics(&["bio_laser"], 0).is_err());
     assert!(w.enable_bionics(&["bio_ads"], 0).is_err());
     assert!(w.enable_bionics(&["bio_time_freeze"], 0).is_err());
+
+    // Tampered pre-wave defense state is rejected.
+    w.enable_bionics(&["bio_power_storage"], 0).unwrap();
+    let mut pre = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    pre["bionics"]["defense"] = json!({"ads_stored_j": 10000});
+    assert!(w
+        .restore_snapshot(&serde_json::from_value(pre).unwrap(), |_| unreachable!())
+        .is_err());
+
+    // Tampered current-wave empty / over-capacity defense state is rejected.
+    let mut cur = arena(
+        Wave::CURRENT,
+        &["...", "...", "..."],
+        &["bio_power_storage_mkII", "bio_ads"],
+        0,
+    );
+    let mut empty = serde_json::to_value(cur.snapshot().unwrap()).unwrap();
+    empty["bionics"]["defense"] = json!({});
+    assert!(cur
+        .restore_snapshot(&serde_json::from_value(empty).unwrap(), |_| unreachable!())
+        .is_err());
+    let mut over = serde_json::to_value(cur.snapshot().unwrap()).unwrap();
+    over["bionics"]["defense"] = json!({"ads_stored_j": 200000});
+    assert!(cur
+        .restore_snapshot(&serde_json::from_value(over).unwrap(), |_| unreachable!())
+        .is_err());
+}
+
+/// Why: Lethal bionic weapon hits and shockwave wall slams must route through
+/// the death pipeline so no 0-HP monster remains to break snapshot restore.
+#[test]
+fn lethal_bionic_hits_remove_monsters_and_roundtrip_snapshot() {
+    let mut w = arena(
+        Wave::CURRENT,
+        &["#####", "#...#", "#...#", "#...#", "#####"],
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_chain_lightning",
+            "bio_shockwave",
+        ],
+        400_000,
+    );
+    w.spawn_monster(Point { x: 3, y: 2 }, "mon_squirrel")
+        .unwrap();
+    let shot = w
+        .fire_bionic_weapon("bio_chain_lightning", Point { x: 3, y: 2 })
+        .unwrap();
+    assert_eq!(shot.hits, 1);
+    assert!(w.monsters().iter().all(|m| m.hp > 0));
+
+    w.spawn_monster(Point { x: 3, y: 2 }, "mon_squirrel")
+        .unwrap();
+    let _ = w.bionic_shockwave().unwrap();
+    assert!(w.monsters().iter().all(|m| m.hp > 0));
+
+    let snap = w.snapshot().unwrap();
+    let mut restored = arena(
+        Wave::CURRENT,
+        &["#####", "#...#", "#...#", "#...#", "#####"],
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_chain_lightning",
+            "bio_shockwave",
+        ],
+        0,
+    );
+    restored
+        .spawn_monster(Point { x: 3, y: 2 }, "mon_squirrel")
+        .unwrap();
+    restored
+        .spawn_monster(Point { x: 2, y: 1 }, "mon_squirrel")
+        .unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
 }

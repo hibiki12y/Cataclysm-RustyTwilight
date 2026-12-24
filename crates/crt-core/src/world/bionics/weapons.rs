@@ -63,12 +63,33 @@ impl World<'_> {
         self.in_wave(gates::SM_BIONIC_COMBAT) && self.bionics.is_some()
     }
 
+    /// Apply bionic damage to a monster slot through the normal death pipeline
+    /// so lethal hits cleanly remove the monster (never leaving 0-HP entries).
+    fn damage_monster_bionic(&mut self, slot: usize, damage: u16) -> bool {
+        let Some(idx) = self.monster_index(slot) else {
+            return false;
+        };
+        let mut blasts = crate::world::ranged::BlastQueue::default();
+        self.strike_as(
+            idx,
+            u32::from(damage),
+            crate::world::death::KillCredit::Survivor,
+            &mut blasts,
+        );
+        blasts.resolve(self);
+        true
+    }
+
     /// Fire `bio_laser`, `bio_railgun`, or `bio_chain_lightning` at `target`,
     /// spending bionic power as ammunition.
     pub fn fire_bionic_weapon(&mut self, id: &str, target: Point) -> Result<BionicShot> {
         ensure!(self.combat_bionics(), "combat bionics are not active");
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.has_bionic(id), "bionic is not installed: {id}");
+        ensure!(
+            self.map.sees(self.player, target),
+            "target is not in line of sight"
+        );
         let (cost, damage, chain) = match id {
             "bio_laser" => (LASER_COST_J, 20_u16, false),
             "bio_railgun" => (RAILGUN_COST_J, 12_u16, false),
@@ -80,7 +101,6 @@ impl World<'_> {
         if let Some(b) = &mut self.bionics {
             b.power = b.power.saturating_sub(cost);
         }
-        self.elapsed_moves = self.elapsed_moves.saturating_add(100);
 
         let mut hit_slots = Vec::new();
         let mut cursor = target;
@@ -95,6 +115,7 @@ impl World<'_> {
                         m.position == cursor
                     } else {
                         chebyshev(m.position, cursor) <= CHAIN_RANGE
+                            && self.map.sees(cursor, m.position)
                     }
                 })
                 .min_by_key(|m| (chebyshev(m.position, cursor), m.spawn_index))
@@ -107,11 +128,11 @@ impl World<'_> {
         }
         let mut hits = 0_usize;
         for slot in hit_slots {
-            if let Some(m) = self.zombies.iter_mut().find(|m| m.spawn_index == slot) {
-                m.hp = m.hp.saturating_sub(damage);
+            if self.damage_monster_bionic(slot, damage) {
                 hits += 1;
             }
         }
+        self.advance_activity(100)?;
         Ok(BionicShot {
             power_spent_j: cost,
             hits,
@@ -136,7 +157,6 @@ impl World<'_> {
             b.power = b.power.saturating_sub(FLASHBANG_COST_J);
         }
         let now = self.elapsed_moves.saturating_add(100);
-        self.elapsed_moves = now;
         let salt = now ^ 0x666c_6173_6862_616e;
         self.flashbang(
             self.player,
@@ -146,6 +166,7 @@ impl World<'_> {
             salt,
             now,
         );
+        self.advance_activity(100)?;
         Ok(())
     }
 
@@ -167,7 +188,6 @@ impl World<'_> {
             b.power = b.power.saturating_sub(SHOCKWAVE_COST_J);
         }
         let now = self.elapsed_moves.saturating_add(100);
-        self.elapsed_moves = now;
         let origin = self.player;
 
         let mut victims: Vec<usize> = self
@@ -207,8 +227,10 @@ impl World<'_> {
                     y: ny as u16,
                 };
                 let open = self.map.at(next).is_some_and(|c| c.move_cost().is_some());
-                let occupied =
-                    next == origin || self.zombies.iter().any(|m| m.hp > 0 && m.position == next);
+                let occupied = next == origin
+                    || self.npc_at(next).is_some()
+                    || self.vehicle_at(next).is_some()
+                    || self.zombies.iter().any(|m| m.hp > 0 && m.position == next);
                 if !open || occupied {
                     slammed = true;
                     break;
@@ -221,11 +243,12 @@ impl World<'_> {
                     pushed += 1;
                 }
                 m.timers.stunned_until = m.stunned_until().max(now + SHOCKWAVE_STUN_MOVES);
-                if slammed {
-                    m.hp = m.hp.saturating_sub(SHOCKWAVE_WALL_DAMAGE);
-                }
+            }
+            if slammed {
+                self.damage_monster_bionic(slot, SHOCKWAVE_WALL_DAMAGE);
             }
         }
+        self.advance_activity(100)?;
         Ok(pushed)
     }
 

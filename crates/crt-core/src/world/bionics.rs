@@ -65,6 +65,9 @@ impl Bionics {
     }
 
     fn validate(&mut self, data: &Catalog) -> Result<()> {
+        if let Some(def) = self.defense {
+            def.validate(self.wave)?;
+        }
         (self.capacity, self.slots) = Self::check_modules(
             data,
             &self.installed,
@@ -376,8 +379,9 @@ impl<'a> World<'a> {
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
             || (self.sense_implants() && senses::is_switch(&b.id))
-            || weapons::switch_in_wave(&b.id, self.wave())
-            || defense::switch_in_wave(&b.id, self.wave())
+            || (self.bionics_enabled()
+                && (weapons::switch_in_wave(&b.id, self.wave())
+                    || defense::switch_in_wave(&b.id, self.wave())))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
