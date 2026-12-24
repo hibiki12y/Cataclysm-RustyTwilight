@@ -14,7 +14,7 @@ pub(in crate::world) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
 
-pub(super) fn creature_damage(
+pub(in crate::world) fn creature_damage(
     def: Option<&crate::MonsterDefinition>,
     bash: u16,
     disarmed: bool,

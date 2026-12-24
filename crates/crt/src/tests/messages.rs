@@ -1159,3 +1159,108 @@ fn all_resident_deed_messages_render_in_both_languages() {
         assert!(frame.contains(&who), "{frame}");
     }
 }
+
+/// A monster hitting or killing a resident logs a warning (omitting the
+/// attacker name when unseen) and a single death line, without repeating on
+/// zero-time actions or appearing in earlier waves.
+#[test]
+fn resident_hit_and_death_logged_once_only_in_current_wave() {
+    let make = |wave: Option<crt_core::Wave>| {
+        let rows = json!([
+            {"type": "terrain", "id": "floor", "name": "floor", "symbol": ".", "move_cost": 2,
+                "flags": ["TRANSPARENT"]},
+            {"type": "MONSTER_FACTION", "name": "", "by_mood": ""},
+            {"type": "MONSTER_FACTION", "name": "hunters", "by_mood": "human"},
+            {"type": "MONSTER", "id": "killer", "name": "killer", "default_faction": "hunters",
+                "hp": 200, "speed": 100, "attack_cost": 100, "aggression": 100, "morale": 100,
+                "vision_day": 40, "vision_night": 40, "melee_skill": 50, "melee_dice": 200,
+                "melee_dice_sides": 1, "flags": ["SEES"]},
+        ]);
+        let data = Box::leak(Box::new(
+            crt_core::Catalog::from_json(&rows.to_string()).unwrap(),
+        ));
+        let comm = crt_core::community::CommunityCatalog::from_json(
+            &json!([
+                {"type": "faction", "id": "human_fac", "name": "Humans",
+                    "likes_u": 0, "respects_u": 0},
+                {"type": "npc_class", "id": "guard_class", "name": "Guard",
+                    "job_description": "g", "bonus_dex": -8},
+                {"type": "npc", "id": "cook", "name_unique": "Cook", "class": "guard_class",
+                    "faction": "human_fac"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crt_core::MapSpec = serde_json::from_value(json!({
+            "rows": ["...................."], "fill_ter": "floor"
+        }))
+        .unwrap();
+        let mut mission = game().mission;
+        let mut w = crt_core::World::new(spec.build(data).unwrap(), crt_core::Point { x: 0, y: 0 })
+            .unwrap();
+        if let Some(wave) = wave {
+            w.enable_wave(wave).unwrap();
+        }
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_community(&comm).unwrap();
+        w.spawn_monster(crt_core::Point { x: 5, y: 0 }, "killer")
+            .unwrap();
+        w.spawn_npc("cook", crt_core::Point { x: 6, y: 0 }).unwrap();
+        mission.world = w;
+        Session::new(mission)
+    };
+
+    let mut current = make(Some(crt_core::Wave::CURRENT));
+    let mut table = Table::new(&current);
+    table.type_keys(".", &mut current);
+    let en: Vec<_> = texts(&current, Language::En);
+    let ko: Vec<_> = texts(&current, Language::Ko);
+    assert!(
+        en.iter()
+            .any(|(t, c)| t.starts_with("Cook was hit  -") && t.ends_with("killer") && *c == 1),
+        "{en:?}"
+    );
+    assert!(
+        ko.iter()
+            .any(|(t, c)| t.starts_with("Cook 피격  -") && t.ends_with("killer") && *c == 1),
+        "{ko:?}"
+    );
+    // Keep hitting until Cook dies; death line must appear once.
+    for _ in 0..10 {
+        if !current.mission.world.npc(1).unwrap().alive() {
+            break;
+        }
+        table.type_keys(".", &mut current);
+    }
+    if !current.mission.world.npc(1).unwrap().alive() {
+        let count = current
+            .history
+            .rows()
+            .filter(|(_, e)| e.message.text(Language::En) == "Cook died")
+            .count();
+        assert_eq!(count, 1);
+        table.type_keys("ii", &mut current);
+        let count_after = current
+            .history
+            .rows()
+            .filter(|(_, e)| e.message.text(Language::En) == "Cook died")
+            .count();
+        assert_eq!(count_after, 1);
+    }
+
+    // Earlier wave logs neither hit nor death.
+    let mut old = make(Some(crt_core::Wave::of_release("0.209.0").unwrap()));
+    let mut old_table = Table::new(&old);
+    old_table.type_keys(".", &mut old);
+    let old_en = texts(&old, Language::En);
+    assert!(
+        !old_en
+            .iter()
+            .any(|(t, _)| t.contains("Cook was hit") || t.contains("Cook died")),
+        "{old_en:?}"
+    );
+}

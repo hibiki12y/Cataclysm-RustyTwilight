@@ -416,7 +416,7 @@ fn a_monsters_kill_counts_for_nobody() {
         .unwrap()
         });
     let new = || {
-        let mut w = corridor(&[("hunter", 8), ("prey", 14)]);
+        let mut w = corridor(&[("hunter", 8), ("prey", 13)]);
         w.enable_community(people).unwrap();
         w
     };

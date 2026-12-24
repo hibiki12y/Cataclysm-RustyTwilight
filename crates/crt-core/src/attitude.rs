@@ -163,21 +163,34 @@ impl MonsterDefinition {
         self.reaction_with_mood(hp, distance, Mood::default())
     }
     pub(crate) fn reaction_with_mood(&self, hp: u16, distance: u16, mood: Mood) -> MonsterAttitude {
-        use MonsterAttitude::*;
         if mood.friendly {
-            return Friend;
+            return MonsterAttitude::Friend;
         }
+        self.reaction_to(self.player_relation, mood.player_anger, hp, distance, mood)
+    }
+
+    /// Reaction without the friend conditions. `remembered` is the anger
+    /// against the other person's monster faction.
+    pub(crate) fn reaction_to(
+        &self,
+        relation: FactionRelation,
+        remembered: i32,
+        hp: u16,
+        distance: u16,
+        mood: Mood,
+    ) -> MonsterAttitude {
+        use MonsterAttitude::*;
         let base = mood.anger.unwrap_or(self.aggression);
         let morale = mood.morale.unwrap_or(self.morale);
         let memory = self.flags.contains("FACTION_MEMORY");
         let anger = if !memory {
             base
-        } else if self.player_relation == FactionRelation::ByMood {
-            base.max(mood.player_anger)
+        } else if relation == FactionRelation::ByMood {
+            base.max(remembered)
         } else {
-            mood.player_anger
+            remembered
         };
-        match self.player_relation {
+        match relation {
             FactionRelation::Hate => return Attack,
             FactionRelation::Friendly if anger < 10 => return Friend,
             FactionRelation::Neutral if anger < 10 => return Ignore,

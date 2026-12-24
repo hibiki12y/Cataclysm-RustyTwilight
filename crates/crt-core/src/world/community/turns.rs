@@ -329,13 +329,12 @@ impl World<'_> {
             .map(|n| n.id)
     }
 
-    /// The hit of a shot or another attack on a resident that has a report.
-    /// A melee attack that the resident can dodge goes to
-    /// [`World::hit_resident_swings`]. Return the lost health.
-    pub(in crate::world) fn hit_resident(
+    /// Apply a hit's damage, armor, pain and wounds to a resident without
+    /// recording a combat report.
+    pub(in crate::world) fn wound_resident(
         &mut self,
         id: u32,
-        mut report: AttackReport,
+        report: &mut AttackReport,
         impact: Impact<'_>,
     ) -> u16 {
         match report.part {
@@ -347,10 +346,10 @@ impl World<'_> {
             }
             _ => report.damage.extend(impact.unarmored()),
         }
-        self.pain_of_blow(id, &report);
+        self.pain_of_blow(id, report);
         let lost = if report.part.is_some() && self.residents_defend() {
             let now = self.elapsed_moves;
-            self.wound(id, &mut report, false, now)
+            self.wound(id, report, false, now)
         } else {
             // A blow without a known part takes the torso.
             let part = report.part.unwrap_or(BodyPart::Torso);
@@ -362,6 +361,19 @@ impl World<'_> {
             // A dead passenger leaves the seat free.
             self.release_dead_riders();
         }
+        lost
+    }
+
+    /// The hit of a shot or another attack on a resident that has a report.
+    /// A melee attack that the resident can dodge goes to
+    /// [`World::hit_resident_swings`]. Return the lost health.
+    pub(in crate::world) fn hit_resident(
+        &mut self,
+        id: u32,
+        mut report: AttackReport,
+        impact: Impact<'_>,
+    ) -> u16 {
+        let lost = self.wound_resident(id, &mut report, impact);
         self.record_blow(report);
         lost
     }
