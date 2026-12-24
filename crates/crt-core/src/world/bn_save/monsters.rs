@@ -1531,6 +1531,7 @@ mod named_tests {
             vehicle_contents_enabled: false,
             active_tools_enabled: false,
             emitters_enabled: false,
+            tailoring_enabled: false,
             import_state: false,
             cataclysm: 0,
             turn: 100_000,

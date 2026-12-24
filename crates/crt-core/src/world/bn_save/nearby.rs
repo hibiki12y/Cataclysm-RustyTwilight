@@ -645,6 +645,9 @@ impl BnSave {
             emitters_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_RUNNING_EFFECTS)),
+            tailoring_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_CLOTHING_MODS)),
             import_state: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_IMPORT_STATE)),
