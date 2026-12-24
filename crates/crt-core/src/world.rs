@@ -343,6 +343,7 @@ pub struct Monster<'a> {
     matured: bool,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
+    hallucination: Option<hallucinations::Hallucination>,
     mission_pet: Option<Box<community::events::Pet>>,
     // Derived from the generated, clearance-only Hub floor on each reload.
     hub_turret: bool,

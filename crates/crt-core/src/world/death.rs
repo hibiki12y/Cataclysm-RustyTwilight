@@ -150,6 +150,10 @@ impl World<'_> {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
         let actor = &self.zombies[index];
+        if actor.is_hallucination() && self.in_wave(crate::gates::COMBAT_HALLUCINATIONS) {
+            self.zombies.remove(index);
+            return true;
+        }
         if actor.summon.is_some() {
             let slain = self.zombies.remove(index);
             if credit == KillCredit::Survivor {
