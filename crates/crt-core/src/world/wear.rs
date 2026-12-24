@@ -78,13 +78,14 @@ impl World<'_> {
     }
 
     /// The wear of the weapon and the answer of the struck monster.
-    pub(super) fn after_blow(&mut self, reach: bool, wear: bool) {
+    pub(super) fn after_blow(&mut self, reach: bool, wear: bool, hit: bool) {
         let touched = self.combat_enabled() && self.last_target.is_some();
         let worn_first = self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS);
         if touched && !worn_first {
             self.contact_retaliation(reach);
         }
         if wear {
+            self.brittle_weapon_effects(hit);
             self.wear_after_strike();
         }
         if touched && worn_first {

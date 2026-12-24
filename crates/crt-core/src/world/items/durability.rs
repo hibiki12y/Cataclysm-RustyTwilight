@@ -144,4 +144,16 @@ impl World<'_> {
         self.items.consume_one(id);
         Some(true)
     }
+
+    /// Destroy a shattering wielded weapon, spilling its contents, ejecting
+    /// any cell, and consuming one copy from the stack.
+    pub(in crate::world) fn shatter_weapon_item(&mut self, id: u64) {
+        if self.items.weapon == Some(id) {
+            self.items.equip_weapon(None);
+        }
+        self.eject_tool_cell(id);
+        self.spill_broken_weapon(id);
+        self.spill_at_item(id);
+        self.items.consume_one(id);
+    }
 }

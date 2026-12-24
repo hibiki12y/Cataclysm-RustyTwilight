@@ -7,6 +7,8 @@ mod ammunition;
 mod armor;
 #[path = "../attack_targets.rs"]
 mod attack_targets;
+#[path = "../brittle_weapons.rs"]
+mod brittle_weapons;
 #[path = "../combat.rs"]
 mod combat;
 #[path = "../combat_catalog.rs"]

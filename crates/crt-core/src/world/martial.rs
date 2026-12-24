@@ -509,7 +509,7 @@ impl<'a> World<'a> {
         arts.last_counter = Some(t.id.clone());
         self.advance_stamina(outcome, 0, 0, load, false);
         if matches!(outcome, Outcome::Killed | Outcome::Hit) {
-            self.after_blow(false, !self.force_unarmed());
+            self.after_blow(false, !self.force_unarmed(), outcome == Outcome::Hit);
         }
     }
 
