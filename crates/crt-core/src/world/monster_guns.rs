@@ -13,11 +13,11 @@ use serde::{Deserialize, Serialize};
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
 /// Target locked by an ongoing gun aim, omitted from `GunClock` when idle.
+/// Vehicles skip aiming per BN `gun_actor::call` (`mattack_actors.cpp:752`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AimTarget {
     Resident(u32),
-    Vehicle { id: u32, part: usize },
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -25,7 +25,7 @@ pub(super) enum AimTarget {
 pub(super) struct GunClock {
     ready_at: u64,
     aimed_until: u64,
-    disabled: bool,
+    pub(in crate::world) disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target: Option<AimTarget>,
 }
@@ -53,6 +53,7 @@ impl GunClock {
                 .aimed_until
                 .saturating_add_signed(i64::from(gun.aim.extend) * i64::from(MOVES_PER_TURN));
             if end > now {
+                self.target = target;
                 end.min(limit)
             } else {
                 self.target = None;
@@ -90,7 +91,9 @@ impl GunClock {
         self.ready_at <= now.saturating_add(u64::from(gun.cooldown) * SECOND)
             && self.aimed_until <= now.saturating_add(u64::from(gun.aim.duration) * SECOND)
             && (self.aimed_until == 0 || gun.aim.player || gun.aim.monster || gun.aim.npc)
-            && (self.target.is_none() || self.aimed_until > 0)
+            && self.target.map_or(true, |AimTarget::Resident(id)| {
+                self.aimed_until > 0 && gun.aim.npc && id > 0
+            })
     }
 }
 
@@ -117,7 +120,7 @@ impl Monster<'_> {
         });
     }
 
-    fn gun_clock(&self, id: &str) -> GunClock {
+    pub(in crate::world) fn gun_clock(&self, id: &str) -> GunClock {
         self.timers.guns.get(id).copied().unwrap_or_default()
     }
 }

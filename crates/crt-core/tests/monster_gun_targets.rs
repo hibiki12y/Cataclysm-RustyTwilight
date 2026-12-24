@@ -123,8 +123,23 @@ fn gun_monster_aims_and_shoots_resident_and_persists_aim_across_snapshot() {
     assert!(before[0].aimed > 0, "expected turret to acquire aim");
     assert_eq!(before[0].shots, 10, "aiming turn should not spend ammo");
 
-    // Snapshot & restore preserves the exact remaining aim duration.
+    // Snapshot JSON records `target: { resident: 1 }` while aiming and preserves remaining time.
     let snap = w.snapshot().unwrap();
+    let raw = serde_json::to_value(&snap).unwrap();
+    assert_eq!(
+        raw["zones"][0]["monsters"][0]["timers"]["guns"]["gun"]["target"],
+        json!({"resident": 1}),
+        "snapshot: {}",
+        raw["zones"][0]["monsters"][0]["timers"]["guns"]
+    );
+
+    // Earlier wave (`0.209.0`) rejects a snapshot carrying `target`.
+    let mut old = setup(Wave::of_release("0.209.0").unwrap(), true, false);
+    old.spawn_monster(TURRET, "mon_turret_npc").unwrap();
+    assert!(old
+        .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
+        .is_err());
+
     let mut restored = setup(Wave::CURRENT, true, false);
     restored.spawn_monster(TURRET, "mon_turret_npc").unwrap();
     restored
@@ -144,6 +159,13 @@ fn gun_monster_aims_and_shoots_resident_and_persists_aim_across_snapshot() {
         restored.monster_gun_status(rm)[0].shots < 10,
         "expected turret to fire at resident"
     );
+    let hit_resident = restored.combat_report().is_some_and(|report| {
+        report
+            .attacks
+            .iter()
+            .any(|a| matches!(a.defender, crt_core::Combatant::Resident(1)))
+    });
+    assert!(hit_resident, "expected AttackReport targeting Resident(1)");
 }
 
 /// A turret with `target_moving_vehicles: true` skips parked vehicles
@@ -158,4 +180,8 @@ fn gun_monster_skips_parked_vehicle() {
     }
     let m = w.monsters().first().unwrap();
     assert_eq!(w.monster_gun_status(m)[0].shots, 10);
+    let raw = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(raw["zones"][0]["monsters"][0]["timers"]["guns"]
+        .get("gun")
+        .is_none());
 }

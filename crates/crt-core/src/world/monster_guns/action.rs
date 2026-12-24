@@ -20,8 +20,7 @@ impl Target {
     fn aim_target(self) -> Option<AimTarget> {
         match self.defender {
             CombatTarget::Resident(id) => Some(AimTarget::Resident(id)),
-            CombatTarget::Vehicle { id, part } => Some(AimTarget::Vehicle { id, part }),
-            CombatTarget::Player | CombatTarget::Monster(_) => None,
+            CombatTarget::Player | CombatTarget::Monster(_) | CombatTarget::Vehicle { .. } => None,
         }
     }
 }
@@ -280,7 +279,7 @@ impl<'a> World<'a> {
         let (origin, kind) = (actor.position, actor.kind);
         let aim_target = match &action {
             Action::Aim { target } => *target,
-            Action::Fire { .. } => None,
+            Action::Fire { target, .. } => target.aim_target(),
         };
         actor.timers.guns.entry(gun.id.clone()).or_default().start(
             gun,
@@ -454,5 +453,47 @@ mod tests {
         assert!(w.try_firearm(0, 0));
         let m = w.monsters().first().unwrap();
         assert_eq!(w.monster_gun_status(m)[0].shots, 9);
+    }
+
+    /// `GunClock::start` updates or clears `target` when firing at a different
+    /// target or after the aim clock expires (no stale resident id left behind).
+    #[test]
+    fn gun_clock_updates_and_clears_aim_target_on_switch_and_expiry() {
+        use super::super::{AimTarget, GunClock};
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".#........", "##........", ".........."],
+            "fill_ter": "t_floor",
+            "terrain": { "#": "t_wall" }
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), PLAYER).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.spawn_monster(TURRET, "mon_turret_veh").unwrap();
+        let gun = &w.firearms(&w.zombies[0])[0];
+
+        let mut clock = GunClock::default();
+        clock.start(gun, 0, true, Some(AimTarget::Resident(1)));
+        assert!(clock.aimed_until > 0);
+        assert_eq!(clock.target, Some(AimTarget::Resident(1)));
+
+        // Switching target while firing updates/clears `target`.
+        clock.start(gun, 100, false, None);
+        assert_eq!(clock.target, None);
+
+        // Expiring aim clears `target`.
+        clock.start(gun, 0, true, Some(AimTarget::Resident(2)));
+        clock.start(gun, 5000, false, Some(AimTarget::Resident(2)));
+        assert_eq!(clock.aimed_until, 0);
+        assert_eq!(clock.target, None);
     }
 }
