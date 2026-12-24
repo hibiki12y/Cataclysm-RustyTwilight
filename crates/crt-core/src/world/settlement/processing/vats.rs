@@ -8,9 +8,9 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker};
 use crate::world::items::Marks;
 use crate::world::{features::subsystem::Subsystem, gates, World};
-use crate::work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker};
 use crate::{Item, Outcome, Point, MOVES_PER_TURN};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -313,7 +313,10 @@ impl World<'_> {
             .filter_map(|(id, have)| {
                 let kind = self.liquid_kind(id)?;
                 let used = hold.as_ref().map_or(0, |h| h.charges);
-                let n = self.vessel_room(vessel, kind).saturating_sub(used).min(have);
+                let n = self
+                    .vessel_room(vessel, kind)
+                    .saturating_sub(used)
+                    .min(have);
                 (n > 0).then(|| (id.to_owned(), n))
             })
             .collect()
@@ -331,11 +334,7 @@ impl World<'_> {
         let kind = self.liquid_kind(id).context("no liquid")?;
         let mut hold = self.take_in(at);
         let mut left = amount;
-        for (from, _, charges) in self
-            .carried_liquids()
-            .into_iter()
-            .filter(|c| c.1 == kind)
-        {
+        for (from, _, charges) in self.carried_liquids().into_iter().filter(|c| c.1 == kind) {
             let n = u16::try_from(left.min(charges.into()))?;
             if n == 0 {
                 break;
@@ -670,17 +669,15 @@ pub(in crate::world::settlement) const CHECK: Job = Job {
     name: ("발효 마치기", "Finish brewing"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match reach(world, worker, target) {
-        Some((at, Vessel::Vat { sealed: true })) => {
-            match world.vessel_content(at).0 {
-                Some(h) if brew(&h.liquid).is_none() => Vec::new(),
-                content => {
-                    let text = content.map_or_else(String::new, |h| {
-                        format!("{} {}", h.charges, world.liquid_name(&h.liquid))
-                    });
-                    vec![labelled(String::new(), text.clone(), text)]
-                }
+        Some((at, Vessel::Vat { sealed: true })) => match world.vessel_content(at).0 {
+            Some(h) if brew(&h.liquid).is_none() => Vec::new(),
+            content => {
+                let text = content.map_or_else(String::new, |h| {
+                    format!("{} {}", h.charges, world.liquid_name(&h.liquid))
+                });
+                vec![labelled(String::new(), text.clone(), text)]
             }
-        }
+        },
         _ => Vec::new(),
     },
     plan: |world, order| {
@@ -805,7 +802,10 @@ pub(in crate::world::settlement) const DRINK: Job = Job {
         says(match attempt(world, |w| w.drink_from_keg(at)) {
             Some(kind) => {
                 let name = world.liquid_name(world.item_id(kind));
-                Words::new(format!("{name}을(를) 마셨습니다."), format!("You drink {name}."))
+                Words::new(
+                    format!("{name}을(를) 마셨습니다."),
+                    format!("You drink {name}."),
+                )
             }
             None => Words::new("지금은 마실 수 없습니다.", "You can't drink that now."),
         })
@@ -816,7 +816,7 @@ pub(in crate::world::settlement) const DRINK: Job = Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Calendar, Catalog, MapSpec, Wave};
+    use crate::{Calendar, Catalog, Cell, Map, Wave};
     use std::path::{Path, PathBuf};
 
     const AT: Point = Point { x: 2, y: 1 };
@@ -827,18 +827,21 @@ mod tests {
 
     fn world(furniture: &str, wave: Wave) -> World<'static> {
         let data = Box::leak(Box::new(Catalog::load(&data_root()).unwrap()));
-        let spec: MapSpec = serde_json::from_value(
-            serde_json::json!({"rows": ["...", "...", "..."], "fill_ter": "t_floor"}),
-        )
-        .unwrap();
-        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![floor; 9];
+        // `AT`: the furniture must be there before the settlement starts.
+        cells[5].furniture = data.furniture(furniture);
+        let map = Map::from_cells(data, 3, 3, cells);
+        let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
         w.enable_wave(wave).unwrap();
         w.set_survivor(crate::Survivor::new(data)).unwrap();
         w.enable_needs().unwrap();
         let calendar = Calendar::new(0, 8, 91).unwrap();
         w.enable_environment(calendar, 7).unwrap();
         w.enable_settlement(calendar).unwrap();
-        w.set_vessel_furniture(AT, furniture);
         w
     }
 
@@ -1053,7 +1056,10 @@ mod tests {
         run(&mut w, &DRINK, "");
         assert_eq!(held(&w), Some(("water_clean", size - 1)));
         assert_eq!(offers(&w, &POUR), 1, "water only, never milk");
-        assert_eq!((POUR.choices)(&w, Worker::Survivor, &Target::Square(AT))[0].pick, "water_clean");
+        assert_eq!(
+            (POUR.choices)(&w, Worker::Survivor, &Target::Square(AT))[0].pick,
+            "water_clean"
+        );
         let to = carry(&mut w, "bottle_glass", None);
         run(&mut w, &DRAW, &to.to_string());
         let drawn = u32::from(w.contents(to).unwrap().charges);
@@ -1070,6 +1076,7 @@ mod tests {
         let mut w = world("f_wood_keg", Wave::CURRENT);
         let water = kind(&w, "water_clean");
         w.place_loose_liquid(AT, water, 10, None).unwrap();
+        w.clone().drink_from_keg(AT).unwrap();
         run(&mut w, &DRINK, "");
         assert_eq!(held(&w), Some(("water_clean", 9)));
         assert_eq!(w.instances().filter(|i| i.position == Some(AT)).count(), 0);
