@@ -76,6 +76,8 @@ mod native_dogs;
 mod native_effects;
 #[path = "bn_world/native_explosives.rs"]
 mod native_explosives;
+#[path = "bn_world/native_factions.rs"]
+mod native_factions;
 #[path = "bn_world/native_forage.rs"]
 mod native_forage;
 #[path = "bn_world/native_hordes.rs"]

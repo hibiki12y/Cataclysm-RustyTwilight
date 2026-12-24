@@ -140,6 +140,8 @@ pub(in crate::world) struct Journal {
     npc_dialogue: BTreeMap<i32, BTreeMap<String, String>>,
     contacts: BTreeMap<i32, Contact>,
     factions: BTreeMap<String, Reputation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    faction_records: BTreeMap<String, factions::FactionState>,
     records: BTreeMap<i32, Record>,
     // Absent in older saves, which retain the former read-only policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,8 +595,17 @@ impl Journal {
             .unwrap_or(1)
             .max(1) as u32;
         let catalog = data.community_catalog()?;
+        let keep_faction_records =
+            crate::Wave::CURRENT.reaches(crate::world::gates::B_FACTION_RECORDS);
         if let Some(rows) = master.get("factions") {
-            for row in rows.as_array().context("invalid BN factions")? {
+            let rows = rows.as_array().context("invalid BN factions")?;
+            let mut known: BTreeSet<String> = catalog.factions().keys().cloned().collect();
+            for row in rows {
+                if let Some(id) = row["id"].as_str().filter(|s| valid_id(s)) {
+                    known.insert(id.to_owned());
+                }
+            }
+            for row in rows {
                 let id = row["id"]
                     .as_str()
                     .filter(|s| valid_id(s))
@@ -614,6 +625,11 @@ impl Journal {
                     self.factions.insert(id.to_owned(), standing).is_none(),
                     "duplicate BN faction"
                 );
+                if keep_faction_records {
+                    if let Some(state) = factions::read(row, &known, warnings)? {
+                        self.faction_records.insert(id.to_owned(), state);
+                    }
+                }
             }
         }
         let mut seen = HashSet::new();
@@ -794,7 +810,14 @@ impl Journal {
             self.turn == save.turn
                 && self.start <= i64::from(self.turn)
                 && self.factions.len() <= MAX_RECORDS
-                && self.factions.keys().all(|id| valid_id(id)),
+                && self.factions.keys().all(|id| valid_id(id))
+                && (self.faction_records.is_empty()
+                    || (save.in_wave(crate::world::gates::B_FACTION_RECORDS)
+                        && self.faction_records.len() <= MAX_RECORDS
+                        && self
+                            .faction_records
+                            .iter()
+                            .all(|(id, s)| self.factions.contains_key(id) && factions::valid(s)))),
             "invalid BN journal"
         );
         let ids = save
