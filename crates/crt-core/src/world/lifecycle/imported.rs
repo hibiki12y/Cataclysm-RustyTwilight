@@ -75,6 +75,7 @@ const fn risen<const LEVEL: u8>(name: &'static str) -> BirthCause {
     BirthCause {
         name,
         wave: WAVE,
+        body_only: false,
         allows: |data, birth| {
             birth.maker.is_none()
                 && birth.side == Side::Wild

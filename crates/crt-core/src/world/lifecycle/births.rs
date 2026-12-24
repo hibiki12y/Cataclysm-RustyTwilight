@@ -115,6 +115,9 @@ pub(in crate::world) struct BirthCause {
     pub(in crate::world) name: &'static str,
     /// The rule wave that brought it.
     pub(in crate::world) wave: u16,
+    /// The creature was never alive here: only its body is laid, on any map
+    /// that was visited, also one that is closed.
+    pub(in crate::world) body_only: bool,
     /// Whether this cause can produce the creature, its side and its maker.
     pub(in crate::world) allows: fn(&Catalog, &Birth) -> bool,
     /// What sets the newborn apart from its species, such as missing loot.
@@ -131,6 +134,7 @@ static BIRTHS: &[&BirthCause] = &[
     &imported::RISEN[2],
     &imported::RISEN[3],
     &super::breeding::LITTER,
+    &crate::world::fishing::CATCH,
     #[cfg(test)]
     &tests::NEST,
 ];
@@ -154,9 +158,18 @@ pub(in crate::world) struct Birth {
 }
 
 impl Birth {
+    fn body_only(&self) -> bool {
+        BIRTHS.iter().any(|c| c.name == self.cause && c.body_only)
+    }
+
     /// Build the newborn. Position and time are those of the birth, not of
     /// a creature that has moved since.
-    fn template<'a>(&self, world: &World<'a>, zone: &str, slot: usize) -> Result<Monster<'a>> {
+    pub(super) fn template<'a>(
+        &self,
+        world: &World<'a>,
+        zone: &str,
+        slot: usize,
+    ) -> Result<Monster<'a>> {
         let cause = BIRTHS
             .iter()
             .find(|c| c.name == self.cause)
@@ -205,10 +218,19 @@ impl Population {
     /// that this one was active.
     pub(super) fn check_births(&self, closed: u64) -> Result<()> {
         ensure!(
-            self.births.last().map_or(true, |birth| birth.at <= closed),
+            self.births
+                .iter()
+                .all(|birth| birth.at <= closed || birth.body_only()),
             "birth after zone closed"
         );
         Ok(())
+    }
+
+    /// Whether the creature of this slot is one of which only a body exists.
+    pub(super) fn body_only(&self, slot: usize) -> bool {
+        slot.checked_sub(SlotRange::Births.start())
+            .and_then(|index| self.births.get(index))
+            .is_some_and(Birth::body_only)
     }
 
     pub(super) fn recorded_birth(&self, slot: usize) -> Option<u64> {
@@ -732,6 +754,7 @@ mod tests {
     pub(super) static NEST: BirthCause = BirthCause {
         name: "test_nest",
         wave: 1,
+        body_only: false,
         allows: |_, birth| birth.kind == "kit" && birth.maker.as_deref() == Some("nest"),
         shape: |young, _| young.loot.clear(),
     };
