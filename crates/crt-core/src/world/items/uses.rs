@@ -7,6 +7,7 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod care;
 mod contacts;
 mod delayed;
 mod heating;
@@ -283,6 +284,21 @@ const RULES: &[Rule] = &[
         wave: gates::SM_RECREATION,
         label: "Meditate",
     },
+    Rule {
+        action: "TOWEL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Use towel",
+    },
+    Rule {
+        action: "DIVE_TANK",
+        wave: gates::SM_DIVING,
+        label: "Switch regulator",
+    },
+    Rule {
+        action: "OXYGEN_BOTTLE",
+        wave: gates::SM_DIVING,
+        label: "Breathe from it",
+    },
 ];
 
 /// One line of the use menu.
@@ -308,6 +324,8 @@ pub struct ItemUse<'a> {
 pub enum UseDenial {
     NotWorn,
     NotWielded,
+    /// A towel that is wet or soiled.
+    TooWet,
     /// The item holds fewer charges than one use of it takes.
     NeedsCharges(u32),
     /// Too few charges for this action.
@@ -551,6 +569,8 @@ impl<'a> World<'a> {
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else if action.action == "unfold_vehicle" {
                         self.unfold_denial(item).err()
+                    } else if care::is_care(&action.action) {
+                        self.care_denial(item, &action.action)
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(

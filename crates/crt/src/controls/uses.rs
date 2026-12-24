@@ -5,6 +5,7 @@ use anyhow::{bail, Context, Result};
 use crt_core::{combat_tool_needs_square, ItemUse};
 
 use super::{
+    care,
     panels::{Deed, PanelDef, Step},
     treatment_choices, Session,
 };
@@ -60,6 +61,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
+    }
+    if care::handles(&action.action) && *deed == Deed::Act('.') {
+        return care::choose(game, item, &action.action);
     }
     if action.action == "unfold_vehicle" {
         return unfold(game, item, deed);

@@ -465,7 +465,7 @@ pub use crate::world::{ImplantSign, SignKind};
 pub use crate::world::{ImportLimit, LimitExceeded};
 pub use crate::world::{Meeting, ShotLine, ShotStop};
 pub use crate::world::{NestDenial, NestReport, NestedItem};
+pub use crate::world::{OxygenEffect, TileMark, TowelOutcome};
 pub use crate::world::{PetFeedingOutcome, ResidentFeedingOutcome};
 pub use crate::world::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
-pub use crate::world::{TileMark, TowelOutcome};
 pub use crate::world::{TurretReport, TurretShot};

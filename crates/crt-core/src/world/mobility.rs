@@ -2,6 +2,7 @@
 //! stamina system. Low stances, swimming and jobs opt in together.
 
 mod diving;
+pub use diving::OxygenEffect;
 
 use super::{
     items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Item, Outcome, World,
@@ -246,13 +247,13 @@ impl World<'_> {
         if self.has_mutation("GILLS") || self.has_mutation("GILLS_CEPH") {
             return;
         }
+        let mut turns = turns;
         if self.diving_enabled() {
-            self.tick_dive_tanks();
+            turns = self.breathe_from_tank(turns);
         }
         let Some(oxygen) = self.oxygen() else {
             return;
         };
-        let mut turns = turns;
         while turns > u64::from(oxygen) && self.implant_trigger("bio_gills") {
             turns = turns.saturating_sub(5);
         }

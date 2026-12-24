@@ -174,6 +174,7 @@ pub use super::magic::SpellReach;
 pub use super::magic::SpellReport;
 pub use super::magic::SpellStatus;
 pub use super::martial::ActiveBuff;
+pub use super::mobility::OxygenEffect;
 pub use super::mobility::Posture;
 pub use super::monster_guns::MonsterGunStatus;
 pub use super::mood::Healed;

@@ -2,6 +2,7 @@ mod achievements;
 pub(crate) mod alarm;
 mod body;
 pub(crate) mod campaign;
+mod care;
 mod combat;
 pub(crate) mod community;
 pub(crate) use community::deals;

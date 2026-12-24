@@ -20,6 +20,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Activate Flashlight", "손전등 켜기"),
     ("Capture/place", "가두기/내려놓기"),
     ("Arm mininuke", "소형 핵폭탄 장전하기"),
+    ("Breathe from it", "들이쉬기"),
     ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
@@ -57,6 +58,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Retract", "줄이기"),
     ("Roll up", "말아 두기"),
     ("Strike the striker", "점화하기"),
+    ("Switch regulator", "조절기 여닫기"),
     ("Switch mode", "방식 바꾸기"),
     ("Tazer", "전기충격기"),
     ("Tighten", "조이기"),
@@ -74,6 +76,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Unroll", "펴기"),
     ("Unwrap badge", "배지 포장 뜯기"),
     ("Unzip", "지퍼 열기"),
+    ("Use towel", "수건으로 닦기"),
     ("Wrap tighter", "더 단단히 감기"),
     ("Zip up", "지퍼 올리기"),
 ];
@@ -213,9 +216,33 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
     }
 }
 
+/// What a use with a call of its own would do.
+fn care_preview(language: Language, world: &World, it: &ItemUse) -> Option<String> {
+    let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    Some(match it.action.action.as_str() {
+        "TOWEL" => tr("몸을 닦거나 말립니다.", "Wipe or dry yourself."),
+        "DIVE_TANK" if world.tool_running(it.item) => tr("끄고 뗍니다.", "Turn it off."),
+        "DIVE_TANK" => tr(
+            "물속에서 숨을 쉽니다. 1분에 충전 1.",
+            "Breathe under water: 1 charge a minute.",
+        ),
+        "OXYGEN_BOTTLE" => {
+            let left = world.tool_charges(it.item).unwrap_or(0);
+            tr(
+                &format!("10초. 연기와 천식을 덜어 줍니다. 충전 {left}."),
+                &format!("10 s. Clears smoke and asthma. {left} left."),
+            )
+        }
+        _ => return None,
+    })
+}
+
 /// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
+    if let Some(text) = care_preview(language, world, it) {
+        return text;
+    }
     if it.action.action == "CAPTURE_MONSTER_ACT" {
         return carrier_preview(language, world, it.item);
     }
@@ -489,6 +516,10 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::NotWorn => (
             "먼저 착용해야 합니다.".to_owned(),
             format!("You need to wear the {item} before activating it."),
+        ),
+        UseDenial::TooWet => (
+            format!("{item}: 너무 젖어 더 닦을 수 없습니다."),
+            format!("That {item} is too wet to soak up any more liquid!"),
         ),
         UseDenial::NotWielded => (
             "먼저 손에 들어야 합니다.".to_owned(),
