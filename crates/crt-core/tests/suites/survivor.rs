@@ -31,6 +31,8 @@ mod mutations;
 mod needs;
 #[path = "../radiation.rs"]
 mod radiation;
+#[path = "../radiation_illness.rs"]
+mod radiation_illness;
 #[path = "../running.rs"]
 mod running;
 #[path = "../senses.rs"]

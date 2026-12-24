@@ -412,6 +412,7 @@ impl World<'_> {
             .map(|p| self.field_at(p, Fire))
             .max()
             .unwrap_or(0);
+        let new_rad = self.in_wave(crate::gates::SM_RADIATION);
         let e = self.environment.as_mut().expect("enabled");
         let w = e.current.as_ref().expect("forecast");
         let exp = &mut e.exposure;
@@ -448,10 +449,10 @@ impl World<'_> {
             exp.radiation = exp.radiation.saturating_sub(1);
         }
         let temp = exp.body_temp_centi_c;
-        let illness = u16::from(exp.radiation >= 100)
-            + u16::from(exp.poison >= 30)
-            + u16::from(exp.smoke >= 60);
-        let cause = if exp.radiation >= 100 {
+        let legacy_rad = !new_rad && exp.radiation >= 100;
+        let illness =
+            u16::from(legacy_rad) + u16::from(exp.poison >= 30) + u16::from(exp.smoke >= 60);
+        let cause = if legacy_rad {
             EnvironmentalHarm::Radiation
         } else if exp.poison >= 30 {
             EnvironmentalHarm::Poison

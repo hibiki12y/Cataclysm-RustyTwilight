@@ -40,7 +40,7 @@ pub(super) struct Environment {
     pub(super) current: Option<Weather>,
     rules: u64,
     rolls: Random,
-    exposure: Exposure,
+    pub(super) exposure: Exposure,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     radiation: Option<radiation::Radiation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
