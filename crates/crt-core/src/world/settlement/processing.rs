@@ -4,7 +4,7 @@
 
 pub(super) mod furnaces;
 mod mill;
-mod multicooker;
+pub(in crate::world) mod multicooker;
 mod smoker;
 mod vats;
 

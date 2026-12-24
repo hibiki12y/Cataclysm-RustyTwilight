@@ -257,6 +257,18 @@ impl World<'_> {
             self.site_mut().stored_kj -= u64::from(added);
         }
     }
+
+    /// Put energy back into the grid of this square. What the batteries
+    /// cannot hold is lost.
+    pub(in crate::world) fn charge_at(&mut self, p: Point, kj: u64) {
+        if self.has_native_networks() {
+            self.charge_native(p, kj);
+        } else if self.settlement.is_some() {
+            let site = self.site_mut();
+            let room = site.capacity().saturating_sub(site.stored_kj);
+            site.stored_kj += kj.min(room);
+        }
+    }
 }
 
 impl GridPower {

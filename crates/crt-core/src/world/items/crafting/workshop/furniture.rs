@@ -23,6 +23,15 @@ impl World<'_> {
         }
     }
 
+    /// The recipes that [`World::know_recipes`] told and those recalled.
+    pub(in crate::world) fn told_recipes(&self) -> BTreeSet<String> {
+        self.items
+            .workshop
+            .as_ref()
+            .map(|w| w.known.union(&w.recalled).cloned().collect())
+            .unwrap_or_default()
+    }
+
     fn known_for(&self, recipes: &RecipeCatalog, item: u64) -> BTreeSet<String> {
         let mut known = self
             .items
