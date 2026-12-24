@@ -182,6 +182,7 @@ impl World<'_> {
         }
         s.dexterity = (i32::from(s.dexterity)
             + self.implant_stat("DEX")
+            + self.radiation_stat_mods().dexterity
             + self.native_bonus(|e| e.dexterity)
             + self.addiction_stat_penalties()[1]
             + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Dexterity))
@@ -210,6 +211,7 @@ impl World<'_> {
         let base = self.rpg_attribute(base, 2);
         (i32::from(base)
             + self.implant_stat("INT")
+            + self.radiation_stat_mods().intelligence
             + self.relic_stat("INTELLIGENCE", base)
             + self.native_bonus(|e| e.intelligence)
             + self.addiction_stat_penalties()[3]

@@ -8,6 +8,7 @@
 mod bionics;
 mod exhaustion;
 mod radiation;
+pub use radiation::{rad_badge_color, RadiationStatMods};
 mod sunlight;
 mod traits;
 
@@ -59,6 +60,9 @@ const RULES: &[Suffering] = &[
     traits::PER_SLIME,
     traits::PYROMANIA,
     traits::OUTDOOR_SLEEP,
+    radiation::DAMAGE,
+    radiation::SICKNESS,
+    radiation::RADIOGENIC,
 ];
 
 /// Hash the name, so that the place of a row in the list does not matter.

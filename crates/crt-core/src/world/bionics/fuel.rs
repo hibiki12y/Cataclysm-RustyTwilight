@@ -31,7 +31,7 @@ impl World<'_> {
                 (i32::from(base) + bonus).clamp(1, limit.into()) as u8
             };
         }
-        let mut extra = self.implant_stat("STR") + bonus;
+        let mut extra = self.implant_stat("STR") + bonus + self.radiation_stat_mods().strength;
         for (b, _) in self
             .installed_bionics()
             .filter(|(b, _)| b.active_strength != 0 && self.bionic_active(&b.id))

@@ -320,7 +320,7 @@ impl World<'_> {
             .fold(0, u32::saturating_add)
     }
 
-    fn emitter(&self) -> u32 {
+    pub(in crate::world) fn emitter(&self) -> u32 {
         if self.has_mutation("RADIOACTIVE3") {
             3
         } else if self.has_mutation("RADIOACTIVE2") {
@@ -366,6 +366,12 @@ impl World<'_> {
         let protection = self.radiation_protection();
         let emitted = self.emitter();
         let sleeping = self.needs.as_ref().is_some_and(|n| n.sleeping);
+        let new_rad = self.in_wave(crate::gates::SM_RADIATION);
+        let iodine = new_rad
+            && self.whole_body_modifier_active_at(
+                "iodine",
+                self.elapsed_moves / crate::MOVES_PER_TURN as u64,
+            );
         let id = self.zones.active.as_deref().unwrap_or("valley");
         let e = self.environment.as_mut().expect("enabled");
         let r = e.radiation.as_mut().expect("enabled");
@@ -393,7 +399,12 @@ impl World<'_> {
         }
         // Character::irradiate uses stochastic rounding, then a uniform
         // inclusive dose. Integer arithmetic keeps partial turns reproducible.
+        let mut badge_max = 0;
+        let mut badge_rng = None;
         if hundredths > 0 && protection != RadiationProtection::Immune {
+            if iodine {
+                hundredths = hundredths * (3 + u64::from(emitted)) / 10;
+            }
             let scale = if protection == RadiationProtection::Resistant {
                 400
             } else {
@@ -405,6 +416,12 @@ impl World<'_> {
                 .exposure
                 .radiation
                 .saturating_add(u16::try_from(dose).unwrap_or(u16::MAX));
+            if new_rad && max > 0 {
+                badge_max = max;
+                badge_rng = Some(crate::random::Random(
+                    r.exposure.0 ^ self.elapsed_moves ^ 0x7261_645f_6261_6467,
+                ));
+            }
         }
         let limits = &self.map.catalog().climate.fields[&FieldKind::NuclearGas].radiation;
         for (&i, cell) in &e.here.cells {
@@ -413,6 +430,9 @@ impl World<'_> {
                 let amount = r.fallout.below(1 + u64::from(max)) as u32;
                 r.deposit(id, i, amount);
             }
+        }
+        if let Some(mut rng) = badge_rng {
+            self.record_rad_badges(badge_max, &mut rng);
         }
     }
 }

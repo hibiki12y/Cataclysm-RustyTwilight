@@ -45,6 +45,8 @@ mod needs;
 mod radiation;
 #[path = "../recreation.rs"]
 mod recreation;
+#[path = "../radiation_illness.rs"]
+mod radiation_illness;
 #[path = "../running.rs"]
 mod running;
 #[path = "../senses.rs"]
