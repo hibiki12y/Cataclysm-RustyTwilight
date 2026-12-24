@@ -15,6 +15,8 @@ mod deployables;
 mod dialogue_topics;
 #[path = "../forage.rs"]
 mod forage;
+#[path = "../interior.rs"]
+mod interior;
 #[path = "../locks.rs"]
 mod locks;
 #[path = "../loot_sorting.rs"]

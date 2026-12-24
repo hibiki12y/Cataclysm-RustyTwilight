@@ -6,7 +6,7 @@
 mod dig;
 mod forage;
 mod hacking;
-mod interior;
+pub(in crate::world) mod interior;
 mod ledge;
 mod locks;
 mod logging;
@@ -50,4 +50,7 @@ pub(super) const JOBS: &[&Job] = &[
     &logging::CHOP_LOGS,
     &logging::CHOP_PLANKS,
     &super::vehicles::HOTWIRE,
+    &interior::PEEPHOLE,
+    &interior::CURTAIN_PEEK,
+    &interior::CURTAIN_TEAR,
 ];
