@@ -12,6 +12,17 @@ pub(super) enum Effect {
         to: &'static str,
         radius: u32,
     },
+    /// Remove hostile `CONSOLE_DESPAWN` turrets in the survivor's sector, then
+    /// change doors around the survivor (optionally consuming one `labpass`).
+    DisarmDoors {
+        from: &'static str,
+        to: &'static str,
+        radius: u32,
+        labpass: bool,
+    },
+    /// Remove hostile `CONSOLE_DESPAWN` turrets in the survivor's sector, sound
+    /// the alarm and open containment glass within radius 3.
+    ReleaseDisarm,
     Toll,
     Research,
     Archive,
@@ -73,12 +84,12 @@ const COMMANDS: &[(&str, Effect)] = &[
     ("miss_disarm", todo(Missing::Laboratory)),
     // BN leaves floor, not an open door.
     ("open", doors(LOCKED, "t_floor", 25)),
-    ("open_disarm", todo(Missing::Turrets)),
+    ("open_disarm", Effect::DisarmDoors { from: LOCKED, to: "t_floor", radius: 25, labpass: false }),
     ("portal", todo(Missing::Laboratory)),
     ("radio_archive", Effect::Archive),
     ("release", todo(Missing::Laboratory)),
     ("release_bionics", todo(Missing::Laboratory)),
-    ("release_disarm", todo(Missing::Turrets)),
+    ("release_disarm", Effect::ReleaseDisarm),
     ("repeater_mod", todo(Missing::Mission)),
     ("research", Effect::Research),
     ("sample", todo(Missing::Laboratory)),
@@ -97,8 +108,8 @@ const COMMANDS: &[(&str, Effect)] = &[
     ("toll", Effect::Toll),
     ("tower_unresponsive", Effect::Text(Fixed::Tower)),
     ("unlock", doors(LOCKED, CLOSED, 8)),
-    ("unlock_disarm", todo(Missing::Turrets)),
-    ("unlock_labpass", todo(Missing::Turrets)),
+    ("unlock_disarm", Effect::DisarmDoors { from: LOCKED, to: CLOSED, radius: 8, labpass: false }),
+    ("unlock_labpass", Effect::DisarmDoors { from: LOCKED, to: CLOSED, radius: 8, labpass: true }),
 ];
 
 pub(super) fn effect(action: &str) -> &'static Effect {
