@@ -442,7 +442,19 @@ impl BnSave {
                     kill_xp = kill_xp.saturating_add((npcs.len() as u64).saturating_mul(10));
                 }
             }
-            (spent > 0).then_some(crate::character::StatGrowth {
+            let has_stk = root
+                .get("mods")
+                .and_then(Value::as_array)
+                .is_some_and(|mods| {
+                    mods.iter()
+                        .any(|v| v.as_str() == Some("stats_through_kills"))
+                })
+                || root
+                    .get("options")
+                    .and_then(|o| o.get("STATS_THROUGH_KILLS"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+            (spent > 0 || (has_stk && kill_xp > 0)).then_some(crate::character::StatGrowth {
                 enabled: true,
                 kill_xp,
                 xp_coeff: 0,
