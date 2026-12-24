@@ -10,4 +10,6 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,
+    &super::super::foraging::EAT_CROP,
+    &super::super::foraging::EAT_FOOD,
 ];
