@@ -24,6 +24,7 @@ const SYSTEMS: &[System] = &[
     super::animals::ROW,
     super::turrets::ROW,
     super::generators::ROW,
+    super::harness::ROW,
     WRECK,
     DOORS,
     super::noise::NOISE,
@@ -188,6 +189,13 @@ pub struct PartSystems {
     pub(super) generator: super::generators::Generator,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(in crate::world) faults: std::collections::BTreeSet<String>,
+    /// `spawn_index` of the tame animal hitched to this harness part.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) harness: Option<usize>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
