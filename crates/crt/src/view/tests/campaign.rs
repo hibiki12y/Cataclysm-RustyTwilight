@@ -4,6 +4,7 @@ mod blast;
 mod character;
 mod community;
 mod crafting;
+mod deploy;
 mod diet;
 mod flames;
 mod healing;
