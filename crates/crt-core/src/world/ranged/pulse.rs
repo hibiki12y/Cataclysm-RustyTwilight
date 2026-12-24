@@ -231,6 +231,7 @@ impl World<'_> {
             }
         }
         if let Some(radius) = radii.emp {
+            self.emp_machines(center, radius);
             if self.exposed(center, self.player, radius).is_some() {
                 self.emp_power();
             }
