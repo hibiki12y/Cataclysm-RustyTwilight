@@ -637,7 +637,7 @@ fn edit_items(
 }
 
 /// BnSave::validate rechecks a normalized import before a new start. The
-/// state must sit on a loose item without damage, container or contents,
+/// state must sit on an item, loose or in a container, without damage, container or contents,
 /// with damage up to 4000. Each edit is refused. A container without the
 /// state is accepted; damage without it is refused later as item wear. A
 /// state on an item that no robot reverts to
@@ -686,12 +686,13 @@ fn a_bn_save_keeps_robot_item_state_only_on_a_loose_robot_item() {
             "ammo":null,"container":null,"contents":[],"flags":[]}]),
             ),
         ),
-        build(bot, false, &set("robot", json!({"damage":5}))),
     ];
     for (i, error) in refused.into_iter().enumerate() {
         let error = error.unwrap_or_default();
         assert!(error.contains(equipment), "{i}: {error}");
     }
+    let inside = set("robot", json!({"damage":5}));
+    assert_eq!(build(bot, false, &inside), None, "in a container");
     let bare = |m: &mut serde_json::Map<String, Value>| {
         m.remove("robot");
         m.insert("container".into(), json!("bag_plastic"));
