@@ -477,6 +477,7 @@ impl<'a> World<'a> {
         self.validate_gun_clocks(restored, now)?;
         self.validate_friendship(restored, now)?;
         self.validate_burning(restored, now)?;
+        self.validate_emits(restored, now)?;
         self.validate_pet_bond(restored)?;
         self.validate_pet_play(restored)?;
         self.validate_pet_training(restored)?;

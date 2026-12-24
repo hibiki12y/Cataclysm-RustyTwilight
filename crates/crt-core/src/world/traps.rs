@@ -500,6 +500,9 @@ impl<'a> World<'a> {
         self.resolve_monster_trap(i, now);
         // A blast can remove the victim or shift its index. Apply contact
         // only to the original actor, including after a successful teleport.
+        if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+            self.drop_monster_trail(index, now);
+        }
         if self.web_fields_enabled() {
             if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
                 self.enter_monster_web(index);
