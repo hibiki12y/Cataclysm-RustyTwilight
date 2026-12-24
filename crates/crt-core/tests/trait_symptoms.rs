@@ -114,9 +114,9 @@ fn pre_wave_world_skips_trait_symptoms() {
 }
 
 /// What: an inhaler stops an `ASTHMA` attack by applying `took_antiasthmatic`
-/// and consuming a charge. Why: acceptance item 2 of `sm-trait-symptoms`. How:
-/// give an inhaler and verify the survivor stays unhurt over a full day of
-/// `ASTHMA` checks, while an unprotected survivor takes pain.
+/// and consuming a carried charge; a ground inhaler is ignored. Why:
+/// acceptance item 2 of `sm-trait-symptoms`. How: run hour-by-hour over 48h
+/// without an inhaler, with a carried inhaler, and with a dropped inhaler.
 #[test]
 fn asthma_attack_triggers_without_inhaler() {
     let data = data();
@@ -137,21 +137,67 @@ fn asthma_attack_triggers_without_inhaler() {
 
     let mut aided = world(&data, "ff", 12, Some(Wave::CURRENT), &["ASTHMA"]);
     let kind = data.item_kind("inhaler").unwrap();
-    let _id = aided.give_starting_item(kind).unwrap();
-    aided.advance_time(24 * 3600 * 100).unwrap();
-    assert!(aided.hp() > 0);
+    let id = aided.give_starting_item(kind).unwrap();
+    let before = aided.tool_charges(id);
+    let mut relieved = false;
+    for _ in 0..48 {
+        aided.advance_time(3600 * 100).unwrap();
+        if aided
+            .native_modifiers()
+            .any(|m| m.id == "took_antiasthmatic")
+        {
+            relieved = true;
+            break;
+        }
+    }
+    assert!(relieved, "carried inhaler should apply took_antiasthmatic");
+    assert_eq!(aided.tool_charges(id), before.map(|c| c - 1));
+
+    // A dropped inhaler on the floor must not prevent or relieve an asthma attack.
+    let mut ground = world(&data, "ff", 12, Some(Wave::CURRENT), &["ASTHMA"]);
+    let gid = ground.give_starting_item(kind).unwrap();
+    let _ = ground.apply(crt_core::Action::Drop {
+        id: gid,
+        count: 1,
+        position: Point { x: 0, y: 0 },
+    });
+    let gstart = ground.hp();
+    let mut ground_hit = false;
+    for _ in 0..48 {
+        ground.advance_time(3600 * 100).unwrap();
+        assert!(!ground
+            .native_modifiers()
+            .any(|m| m.id == "took_antiasthmatic"));
+        if ground.injuries().unwrap().pain() > 0 || ground.hp() < gstart {
+            ground_hit = true;
+            break;
+        }
+    }
+    assert!(ground_hit, "ground inhaler must not stop asthma attacks");
 }
 
 /// What: `MOODSWINGS`, `CHEMIMBALANCE`, `SCHIZOPHRENIC`, and `PER_SLIME`
-/// fire across long deterministic spans in line with BN's hourly/multi-hour
-/// odds. Why: acceptance items 3, 4, and 6 of `sm-trait-symptoms`. How: run
-/// several days and verify each symptom fires its expected effect.
+/// fire their actual effects across long deterministic spans in line with
+/// BN's hourly/multi-hour odds. Why: acceptance items 3, 4, and 6 of
+/// `sm-trait-symptoms`. How: step hour-by-hour and verify each trait fires
+/// an observable effect/morale/pain change.
 #[test]
 fn periodic_symptoms_fire_over_long_spans() {
     let data = data();
     let mut slime = world(&data, "ff", 12, Some(Wave::CURRENT), &["PER_SLIME"]);
-    slime.advance_time(6 * 3600 * 100).unwrap();
-    assert!(slime.hp() > 0);
+    let mut saw_slime = false;
+    for _ in 0..48 {
+        slime.advance_time(3600 * 100).unwrap();
+        if slime.deafness().is_some()
+            || slime
+                .native_modifiers()
+                .any(|m| matches!(m.id, "blind" | "visuals"))
+        {
+            saw_slime = true;
+            break;
+        }
+    }
+    assert!(saw_slime, "PER_SLIME should trigger deaf/blind/visuals");
 
     let mut mood = world(&data, "ff", 12, Some(Wave::CURRENT), &["MOODSWINGS"]);
     let mut saw_moodswing = false;
@@ -174,10 +220,42 @@ fn periodic_symptoms_fire_over_long_spans() {
     );
 
     let mut chem = world(&data, "ff", 12, Some(Wave::CURRENT), &["CHEMIMBALANCE"]);
-    chem.advance_time(36 * 3600 * 100).unwrap();
-    assert!(chem.hp() > 0);
+    let base_thirst = chem.needs().unwrap().thirst;
+    let base_fatigue = chem.needs().unwrap().fatigue;
+    let mut saw_chem = false;
+    for _ in 0..48 {
+        chem.advance_time(3600 * 100).unwrap();
+        if chem.injuries().unwrap().pain() > 0
+            || chem.needs().unwrap().thirst != base_thirst
+            || chem.needs().unwrap().fatigue != base_fatigue
+            || !chem.training().unwrap().morale_sources().is_empty()
+        {
+            saw_chem = true;
+            break;
+        }
+    }
+    assert!(
+        saw_chem,
+        "CHEMIMBALANCE should trigger a symptom within 48h"
+    );
 
     let mut schizo = world(&data, "ff", 12, Some(Wave::CURRENT), &["SCHIZOPHRENIC"]);
-    schizo.advance_time(36 * 3600 * 100).unwrap();
-    assert!(schizo.hp() > 0);
+    let mut saw_schizo = false;
+    for _ in 0..48 {
+        schizo.advance_time(3600 * 100).unwrap();
+        if schizo.native_modifiers().any(|m| {
+            matches!(
+                m.id,
+                "formication" | "hallu" | "visuals" | "shakes" | "pkill2"
+            )
+        }) || !schizo.training().unwrap().morale_sources().is_empty()
+        {
+            saw_schizo = true;
+            break;
+        }
+    }
+    assert!(
+        saw_schizo,
+        "SCHIZOPHRENIC should trigger a symptom within 48h"
+    );
 }

@@ -50,7 +50,7 @@ pub(super) const ASTHMA: Suffering = rule(
 pub(super) const CHEMIMBALANCE: Suffering = rule(
     "trait_chemimbalance",
     |w| w.has_mutation("CHEMIMBALANCE") && !w.asleep(),
-    |w, _, rolls| w.suffer_chemimbalance(rolls),
+    |w, second, rolls| w.suffer_chemimbalance(second, rolls),
 );
 
 pub(super) const SCHIZOPHRENIC: Suffering = rule(
@@ -109,8 +109,9 @@ pub(super) const MOODSWINGS: Suffering = rule(
 pub(super) const SHOUT1: Suffering = rule(
     "trait_shout1",
     |w| w.has_mutation("SHOUT1") && !w.asleep(),
-    |w, _, mut rolls| {
+    |w, second, mut rolls| {
         if rolls.below(6 * HOUR) == 0 {
+            w.noise(w.player, 60, second * 100);
             w.suffer_delay = w.suffer_delay.saturating_add(100);
         }
     },
@@ -119,8 +120,9 @@ pub(super) const SHOUT1: Suffering = rule(
 pub(super) const SHOUT2: Suffering = rule(
     "trait_shout2",
     |w| w.has_mutation("SHOUT2") && !w.asleep(),
-    |w, _, mut rolls| {
+    |w, second, mut rolls| {
         if rolls.below(4 * HOUR) == 0 {
+            w.noise(w.player, 60, second * 100);
             w.suffer_delay = w.suffer_delay.saturating_add(100);
         }
     },
@@ -129,8 +131,9 @@ pub(super) const SHOUT2: Suffering = rule(
 pub(super) const SHOUT3: Suffering = rule(
     "trait_shout3",
     |w| w.has_mutation("SHOUT3") && !w.asleep(),
-    |w, _, mut rolls| {
+    |w, second, mut rolls| {
         if rolls.below(3 * HOUR) == 0 {
+            w.noise(w.player, 60, second * 100);
             w.suffer_delay = w.suffer_delay.saturating_add(100);
         }
     },
@@ -190,7 +193,7 @@ pub(super) const OUTDOOR_SLEEP: Suffering = rule(
             let night = w
                 .environment
                 .as_ref()
-                .is_some_and(|e| e.calendar.at(w.elapsed_moves).is_night);
+                .is_some_and(|e| e.calendar.at(second * 100).is_night);
             if !night {
                 if let Some(n) = &mut w.needs {
                     n.stored_kcal = n.stored_kcal.saturating_add(50);
@@ -272,12 +275,13 @@ impl World<'_> {
 
     fn consume_asthma_relief(&mut self, ids: &[&str]) -> Option<&'static str> {
         for &target in ids {
-            let found = self
+            let candidates: Vec<u64> = self
                 .items
                 .batches()
-                .find(|(_, batch)| self.item_id(batch.kind) == target)
-                .map(|(id, _)| id);
-            if let Some(id) = found {
+                .filter(|(_, batch)| batch.position.is_none() && self.item_id(batch.kind) == target)
+                .map(|(id, _)| id)
+                .collect();
+            for id in candidates {
                 if self.drain(id, 1) {
                     return match target {
                         "inhaler" => Some("inhaler"),
@@ -327,7 +331,7 @@ impl World<'_> {
         }
     }
 
-    fn suffer_chemimbalance(&mut self, mut rolls: Random) {
+    fn suffer_chemimbalance(&mut self, second: u64, mut rolls: Random) {
         if rolls.below(6 * HOUR) == 0 && !self.has_mutation("NOPAIN") {
             let amount = 3 * (1 + rolls.below(3) as i64);
             self.spell_pain(-amount);
@@ -335,7 +339,7 @@ impl World<'_> {
         if rolls.below(6 * HOUR) == 0 {
             let add = 5 * (rolls.below(4) as i32 - 1);
             if add > 0 {
-                self.apply_trait_effect("pkill1", add as u32 * 60, None, self.elapsed_moves / 100);
+                self.apply_trait_effect("pkill1", add as u32 * 60, None, second);
             }
         }
         if rolls.below(6 * HOUR) == 0 {
@@ -489,5 +493,53 @@ mod tests {
                 .expect("startfire morale");
             assert_eq!(startfire.points, wanted);
         }
+    }
+
+    /// What: outdoor sleeping mutations tick every 10 minutes with BN's exact
+    /// deltas (`CHLOROMORPH` +50 kcal / -5 thirst in daylight, `M_SKIN3` -5
+    /// fatigue on `FUNGUS`, `WATERSLEEP` -3 fatigue outdoors). Why: acceptance
+    /// item 7 of `sm-trait-symptoms`. How: run `OUTDOOR_SLEEP` directly over
+    /// 20 minutes (2 ticks) with `sleeping = true` and verify exact deltas.
+    #[test]
+    fn outdoor_sleep_traits_apply_exact_ten_minute_deltas() {
+        use crate::{Calendar, Catalog, MapSpec, Point, Survivor, Wave};
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&path).unwrap();
+        let make = |row: &str, traits: &[&str]| {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": [row],
+                "fill_ter": "t_dirt",
+                "terrain": { "m": "t_fungus" }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_mutations(traits).unwrap();
+            let n = w.needs.as_mut().unwrap();
+            n.sleeping = true;
+            n.fatigue = 300;
+            n.thirst = 100;
+            w.elapsed_moves = 1200 * 100;
+            w
+        };
+        let mut plant = make("..", &["CHLOROMORPH"]);
+        let base_kcal = plant.needs().unwrap().stored_kcal;
+        let base_thirst = plant.needs().unwrap().thirst;
+        plant.suffer_from(&[OUTDOOR_SLEEP], 0);
+        assert_eq!(plant.needs().unwrap().stored_kcal, base_kcal + 100);
+        assert_eq!(plant.needs().unwrap().thirst, base_thirst - 10);
+
+        let mut fungal = make("m.", &["M_SKIN3"]);
+        fungal.suffer_from(&[OUTDOOR_SLEEP], 0);
+        assert_eq!(fungal.needs().unwrap().fatigue, 290);
+
+        let mut fish = make("..", &["WATERSLEEP"]);
+        fish.suffer_from(&[OUTDOOR_SLEEP], 0);
+        assert_eq!(fish.needs().unwrap().fatigue, 294);
     }
 }

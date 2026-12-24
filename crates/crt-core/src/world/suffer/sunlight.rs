@@ -8,23 +8,23 @@ use crate::{random::Random, BodyPart};
 pub(super) const SUNLIGHT: Suffering = Suffering {
     name: "sunlight_traits",
     wave: gates::SM_TRAIT_SYMPTOMS,
-    applies: |w| {
-        (w.has_mutation("ALBINO") || w.has_mutation("SUNBURN"))
-            && !w.sheltered(w.player)
-            && w.in_daylight_sun()
+    applies: |w| (w.has_mutation("ALBINO") || w.has_mutation("SUNBURN")) && !w.sheltered(w.player),
+    act: |w, second, rolls| {
+        if w.in_daylight_sun(second) {
+            w.suffer_sunlight(rolls);
+        }
     },
-    act: |w, _, rolls| w.suffer_sunlight(rolls),
 };
 
 impl World<'_> {
-    fn in_daylight_sun(&self) -> bool {
+    fn in_daylight_sun(&self, second: u64) -> bool {
         let Some(weather) = self.weather() else {
             return false;
         };
         let night = self
             .environment
             .as_ref()
-            .is_some_and(|e| e.calendar.at(self.elapsed_moves).is_night);
+            .is_some_and(|e| e.calendar.at(second * 100).is_night);
         !night
             && !matches!(
                 weather.id.as_str(),
