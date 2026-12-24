@@ -1769,7 +1769,8 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     let fruit = find("apple");
     let jar = find("jar_glass_sealed");
     assert_eq!(fruit["food"]["freshness"], "rotten");
-    assert!(fruit["food"]["consume_moves"].is_null());
+    // A rotten meal is possible after a question.
+    assert_eq!(fruit["food"]["consume_moves"], 250);
     assert_eq!(find("aspirin")["pack_charges"], 7);
     assert_eq!(jar["food"]["preserved"], true);
     assert_eq!(jar["food"]["age_seconds"], 25200);
@@ -1781,7 +1782,7 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         "--load",
         SAVE,
         "--replay",
-        &format!(";{id}!"),
+        &format!(";{id}!."),
         "--save",
         "opened.json",
     ]);
@@ -1804,7 +1805,21 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         start,
         crt.replay(&["--load", "opened.json", "--replay", "r"])
     );
+    // Since b-tainted-food, positive poison imports on milk as BN item::io stores it;
+    // negative rot is still rejected and leaves the existing save intact.
     raw["player"]["inv"][1]["contents"]["items"][0]["poison"] = json!(9);
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let tainted = crt.replay(&["--import-bn", file, "--replay", ""]);
+    assert_eq!(
+        tainted["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == "jar_glass_sealed" && it["position"].is_null())
+            .unwrap()["contents"]["poison"],
+        9
+    );
+    raw["player"]["inv"][1]["contents"]["items"][0]["rot"] = json!(-1);
     fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
     crt.reject(&["--import-bn", file, "--replay", "", "--save", SAVE]);
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
@@ -2542,7 +2557,7 @@ fn parasites_resume_mixed_treatment_without_the_bn_source() {
     };
     let (pills, apple) = (item("antiparasitic"), item("apple"));
     let first = format!(".;{pills}");
-    let second = format!("!;{apple}!");
+    let second = format!("!;{apple}!.");
     let start = run(&first, "pending.json");
     let direct = run(&format!("{first}{second}"), "expected.json");
     fs::remove_file(crt.dir.join(path)).unwrap();

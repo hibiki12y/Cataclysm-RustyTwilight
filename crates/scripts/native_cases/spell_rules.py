@@ -205,10 +205,13 @@ def continue_casts(play, initial, expected, folder, say):
         elif rule in ("blast", "cone", "line"):
             ok = strengths(folder / "cast", result) == strengths(folder / after, native)
         elif rule == "mend":
-            # The dog may bite the zombie in the meantime, but nothing heals it.
+            # The dog and the zombie may bite each other in the meantime, but
+            # nothing heals the zombie.
             now, then = health(result), health(native)
+            gain = then["mon_dog"] - health(before)["mon_dog"]
             ok = (
-                now["mon_dog"] == then["mon_dog"]
+                result["powers"]["report"]["healed"] == gain
+                and now["mon_dog"] <= then["mon_dog"]
                 and now["mon_zombie"] <= then["mon_zombie"]
             )
         elif rule == "conjure":
@@ -220,9 +223,13 @@ def continue_casts(play, initial, expected, folder, say):
                 {name for name, hp in health(before).items() if now.get(name, 0) < hp}
                 for now in (health(result), health(native))
             ]
-            # The dog may also bite the zombie, so count the hits of the spell.
+            # The dog and the zombie also bite each other, so count the hits of
+            # the spell.
             struck = len(hit[1] - {"player"})
-            ok = hit[0] == hit[1] and result["powers"]["report"]["hits"] == struck
+            ok = (
+                hit[1] <= hit[0] <= hit[1] | {"mon_dog", "mon_zombie"}
+                and result["powers"]["report"]["hits"] == struck
+            )
         check(ok, f"{spell} did not do in CRT what {after} shows in BN")
         resumed = play("reopened", ["--load", "cast"], "")
         check(

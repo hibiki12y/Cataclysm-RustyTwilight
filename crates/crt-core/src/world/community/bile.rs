@@ -74,7 +74,7 @@ impl World<'_> {
             .collect()
     }
 
-    pub(super) fn blind_resident(&self, npc: &Npc) -> bool {
+    pub(in crate::world) fn blind_resident(&self, npc: &Npc) -> bool {
         npc.suffers(CombatCondition::Blinded, self.elapsed_moves)
     }
 

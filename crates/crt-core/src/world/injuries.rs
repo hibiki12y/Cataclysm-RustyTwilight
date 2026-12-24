@@ -1,8 +1,10 @@
 //! Optional human health pools, using a separate stream for wounds and treatment.
 //! The main parts own all effects, even when the hit roll selected an eye.
 
-mod remedies;
-mod splints;
+pub(in crate::world) mod remedies;
+pub(in crate::world) mod splints;
+
+pub use remedies::CareReport;
 
 use std::cmp::Reverse;
 
@@ -11,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::disease::WoundCare;
 use super::{Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
-use crate::{random::Random, BandageTreatment, BodyPart, DamageType, InjuryRules};
+use crate::{random::Random, BandageTreatment, BodyPart, DamageType, DressingRules, InjuryRules};
 
 const HOUR: u32 = 3600;
 const DAY: u32 = 24 * HOUR;
@@ -46,6 +48,17 @@ pub struct PartHealth {
     /// Improvement from replacing this dressing. Full-strength wraps need no replacement.
     #[serde(skip)]
     bandage_improvement: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub disinfected_seconds: u32,
+    /// Healing that the bandage and the disinfection still have to do.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub damage_bandaged: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub damage_disinfected: u16,
+}
+
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl InjuryRules {
@@ -113,11 +126,14 @@ impl PartHealth {
         part: BodyPart,
         amount: u16,
         rules: &InjuryRules,
+        care: Option<&DressingRules>,
         rolls: &mut Random,
     ) -> u16 {
         let lost = self.lose_hp(part, amount);
         // Character::apply_damage removes six hours of dressing per five damage.
-        if self.bandaged {
+        if let Some(care) = care {
+            self.spoil(amount, care, rolls);
+        } else if self.bandaged {
             let reduction = u32::from(rounded(rolls, u64::from(amount), 5)) * 6 * HOUR;
             self.set_dressing(
                 self.bandage_seconds.saturating_sub(reduction),
@@ -235,6 +251,9 @@ fn rounded(rolls: &mut Random, value: u64, divisor: u64) -> u16 {
 pub struct Injuries {
     parts: [PartHealth; BodyPart::MAIN.len()],
     pain: u16,
+    /// One bit per part: it healed naturally since the last midnight.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    mended: u8,
 }
 
 impl Injuries {
@@ -297,10 +316,9 @@ impl Injuries {
 
     pub(super) fn has_effects(&self) -> bool {
         self.pain > 0
-            || self
-                .parts
-                .iter()
-                .any(|p| p.bleeding > 0 || p.wound_seconds > 0 || p.bandaged)
+            || self.parts.iter().any(|p| {
+                p.bleeding > 0 || p.wound_seconds > 0 || p.bandaged || p.disinfected_seconds > 0
+            })
     }
 
     fn vital_health(&self) -> u16 {
@@ -313,6 +331,7 @@ impl Injuries {
 
     /// Creature::deal_damage calculates wounds and pain for each damage type
     /// separately. Character::apply_damage removes HP and damages medicine once.
+    #[allow(clippy::too_many_arguments)]
     fn hit(
         &mut self,
         part: BodyPart,
@@ -320,6 +339,7 @@ impl Injuries {
         bleed_flag: bool,
         can_bleed: bool,
         rules: &InjuryRules,
+        care: Option<&DressingRules>,
         rolls: &mut Random,
     ) -> u16 {
         let target = &mut self.parts[part.main_index()];
@@ -356,7 +376,7 @@ impl Injuries {
             rules.add_bleed(&mut target.bleeding, &mut target.bleed_seconds, 6 * 60);
         }
         self.pain = self.pain.saturating_add(total / 2);
-        target.damage(part, total, rules, rolls)
+        target.damage(part, total, rules, care, rolls)
     }
 
     /// Process one elapsed second. A fatal infection also ends the encounter
@@ -380,7 +400,7 @@ impl Injuries {
         for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
             if state.bleeding > 0 {
                 if !first_aid && rolls.below((36 / u64::from(state.bleeding)).max(1)) == 0 {
-                    lost += state.damage(part, 1, rules, rolls);
+                    lost += state.damage(part, 1, rules, None, rolls);
                     self.pain = self.pain.saturating_add(1);
                     if part.is_vital() && state.hp == 0 {
                         break;
@@ -428,9 +448,13 @@ enum Until<'f, W> {
     Landed,
     /// Work stops when the survivor is disturbed or this turns false.
     Idle(&'f dyn Fn(&W) -> bool),
+    /// As [`Until::Done`], for an activity during which BN refuels fires.
+    Fed,
     /// A wait stops at the first attack, blast, rising body, collapse or
     /// notice of a waiting event.
     News,
+    /// As [`Until::Idle`], for an activity during which BN refuels fires.
+    Tending(&'f dyn Fn(&W) -> bool),
 }
 
 impl World<'_> {
@@ -450,7 +474,11 @@ impl World<'_> {
                 ..PartHealth::default()
             }
         });
-        self.injuries = Some(Injuries { parts, pain: 0 });
+        self.injuries = Some(Injuries {
+            parts,
+            pain: 0,
+            mended: 0,
+        });
         Ok(())
     }
 
@@ -485,10 +513,17 @@ impl World<'_> {
     }
 
     pub fn treatment_cost(&self) -> Option<u32> {
-        Some(self.elapsed_cost(self.bandage_treatment()?.move_cost))
+        let mut moves = self.bandage_treatment()?.move_cost;
+        if self.dressing_care().is_some() {
+            moves = moves.saturating_add(250);
+        }
+        Some(self.elapsed_cost(moves))
     }
 
     pub(super) fn treat(&mut self, requested: Option<BodyPart>) -> Result<u32, Outcome> {
+        if self.dressing_care().is_some() {
+            return self.treat_remedy(requested);
+        }
         let available = self.count(Item::Bandage);
         let injuries = self.injuries.as_mut().ok_or(Outcome::Blocked)?;
         let rule = self
@@ -592,12 +627,14 @@ impl World<'_> {
         bleed_flag: bool,
     ) {
         let can_bleed = !self.prevents_bleeding();
+        let care = self.dressing_care();
         let lost = self.injuries.as_mut().expect("enabled").hit(
             part,
             units,
             bleed_flag,
             can_bleed,
             self.map.catalog().injury_rules(),
+            care.as_ref(),
             &mut self.injury_rolls,
         );
         self.damage_taken = self.damage_taken.saturating_add(lost);
@@ -628,6 +665,7 @@ impl World<'_> {
     }
 
     fn effect_damage(&mut self, part: BodyPart, amount: i32, bypass_med: bool) {
+        let care = self.dressing_care();
         let target = &mut self.injuries.as_mut().expect("native injuries").parts[part.main_index()];
         let hp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
         if amount < 0 {
@@ -640,6 +678,7 @@ impl World<'_> {
                     part,
                     hp,
                     self.map.catalog().injury_rules(),
+                    care.as_ref(),
                     &mut self.injury_rolls,
                 )
             };
@@ -730,12 +769,17 @@ impl World<'_> {
     /// Character::healall also reaches parts at zero HP. Spell healing
     /// keeps its existing rule for limbs that still need a splint.
     pub(super) fn heal_parts(&mut self, amount: u16, include_broken: bool) -> u16 {
+        let counted = amount > 0 && self.dressing_care().is_some();
         let health = self.injuries.as_mut().expect("healing requires injuries");
         let mut gained = 0u16;
         for part in &mut health.parts {
             if include_broken || part.hp > 0 {
                 gained = gained.saturating_add(part.heal(amount));
             }
+        }
+        if counted {
+            // Character::healall adds to the healed total of every part.
+            health.mended = (1 << BodyPart::MAIN.len()) - 1;
         }
         self.healed = gained;
         self.sync_injuries();
@@ -768,6 +812,8 @@ impl World<'_> {
             state.hp =
                 (u32::from(state.hp) * u32::from(max)).div_ceil(u32::from(state.max_hp)) as u16;
             state.max_hp = max;
+            state.damage_bandaged = state.damage_bandaged.min(max);
+            state.damage_disinfected = state.damage_disinfected.min(max);
             if state.hp == max {
                 state.fractured = false
             }
@@ -811,6 +857,12 @@ impl World<'_> {
         Ok(())
     }
 
+    /// [`World::advance_time`] for one of BN's activities with
+    /// `refuel_fires` that nothing interrupts here.
+    pub(super) fn advance_fed_time(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, Until::Fed).map(drop)
+    }
+
     /// Let the time of an action pass and keep what it has already told.
     pub(super) fn advance_after(&mut self, moves: u32) -> Result<()> {
         self.advance_interval(moves, Until::Paid).map(drop)
@@ -831,6 +883,20 @@ impl World<'_> {
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
         self.advance_guided_activity(moves, |_| true).map(drop)
+    }
+
+    /// [`World::advance_activity`] for one of BN's activities with
+    /// `refuel_fires`, such as crafting, building or reading.
+    pub(super) fn advance_tending_activity(&mut self, moves: u32) -> Result<()> {
+        self.advance_tending(moves, |_| true).map(drop)
+    }
+
+    pub(super) fn advance_tending(
+        &mut self,
+        moves: u32,
+        available: impl Fn(&Self) -> bool,
+    ) -> Result<bool> {
+        self.advance_interval(moves, Until::Tending(&available))
     }
 
     /// Return false when the activity was interrupted, even on its last
@@ -898,9 +964,11 @@ impl World<'_> {
         explosives: usize,
     ) -> Result<bool> {
         let working = match until {
-            Until::Idle(available) => Some(available),
+            Until::Idle(available) | Until::Tending(available) => Some(available),
             _ => None,
         };
+        // BN waits with `ACT_WAIT`, which refuels too.
+        let tends = matches!(until, Until::Fed | Until::News | Until::Tending(_));
         let damage = self.damage_taken;
         let blocked = self.blocked_damage;
         let trapped = self.trap_alert();
@@ -931,6 +999,9 @@ impl World<'_> {
             let slice = self.until_horde_tick(slice);
             let slice = self.until_timed_event(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
+            let slice = self.until_implant_event(slice);
+            // Last, because it feeds the fire at the end of the slice.
+            let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;
@@ -960,7 +1031,7 @@ impl World<'_> {
             if matches!(until, Until::News)
                 && (self.damage_taken > 0
                     || self.rising.is_some()
-                    || self.combat_report().is_some()
+                    || self.survivor_fought()
                     || self.collapse.is_some()
                     || self.timed_event_report() != noticed
                     || self.active_explosives().len() != explosives)
@@ -1010,6 +1081,8 @@ impl World<'_> {
     }
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
+        let treat = self.care();
+        let epoch_of_care = treat.is_some().then(|| self.effect_epoch());
         let healing = self.mutation_healing();
         let mending = self.mending_rate();
         let resistant = self.disease_progression_enabled() && self.has_mutation("INFRESIST");
@@ -1024,6 +1097,7 @@ impl World<'_> {
         let before = (now - u64::from(moves)) / turn;
         let rules = self.map.catalog().injury_rules();
         let mut injured = false;
+        let epoch = epoch_of_care.unwrap_or_default();
         for second in before + 1..=now / turn {
             // BN pain_amount is applied once. Each subsequent second
             // draws the unresisted modifier between zero and pain_max.
@@ -1034,20 +1108,38 @@ impl World<'_> {
             if damaged && injuries.pain < 100 {
                 injuries.pain = (injuries.pain + self.injury_rolls.below(3) as u16).min(100);
             }
-            if !damaged && !injuries.has_effects() && healing == 0. {
+            // With the daily minimum a damaged part waits for midnight.
+            let whole = treat.is_none() || injuries.parts.iter().all(|p| p.hp == p.max_hp);
+            if !damaged && !injuries.has_effects() && healing == 0. && whole {
+                // BN clears the sums of natural healing at each midnight.
+                let day = |s: u64| (epoch + s) / 86_400;
+                if treat.is_some() && day(second - 1) != day(now / turn) {
+                    injuries.mended = 0;
+                }
                 care.elapse((now / turn - second + 1) as u32);
                 break;
             }
-            let mut lost = injuries.tick(
-                second,
-                rules,
-                &mut self.injury_rolls,
-                self.last_treated.is_some(),
-                mending,
-                &mut care,
-            );
+            let mut lost = match &treat {
+                Some(treat) => injuries.tick_care(
+                    second,
+                    epoch + second,
+                    rules,
+                    treat,
+                    &mut self.injury_rolls,
+                    &mut care,
+                ),
+                None => injuries.tick(
+                    second,
+                    rules,
+                    &mut self.injury_rolls,
+                    self.last_treated.is_some(),
+                    mending,
+                    &mut care,
+                ),
+            };
             care.elapse(1);
             if healing != 0.
+                && treat.is_none()
                 && second % u64::from(REGEN_INTERVAL) == 0
                 && injuries.vital_health() > 0
             {
@@ -1062,6 +1154,7 @@ impl World<'_> {
                             part,
                             amount,
                             rules,
+                            None,
                             &mut self.injury_rolls,
                         ));
                     } else if state.hp > 0 || (state.fractured && mending == 1.) {
@@ -1092,20 +1185,31 @@ impl Injuries {
         self.pain = pain;
         for (dst, (hp, max)) in self.parts.iter_mut().zip(health) {
             dst.hp = (u32::from(hp) * u32::from(dst.max_hp)).div_ceil(u32::from(max)) as u16;
-            dst.fractured = dst.hp == 0;
+            // An imported broken limb stays broken until its HP is full.
+            dst.fractured = dst.hp == 0 || (dst.fractured && dst.hp < dst.max_hp);
         }
     }
 
     /// Dressing strength is derived locally, never trusted from a save.
-    pub(super) fn restore_health(&mut self, strength: u8, rules: &InjuryRules) -> Result<u16> {
-        self.restore_mutated_health(strength, rules, Default::default())
+    pub(super) fn restore_health(
+        &mut self,
+        strength: u8,
+        rules: &InjuryRules,
+        care: Option<&DressingRules>,
+    ) -> Result<u16> {
+        self.restore_mutated_health(strength, rules, Default::default(), care)
     }
     pub(super) fn restore_mutated_health(
         &mut self,
         strength: u8,
         rules: &InjuryRules,
         e: crate::MutationModifiers,
+        care: Option<&DressingRules>,
     ) -> Result<u16> {
+        ensure!(
+            self.mended < 1 << BodyPart::MAIN.len() && (care.is_some() || self.mended == 0),
+            "invalid natural healing marks"
+        );
         for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
             ensure!(
                 state.max_hp == e.part_limit(rules, part, strength) && state.hp <= state.max_hp,
@@ -1132,15 +1236,33 @@ impl Injuries {
                 state.bandaged == (state.bandage_seconds > 0),
                 "invalid dressing"
             );
+            ensure!(
+                care.is_some()
+                    || (state.disinfected_seconds == 0
+                        && state.damage_bandaged == 0
+                        && state.damage_disinfected == 0),
+                "unexpected treatment state"
+            );
+            ensure!(
+                state.damage_bandaged <= state.max_hp
+                    && state.damage_disinfected <= state.max_hp
+                    && (state.bandaged || state.damage_bandaged == 0)
+                    && (state.disinfected_seconds > 0 || state.damage_disinfected == 0)
+                    && care.map_or(true, |c| state.disinfected_seconds <= c.max_seconds(true)),
+                "invalid disinfection or dressing counter"
+            );
             if state.bandaged {
                 let treatment = rules
                     .treatment()
                     .context("dressing without treatment rules")?;
+                let longest = care.map_or(treatment.duration_seconds, |c| c.max_seconds(false));
                 ensure!(
-                    state.bandage_seconds <= treatment.duration_seconds,
+                    state.bandage_seconds <= longest,
                     "invalid dressing duration"
                 );
-                state.set_dressing(state.bandage_seconds, treatment);
+                if care.is_none() {
+                    state.set_dressing(state.bandage_seconds, treatment);
+                }
             }
         }
         Ok(self.vital_health())

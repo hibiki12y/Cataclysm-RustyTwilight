@@ -5,7 +5,7 @@ use super::{
     super::{data::VehicleCatalog, Vehicle},
     condition::Draft,
 };
-use crate::random::Random;
+use crate::{random::Random, Point};
 use anyhow::{Context, Result};
 
 /// BN joins no vehicles with more standalone parts than this together.
@@ -31,6 +31,10 @@ pub(super) fn fits(a: &Vehicle, b: &Vehicle, data: &VehicleCatalog) -> bool {
 /// Move all parts of `old` into `v`, on the mounts that cover the same squares. The pose and the
 /// prototype stay those of `v`.
 pub(super) fn absorb(v: &mut Draft, old: Draft) -> Result<()> {
+    // BN's copy of a part keeps its items.
+    let first = v.vehicle.parts.len();
+    v.vehicle.cargo.extend_from_slice(&old.vehicle.cargo);
+    v.held.extend(old.held.iter().map(|&part| first + part));
     for (mut part, wear) in old.vehicle.parts.iter().cloned().zip(old.wear) {
         let at = old
             .vehicle
@@ -90,7 +94,6 @@ fn remove(v: &Vehicle, i: usize, gone: &mut [bool], data: &VehicleCatalog) {
             .into_iter()
             .find(|&j| data.parts()[&v.parts[j].part].flags.contains(child));
         if let Some(j) = dependent {
-            // For `veh-loot`: the cargo of a removed part. BN drops it outside of the tile.
             remove(v, j, gone, data);
         }
     }
@@ -135,10 +138,35 @@ pub(super) fn smash(v: &mut Draft, data: &VehicleCatalog, rolls: &mut Random) {
             }
         }
     }
+    drop_cargo(v, &gone, rolls);
     let mut kept = gone.iter().map(|&g| !g);
     v.vehicle.parts.retain(|_| kept.next().unwrap_or(true));
     let mut kept = gone.iter().map(|&g| !g);
     v.wear.retain(|_| kept.next().unwrap_or(true));
+}
+
+/// BN `remove_part` throws the items of a removed part up to 3 squares away,
+/// but not out of the 24x24 tile. The others stay, also in a broken part.
+fn drop_cargo(v: &mut Draft, gone: &[bool], rolls: &mut Random) {
+    let cargo = std::mem::take(&mut v.vehicle.cargo);
+    let held = std::mem::take(&mut v.held);
+    for (id, part) in cargo.into_iter().zip(held) {
+        if !gone[part] {
+            v.vehicle.cargo.push(id);
+            v.held
+                .push(part - gone[..part].iter().filter(|&&g| g).count());
+        } else if let Some(at) = v.vehicle.position(v.vehicle.parts[part].offset) {
+            let mut throw = |from: u16| {
+                let tile = from / 24 * 24;
+                (from + rolls.below(7) as u16)
+                    .saturating_sub(3)
+                    .clamp(tile, tile + 23)
+            };
+            let x = throw(at.x);
+            let y = throw(at.y);
+            v.spilled.push((Point { x, y }, id));
+        }
+    }
 }
 
 #[cfg(test)]

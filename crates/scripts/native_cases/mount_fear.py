@@ -125,11 +125,16 @@ def continue_mount_fear(play, initial, folder):
         "saving after a refused step changed the retreat",
     )
 
-    # The zombie closes in across open grass. Seed 317 falls on the next
-    # calendar turn, after the checkpoint, with several free landing tiles.
-    before = play("before-fall", ["--load", "visible"], "." * 85)
+    # The zombie closes in across open grass and stumbles on its way. Wait in
+    # single steps for the fall, so that a checkpoint lies just before it.
+    turns = 85
+    before = play("before-fall", ["--load", "visible"], "." * turns)
     fallen = play("after-fall", ["--load", "before-fall"], ".")
-    straight = play("whole-fall", ["--load", "visible"], "." * 86)
+    while "mount" in fallen["movement"] and turns < 120:
+        turns += 1
+        before = play("before-fall", ["--load", "before-fall"], ".")
+        fallen = play("after-fall", ["--load", "before-fall"], ".")
+    straight = play("whole-fall", ["--load", "visible"], "." * (turns + 1))
     fall = fallen["movement"]["mount_fall"]
     check(
         before["movement"]["mount"]["max_spook_chance"] > 0

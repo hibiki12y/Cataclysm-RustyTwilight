@@ -322,11 +322,13 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
         }
     }
     // Earlier releases ignored this one, so a wrong row must not stop them.
-    let lenient = "DISABLE_ROBOT_RESPONSE";
+    let lenient = ["DISABLE_ROBOT_RESPONSE", "RESTOCK_DELAY_MULT"];
     for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
         let loaded = small(&[row(name, "string", json!("fast"))]);
-        if *name == lenient {
-            assert_eq!(loaded.unwrap().options().bool(lenient), None);
+        if lenient.contains(name) {
+            let options = loaded.unwrap();
+            assert_eq!(options.options().bool(name), None);
+            assert_eq!(options.options().number(name), None);
             continue;
         }
         let error = loaded.unwrap_err();

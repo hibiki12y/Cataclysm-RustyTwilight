@@ -3,8 +3,7 @@ use super::{Inventory, Row, Vars};
 use crate::{
     character::{RobotItemState, StartingItem},
     crafting::{Alterations, GarmentSize},
-    world::{gates, Wave},
-    Catalog, Side,
+    gates, Catalog, Side, Wave,
 };
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
@@ -95,6 +94,14 @@ impl Inventory<'_> {
                 data.blocking_armor(row.kind)
                     .map_or(0, |(_, d)| d.max_damage),
             )
+            // An import always has the rules of this release.
+            .max(
+                if Wave::CURRENT.reaches(gates::W_LOCKS) && data.pick_wears(row.id) {
+                    def.max_damage
+                } else {
+                    0
+                },
+            )
     }
 
     fn whole_damage(&mut self, row: &Row<'_>, n: i32) -> Result<Option<u32>> {
@@ -176,7 +183,7 @@ pub(in crate::world::bn_save) fn read_shield_side(
 ) -> Result<()> {
     if data
         .item_kind(&gear.id)
-        .and_then(|kind| data.shield_gear(kind))
+        .filter(|&kind| data.shield_gear(kind).is_some() || data.splint(kind).is_some())
         .is_none()
     {
         return Ok(());

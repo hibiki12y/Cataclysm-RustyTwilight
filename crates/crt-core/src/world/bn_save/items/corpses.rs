@@ -64,6 +64,12 @@ impl Inventory<'_> {
                 .filter(|mark| row.tagged(&[mark]))
                 .map(|&mark| mark.to_owned())
                 .collect(),
+            water_left: row
+                .vars
+                .number::<i64>("remaining_water", "invalid BN corpse water")
+                .ok()
+                .flatten()
+                .map(|n| n.clamp(0, i64::from(u16::MAX - 1)) as u16),
         };
         ensure!(body.valid(), "invalid BN corpse of {}", body.monster);
         gear.native.get_or_insert_with(Default::default).corpse = Some(body);

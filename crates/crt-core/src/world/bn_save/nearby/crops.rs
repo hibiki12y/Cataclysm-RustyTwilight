@@ -76,11 +76,6 @@ fn planted(stack: &[Value], inventory: &mut Inventory<'_>) -> Result<Option<Plan
         hidden_poison: tagged("HIDDEN_POISON"),
         hidden_hallu: tagged("HIDDEN_HALLU"),
     };
-    if !taint.is_none() {
-        inventory
-            .warnings
-            .insert("Poison of planted mushrooms does not pass to their harvest.".into());
-    }
     // The seed counts as an item, as it did on the ground.
     inventory.charge_item()?;
     // BN removes everything on the square at harvest.
@@ -316,6 +311,7 @@ impl BnSave {
                     seed: &crop.seed,
                     age: self.seed_age(crop),
                     taint: crop.taint,
+                    fertilized: crop.fertilized,
                 })?;
             }
         }

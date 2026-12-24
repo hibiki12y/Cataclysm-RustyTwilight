@@ -14,6 +14,8 @@
 
 mod labels;
 mod taint;
+pub(in crate::world) use taint::{inherited, serving_poison};
+pub use taint::{Marks, TaintTags};
 mod timers;
 mod wear;
 
@@ -40,6 +42,12 @@ impl NativeStates {
     /// The work inside every unfinished item, on any floor.
     pub(super) fn crafts(&self) -> impl Iterator<Item = &UnfinishedCraft> {
         self.0.values().filter_map(|state| state.craft.as_deref())
+    }
+
+    /// The type of every mod that sits in a tool.
+    pub(super) fn toolmod_ids(&self) -> impl Iterator<Item = &str> + '_ {
+        let parts = self.0.values().flat_map(|state| &state.toolmods);
+        parts.map(|part| part.id.as_str())
     }
 
     /// The ids of the running tools, in order.
@@ -73,7 +81,7 @@ impl NativeStates {
     }
 
     pub(super) fn same(&self, a: u64, b: u64) -> bool {
-        self.get(a) == self.get(b)
+        taint::stack_alike(self.get(a), self.get(b))
     }
 
     pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
@@ -265,6 +273,7 @@ impl World<'_> {
         let floors =
             std::iter::once(&self.map).chain(self.zones.parked.values().map(|zone| &zone.map));
         natives
+            .chain(self.contained_creatures())
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)
             .chain(self.original_cat_items())
@@ -339,15 +348,16 @@ impl World<'_> {
                 parts.find(|part| part.id == id).map(|part| part.batch.kind)
             })
             .context("state of a missing item")?;
-        ensure!(
-            !self
-                .item_definition(kind)
-                .is_some_and(|def| def.liquid && def.count_by_charges),
-            "a loose liquid has no state of its own"
-        );
+        let loose = self
+            .item_definition(kind)
+            .is_some_and(|def| def.liquid && def.count_by_charges);
         let mut state = self.item_state(id).cloned().unwrap_or_default();
         let running = state.running;
         change(&mut state);
+        ensure!(
+            !loose || state.only_taint(),
+            "a loose liquid has no state of its own"
+        );
         ensure!(state.running == running, "only a use switches a tool");
         let state = state.nonempty();
         ensure!(

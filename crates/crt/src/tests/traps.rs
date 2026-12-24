@@ -21,11 +21,11 @@ pub(crate) fn imported(id: &str, seed: u64) -> Session<'static> {
 }
 
 pub(crate) fn imported_hazards(trap: Option<&str>, ground: u32, seed: u64) -> Session<'static> {
-    fixture(trap, ground, seed, "t_floor", &[])
+    fixture(trap, ground, seed, "t_floor", None, &[])
 }
 
 fn with_tools(id: &str, seed: u64, ground: &str, tools: &[&str]) -> Session<'static> {
-    fixture((!id.is_empty()).then_some(id), 0, seed, ground, tools)
+    fixture((!id.is_empty()).then_some(id), 0, seed, ground, None, tools)
 }
 
 fn fixture(
@@ -33,6 +33,8 @@ fn fixture(
     radiation: u32,
     seed: u64,
     ground: &str,
+    // The terrain of the square east of the player, if it is not the ground.
+    east: Option<&str>,
     tools: &[&str],
 ) -> Session<'static> {
     static N: AtomicUsize = AtomicUsize::new(0);
@@ -53,7 +55,7 @@ fn fixture(
             .collect::<Vec<_>>());
     }
     let traps: Vec<_> = trap.into_iter().map(|id| json!([6, 5, id])).collect();
-    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[[ground,144]],"traps":traps,"radiation":[0,66,radiation,1,0,77]}]);
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[[ground,66],[east.unwrap_or(ground),1],[ground,77]],"traps":traps,"radiation":[0,66,radiation,1,0,77]}]);
     let path = root.join("test.sav");
     fs::write(&path, format!("# version 30\n{character}")).unwrap();
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -429,4 +431,21 @@ fn trap_effects_sleep_menu_checks_underfoot_bedding() {
             assert!(frame.lines().all(|line| line.width() <= usize::from(cols)));
         }
     }
+}
+
+/// A window that opens only from inside says so instead of "blocked", in both
+/// languages and both terminal sizes. The import puts one shut window east of
+/// a player outdoors, who walks into it.
+#[test]
+fn a_latched_window_says_why_it_stays_shut() {
+    let mut run = fixture(None, 0, 8, "t_dirt", Some("t_window_no_curtains"), &[]);
+    run.key('l').unwrap();
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+    check_screen(
+        &run,
+        &[(
+            "창문은 안에서만 열 수 있습니다.",
+            "The window opens only from inside.",
+        )],
+    );
 }

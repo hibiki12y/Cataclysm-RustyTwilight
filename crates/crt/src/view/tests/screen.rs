@@ -379,3 +379,34 @@ fn an_unknown_colour_code_fails_the_tests() {
         (80, 24),
     );
 }
+
+/// A refused command on the Lua start menu shows its notice without overflowing
+/// the terminal height at 56x21 or 80x24.
+#[cfg(feature = "lua")]
+#[test]
+fn lua_start_menu_refusal_stays_within_height() {
+    let mut game = start_menu();
+    game.refused = Some(Some(crate::client::Refused::NotNow));
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        for (language, expected) in [
+            (Language::Ko, "지금은 할 수 없습니다."),
+            (Language::En, "You cannot do that now."),
+        ] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let screen = view.screen(&game, cols, rows);
+            assert!(screen.objective.is_none());
+            assert!(screen.notice.is_some());
+            let frame = screen.render(false);
+            let lines: Vec<_> = frame.lines().collect();
+            assert!(
+                lines.len() <= usize::from(rows),
+                "{language:?} {cols}x{rows}: {} lines:\n{frame}",
+                lines.len()
+            );
+            assert_eq!(lines[1].trim(), expected, "{frame}");
+        }
+    }
+}

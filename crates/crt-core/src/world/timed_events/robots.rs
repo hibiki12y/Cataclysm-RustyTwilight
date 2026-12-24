@@ -23,6 +23,7 @@ const POLICE: [&str; 2] = ["mon_copbot", "mon_riotbot"];
 pub(in crate::world) static ROBOT_RESPONSE: BirthCause = BirthCause {
     name: "robot_response",
     wave: super::WAVE,
+    body_only: false,
     allows: |_, birth| {
         birth.maker.is_none()
             && birth.side == Side::Wild

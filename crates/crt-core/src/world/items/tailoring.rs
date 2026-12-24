@@ -52,7 +52,7 @@ impl World<'_> {
 
     /// BN treats only TINY as a different clothing size. SMALL is still
     /// human-sized for this calculation. Fit precedes the size penalty.
-    fn tiny_wearer(&self) -> bool {
+    pub(in crate::world) fn tiny_wearer(&self) -> bool {
         self.garment_sizing_enabled()
             && self.mutations().find_map(|m| m.body_size.as_deref()) == Some("TINY")
     }

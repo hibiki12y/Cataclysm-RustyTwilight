@@ -156,6 +156,7 @@ def rest(slot):
         (b"hunger", 0),
         (b"thirst", 0),
         (b"fatigue", 0),
+        (b"sleep_deprivation", 0),
     ):
         needs, found = re.subn(
             rb'"%s":-?\d+' % name, b'"%s":%d' % (name, value), needs, count=1

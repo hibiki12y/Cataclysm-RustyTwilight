@@ -135,6 +135,7 @@ impl DataFiles {
             crate::world::LOOT_RECORDS.kinds,
             crate::mapgen::SITE_RECORDS.kinds,
             super::activity::RECORDS.kinds,
+            crate::crafting::salvage::RECORDS.kinds,
         ];
         if used.iter().any(|&only| file.holds(only)) {
             let list = if overlay {
