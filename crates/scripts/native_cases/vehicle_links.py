@@ -7,21 +7,21 @@ STAGES = ("rack_before", "links", "summon_4", "rack_unloaded", "tow_released")
 
 
 def verify(stage):
+    # A racked vehicle is not listed, and its parts are not on the carrier.
     vehicles = stage.report.get("vehicles", [])
-    names = [v.get("identity", {}).get("name") or v.get("name") for v in vehicles]
-    systems = [v.get("systems", {}) for v in vehicles]
-    racked = sum("racked" in s for s in systems)
+    named = {(v.get("identity") or {}).get("name"): v for v in vehicles}
+    loaded = stage.name in ("links", "summon_4")
+    check("Carrier" in named, f"{stage.name}: carrier expected, got {list(named)}")
     check(
-        "Carrier" in names and "Racked bicycle" in names,
-        f"{stage.name}: carrier and bicycle expected, got {names}",
+        ("Racked bicycle" in named) != loaded,
+        f"{stage.name}: unexpected bicycle among {list(named)}",
     )
-    check(
-        racked == (1 if stage.name in ("links", "summon_4") else 0),
-        f"{stage.name}: {racked} racked vehicles",
-    )
-    if stage.name in ("links", "summon_4"):
+    if loaded:
+        parts = len(named["Carrier"]["parts"])
+        check(parts == 6, f"{stage.name}: the carrier has {parts} parts")
+        systems = [v.get("systems", {}) for v in vehicles]
         ringing = sum(s.get("ignition", {}).get("alarm", False) for s in systems)
         summoned = sum("summoned" in s for s in systems)
         check(ringing == 1, f"{stage.name}: {ringing} ringing alarms")
         check(summoned == 1, f"{stage.name}: {summoned} summoned vehicles")
-    return {"vehicles": len(vehicles), "racked": racked}
+    return {"vehicles": len(vehicles)}
