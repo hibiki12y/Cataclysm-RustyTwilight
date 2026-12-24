@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use super::{
     food, injury, positive, protection::chip_resistance, ranged, string_set, weapon, ArmorProfile,
-    ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
+    ArmorStats, BandageStats, Catalog, CreatureSize, DurabilityStats, WeaponStats,
 };
 use crate::Item;
 pub(super) use members::{Members, Row};
@@ -178,6 +178,10 @@ pub struct ItemDefinition {
     pub price_postapoc: Option<i64>,
     pub weight_mg: i64,
     pub volume_ml: i64,
+    /// The largest creature that the item can hold. `record_uses` binds it,
+    /// so it is not part of the older item hash.
+    #[serde(skip)]
+    pub(crate) creature_capacity: Option<CreatureSize>,
     pub count_by_charges: bool,
     /// Initial charges for a charged item, zero for a discrete object.
     pub default_charges: u16,
@@ -1325,6 +1329,9 @@ impl Loaded {
         }
         actions::apply(record.row, &mut def.uses);
         def.manual_noise = ManualNoise::apply(record.row, def.manual_noise);
+        if let Some(capacity) = CreatureSize::capacity_property(record.row) {
+            def.creature_capacity = capacity;
+        }
         let action = &record["use_action"];
         if record.get("use_action").is_some() {
             let actions = action

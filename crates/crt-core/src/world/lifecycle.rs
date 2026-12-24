@@ -321,6 +321,7 @@ impl<'a> Monster<'a> {
         let friendly_until = self.timers.friendly_until;
         let burning_until = self.timers.burning_until;
         let care = self.timers.care;
+        let held = self.timers.held;
         let leash = self.timers.leash;
         let nickname = self.timers.nickname.take();
         let bag = self.timers.bag.take();
@@ -344,6 +345,7 @@ impl<'a> Monster<'a> {
             self.timers.burning_until = burning_until;
         }
         self.timers.care = care;
+        self.timers.held = held;
         self.timers.leash = leash;
         self.timers.nickname = nickname;
         self.timers.bag = bag;
@@ -643,7 +645,8 @@ impl World<'_> {
             .find(|m| m.spawn_index < SlotRange::Births.start())
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
-            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
+            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1))
+            .max(self.after_contained_slot());
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))

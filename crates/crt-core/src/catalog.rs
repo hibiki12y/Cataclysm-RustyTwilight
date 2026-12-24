@@ -17,6 +17,7 @@ mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
+pub use creature_size::CreatureSize;
 pub(crate) mod cutting;
 mod descriptions;
 pub use descriptions::Described;

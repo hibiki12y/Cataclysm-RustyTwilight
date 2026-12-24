@@ -23,8 +23,8 @@ use anyhow::{bail, ensure, Context, Result};
 use super::{has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{gates, items::active::ToolEffect},
-    BodyPart, CareReport, Leavings, Point, UseAction, UseActions, UseRule,
+    world::{carriers, gates, items::active::ToolEffect},
+    BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 
 /// One action type of BN that has a rule here.
@@ -61,6 +61,11 @@ const RULES: &[Rule] = &[
         action: "cauterize",
         wave: gates::SM_TREATMENT,
         label: "Cauterize",
+    },
+    Rule {
+        action: carriers::CAPTURE,
+        wave: gates::ANIMAL_CARRIER,
+        label: "Capture/place",
     },
 ];
 
@@ -106,6 +111,8 @@ pub enum UseDenial {
     Conjured,
     /// A part of a set that only its main piece switches.
     MainPiece,
+    /// A carrier for a creature.
+    Carrier(CarrierDenial),
     /// The running tool would do something that CRT cannot do yet.
     Unsupported(ToolEffect),
     Mounted,
@@ -138,9 +145,11 @@ impl<'a> World<'a> {
     }
 
     fn use_rule(&self, action: &UseAction) -> Option<&'static Rule> {
-        RULES
-            .iter()
-            .find(|rule| rule.action == action.action && self.in_wave(rule.wave))
+        RULES.iter().find(|rule| {
+            rule.action == action.action
+                && self.in_wave(rule.wave)
+                && (rule.action != carriers::CAPTURE || self.carriers_possible())
+        })
     }
 
     /// Whether an item that was `origin` can be `kind` now, because uses change
@@ -228,6 +237,9 @@ impl<'a> World<'a> {
                     let rule = self.use_rule(action)?;
                     let denial = if is_remedy(action) {
                         self.remedy_denial(item, kind, action).err()
+                    } else if action.action == carriers::CAPTURE {
+                        // A carrier needs a square, so nothing is tried here.
+                        self.carrier_targets(item).err().map(UseDenial::Carrier)
                     } else {
                         self.attempt(item, action)?.err()
                     };
@@ -333,6 +345,11 @@ impl<'a> World<'a> {
                 && self.in_wave(gates::ITEMS_FIRESTARTING);
             if usable && (job || self.use_rule(action).is_some()) {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
+                if action.action == carriers::CAPTURE {
+                    let def = self.map.catalog().definition_for_item(kind);
+                    let capacity = def.and_then(|def| def.creature_capacity);
+                    hash.record(&("creature capacity", capacity))?;
+                }
             }
             // A lens also reads which weathers have a strong sun.
             if job && matches!(action.rule, UseRule::Firestarter(rule) if rule.need_sunlight) {

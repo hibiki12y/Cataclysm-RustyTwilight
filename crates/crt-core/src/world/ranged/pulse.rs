@@ -89,7 +89,8 @@ impl World<'_> {
             .as_ref()
             .and_then(|m| m.temporary_friendship)
             .map(|n| u64::from(n) * SECOND)
-            .or_else(|| actor.offspring.and_then(|o| o.truce()));
+            .or_else(|| actor.offspring.and_then(|o| o.truce()))
+            .map(|end| end + actor.timers.held);
         let permanent = actor.bn_friendly() || actor.tamed_by_feeding();
         if let Some(until) = actor.timers.friendly_until {
             let refreshed = self.robot_pulses_enabled()

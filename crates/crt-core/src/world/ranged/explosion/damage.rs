@@ -664,7 +664,7 @@ impl World<'_> {
                 continue;
             };
             // An occupied carrier and a folded vehicle have records of their own.
-            if self.caged_cat(id).is_some() || self.holds_folded_vehicle(id) {
+            if self.holds_animal(id) || self.holds_folded_vehicle(id) {
                 continue;
             }
             let lit = self.lit_charge(id);
@@ -787,7 +787,7 @@ impl World<'_> {
                 .is_some_and(|t| t.shatters);
             if !shatters
                 || self.lit_charge(id).is_some()
-                || self.caged_cat(id).is_some()
+                || self.holds_animal(id)
                 || self.holds_folded_vehicle(id)
                 || rng.below(2) != 0
             {

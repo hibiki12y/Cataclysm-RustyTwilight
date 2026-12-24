@@ -326,6 +326,7 @@ impl World<'_> {
             return false;
         };
         self.holds_items(id)
+            || self.holds_animal(id)
             || self.items.ammo.installed.contains_key(&id)
             || self.items.ammo.loads.contains_key(&id) && data.magazine_stats(kind).is_some()
             || self.battery(id).is_some_and(|b| b.charges > 0)

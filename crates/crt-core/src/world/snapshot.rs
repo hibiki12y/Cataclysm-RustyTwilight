@@ -482,6 +482,8 @@ impl<'a> World<'a> {
             "changed or disabled Lua scripts or stat bonuses"
         );
         let mut next = self.clone();
+        // The zones bring the creatures in carriers back.
+        next.carriers = Default::default();
         next.features = s.features.clone();
         next.check_feature_waves()?;
         next.pet_feeding = s.pet_feeding;
@@ -608,9 +610,15 @@ impl<'a> World<'a> {
             }
         }
         next.check_shifted_bodies()?;
+        alive += next.carriers.len();
         // A delayed creature can have followed the survivor to another map.
         let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
-        for m in next.zombies.iter().chain(parked) {
+        for m in next
+            .zombies
+            .iter()
+            .chain(parked)
+            .chain(next.contained_creatures())
+        {
             next.validate_move_balance(m, bursts)?;
         }
         ensure!(
@@ -637,6 +645,7 @@ impl<'a> World<'a> {
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        next.validate_carriers()?;
         if s.elapsed_moves == 0 && self.items.native_inventory && self.tank_liquids_enabled() {
             ensure!(
                 self.contaminated_vessels() == next.contaminated_vessels(),

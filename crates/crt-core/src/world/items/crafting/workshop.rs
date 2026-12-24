@@ -404,6 +404,7 @@ impl World<'_> {
     // destination exists, leave the charged object and its contents intact.
     fn unloaded_for_work(&self, id: u64) -> bool {
         !self.holds_items(id)
+            && self.carried_creature(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)

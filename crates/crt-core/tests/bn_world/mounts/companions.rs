@@ -804,3 +804,48 @@ fn a_mech_pilot_learns_nothing_from_the_frames_blows() {
     assert_eq!(after.skills, before.skills);
     assert!(after.skill_gains().is_empty());
 }
+
+/// BN's `sheared` is an effect, so the wool of an imported sheep does not grow
+/// back while the sheep is in a carrier.
+#[test]
+fn an_imported_wool_cooldown_stands_still_in_a_carrier() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let mods = crt_core::mods::ModIndex::discover(&root).unwrap();
+        mods.resolve(&["DinoMod"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap()
+    });
+    CATALOG.with(|c| c.set(Some(data)));
+    let mut raw = pen("mon_sheep", json!([{"typeid":"shears"}]));
+    raw["active_monsters"][0]["effects"]["sheared"] = effect("sheared", 1);
+    raw["active_monsters"][0]["effects"]["sheared"]["12"]["duration"] = json!(1000);
+    let s = native(raw).unwrap();
+    let fresh = || {
+        let mut w = game(&s);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let kind = data.item_kind("dino_carrier").unwrap();
+        let carrier = w.give_starting_item(kind).unwrap();
+        (w, carrier)
+    };
+    let (mut w, carrier) = fresh();
+    let at = w.monsters()[0].position;
+    let slot = w
+        .item_uses()
+        .into_iter()
+        .find(|u| u.item == carrier)
+        .unwrap()
+        .slot;
+    // A frightened sheep may avoid the carrier.
+    while w.use_item_at(carrier, slot, at).unwrap().outcome != crt_core::CarrierOutcome::Caught {}
+    let left = 1000 - w.elapsed_moves() / 100;
+    w.advance_time(50_000).unwrap();
+    w.use_item_at(carrier, slot, at).unwrap();
+    assert_eq!(w.livestock(East).unwrap().sheared_seconds, left);
+    let saved = w.snapshot().unwrap();
+    let mut back = fresh().0;
+    back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(back.livestock(East).unwrap().sheared_seconds, left);
+}

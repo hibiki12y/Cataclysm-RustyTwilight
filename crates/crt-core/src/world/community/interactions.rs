@@ -277,7 +277,7 @@ impl World<'_> {
     }
 
     fn plain_price(&self, id: u32, item: u64) -> Option<u32> {
-        if self.occupied_carrier(item) {
+        if self.occupied_carrier(item) || self.carried_creature(item).is_some() {
             return None;
         }
         let lot = self.sale_lot(item)?;
