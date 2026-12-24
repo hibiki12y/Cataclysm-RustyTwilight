@@ -97,7 +97,10 @@ fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Opti
         if metrics.can_float {
             return Some(Ground::Open(water_cost(metrics.water_drag)));
         }
-        return Some(Ground::Barred);
+        return v
+            .working(data)
+            .any(|(_, d)| d.flags.contains("FLOATS"))
+            .then_some(Ground::Barred);
     }
     if v.can_use_rails(data) {
         return if is_rail_tile(map, at) && map.standing_cost(at).is_some() {

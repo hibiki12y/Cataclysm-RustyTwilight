@@ -475,7 +475,7 @@ mod tests {
         assert!(q.is_none() && allowed && msgs.is_empty());
 
         // Exercise the full Program -> Session::callback_in_wave path.
-        let prog = Program {
+        let mut prog = Program {
             id: "custom_item_mod".into(),
             hooks: BTreeSet::new(),
             entries: std::collections::BTreeMap::new(),
@@ -508,6 +508,7 @@ mod tests {
         let hooks = registered_hooks(&started).unwrap();
         assert!(hooks.contains("iwearable_functions.hat_test.can_wear"));
         assert!(hooks.contains("istate_functions.rock.on_drop"));
+        prog.callbacks = hooks;
 
         let mut session = Session {
             calls: Calls::default(),
