@@ -371,6 +371,11 @@ mod tests {
         let mut w = yard("", Wave::CURRENT);
         let mut fresh = w.clone();
         set_furniture(&mut w, AT, "f_smoking_rack");
+        // BN sets a starting charge before the first turn alone.
+        let lighter = w
+            .give_starting_item(w.map().catalog().item_kind("lighter").unwrap())
+            .unwrap();
+        w.set_initial_charge(lighter, 20).unwrap();
         give(&mut w, "meat", 4);
         give(&mut w, "charcoal", 150);
         act(&mut w, "smoker_load", "meat", 4);
@@ -378,9 +383,9 @@ mod tests {
         assert!(act(&mut w, "smoker_start", "", 0).contains("at least 100"));
         act(&mut w, "smoker_fuel", "charcoal", 31);
         assert_eq!(charges(&w, AT, "charcoal"), 130);
-        assert!(act(&mut w, "smoker_start", "", 0).contains("fire source"));
-        let lighter = give(&mut w, "lighter", 0);
-        w.set_initial_charge(lighter, 20).unwrap();
+        let mut dark = w.clone();
+        dark.dismiss_item(lighter);
+        assert!(act(&mut dark, "smoker_start", "", 0).contains("fire source"));
         act(&mut w, "smoker_start", "", 0);
         assert_eq!(charges(&w, AT, "charcoal"), 30);
         assert!(act(&mut w, "smoker_load", "meat", 1).starts_with("refused"));
@@ -397,6 +402,9 @@ mod tests {
         assert_eq!(charges(&fresh, AT, "meat"), 0);
         assert!(fresh.features.mill_smoker.is_none());
 
+        // Smoked meat is SMOKABLE again for BN. Anything else blocks the fire.
+        let rock = fresh.map().catalog().item_kind("rock").unwrap();
+        fresh.insert_items(rock, 1, Some(AT)).unwrap();
         assert!(act(&mut fresh, "smoker_start", "", 0).contains("finished"));
         act(&mut fresh, "smoker_unload", "", 0);
         act(&mut fresh, "smoker_rake", "", 0);
