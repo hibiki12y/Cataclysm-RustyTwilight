@@ -735,6 +735,10 @@ impl View {
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
                     let name = self.line_name(game, *it);
+                    let liquid = world.contents(id).or_else(|| world.cargo_contents(id));
+                    let liquid = liquid.map_or_else(String::new, |liquid| {
+                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
+                    });
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
                             .food
@@ -742,17 +746,15 @@ impl View {
                             .map(|f| format!(" {}s", f.age_seconds))
                             .unwrap_or_default();
                         format!(
-                            "  #{} {} {}°C{age}",
+                            "{liquid}  #{} {} {}°C{age}",
                             h.part + 1,
                             h.name,
                             h.temperature.temperature_c
                         )
                     } else if let Some(cell) = world.battery(id) {
                         format!(" {}/{} kJ", cell.charges, cell.capacity)
-                    } else if let Some(liquid) = world.contents(id) {
-                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
                     } else {
-                        String::new()
+                        liquid
                     };
                     // Before the hold text, which is cut first.
                     let mark = nested_mark(lang, world, id);

@@ -210,6 +210,10 @@ pub struct ItemDefinition {
     pub(crate) tool_ammo: BTreeSet<String>,
     #[serde(skip)]
     pub tool_initial: u32,
+    /// BN `rand_charges`: the ends of the intervals a new tool draws from.
+    /// Fewer than two numbers is empty. Only new vehicle cargo reads it.
+    #[serde(skip)]
+    pub(crate) rand_charges: Vec<u32>,
     /// Costs for firestarters with a built-in reservoir, in BN moves and charges.
     #[serde(skip)]
     pub firestarter_moves: Option<u32>,
@@ -1606,6 +1610,14 @@ impl Loaded {
             }
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            if let Some(list) = record.get("rand_charges").and_then(Value::as_array) {
+                def.rand_charges = list
+                    .iter()
+                    .map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok()))
+                    .collect::<Option<Vec<_>>>()
+                    .filter(|list| list.len() > 1)
+                    .unwrap_or_default();
+            }
             if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
                 def.revert_to = Some(id.to_owned());
             }

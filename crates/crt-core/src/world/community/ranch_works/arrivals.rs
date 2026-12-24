@@ -191,9 +191,8 @@ impl Arrival {
                 ids.push(id);
             }
         }
-        #[cfg(feature = "lua")]
         if !ids.is_empty() {
-            w.lua_mapgen(&ids)?;
+            w.furnish_vehicles(&ids, self.seed)?;
         }
         Ok(())
     }

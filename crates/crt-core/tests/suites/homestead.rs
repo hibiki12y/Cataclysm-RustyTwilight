@@ -27,6 +27,8 @@ mod settlement;
 mod vehicle_access;
 #[path = "../vehicle_noise.rs"]
 mod vehicle_noise;
+#[path = "../vehicle_loot.rs"]
+mod vehicle_loot;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]

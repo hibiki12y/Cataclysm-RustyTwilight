@@ -24,6 +24,7 @@ const SYSTEMS: &[System] = &[
     WRECK,
     DOORS,
     super::noise::NOISE,
+    super::loot::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]

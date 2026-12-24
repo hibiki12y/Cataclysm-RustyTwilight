@@ -3,7 +3,7 @@
 //! through that damage. Engine faults and locks are not kept.
 
 use super::super::{data::VehicleCatalog, PartDefinition, Vehicle};
-use crate::{random::Random, Catalog};
+use crate::{random::Random, Catalog, Point};
 
 /// A vehicle while it is being made. Every part keeps its own damage and charge until it
 /// stands, so that a part that is removed takes its charge with it.
@@ -12,6 +12,11 @@ pub(in crate::world) struct Draft {
     pub vehicle: Vehicle,
     /// One for each part.
     pub(super) wear: Vec<Wear>,
+    /// The part that holds each item of `vehicle.cargo`, also in a game that
+    /// does not keep compartments.
+    pub(super) held: Vec<usize>,
+    /// Cargo of removed parts, with the square where BN throws it.
+    pub(super) spilled: Vec<(Point, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +74,12 @@ impl Draft {
         if let Some(first) = wear.iter_mut().find(|w| w.battery_j > 0) {
             first.battery_j += rest;
         }
-        Self { vehicle, wear }
+        Self {
+            vehicle,
+            wear,
+            held: vec![],
+            spilled: vec![],
+        }
     }
 
     /// The vehicle with `battery_j` as the sum over its batteries.
