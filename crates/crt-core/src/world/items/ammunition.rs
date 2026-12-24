@@ -159,7 +159,11 @@ impl World<'_> {
         // A magazine in a cargo hold is not among the batches.
         let kind = match self.items.cargo.get(&id) {
             Some(batch) => batch.kind,
-            None => self.items.batch(id)?.1.kind,
+            None => match self.items.batch(id) {
+                Some((_, batch)) => batch.kind,
+                // Nor is one inside another item, as in an imported torch.
+                None => self.items.nested.get(id)?.kind,
+            },
         };
         self.map.catalog().magazine_stats(kind)?;
         Some((load.ammo, load.rounds))
