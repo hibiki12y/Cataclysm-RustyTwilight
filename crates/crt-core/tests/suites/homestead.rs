@@ -15,6 +15,8 @@ mod deployables;
 mod dialogue_topics;
 #[path = "../dig.rs"]
 mod dig;
+#[path = "../fluid_fixtures.rs"]
+mod fluid_fixtures;
 #[path = "../fluid_network.rs"]
 mod fluid_network;
 #[path = "../forage.rs"]

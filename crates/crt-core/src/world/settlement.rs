@@ -13,7 +13,7 @@ mod crops;
 pub(in crate::world) mod cutting;
 pub(super) mod deployables;
 pub(super) mod examine;
-mod fluid;
+pub(in crate::world) mod fluid;
 pub(super) use fluid::NativeFluids;
 pub use fluid::{FluidOmt, FluidStats};
 mod fungal_terrain;

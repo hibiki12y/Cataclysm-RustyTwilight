@@ -43,4 +43,5 @@ subsystems! {
     vats: super::settlement::processing::vats::Vats,
     atlas: super::atlas::Atlas,
     cookers: super::settlement::processing::multicooker::Cookers,
+    fluid_fixtures: super::settlement::fluid::fixtures::Fixtures,
 }

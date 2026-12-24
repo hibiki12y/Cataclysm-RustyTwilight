@@ -270,6 +270,10 @@ pub struct SiteRules {
     /// Bound by the opt-in trap effects hash, separately from the site rules.
     #[serde(skip)]
     pub(crate) tank_ml: Option<u32>,
+    /// A plumbed fixture, machine or rain collector. Like `tank_ml`, outside
+    /// the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) fluid: Option<Box<super::fluid::FluidRule>>,
     pub required_strength: Option<u16>,
     pub device: Option<Device>,
     pub bash: Option<Bash>,
@@ -455,6 +459,7 @@ impl SiteRules {
         // BN resets the blocks on every record.
         self.cuts = Cuts::read(s.hacksaw.as_ref(), s.boltcut.as_ref(), s.oxytorch.as_ref());
         if let Some(grid) = &s.fluid_grid {
+            self.fluid = super::fluid::FluidRule::read(grid).map(Box::new);
             self.tank_ml = (grid["role"] == "tank"
                 && grid["allow_input"] == true
                 && grid["allow_output"] == true
