@@ -1,7 +1,7 @@
 //! Engine start time, cold start, starter battery draw, lock state and
 //! generated vehicle locks (BN `vehicle_use.cpp:1015-1183`, `vehicle.cpp:652-771`).
 
-mod starter;
+pub(super) mod starter;
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -88,9 +88,9 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-/// Hook for `items-engine-faults`. All faults stay absent until that package.
-fn faults(_part: &VehiclePart) -> Faults {
-    Faults::default()
+/// Populated from `PartSystems::faults` under `gates::ITEMS_ENGINE_FAULTS`.
+fn faults(part: &VehiclePart) -> Faults {
+    super::faults::ignition_faults(part)
 }
 
 pub(super) fn ignition_dice(seed: u64, kind: u8, id: u32, n: u64) -> Random {

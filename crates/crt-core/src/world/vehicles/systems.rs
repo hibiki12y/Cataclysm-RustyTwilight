@@ -27,6 +27,7 @@ const SYSTEMS: &[System] = &[
     DOORS,
     super::noise::NOISE,
     super::ignition::IGNITION,
+    super::faults::ROW,
     super::seats::COAST,
     super::autopilot::ROW,
     STOWAWAYS,
@@ -168,6 +169,8 @@ pub struct PartSystems {
         skip_serializing_if = "super::generators::Generator::is_empty"
     )]
     pub(super) generator: super::generators::Generator,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(in crate::world) faults: std::collections::BTreeSet<String>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
