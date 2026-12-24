@@ -106,6 +106,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Fractions below a hundredth of a monster move were omitted.", "몬스터 이동력의 100분의 1 미만은 제외했습니다."),
     ("Temporary allies do not acquire pet or payment permissions.", "일시적인 아군은 반려동물 권한이나 지불 권한을 얻지 않습니다."),
     ("Long monster stuns and knockdowns were limited to 255 seconds.", "몬스터의 긴 기절과 넘어짐을 255초로 제한했습니다."),
+    ("Some unsupported monster effects are kept without their behaviour.", "지원하지 않는 일부 몬스터 효과는 동작 없이 남겨 두었습니다."),
     ("Unsupported monster effects were omitted.", "지원하지 않는 몬스터 효과는 제외했습니다."),
     ("Some firearm timers were shortened to the current weapon limits.", "일부 총기 타이머를 현재 무기의 한도로 줄였습니다."),
     ("Some monster attack timers were shortened to the current attack period.", "일부 몬스터의 공격 타이머를 현재 공격 주기로 줄였습니다."),

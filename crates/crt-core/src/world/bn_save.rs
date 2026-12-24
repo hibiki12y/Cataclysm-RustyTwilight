@@ -1050,10 +1050,19 @@ impl BnSave {
                 self.native_robot_items
             } else {
                 self.native_monster_records().all(|m| {
-                    m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly || m.gait.is_some())
+                    m.guns.is_empty()
+                        && (m.move_debt == 0
+                            || m.mood.friendly
+                            || m.gait.is_some()
+                            || self.in_wave(crate::world::gates::B_MONSTER_CLOCKS))
                 })
             },
             "invalid BN monster gun revision"
+        );
+        ensure!(
+            self.in_wave(crate::world::gates::B_MONSTER_CLOCKS)
+                || self.native_monster_records().all(|m| m.dormant.is_empty()),
+            "invalid BN monster clock revision"
         );
         ensure!(
             (!self.native_robot_controls || self.native_companion_actions)

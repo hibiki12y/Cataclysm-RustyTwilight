@@ -3354,11 +3354,33 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["training_level"] = m.training_level().into();
                     actor["max_hp"] = m.max_hp().into();
                 }
-                if (world.native_pet_push_enabled() || world.monster_guns_enabled())
+                if (world.native_pet_push_enabled()
+                    || world.monster_guns_enabled()
+                    || world.in_wave(crt_core::gates::B_MONSTER_CLOCKS))
                     && m.move_debt_hundredths() != 0
                     && world.can_see(m.position)
                 {
                     actor["move_debt_hundredths"] = m.move_debt_hundredths().into();
+                }
+                if world.in_wave(crt_core::gates::B_MONSTER_CLOCKS) && world.can_see(m.position) {
+                    let dormant: Vec<_> = world
+                        .monster_dormant_effects(m)
+                        .map(|e| {
+                            let mut row = json!({
+                                "id": e.id,
+                                "part": e.part,
+                                "intensity": e.intensity,
+                            });
+                            match e.remaining_seconds {
+                                Some(seconds) => row["seconds"] = seconds.into(),
+                                None => row["permanent"] = true.into(),
+                            }
+                            row
+                        })
+                        .collect();
+                    if !dormant.is_empty() {
+                        actor["dormant_effects"] = json!(dormant);
+                    }
                 }
                 if let Some(mech) = world.mech_status(m) {
                     actor["mech"] = json!(mech);

@@ -28,9 +28,13 @@ def native_bile(stage, report, source, cells, slot):
     check(
         report["tactics"]["conditions"] == expected
         and all(report["inventory"].get(kind) == 1 for kind in worn)
-        # CRT has no goo on monsters. It must say so.
-        and omits(report, "Unsupported monster effects were omitted.")
+        # CRT keeps glowing on monsters as a record without behaviour.
+        and omits(
+            report,
+            "Some unsupported monster effects are kept without their behaviour.",
+        )
         == any("glowing" in m["effects"] for m in monsters)
+        and not omits(report, "Unsupported monster effects were omitted.")
         # A dazed monster still owes the time that the burst took from it.
         and not omits(report, "Negative moves of non-friendly monsters were omitted.")
         # The report tells it of the monsters in sight.
