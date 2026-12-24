@@ -601,6 +601,19 @@ impl World<'_> {
         }
     }
 
+    /// Remaining active seconds for `(id, part)` in the timed-effect schedule.
+    pub(in crate::world) fn part_effect_remaining(&self, id: &str, part: &str) -> Option<u32> {
+        let schedule = self.native_modifiers.as_deref()?;
+        let now = self.elapsed_moves / SECOND;
+        schedule
+            .rows
+            .iter()
+            .filter(|row| row.id == id && row.part == part && row.active(now, schedule.lingers))
+            .map(|row| row.end().saturating_sub(now) as u32)
+            .max()
+            .filter(|&left| left > 0)
+    }
+
     fn schedule_for_change(&self) -> Schedule {
         self.native_modifiers
             .as_deref()

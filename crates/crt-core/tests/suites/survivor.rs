@@ -3,6 +3,8 @@
 
 #[path = "../addiction.rs"]
 mod addiction;
+#[path = "../ablaze.rs"]
+mod ablaze;
 #[path = "../ailments.rs"]
 mod ailments;
 #[path = "../arcana.rs"]
