@@ -63,7 +63,8 @@ mod rules;
 mod save_fault;
 mod senses;
 mod settlement;
-mod sleep;
+pub(crate) mod sleep;
+pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
 mod snapshot;
 mod start_site;
 mod statistics;
@@ -114,6 +115,12 @@ const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 pub enum Action {
     Step(Direction),
     Reach(Direction),
+    /// Attack the monster on `target` and, if a controlled technique follows,
+    /// throw it toward `toward`.
+    Hurl {
+        target: Direction,
+        toward: Direction,
+    },
     Aim(Point),
     Shoot(Point),
     Throw {
@@ -363,6 +370,8 @@ pub struct World<'a> {
     cataclysm: Option<i64>,
     loot_zones: loot_zones::LootZones,
     features: features::Features,
+    /// Creatures inside carried items. Empty in most games.
+    carriers: carriers::Carriers<'a>,
     /// The screen of the last terminal command. Never saved.
     terminal_page: Option<Box<console::TerminalPage>>,
     community: Option<community::Community>,
@@ -428,12 +437,18 @@ pub struct World<'a> {
     zombies: Vec<Monster<'a>>,
     /// The slot of a thrown creature in the middle of its flight.
     airborne: Option<usize>,
+    /// The direction of the throw that [`Action::Hurl`] chose. Not saved: it
+    /// lives only while that action runs.
+    throw_aim: Option<Direction>,
     /// The start of the action whose time the mood ledger has not counted
     /// yet. Only set while the clock of that action runs.
     ledger_clock: Option<u64>,
     drop_rolls: Random,
     unplaced_monsters: u64,
     hp: u16,
+    /// Moves that a rule of `suffer` costs the running action. Always 0
+    /// between actions, so no save holds it.
+    suffer_delay: u32,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
@@ -482,6 +497,7 @@ impl<'a> World<'a> {
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
+            carriers: Default::default(),
             terminal_page: None,
             community: None,
             fleet: None,
@@ -543,6 +559,7 @@ impl<'a> World<'a> {
             distance: Distance::default(),
             zombies: Vec::new(),
             airborne: None,
+            throw_aim: None,
             ledger_clock: None,
             drop_rolls: Random(0),
             unplaced_monsters: 0,
@@ -555,6 +572,7 @@ impl<'a> World<'a> {
             blocked_damage: 0,
             last_hit: None,
             damage_dealt: 0,
+            suffer_delay: 0,
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
@@ -683,6 +701,17 @@ impl<'a> World<'a> {
     }
 
     fn insert_monster(&mut self, actor: Monster<'a>, ridden: bool) -> Result<usize> {
+        let footing = self.map.standing_cost(actor.position).is_some();
+        self.insert_monster_at(actor, ridden, footing)
+    }
+
+    /// An import can place a monster on a square where none can spawn.
+    fn insert_monster_at(
+        &mut self,
+        actor: Monster<'a>,
+        ridden: bool,
+        footing: bool,
+    ) -> Result<usize> {
         let position = actor.position;
         let kind = actor.kind;
         ensure!(
@@ -692,10 +721,7 @@ impl<'a> World<'a> {
             "excluded monster {}",
             kind.id()
         );
-        ensure!(
-            self.map.standing_cost(position).is_some(),
-            "invalid zombie position {position:?}"
-        );
+        ensure!(footing, "invalid zombie position {position:?}");
         ensure!(
             (self.player == position) == ridden
                 && self.npc_at(position).is_none()
@@ -750,6 +776,7 @@ impl<'a> World<'a> {
     /// A failed action replaces the previous feedback even when restoring
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
+        self.clear_sleep_feedback();
         self.clear_mount_fear_feedback();
         if let Some(state) = &mut self.traps {
             state.clear();
@@ -821,6 +848,7 @@ impl<'a> World<'a> {
                 action,
                 Action::Step(_)
                     | Action::Reach(_)
+                    | Action::Hurl { .. }
                     | Action::Open(_)
                     | Action::Close(_)
                     | Action::Shoot(_)
@@ -838,10 +866,10 @@ impl<'a> World<'a> {
         let mut cost = MOVES_PER_TURN;
         let mut silent = false;
         let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
-            && matches!(action, Action::Step(_) | Action::Wait);
+            && matches!(action, Action::Step(_) | Action::Hurl { .. } | Action::Wait);
         let mut haul_from = None;
         let result = match action {
-            Action::Step(_) if self.knocked_down() => {
+            Action::Step(_) | Action::Hurl { .. } if self.knocked_down() => {
                 self.try_stand();
                 Outcome::Waited
             }
@@ -956,6 +984,17 @@ impl<'a> World<'a> {
                 self.hp += self.healed;
                 cost = stats.move_cost;
                 Outcome::Bandaged
+            }
+            Action::Hurl { target, toward } => {
+                let index = match self.hurl_target(target, toward) {
+                    Ok(index) => index,
+                    Err(refused) => return refused,
+                };
+                cost = self.attack_cost();
+                self.throw_aim = Some(toward);
+                let result = self.strike(index, &mut cost, false);
+                self.throw_aim = None;
+                result
             }
             Action::Reach(direction) => {
                 let Some(index) = self.reach_target(direction) else {

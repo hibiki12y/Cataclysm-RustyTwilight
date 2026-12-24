@@ -17,6 +17,7 @@ mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
+pub use creature_size::CreatureSize;
 pub(crate) mod cutting;
 mod descriptions;
 pub use descriptions::Described;
@@ -28,7 +29,7 @@ pub(crate) mod enchantments;
 mod environment;
 mod fluid;
 mod food;
-mod forage;
+pub(crate) mod forage;
 mod furniture_tools;
 mod injury;
 mod items;
@@ -73,9 +74,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub(crate) use bionics::joules;
-pub use bionics::Bionic;
+pub(crate) use bionics::{added as added_kind, Kind};
+pub use bionics::{Bionic, Extras};
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub use emit::Emission;
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
@@ -91,7 +94,7 @@ pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, Instrument, ItemDefinition,
     SetTransform, SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
-pub(crate) use items::{ManualNoise, RobotUse};
+pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
@@ -117,10 +120,12 @@ pub use protection::{ArmorLayer, ArmorProfile};
 pub use protection::{CoverPart, SplitArmor};
 pub(crate) use ranged::Burst;
 pub(crate) use ranged::GunModRules;
+pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
@@ -248,6 +253,9 @@ pub struct Definition {
     pub roof: Option<String>,
     #[serde(skip)]
     pub light_emitted: u16,
+    /// BN `emissions`: the `emit` rows that furniture puffs.
+    #[serde(skip)]
+    pub emissions: BTreeSet<String>,
     #[serde(skip)]
     pub site: SiteRules,
     /// Bound by the opt-in trap rules, outside the legacy terrain checksum.
@@ -261,6 +269,12 @@ pub struct Definition {
     /// None for a value CRT cannot read; only those rules refuse it.
     #[serde(skip)]
     pub max_volume_ml: Option<u64>,
+    /// How soft a piece of furniture is to sleep on.
+    #[serde(skip)]
+    pub comfort: i16,
+    /// Warmth of a bed, in units of 2 mC.
+    #[serde(skip)]
+    pub bedding_warmth: i32,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -324,6 +338,7 @@ pub struct Catalog {
     needs: NeedsRates,
     healing_rate: f32,
     pub(crate) climate: environment::Climate,
+    emissions: emit::Emissions,
     builds: BTreeMap<String, Construction>,
     takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
@@ -432,6 +447,14 @@ impl Catalog {
         catalog.files = Some(data);
         maps.finish(&catalog);
         Ok((catalog, maps))
+    }
+
+    /// Each furniture with its comfort and its warmth as a bed.
+    pub(crate) fn furniture_rest(&self) -> impl Iterator<Item = (&str, i16, i32)> {
+        self.furniture
+            .entries
+            .values()
+            .map(|f| (f.id.as_str(), f.comfort, f.bedding_warmth))
     }
 
     /// Load a single JSON object or array, useful for tools and small test worlds.
@@ -848,13 +871,15 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key) || key == "harvest_by_season"
+    described(key)
 }
 
 #[derive(Default, Deserialize)]
 struct Changes {
     #[serde(default, deserialize_with = "read_strings")]
     flags: Option<BTreeSet<String>>,
+    #[serde(default, deserialize_with = "read_strings")]
+    emissions: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -872,7 +897,11 @@ struct Source {
     trap: Option<String>,
     digging_results: Option<serde_json::Value>,
     light_emitted: Option<u16>,
+    #[serde(default, deserialize_with = "read_strings")]
+    emissions: Option<BTreeSet<String>>,
     max_volume: Option<serde_json::Value>,
+    comfort: Option<i16>,
+    floor_bedding_warmth: Option<i32>,
     #[serde(flatten)]
     site: settlement::Source,
     move_cost: Option<i16>,
@@ -927,6 +956,7 @@ struct Sources {
     needs: food::Options,
     healing_rate: Option<f32>,
     climate: environment::Climate,
+    emissions: emit::Emissions,
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, serde_json::Value>,
@@ -1012,6 +1042,7 @@ impl Sources {
                 return self.items.add(record, file, index);
             }
             "base_weather" | "weather_type" | "field_type" => return self.climate.add(kind, text),
+            "emit" => return self.emissions.add(text),
             "monster_attack" => {
                 let row: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = row["id"].as_str() {
@@ -1358,6 +1389,7 @@ impl Sources {
             healing_rate: self.healing_rate.unwrap_or(0.0002),
             options,
             climate: self.climate,
+            emissions: self.emissions,
             builds,
             takedown,
             gates: self.gates,
@@ -1440,7 +1472,10 @@ struct Fields {
     trap: Option<String>,
     diggable: bool,
     light_emitted: u16,
+    emissions: BTreeSet<String>,
     max_volume: Option<serde_json::Value>,
+    comfort: i16,
+    bedding_warmth: i32,
     site: SiteRules,
     cost: Option<i16>,
     flags: BTreeSet<String>,
@@ -1474,6 +1509,17 @@ impl Fields {
         if let Some(level) = source.light_emitted {
             self.light_emitted = level;
         }
+        if let Some(ids) = &source.emissions {
+            self.emissions.clone_from(ids);
+        }
+        if let Some(extra) = &source.extend.emissions {
+            self.emissions.extend(extra.iter().cloned());
+        }
+        if let Some(remove) = &source.delete.emissions {
+            self.emissions.retain(|id| !remove.contains(id));
+        }
+        self.comfort = source.comfort.unwrap_or(self.comfort);
+        self.bedding_warmth = source.floor_bedding_warmth.unwrap_or(self.bedding_warmth);
         if let Some(volume) = &source.max_volume {
             self.max_volume = Some(volume.clone());
         }
@@ -1530,6 +1576,8 @@ impl Fields {
             id: id.to_owned(),
             name: self.name.context("missing name")?,
             max_volume_ml,
+            comfort: self.comfort,
+            bedding_warmth: self.bedding_warmth,
             symbol,
             connect_group,
             cost,
@@ -1538,6 +1586,7 @@ impl Fields {
             trap: self.trap,
             diggable: self.diggable,
             light_emitted: self.light_emitted,
+            emissions: self.emissions,
             site: self.site,
             open: self.open,
             close: self.close,

@@ -14,6 +14,11 @@ impl World<'_> {
         self.map.catalog().magazine_stats(kind)?;
         Some(self.items.ammo.loads.get(&id)?.ammo)
     }
+    /// The liquid in a stored vessel. [`World::contents`] looks only at items
+    /// on the map and carried ones.
+    pub fn cargo_contents(&self, id: u64) -> Option<super::LiquidStack> {
+        self.items.cargo.get(&id)?.contents
+    }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
     }

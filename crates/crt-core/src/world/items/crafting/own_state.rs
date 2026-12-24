@@ -74,7 +74,8 @@ impl OwnState {
                 || state.running.is_some()
                 || state.fuse.is_some()
                 || state.corpse.is_some()
-                || state.craft.is_some();
+                || state.craft.is_some()
+                || !state.toolmods.is_empty();
             ensure!(
                 state.valid()
                     && !held

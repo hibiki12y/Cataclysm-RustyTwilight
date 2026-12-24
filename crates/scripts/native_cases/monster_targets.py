@@ -22,6 +22,11 @@ STAGES = tuple(f"{row}_before" for row in ROWS)
 GFX = True
 
 
+def other_hp(report, actor):
+    (other,) = (m["hp"] for m in report["monsters"] if m["id"] != actor)
+    return other
+
+
 def verify(stage):
     row = stage.name.removesuffix("_before")
     actor, way = ROWS[row]
@@ -33,8 +38,18 @@ def verify(stage):
     moved = stage.slot.with_name(f"{stage.name}_moved")
     later = stage.play(moved, ["--load", stage.slot], "...")
     step = east(later) - east(stage.report)
+    if row == "fungus":
+        # It is slow and stumbles, so its blow tells better whom it chose.
+        fight = stage.play(moved.with_name("fight"), ["--load", stage.slot], "." * 7)
+        (other,) = (m for m in fight["monsters"] if m["id"] != actor)
+        check(
+            step >= 0 and other["hp"] < other_hp(stage.report, actor),
+            f"{row}: {actor} did not strike BN's goal",
+        )
+        way = (step > 0) - (step < 0)
+    # A wasp without a goal may still stumble one step, in BN as well.
     check(
-        (step > 0) - (step < 0) == way,
+        (step > 0) - (step < 0) == way or (way == 0 and abs(step) == 1),
         f"{row}: {actor} went {step} squares east, BN's goal is {way}",
     )
     again = stage.play(moved.with_name(f"{row}_again"), ["--load", moved], "")

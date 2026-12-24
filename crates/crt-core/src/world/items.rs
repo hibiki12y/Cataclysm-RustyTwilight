@@ -13,6 +13,8 @@ mod combat_tools;
 mod commerce;
 mod crafting;
 pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
+/// BN's obsolete fault "Dusty". Only a save holds it and it changes no shot.
+pub(in crate::world) const DUSTY: &str = "fault_gun_clogged";
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
@@ -27,10 +29,12 @@ mod haul;
 mod holsters;
 mod liquids;
 mod loot;
+pub(in crate::world) use loot::{LootRule, Room};
 mod marks;
 pub(in crate::world) mod modifications;
 mod native;
 mod nesting;
+pub(in crate::world) use nesting::stays_inside;
 mod overflow;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
 mod profile;
@@ -67,6 +71,7 @@ pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
+pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub use uses::{ItemUse, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
@@ -264,6 +269,22 @@ impl Items {
     fn batch(&self, id: u64) -> Option<(u64, Batch)> {
         let (&first, &batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some((first, batch))
+    }
+
+    /// Make one unit a batch of its own, for state that only it has. False
+    /// when no batch of this world holds the id.
+    pub(in crate::world) fn set_apart(&mut self, id: u64) -> bool {
+        let found = self.batch(id).is_some();
+        if found {
+            self.isolate(id);
+        }
+        found
+    }
+
+    /// Whether the unit shares no batch. An id in cargo or nowhere does.
+    pub(in crate::world) fn stands_alone(&self, id: u64) -> bool {
+        self.batch(id)
+            .map_or(true, |(first, b)| first == id && b.units() == 1)
     }
 
     /// All equipped ids start a batch of their own. This keeps consumption of
@@ -929,7 +950,7 @@ impl World<'_> {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
                     .rev()
-                    .find(|&id| self.caged_cat(id).is_none() && !self.holds_solids(id))
+                    .find(|&id| !self.holds_animal(id) && !self.holds_solids(id))
                     .map(|id| (first, last, id))
             })
         else {
@@ -1021,7 +1042,7 @@ impl World<'_> {
         Outcome::PickedUp(item.kind)
     }
 
-    fn collect(&mut self, item: ItemInstance) {
+    pub(super) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
         let pos = item.position.expect("item on the ground");
         let ItemInstance { kind, count, .. } = item;
@@ -1074,7 +1095,12 @@ impl World<'_> {
     }
 
     /// Callers validate reach for a drop or the flight path for a throw.
-    fn place_carried_and_leave(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+    pub(super) fn place_carried_and_leave(
+        &mut self,
+        id: u64,
+        count: u16,
+        position: Point,
+    ) -> Outcome {
         let worn = self.worn_armor_ids().any(|it| it == id);
         // BN item::on_takeoff switches a part off while the survivor still has
         // it. A worn garment is one item, so placing it cannot fail after this.

@@ -42,6 +42,12 @@ impl NativeStates {
         self.0.values().filter_map(|state| state.craft.as_deref())
     }
 
+    /// The type of every mod that sits in a tool.
+    pub(super) fn toolmod_ids(&self) -> impl Iterator<Item = &str> + '_ {
+        let parts = self.0.values().flat_map(|state| &state.toolmods);
+        parts.map(|part| part.id.as_str())
+    }
+
     /// The ids of the running tools, in order.
     pub(super) fn ids_running(&self) -> impl Iterator<Item = u64> + '_ {
         let states = self.0.iter();
@@ -265,6 +271,7 @@ impl World<'_> {
         let floors =
             std::iter::once(&self.map).chain(self.zones.parked.values().map(|zone| &zone.map));
         natives
+            .chain(self.contained_creatures())
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)
             .chain(self.original_cat_items())

@@ -539,7 +539,8 @@ impl World<'_> {
         Ok(())
     }
 
-    fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
+    /// Why `from` cannot give to `to` at all, whatever the items are.
+    pub fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_ADVANCED_INVENTORY),
             "this game has no transfer"

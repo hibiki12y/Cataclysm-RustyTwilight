@@ -149,6 +149,9 @@ pub struct Bash {
     /// named groups and charges too.
     #[serde(skip)]
     pub(crate) items: Option<Value>,
+    /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
+    #[serde(skip)]
+    pub(crate) fail_volume: Option<u8>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -205,6 +208,9 @@ impl Bash {
             blocked: ["str_min_blocked", "str_max_blocked"].map(force),
             supported: ["str_min_supported", "str_max_supported"].map(force),
             items: v.get("items").cloned(),
+            fail_volume: v["sound_fail_vol"]
+                .as_str()
+                .and_then(|text| text.split_whitespace().next()?.parse().ok()),
         })
     }
 }
@@ -231,6 +237,7 @@ pub(super) struct Source {
     pub(super) lockpick_message: Option<Value>,
     pub(super) nail_pull_result: Option<Value>,
     pub(super) nail_pull_items: Option<Value>,
+    harvest_by_season: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -243,6 +250,14 @@ pub struct SiteRules {
     pub device: Option<Device>,
     pub bash: Option<Bash>,
     pub transforms_into: Option<String>,
+    /// The `bash` block as BN inherits it, member by member.
+    #[serde(skip)]
+    bash_members: serde_json::Map<String, Value>,
+    /// The rule of those members, where it differs from `bash`, which takes
+    /// each block whole as released saves record it. Bound by
+    /// `Catalog::lock_hash`.
+    #[serde(skip)]
+    pub(crate) whole_bash: Option<Bash>,
     /// BN `examine_action`, which tells a job what it can do here. Bound by the
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
@@ -277,6 +292,9 @@ pub struct SiteRules {
     /// the site rules.
     #[serde(skip)]
     pub(crate) lock: super::locks::Lock,
+    /// BN `harvest_by_season`. Bound by `Catalog::forage_hash`.
+    #[serde(skip)]
+    pub(crate) harvest: super::forage::Seasons,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -422,6 +440,11 @@ impl SiteRules {
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
+            let members = bash.as_object().into_iter().flatten();
+            self.bash_members
+                .extend(members.map(|(key, v)| (key.clone(), v.clone())));
+            let whole = Bash::read(&Value::Object(self.bash_members.clone()));
+            self.whole_bash = whole.filter(|whole| self.bash.as_ref() != Some(whole));
         }
         if let Some(block) = &s.deconstruct {
             self.deconstruct = Some(block.clone());
@@ -434,6 +457,9 @@ impl SiteRules {
         }
         self.flammable = s.flammable.or(self.flammable);
         self.lock.apply(s);
+        if let Some(rows) = &s.harvest_by_season {
+            self.harvest.apply(rows);
+        }
     }
 }
 

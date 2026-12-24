@@ -192,6 +192,8 @@ fn a_zone_is_changed_and_deleted() {
     table.refused(act(second, 'x'), &mut game, Refused::Gone);
     let loaded = reload(&game);
     assert_same(&game, &loaded, "loaded");
+    // Apart from the row that answers the refused command.
+    game.refused = None;
     assert_eq!(frames(&game), frames(&loaded));
     table.done(act(first, 'x'), &mut game);
     assert!(zones(&game).is_empty());
@@ -409,6 +411,8 @@ fn an_earlier_campaign_has_no_zone_manager() {
         choices.iter().any(|item| item.pick == open())
     };
     assert!(offered(&game()) && !offered(&old));
+    // Apart from the row that answers the refused command.
+    old.refused = None;
     assert!((encode(&old), frames(&old)) == before);
     let file: Value = serde_json::from_slice(&before.0).unwrap();
     assert!(file["game"]["state"]["world"].get("loot_zones").is_none());

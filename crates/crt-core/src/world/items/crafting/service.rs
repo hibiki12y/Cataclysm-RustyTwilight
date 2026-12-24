@@ -32,7 +32,7 @@ impl World<'_> {
         );
         let it = self.instance(item).context("missing work item")?;
         ensure!(
-            self.caged_cat(item).is_none(),
+            !self.holds_animal(item),
             "release the cat before working on its cage"
         );
         ensure!(
@@ -268,6 +268,7 @@ impl World<'_> {
             count,
             recoverable: false,
         });
+        self.release_toolmods(id, false, pos)?;
         self.apply_consumption(&source);
         report.consumption = self.consume_requirements(recipes, &needs, 1)?;
         report.consumption.components.extend(source.components);
