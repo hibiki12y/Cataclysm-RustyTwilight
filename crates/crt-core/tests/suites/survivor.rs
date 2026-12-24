@@ -15,6 +15,8 @@ mod diet;
 mod dreams;
 #[path = "../drugs.rs"]
 mod drugs;
+#[path = "../exercise.rs"]
+mod exercise;
 #[path = "../fishing.rs"]
 mod fishing;
 #[path = "../hearing.rs"]

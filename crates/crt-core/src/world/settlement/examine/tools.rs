@@ -16,7 +16,6 @@ use anyhow::{bail, ensure, Context, Result};
 /// Actions of furniture tools that no rule does yet, with the name of each in
 /// both languages. The menu shows them with the reason.
 const CLOSED_ACTIONS: &[(&str, &str, &str)] = &[
-    ("train_skill", "훈련", "Practise"),
     ("PLAY_GAME", "게임", "Play"),
     ("ARTIFACT_ANALYZER", "유물 분석", "Analyze an artifact"),
     ("dna_editor", "유전자 편집", "Edit DNA"),
@@ -228,6 +227,71 @@ pub(super) const NOISE: Job = Job {
                 )
             }
         };
+        Ok(Finish {
+            said: vec![said],
+            next: None,
+        })
+    },
+    ..Job::PLAIN
+};
+
+pub(super) const TRAIN: Job = Job {
+    id: "furniture_train",
+    wave: gates::SM_EXERCISE,
+    name: ("훈련", "Practise"),
+    choices: |world, worker, target| {
+        let (Worker::Survivor, &Target::Square(at)) = (worker, target) else {
+            return Vec::new();
+        };
+        if world.furniture_tools_for(at, "train_skill").is_empty() {
+            Vec::new()
+        } else {
+            vec![Choice::default()]
+        }
+    },
+    plan: |world, order| {
+        let at = square(order).map_err(|_| gone())?;
+        let (_, _, rule) = world
+            .furniture_train_tool(at)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))?;
+        let plan = world
+            .exercise_plan(&rule, 1)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))?;
+        Ok(Plan {
+            moves: u32::try_from(plan.total_moves).unwrap_or(u32::MAX),
+            note: Some(Words::new(
+                format!("기술: {}", plan.skill),
+                format!("Skill: {}", plan.skill),
+            )),
+        })
+    },
+    ready: |world, work| {
+        let at = square(&work.order).map_err(|_| gone())?;
+        let (_, _, rule) = world
+            .furniture_train_tool(at)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))?;
+        world
+            .exercise_plan(&rule, 1)
+            .map(drop)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))
+    },
+    check: |world, work| {
+        ensure!(work.order.pick.is_empty(), "unexpected train choice");
+        saved(work, work.total > 0 && world.in_wave(gates::SM_EXERCISE))
+    },
+    finish: |world, work| {
+        let at = square(&work.order)?;
+        let report = world.finish_furniture_exercise(at, 1)?;
+        let said = Words::new(
+            format!(
+                "{} 훈련 ({} -> {})",
+                report.skill, report.start_level, report.end_level
+            ),
+            format!(
+                "Practised {} ({} -> {})",
+                report.skill, report.start_level, report.end_level
+            ),
+        );
         Ok(Finish {
             said: vec![said],
             next: None,
