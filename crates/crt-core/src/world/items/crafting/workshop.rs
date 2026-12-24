@@ -7,7 +7,7 @@ mod weapons;
 use super::{history::Part, Reach, World};
 use crate::{
     crafting::{
-        Adjustment, Consumption, ItemWork, Lesson, RecipeCatalog, Recovery, RepairChance,
+        Adjustment, Chapter, Consumption, ItemWork, Lesson, RecipeCatalog, Recovery, RepairChance,
         RepairChoice, RepairOutcome, RepairResult, TailoringPreview, Usage, WorkReport,
     },
     random::Random,
@@ -56,7 +56,22 @@ struct Job {
     origin: Point,
     started: u64,
     worked: u32,
+    /// Moves of `worked` that were done in BN before this game began.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    brought: Option<u32>,
     total: u32,
+}
+
+/// Progress of an imported BN item activity, decoupled from `bn_save`.
+pub(in crate::world) struct ItemProgress {
+    pub action: ItemWork,
+    pub total: u32,
+    pub left: u32,
+    pub count: u32,
 }
 
 impl Workshop {
@@ -94,6 +109,7 @@ enum Task {
         location: Point,
         from_craft: bool,
     },
+    Study(Chapter),
 }
 struct Mend {
     chance: RepairChance,
@@ -110,13 +126,13 @@ impl Plan {
     fn adjustment(&self) -> Option<Adjustment> {
         match &self.task {
             Task::Mend(m) => m.chance.tailoring.map(|t| t.action),
-            Task::Recover { .. } | Task::Maintain(_) => None,
+            Task::Recover { .. } | Task::Maintain(_) | Task::Study(_) => None,
         }
     }
     fn tool(&self) -> Option<&str> {
         match &self.task {
             Task::Mend(m) => Some(&m.chance.tool),
-            Task::Recover { .. } | Task::Maintain(_) => None,
+            Task::Recover { .. } | Task::Maintain(_) | Task::Study(_) => None,
         }
     }
 }
@@ -222,6 +238,68 @@ impl World<'_> {
             .map(|j| j.total - j.worked)
     }
 
+    /// The item, action and remaining moves of the paused workshop job.
+    pub fn pending_item_work(&self) -> Option<(u64, ItemWork, u32)> {
+        let j = self.items.workshop.as_ref()?.job.as_ref()?;
+        Some((j.item, j.action.clone(), j.total - j.worked))
+    }
+
+    /// Store progress that BN had already completed on `id`. Nothing is paid
+    /// or produced here.
+    pub(in crate::world) fn bind_item_work(&mut self, id: u64, task: ItemProgress) -> Result<()> {
+        ensure!(
+            self.in_wave(crate::world::gates::B_ACTIVITY_WORK),
+            "BN item work is not enabled"
+        );
+        ensure!(
+            self.items
+                .workshop
+                .as_ref()
+                .is_some_and(|w| w.job.is_none()),
+            "workshop already has a paused job"
+        );
+        let it = self.instance(id).context("missing work item")?;
+        ensure!(
+            it.position.map_or(true, |p| self.can_access_items(p)),
+            "work item is out of reach"
+        );
+        ensure!(
+            !self.holds_animal(id),
+            "release the cat before working on its cage"
+        );
+        let kind = self.item_id(it.kind).to_owned();
+        let recipes = self.map().catalog().recipe_catalog()?;
+        let plan = self.work_plan(recipes, id, &task.action, &BTreeSet::new())?;
+        ensure!(plan.total > 0 && task.total > 0, "invalid work duration");
+        let done = if task.action == ItemWork::Dismantle {
+            ensure!(
+                u64::from(task.count) * u64::from(plan.total) == u64::from(task.total),
+                "mismatched disassembly time"
+            );
+            (task.total - task.left).min(plan.total.saturating_sub(1))
+        } else {
+            let rest =
+                (u64::from(plan.total) * u64::from(task.left)).div_ceil(u64::from(task.total));
+            plan.total.saturating_sub(u32::try_from(rest)?)
+        };
+        self.items.isolate(id);
+        let job = Job {
+            item: id,
+            kind,
+            action: task.action,
+            adjustment: plan.adjustment(),
+            tool: plan.tool().map(str::to_owned),
+            zone: self.active_zone().into(),
+            origin: self.player,
+            started: self.elapsed_moves,
+            worked: done,
+            brought: Some(done),
+            total: plan.total,
+        };
+        self.items.workshop.as_mut().expect("workshop").job = Some(job);
+        Ok(())
+    }
+
     pub(in crate::world::items) fn validate_workshop(
         &self,
         saved: Option<&Workshop>,
@@ -252,13 +330,16 @@ impl World<'_> {
             "recipes of a reader without its rules"
         );
         if let Some(j) = &w.job {
+            let brought = j.brought.unwrap_or(0);
             ensure!(
                 j.item > 0
                     && j.item <= last
-                    && j.worked > 0
+                    && (j.worked > 0 || j.brought.is_some())
                     && j.worked < j.total
+                    && brought <= j.worked
+                    && (j.brought.is_none() || self.in_wave(crate::world::gates::B_ACTIVITY_WORK))
                     && j.started
-                        .checked_add(u64::from(j.worked))
+                        .checked_add(u64::from(j.worked - brought))
                         .is_some_and(|t| t <= self.elapsed_moves),
                 "invalid item work progress"
             );
@@ -305,7 +386,14 @@ impl World<'_> {
                         && j.tool.is_none()
                         && service.is_some_and(|m| m.moves == j.total)
                 }
-                ItemWork::Study => false,
+                ItemWork::Study => {
+                    self.in_wave(crate::world::gates::B_ACTIVITY_WORK)
+                        && j.tool.is_none()
+                        && j.adjustment.is_none()
+                        && recipes.chapter(&j.kind).is_some_and(|b| {
+                            b.moves.div_ceil(60) <= j.total && j.total <= b.moves.saturating_mul(10)
+                        })
+                }
             };
             ensure!(
                 valid
@@ -646,6 +734,42 @@ impl World<'_> {
         })
     }
 
+    fn study_plan(&self, recipes: &RecipeCatalog, id: u64) -> Result<Plan> {
+        let it = self.instance(id).context("missing work item")?;
+        let kind = self.item_id(it.kind);
+        let book = recipes.chapter(kind).context("select a readable book")?;
+        let student = self.training().context("reading requires a character")?;
+        ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
+        self.ensure_focus()?;
+        if let Some(skill) = &book.skill {
+            ensure!(
+                student.level(skill) >= book.required,
+                "this book requires more experience"
+            );
+        }
+        Ok(Plan {
+            total: self.reading_time(book)?,
+            skill: None,
+            use_items: Consumption::default(),
+            task: Task::Study(book.clone()),
+        })
+    }
+
+    fn work_plan(
+        &self,
+        recipes: &RecipeCatalog,
+        id: u64,
+        action: &ItemWork,
+        known: &BTreeSet<String>,
+    ) -> Result<Plan> {
+        match action {
+            ItemWork::Repair => self.repair_plan(recipes, id, known),
+            ItemWork::Dismantle => self.recovery_plan(recipes, id),
+            ItemWork::Maintain(method) => self.maintenance_plan(recipes, id, method),
+            ItemWork::Study => self.study_plan(recipes, id),
+        }
+    }
+
     pub(super) fn work_interval(
         &mut self,
         recipes: &RecipeCatalog,
@@ -660,13 +784,7 @@ impl World<'_> {
         );
         let id = report.item;
         let action = report.action.clone();
-        let prepare = |w: &Self| match &action {
-            ItemWork::Repair => w.repair_plan(recipes, id, known),
-            ItemWork::Dismantle => w.recovery_plan(recipes, id),
-            ItemWork::Maintain(method) => w.maintenance_plan(recipes, id, method),
-            ItemWork::Study => unreachable!(),
-        };
-        let plan = prepare(self)?;
+        let plan = self.work_plan(recipes, id, &action, known)?;
         let started = self.elapsed_moves;
         let mut job = Job {
             item: id,
@@ -678,6 +796,7 @@ impl World<'_> {
             origin: self.player,
             started,
             worked: 0,
+            brought: None,
             total: plan.total,
         };
         if let Some(old) = self
@@ -689,12 +808,22 @@ impl World<'_> {
             .as_ref()
             .filter(|j| j.item == id && j.action == action)
         {
-            ensure!(
-                old.zone == job.zone && old.origin == job.origin,
-                "return to the item work site"
-            );
-            if old.tool == job.tool && old.total == job.total && old.adjustment == job.adjustment {
-                job = old.clone();
+            if matches!(action, ItemWork::Study) {
+                job.started = old.started;
+                job.worked = old.worked;
+                job.brought = old.brought;
+                job.total = old.total;
+            } else {
+                ensure!(
+                    old.zone == job.zone && old.origin == job.origin,
+                    "return to the item work site"
+                );
+                if old.tool == job.tool
+                    && old.total == job.total
+                    && old.adjustment == job.adjustment
+                {
+                    job = old.clone();
+                }
             }
         }
         if job.worked == 0 && self.gun_upkeep() && matches!(action, ItemWork::Maintain(_)) {
@@ -715,7 +844,7 @@ impl World<'_> {
             return Ok(());
         }
         // An attack while working may have destroyed a tool or a garment.
-        let Ok(mut confirmed) = prepare(self) else {
+        let Ok(mut confirmed) = self.work_plan(recipes, id, &action, known) else {
             return Ok(());
         };
         if confirmed.tool() != plan.tool()
@@ -726,6 +855,11 @@ impl World<'_> {
         }
         report.skill = confirmed.skill;
         match confirmed.task {
+            Task::Study(book) => {
+                self.learn(&book, recipes, report, known);
+                report.completed = true;
+                return Ok(());
+            }
             Task::Maintain(after) => {
                 self.apply_consumption(&confirmed.use_items);
                 if let Some(after) = after {

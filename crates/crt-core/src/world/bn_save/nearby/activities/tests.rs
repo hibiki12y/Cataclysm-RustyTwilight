@@ -131,6 +131,17 @@ fn every_row_names_real_types() {
         "ACT_STASH",
         "ACT_STUDY_SPELL",
         "ACT_CRAFT",
+        "ACT_READ",
+        "ACT_REPAIR_ITEM",
+        "ACT_MEND_ITEM",
+        "ACT_DISASSEMBLE",
+        "ACT_BUTCHER",
+        "ACT_BUTCHER_FULL",
+        "ACT_FIELD_DRESS",
+        "ACT_SKIN",
+        "ACT_QUARTER",
+        "ACT_DISMEMBER",
+        "ACT_BUILD",
     ] {
         assert!(ids.contains(id), "{id}");
     }

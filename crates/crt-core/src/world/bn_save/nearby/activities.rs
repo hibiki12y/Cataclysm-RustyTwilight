@@ -6,6 +6,7 @@ mod craft;
 #[cfg(test)]
 mod tests;
 mod work;
+pub(in crate::world::bn_save) use work::{safe_ref, BodyTask, ItemTask, Lying};
 
 use super::{BnSave, Catalog, World};
 use anyhow::Result;
@@ -96,6 +97,33 @@ static ROWS: &[Row] = &[
             save.read_spell_study(&job.body["player"], world);
             Ok(())
         }),
+    },
+    Row {
+        ids: &[
+            "ACT_READ",
+            "ACT_REPAIR_ITEM",
+            "ACT_MEND_ITEM",
+            "ACT_DISASSEMBLE",
+        ],
+        paused: true,
+        read: Reader::Survivor(work::read_item),
+    },
+    Row {
+        ids: &[
+            "ACT_BUTCHER",
+            "ACT_BUTCHER_FULL",
+            "ACT_FIELD_DRESS",
+            "ACT_SKIN",
+            "ACT_QUARTER",
+            "ACT_DISMEMBER",
+        ],
+        paused: true,
+        read: Reader::Records(work::read_body),
+    },
+    Row {
+        ids: &["ACT_BUILD"],
+        paused: true,
+        read: Reader::Records(work::read_site),
     },
 ];
 

@@ -15,6 +15,7 @@ mod crafting;
 pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
 /// BN's obsolete fault "Dusty". Only a save holds it and it changes no shot.
 pub(in crate::world) const DUSTY: &str = "fault_gun_clogged";
+pub(in crate::world) use crafting::ItemProgress;
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
@@ -210,6 +211,14 @@ struct Quantities {
     carried: u32,
 }
 
+/// Transient ids of ground items targeted by imported BN work activities.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ImportedTargets {
+    pub(super) item: Option<u64>,
+    pub(super) body: Option<u64>,
+    pub(super) slot: Option<usize>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
@@ -218,6 +227,8 @@ pub(super) struct Items {
     /// Construction only. A profile slot can allocate several objects,
     /// so the original cage ID cannot be inferred from inventory order.
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,
+    /// Ground targets for imported BN work activities (transient).
+    pub(super) imported_targets: ImportedTargets,
     /// A stable initial object ID is never reused after sale or consumption.
     pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
     /// Ordinary BN analysis files have no mission_id. Preserve the media

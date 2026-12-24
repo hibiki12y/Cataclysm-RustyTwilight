@@ -231,6 +231,52 @@ fn spaced(parts: &[&str]) -> String {
 }
 
 impl View {
+    pub(super) fn pending_work_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let world = &game.world;
+        if world.elapsed_moves() != 0 || game.work_report().is_some() {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        if let Some((item, action, left)) = world.pending_item_work() {
+            use crt_core::crafting::ItemWork;
+            let key = match action {
+                ItemWork::Study => "B",
+                ItemWork::Repair => "M",
+                ItemWork::Maintain(_) => "L .",
+                ItemWork::Dismantle => "Z",
+            };
+            return Some(fit_name(
+                &format!(
+                    "{} #{item}  {}s  {key} {}",
+                    tr("이어 할 작업", "Unfinished work"),
+                    seconds(u64::from(left)),
+                    tr("계속", "resume"),
+                ),
+                usize::from(cols),
+            ));
+        }
+        let work = world.current_work()?;
+        let (job, _) = crt_core::work::Job::of_activity(match work.job.as_str() {
+            "butcher_quick" => "ACT_BUTCHER",
+            "butcher_full" => "ACT_BUTCHER_FULL",
+            "field_dress" => "ACT_FIELD_DRESS",
+            "skin_body" => "ACT_SKIN",
+            "quarter_body" => "ACT_QUARTER",
+            "dismember" => "ACT_DISMEMBER",
+            _ => return None,
+        })?;
+        let (ko, en) = job.name;
+        Some(fit_name(
+            &format!(
+                "{}  {}  {}s",
+                tr("이어 할 작업", "Unfinished work"),
+                tr(ko, en),
+                seconds(u64::from(work.remaining())),
+            ),
+            usize::from(cols),
+        ))
+    }
+
     pub(super) fn craft_feedback(&self, game: &Mission, place: impl Into<Place>) -> Option<String> {
         let place = place.into();
         let width = place.width();
@@ -239,6 +285,7 @@ impl View {
             use crt_core::crafting::ItemWork;
             if let Some(n) = work.remaining {
                 let key = match work.action {
+                    ItemWork::Study => "B",
                     ItemWork::Repair => "M",
                     ItemWork::Maintain(_) => "L .",
                     _ => "Z",

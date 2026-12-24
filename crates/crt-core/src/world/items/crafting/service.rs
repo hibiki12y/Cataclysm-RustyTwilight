@@ -2,7 +2,7 @@
 //! required tool, charge, ingredient and destination has been validated.
 use super::World;
 use crate::{
-    crafting::{Consumption, ItemWork, RecipeCatalog, Usage, WorkReport},
+    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Usage, WorkReport},
     Direction, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -67,6 +67,12 @@ impl World<'_> {
             {
                 next.work_interval(recipes, &mut result, budget, known)?
             }
+            ItemWork::Study
+                if next.items.workshop.is_some()
+                    && next.in_wave(crate::world::gates::B_ACTIVITY_WORK) =>
+            {
+                next.work_interval(recipes, &mut result, budget, known)?
+            }
             ItemWork::Dismantle => next.dismantle(recipes, &mut result)?,
             ItemWork::Maintain(_) => bail!("gun maintenance is unavailable"),
             ItemWork::Study => next.study(recipes, &mut result, known)?,
@@ -77,39 +83,28 @@ impl World<'_> {
         Ok(result)
     }
 
-    fn study(
-        &mut self,
-        recipes: &RecipeCatalog,
-        report: &mut WorkReport,
-        known: &std::collections::BTreeSet<String>,
-    ) -> Result<()> {
-        let book = recipes
-            .chapter(&report.kind)
-            .context("select a readable book")?;
+    pub(super) fn reading_time(&self, book: &Chapter) -> Result<u32> {
         let student = self.training().context("reading requires a character")?;
-        ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
-        self.ensure_focus()?;
-        if let Some(skill) = &book.skill {
-            ensure!(
-                student.level(skill) >= book.required,
-                "this book requires more experience"
-            );
-        }
         let deficit = book.intelligence.saturating_sub(student.stats.intelligence);
-        let time = if self.rpg_traits_enabled() {
-            u32::try_from(
+        if self.rpg_traits_enabled() {
+            Ok(u32::try_from(
                 (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
                     .div_ceil(6000),
-            )?
+            )?)
         } else {
             book.moves
                 .checked_add((book.moves / 10) * u32::from(deficit.min(10)))
-                .context("reading time overflow")?
-        };
-        self.advance_fed_time(time)?;
-        if self.hp == 0 {
-            return Ok(());
+                .context("reading time overflow")
         }
+    }
+
+    pub(super) fn learn(
+        &mut self,
+        book: &Chapter,
+        recipes: &RecipeCatalog,
+        report: &mut WorkReport,
+        known: &std::collections::BTreeSet<String>,
+    ) {
         // BN memorizes a chapter's recipes before the practice of it.
         let learning = self.recipe_learning();
         if learning {
@@ -143,6 +138,32 @@ impl World<'_> {
                 report.learned.insert(recipe.id.clone());
             }
         }
+    }
+
+    fn study(
+        &mut self,
+        recipes: &RecipeCatalog,
+        report: &mut WorkReport,
+        known: &std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        let book = recipes
+            .chapter(&report.kind)
+            .context("select a readable book")?;
+        let student = self.training().context("reading requires a character")?;
+        ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
+        self.ensure_focus()?;
+        if let Some(skill) = &book.skill {
+            ensure!(
+                student.level(skill) >= book.required,
+                "this book requires more experience"
+            );
+        }
+        let time = self.reading_time(book)?;
+        self.advance_fed_time(time)?;
+        if self.hp == 0 {
+            return Ok(());
+        }
+        self.learn(book, recipes, report, known);
         report.completed = true;
         Ok(())
     }

@@ -1674,3 +1674,44 @@ fn a_loose_dusty_sight_is_wiped_and_the_game_loads() {
     early.replay(".").unwrap();
     assert!(!accepts(&early, report));
 }
+
+/// What: a paused book job shows the `B` hint in the item list, the paused
+/// `Study` report with `B` after an interruption, and the `B` resume line on
+/// the first screen at time 0 in KO and EN at both 56x21 and 80x24. Why:
+/// players must see what work waits and which key continues it. How: start a
+/// `dusty_session` carrying `manual_pistol`, check the `B` hint after pausing
+/// via a nearby hostile, and verify checkpoint reload accepts the paused report.
+#[test]
+fn paused_book_work_shows_hint_report_and_start_line() {
+    let mut game = dusty_session(
+        serde_json::json!(null),
+        serde_json::json!([{"typeid": "manual_pistol"}]),
+    );
+    let book = carried_id(&game, "manual_pistol");
+    // Spawn a hostile in sight so reading stops immediately with a paused report.
+    let at = crt_core::Point {
+        x: game.mission.world.player().x + 2,
+        y: game.mission.world.player().y,
+    };
+    let _ = game.mission.world.spawn_monster(at, "mon_zombie");
+    game.mission
+        .item_work(book, crt_core::crafting::ItemWork::Study)
+        .unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(report.remaining.is_some());
+    assert!(accepts(&game, report));
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("B 계속", "B resume")), "{screen}");
+    });
+    let mut list = Session::new(game.mission.clone());
+    list.replay(&format!(";{book}")).unwrap();
+    for lang in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&list, lang, cols, rows);
+            assert!(
+                screen.contains(lang.text("B 작업 계속", "B resume")),
+                "{screen}"
+            );
+        }
+    }
+}

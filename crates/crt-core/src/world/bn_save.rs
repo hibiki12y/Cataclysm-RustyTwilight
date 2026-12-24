@@ -224,6 +224,18 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     animal_work: Option<nearby::NativeWork>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    item_task: Option<nearby::ItemTask>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    body_task: Option<nearby::BodyTask>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -596,6 +608,8 @@ impl BnSave {
             death_blasts: native_world,
             pet_stash_activity: None,
             animal_work: None,
+            item_task: None,
+            body_task: None,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -1104,6 +1118,7 @@ impl BnSave {
         if let Some(activity) = &self.animal_work {
             self.validate_native_work(activity)?;
         }
+        self.validate_tasks()?;
         if let Some(activity) = &self.pet_stash_activity {
             self.validate_native_stash(activity)?;
         }
@@ -1321,14 +1336,21 @@ impl World<'_> {
         next.prepare_profile_cages(save)?;
         next.import_survivor(save)?;
         next.enable_injuries()?;
-        let equipment = if save.pet_stash_activity.is_some() || save.animal_work.is_some() {
-            let mut ids = Vec::with_capacity(save.profile.items.len());
-            let equipment = next.equip_indexed_profile(&save.profile, |id| ids.push(id))?;
+        let need_ids = save.pet_stash_activity.is_some()
+            || save.animal_work.is_some()
+            || save
+                .item_task
+                .as_ref()
+                .is_some_and(|t| t.carried().is_some());
+        let mut carried_ids = Vec::new();
+        let equipment = if need_ids {
+            carried_ids.reserve(save.profile.items.len());
+            let equipment = next.equip_indexed_profile(&save.profile, |id| carried_ids.push(id))?;
             if let Some(stash) = &save.pet_stash_activity {
-                next.bind_native_stash(stash, &ids)?;
+                next.bind_native_stash(stash, &carried_ids)?;
             }
             if let Some(job) = &save.animal_work {
-                next.bind_native_work(job, &ids)?;
+                next.bind_native_work(job, &carried_ids)?;
             }
             equipment
         } else {
@@ -1386,6 +1408,21 @@ impl World<'_> {
             actors.dressing_counters(&mut next, save);
         }
         next.settle_imported_sleep(save.stored_kcal, save.next_try, save.cough_until);
+        if let Some(task) = &save.item_task {
+            let id = match task.carried() {
+                Some(slot) => *carried_ids
+                    .get(slot)
+                    .context("missing carried BN work item")?,
+                None => next
+                    .items
+                    .imported_targets
+                    .item
+                    .take()
+                    .context("missing ground BN work item")?,
+            };
+            next.bind_item_work(id, task.progress())?;
+        }
+        next.items.imported_targets.item = None;
         if !save.has_world() {
             next.tend_fuses();
         }

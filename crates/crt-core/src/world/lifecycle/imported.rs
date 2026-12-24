@@ -345,10 +345,15 @@ impl World<'_> {
             .collect();
         found.sort_unstable_by_key(|&(id, ..)| id);
         let water = self.in_wave(gates::SM_BIONIC_SURVIVAL);
+        let body_target = self.items.imported_targets.body;
         let zone = self.active_zone().to_owned();
-        (SlotRange::Bodies.start()..)
+        let mut target_slot = None;
+        let bodies = (SlotRange::Bodies.start()..)
             .zip(found)
             .map(|(slot, (id, position, state, def))| {
+                if body_target == Some(id) {
+                    target_slot = Some(slot);
+                }
                 let mut state = state;
                 // A part of the identity and the dice, which an import of an
                 // older game must not see.
@@ -392,7 +397,11 @@ impl World<'_> {
                     risen: None,
                 }
             })
-            .collect()
+            .collect();
+        if let Some(slot) = target_slot {
+            self.items.imported_targets.slot = Some(slot);
+        }
+        bodies
     }
 
     /// What cutting has left of the weight of the creature.
