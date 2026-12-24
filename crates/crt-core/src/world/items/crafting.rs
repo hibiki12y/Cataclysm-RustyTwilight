@@ -447,6 +447,11 @@ impl World<'_> {
                 self.items.provenance.insert(id, entry);
             }
         }
+        if self.in_wave(crate::world::gates::LUA_CORE_EVENTS_COOKING) {
+            for &id in &report.produced {
+                self.apply_cooking_taste_bonus(id);
+            }
+        }
         for (id, &n) in &recipe.byproducts {
             let def = self
                 .map
