@@ -133,6 +133,15 @@ impl World<'_> {
     }
 
     /// BN `marloss_prevented`: nothing is eaten.
+    /// BN eats every `MED` comestible. Datura seeds have no drug data, so no
+    /// other source serves them.
+    pub(super) fn datura_source_stats(&self, kind: Item) -> Option<crate::FoodStats> {
+        if !matches!(self.marloss_food(kind), Some(Food::Datura)) {
+            return None;
+        }
+        Some(self.map.catalog().food_details(kind)?.serving)
+    }
+
     pub(super) fn marloss_refusal(&self, serving: &Serving) -> Result<(), Outcome> {
         if !matches!(self.marloss_food(serving.kind), Some(Food::Marloss(_))) {
             return Ok(());
