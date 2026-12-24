@@ -199,12 +199,23 @@ impl World<'_> {
     /// Integrate BN's area × rain depth over one minute. Work in mm³, since
     /// one mg of water fills one mm³. Only a physical vessel receives water.
     pub(in crate::world) fn collect_rain(&mut self) {
-        let Some(weather) = self
-            .weather()
-            .filter(|w| w.rain && w.precipitation > 0 && self.trap_effects_enabled())
-        else {
+        let Some(weather) = self.weather().cloned() else {
             return;
         };
+        self.collect_rain_with(&weather, None);
+    }
+
+    /// Collect one minute of rain from `weather`. When `rng` is `Some`, uses
+    /// that dedicated stream (leaving the active zone's `effect_rolls().rain`
+    /// untouched for parked zones).
+    pub(in crate::world) fn collect_rain_with(
+        &mut self,
+        weather: &crate::Weather,
+        mut rng: Option<&mut Random>,
+    ) {
+        if !(weather.rain && weather.precipitation > 0 && self.trap_effects_enabled()) {
+            return;
+        }
         let acidic = weather.acidic;
         let rate = [0., 0.5, 1., 2., 4.][usize::from(weather.precipitation)];
         let data = self.map.catalog();
@@ -250,15 +261,17 @@ impl World<'_> {
         }
         for (_, id, free, r) in collectors.into_values() {
             let count = std::f64::consts::PI * f64::from(r).powi(2) * rate / (weight as f64 * 60.);
+            let draw = match rng.as_deref_mut() {
+                Some(r) => r.uniform(),
+                None => self.effect_rolls().rain.uniform(),
+            };
             let charges = (count.floor() as u16)
-                .saturating_add(u16::from(
-                    self.effect_rolls().rain.uniform() < count.fract(),
-                ))
+                .saturating_add(u16::from(draw < count.fract()))
                 .min(free);
             if charges > 0 {
                 let first = !acidic && self.contents(id).is_none();
                 if self.add_liquid(id, kind, charges).is_ok() && first {
-                    self.check_funnel_water(id);
+                    self.check_funnel_water_with(id, rng.as_deref_mut());
                 }
             }
         }

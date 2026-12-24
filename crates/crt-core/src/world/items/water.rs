@@ -108,7 +108,22 @@ impl World<'_> {
     /// BN weather.cpp only tests the first ordinary rain in an empty
     /// container. The separate rain stream controls the collected volume.
     pub(in crate::world) fn check_funnel_water(&mut self, vessel: u64) {
-        if self.water_sources_enabled() && self.water_rolls().below(10) == 0 {
+        self.check_funnel_water_with(vessel, None);
+    }
+
+    pub(in crate::world) fn check_funnel_water_with(
+        &mut self,
+        vessel: u64,
+        rng: Option<&mut crate::random::Random>,
+    ) {
+        if !self.water_sources_enabled() {
+            return;
+        }
+        let roll = match rng {
+            Some(r) => r.below(10),
+            None => self.water_rolls().below(10),
+        };
+        if roll == 0 {
             self.mix_water_poison(vessel, 1);
         }
     }

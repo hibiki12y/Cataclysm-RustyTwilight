@@ -51,6 +51,8 @@ mod mapgen_neighbors;
 mod nested_mapgen;
 #[path = "../overmap.rs"]
 mod overmap;
+#[path = "../parked_fields.rs"]
+mod parked_fields;
 #[path = "../sector_sweep.rs"]
 mod sector_sweep;
 #[path = "../shaft.rs"]

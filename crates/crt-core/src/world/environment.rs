@@ -18,7 +18,7 @@ use super::{
     settlement::{index, point},
     World,
 };
-use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
+use crate::{gates, random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 pub(super) use fields::Glow;
 use fields::{Fields, Habits};
@@ -58,6 +58,9 @@ pub(super) struct Environment {
     storm: Option<storm::StormReport>,
     here: Fields,
     parked: BTreeMap<String, Fields>,
+    /// Per-zone last evaluated field/rain time in moves (`gates::SM_PARKED_FIELDS`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parked_at: BTreeMap<String, u64>,
 }
 
 impl World<'_> {
@@ -104,6 +107,7 @@ impl World<'_> {
             storm: None,
             here: Fields::new(&self.map, fuel),
             parked: BTreeMap::new(),
+            parked_at: BTreeMap::new(),
         });
         self.initialize_sky();
         Ok(())
@@ -256,6 +260,7 @@ impl World<'_> {
                 break;
             }
             if tick % 60 == 0 {
+                let managed = self.in_wave(gates::SM_PARKED_FIELDS);
                 let e = self.environment.as_mut().expect("enabled");
                 let next = self
                     .map
@@ -264,7 +269,7 @@ impl World<'_> {
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
                 let habits = Habits { hazards, fuel };
                 let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, habits);
-                if layered {
+                if layered && !managed {
                     // Age sparse, inactive plumes on the same minute as the
                     // active weather. Outdoor fire also responds to rainfall.
                     let rain = if next.rain { next.precipitation } else { 0 };
@@ -303,11 +308,16 @@ impl World<'_> {
                 self.invalidate_visibility();
             }
         }
+        self.advance_parked_fields(self.elapsed_moves);
     }
 
     pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {
         let layered = self.layered_floors_enabled();
         let fuel = self.burns_fuel();
+        let managed = self.in_wave(gates::SM_PARKED_FIELDS);
+        if managed && self.zones.parked.contains_key(new) {
+            self.catch_up_parked_zone(new, self.elapsed_moves);
+        }
         let Some(e) = &mut self.environment else {
             return;
         };
@@ -321,7 +331,7 @@ impl World<'_> {
             .remove(new)
             .unwrap_or_else(|| Fields::new(&self.map, fuel));
         // Older campaigns compute the entire absence only on return.
-        if !layered {
+        if !layered && !managed {
             let hazards = e.hazards.is_some();
             next.age(
                 &self.map,
@@ -334,6 +344,10 @@ impl World<'_> {
         }
         e.parked
             .insert(old.into(), std::mem::replace(&mut e.here, next));
+        if managed {
+            self.clear_parked_timestamp(new);
+            self.note_parked_zone(old, self.elapsed_moves);
+        }
     }
 
     pub(super) fn restore_environment(&mut self, saved: Option<&Environment>) -> Result<()> {
@@ -371,6 +385,14 @@ impl World<'_> {
         ensure!(
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"
+        );
+        ensure!(
+            (self.in_wave(gates::SM_PARKED_FIELDS) || saved.parked_at.is_empty())
+                && saved
+                    .parked_at
+                    .iter()
+                    .all(|(id, &at)| self.zones.parked.contains_key(id) && at <= self.elapsed_moves),
+            "invalid parked field timestamps"
         );
         saved.here.validate(&self.map, self)?;
         for (id, fields) in &saved.parked {

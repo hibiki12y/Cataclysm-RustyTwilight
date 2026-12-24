@@ -44,12 +44,12 @@ const BEE_KILLERS: [FieldKind; 18] = {
 /// The seconds to simulate, as `World::elapsed_moves` counts them.
 #[derive(Clone, Copy)]
 pub(in crate::world::environment) struct Clock {
-    pub(super) calendar: Calendar,
-    pub(super) seed: u64,
-    pub(super) from: u64,
-    pub(super) to: u64,
+    pub(in crate::world::environment) calendar: Calendar,
+    pub(in crate::world::environment) seed: u64,
+    pub(in crate::world::environment) from: u64,
+    pub(in crate::world::environment) to: u64,
     /// Extra age per second in the open before `rain_divisor`.
-    pub(super) rain: i64,
+    pub(in crate::world::environment) rain: i64,
 }
 
 #[derive(Default)]
@@ -694,7 +694,7 @@ impl World<'_> {
 
     /// Age the fields of the floors without the player.
     pub(super) fn settle_parked(&mut self, clock: Clock) {
-        let fuel = self.burns_fuel();
+        let fuel = self.burns_fuel() && !self.in_wave(crate::gates::SM_PARKED_FIELDS);
         let e = self.environment.as_mut().expect("enabled");
         for (id, fields) in &mut e.parked {
             fields.settle(&self.zones.parked[id].map, clock, fuel);

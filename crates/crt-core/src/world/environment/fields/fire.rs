@@ -575,7 +575,32 @@ impl<'a> World<'a> {
 
     /// One second of every fire among the tiles that held a field when the
     /// second began. `aged` is how far the other floors are settled.
-    pub(super) fn burn_second(&mut self, clock: &Clock, held: &[u32], aged: &mut u64) -> bool {
+    pub(in crate::world::environment) fn burn_second(
+        &mut self,
+        clock: &Clock,
+        held: &[u32],
+        aged: &mut u64,
+    ) -> bool {
+        self.burn_second_inner(clock, held, Some(aged))
+    }
+
+    /// One second of fire for a parked zone: skips cross-floor `rise`/`fall`
+    /// because the active zone is stashed outside `e.parked` and neighboring
+    /// parked zones track their own `parked_at` timestamps.
+    pub(in crate::world::environment) fn burn_second_local(
+        &mut self,
+        clock: &Clock,
+        held: &[u32],
+    ) -> bool {
+        self.burn_second_inner(clock, held, None)
+    }
+
+    fn burn_second_inner(
+        &mut self,
+        clock: &Clock,
+        held: &[u32],
+        mut aged: Option<&mut u64>,
+    ) -> bool {
         let mut changed = false;
         let mut piles = None;
         for &i in held {
@@ -585,7 +610,7 @@ impl<'a> World<'a> {
                 continue;
             }
             if e.here.fire(i).is_some_and(|c| c.age != 0) && self.fire_alive(i) {
-                changed |= self.step_fire(clock, i, &mut piles, aged);
+                changed |= self.step_fire(clock, i, &mut piles, aged.as_deref_mut());
             }
             let second = Clock { rain: 0, ..*clock };
             let e = self.environment.as_mut().expect("enabled");
@@ -599,7 +624,7 @@ impl<'a> World<'a> {
         clock: &Clock,
         i: u32,
         piles: &mut Option<Piles>,
-        aged: &mut u64,
+        mut aged: Option<&mut u64>,
     ) -> bool {
         let p = point(&self.map, i);
         let e = self.environment.as_mut().expect("enabled");
@@ -631,13 +656,17 @@ impl<'a> World<'a> {
             self.burn_away(p, part);
         }
         if flames.rise {
-            if let Some(zone) = self.catches_above(p) {
-                self.rise(clock, p, &zone, aged);
+            if let Some(aged) = aged.as_deref_mut() {
+                if let Some(zone) = self.catches_above(p) {
+                    self.rise(clock, p, &zone, aged);
+                }
             }
         }
         if flames.fall {
-            if let Some((zone, _)) = self.floor_at(p, Vertical::Down) {
-                self.fall(clock, i, &zone, aged, &mut rng);
+            if let Some(aged) = aged {
+                if let Some((zone, _)) = self.floor_at(p, Vertical::Down) {
+                    self.fall(clock, i, &zone, aged, &mut rng);
+                }
             }
         }
         flames.changed
