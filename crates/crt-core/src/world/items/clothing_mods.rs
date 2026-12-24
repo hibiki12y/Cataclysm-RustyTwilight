@@ -339,6 +339,34 @@ mod tests {
         copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
         assert_eq!(copy.clothing_mods_of(garment).len(), 1);
 
+        // `restore_snapshot` must reject `clothing_mods` on earlier waves (0.209.0).
+        let mut pre_wave = yard(Wave::of_release("0.209.0"));
+        assert!(pre_wave
+            .restore_snapshot(&snap, |_| unreachable!())
+            .is_err());
+
+        // `restore_snapshot` must reject unknown `clothing_mods` flags on current wave.
+        let mut bad_json = serde_json::to_value(&snap).unwrap();
+        fn corrupt_mod(value: &mut serde_json::Value) -> bool {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if let Some(mods) = map.get_mut("clothing_mods") {
+                        *mods = json!(["not_a_mod"]);
+                        return true;
+                    }
+                    map.values_mut().any(corrupt_mod)
+                }
+                serde_json::Value::Array(items) => items.iter_mut().any(corrupt_mod),
+                _ => false,
+            }
+        }
+        assert!(corrupt_mod(&mut bad_json));
+        let bad_snap: crate::WorldSnapshot = serde_json::from_value(bad_json).unwrap();
+        let mut fresh = yard(Some(Wave::CURRENT));
+        assert!(fresh
+            .restore_snapshot(&bad_snap, |_| unreachable!())
+            .is_err());
+
         // Removing clears the mod and leaves empty state omitted.
         w.remove_clothing_mod(garment, "leather_padded").unwrap();
         assert!(w.clothing_mods_of(garment).is_empty());

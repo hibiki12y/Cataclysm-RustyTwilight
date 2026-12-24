@@ -375,8 +375,9 @@ impl World<'_> {
                         && s.clothing_mods.iter().all(|flag| self
                             .map
                             .catalog()
-                            .clothing_mod(flag)
-                            .is_some())))
+                            .clothing_mods()
+                            .iter()
+                            .any(|m| m.flag == *flag))))
                 && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );

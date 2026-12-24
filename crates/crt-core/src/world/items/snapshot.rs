@@ -727,6 +727,12 @@ impl World<'_> {
                     && !loose_liquid
                     && state.valid()
                     && self.valid_faults(kind, state)
+                    && (state.clothing_mods.is_empty()
+                        || (self.in_wave(gates::ITEMS_CLOTHING_MODS)
+                            && state
+                                .clothing_mods
+                                .iter()
+                                .all(|flag| data.clothing_mods().iter().any(|m| m.flag == *flag))))
                     && state.magazine.is_none()
                     && state.carried_damage == 0
                     && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR))
