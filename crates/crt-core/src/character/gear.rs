@@ -206,6 +206,93 @@ pub struct NativeItemState {
     /// starting item. The world puts it on the object's batch.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub carried_damage: u32,
+    /// Saved crafting component types and counts from BN `item::components`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ItemComponent>,
+    /// BN `item::irradiation`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub irradiation: u32,
+    /// Extra martial arts techniques on a weapon (BN `item::techniques`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub techniques: BTreeSet<String>,
+    /// Saved item light cone (BN `light`, `light_width`, `light_dir`).
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub light: Option<ItemLight>,
+    /// Written paper snippet id (BN `item::snip_id`).
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub snip_id: Option<String>,
+    /// Radio tuning frequency (BN `item::frequency`).
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub frequency: i32,
+    /// Weapon melee/ranged bonuses saved on a physical BN item.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub bonuses: Option<ItemBonuses>,
+}
+
+/// One crafting component recorded on an imported item.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemComponent {
+    pub id: String,
+    pub count: u32,
+}
+
+/// Light emitted by an imported item (`light`, `light_width`, `light_dir`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemLight {
+    pub intensity: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub width: u16,
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pub dir: i16,
+}
+
+/// Per-item combat bonuses imported from BN (`melee_damage_bonus`,
+/// `ranged_damage_bonus`, `range_bonus`, `dispersion_bonus`, `recoil_bonus`).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemBonuses {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub melee_damage: BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub ranged_damage: i32,
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub range: i32,
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub dispersion: i32,
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub recoil: i32,
+}
+
+impl ItemBonuses {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn valid(&self) -> bool {
+        !self.is_empty() && self.melee_damage.keys().all(|k| !k.is_empty())
+    }
+}
+
+fn is_zero_u16(n: &u16) -> bool {
+    *n == 0
+}
+
+fn is_zero_i16(n: &i16) -> bool {
+    *n == 0
 }
 
 fn is_zero_wear(n: &i16) -> bool {
@@ -330,6 +417,9 @@ impl NativeItemState {
                 .map(|(name, value)| name.len() + value.len())
                 .chain(self.recipes.keys().map(|id| id.len() + 12))
                 .chain(self.books.iter().map(String::len))
+                .chain(self.components.iter().map(|c| c.id.len() + 8))
+                .chain(self.techniques.iter().map(String::len))
+                .chain(self.snip_id.as_ref().map(|s| s.len()))
                 .sum::<usize>()
                 + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
@@ -338,6 +428,14 @@ impl NativeItemState {
                 .keys()
                 .chain(&self.books)
                 .all(|id| !id.is_empty())
+            && self
+                .components
+                .iter()
+                .all(|c| !c.id.is_empty() && c.count > 0)
+            && self.techniques.iter().all(|t| !t.is_empty())
+            && self.snip_id.as_ref().map_or(true, |s| !s.is_empty())
+            && self.light.as_ref().map_or(true, |l| l.intensity > 0)
+            && self.bonuses.as_ref().map_or(true, ItemBonuses::valid)
             && self.craft.as_ref().map_or(true, |c| c.valid())
             && self.magazine.as_ref().map_or(true, |m| {
                 m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()
@@ -358,6 +456,17 @@ impl NativeItemState {
     /// rules of the burning fire know.
     pub(crate) fn singed(&self) -> bool {
         self.burnt > 0 || self.magazine.as_ref().is_some_and(|m| m.burnt > 0)
+    }
+
+    /// Whether this record carries any `ITEMS_IMPORT_STATE` (`I20`) fields.
+    pub(crate) fn carries_import_state(&self) -> bool {
+        !self.components.is_empty()
+            || self.irradiation > 0
+            || !self.techniques.is_empty()
+            || self.light.is_some()
+            || self.snip_id.is_some()
+            || self.frequency != 0
+            || self.bonuses.is_some()
     }
 }
 

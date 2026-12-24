@@ -307,6 +307,7 @@ impl Inventory<'_> {
             return Ok(gear);
         }
         self.read_burnt(&row, &mut gear)?;
+        super::item_state::read_item_extras(row.raw, row.id, &mut gear)?;
         self.read_wear(&row, &mut gear)?;
         if row.unfinished() {
             // The counter is progress and the tags come from an ingredient:

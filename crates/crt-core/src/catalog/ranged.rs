@@ -140,6 +140,29 @@ pub struct GunStats {
 }
 
 impl GunStats {
+    /// Apply imported per-item ranged bonuses (`I20`).
+    pub(crate) fn apply_item_bonuses(&mut self, bonuses: &crate::character::ItemBonuses) {
+        self.projectile.range = self.projectile.range.saturating_add(bonuses.range);
+        self.projectile.dispersion = self
+            .projectile
+            .dispersion
+            .saturating_add(bonuses.dispersion);
+        self.projectile.recoil = self.projectile.recoil.saturating_add(bonuses.recoil);
+        if bonuses.ranged_damage != 0 {
+            if let Some(first) = self.projectile.damage.first_mut() {
+                first.amount = (first.amount + bonuses.ranged_damage as f32).max(0.0);
+            } else {
+                self.projectile.damage.push(Impact {
+                    kind: DamageType::Bullet,
+                    amount: bonuses.ranged_damage.max(0) as f32,
+                    penetration: 0.0,
+                    armor_multiplier: 1.0,
+                    damage_multiplier: 1.0,
+                });
+            }
+        }
+    }
+
     /// Match item::gun_dispersion with or without the loaded ammunition.
     pub fn gun_dispersion(&self, ammo: Option<&AmmoStats>) -> u16 {
         let wear = self

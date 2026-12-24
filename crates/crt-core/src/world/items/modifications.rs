@@ -133,6 +133,11 @@ impl<'a> World<'a> {
                 }
             }
         }
+        if self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE) {
+            if let Some(bonuses) = self.item_state(id).and_then(|s| s.bonuses.as_ref()) {
+                gun.to_mut().apply_item_bonuses(bonuses);
+            }
+        }
         Some(gun)
     }
 
