@@ -81,6 +81,7 @@ impl World<'_> {
         };
         let gait = self.gait_debt_limit(m);
         let can_owe = push
+            || self.combat_tools_enabled()
             || debt
                 <= initial
                     .max(gun_cost)

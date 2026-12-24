@@ -53,7 +53,7 @@ mod temperature;
 mod toolmods;
 mod transfer;
 mod ups;
-mod uses;
+pub(in crate::world) mod uses;
 mod vehicle;
 mod water;
 mod wear;

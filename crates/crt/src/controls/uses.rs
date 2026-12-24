@@ -1,13 +1,13 @@
 //! The use menu: what the survivor can do with the carried items. The rules
 //! and their list are in `world::items::uses` of the core.
 use anyhow::{bail, Context, Result};
-use crt_core::ItemUse;
+use crt_core::{combat_tool_needs_square, ItemUse};
 
 use super::{
     panels::{Deed, PanelDef, Step},
     treatment_choices, Session,
 };
-use crate::view::uses::{carried, done, list};
+use crate::view::uses::{carried, combat_tool_done, done, list};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "use-item",
@@ -54,6 +54,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if action.action == "CAPTURE_MONSTER_ACT" {
         return carrier(game, item, slot, deed);
     }
+    if combat_tool_needs_square(&action.action) {
+        return combat_tool(game, item, slot, deed);
+    }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
         Deed::Act('.') => None,
@@ -96,6 +99,25 @@ fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<St
     };
     let report = world.use_item_at(item, slot, at)?;
     let message = carried(world, &report);
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
+/// Use a directional combat tool (`TAZER`, `TAZER2`, `EXTINGUISHER`) on an
+/// adjacent square. Always prompts for a square on `Deed::Act('.')`.
+fn combat_tool(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            return Ok(Step::Square {
+                from: world.player(),
+            })
+        }
+        _ => bail!("no such action"),
+    };
+    let report = world.use_combat_tool_at(item, slot, at)?;
+    let message = combat_tool_done(world, &report);
     game.tell(message);
     Ok(Step::Changed)
 }
@@ -658,6 +680,66 @@ mod tests {
                 )
                 .into()]
         });
+        let (mut copy, ..) = start();
+        copy.replay(game.commands()).unwrap();
+        assert_eq!(
+            serde_json::to_value(copy.mission.world.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_combat_tool_prompts_for_a_square_and_replays() {
+        let start = || {
+            let (mut game, ids) = game(CampaignRules::default(), &["tazer", "light_battery_cell"]);
+            let world = &mut game.mission.world;
+            world.set_initial_charge(ids[1], 100).unwrap();
+            let player = world.player();
+            let way = [
+                Direction::East,
+                Direction::West,
+                Direction::North,
+                Direction::South,
+            ]
+            .into_iter()
+            .find(|&way| {
+                player
+                    .neighbor(way)
+                    .is_some_and(|p| world.spawn_monster(p, "mon_zombie").is_ok())
+            })
+            .expect("a free square");
+            (game, ids[0], way)
+        };
+        let (mut game, tazer, way) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let row = row_of(&game, tazer, "TAZER");
+        let choose = |action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(SELECT), &mut game);
+        check_frames(&game, |language| {
+            vec![language.text("전기충격기", "Tazer").into()]
+        });
+        send(&mut table, choose('.'), &mut game);
+        assert!(
+            game.panel().unwrap().cursor.is_some(),
+            "tazer asks for a square"
+        );
+        let key = match way {
+            Direction::East => "6",
+            Direction::West => "4",
+            Direction::North => "8",
+            _ => "2",
+        };
+        send(&mut table, json!({"cmd": "key", "key": key}), &mut game);
+        send(&mut table, json!({"cmd": "key", "key": "."}), &mut game);
+        assert!(game.mission.world.elapsed_moves() > 0);
         let (mut copy, ..) = start();
         copy.replay(game.commands()).unwrap();
         assert_eq!(

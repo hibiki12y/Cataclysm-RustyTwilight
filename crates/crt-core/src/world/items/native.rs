@@ -56,6 +56,13 @@ impl NativeStates {
         states.filter_map(|(&id, state)| state.running.map(|_| id))
     }
 
+    /// The ids of items with active electronic handcuffs state, in order.
+    pub(super) fn ids_cuffed(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0
+            .iter()
+            .filter_map(|(&id, state)| state.cuffs.as_ref().map(|_| id))
+    }
+
     pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
         self.0.insert(id, Arc::new(state));
     }

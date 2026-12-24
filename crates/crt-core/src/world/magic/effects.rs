@@ -59,7 +59,12 @@ impl Monster<'_> {
             .any(|e| e.rules(data).status.as_deref() == Some("blind"))
     }
     pub(in crate::world) fn spell_speed(&self, data: &Catalog) -> u16 {
-        let mut speed = i32::from(self.stats.speed);
+        let base = if self.timers.foam_slow > 0 {
+            (self.stats.speed >> self.timers.foam_slow.min(15)).max(1)
+        } else {
+            self.stats.speed
+        };
+        let mut speed = i32::from(base);
         for e in &self.spell_effects {
             let r = e.rules(data);
             if matches!(r.status.as_deref(), Some("downed" | "stunned")) {

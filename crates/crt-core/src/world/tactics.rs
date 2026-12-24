@@ -71,6 +71,9 @@ pub(super) struct Timers {
     pub(super) docile: bool,
     #[serde(default, skip_serializing_if = "no_web")]
     pub(super) webbed: u8,
+    /// Number of times an extinguisher halved a liquid monster's base speed.
+    #[serde(default, skip_serializing_if = "no_web")]
+    pub(super) foam_slow: u8,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -271,6 +274,7 @@ impl Timers {
             return false;
         }
         self.webbed == 0
+            && self.foam_slow == 0
             && self.care.is_none()
             && self.leash.is_none()
             && self.nickname.is_none()

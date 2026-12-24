@@ -1,7 +1,7 @@
 //! The use menu as list data, and what the game says after a use.
 use crt_core::{
-    CareReport, CarrierDenial, CarrierOutcome, CarrierReport, Item, ItemUse, ToolEffect, Transform,
-    UseAction, UseDenial, UseReport, UseRule, World,
+    CareReport, CarrierDenial, CarrierOutcome, CarrierReport, CombatToolOutcome, CombatToolReport,
+    Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
@@ -26,6 +26,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
     ("Disarm bomb", "폭탄 해체"),
+    ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
@@ -43,15 +44,18 @@ const LABELS: &[(&str, &str)] = &[
     ("Loosen Limbs (low)", "활대 풀기 (약)"),
     ("Loosen Limbs (medium)", "활대 풀기 (중)"),
     ("Lower", "내리기"),
+    ("Make noise", "소리 내기"),
     ("Plug in", "끼우기"),
     ("Open cover", "덮개 열기"),
     ("Pull pin", "안전핀 뽑기"),
     ("Put in the lenses", "렌즈 끼기"),
     ("Raise", "올리기"),
+    ("Release pheromones", "페로몬 분사"),
     ("Retract", "줄이기"),
     ("Roll up", "말아 두기"),
     ("Strike the striker", "점화하기"),
     ("Switch mode", "방식 바꾸기"),
+    ("Tazer", "전기충격기"),
     ("Tighten", "조이기"),
     ("Tighten Limbs (high)", "활대 조이기 (강)"),
     ("Tighten Limbs (medium)", "활대 조이기 (중)"),
@@ -178,6 +182,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Heal(_) | UseRule::Cauterize(_) => None,
         UseRule::Unpack(_) | UseRule::AmmoBelt(_) => None,
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
+        UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
         UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }
@@ -374,6 +379,47 @@ pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
             format!("{creature}을(를) 놓아주었습니다."),
             format!("You release the {creature}."),
         ),
+    };
+    Message::new(tone, &korean, &english)
+}
+
+/// Message shown after a directional combat tool use (`TAZER`, `TAZER2`, `EXTINGUISHER`).
+pub(crate) fn combat_tool_done(world: &World, report: &CombatToolReport) -> Message {
+    let item = name(world, report.before);
+    let (tone, korean, english) = match report.outcome {
+        CombatToolOutcome::Shocked { damage } => (
+            Tone::Good,
+            format!("{item}로 {damage}의 전기 피해를 입혔습니다."),
+            format!("You shock the target with your {item} for {damage} damage."),
+        ),
+        CombatToolOutcome::Dodged => (
+            Tone::Warn,
+            format!("상대가 {item}을(를) 피했습니다."),
+            format!("The target dodges your {item}."),
+        ),
+        CombatToolOutcome::Extinguished {
+            reduced, blinded, ..
+        } => {
+            if reduced > 0 {
+                (
+                    Tone::Good,
+                    format!("{item}로 불길을 줄였습니다."),
+                    format!("You spray foam from your {item} and dampen the fire."),
+                )
+            } else if blinded {
+                (
+                    Tone::Good,
+                    format!("{item}로 대상의 눈을 가렸습니다."),
+                    format!("Foam from your {item} blinds the target."),
+                )
+            } else {
+                (
+                    Tone::Plain,
+                    format!("{item}을(를) 분사했습니다."),
+                    format!("You spray foam from your {item}."),
+                )
+            }
+        }
     };
     Message::new(tone, &korean, &english)
 }

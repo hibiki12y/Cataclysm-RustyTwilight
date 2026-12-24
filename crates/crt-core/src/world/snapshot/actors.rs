@@ -373,6 +373,10 @@ impl Area {
                     && (actor.timers.webbed == 0 || world.web_fields_enabled()),
                 "invalid monster webbing"
             );
+            ensure!(
+                actor.timers.foam_slow == 0 || world.combat_tools_enabled(),
+                "invalid monster foam slow"
+            );
             world.validate_spell_effects(&actor.spell_effects, false)?;
             let restored = actor.restore(&initial, self.paused_at, world, false)?;
             #[cfg(feature = "lua")]
@@ -432,7 +436,8 @@ impl Area {
                 saved.caught_at <= self.paused_at
                     && actor.summon.is_none()
                     && actor.timers.webbed <= 3
-                    && (actor.timers.webbed == 0 || world.web_fields_enabled()),
+                    && (actor.timers.webbed == 0 || world.web_fields_enabled())
+                    && (actor.timers.foam_slow == 0 || world.combat_tools_enabled()),
                 "invalid creature in a carrier"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;

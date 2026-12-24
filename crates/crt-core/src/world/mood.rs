@@ -248,6 +248,13 @@ impl Monster<'_> {
         self.timers.state.mood = (new != self.resting(def)).then(|| Box::new(new));
     }
 
+    /// BN `iuse::pheromone`: sets the monster's anger to 0 (passive, not friendly).
+    pub(in crate::world) fn pacify(&mut self, def: &MonsterDefinition) {
+        let mut temp = self.temperament(def);
+        temp.anger = 0;
+        self.keep_temperament(def, temp);
+    }
+
     /// `monster::add_faction_anger`. A monster bears no grudge against its own.
     fn resent(&mut self, def: &MonsterDefinition, faction: &str, amount: i32) {
         if amount == 0 || faction.is_empty() || faction == def.default_faction {
