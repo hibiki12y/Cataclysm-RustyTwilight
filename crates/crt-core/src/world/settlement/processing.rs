@@ -6,7 +6,7 @@ pub(super) mod furnaces;
 mod mill;
 mod multicooker;
 mod smoker;
-mod vats;
+pub(in crate::world) mod vats;
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};

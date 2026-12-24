@@ -1,1 +1,1103 @@
-//! Planned for the package `items-fermenters-vats`.
+//! Fermenting vats and kegs (`items-fermenters-vats`, `I06:food.vats`) from BN
+//! `src/iexamine.cpp`: `fvat_empty`, `fvat_full`, `keg`.
+//!
+//! The liquid of a vessel is kept here, not as items on its sealed square.
+//! Liquid that lies on the square (a BN save) is taken in at the first job.
+//! When the vessel is gone, the liquid spills on its square.
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::world::items::Marks;
+use crate::world::{features::subsystem::Subsystem, gates, World};
+use crate::work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker};
+use crate::{Item, Outcome, Point, MOVES_PER_TURN};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+const MINUTE: u32 = 60;
+const HOUR: u32 = 3600;
+const DAY: u32 = 24 * HOUR;
+/// BN `vat_volume`.
+const VAT_ML: u64 = 50_000;
+const VAT_EMPTY: &str = "f_fvat_empty";
+const VAT_FULL: &str = "f_fvat_full";
+
+/// BN `brewable`: liquid, seconds and results. A test compares it with
+/// `data/json`.
+#[rustfmt::skip]
+const BREWS: &[(&str, u32, &[&str])] = &[
+    ("brew_burdock_wine", DAY + 12 * HOUR + 40 * MINUTE, &["burdock_wine", "yeast"]),
+    ("brew_dandelion_wine", DAY + 12 * HOUR + 40 * MINUTE, &["dandelion_wine", "yeast"]),
+    ("brew_fruit_wine", 12 * HOUR, &["fruit_wine", "yeast"]),
+    ("brew_gin", DAY, &["gin_mash"]),
+    ("brew_hb_beer", 9 * HOUR, &["hb_beer", "yeast"]),
+    ("brew_mead", 5 * DAY, &["mead", "yeast"]),
+    ("brew_milk_curdled", 4 * HOUR, &["milk_curdled"]),
+    ("brew_moonshine", 6 * HOUR, &["wash_moonshine", "yeast"]),
+    ("brew_mycus_wine", 15 * HOUR, &["wine_mycus", "yeast"]),
+    ("brew_pine_wine", DAY + 16 * HOUR + 50 * MINUTE, &["pine_wine", "yeast"]),
+    ("brew_rum", 12 * HOUR, &["wash_rum", "yeast"]),
+    ("brew_sake", 12 * HOUR, &["sake", "yeast"]),
+    ("brew_vinegar", 7 * HOUR, &["vinegar"]),
+    ("brew_vodka", 6 * HOUR, &["wash_vodka", "yeast"]),
+    ("brew_whiskey", 12 * HOUR, &["wash_whiskey", "yeast"]),
+];
+
+/// BN `keg_capacity` of the furniture with `examine_action: keg`, without the
+/// plumbed tanks. A test compares it with `data/json`.
+#[rustfmt::skip]
+const KEGS: &[(&str, u64)] = &[
+    ("f_atomic_butter_churn", 11_250),
+    ("f_butter_churn", 11_250),
+    ("f_clay_storage", 150_000),
+    ("f_standing_tank", 300_000),
+    ("f_water_dispenser", 18_750),
+    ("f_water_heater", 60_000),
+    ("f_wood_keg", 125_000),
+];
+
+fn brew(id: &str) -> Option<(u32, &'static [&'static str])> {
+    BREWS.iter().find(|b| b.0 == id).map(|b| (b.1, b.2))
+}
+
+/// What one vat or keg holds.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Hold {
+    zone: String,
+    at: Point,
+    liquid: String,
+    charges: u32,
+    /// The clock at which the liquid was made. For a sealed brew this is the
+    /// start of the fermentation.
+    born_at: i64,
+    #[serde(default, skip_serializing_if = "clean")]
+    poison: u8,
+    #[serde(default, skip_serializing_if = "Marks::is_none")]
+    marks: Marks,
+}
+
+fn clean(poison: &u8) -> bool {
+    *poison == 0
+}
+
+impl Hold {
+    fn key(&self) -> (&str, u16, u16) {
+        (&self.zone, self.at.y, self.at.x)
+    }
+
+    fn mix(&mut self, born_at: i64, poison: u8, marks: Marks) {
+        // BN `keg`: the worst rot wins.
+        self.born_at = self.born_at.min(born_at);
+        self.poison = self.poison.max(poison);
+        self.marks.dirty |= marks.dirty;
+        self.marks.hidden_poison |= marks.hidden_poison;
+        self.marks.hidden_hallu |= marks.hidden_hallu;
+        self.marks.radioactive |= marks.radioactive;
+    }
+}
+
+/// Filled vats and kegs, sorted by `(zone, y, x)`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Vats {
+    holds: Vec<Hold>,
+}
+
+impl Subsystem for Vats {
+    fn wave() -> u16 {
+        gates::ITEMS_FERMENTERS_VATS
+    }
+
+    fn pass(world: &mut World<'_>, _start: u64) {
+        world.spill_lost_vessels();
+    }
+
+    fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
+        ensure!(!self.holds.is_empty(), "empty vat state");
+        for hold in &self.holds {
+            ensure!(
+                !hold.zone.is_empty()
+                    && hold.charges > 0
+                    && hold.born_at <= i64::try_from(world.elapsed_moves)?
+                    && (hold.zone != world.active_zone() || world.map.at(hold.at).is_some())
+                    && world.liquid_kind(&hold.liquid).is_some(),
+                "invalid vat content"
+            );
+        }
+        ensure!(
+            self.holds.windows(2).all(|w| w[0].key() < w[1].key()),
+            "unsorted or duplicate vats"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Vessel {
+    Vat { sealed: bool },
+    Keg { capacity_ml: u64 },
+}
+
+fn vessel(world: &World<'_>, at: Point) -> Option<Vessel> {
+    let furn = world.map().at(at)?.furniture?;
+    match furn.id.as_str() {
+        VAT_EMPTY => Some(Vessel::Vat { sealed: false }),
+        VAT_FULL => Some(Vessel::Vat { sealed: true }),
+        id if furn.site.tank_ml.is_none() => KEGS
+            .iter()
+            .find(|k| k.0 == id)
+            .map(|k| Vessel::Keg { capacity_ml: k.1 }),
+        _ => None,
+    }
+}
+
+impl World<'_> {
+    fn liquid_kind(&self, id: &str) -> Option<Item> {
+        let kind = self.map.catalog().item_kind(id)?;
+        self.item_definition(kind)
+            .filter(|d| d.liquid && d.count_by_charges && d.volume_ml > 0)
+            .map(|_| kind)
+    }
+
+    /// The most charges of `kind`: BN fills until the volume reaches the size.
+    fn vessel_room(&self, vessel: Vessel, kind: Item) -> u32 {
+        let ml = match vessel {
+            Vessel::Vat { .. } => VAT_ML,
+            Vessel::Keg { capacity_ml } => capacity_ml,
+        };
+        self.item_definition(kind).map_or(0, |d| {
+            let n = (ml * u64::from(d.stack_size.max(1))).div_ceil(d.volume_ml.max(1) as u64);
+            u32::try_from(n).unwrap_or(u32::MAX)
+        })
+    }
+
+    /// The clock at which the liquid of the item `id` was made, as far as
+    /// its freshness tells.
+    fn made_at(&self, id: u64) -> i64 {
+        let age = self.food(id).map_or(0, |f| f.age_seconds);
+        i64::try_from(i128::from(self.elapsed_moves) - i128::from(age) * i128::from(SECOND))
+            .unwrap_or(0)
+    }
+
+    fn stored(&self, at: Point) -> Option<&Hold> {
+        let zone = self.active_zone();
+        self.features
+            .vats
+            .as_deref()?
+            .holds
+            .iter()
+            .find(|h| h.zone == zone && h.at == at)
+    }
+
+    /// The liquid of the vessel at `at`, and the items on the square that are
+    /// part of it but not yet taken in.
+    fn vessel_content(&self, at: Point) -> (Option<Hold>, Vec<u64>) {
+        let mut hold = self.stored(at).cloned();
+        let mut loose = Vec::new();
+        for item in self.instances().filter(|i| i.position == Some(at)) {
+            let (kind, charges) = match self.contents(item.id) {
+                Some(stack) => (stack.kind, stack.charges),
+                None => (item.kind, self.pack_charges(item.id).unwrap_or(0)),
+            };
+            let id = self.item_id(kind);
+            if charges == 0
+                || self.liquid_kind(id).is_none()
+                || hold.as_ref().is_some_and(|h| h.liquid != id)
+            {
+                continue;
+            }
+            let born_at = self.made_at(item.id);
+            let (poison, marks) = self.taint_of(item.id);
+            let poison = u8::try_from(poison.max(0)).unwrap_or(u8::MAX);
+            let entry = hold.get_or_insert_with(|| Hold {
+                zone: self.active_zone().to_owned(),
+                at,
+                liquid: id.to_owned(),
+                charges: 0,
+                born_at,
+                poison: 0,
+                marks: Marks::default(),
+            });
+            entry.charges = entry.charges.saturating_add(charges.into());
+            entry.mix(born_at, poison, marks);
+            loose.push(item.id);
+        }
+        (hold, loose)
+    }
+
+    /// Replace the record of `at`. `None` or no charges removes it.
+    fn put_hold(&mut self, at: Point, hold: Option<Hold>) {
+        let zone = self.active_zone().to_owned();
+        let mut state = self.features.vats.take().unwrap_or_default();
+        state.holds.retain(|h| h.zone != zone || h.at != at);
+        state.holds.extend(hold.filter(|h| h.charges > 0));
+        state.holds.sort_by(|a, b| a.key().cmp(&b.key()));
+        self.features.vats = (!state.holds.is_empty()).then_some(state);
+    }
+
+    fn take_in(&mut self, at: Point) -> Option<Hold> {
+        let (hold, loose) = self.vessel_content(at);
+        if !loose.is_empty() {
+            for id in loose {
+                self.dismiss_item(id);
+            }
+            self.put_hold(at, hold.clone());
+        }
+        hold
+    }
+
+    fn spill_lost_vessels(&mut self) {
+        let zone = self.active_zone();
+        let Some(state) = self.features.vats.as_deref() else {
+            return;
+        };
+        let lost: Vec<Hold> = state
+            .holds
+            .iter()
+            .filter(|h| h.zone == zone && vessel(self, h.at).is_none())
+            .cloned()
+            .collect();
+        for hold in lost {
+            self.put_hold(hold.at, None);
+            let Some(kind) = self.liquid_kind(&hold.liquid) else {
+                continue;
+            };
+            let mut left = hold.charges;
+            while left > 0 {
+                let part = u16::try_from(left).unwrap_or(u16::MAX);
+                left -= u32::from(part);
+                // As in BN, liquid without room is lost.
+                let _ = self.drop_loose_liquid(hold.at, kind, part, Some(hold.born_at.into()));
+            }
+        }
+    }
+
+    fn set_vessel_furniture(&mut self, at: Point, id: &str) {
+        if let Some(mut cell) = self.map.at(at) {
+            cell.furniture = self.map.catalog().furniture(id);
+            self.edit_site(at, cell);
+        }
+    }
+
+    /// Carried vessels with liquid that can be poured out.
+    fn carried_liquids(&self) -> Vec<(u64, Item, u16)> {
+        self.instances()
+            .filter(|i| i.position.is_none() && self.conjured_seconds(i.id).is_none())
+            .filter_map(|i| self.contents(i.id).map(|s| (i.id, s.kind, s.charges)))
+            .collect()
+    }
+
+    /// The liquids that the survivor can put into the vessel at `at`, with the
+    /// number of charges that would go in.
+    fn pourable(&self, at: Point) -> Vec<(String, u32)> {
+        let Some(vessel) = vessel(self, at) else {
+            return Vec::new();
+        };
+        if vessel == (Vessel::Vat { sealed: true }) {
+            return Vec::new();
+        }
+        let hold = self.vessel_content(at).0;
+        let mut found = std::collections::BTreeMap::<&str, u32>::new();
+        for (_, kind, charges) in self.carried_liquids() {
+            let id = self.item_id(kind);
+            if self.liquid_kind(id).is_some()
+                && hold.as_ref().map_or(true, |h| h.liquid == id)
+                && (matches!(vessel, Vessel::Keg { .. }) || brew(id).is_some())
+            {
+                *found.entry(id).or_default() += u32::from(charges);
+            }
+        }
+        found
+            .into_iter()
+            .filter_map(|(id, have)| {
+                let kind = self.liquid_kind(id)?;
+                let used = hold.as_ref().map_or(0, |h| h.charges);
+                let n = self.vessel_room(vessel, kind).saturating_sub(used).min(have);
+                (n > 0).then(|| (id.to_owned(), n))
+            })
+            .collect()
+    }
+
+    /// BN pours all carried charges of one liquid, up to the size. A full vat
+    /// closes and starts to ferment. Returns the charges that went in.
+    fn pour_into_vessel(&mut self, at: Point, id: &str) -> Result<u32> {
+        let (_, amount) = self
+            .pourable(at)
+            .into_iter()
+            .find(|p| p.0 == id)
+            .context("nothing to pour")?;
+        let vessel = vessel(self, at).context("no vessel")?;
+        let kind = self.liquid_kind(id).context("no liquid")?;
+        let mut hold = self.take_in(at);
+        let mut left = amount;
+        for (from, _, charges) in self
+            .carried_liquids()
+            .into_iter()
+            .filter(|c| c.1 == kind)
+        {
+            let n = u16::try_from(left.min(charges.into()))?;
+            if n == 0 {
+                break;
+            }
+            let born_at = self.made_at(from);
+            let stack = self.contents(from).context("no vessel")?;
+            self.remove_liquid_portions(from, n);
+            let entry = hold.get_or_insert_with(|| Hold {
+                zone: self.active_zone().to_owned(),
+                at,
+                liquid: id.to_owned(),
+                charges: 0,
+                born_at,
+                poison: 0,
+                marks: Marks::default(),
+            });
+            entry.charges += u32::from(n);
+            entry.mix(born_at, stack.poison, stack.marks);
+            left -= u32::from(n);
+        }
+        let full = hold
+            .as_ref()
+            .is_some_and(|h| h.charges >= self.vessel_room(vessel, kind));
+        self.put_hold(at, hold);
+        if full && matches!(vessel, Vessel::Vat { .. }) {
+            self.start_fermenting(at)?;
+        }
+        Ok(amount - left)
+    }
+
+    fn start_fermenting(&mut self, at: Point) -> Result<()> {
+        ensure!(
+            vessel(self, at) == Some(Vessel::Vat { sealed: false }),
+            "not an open vat"
+        );
+        let mut hold = self.take_in(at).context("the vat is empty")?;
+        ensure!(brew(&hold.liquid).is_some(), "not a brew");
+        hold.born_at = i64::try_from(self.elapsed_moves)?;
+        self.put_hold(at, Some(hold));
+        self.set_vessel_furniture(at, VAT_FULL);
+        Ok(())
+    }
+
+    /// Seconds until the brew at `at` is ready, `None` without a sealed brew.
+    fn brewing_left(&self, at: Point) -> Option<u64> {
+        if vessel(self, at) != Some(Vessel::Vat { sealed: true }) {
+            return None;
+        }
+        let hold = self.vessel_content(at).0?;
+        let (seconds, _) = brew(&hold.liquid)?;
+        let age = i64::try_from(self.elapsed_moves)
+            .ok()?
+            .saturating_sub(hold.born_at)
+            .max(0) as u64;
+        Some(u64::from(seconds).saturating_sub(age / SECOND))
+    }
+
+    /// BN `fvat_full`, "Finish brewing?". The liquid result stays in the vat,
+    /// the yeast comes out at the feet of the survivor.
+    fn finish_brewing(&mut self, at: Point) -> Result<Vec<String>> {
+        ensure!(self.brewing_left(at) == Some(0), "the brew is not ready");
+        let hold = self.take_in(at).context("the vat is empty")?;
+        let (seconds, results) = brew(&hold.liquid).context("not a brew")?;
+        let mut made = Vec::new();
+        let mut booze = None;
+        for &result in results {
+            let Some(kind) = self.map.catalog().item_kind(result) else {
+                continue;
+            };
+            let def = self.item_definition(kind).context("unknown result")?;
+            let (liquid, pack) = (def.liquid, def.default_charges.max(1));
+            if liquid {
+                booze = Some(Hold {
+                    liquid: result.to_owned(),
+                    ..hold.clone()
+                });
+            } else {
+                // BN gives each result the charges of the brew.
+                let amount = u16::try_from(hold.charges).unwrap_or(u16::MAX);
+                let packs = amount.div_ceil(pack);
+                let first = self.insert_items(kind, packs, Some(self.player))?;
+                for _ in amount..packs.saturating_mul(pack) {
+                    self.spend_portion(first + u64::from(packs - 1));
+                }
+            }
+            made.push(result.to_owned());
+        }
+        if booze.is_none() {
+            self.set_vessel_furniture(at, VAT_EMPTY);
+        }
+        self.put_hold(at, booze);
+        self.practice("cooking", (seconds / 60 / 10).min(100), 10);
+        Ok(made)
+    }
+
+    /// The charges that the carried vessel `to` can take from `at`.
+    fn drawable(&self, at: Point, to: u64) -> u16 {
+        let Some(vessel) = vessel(self, at) else {
+            return 0;
+        };
+        let Some(hold) = self.vessel_content(at).0 else {
+            return 0;
+        };
+        // A sealed brew stays closed until it is ready.
+        if vessel == (Vessel::Vat { sealed: true }) && brew(&hold.liquid).is_some() {
+            return 0;
+        }
+        let Some(kind) = self.liquid_kind(&hold.liquid) else {
+            return 0;
+        };
+        if !self
+            .instance(to)
+            .is_some_and(|i| i.position.is_none() && self.conjured_seconds(to).is_none())
+        {
+            return 0;
+        }
+        self.remaining_charges(to, kind)
+            .min(u16::try_from(hold.charges).unwrap_or(u16::MAX))
+    }
+
+    /// BN `handle_liquid` into a carried vessel.
+    fn draw_from_vessel(&mut self, at: Point, to: u64) -> Result<u16> {
+        let n = self.drawable(at, to);
+        ensure!(n > 0, "nothing to take");
+        let mut hold = self.take_in(at).context("the vessel is empty")?;
+        let kind = self.liquid_kind(&hold.liquid).context("no liquid")?;
+        let before = self.load();
+        let age = i128::from(self.elapsed_moves) - i128::from(hold.born_at);
+        self.add_aged_liquid(to, kind, n, age)?;
+        if let Some(stack) = &mut self.items.isolate(to).contents {
+            stack.poison = stack.poison.max(hold.poison);
+            stack.marks.dirty |= hold.marks.dirty;
+            stack.marks.hidden_poison |= hold.marks.hidden_poison;
+            stack.marks.hidden_hallu |= hold.marks.hidden_hallu;
+            stack.marks.radioactive |= hold.marks.radioactive;
+        }
+        self.validate_liquid_load(before)?;
+        hold.charges -= u32::from(n);
+        let empty = hold.charges == 0;
+        self.put_hold(at, Some(hold));
+        if empty && matches!(vessel(self, at), Some(Vessel::Vat { sealed: true })) {
+            self.set_vessel_furniture(at, VAT_EMPTY);
+        }
+        Ok(n)
+    }
+
+    /// BN `keg`, "Have a drink": one charge, with the rules of any drink.
+    fn drink_from_keg(&mut self, at: Point) -> Result<Item> {
+        ensure!(
+            matches!(vessel(self, at), Some(Vessel::Keg { .. })),
+            "not a keg"
+        );
+        let mut hold = self.take_in(at).context("the keg is empty")?;
+        let kind = self.liquid_kind(&hold.liquid).context("no liquid")?;
+        let serving = self.insert_items(kind, 1, None)?;
+        self.date_items(&[serving], hold.born_at.into());
+        for _ in 1..self.pack_charges(serving).unwrap_or(1) {
+            self.spend_portion(serving);
+        }
+        self.set_taint(serving, hold.poison.into(), hold.marks)?;
+        self.consume_food(serving, false)
+            .map_err(|refused: Outcome| anyhow::anyhow!("cannot drink this: {refused:?}"))?;
+        hold.charges -= 1;
+        self.put_hold(at, Some(hold));
+        Ok(kind)
+    }
+
+    fn liquid_name(&self, id: &str) -> String {
+        let data = self.map.catalog();
+        data.item_kind(id)
+            .and_then(|kind| data.definition_for_item(kind))
+            .map_or_else(|| id.to_owned(), |def| def.name.clone())
+    }
+}
+
+/// The square of the order, if a vessel stands there next to the survivor.
+fn reach(world: &World<'_>, worker: Worker, target: &Target) -> Option<(Point, Vessel)> {
+    let (Worker::Survivor, &Target::Square(at)) = (worker, target) else {
+        return None;
+    };
+    let near = world.player().x.abs_diff(at.x) <= 1 && world.player().y.abs_diff(at.y) <= 1;
+    Some((at, vessel(world, at).filter(|_| near)?))
+}
+
+fn gone() -> Words {
+    Words::new("지금은 할 수 없습니다.", "You can't do that now.")
+}
+
+fn labelled(pick: String, ko: String, en: String) -> Choice {
+    Choice {
+        pick,
+        label: Some(Words::new(ko, en)),
+        ..Choice::default()
+    }
+}
+
+fn says(words: Words) -> Result<Finish> {
+    Ok(Finish {
+        said: vec![words],
+        next: None,
+    })
+}
+
+fn moves(moves: u32) -> Result<Plan, Words> {
+    Ok(Plan { moves, note: None })
+}
+
+/// Whether the choices of `job` still offer the pick of the order.
+fn offered(world: &World<'_>, job: &Job, order: &Order) -> Result<(), Words> {
+    (job.choices)(world, order.worker, &order.target)
+        .iter()
+        .any(|c| c.pick == order.pick)
+        .then_some(())
+        .ok_or_else(gone)
+}
+
+fn square_of(order: &Order) -> Result<Point> {
+    match order.target {
+        Target::Square(at) => Ok(at),
+        _ => anyhow::bail!("a vessel stands on a square"),
+    }
+}
+
+fn saved(order: &Order, pick: bool) -> Result<()> {
+    ensure!(
+        pick && matches!(order.target, Target::Square(_)) && order.answer == Answer::None,
+        "invalid vat work"
+    );
+    Ok(())
+}
+
+/// Do `act` on a copy, so a refusal changes nothing.
+fn attempt<'a, T>(
+    world: &mut World<'a>,
+    act: impl FnOnce(&mut World<'a>) -> Result<T>,
+) -> Option<T> {
+    let mut next = world.clone();
+    let done = act(&mut next).ok()?;
+    *world = next;
+    Some(done)
+}
+
+pub(in crate::world::settlement) const POUR: Job = Job {
+    id: "vat_pour",
+    wave: gates::ITEMS_FERMENTERS_VATS,
+    name: ("액체 붓기", "Pour in"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| {
+        let Some((at, _)) = reach(world, worker, target) else {
+            return Vec::new();
+        };
+        world
+            .pourable(at)
+            .into_iter()
+            .map(|(id, n)| {
+                let text = format!("{n} {}", world.liquid_name(&id));
+                labelled(id, text.clone(), text)
+            })
+            .collect()
+    },
+    plan: |world, order| {
+        offered(world, &POUR, order)?;
+        moves(match order.target {
+            Target::Square(at) if matches!(vessel(world, at), Some(Vessel::Keg { .. })) => 1000,
+            _ => 2000,
+        })
+    },
+    ready: |world, work| offered(world, &POUR, &work.order),
+    check: |world, work| saved(&work.order, world.liquid_kind(&work.order.pick).is_some()),
+    finish: |world, work| {
+        let at = square_of(&work.order)?;
+        let id = work.order.pick.clone();
+        let Some(n) = attempt(world, |w| w.pour_into_vessel(at, &id)) else {
+            return says(gone());
+        };
+        let name = world.liquid_name(&id);
+        says(if vessel(world, at) == Some(Vessel::Vat { sealed: true }) {
+            Words::new(
+                format!("{name} {n}개를 붓고 가득 찬 통을 닫았습니다. 발효가 시작됩니다."),
+                format!("You pour in {n} {name}. The vat is full, so it starts to ferment."),
+            )
+        } else {
+            Words::new(
+                format!("{name} {n}개를 부었습니다."),
+                format!("You pour in {n} {name}."),
+            )
+        })
+    },
+    ..Job::PLAIN
+};
+
+pub(in crate::world::settlement) const FERMENT: Job = Job {
+    id: "vat_ferment",
+    wave: gates::ITEMS_FERMENTERS_VATS,
+    name: ("발효 시작하기", "Start fermenting"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| match reach(world, worker, target) {
+        Some((at, Vessel::Vat { sealed: false })) => world
+            .vessel_content(at)
+            .0
+            .filter(|h| brew(&h.liquid).is_some())
+            .map(|h| {
+                let text = format!("{} {}", h.charges, world.liquid_name(&h.liquid));
+                labelled(String::new(), text.clone(), text)
+            })
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    },
+    plan: |world, order| {
+        offered(world, &FERMENT, order)?;
+        moves(100)
+    },
+    ready: |world, work| offered(world, &FERMENT, &work.order),
+    check: |_, work| saved(&work.order, work.order.pick.is_empty()),
+    finish: |world, work| {
+        let at = square_of(&work.order)?;
+        says(match attempt(world, |w| w.start_fermenting(at)) {
+            Some(()) => Words::new(
+                "뚜껑을 닫고 발효를 시작합니다.",
+                "You close the lid and start the fermenting cycle.",
+            ),
+            None => gone(),
+        })
+    },
+    ..Job::PLAIN
+};
+
+pub(in crate::world::settlement) const CHECK: Job = Job {
+    id: "vat_check",
+    wave: gates::ITEMS_FERMENTERS_VATS,
+    name: ("발효 마치기", "Finish brewing"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| match reach(world, worker, target) {
+        Some((at, Vessel::Vat { sealed: true })) => {
+            match world.vessel_content(at).0 {
+                Some(h) if brew(&h.liquid).is_none() => Vec::new(),
+                content => {
+                    let text = content.map_or_else(String::new, |h| {
+                        format!("{} {}", h.charges, world.liquid_name(&h.liquid))
+                    });
+                    vec![labelled(String::new(), text.clone(), text)]
+                }
+            }
+        }
+        _ => Vec::new(),
+    },
+    plan: |world, order| {
+        offered(world, &CHECK, order)?;
+        let at = square_of(order).map_err(|_| gone())?;
+        match world.brewing_left(at) {
+            Some(left) if left >= u64::from(HOUR) => {
+                let hours = left / u64::from(HOUR);
+                Err(Words::new(
+                    format!("약 {hours}시간 뒤에 발효가 끝납니다."),
+                    format!("It will finish brewing in about {hours} hours."),
+                ))
+            }
+            Some(left) if left > 0 => Err(Words::new(
+                "한 시간 안에 발효가 끝납니다.",
+                "It will finish brewing in less than an hour.",
+            )),
+            _ => moves(500),
+        }
+    },
+    ready: |world, work| offered(world, &CHECK, &work.order),
+    check: |_, work| saved(&work.order, work.order.pick.is_empty()),
+    finish: |world, work| {
+        let at = square_of(&work.order)?;
+        if world.vessel_content(at).0.is_none() {
+            // BN `fvat_full` without content.
+            world.set_vessel_furniture(at, VAT_EMPTY);
+            return says(Words::new("통이 비어 있습니다.", "The vat is empty."));
+        }
+        let Some(made) = attempt(world, |w| w.finish_brewing(at)) else {
+            return says(gone());
+        };
+        let names = made
+            .iter()
+            .map(|id| world.liquid_name(id))
+            .collect::<Vec<_>>()
+            .join(", ");
+        says(Words::new(
+            format!("발효가 끝났습니다: {names}."),
+            format!("The brew is ready: {names}."),
+        ))
+    },
+    ..Job::PLAIN
+};
+
+pub(in crate::world::settlement) const DRAW: Job = Job {
+    id: "vat_draw",
+    wave: gates::ITEMS_FERMENTERS_VATS,
+    name: ("용기에 담기", "Fill a container"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| {
+        let Some((at, _)) = reach(world, worker, target) else {
+            return Vec::new();
+        };
+        let Some(hold) = world.vessel_content(at).0 else {
+            return Vec::new();
+        };
+        let liquid = world.liquid_name(&hold.liquid);
+        world
+            .instances()
+            .filter(|i| i.position.is_none())
+            .filter_map(|i| {
+                let n = world.drawable(at, i.id);
+                let name = &world.item_definition(i.kind)?.name;
+                (n > 0).then(|| {
+                    let text = format!("{name}: {n}/{} {liquid}", hold.charges);
+                    labelled(i.id.to_string(), text.clone(), text)
+                })
+            })
+            .collect()
+    },
+    plan: |world, order| {
+        offered(world, &DRAW, order)?;
+        moves(100)
+    },
+    ready: |world, work| offered(world, &DRAW, &work.order),
+    check: |_, work| saved(&work.order, work.order.pick.parse::<u64>().is_ok()),
+    finish: |world, work| {
+        let at = square_of(&work.order)?;
+        let to: u64 = work.order.pick.parse()?;
+        says(match attempt(world, |w| w.draw_from_vessel(at, to)) {
+            Some(n) => Words::new(
+                format!("{n}개를 담았습니다."),
+                format!("You fill the container with {n}."),
+            ),
+            None => Words::new("담을 수 없습니다.", "You can't carry that."),
+        })
+    },
+    ..Job::PLAIN
+};
+
+pub(in crate::world::settlement) const DRINK: Job = Job {
+    id: "keg_drink",
+    wave: gates::ITEMS_FERMENTERS_VATS,
+    name: ("한 잔 마시기", "Have a drink"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| match reach(world, worker, target) {
+        Some((at, Vessel::Keg { .. })) => world
+            .vessel_content(at)
+            .0
+            .filter(|h| {
+                world
+                    .liquid_kind(&h.liquid)
+                    .is_some_and(|k| world.map().catalog().food_stats(k).is_some())
+            })
+            .map(|h| {
+                let text = format!("{} {}", h.charges, world.liquid_name(&h.liquid));
+                labelled(String::new(), text.clone(), text)
+            })
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    },
+    plan: |world, order| {
+        offered(world, &DRINK, order)?;
+        moves(500)
+    },
+    ready: |world, work| offered(world, &DRINK, &work.order),
+    check: |_, work| saved(&work.order, work.order.pick.is_empty()),
+    finish: |world, work| {
+        let at = square_of(&work.order)?;
+        says(match attempt(world, |w| w.drink_from_keg(at)) {
+            Some(kind) => {
+                let name = world.liquid_name(world.item_id(kind));
+                Words::new(format!("{name}을(를) 마셨습니다."), format!("You drink {name}."))
+            }
+            None => Words::new("지금은 마실 수 없습니다.", "You can't drink that now."),
+        })
+    },
+    ..Job::PLAIN
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Wave};
+    use std::path::{Path, PathBuf};
+
+    const AT: Point = Point { x: 2, y: 1 };
+
+    fn data_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")
+    }
+
+    fn world(furniture: &str, wave: Wave) -> World<'static> {
+        let data = Box::leak(Box::new(Catalog::load(&data_root()).unwrap()));
+        let spec: MapSpec = serde_json::from_value(
+            serde_json::json!({"rows": ["...", "...", "..."], "fill_ter": "t_floor"}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        let calendar = Calendar::new(0, 8, 91).unwrap();
+        w.enable_environment(calendar, 7).unwrap();
+        w.enable_settlement(calendar).unwrap();
+        w.set_vessel_furniture(AT, furniture);
+        w
+    }
+
+    fn kind(w: &World<'_>, id: &str) -> Item {
+        w.map.catalog().item_kind(id).unwrap()
+    }
+
+    /// Give a vessel, filled with `charges` of `liquid` (all it takes for `None`).
+    fn carry(w: &mut World<'_>, vessel: &str, liquid: Option<(&str, u16)>) -> u64 {
+        let id = w.give_starting_item(kind(w, vessel)).unwrap();
+        if let Some((liquid, charges)) = liquid {
+            let liquid = kind(w, liquid);
+            let n = charges.min(w.remaining_charges(id, liquid));
+            w.add_liquid(id, liquid, n).unwrap();
+        }
+        id
+    }
+
+    fn order(w: &World<'_>, job: &Job, pick: &str) -> Order {
+        let target = Target::Square(AT);
+        assert!(
+            (job.choices)(w, Worker::Survivor, &target)
+                .iter()
+                .any(|c| c.pick == pick),
+            "{} does not offer {pick:?}",
+            job.id
+        );
+        Order {
+            worker: Worker::Survivor,
+            target,
+            pick: pick.to_owned(),
+            tool: None,
+            answer: Answer::None,
+        }
+    }
+
+    fn run(w: &mut World<'_>, job: &'static Job, pick: &str) -> Words {
+        let order = order(w, job, pick);
+        let plan = (job.plan)(w, &order).unwrap();
+        let mut work = crate::work::Work::new(w, job, order, &plan);
+        (job.check)(w, &work).unwrap();
+        (job.finish)(w, &mut work).unwrap().said.remove(0)
+    }
+
+    fn offers(w: &World<'_>, job: &Job) -> usize {
+        (job.choices)(w, Worker::Survivor, &Target::Square(AT)).len()
+    }
+
+    fn furniture<'a>(w: &'a World<'_>) -> &'a str {
+        w.map.at(AT).unwrap().furniture.unwrap().id.as_str()
+    }
+
+    fn held<'a>(w: &'a World<'_>) -> Option<(&'a str, u32)> {
+        w.stored(AT).map(|h| (h.liquid.as_str(), h.charges))
+    }
+
+    fn reload(fresh: &World<'static>, w: &World<'static>) -> World<'static> {
+        let bytes = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let mut next = fresh.clone();
+        next.restore_snapshot(&serde_json::from_slice(&bytes).unwrap(), |_| {
+            anyhow::bail!("no zone")
+        })
+        .unwrap();
+        next
+    }
+
+    /// What: the brew and keg tables are those of the BN data.
+    /// Why: the catalog keeps neither `brewable` nor most `keg_capacity`.
+    /// How: read every JSON record and compare both tables.
+    #[test]
+    fn tables_match_the_data() {
+        fn walk(dir: &Path, rows: &mut Vec<serde_json::Value>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, rows);
+                } else if path.extension().is_some_and(|e| e == "json") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    if let Ok(serde_json::Value::Array(list)) = serde_json::from_str(&text) {
+                        rows.extend(list);
+                    }
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        walk(&data_root(), &mut rows);
+        let brews: std::collections::BTreeMap<_, _> = rows
+            .iter()
+            .filter_map(|r| {
+                let b = r.get("brewable")?;
+                let words: Vec<_> = b["time"].as_str().unwrap().split(' ').collect();
+                let seconds: u32 = words
+                    .chunks(2)
+                    .map(|p| {
+                        let unit = match p[1].trim_end_matches('s') {
+                            "day" => DAY,
+                            "hour" => HOUR,
+                            "minute" => MINUTE,
+                            other => panic!("unit {other}"),
+                        };
+                        p[0].parse::<u32>().unwrap() * unit
+                    })
+                    .sum();
+                let results: Vec<_> = b["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap())
+                    .collect();
+                Some((r["id"].as_str().unwrap(), (seconds, results)))
+            })
+            .collect();
+        let table: std::collections::BTreeMap<_, _> =
+            BREWS.iter().map(|b| (b.0, (b.1, b.2.to_vec()))).collect();
+        assert_eq!(brews, table);
+
+        let data = Catalog::load(&data_root()).unwrap();
+        let kegs: std::collections::BTreeSet<_> = data
+            .furnishings()
+            .filter(|f| f.site.examine.as_deref() == Some("keg") && f.site.tank_ml.is_none())
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(kegs, KEGS.iter().map(|k| k.0).collect());
+        for (id, ml) in KEGS {
+            let mut at = rows.iter().find(|r| r["id"] == *id).unwrap();
+            while at.get("keg_capacity").is_none() {
+                at = rows.iter().find(|r| r["id"] == at["copy-from"]).unwrap();
+            }
+            let text = at["keg_capacity"].as_str().unwrap();
+            let (n, unit) = text.split_once(' ').unwrap();
+            let scale = if unit == "L" { 1000 } else { 1 };
+            assert_eq!(n.parse::<u64>().unwrap() * scale, *ml, "{id}");
+        }
+    }
+
+    /// What: a vat gives its product only after `brewing_time` (6 h for vodka),
+    /// also over a save in the middle.
+    /// Why: acceptance 1.
+    /// How: pour, close, reload, wait to one second short, then finish.
+    #[test]
+    fn vat_ferments_for_the_brewing_time_and_resumes() {
+        let mut w = world(VAT_EMPTY, Wave::CURRENT);
+        let fresh = w.clone();
+        let bottle = carry(&mut w, "bottle_glass", Some(("brew_vodka", 5)));
+        let n = u32::from(w.contents(bottle).unwrap().charges);
+        run(&mut w, &POUR, "brew_vodka");
+        assert_eq!(held(&w), Some(("brew_vodka", n)));
+        assert!(w.contents(bottle).is_none());
+        assert_eq!(furniture(&w), VAT_EMPTY);
+        assert_eq!(offers(&w, &CHECK), 0);
+        run(&mut w, &FERMENT, "");
+        assert_eq!(furniture(&w), VAT_FULL);
+        assert_eq!((offers(&w, &POUR), offers(&w, &DRAW)), (0, 0));
+
+        w.work(3 * HOUR * MOVES_PER_TURN).unwrap();
+        let mut w = reload(&fresh, &w);
+        assert_eq!(w.brewing_left(AT), Some(u64::from(3 * HOUR)));
+        w.work((3 * HOUR - 1) * MOVES_PER_TURN).unwrap();
+        let early = order(&w, &CHECK, "");
+        assert!((CHECK.plan)(&w, &early).is_err());
+        assert!(w.clone().finish_brewing(AT).is_err());
+        w.work(MOVES_PER_TURN).unwrap();
+        run(&mut w, &CHECK, "");
+        assert_eq!(held(&w), Some(("wash_vodka", n)));
+        assert_eq!(furniture(&w), VAT_FULL);
+        let yeast: u32 = w
+            .instances()
+            .filter(|i| i.position == Some(w.player()) && w.item_id(i.kind) == "yeast")
+            .map(|i| u32::from(w.pack_charges(i.id).unwrap()))
+            .sum();
+        assert_eq!(yeast, n);
+
+        let mut w = reload(&fresh, &w);
+        let to = carry(&mut w, "bottle_glass", None);
+        run(&mut w, &DRAW, &to.to_string());
+        assert_eq!(w.contents(to).unwrap().charges, n as u16);
+        assert_eq!(furniture(&w), VAT_EMPTY);
+        assert!(w.features.vats.is_none());
+    }
+
+    /// What: a keg holds one liquid up to its size, and gives it out as drinks
+    /// and into containers.
+    /// Why: acceptance 2.
+    /// How: pour water into a butter churn (11.25 L, 45 charges) past its
+    /// size, then offer milk, drink once and fill a bottle, with a reload.
+    #[test]
+    fn keg_holds_one_liquid_to_its_size_and_serves_it() {
+        let mut w = world("f_butter_churn", Wave::CURRENT);
+        let fresh = w.clone();
+        let size = w.vessel_room(vessel(&w, AT).unwrap(), kind(&w, "water_clean"));
+        assert_eq!(size, 45);
+        let jugs: Vec<u64> = (0..4)
+            .map(|_| carry(&mut w, "jug_plastic", Some(("water_clean", u16::MAX))))
+            .collect();
+        let carried: u32 = jugs
+            .iter()
+            .map(|&j| u32::from(w.contents(j).unwrap().charges))
+            .sum();
+        assert!(carried > size);
+        run(&mut w, &POUR, "water_clean");
+        assert_eq!(held(&w), Some(("water_clean", size)));
+        let left: u32 = jugs
+            .iter()
+            .filter_map(|&j| w.contents(j))
+            .map(|s| u32::from(s.charges))
+            .sum();
+        assert_eq!(left, carried - size);
+        assert_eq!(offers(&w, &POUR), 0, "full");
+
+        let mut w = reload(&fresh, &w);
+        carry(&mut w, "bottle_glass", Some(("milk", 1)));
+        run(&mut w, &DRINK, "");
+        assert_eq!(held(&w), Some(("water_clean", size - 1)));
+        assert_eq!(offers(&w, &POUR), 1, "water only, never milk");
+        assert_eq!((POUR.choices)(&w, Worker::Survivor, &Target::Square(AT))[0].pick, "water_clean");
+        let to = carry(&mut w, "bottle_glass", None);
+        run(&mut w, &DRAW, &to.to_string());
+        let drawn = u32::from(w.contents(to).unwrap().charges);
+        assert!(drawn > 0);
+        assert_eq!(held(&w), Some(("water_clean", size - 1 - drawn)));
+    }
+
+    /// What: liquid lying on the vessel square (a BN save) belongs to the
+    /// vessel, and the liquid of a destroyed vessel spills.
+    /// Why: an imported keg must work, and no liquid may stay in a gone keg.
+    /// How: lay loose water on a keg, drink, then remove the furniture.
+    #[test]
+    fn keg_takes_loose_liquid_and_spills_when_it_is_gone() {
+        let mut w = world("f_wood_keg", Wave::CURRENT);
+        let water = kind(&w, "water_clean");
+        w.place_loose_liquid(AT, water, 10, None).unwrap();
+        run(&mut w, &DRINK, "");
+        assert_eq!(held(&w), Some(("water_clean", 9)));
+        assert_eq!(w.instances().filter(|i| i.position == Some(AT)).count(), 0);
+        let mut cell = w.map.at(AT).unwrap();
+        cell.furniture = None;
+        w.edit_site(AT, cell);
+        w.work(100).unwrap();
+        assert!(w.features.vats.is_none());
+        assert_eq!(w.vessel_content(AT).0.map(|h| h.charges), Some(9));
+    }
+
+    /// What: an older campaign has none of these jobs and saves no new state.
+    /// Why: released saves must replay unchanged.
+    /// How: ask the job menu of a wave-1 world at a vat and a keg.
+    #[test]
+    fn older_campaigns_do_not_change() {
+        for furn in [VAT_EMPTY, "f_wood_keg"] {
+            let mut w = world(furn, Wave::of_release("0.209.0").unwrap());
+            carry(&mut w, "bottle_glass", Some(("brew_vodka", 5)));
+            let offered: Vec<_> = w
+                .work_offers(Worker::Survivor, &Target::Square(AT))
+                .into_iter()
+                .filter(|o| o.job.id.starts_with("vat_") || o.job.id == "keg_drink")
+                .collect();
+            assert!(offered.is_empty());
+            w.work(100).unwrap();
+            let saved = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+            assert!(!saved.contains("\"vats\""));
+        }
+    }
+}
