@@ -144,7 +144,7 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         let after = game
             .world
             .vehicle(id)
-            .filter(|v| (device.mounts)(game, v).contains(&part))
+            .filter(|v| part.is_none() || (device.mounts)(game, v).contains(&part))
             .map_or(before, |v| describe(game, v));
         let [ko, en] = after.map(|row| format!("{}: {}", row.name, row.state));
         session.tell(Message::new(Tone::Good, &ko, &en));
@@ -254,6 +254,8 @@ pub struct VehicleFeedback {
     pub cable: Option<CableFeedback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tank: Option<TankFeedback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignition: Option<crt_core::vehicles::Start>,
 }
 
 impl VehicleFeedback {
@@ -835,6 +837,7 @@ impl Mission<'_> {
             cooler,
             cable,
             tank,
+            ignition: report.ignition.map(|ig| ig.result),
         });
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;

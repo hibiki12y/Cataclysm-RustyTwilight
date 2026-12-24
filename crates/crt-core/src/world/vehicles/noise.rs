@@ -54,6 +54,12 @@ pub struct Backfire {
     second: u64,
 }
 
+impl Backfire {
+    pub(super) fn new(second: u64) -> Self {
+        Self { second }
+    }
+}
+
 /// A loudspeaker that plays. The braces keep it apart from no value at all.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +165,10 @@ impl World<'_> {
     }
 
     /// One sound at a mount of a vehicle on the active map.
+    pub(super) fn sound_mount_at(&mut self, v: &Vehicle, offset: [i16; 2], volume: u8, at: u64) {
+        self.sound_mount(v, offset, volume, at);
+    }
+
     fn sound_mount(&mut self, v: &Vehicle, offset: [i16; 2], volume: u8, at: u64) {
         if volume < AUDIBLE || v.zone != self.active_zone() {
             return;
@@ -364,10 +374,13 @@ impl World<'_> {
     /// Whether an engine or a loudspeaker of the active map needs a look each
     /// second, so that a long wait is cut into seconds.
     pub(in crate::world) fn vehicles_sounding(&self) -> bool {
-        self.in_wave(gates::VEH_NOISE)
+        let noise = self.in_wave(gates::VEH_NOISE);
+        let alarm = self.in_wave(gates::VEH_IGNITION);
+        (noise || alarm)
             && self.vehicles().any(|v| {
                 v.zone == self.active_zone()
-                    && (v.engine_on || v.parts.iter().any(|p| p.systems.noise.is_some()))
+                    && (noise && (v.engine_on || v.parts.iter().any(|p| p.systems.noise.is_some()))
+                        || alarm && v.alarm())
             })
     }
 

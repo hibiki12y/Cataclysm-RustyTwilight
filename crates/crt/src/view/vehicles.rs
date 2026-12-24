@@ -101,7 +101,11 @@ impl Language {
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
-        let engine = if v.engine_on {
+        let engine = if v.locked() {
+            tr("잠김", "Locked")
+        } else if v.alarm() {
+            tr("경보", "ALARM")
+        } else if v.engine_on {
             tr("시동 켬", "Engine on")
         } else {
             tr("시동 끔", "Engine off")
@@ -223,6 +227,21 @@ impl View {
                         arrow(v.facing),
                         v.speed
                     ),
+                    width,
+                ));
+            }
+            if let Some(start) = report.ignition {
+                use crt_core::vehicles::Start;
+                let text = match start {
+                    Start::Started => tr("시동 걸림", "Engine started"),
+                    Start::Partly => tr("일부 엔진만 시동", "Only some engines started"),
+                    Start::NoPower => tr("배터리 부족, 시동 실패", "Battery too weak to start"),
+                    Start::Grinding => tr("엔진이 헛돌아 시동 실패", "Engine grinds, no start"),
+                    Start::Fault => tr("엔진 결함, 시동 실패", "Engine fault, no start"),
+                    Start::Interrupted => tr("시동이 중단됨", "Start interrupted"),
+                };
+                return Some(fit_name(
+                    &format!("{key}{text}   {time}s   {} kJ", v.charge()),
                     width,
                 ));
             }
@@ -491,10 +510,17 @@ impl View {
                             )
                         }),
                     ),
-                    line(tr(
-                        "W/S 가속·후진   A/D 회전   . 관성 주행",
-                        "W/S accelerate/reverse   A/D turn   . coast",
-                    )),
+                    line(if v.locked() {
+                        tr(
+                            "잠김: ' 작업 메뉴에서 점화선을 직결하세요",
+                            "Locked: hotwire it from the work menu (')",
+                        )
+                    } else {
+                        tr(
+                            "W/S 가속·후진   A/D 회전   . 관성 주행",
+                            "W/S accelerate/reverse   A/D turn   . coast",
+                        )
+                    }),
                     line(tr(
                         "5 제동   정차 후에만 차량 작업 가능",
                         "5 brake   Stop before working on the vehicle.",

@@ -201,14 +201,15 @@ fn speed(w: &World<'_>) -> i8 {
     w.vehicle(1).unwrap().speed
 }
 
-/// Drive to two squares per turn and let go: the clock stands at 400.
+/// Drive to two squares per turn and let go: the clock stands at 431 (100 to
+/// board, 131 to start the electric motor, 200 to drive two turns).
 fn rolling(walls: &[Point]) -> World<'static> {
     let mut w = yard(walls);
     act(&mut w, Board);
     act(&mut w, Start);
     drive(&mut w);
     drive(&mut w);
-    assert_eq!((w.elapsed_moves(), speed(&w)), (400, 2));
+    assert_eq!((w.elapsed_moves(), speed(&w)), (431, 2));
     assert_eq!(act(&mut w, Release), 0);
     w
 }
@@ -223,7 +224,7 @@ fn walk_from_the_wheel_to_the_back_and_return() {
         let mut w = yard(&[]);
         assert_eq!(act(&mut w, Board), 100);
         if engine {
-            assert_eq!(act(&mut w, Start), 100);
+            assert_eq!(act(&mut w, Start), 131);
         }
         assert_eq!(act(&mut w, Release), 0);
         assert_eq!(w.boarded_vehicle().is_some(), engine);
@@ -314,12 +315,12 @@ fn a_moving_van_takes_its_rider_along() {
     assert_eq!((speed(&again), coast(&again)), (2, None));
 
     let rows = [
-        (Action::Wait, 500, (350, 171_184), 14, 14, 2),
-        (Action::Wait, 600, (342, 155_552), 16, 16, 2),
-        (Action::Step(West), 850, (326, 100_288), 20, 19, 2),
-        (Action::Step(West), 1100, (302, 136_208), 25, 23, 2),
-        (Action::Step(East), 1350, (286, 944), 29, 28, 2),
-        (Action::Step(East), 1600, (262, 95_680), 33, 33, 1),
+        (Action::Wait, 531, (350, 171_184), 14, 14, 2),
+        (Action::Wait, 631, (342, 155_552), 16, 16, 2),
+        (Action::Step(West), 881, (326, 100_288), 20, 19, 2),
+        (Action::Step(West), 1131, (302, 136_208), 25, 23, 2),
+        (Action::Step(East), 1381, (286, 944), 29, 28, 2),
+        (Action::Step(East), 1631, (262, 95_680), 33, 33, 1),
     ];
     for (action, clock, state, origin, player, shown) in rows {
         w = resume(&w, &[]);

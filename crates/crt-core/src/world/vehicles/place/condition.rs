@@ -17,6 +17,10 @@ pub(in crate::world) struct Draft {
     pub(super) held: Vec<usize>,
     /// Cargo of removed parts, with the square where BN throws it.
     pub(super) spilled: Vec<(Point, u64)>,
+    /// Lock already rolled by `Condition` (`place/notes.rs`).
+    pub(super) locked: Option<bool>,
+    /// Status from `place_vehicles` when `Condition` was not rolled.
+    pub(super) status: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +83,8 @@ impl Draft {
             wear,
             held: vec![],
             spilled: vec![],
+            locked: None,
+            status: None,
         }
     }
 
@@ -139,6 +145,7 @@ pub(in crate::world) struct Condition {
     engine: bool,
     tires: bool,
     alarm: bool,
+    pub locked: bool,
 }
 
 /// BN `rng(a, b)`.
@@ -162,9 +169,11 @@ impl Condition {
             ..Self::default()
         };
         // The lock decides which damage a lightly damaged vehicle can have.
-        if status == -1 {
-            let locked = rng(rolls, 1, 100) <= 67;
-            if one_in(rolls, 6) && locked {
+        if status == 0 {
+            c.locked = true;
+        } else if status == -1 {
+            c.locked = rng(rolls, 1, 100) <= 67;
+            if one_in(rolls, 6) && c.locked {
                 if one_in(rolls, 3) {
                     c.tank = true;
                 } else if one_in(rolls, 2) {
@@ -180,7 +189,7 @@ impl Condition {
             c.engine = rng(rolls, 1, 100) <= 6;
             c.tires = rng(rolls, 1, 100) <= 37;
             // The lock of a disabled vehicle.
-            rng(rolls, 1, 100);
+            c.locked = rng(rolls, 1, 100) <= 34;
             if c.engine {
                 c.fuel += rng(rolls, 3, 12);
             }
