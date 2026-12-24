@@ -752,8 +752,8 @@ mod tests {
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)
                     | UseRule::DeployFurn { .. }
-                    | UseRule::DeployTent(_)
-                    | UseRule::RevealMap(_) => {}
+                    | UseRule::DeployTent(_) => {}
+                    UseRule::RevealMap(rule) => assert!(!rule.terrain.is_empty(), "{id}"),
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }
