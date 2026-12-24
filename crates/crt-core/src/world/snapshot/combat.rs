@@ -9,7 +9,11 @@ use super::super::{
     combat::CombatState, items::snapshot::resolve, ranged::RangedState, ArmorDamage, AttackReport,
     CombatReport, Combatant, World,
 };
-use crate::{gates::COMBAT_LINE_OF_FIRE, random::Random, ZombieKind, MOVES_PER_TURN};
+use crate::{
+    gates::{self, COMBAT_LINE_OF_FIRE},
+    random::Random,
+    ZombieKind, MOVES_PER_TURN,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -423,7 +427,9 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
                     && attack.source == AttackSource::Projectile
                     && attack.trajectory.is_some()
         }
-        (Monster(_), Vehicle(_)) => shot && attack.part.is_none(),
+        (Monster(_), Vehicle(_)) => {
+            attack.part.is_none() && (shot || blow && world.in_wave(gates::COMBAT_MONSTER_VEHICLES))
+        }
         (Resident(_), Resident(_) | Vehicle(_)) | (Player, Vehicle(_)) | (Vehicle(_), _) => false,
     }
 }

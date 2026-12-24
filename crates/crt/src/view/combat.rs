@@ -65,12 +65,16 @@ fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
     line
 }
 
-/// The blows of a resident, and in older campaigns those at a resident, follow
-/// simple rules without an accuracy roll. A resident who can dodge is struck
-/// on a part, so a real roll of 0 against 0 shows its numbers.
+/// The blows of a resident or on a vehicle, and in older campaigns those at a
+/// resident, follow simple rules without an accuracy roll. A resident who can
+/// dodge is struck on a part, so a real roll of 0 against 0 shows its numbers.
 fn unrolled(attack: &AttackReport) -> bool {
     let resident = |who| matches!(who, &Combatant::Resident(_));
-    (resident(&attack.attacker) || resident(&attack.defender) && attack.part.is_none())
+    let vehicle = |who| matches!(who, &Combatant::Vehicle(_));
+    (resident(&attack.attacker)
+        || resident(&attack.defender) && attack.part.is_none()
+        || vehicle(&attack.attacker)
+        || vehicle(&attack.defender))
         && (attack.attack_roll, attack.dodge_roll) == (0, 0)
 }
 

@@ -165,13 +165,59 @@ impl<'a> World<'a> {
         to: Point,
         now: u64,
     ) -> Option<u32> {
-        if self.vehicle_at(to).is_some() {
+        let vehicles = self.monsters_meet_vehicles();
+        let to_veh = self.vehicle_at(to);
+        if to_veh.is_some() && !vehicles {
+            return None;
+        }
+        if vehicles && self.vehicle_wall(from, to) {
             return None;
         }
         let cell = self.map.resident(to)?;
         let gait = self.gait(actor);
         let tile = |flag| has_flag(cell, flag);
         let flag = |id: &str| self.gait_flag(actor, id);
+        if let Some(v) = to_veh {
+            if flag("AQUATIC") && self.mount_has(to, "BOARDABLE") {
+                return None;
+            }
+            let dest = self.vehicle_foothold(&self.map, v, to)?;
+            if self.hazard_fields_enabled() && self.avoids_field(actor, to) {
+                return None;
+            }
+            if gait.flies {
+                return Some(100);
+            }
+            let source = match self.vehicle_at(from) {
+                Some(vf) => self.vehicle_foothold(&self.map, vf, from).unwrap_or(0),
+                None => self.map.at(from)?.move_cost().unwrap_or(0),
+            };
+            let cost = (50 * u32::from(source) + 50 * u32::from(dest)) / 2;
+            return (cost > 0).then_some(cost);
+        }
+        if vehicles && self.vehicle_at(from).is_some() {
+            if cell.move_cost().is_none()
+                || tile("DEEP_WATER") && !gait.submerges && !gait.flies
+                || flag("AQUATIC") && !tile("SWIMMABLE")
+                || flag("SUNDEATH") && self.sunlit(to, now)
+                || self.size_of(actor) < 0 && cell.terrain.flags.contains("SMALL_PASSAGE")
+                || self.shuns(
+                    actor,
+                    to,
+                    actor.attitude(self.player) == MonsterAttitude::Attack,
+                )
+            {
+                return None;
+            }
+            if gait.flies {
+                return Some(100);
+            }
+            let vf = self.vehicle_at(from).expect("checked");
+            let source = self.vehicle_foothold(&self.map, vf, from).unwrap_or(0);
+            let dest = cell.move_cost()?;
+            let cost = (50 * u32::from(source) + 50 * u32::from(dest)) / 2;
+            return (cost > 0).then_some(cost);
+        }
         if !self.map.supported(cell) && !gait.flies {
             return None;
         }
@@ -237,6 +283,11 @@ impl<'a> World<'a> {
             return false;
         };
         let opens = |d: &crate::Definition| d.open.as_deref().map(|id| id != "t_null");
+        if self.monsters_meet_vehicles() && self.vehicle_at(door).is_some() {
+            return self.gait_flag(actor, "CAN_OPEN_DOORS")
+                && self.vehicle_door(door) == Some(false)
+                && !self.vehicle_wall(from, door);
+        }
         self.gait_flag(actor, "CAN_OPEN_DOORS")
             && self.vehicle_at(door).is_none()
             && opens(cell.terrain)
@@ -277,7 +328,10 @@ impl<'a> World<'a> {
     /// The other creature on `p` as a candidate square of the monster.
     fn candidate(&self, index: usize, p: Point, routed: bool, now: u64) -> Choice {
         let actor = &self.zombies[index];
-        if p == self.player || self.npc_at(p).is_some() || self.vehicle_at(p).is_some() {
+        if p == self.player
+            || self.npc_at(p).is_some()
+            || !self.monsters_meet_vehicles() && self.vehicle_at(p).is_some()
+        {
             return Choice::Closed;
         }
         let mut occupied = false;
@@ -619,6 +673,9 @@ impl<'a> World<'a> {
                 return self.zombies[index].spend(MOVES_PER_TURN);
             }
             Step::Walk(p, cost) => {
+                if self.shove_and_step(index, goal, p, now) {
+                    return self.hp > 0;
+                }
                 if !self.zombies[index].spend(cost) {
                     return false;
                 }
@@ -956,6 +1013,14 @@ impl<'a> World<'a> {
     }
 
     pub(in crate::world) fn open_monster_door(&mut self, index: usize, door: Point, now: u64) {
+        if self.monsters_meet_vehicles() && self.vehicle_at(door).is_some() {
+            let from = self.zombies[index].position;
+            if self.use_vehicle_door(from, door, true) {
+                self.refresh_senses();
+                self.monster_sound(index, door, 50, now);
+            }
+            return;
+        }
         if self.map.change_door(door, true) {
             self.refresh_senses();
             self.monster_sound(index, door, 50, now);

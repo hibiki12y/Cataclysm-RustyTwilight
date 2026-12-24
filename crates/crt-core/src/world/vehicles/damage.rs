@@ -309,7 +309,12 @@ impl World<'_> {
     }
 
     /// A cargo part that breaks spills what it holds on its square.
-    fn spill_broken_cargo(&mut self, vehicle: u32, before: &[u16], contact: Option<Contact>) {
+    pub(super) fn spill_broken_cargo(
+        &mut self,
+        vehicle: u32,
+        before: &[u16],
+        contact: Option<Contact>,
+    ) {
         let fleet = self.fleet.as_ref().expect("enabled");
         let v = self.vehicle(vehicle).expect("checked");
         let spilled: Vec<_> = v

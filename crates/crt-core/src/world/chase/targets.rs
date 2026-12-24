@@ -587,6 +587,9 @@ impl World<'_> {
             self.zombies[index].credit = 0;
             return Hunt::Waits;
         };
+        if self.shove_and_step(index, (i32::from(goal.x), i32::from(goal.y)), next, now) {
+            return Hunt::Acted;
+        }
         let actor = &mut self.zombies[index];
         if !actor.spend(cost) {
             return Hunt::Waits;

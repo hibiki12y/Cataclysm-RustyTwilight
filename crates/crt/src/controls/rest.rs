@@ -510,8 +510,23 @@ mod tests {
         game.replay("~1").unwrap();
         let w = &game.mission.world;
         assert_eq!(w.elapsed_moves() - then, u64::from(60 * MOVES_PER_TURN));
-        let bee = w.monsters().iter().find(|m| m.kind.id() == "mon_bee");
-        assert!(bee.map_or(0, |m| m.hp) < hp);
+        // The wasp can also fly past the bicycle to fight the nearby zombie;
+        // either monster-vs-monster fight must leave the full wait uninterrupted.
+        let bee_hurt = w
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_bee")
+            .map_or(true, |m| m.hp < hp);
+        let zombie_hurt = w
+            .monsters()
+            .iter()
+            .any(|m| m.kind.id() == "mon_zombie" && m.hp < 80);
+        let wasp_hurt = w
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_wasp")
+            .is_some_and(|m| m.hp < 100);
+        assert!(bee_hurt || (zombie_hurt && wasp_hurt));
     }
 
     /// A wait of 60 s ignores a pet attacked out of sight, while an attack on

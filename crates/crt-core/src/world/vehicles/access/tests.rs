@@ -94,7 +94,7 @@ fn creatures_on_a_door_or_a_seat_are_refused() {
     );
     assert!(w.boarded_vehicle().is_none());
 
-    // From the seat, the engine does not start while somebody is in the door.
+    // Since monsters may ride vehicles, starting with one in the door works.
     w.zombies.clear();
     for _ in 0..2 {
         assert_eq!(w.apply(Action::Step(North)), Outcome::Moved);
@@ -102,12 +102,6 @@ fn creatures_on_a_door_or_a_seat_are_refused() {
     w.vehicle_action(1, crate::vehicles::VehicleAction::Board)
         .unwrap();
     monster_on(&mut w, DOOR);
-    let refusal = w.vehicle_action(1, crate::vehicles::VehicleAction::Start);
-    assert_eq!(
-        refusal.unwrap_err().to_string(),
-        "someone is standing in the vehicle"
-    );
-    w.zombies.clear();
     w.vehicle_action(1, crate::vehicles::VehicleAction::Start)
         .unwrap();
 }
@@ -295,7 +289,7 @@ fn cover_follows_the_last_part_and_needs_nothing_to_board() {
 }
 
 /// A save with a monster in the door of a vehicle whose engine runs is
-/// refused. Why: the walk that lets it stand there needs a parked one.
+/// accepted once monsters may ride vehicles; sharing the driver's seat stays refused.
 #[test]
 fn a_monster_on_a_running_vehicle_is_refused() {
     let mut w = world(None);
@@ -312,13 +306,17 @@ fn a_monster_on_a_running_vehicle_is_refused() {
     let mut fresh = world(None);
     park(&mut fresh);
     monster_on(&mut fresh, DOOR);
-    let error = fresh
+    fresh
         .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
-        .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("overlaps a monster"),
-        "{error:#}"
-    );
+        .unwrap();
+
+    w.zombies.last_mut().unwrap().position = SEAT;
+    let mut fresh_seat = world(None);
+    park(&mut fresh_seat);
+    monster_on(&mut fresh_seat, SEAT);
+    assert!(fresh_seat
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
 }
 
 /// Without the doors a follower gets the nearest seat also where a monster
