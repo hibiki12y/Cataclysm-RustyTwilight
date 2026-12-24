@@ -383,8 +383,9 @@ fn parked(world: &World<'_>, id: &str) -> Value {
 }
 
 /// A fire of intensity 3 lights the tile above when that is open or burns.
-/// Under a roof the new fire is a newborn and then loses two seconds and gains
-/// one in each second. Open air is in the rain, which adds to its age.
+/// Under a roof with `SM_PARKED_FIELDS` open, the newborn fire on `'W'` burns
+/// the wooden wall fuel in `parked_tick` while rising flames subtract 2s/s
+/// (reaching `-36` after 10s). Open air is in the rain, which adds to its age.
 #[test]
 fn a_great_fire_rises() {
     for (there, rises) in [('O', true), ('W', true), ('.', false)] {
@@ -394,7 +395,7 @@ fn a_great_fire_rises() {
         let above = parked(&world, UPPER);
         assert_eq!(above["intensity"] == 1, rises, "{there} {above}");
         if there == 'W' {
-            assert_eq!(above["age"], -8);
+            assert_eq!(above["age"], -36);
         }
     }
 }

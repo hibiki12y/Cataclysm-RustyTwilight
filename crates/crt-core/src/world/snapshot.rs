@@ -247,6 +247,11 @@ impl WorldSnapshot {
     pub fn active_zone(&self) -> &str {
         &self.active
     }
+
+    /// The rule wave stamped into this snapshot, if any.
+    pub fn wave(&self) -> Option<super::rules::Wave> {
+        self.wave
+    }
     pub fn visited_zones(&self) -> impl Iterator<Item = &str> {
         self.zones.iter().map(|area| area.id.as_str())
     }

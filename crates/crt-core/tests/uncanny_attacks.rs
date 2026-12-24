@@ -28,6 +28,7 @@ fn arena(rows: &[&str], player: Point) -> World<'static> {
     w.enable_needs().unwrap();
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(42).unwrap();
     w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
         .unwrap();
     w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();

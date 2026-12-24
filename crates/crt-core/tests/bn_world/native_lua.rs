@@ -127,7 +127,7 @@ fn oversized_overdeep_and_malformed_state_is_refused() {
     assert!(broken(json!([1])).contains("object"));
     assert!(broken(json!({"": mod_table(vec![])})).contains("mod name"));
     let files = native_column();
-    with_values(&files, json!({"rpg_level": 2}));
+    with_values(&files, json!({"rpg_level": []}));
     assert!(files
         .load()
         .unwrap_err()

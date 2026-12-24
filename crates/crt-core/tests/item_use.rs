@@ -104,21 +104,20 @@ fn unsupported_drugs_are_still_no_food() {
 
 /// Actions without a rule are not offered by the menu and a direct use says
 /// which rule is missing and changes nothing. `ecig` (`consume_drug`) is now
-/// handled by `sm-drugs`.
+/// handled by `sm-drugs`, and `banjo` (`musical_instrument`) by `sm-recreation`.
 #[test]
 fn actions_without_a_rule_are_not_offered() {
     let mut w = game(real(), Wave::CURRENT);
-    for (id, action) in [("laptop", "train_skill"), ("banjo", "musical_instrument")] {
-        let item = give(&mut w, real(), id);
-        let uses = &real().item_definition(id).unwrap().uses;
-        let slot = uses.values().position(|u| u.action == action).unwrap();
-        let listed = w.item_uses();
-        assert!(!listed.iter().any(|u| u.action.action == action), "{id}");
-        let before = saved(&w);
-        let error = w.use_item(item, slot).unwrap_err().to_string();
-        assert!(error.contains(&format!("no rule for {action}")), "{error}");
-        assert_eq!(saved(&w), before, "{id}");
-    }
+    let (id, action) = ("laptop", "train_skill");
+    let item = give(&mut w, real(), id);
+    let uses = &real().item_definition(id).unwrap().uses;
+    let slot = uses.values().position(|u| u.action == action).unwrap();
+    let listed = w.item_uses();
+    assert!(!listed.iter().any(|u| u.action.action == action), "{id}");
+    let before = saved(&w);
+    let error = w.use_item(item, slot).unwrap_err().to_string();
+    assert!(error.contains(&format!("no rule for {action}")), "{error}");
+    assert_eq!(saved(&w), before, "{id}");
 }
 
 /// A small catalog: a floor, a meal, an antibiotic and two items that can

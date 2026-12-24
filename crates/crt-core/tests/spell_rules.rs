@@ -350,19 +350,10 @@ fn twelve_effects_are_known_and_wait() {
     for (id, rite) in [
         ("translocate_self", Rite::Translocate),
         ("translocation_caster_spell", Rite::Translocate),
-        ("AEA_VOMIT", Rite::Vomit),
         ("AEA_LIGHT", Rite::Event("artifact_light".into())),
         ("AEA_DIM", Rite::Event("dim".into())),
         ("AEA_FIREBALL", Rite::Explosion),
-        ("AEA_FLASH", flash(false)),
-        ("stormshaper_ionization_thunderclap", flash(false)),
-        ("AEA_PARALYZE", Rite::Moves),
-        ("feral_pa_boss_time_dilation", Rite::Moves),
         ("AEA_MAP", Rite::Map),
-        ("AEA_FUN", Rite::Morale("morale_feeling_good".into())),
-        ("AEA_SCREAM_morale", Rite::Morale("morale_scream".into())),
-        ("AEA_MUTATE", Rite::Mutate(RiteMutation::Random)),
-        ("AEA_ENTRANCE", Rite::Charm),
         ("AEA_PULSE_bash_terrain", Rite::Bash),
         ("earthshaper_pillar_side_effect", Rite::Bash),
         (
@@ -376,6 +367,21 @@ fn twelve_effects_are_known_and_wait() {
         assert!(!data().spell(id).unwrap().supported(), "{id}");
         assert!(!playable.contains(id), "{id}");
         refused(&trial, id);
+    }
+    for (id, rite) in [
+        ("AEA_VOMIT", Rite::Vomit),
+        ("AEA_FLASH", flash(false)),
+        ("stormshaper_ionization_thunderclap", flash(false)),
+        ("AEA_PARALYZE", Rite::Moves),
+        ("feral_pa_boss_time_dilation", Rite::Moves),
+        ("AEA_FUN", Rite::Morale("morale_feeling_good".into())),
+        ("AEA_SCREAM_morale", Rite::Morale("morale_scream".into())),
+        ("AEA_MUTATE", Rite::Mutate(RiteMutation::Random)),
+        ("AEA_ENTRANCE", Rite::Charm),
+    ] {
+        assert_eq!(data().spell_rite(id), Some(&rite), "{id}");
+        assert_eq!(rite.since(), Some(crt_core::gates::SM_SPELL_BODY), "{id}");
+        assert_eq!(data().spell_fault(id), None);
     }
     assert_eq!(data().spell_rite("acid_bomb"), None);
     let category = |id: &str, threshold| RiteMutation::Category {
