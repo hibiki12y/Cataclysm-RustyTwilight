@@ -435,7 +435,8 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
             });
         if !valid_link {
             a.stop_remote();
-            if v.speed == 0 && a.mode == AutopilotMode::Off {
+            if a.mode == AutopilotMode::Off {
+                v.speed = 0;
                 v.engine_on = false;
             }
             finish(world, v, a);
@@ -446,7 +447,8 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
                 if let Some((holder, level)) = world.power(item) {
                     if level == 0 || !world.drain(holder, 1) {
                         a.stop_remote();
-                        if v.speed == 0 && a.mode == AutopilotMode::Off {
+                        if a.mode == AutopilotMode::Off {
+                            v.speed = 0;
                             v.engine_on = false;
                         }
                     }
@@ -557,7 +559,9 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
                 stop_for_obstacle(world, id, v, second);
                 return false;
             }
-            if report.collision || report.edge.is_some() || !v.engine_on {
+            let mine = next.wheel_hit().is_some();
+            next.clear_wheel_hit();
+            if report.collision || report.edge.is_some() || !v.engine_on || mine {
                 v.stop_autopilot_if_active();
                 v.speed = 0;
                 if report.collision || report.edge.is_some() {
@@ -616,6 +620,15 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
         v.clear_cruise();
         *world.vehicle_mut(id) = v;
         return false;
+    }
+    let mine = next.wheel_hit().is_some();
+    next.clear_wheel_hit();
+    if report.collision || report.edge.is_some() || !v.engine_on || mine {
+        v.clear_cruise();
+        v.speed = 0;
+        if report.collision || report.edge.is_some() {
+            v.engine_on = false;
+        }
     }
     next.commit_ride(v);
     *world = next;
@@ -843,7 +856,8 @@ impl World<'_> {
             return Ok(());
         };
         a.stop_remote();
-        if v.speed == 0 && a.mode == AutopilotMode::Off {
+        if a.mode == AutopilotMode::Off {
+            v.speed = 0;
             v.engine_on = false;
         }
         a.normalize();

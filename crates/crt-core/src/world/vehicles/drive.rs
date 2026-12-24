@@ -91,6 +91,10 @@ pub(super) enum Push {
         steer: i8,
         speed: i8,
     },
+    /// Remote braking with nobody aboard: slows by 2 squares without extra fuel or moving the player.
+    RemoteBrake {
+        squares: u8,
+    },
 }
 
 impl World<'_> {
@@ -264,21 +268,19 @@ impl World<'_> {
                     "vehicle stationary"
                 );
                 v.clear_cruise();
-                let push = if remote {
-                    Push::Coast {
-                        squares: v.speed.unsigned_abs().saturating_sub(2),
-                    }
-                } else {
-                    Push::Brake
-                };
                 if remote {
-                    v.speed = v.speed.signum() * (v.speed.abs() - 2).max(0);
-                    turns = 1;
-                    if v.speed != 0 {
+                    let next_speed = v.speed.signum() * (v.speed.abs() - 2).max(0);
+                    if next_speed == 0 {
+                        v.speed = 0;
+                        turns = 1;
+                    } else {
+                        let push = Push::RemoteBrake {
+                            squares: next_speed.unsigned_abs(),
+                        };
                         turns = next.drive(&mut v, &data, push, &mut report, route)?;
                     }
                 } else {
-                    turns = next.drive(&mut v, &data, push, &mut report, route)?;
+                    turns = next.drive(&mut v, &data, Push::Brake, &mut report, route)?;
                 }
             }
             Drive { steer, throttle } => {
@@ -431,9 +433,9 @@ impl World<'_> {
         let (steer, throttle) = match push {
             Push::Pedals { steer, throttle } => (steer, throttle),
             Push::Cruise { steer, .. } | Push::Autopilot { steer, .. } => (steer, 0),
-            Push::Brake | Push::Coast { .. } => (0, 0),
+            Push::Brake | Push::Coast { .. } | Push::RemoteBrake { .. } => (0, 0),
         };
-        let unattended = matches!(push, Push::Autopilot { .. });
+        let unattended = matches!(push, Push::Autopilot { .. } | Push::RemoteBrake { .. });
         let powered_move = matches!(
             push,
             Push::Pedals { .. } | Push::Cruise { .. } | Push::Autopilot { .. }
@@ -452,7 +454,7 @@ impl World<'_> {
         let speed = match push {
             // Service brakes remove two squares per turn, without driving
             // the motor. A fast vehicle still has a stopping distance.
-            Push::Brake => v.speed.signum() * (v.speed.abs() - 2).max(0),
+            Push::Brake | Push::RemoteBrake { .. } => v.speed.signum() * (v.speed.abs() - 2).max(0),
             Push::Pedals { .. } => (v.speed + throttle).clamp(-limit.min(2), limit),
             Push::Cruise { speed, .. } | Push::Autopilot { speed, .. } => {
                 speed.clamp(-limit.min(2), limit)
@@ -482,7 +484,9 @@ impl World<'_> {
             steer == 0 || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
             "steering unavailable"
         );
-        self.hold_crew(true);
+        if !unattended {
+            self.hold_crew(true);
+        }
         // BN releases UNMOUNT_ON_MOVE parts before the first rotation
         // or step. A failed action discards both the drop and the drive.
         report.produced.extend(self.shed_vehicle_cables(v.id));
@@ -519,7 +523,7 @@ impl World<'_> {
         }
         let direction = FACINGS[(heading + if speed < 0 { 4 } else { 0 }) % 8];
         let squares = match push {
-            Push::Coast { squares } => squares,
+            Push::Coast { squares } | Push::RemoteBrake { squares } => squares,
             _ => speed.unsigned_abs(),
         };
         for _ in 0..squares {
@@ -649,15 +653,19 @@ impl World<'_> {
             v.speed = 0;
         }
         systems.arrive(self, v, &mut Ride { data, report })?;
-        self.hold_crew(false);
+        if !unattended {
+            self.hold_crew(false);
+        }
         Ok(turns)
     }
 
     /// A drive moves a copy of the vehicle. Put that copy and its riders into
     /// the world before an event that asks what stands on a square.
     pub(super) fn settle_drive(&mut self, v: &Vehicle, data: &VehicleCatalog) -> Result<()> {
-        self.player = self.crew_square(v, data).context("lost driver's seat")?;
-        self.move_passengers(v);
+        if self.boarded_vehicle().map(|b| b.id) == Some(v.id) {
+            self.player = self.crew_square(v, data).context("lost driver's seat")?;
+            self.move_passengers(v);
+        }
         *self.vehicle_mut(v.id) = v.clone();
         self.refresh_vehicle_sight();
         Ok(())

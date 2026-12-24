@@ -332,8 +332,102 @@ fn remote_control_drives_from_outside_and_drains_controller() {
     assert_eq!(w.remote_controller_item(), Some(ctrl));
     w.advance_time(1100).unwrap();
     assert_eq!(w.battery(cell).unwrap().charges, 99);
+    // Stopping remote while moving leaves a saveable stopped vehicle.
+    // Already at speed 1; 2 more Drives reach speed 3.
+    w.vehicle_action(
+        auto,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    w.vehicle_action(
+        auto,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(w.vehicle(auto).unwrap().speed, 3);
+    // Remote Brake from speed 3 slows by 2 without moving player or failing.
+    w.vehicle_action(auto, VehicleAction::Brake).unwrap();
+    assert_eq!(w.vehicle(auto).unwrap().speed, 1);
+    assert_eq!(w.player(), player_at);
+    // Dropping remote while still moving stops speed and engine cleanly.
     w.stop_remote_control(auto).unwrap();
-    assert!(!w.vehicle_remote_controlled(auto));
+    assert_eq!(w.vehicle(auto).unwrap().speed, 0);
+    assert!(!w.vehicle(auto).unwrap().engine_on);
+    reload(&w, &setup);
+}
+
+/// What: a cruise-controlled car that hits a wall clears cruise and stops, and
+/// a remote car hitting a monster keeps the operator outside with no stale
+/// wheel hit. Why: review #130 findings 2 & 3. How: drive into a wall on
+/// cruise, and drive a remote car into a zombie then save/reload.
+#[test]
+fn collisions_stop_cruise_and_never_teleport_remote_operator() {
+    // 1) Cruise hitting a wall clears cruise and stops.
+    let mut rows = vec![".".repeat(80); 80];
+    rows[10].replace_range(16..17, "#");
+    let wall_setup = Setup {
+        rows,
+        player: Point { x: 10, y: 10 },
+        ..Setup::default()
+    };
+    let mut w = wall_setup.build();
+    let id = w
+        .spawn_vehicle("t_auto_car", Point { x: 11, y: 10 }, Direction::East, 100)
+        .unwrap();
+    w.vehicle_action(id, VehicleAction::Board).unwrap();
+    w.vehicle_action(id, VehicleAction::Start).unwrap();
+    w.set_vehicle_cruise(id, Some(2)).unwrap();
+    w.advance_time(500).unwrap();
+    assert_eq!(w.vehicle_cruise(id), None);
+    assert_eq!(w.vehicle(id).unwrap().speed, 0);
+    assert!(!w.vehicle(id).unwrap().engine_on);
+    reload(&w, &wall_setup);
+
+    // 2) Remote car hitting a monster leaves operator outside and saveable.
+    let setup = Setup {
+        player: Point { x: 10, y: 16 },
+        ..Setup::default()
+    };
+    let build_combat = || {
+        let mut w = setup.build();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(7).unwrap();
+        w.spawn_monster(Point { x: 12, y: 15 }, "mon_zombie")
+            .unwrap();
+        w
+    };
+    let mut w = build_combat();
+    let id = w
+        .spawn_vehicle("t_auto_car", Point { x: 10, y: 15 }, Direction::East, 100)
+        .unwrap();
+    let (ctrl, _) = give_remote(&mut w, id);
+    for _ in 0..5 {
+        w.apply(crt_core::Action::Step(Direction::South));
+    }
+    let player_at = w.player();
+    w.start_remote_control(id, ctrl).unwrap();
+    w.vehicle_action(
+        id,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(w.player(), player_at);
+    assert_eq!(w.wheel_hit(), None);
+    let mut next = build_combat();
+    let text = save(&w).to_string();
+    next.restore_snapshot(&serde_json::from_str(&text).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(save(&next), save(&w));
 }
 
 /// What: restore accepts an unattended running engine only while autopilot or
