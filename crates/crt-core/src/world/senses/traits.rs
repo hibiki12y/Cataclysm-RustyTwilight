@@ -121,6 +121,12 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn own_scent(&self) -> Scent {
+        if self.scent_masked() {
+            return Scent {
+                strength: 0,
+                ..Scent::default()
+            };
+        }
         if !self.keen_senses() {
             return Scent::default();
         }

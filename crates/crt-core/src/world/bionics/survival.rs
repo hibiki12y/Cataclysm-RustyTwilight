@@ -107,7 +107,10 @@ impl World<'_> {
 
     /// Whether the player can run the device once.
     pub fn bionic_runs(&self, b: &Bionic) -> bool {
-        self.survival_implants() && added_kind(&b.id) == Some(Kind::Once) && self.has_bionic(&b.id)
+        (self.survival_implants()
+            && added_kind(&b.id) == Some(Kind::Once)
+            && self.has_bionic(&b.id))
+            || self.bionic_sense_runs(b)
     }
 
     /// BN removes a canceled trait at the operation and never gives it back.

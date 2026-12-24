@@ -99,6 +99,7 @@ impl Bionics {
             let b = data.bionic(id).context("unknown bionic")?;
             ensure!(
                 (test_module(b)
+                    || senses::supported_in_wave(&b.id, wave)
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -143,6 +144,7 @@ impl Bionics {
             active.iter().all(|id| installed.contains_key(id)
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
+                    || senses::switch_in_wave(&b.id, wave)
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -365,6 +367,7 @@ impl<'a> World<'a> {
     }
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
+            || (self.sense_implants() && senses::is_switch(&b.id))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
@@ -417,6 +420,7 @@ impl<'a> World<'a> {
             if let Some(d) = &mut state.devices {
                 d.switch(b, true);
             }
+            self.mutual_ear_toggle(id);
         } else {
             ensure!(state.active.contains(id), "inactive bionic");
             #[cfg(feature = "lua")]

@@ -57,7 +57,8 @@ fn damage(
 impl World<'_> {
     /// The protection of everything that is worn.
     pub fn hearing_protection(&self) -> HearingProtection {
-        self.worn_armor_ids()
+        let mut worn = self
+            .worn_armor_ids()
             .filter_map(|id| self.instance(id))
             .filter_map(|it| self.item_definition(it.kind)?.hearing)
             .fold(HearingProtection::default(), |sum, (passive, active)| {
@@ -65,7 +66,11 @@ impl World<'_> {
                     passive: sum.passive.saturating_add(passive),
                     active: sum.active.saturating_add(active),
                 }
-            })
+            });
+        if self.earplugs_active() {
+            worn.active = u8::MAX;
+        }
+        worn
     }
 
     /// Whether the survivor hears nothing at all.

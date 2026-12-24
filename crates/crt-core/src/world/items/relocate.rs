@@ -132,6 +132,17 @@ impl World<'_> {
         }
     }
 
+    /// Move one ground item preserving its exact id, count and contents
+    /// without merging or dropping (used by `bio_magnet`).
+    pub(in crate::world) fn shift_ground_item(&mut self, id: u64, to: Point) {
+        let batch = self.items.isolate(id);
+        let (kind, count) = (batch.kind, batch.count.into());
+        let from = batch.position.replace(to).expect("item on the ground");
+        self.items.remove_ground(from, kind, count);
+        self.items.add_ground(to, kind, count);
+        self.invalidate_visibility();
+    }
+
     fn move_on_ground(&mut self, id: u64, to: Point) -> Option<u64> {
         let batch = self.items.isolate(id);
         let (kind, count) = (batch.kind, batch.count.into());

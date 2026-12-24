@@ -38,7 +38,7 @@ const KEEN_TRAIL: u8 = 255;
 /// A monster does not follow a scent that is this strong where it stands. BN
 /// doubles it for a keen nose.
 const TOO_STRONG: u16 = 200;
-const VIEW: u16 = 60;
+pub(in crate::world) const VIEW: u16 = 60;
 // flashlight_on emits LIGHT_300 and draws 10000 mW. The supplied
 // light battery holds 100 kJ. One charge powers a 10 W lamp for 100 s.
 const LAMP: u16 = 300;
@@ -180,7 +180,11 @@ impl Senses {
         let width = u32::from(map.width());
         self.scent_at = now;
         let (life, strength) = (self.trail_life, self.own_scent.strength);
-        self.here.trail.retain(|_, at| age(now, *at) < life);
+        if strength == 0 {
+            self.here.trail.clear();
+        } else {
+            self.here.trail.retain(|_, at| age(now, *at) < life);
+        }
         let trail = self.here.trail.iter().map(|(&i, &at)| {
             (
                 Point {
