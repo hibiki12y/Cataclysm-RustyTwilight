@@ -313,6 +313,9 @@ impl Language {
                 ('.', tr("정비", "Maintain")),
                 ('l', tr("목록으로", "Back")),
             ],
+            Mode::Carried | Mode::Nearby if game.menu.letter.is_some() => {
+                vec![('.', tr("취소", "Cancel"))]
+            }
             Mode::Carried if game.menu.gun_mods => vec![
                 ('w', tr("이전 부착물", "Previous mod")),
                 ('s', tr("다음 부착물", "Next mod")),
@@ -350,6 +353,12 @@ impl Language {
                     actions.push(('f', tr("따르기", "Pour")));
                 }
                 actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
+                if world.item_letters_enabled() {
+                    if carried && !mission.phase.finished() {
+                        actions.push(('=', tr("글자 지정", "Set letter")));
+                    }
+                    actions.push(('\'', tr("글자로 이동", "Go to letter")));
+                }
                 if carried && world.ranged_enabled() {
                     actions.push(('@', tr("던지기", "Throw")));
                 }

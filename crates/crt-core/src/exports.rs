@@ -261,6 +261,8 @@ pub use crate::world::GunCondition;
 pub use crate::world::GunEvent;
 pub use crate::world::GunFailure;
 pub use crate::world::GunModDamage;
+pub use crate::world::GearDenial;
+pub use crate::world::item_letter_allowed;
 pub use crate::world::GunModFailure;
 pub use crate::world::GunModKit;
 pub use crate::world::GunModOdds;

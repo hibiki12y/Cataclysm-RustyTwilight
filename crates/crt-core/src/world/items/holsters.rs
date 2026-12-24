@@ -12,9 +12,10 @@ use std::{
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
+use super::gear_denial::GearDenial;
 use crate::{
     world::{gates, World},
-    Item,
+    ItemInstance, Outcome, Side,
 };
 
 /// BN `INVENTORY_HANDLING_PENALTY` when drawing from an unworn holster.
@@ -298,240 +299,323 @@ impl<'a> World<'a> {
     /// Check whether `item` fits into `holster` under BN's volume, weight,
     /// active, skill, and flag rules.
     pub fn can_holster(&self, holster: u64, item: u64) -> bool {
-        if !self.in_wave(gates::ITEMS_HOLSTERS) || holster == item {
-            return false;
+        self.holster_fit(holster, item).is_ok()
+    }
+
+    /// BN `holster_actor::store`: why `item` cannot go into `holster`.
+    pub fn holster_fit(&self, holster: u64, item: u64) -> Result<(), GearDenial> {
+        if !self.in_wave(gates::ITEMS_HOLSTERS) {
+            return Err(GearDenial::Closed);
         }
-        let Some(spec) = self.holster_spec(holster) else {
-            return false;
-        };
+        if holster == item {
+            return Err(GearDenial::WrongKind);
+        }
+        let spec = self.holster_spec(holster).ok_or(GearDenial::NotHolster)?;
         if self.items.nested.children(holster).len() >= spec.multi {
-            return false;
+            return Err(GearDenial::Full);
         }
-        let Some(inst) = self.instance(item) else {
-            return false;
-        };
-        let Some(def) = self.item_definition(inst.kind) else {
-            return false;
-        };
+        let inst = self.instance(item).ok_or(GearDenial::Gone)?;
+        let def = self.item_definition(inst.kind).ok_or(GearDenial::Gone)?;
+        let (weight, volume) = self.dimensions(inst);
+        let volume = i64::try_from(volume).unwrap_or(i64::MAX);
+        let weight = i64::try_from(weight).unwrap_or(i64::MAX);
+        if volume > spec.max_volume_ml {
+            return Err(GearDenial::TooBig);
+        }
+        if volume < spec.min_volume_ml {
+            return Err(GearDenial::TooSmall);
+        }
+        if spec.max_weight_mg > 0 && weight > spec.max_weight_mg {
+            return Err(GearDenial::TooHeavy);
+        }
         let active = self.item_state(item).is_some_and(|s| s.running.is_some());
+        if active {
+            return Err(GearDenial::Active);
+        }
         let skill = self
             .map
             .catalog()
             .gun_stats(inst.kind)
             .map(|g| g.skill.as_str());
-        spec.fits(def.volume_ml, def.weight_mg, active, skill, &def.flags)
+        if !spec.fits(volume, weight, active, skill, &def.flags) {
+            return Err(GearDenial::WrongKind);
+        }
+        Ok(())
     }
 
-    /// Put carried `item` into carried/worn `holster`, charging `draw_cost`.
-    pub fn holster_item(&mut self, holster: u64, item: u64) -> Result<u32> {
-        ensure!(
-            self.in_wave(gates::ITEMS_HOLSTERS),
-            "holsters require their rule wave"
-        );
-        ensure!(self.hp > 0, "only the living use holsters");
-        ensure!(
-            self.weapon_instance() != Some(holster),
-            "unwield holster before using it"
-        );
-        let h_inst = self.instance(holster).context("no such holster")?;
-        ensure!(h_inst.position.is_none(), "pick the holster up first");
-        let i_inst = self.instance(item).context("no such item")?;
-        ensure!(i_inst.position.is_none(), "pick the item up first");
-        ensure!(
-            !self.items.worn.ids().any(|worn| worn == item),
-            "take off the item before holstering it"
-        );
-        ensure!(i_inst.count == 1, "holster one item at a time");
-        let spec = self
-            .holster_spec(holster)
-            .context("item is not a holster")?;
-        ensure!(
-            self.items.nested.children(holster).len() < spec.multi,
-            "holster is full"
-        );
-        ensure!(self.can_holster(holster, item), "item does not fit holster");
-        let base_cost = if self.items.equipped(holster) {
-            spec.draw_cost
-        } else {
-            UNWORN_DRAW_COST
-        };
+    /// The holster or bandolier must be in the bag or on the body.
+    fn gear_host(&self, host: u64) -> Result<ItemInstance, GearDenial> {
+        if !self.in_wave(gates::ITEMS_HOLSTERS) {
+            return Err(GearDenial::Closed);
+        }
+        if self.hp == 0 {
+            return Err(GearDenial::Dead);
+        }
+        if self.weapon_instance() == Some(host) {
+            return Err(GearDenial::Wielded);
+        }
+        let inst = self.instance(host).ok_or(GearDenial::Gone)?;
+        if inst.position.is_some() {
+            return Err(GearDenial::NotCarried);
+        }
+        Ok(inst)
+    }
 
+    /// BN `Character::item_handling_cost` with a base of its own.
+    fn gear_handling(&self, it: ItemInstance, base: u32, penalties: bool) -> u32 {
+        let (weight, volume) = self.dimensions(it);
+        let left = self.hand_encumbrance(Side::Left);
+        let right = self.hand_encumbrance(Side::Right);
+        let mut moves = base;
+        if penalties {
+            moves += (volume / 20).min(200) as u32;
+            if self.grabbed() {
+                moves *= 2;
+            }
+        }
+        moves += if self.needs_two_hands(it, weight) {
+            left + right
+        } else {
+            left.min(right)
+        };
+        moves.min(400)
+    }
+
+    /// The skill with the thing makes BN's draw and store faster.
+    fn gear_practised(&self, it: ItemInstance, moves: u32) -> u32 {
+        let skill = match self.map.catalog().gun_stats(it.kind) {
+            Some(gun) => Some(gun.skill.clone()),
+            None => self.item_definition(it.kind).and_then(|def| {
+                let skill = if def.flags.contains("UNARMED_WEAPON") {
+                    "unarmed"
+                } else if def.bashing <= 0 && def.cutting <= 0 {
+                    return None;
+                } else if def.bashing >= def.cutting {
+                    "bashing"
+                } else if def.flags.contains("SPEAR") || def.flags.contains("STAB") {
+                    "stabbing"
+                } else {
+                    "cutting"
+                };
+                Some(skill.to_owned())
+            }),
+        };
+        let level = skill.map_or(0, |id| u32::from(self.skill(&id)));
+        moves * 10 / (level + 10)
+    }
+
+    /// Put carried or wielded `item` into the carried or worn `holster`.
+    /// Returns BN's move cost.
+    pub fn holster_item(&mut self, holster: u64, item: u64) -> Result<u32> {
+        self.gear_host(holster)?;
+        let inst = self.instance(item).ok_or(GearDenial::Gone)?;
+        if inst.position.is_some() {
+            return Err(GearDenial::NotCarried.into());
+        }
+        if self.items.worn.ids().any(|worn| worn == item) {
+            return Err(GearDenial::Worn.into());
+        }
+        self.holster_fit(holster, item)?;
+        let spec = self.holster_spec(holster).ok_or(GearDenial::NotHolster)?;
+        let moves = self.gear_practised(inst, self.gear_handling(inst, spec.draw_cost, false));
         let mut next = self.clone();
-        let cost = next.elapsed_cost(base_cost);
+        let cost = next.elapsed_cost(moves);
+        #[cfg(feature = "lua")]
+        let wielded = next.weapon_instance() == Some(item);
         next.nest(item, holster);
+        #[cfg(feature = "lua")]
+        if wielded {
+            next.lua_on_unwield(item);
+        }
         if cost > 0 {
             next.work(cost)?;
         }
         *self = next;
-        Ok(base_cost)
+        Ok(moves)
     }
 
-    /// Draw `item` out of `holster` back into inventory. Charges `draw_cost`
-    /// when `holster` is worn, or `UNWORN_DRAW_COST` (100) otherwise.
+    /// BN `character_funcs::try_wield_contents`: draw `item` out of `holster`
+    /// into the hands. The weapon that was there goes to the bag first.
+    /// Returns BN's move cost.
     pub fn draw_holstered(&mut self, holster: u64, item: u64) -> Result<u32> {
-        ensure!(
-            self.in_wave(gates::ITEMS_HOLSTERS),
-            "holsters require their rule wave"
-        );
-        ensure!(self.hp > 0, "only the living use holsters");
-        ensure!(
-            self.weapon_instance() != Some(holster),
-            "unwield holster before using it"
-        );
-        let h_inst = self.instance(holster).context("no such holster")?;
-        ensure!(h_inst.position.is_none(), "pick the holster up first");
-        ensure!(
-            self.items.nested.parent(item) == Some(holster),
-            "item is not in that holster"
-        );
-        let spec = self
-            .holster_spec(holster)
-            .context("item is not a holster")?;
-        let base_cost = if self.items.equipped(holster) {
-            spec.draw_cost
-        } else {
-            UNWORN_DRAW_COST
-        };
+        self.gear_host(holster)?;
+        if self.items.nested.parent(item) != Some(holster) {
+            return Err(GearDenial::Gone.into());
+        }
+        let spec = self.holster_spec(holster).ok_or(GearDenial::NotHolster)?;
+        let worn = self.items.equipped(holster);
+        let old = self.weapon_instance().and_then(|id| self.instance(id));
+        if old.is_some() && (self.implant_weapon().is_some() || self.mech_weapon().is_some()) {
+            return Err(GearDenial::CannotUnwield.into());
+        }
+        let mut moves = old.map_or(0, |old| self.handling_moves(old));
 
         let mut next = self.clone();
+        if let Some(old) = old {
+            next.items.equip_weapon(None);
+            #[cfg(feature = "lua")]
+            next.lua_on_unwield(old.id);
+            let _ = old;
+        }
         let batch = next.items.nested.remove(item);
         let count = u32::from(batch.count);
         let kind = batch.kind;
         next.items.batches.insert(item, batch);
         next.items.quantities.entry(kind).or_default().carried += count;
-        let cost = next.elapsed_cost(base_cost);
+        let inst = next.instance(item).ok_or(GearDenial::Gone)?;
+        let (base, penalties) = if worn {
+            (spec.draw_cost, false)
+        } else {
+            (UNWORN_DRAW_COST, true)
+        };
+        moves += self.gear_practised(inst, self.gear_handling(inst, base, penalties));
+        if next.weapon_stats(kind).is_some() {
+            match next.gear_change(item) {
+                Outcome::Wielded(_) => {
+                    next.toggle_instance(item);
+                }
+                Outcome::NoStorage => return Err(GearDenial::NoRoom.into()),
+                _ => return Err(GearDenial::HandsBusy.into()),
+            }
+        }
+        let cost = next.elapsed_cost(moves);
         if cost > 0 {
             next.work(cost)?;
         }
         *self = next;
-        Ok(base_cost)
+        Ok(moves)
     }
 
-    /// Store up to `qty` rounds of matching `ammo` into `bandolier`.
-    pub fn load_bandolier(&mut self, bandolier: u64, ammo: u64, qty: u16) -> Result<u32> {
-        ensure!(
-            self.in_wave(gates::ITEMS_HOLSTERS),
-            "bandoliers require their rule wave"
-        );
-        ensure!(self.hp > 0 && qty > 0, "invalid bandolier load");
-        ensure!(
-            self.weapon_instance() != Some(bandolier),
-            "unwield bandolier before using it"
-        );
-        let b_inst = self.instance(bandolier).context("no such bandolier")?;
-        ensure!(b_inst.position.is_none(), "pick the bandolier up first");
-        let a_inst = self.instance(ammo).context("no such ammo")?;
-        ensure!(a_inst.position.is_none(), "pick the ammo up first");
-        ensure!(!self.items.equipped(ammo), "unequip ammo before storing it");
+    /// The rounds that the bandolier holds, and the pack that holds them.
+    pub fn bandolier_load(&self, bandolier: u64) -> Option<(u64, u32)> {
+        let packs = self.items.nested.children(bandolier);
+        let first = *packs.first()?;
+        let rounds = packs.iter().map(|&id| self.item_units_loose(id)).sum();
+        Some((first, rounds))
+    }
+
+    fn item_units_loose(&self, id: u64) -> u32 {
+        let Some(batch) = self.items.nested.get(id) else {
+            return 0;
+        };
+        self.pack_charges_for(batch.instance(id, false))
+            .map_or(u32::from(batch.count), u32::from)
+    }
+
+    /// BN `bandolier_actor::can_store`, with the number of rounds that fit.
+    pub fn bandolier_room(&self, bandolier: u64, ammo: u64) -> Result<u32, GearDenial> {
+        self.gear_host(bandolier)?;
         let spec = self
             .bandolier_spec(bandolier)
-            .context("item is not a bandolier")?;
-        let ammo_stats = self
+            .ok_or(GearDenial::NotBandolier)?;
+        let inst = self.instance(ammo).ok_or(GearDenial::Gone)?;
+        if inst.position.is_some() {
+            return Err(GearDenial::NotCarried);
+        }
+        if self.items.equipped(ammo) {
+            return Err(GearDenial::Worn);
+        }
+        let stats = self
             .map
             .catalog()
-            .ammo_stats(a_inst.kind)
-            .context("item is not ammunition")?;
-        ensure!(
-            spec.accepts_ammo(&ammo_stats.ammo_type),
-            "ammo does not fit bandolier"
-        );
-
-        let existing_children: Vec<u64> = self.items.nested.children(bandolier).to_vec();
-        let existing_count: u32 = existing_children
-            .iter()
-            .filter_map(|&cid| self.items.nested.get(cid))
-            .map(|b| u32::from(b.count))
-            .sum();
-        if let Some(&first_cid) = existing_children.first() {
-            let b = self.items.nested.get(first_cid).expect("child");
-            ensure!(
-                b.kind == a_inst.kind,
-                "bandolier already holds different ammo"
-            );
+            .ammo_stats(inst.kind)
+            .ok_or(GearDenial::WrongAmmo)?;
+        if !spec.accepts_ammo(&stats.ammo_type) {
+            return Err(GearDenial::WrongAmmo);
         }
-        let room = spec
-            .capacity
-            .saturating_sub(existing_count)
-            .min(u32::from(u16::MAX).saturating_sub(existing_count));
-        ensure!(room > 0, "bandolier is full");
-        let take = u32::from(qty).min(u32::from(a_inst.count)).min(room) as u16;
-        ensure!(take > 0, "no rounds to store");
-        let base_cost = if self.items.equipped(bandolier) {
-            spec.draw_cost
-        } else {
-            UNWORN_DRAW_COST
+        let stored = match self.bandolier_load(bandolier) {
+            Some((pack, rounds)) => {
+                let held = self.items.nested.get(pack).ok_or(GearDenial::Gone)?;
+                let (_, loose) = self.items.batch(ammo).ok_or(GearDenial::Gone)?;
+                if held.kind != inst.kind
+                    || held.damage != loose.damage
+                    || !self.items.native.same(pack, ammo)
+                {
+                    return Err(GearDenial::DifferentAmmo);
+                }
+                rounds
+            }
+            None => 0,
         };
-
-        let mut next = self.clone();
-        let ammo_kind = a_inst.kind;
-        for _ in 0..take {
-            // `snapshot.rs` requires every nested batch to have `units() == 1`.
-            let (first, batch) = next.items.batch(ammo).expect("ammo");
-            let avail = batch.count;
-            let one_id = if avail == 1 {
-                first
-            } else {
-                let id = next
-                    .items
-                    .last_id
-                    .checked_add(1)
-                    .context("item id overflow")?;
-                next.items.last_id = id;
-                let mut moved = batch;
-                moved.count = 1;
-                next.items.native.divide(first, id);
-                next.items.batches.get_mut(&first).expect("ammo").count -= 1;
-                next.items.batches.insert(id, moved);
-                id
-            };
-            let _ = ammo_kind;
-            next.nest(one_id, bandolier);
+        match spec.capacity.saturating_sub(stored) {
+            0 => Err(GearDenial::Full),
+            room => Ok(room.min(self.item_units(ammo)).min(u32::from(u16::MAX) - stored)),
         }
-        let cost = next.elapsed_cost(base_cost);
-        if cost > 0 {
-            next.work(cost)?;
-        }
-        *self = next;
-        Ok(base_cost)
     }
 
-    /// Unload stored ammo from `bandolier` back into inventory.
-    pub fn unload_bandolier(&mut self, bandolier: u64) -> Result<u32> {
-        ensure!(
-            self.in_wave(gates::ITEMS_HOLSTERS),
-            "bandoliers require their rule wave"
-        );
-        ensure!(self.hp > 0, "only the living use bandoliers");
-        ensure!(
-            self.weapon_instance() != Some(bandolier),
-            "unwield bandolier before using it"
-        );
-        let b_inst = self.instance(bandolier).context("no such bandolier")?;
-        ensure!(b_inst.position.is_none(), "pick the bandolier up first");
-        let children: Vec<u64> = self.items.nested.children(bandolier).to_vec();
-        ensure!(!children.is_empty(), "bandolier is empty");
-        let spec = self
-            .bandolier_spec(bandolier)
-            .context("item is not a bandolier")?;
-        let base_cost = if self.items.equipped(bandolier) {
-            spec.draw_cost
-        } else {
-            UNWORN_DRAW_COST
-        };
-        let mut next = self.clone();
-        for child in children {
-            let batch = next.items.nested.remove(child);
-            let count = u32::from(batch.count);
-            let kind = batch.kind;
-            next.items.batches.insert(child, batch);
-            next.items.quantities.entry(kind).or_default().carried += count;
+    /// BN `bandolier_actor::reload`: up to `qty` rounds of `ammo` go into the
+    /// one stack of the bandolier. Returns BN's move cost.
+    pub fn load_bandolier(&mut self, bandolier: u64, ammo: u64, qty: u16) -> Result<u32> {
+        let room = self.bandolier_room(bandolier, ammo)?;
+        let take = u32::from(qty).min(room);
+        if take == 0 {
+            return Err(GearDenial::Empty.into());
         }
-        let cost = next.elapsed_cost(base_cost);
+        let avail = self.item_units(ammo);
+        let held = self.bandolier_load(bandolier);
+        let mut next = self.clone();
+        // BN asks for the rounds and then for their reload: twice the
+        // handling of what moves.
+        let moving = if take < avail {
+            next.divide_pack(ammo, take)?
+        } else {
+            next.items.isolate(ammo);
+            ammo
+        };
+        let inst = next.instance(moving).ok_or(GearDenial::Gone)?;
+        let moves = 2 * self.gear_handling(inst, 100, true);
+        match held {
+            None => next.nest(moving, bandolier),
+            Some((pack, rounds)) => {
+                let total = u16::try_from(rounds + take)?;
+                let full = next
+                    .item_definition(inst.kind)
+                    .map_or(1, |def| def.default_charges.max(1));
+                if total == full {
+                    next.items.portions.remove(&pack);
+                } else {
+                    next.items.portions.insert(pack, total);
+                }
+                next.dismiss_item(moving);
+            }
+        }
+        let cost = next.elapsed_cost(moves);
         if cost > 0 {
             next.work(cost)?;
         }
         *self = next;
-        Ok(base_cost)
+        Ok(moves)
+    }
+
+    /// BN `bandolier_actor::use`, unload: the stack goes back to the bag, or
+    /// to the floor when the bag cannot take it. It costs no moves.
+    pub fn unload_bandolier(&mut self, bandolier: u64) -> Result<u32> {
+        self.gear_host(bandolier)?;
+        self.bandolier_spec(bandolier)
+            .ok_or(GearDenial::NotBandolier)?;
+        let children: Vec<u64> = self.items.nested.children(bandolier).to_vec();
+        if children.is_empty() {
+            return Err(GearDenial::Empty.into());
+        }
+        let mut next = self.clone();
+        for child in children {
+            let mut batch = next.items.nested.remove(child);
+            let count = u32::from(batch.count);
+            let kind = batch.kind;
+            batch.position = None;
+            next.items.batches.insert(child, batch);
+            next.items.quantities.entry(kind).or_default().carried += count;
+            let load = next.load();
+            if next.limited_inventory() && load.volume_ml > load.storage_ml {
+                let at = next.player;
+                next.items.quantities.entry(kind).or_default().carried -= count;
+                next.items.batches.get_mut(&child).context("pack")?.position = Some(at);
+                next.items.add_ground(at, kind, count);
+                next.invalidate_visibility();
+            }
+        }
+        *self = next;
+        Ok(0)
     }
 
     /// Find matching carried ammo stored in any bandolier for reload.
@@ -555,7 +639,8 @@ impl<'a> World<'a> {
                 if let Some(stats) = self.map.catalog().ammo_stats(cb.kind) {
                     if ammo_types.contains(&stats.ammo_type) && cb.count > 0 {
                         first_id.get_or_insert(cid);
-                        total = total.saturating_add(cb.count);
+                        let rounds = u16::try_from(self.item_units_loose(cid)).unwrap_or(u16::MAX);
+                        total = total.saturating_add(rounds);
                     }
                 }
             }
@@ -565,9 +650,6 @@ impl<'a> World<'a> {
         }
         None
     }
-
-    #[allow(dead_code)]
-    fn _unused_item(_: Item) {}
 }
 
 #[cfg(test)]
@@ -661,9 +743,6 @@ mod tests {
         let mut w = fresh.clone();
         let holster = give(&mut w, "holster");
         let pistol = give(&mut w, "glock_19");
-        if !w.items.equipped(holster) {
-            w.toggle_instance(holster);
-        }
         let spec = w.holster_spec(holster).unwrap();
         let put_cost = w.holster_item(holster, pistol).unwrap();
         assert_eq!(put_cost, spec.draw_cost);
@@ -675,8 +754,9 @@ mod tests {
             .restore_snapshot(&snap, |_| unreachable!())
             .unwrap();
         assert_eq!(restored.nested(holster).count(), 1);
+        // A holster that is not worn costs the ordinary handling of the draw.
         let draw_cost = restored.draw_holstered(holster, pistol).unwrap();
-        assert_eq!(draw_cost, spec.draw_cost);
+        assert_eq!(draw_cost, UNWORN_DRAW_COST + 25);
         assert_eq!(restored.nested(holster).count(), 0);
         assert!(restored.instance(pistol).is_some());
     }
@@ -730,16 +810,22 @@ mod tests {
         assert!(ground.unload_bandolier(quiver).is_err());
     }
 
-    /// `holster_item` refuses worn armor and charges `UNWORN_DRAW_COST` when
-    /// the holster is not worn.
+    /// `holster_item` refuses worn armor. As BN, storing costs the holster's
+    /// draw cost also when it is not worn; drawing from it then costs the
+    /// ordinary handling.
     #[test]
     fn holster_refuses_worn_and_charges_unworn_cost() {
         let mut w = world(true);
         let holster = give(&mut w, "holster");
         let pistol = give(&mut w, "glock_19");
         assert!(!w.items.equipped(holster));
+        let spec = w.holster_spec(holster).unwrap();
         let cost = w.holster_item(holster, pistol).unwrap();
-        assert_eq!(cost, UNWORN_DRAW_COST);
+        assert_eq!(cost, spec.draw_cost);
+        let drawn = w.draw_holstered(holster, pistol).unwrap();
+        // The penalty base of 100 and one move for each 20 ml of the pistol.
+        assert_eq!(drawn, UNWORN_DRAW_COST + 25);
+        assert!(w.instance(pistol).is_some());
 
         let mut w2 = world(true);
         let holster = give(&mut w2, "holster");

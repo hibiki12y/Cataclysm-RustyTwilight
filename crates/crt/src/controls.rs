@@ -18,6 +18,7 @@ pub(crate) mod extraction;
 mod homestead;
 pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
+pub(crate) mod letters;
 mod layers;
 mod levels;
 pub(crate) mod look;
@@ -828,6 +829,7 @@ impl<'a> Session<'a> {
 
     pub fn editing(&self) -> bool {
         self.menu.editing
+            || self.menu.letter.is_some()
             || self.crafting.editing
             || self.homestead.editing
             || self.vehicle.editing
@@ -926,6 +928,10 @@ impl<'a> Session<'a> {
         }
         if self.text_field().is_some() {
             return self.panel_key(key);
+        }
+        // BN tells `a` from `A`, so an item letter is read before the case goes.
+        if self.menu.letter.is_some() && self.mode.item_list() {
+            return self.letter_key(key);
         }
         let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]

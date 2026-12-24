@@ -113,6 +113,8 @@ pub use super::items::GunCondition;
 pub use super::items::GunEvent;
 pub use super::items::GunFailure;
 pub use super::items::GunModDamage;
+pub use super::items::GearDenial;
+pub use super::items::item_letter_allowed;
 pub use super::items::GunModFailure;
 pub use super::items::GunModKit;
 pub use super::items::GunModOdds;
