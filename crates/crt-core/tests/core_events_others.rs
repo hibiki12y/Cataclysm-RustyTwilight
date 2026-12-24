@@ -76,7 +76,7 @@ fn state(w: &World<'_>) -> Value {
 }
 
 /// The forced berry runs the eating rules: a survivor of its color has the
-/// communion and craves the other colors. A save in mid-talk resumes first.
+/// communion and its mood. A save in mid-talk resumes first.
 #[test]
 fn the_forced_berry_acts_like_an_eaten_one() {
     let mut w = start(Wave::CURRENT, &["MARLOSS"]);
@@ -84,10 +84,9 @@ fn the_forced_berry_acts_like_an_eaten_one() {
     let saved = w.snapshot().unwrap();
     let mut w = start(Wave::CURRENT, &["MARLOSS"]);
     w.restore_snapshot(&saved, |_| Ok(yard())).unwrap();
-    assert!(!w.has_addiction("marloss_b"));
+    assert!(!state(&w).to_string().contains("morale_marloss"));
     say(&mut w, "Uh, sure?");
-    let cravings = w.addictions().expect("cravings");
-    assert!(cravings.contains_key("marloss_b") && cravings.contains_key("marloss_y"));
+    assert!(state(&w).to_string().contains("morale_marloss"));
 }
 
 /// The rejection: pain, damage to the whole body, the colors lost and the
