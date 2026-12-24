@@ -52,7 +52,10 @@ pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
-use crt_core::{vehicles::DoorRefusal, Action, BodyPart, Direction, Item, Outcome, World};
+use crt_core::{
+    vehicles::{DoorRefusal, SeatRefusal},
+    Action, BodyPart, Direction, Item, Outcome, World,
+};
 
 use crate::{
     client::{Question, Refused},
@@ -621,7 +624,9 @@ impl<'a> Session<'a> {
                 return;
             }
             if outcome == Outcome::Blocked {
-                if let Some(message) = door_warning(&self.mission.world, action) {
+                if let Some(message) = door_warning(&self.mission.world, action)
+                    .or_else(|| seat_warning(&self.mission.world, action))
+                {
                     self.tell(message);
                 }
             }
@@ -637,6 +642,7 @@ impl<'a> Session<'a> {
                 return;
             }
             self.commit_commands();
+            self.tell_rolled();
         }
     }
 
@@ -921,7 +927,10 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Move && key == '$' {
             return self.begin_vehicle();
         }
+        // A rider walks: his keys are those of the map.
+        let rider = self.mission.world.rider();
         if self.mode == Mode::Move
+            && !rider
             && self.mission.world.boarded_vehicle().is_some()
             && matches!(key, 'w' | 's' | 'a' | 'd' | '5' | '.')
         {
@@ -936,7 +945,12 @@ impl<'a> Session<'a> {
             // Inspection is free. Only driving and braking may advance the clock.
             ensure!(
                 match self.mode {
-                    Mode::Move => matches!(key, 'm' | 'i' | '%' | '?' | '#' | 'r'),
+                    Mode::Move => {
+                        matches!(key, 'm' | 'i' | '%' | '?' | '#' | 'r')
+                            || rider
+                                && (matches!(key, '.' | '5' | 'o' | 'c')
+                                    || direction_for_key(key).is_some())
+                    }
                     Mode::Inventory => matches!(key, 'i' | 'r'),
                     _ => true,
                 },
@@ -1048,6 +1062,7 @@ impl<'a> Session<'a> {
             }
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
+                    && !rider
                     && self.mission.region_exit(dir) == Some(self.mission.world.player())
                 {
                     return self.cross_boundary(dir);
@@ -1280,6 +1295,40 @@ impl<'a> Session<'a> {
         );
         Ok(())
     }
+}
+
+/// Why a rider cannot take that step.
+fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let Action::Step(direction) = action else {
+        return None;
+    };
+    let (ko, en) = match world.seat_refusal(direction)? {
+        SeatRefusal::Moving => (
+            "달리는 차량에서 내릴 수 없습니다.",
+            "You cannot leave a moving vehicle.",
+        ),
+        SeatRefusal::EngineOn => (
+            "시동을 끄기 전에는 내릴 수 없습니다.",
+            "Stop the engine before you leave.",
+        ),
+        SeatRefusal::OtherVehicle => (
+            "다른 차량이 길을 막고 있습니다.",
+            "There is another vehicle in the way.",
+        ),
+        SeatRefusal::Unsafe => (
+            "차량의 그 칸은 지금 위험합니다.",
+            "That part of the vehicle is currently unsafe.",
+        ),
+        SeatRefusal::Wall => (
+            "차량 벽을 통과할 수 없습니다.",
+            "You can't walk through that vehicle's wall.",
+        ),
+        SeatRefusal::Occupied => (
+            "동료와 자리를 바꿀 수 없습니다.",
+            "You cannot swap places here.",
+        ),
+    };
+    Some(Message::new(Tone::Warn, ko, en))
 }
 
 /// Why a vehicle door did not move. Games without vehicle doors never get a

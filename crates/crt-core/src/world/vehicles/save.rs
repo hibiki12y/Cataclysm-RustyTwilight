@@ -59,13 +59,19 @@ impl World<'_> {
             );
             return Ok(());
         };
+        let rides = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS);
         ensure!(
             (if saved.passenger_only {
-                fleet.native_passenger.as_ref().is_some_and(|p| {
-                    saved.boarded == Some(p.vehicle)
-                        && p.position == self.player
-                        && self.active_zone() == "valley"
-                })
+                // With walking on board anybody can have let go of the wheel.
+                // The imported passenger stays where BN had him until time
+                // passes.
+                saved.boarded.is_some()
+                    && fleet.native_passenger.as_ref().map_or(rides, |p| {
+                        saved.boarded == Some(p.vehicle)
+                            && p.position == self.player
+                            && self.active_zone() == "valley"
+                            || rides && self.elapsed_moves() > 0
+                    })
             } else {
                 fleet.native_passenger.as_ref().map_or(true, |p| {
                     self.elapsed_moves() > 0 && (!p.locked || saved.boarded != Some(p.vehicle))
@@ -287,7 +293,12 @@ impl World<'_> {
                         && driver
                         && !self.running
                         && !self.grabbed()
-                        && (!v.engine_on || !saved.passenger_only && v.seat(data) == Some(player)),
+                        && (!v.engine_on
+                            || if rides {
+                                v.holds(data, player, saved.passenger_only)
+                            } else {
+                                !saved.passenger_only && v.seat(data) == Some(player)
+                            }),
                     "invalid vehicle driver"
                 );
                 boarded = Some(v.id);

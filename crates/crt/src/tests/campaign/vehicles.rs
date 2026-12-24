@@ -481,3 +481,140 @@ fn an_item_behind_a_slanted_wall_is_not_offered() {
         assert_eq!(frame.contains("[,] Nearby 1"), offered, "{frame}");
     }
 }
+
+/// A pedal vehicle with a second seat south of the saddle on a 24x12 road.
+fn at_a_tandem(rules: CampaignRules) -> Session<'static> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let part = |id: &str, item: &str, dx: i32, dy: i32| json!({"id":id,"mount_dx":dx,"mount_dy":dy,"base":{"typeid":item}});
+    let car = json!([{"type":"none","posx":3,"posy":6,"faceDir":0,"parts":[
+        part("xlframe_vertical_2","xlframe",0,0), part("saddle_pedal","saddle",0,0),
+        part("foot_pedals","foot_crank",0,0), part("xlframe_vertical_2","xlframe",0,1),
+        part("seat","seat",0,1), part("xlframe_vertical","xlframe",1,0),
+        part("wheel_mount_light_steerable","wheel_mount_light",1,0),
+        part("wheel_bicycle","wheel_bicycle",1,0), part("xlframe_vertical","xlframe",-1,0),
+        part("wheel_mount_light","wheel_mount_light",-1,0),
+        part("wheel_bicycle_rear","wheel_bicycle",-1,0)
+    ]}]);
+    let (data, maps) = checkout();
+    let root = std::env::temp_dir().join(format!(
+        "crt-tandem-vehicles-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    fs::create_dir_all(root.join("maps/0.-1.0")).unwrap();
+    let character = json!({"turn":43200,"player":{
+        "id":1,"name":"Kai","abs_pos":[-9,-7,0],"str_max":8,"dex_max":8,"int_max":8,
+        "per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],"inv":[]
+    }});
+    let west = json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"vehicles":car}]);
+    let east = json!([{"version":30,"coordinates":[0,-1,0],"terrain":[["t_pavement",144]]}]);
+    let path = root.join("test.sav");
+    fs::write(&path, format!("# version 30\n{character}")).unwrap();
+    fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), west.to_string()).unwrap();
+    fs::write(root.join("maps/0.-1.0/0.-1.0.map"), east.to_string()).unwrap();
+    let save = BnSave::load_world(&path, data).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let save = imported_by(save, rules);
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        campaign_rules: rules,
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let setup = compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    compat::activate(&mut game, data, setup, &[]).unwrap();
+    Session::new(game)
+}
+
+/// Let go of a rolling vehicle, walk to the other seat, wait and take the
+/// wheel again, all by keys. Why: the rider's keys are those of the map, and
+/// recorded games must replay them. How: a checkpoint after each step, a replay
+/// of the recorded commands, and the screens in both languages and sizes.
+#[test]
+fn a_rider_walks_and_takes_the_wheel_by_keys() {
+    let mut game = at_a_tandem(CampaignRules::default());
+    let start = game.mission.clone();
+    game.replay("$b$e$w$w").unwrap();
+    assert_eq!(game.mission.world.vehicle(1).unwrap().speed, 2);
+    let before = game.mission.world.elapsed_moves();
+    game.replay("$0").unwrap();
+    assert!(game.commands().ends_with("$0"));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.mission.world.rider());
+    panel(&game, &[("계속 굴러갑니다", "The vehicle rolls on")]);
+    let mut game = resume(&game);
+    panel(&game, &[("이동키 걷기", "Arrows walk")]);
+    for key in ['~', '[', '|', '>', '_'] {
+        assert!(game.key(key).is_err(), "{key}");
+    }
+    game.replay("2").unwrap();
+    assert_eq!(game.mission.world.vehicle(1).unwrap().speed, 2);
+    let aboard = game.mission.world.boarded_vehicle().unwrap();
+    assert!(aboard.occupies(game.mission.world.player()));
+    assert!(!game.mission.world.at_controls());
+    let mut game = resume(&game);
+    // The road is out of reach while it rolls.
+    game.replay("2").unwrap();
+    panel(
+        &game,
+        &[("달리는 차량에서 내릴 수", "cannot leave a moving")],
+    );
+    game.replay("$").unwrap();
+    panel(
+        &game,
+        &[("B 하차", "B exit"), ("$ / Esc 닫기", "$ / Esc back")],
+    );
+    assert!(game.key('w').is_err());
+    panel(&game, &[("운전대로", "You need controls")]);
+    game.replay("$.8").unwrap();
+    assert!(game.mission.world.at_controls());
+    game.replay("$").unwrap();
+    panel(
+        &game,
+        &[
+            ("B 운전대 잡기", "B take the wheel"),
+            ("$ / Esc 닫기", "$ / Esc back"),
+        ],
+    );
+    game.replay("b").unwrap();
+    assert!(!game.mission.world.passenger_only());
+    panel(&game, &[("운전대를 잡았습니다", "take control")]);
+    game.replay("$").unwrap();
+    panel(
+        &game,
+        &[
+            ("0 운전대 놓기", "0 let go"),
+            ("$ / Esc 닫기", "$ / Esc back"),
+        ],
+    );
+    game.replay("$").unwrap();
+    let game = resume(&game);
+    let mut again = Session::new(start);
+    again.replay(game.commands()).unwrap();
+    assert_eq!(crate::report(&again.mission), crate::report(&game.mission));
+}
+
+/// A campaign of 0.209.0 has no such key and no such text. Why: released
+/// saves must replay unchanged.
+#[test]
+fn an_older_campaign_cannot_let_go() {
+    let rules = CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap());
+    let mut game = at_a_tandem(rules);
+    game.replay("$b$e").unwrap();
+    game.replay("$").unwrap();
+    assert!(game.key('0').is_err());
+    let frame = View {
+        language: Language::En,
+        color: false,
+    }
+    .frame(&game, 80, 24);
+    assert!(!frame.contains("let go"), "{frame}");
+}

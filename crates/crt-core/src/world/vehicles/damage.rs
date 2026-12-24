@@ -552,7 +552,9 @@ impl World<'_> {
         let items = self.map.catalog();
         v.limit_charge(data, items);
         let driven = v.source(data, 2).is_some()
-            && v.seat(data) == Some(self.player)
+            && self.berth(v, data) == Some(self.player)
+            // The last working controls with a seat keep the engine alive.
+            && (!self.rider() || v.seat(data).is_some())
             && (!self.vehicle_hazards_enabled() || v.speed.abs() <= v.rolling_limit(data, items));
         if v.engine_on && !driven {
             v.halt(data, items);

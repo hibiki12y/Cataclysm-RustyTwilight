@@ -369,6 +369,9 @@ pub struct VehicleMenu {
     typing: bool,
     #[serde(skip)]
     pub blocked: bool,
+    /// The key of the last refusal, for the words of its reason.
+    #[serde(skip)]
+    pub refused: Option<char>,
 }
 
 impl VehicleMenu {
@@ -741,8 +744,11 @@ impl Mission<'_> {
                 let action = if menu.input == Drive {
                     use VehicleAction::*;
                     match key {
+                        '0' => Release,
                         'b' => {
-                            if self.world.boarded_vehicle().is_some() {
+                            if self.world.boarded_vehicle().is_some()
+                                && !(self.world.rider() && self.world.can_take_wheel())
+                            {
                                 Exit
                             } else {
                                 Board
@@ -812,6 +818,12 @@ impl Mission<'_> {
             (id, report)
         };
         self.drop_reports();
+        self.last = None;
+        if report.elapsed == 0 {
+            // Letting go and taking over take no time, and a checkpoint has
+            // no report without one.
+            return Ok(());
+        }
         self.campaign.as_mut().expect("campaign").vehicle_report = Some(VehicleFeedback {
             id,
             input: menu.input,
@@ -824,7 +836,6 @@ impl Mission<'_> {
             cable,
             tank,
         });
-        self.last = None;
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
         }
@@ -928,6 +939,7 @@ impl Session<'_> {
         use VehicleInput::*;
         let menu = &mut self.vehicle;
         menu.blocked = false;
+        menu.refused = None;
         if menu.editing {
             match key {
                 '.' | '/' => menu.editing = false,
@@ -1049,13 +1061,19 @@ impl Session<'_> {
             '\u{8}' if menu.amount.is_some() => {
                 menu.amount = menu.amount.filter(|&n| n > 0).map(|n| n / 10)
             }
-            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k'
+            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k' | '0'
                 if key == '.' || menu.input == Drive =>
             {
                 let command = menu.command(key);
+                let (drove, rode) = (
+                    self.mission.world.boarded_vehicle().is_some()
+                        && !self.mission.world.passenger_only(),
+                    self.mission.world.rider(),
+                );
                 if let Err(err) = self.mission.use_vehicle(menu, key) {
                     if self.mode == Mode::Vehicle {
                         menu.blocked = true;
+                        menu.refused = Some(key);
                     }
                     return Err(err);
                 }
@@ -1071,6 +1089,8 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
                 self.commit_commands();
+                self.tell_wheel(key, drove, rode);
+                self.tell_rolled();
             }
             _ => {
                 ensure!(v.is_some(), "no vehicle nearby");
@@ -1084,6 +1104,62 @@ impl Session<'_> {
             }
         }
         Ok(())
+    }
+}
+
+impl Session<'_> {
+    /// Say that the wheel was let go or taken.
+    fn tell_wheel(&mut self, key: char, drove: bool, rode: bool) {
+        let world = &self.mission.world;
+        let rolls = world.boarded_vehicle().is_some_and(|v| v.speed != 0);
+        let (ko, en) = if key == '0' && drove && rolls {
+            (
+                "운전대를 놓았습니다. 차량은 계속 굴러갑니다.",
+                "You let go of the controls. The vehicle rolls on.",
+            )
+        } else if key == '0' && drove {
+            ("운전대를 놓았습니다.", "You let go of the controls.")
+        } else if key == 'b' && rode && !world.passenger_only() {
+            ("운전대를 잡았습니다.", "You take control of the vehicle.")
+        } else {
+            return;
+        };
+        self.tell(Message::new(Tone::Good, ko, en));
+    }
+
+    /// What happened to a vehicle that nobody drives: the worst of it.
+    pub(super) fn tell_rolled(&mut self) {
+        let Some(news) = self.mission.world.rolled() else {
+            return;
+        };
+        let (tone, ko, en) = if news.collision {
+            (
+                Tone::Warn,
+                "차량이 장애물에 부딪혔습니다.",
+                "The vehicle hits an obstacle.",
+            )
+        } else if news.mine {
+            (
+                Tone::Warn,
+                "바퀴 아래에서 함정이 작동했습니다.",
+                "A trap goes off under the wheels.",
+            )
+        } else if news.edge.is_some() {
+            (
+                Tone::Warn,
+                "차량이 지역 경계에서 멈췄습니다.",
+                "The vehicle stops at the edge of the area.",
+            )
+        } else if news.stopped {
+            (
+                Tone::Good,
+                "차량이 멈췄습니다.",
+                "The vehicle comes to a stop.",
+            )
+        } else {
+            return;
+        };
+        self.tell(Message::new(tone, ko, en));
     }
 }
 

@@ -290,7 +290,13 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         let walk = |pace, speed: u32| format!("{pace}     {}  {speed}", tr("속도", "Speed"));
         let pace = match hud.pace {
-            Pace::Passenger {} => tr("동승 중   $B 하차", "Passenger   $B exit").into(),
+            Pace::Passenger { speed: 0, .. } => {
+                tr("동승 중   $B 하차", "Passenger   $B exit").into()
+            }
+            Pace::Passenger { speed, .. } => format!(
+                "{} {speed:+}   $B",
+                tr("동승 중   속도", "Passenger   speed")
+            ),
             Pace::Driving {
                 heading: facing,
                 speed,
@@ -839,7 +845,14 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 "Esc 돌아가기    F1 설정    F2 언어    P 저장    Q 종료",
                 "Esc back    F1 settings    F2 language    P save    Q quit",
             )
-        } else if shown.mode == Mode::Move && hud.pace == (Pace::Passenger {}) {
+        } else if shown.mode == Mode::Move
+            && matches!(hud.pace, Pace::Passenger { walks: true, .. })
+        {
+            tr(
+                "방향키 걷기    . 대기    O/C 문    $ 차량    P 저장    Q 종료",
+                "Arrows walk    . wait    O/C door    $ controls    P save    Q quit",
+            )
+        } else if shown.mode == Mode::Move && matches!(hud.pace, Pace::Passenger { .. }) {
             tr(
                 "본인 클릭 또는 $ 차량    $B 하차    P 저장    Q 종료",
                 "Click yourself or $ for controls    $B exit    P save    Q quit",

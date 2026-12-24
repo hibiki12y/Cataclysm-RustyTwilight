@@ -1176,6 +1176,13 @@ impl View {
             && !game.phase.finished()
             && game.world.boarded_vehicle().is_some()
         {
+            if game.world.rider() {
+                return tr(
+                    "이동키 걷기   $B 운전대·하차   $L 조명",
+                    "Arrows walk   $B wheel or exit   $L lights",
+                )
+                .into();
+            }
             if game.world.passenger_only() {
                 return tr("$B 하차   $L 조명", "$B exit   $L lights").into();
             }
@@ -2135,7 +2142,12 @@ impl View {
                 );
             } else if session.mode == Mode::Move && game.world.boarded_vehicle().is_some() {
                 lines.push(
-                    if game.world.passenger_only() {
+                    if game.world.rider() {
+                        tr(
+                            " 동승 중   이동키 걷기   . 대기   O/C 문",
+                            " Passenger   Arrows walk   . wait   O/C door",
+                        )
+                    } else if game.world.passenger_only() {
                         tr(
                             " 동승 중   $B 하차   $L 조명",
                             " Passenger   $B exit   $L lights",

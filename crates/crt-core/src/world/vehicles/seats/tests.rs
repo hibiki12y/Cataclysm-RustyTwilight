@@ -1,0 +1,137 @@
+use super::{Coast, World};
+use crate::{
+    vehicles::VehicleAction::{Board, Drive, Release, Start},
+    Direction::East,
+    Point,
+};
+
+/// Rolls until the stop and returns the squares covered and the turns.
+fn whole_way(speed: i8, wheels: f64) -> (u32, u32) {
+    let mut coast = Coast::new(speed);
+    let (mut squares, mut turns) = (0, 0);
+    while let Some(n) = coast.roll(wheels) {
+        squares += u32::from(n);
+        turns += 1;
+        assert!(turns < 1000);
+    }
+    (squares, turns)
+}
+
+/// Checks the loss per turn, the squares and the rest of a car (factor 1.0)
+/// let go at four squares per turn, with numbers calculated from BN's
+/// `slowdown` and `act_on_map`, so that the integer rule cannot drift.
+#[test]
+fn coast_follows_the_drag_of_bn() {
+    let mut coast = Coast::new(4);
+    assert_eq!(coast.velocity, 715);
+    let rows = [
+        (706, 3, 169_552),
+        (697, 4, 151_288),
+        (688, 4, 124_024),
+        (679, 4, 87_760),
+        (670, 4, 42_496),
+        (661, 3, 167_048),
+        (652, 4, 103_784),
+        (643, 4, 31_520),
+    ];
+    for (velocity, squares, carry) in rows {
+        assert_eq!(coast.roll(1.0), Some(squares));
+        assert_eq!((coast.velocity, coast.carry), (velocity, carry));
+    }
+    assert_eq!(whole_way(4, 1.0), (167, 86));
+    assert_eq!(whole_way(2, 1.0), (43, 44));
+    assert_eq!(whole_way(1, 1.0), (10, 22));
+    assert_eq!(whole_way(-2, 1.0), (43, 44));
+    assert_eq!(whole_way(4, 0.375), (474, 235));
+    assert_eq!(whole_way(4, 6.25), (25, 13));
+    // Without a wheel it hardly moves at all.
+    assert_eq!(whole_way(4, 50.0), (1, 1));
+    assert_eq!(whole_way(2, 50.0), (0, 0));
+}
+
+/// Checks that taking over right after letting go gives the same speed back,
+/// and that a slower vehicle never gains speed by it.
+#[test]
+fn a_new_driver_never_gains_speed() {
+    for speed in -2..=4 {
+        assert_eq!(Coast::new(speed).pedals(), speed);
+        assert_eq!(
+            Coast::new(speed).speed(),
+            if speed == 0 { 0 } else { speed }
+        );
+    }
+    let slower = Coast {
+        velocity: 350,
+        carry: 0,
+    };
+    assert_eq!((slower.speed(), slower.pedals()), (2, 1));
+}
+
+/// A nail board under a bicycle that nobody drives: the wheel breaks, the
+/// news says that a trap went off, no wheel contact is left without a drive
+/// report, and the save loads. Why: a checkpoint refuses such a contact.
+#[test]
+fn a_trap_under_a_coasting_wheel_is_news_and_loads() {
+    let data = &crate::catalog::checkout::checkout().0;
+    let cell = crate::Cell {
+        terrain: data.terrain("t_pavement").unwrap(),
+        furniture: None,
+    };
+    let trap = Point { x: 18, y: 10 };
+    let initial = |place: bool| {
+        let mut map = crate::Map::from_cells(data, 32, 32, vec![cell; 32 * 32]);
+        if place {
+            map.initial_traps.push(crate::TrapPlacement {
+                position: trap,
+                id: "tr_nailboard",
+            });
+        }
+        let mut w = World::new(map, Point { x: 9, y: 9 }).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.seed_combat(42);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_senses(crate::Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        w.enable_traps(42).unwrap();
+        w.enable_vehicle_hazards(42).unwrap();
+        w
+    };
+    let mut w = initial(true);
+    w.spawn_vehicle("bicycle", Point { x: 10, y: 10 }, East, 0)
+        .unwrap();
+    for action in [Board, Start] {
+        w.vehicle_action(1, action).unwrap();
+    }
+    for throttle in [1, 1] {
+        w.vehicle_action(1, Drive { steer: 0, throttle }).unwrap();
+    }
+    w.vehicle_action(1, Release).unwrap();
+    assert!(w.wheel_hit().is_none());
+    for _ in 0..10 {
+        w.apply(crate::Action::Wait);
+        if w.rolled().is_some_and(|news| news.mine) {
+            break;
+        }
+    }
+    assert!(w.rolled().unwrap().mine);
+    assert!(w.wheel_hit().is_none());
+    let v = w.vehicle(1).unwrap();
+    assert_eq!((v.speed, v.engine_on), (0, false));
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let mut restored = initial(true);
+    restored
+        .restore_snapshot(
+            &serde_json::from_value(saved.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(restored.snapshot().unwrap()).unwrap(),
+        saved
+    );
+}

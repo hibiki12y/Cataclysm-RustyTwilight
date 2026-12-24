@@ -208,7 +208,7 @@ impl World<'_> {
                 .any(|p| p.x.abs_diff(self.player.x) <= 1 && p.y.abs_diff(self.player.y) <= 1)
     }
 
-    fn controls_locked(&self, v: &Vehicle) -> bool {
+    pub(super) fn controls_locked(&self, v: &Vehicle) -> bool {
         self.fleet
             .as_ref()
             .and_then(|f| f.native_passenger.as_ref())

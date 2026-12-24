@@ -25,14 +25,28 @@ impl World<'_> {
                     .then_some((p.offset, at))
             })
             .collect();
-        let mut assignments = std::collections::BTreeMap::new();
+        // Who has a seat already keeps it. Only a rider who takes the wheel
+        // has assignments here.
+        let mut assignments = self
+            .fleet
+            .as_ref()
+            .expect("enabled")
+            .state
+            .passengers
+            .clone();
+        seats.retain(|(offset, _)| !assignments.values().any(|taken| taken == offset));
         let rides = |n: &&crate::community::Npc| {
             n.alive() && !n.hostile && n.webbed == 0 && n.zone == v.zone && n.duty == Duty::Follow
         };
         // A follower who has walked onto a spare seat keeps it. Nobody else
         // sits down on a seat where somebody stands.
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
-        for n in self.npcs().filter(rides).filter(|_| doors) {
+        for n in self
+            .npcs()
+            .filter(rides)
+            .filter(|n| doors && !assignments.contains_key(&n.id))
+            .collect::<Vec<_>>()
+        {
             if let Some(&(offset, _)) = seats.iter().find(|(_, at)| *at == n.position) {
                 assignments.insert(n.id, offset);
                 seats.retain(|(other, _)| *other != offset);
@@ -155,7 +169,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn set_down(&mut self, v: &Vehicle, id: u32, offset: [i16; 2]) -> Result<()> {
+    pub(super) fn set_down(&mut self, v: &Vehicle, id: u32, offset: [i16; 2]) -> Result<()> {
         let from = v.position(offset).expect("registered seat");
         self.npc_mut(id).position = self.exit_square(v, from)?;
         self.enter_resident_web(id);
