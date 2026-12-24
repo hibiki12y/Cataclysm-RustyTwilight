@@ -508,6 +508,8 @@ impl World<'_> {
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
         });
         self.noise(center, volume, now);
+        #[cfg(feature = "lua")]
+        self.lua_explosion_start(center, stats.damage as i32, stats.radius as i32, fiery);
         if damaging {
             if let Source::Monster { unseen, .. } = &mut source {
                 *unseen = self.attacker_unseen(center);

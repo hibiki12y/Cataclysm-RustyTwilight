@@ -113,11 +113,11 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::waiting("on_spell_try_cast"),
     Hook::waiting("on_spell_cast"),
     // lua-world-hooks
-    Hook::waiting("on_elevator_try_use"),
-    Hook::waiting("on_explosion_start"),
-    Hook::waiting("on_mission_start"),
-    Hook::waiting("on_mission_end"),
-    Hook::waiting("on_weather_changed"),
+    Hook::since("on_elevator_try_use", crate::world::gates::LUA_WORLD_HOOKS),
+    Hook::since("on_explosion_start", crate::world::gates::LUA_WORLD_HOOKS),
+    Hook::since("on_mission_start", crate::world::gates::LUA_WORLD_HOOKS),
+    Hook::since("on_mission_end", crate::world::gates::LUA_WORLD_HOOKS),
+    Hook::since("on_weather_changed", crate::world::gates::LUA_WORLD_HOOKS),
     // robot-menu-hooks
     Hook::waiting("on_monster_get_examine_menu_entries"),
     Hook::waiting("on_monster_examine_menu_entry"),
@@ -157,6 +157,7 @@ impl Event<'_> {
 pub(crate) struct Session {
     programs: Arc<[Program]>,
     weather: Arc<[Program]>,
+    last_weather: Option<String>,
     storage: Storage,
     pub(crate) rpg: Option<RpgProgress>,
     linked_devices: Option<devices::Origins>,
@@ -224,6 +225,7 @@ impl Session {
             menu,
             appearance: runtime.appearance.clone(),
             weather: weather.into(),
+            last_weather: None,
             skills: runtime.skills.clone(),
             no_practice: runtime.no_practice,
             programs: programs.into(),

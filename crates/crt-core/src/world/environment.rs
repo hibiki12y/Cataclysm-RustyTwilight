@@ -169,7 +169,11 @@ impl World<'_> {
             return;
         }
         #[cfg(feature = "lua")]
-        if self.lua_session.as_ref().is_some_and(|s| s.has_weather()) {
+        if self
+            .lua_session
+            .as_ref()
+            .is_some_and(|s| s.has_weather() || s.has_weather_changed())
+        {
             // BN refreshes every five absolute game minutes, including when
             // an imported survivor starts partway through a minute.
             let e = self.environment.as_ref().expect("enabled");
