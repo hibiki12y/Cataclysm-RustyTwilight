@@ -62,6 +62,9 @@ impl Wiring {
 #[serde(deny_unknown_fields)]
 pub(super) struct Networks {
     links: Vec<Edge>,
+    /// True for connections made in a new game without imported BN banks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    local: bool,
     #[serde(skip)]
     roots: Arc<BTreeMap<Node, Node>>,
     /// Overmap tiles whose forest halves the wind.
@@ -97,21 +100,48 @@ impl Networks {
         }
         Ok(Self {
             links: wiring.links,
+            local: false,
             roots: Arc::new(roots),
             forest: Arc::default(),
             paid: 0,
         })
     }
 
+    fn build_local(links: Vec<Edge>) -> Result<Self> {
+        let mut nodes = BTreeSet::new();
+        for &[a, b] in &links {
+            nodes.insert(a);
+            nodes.insert(b);
+        }
+        let mut net = Self::build(Wiring { nodes, links })?;
+        net.local = true;
+        Ok(net)
+    }
+
+    pub(super) fn is_local(&self) -> bool {
+        self.local
+    }
+
     pub(super) fn restore(
         source: Option<&Self>,
         saved: Option<&Self>,
         elapsed: u64,
+        local_wiring: bool,
     ) -> Result<Option<Self>> {
+        if source.is_none() && saved.is_some_and(|n| n.local) {
+            ensure!(
+                local_wiring && elapsed > 0,
+                "local power wiring requires wave rules and elapsed time"
+            );
+            let updated = saved.expect("checked local");
+            ensure!(!updated.links.is_empty(), "empty local power network");
+            return Ok(Some(Self::build_local(updated.links.clone())?));
+        }
         ensure!(source.is_some() == saved.is_some(), "changed grid revision");
         let Some((original, updated)) = source.zip(saved) else {
             return Ok(None);
         };
+        ensure!(!updated.local, "unexpected local power network");
         ensure!(
             elapsed > 0 || original.links == updated.links,
             "changed initial power links"
@@ -755,6 +785,14 @@ impl World<'_> {
     }
 
     fn networks(&self) -> Option<&Networks> {
+        self.settlement
+            .as_ref()?
+            .networks
+            .as_ref()
+            .filter(|n| !n.local)
+    }
+
+    fn wiring_networks(&self) -> Option<&Networks> {
         self.settlement.as_ref()?.networks.as_ref()
     }
 
@@ -1002,41 +1040,66 @@ pub struct WirePlan {
 
 impl World<'_> {
     pub fn wire_plan(&self, direction: usize) -> Option<WirePlan> {
-        let offset = [
-            [0, -1, 0],
-            [1, 0, 0],
-            [0, 1, 0],
-            [-1, 0, 0],
-            [0, 0, 1],
-            [0, 0, -1],
-        ];
-        let [dx, dy, dz] = *offset.get(direction)?;
-        let net = self.networks()?;
-        let from = net.node(&self.map, self.player)?;
-        let to = [from[0] + dx, from[1] + dy, from[2] + dz];
-        let &other = net.roots.get(&to)?;
-        let current = net.roots[&from];
-        let connected = net
-            .links
-            .binary_search(&[from.min(to), from.max(to)])
-            .is_ok();
-        if !connected
-            && (from[0].div_euclid(180) != to[0].div_euclid(180)
-                || from[1].div_euclid(180) != to[1].div_euclid(180))
-        {
+        let [dx, dy, dz] = *crate::world::items::uses::wiring::WIRE_OFFSETS.get(direction)?;
+        let meter = self.has_voltmeter();
+        if let Some(net) = self.networks() {
+            let from = net.node(&self.map, self.player)?;
+            let to = [from[0] + dx, from[1] + dy, from[2] + dz];
+            let &other = net.roots.get(&to)?;
+            let current = net.roots[&from];
+            let connected = net
+                .links
+                .binary_search(&[from.min(to), from.max(to)])
+                .is_ok();
+            if !connected
+                && (from[0].div_euclid(180) != to[0].div_euclid(180)
+                    || from[1].div_euclid(180) != to[1].div_euclid(180))
+            {
+                return None;
+            }
+            let units = if current == other {
+                0
+            } else {
+                net.roots
+                    .values()
+                    .filter(|&&r| r == current || r == other)
+                    .count() as u16
+            };
+            return Some(WirePlan {
+                from,
+                to,
+                connected,
+                units,
+                meter,
+            });
+        }
+        if !self.local_wiring_enabled() || self.settlement.is_none() {
             return None;
         }
-        let units = if current == other {
+        let from = crate::world::items::uses::wiring::wire_node_at(&self.map, self.player)?;
+        let to = [from[0] + dx, from[1] + dy, from[2] + dz];
+        let local = self.wiring_networks();
+        let edge = [from.min(to), from.max(to)];
+        let connected = local.is_some_and(|n| n.links.binary_search(&edge).is_ok());
+        if !connected && !crate::world::items::uses::wiring::valid_local_wire_edge(from, to) {
+            return None;
+        }
+        let component = |node: Node| -> (Option<Node>, u16) {
+            let Some(root) = local.and_then(|n| n.roots.get(&node).copied()) else {
+                return (None, 1);
+            };
+            let size = local
+                .map(|n| n.roots.values().filter(|&&r| r == root).count() as u16)
+                .unwrap_or(1);
+            (Some(root), size)
+        };
+        let (left_root, left_size) = component(from);
+        let (right_root, right_size) = component(to);
+        let units = if left_root.is_some() && left_root == right_root {
             0
         } else {
-            net.roots
-                .values()
-                .filter(|&&r| r == current || r == other)
-                .count() as u16
+            left_size.saturating_add(right_size)
         };
-        let meter = self
-            .instances()
-            .any(|it| it.position.is_none() && self.item_id(it.kind) == "voltmeter");
         Some(WirePlan {
             from,
             to,
@@ -1065,24 +1128,40 @@ impl World<'_> {
             let req = recipes.resolve(&serde_json::json!({"using":"add_grid_connection"}))?;
             next.consume_requirements(recipes, &req, plan.units)?;
         }
-        let net = self.networks().expect("native wiring");
-        let mut links = net.links.clone();
         let edge = [plan.from.min(plan.to), plan.from.max(plan.to)];
-        match links.binary_search(&edge) {
-            Ok(i) => {
-                links.remove(i);
+        if let Some(net) = self.networks() {
+            let mut links = net.links.clone();
+            match links.binary_search(&edge) {
+                Ok(i) => {
+                    links.remove(i);
+                }
+                Err(i) => links.insert(i, edge),
             }
-            Err(i) => links.insert(i, edge),
-        }
-        let wiring = Wiring {
-            nodes: net.roots.keys().copied().collect(),
-            links,
-        };
-        let mut networks = Networks::build(wiring)?;
-        networks.forest = net.forest.clone();
-        next.settlement.as_mut().expect("settlement").networks = Some(networks);
-        if next.has_grid_links() {
-            next.reconcile_vehicle_power();
+            let wiring = Wiring {
+                nodes: net.roots.keys().copied().collect(),
+                links,
+            };
+            let mut networks = Networks::build(wiring)?;
+            networks.forest = net.forest.clone();
+            next.settlement.as_mut().expect("settlement").networks = Some(networks);
+            if next.has_grid_links() {
+                next.reconcile_vehicle_power();
+            }
+        } else {
+            let mut links = self
+                .wiring_networks()
+                .map_or_else(Vec::new, |n| n.links.clone());
+            match links.binary_search(&edge) {
+                Ok(i) => {
+                    links.remove(i);
+                }
+                Err(i) => links.insert(i, edge),
+            }
+            next.settlement.as_mut().expect("settlement").networks = if links.is_empty() {
+                None
+            } else {
+                Some(Networks::build_local(links)?)
+            };
         }
         next.work(next.elapsed_cost(crate::MOVES_PER_TURN))?;
         *self = next;

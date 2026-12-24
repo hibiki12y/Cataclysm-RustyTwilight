@@ -69,6 +69,7 @@ impl<'a> World<'a> {
                 current.networks.as_ref(),
                 saved.networks.as_ref(),
                 self.elapsed_moves,
+                self.in_wave(crate::world::gates::MISC_INSTRUMENTS_WIRING),
             )?;
             let mut restored = Settlement {
                 networks,
@@ -232,7 +233,8 @@ impl<'a> World<'a> {
         // the aggregate empty and validate each bank against BN below.
         // A parked floor's local clock can still be zero long after its
         // batteries have supplied power through a link to another floor.
-        if let Some(initial) = map.conditions.as_ref().filter(|_| s.networks.is_none()) {
+        let native_grid = s.networks.as_ref().is_some_and(|n| !n.is_local());
+        if let Some(initial) = map.conditions.as_ref().filter(|_| !native_grid) {
             ensure!(
                 now != 0 || site.stored_kj == initial.stored_kj(),
                 "BN starting grid energy changed"
@@ -242,11 +244,11 @@ impl<'a> World<'a> {
         let scanned = Site::scan(map);
         site.devices = scanned.devices;
         site.countdowns = scanned.countdowns;
-        site.validate_banks(map, s.networks.is_some(), self.elapsed_moves, active_tiles)?;
+        site.validate_banks(map, native_grid, self.elapsed_moves, active_tiles)?;
         ensure!(
             site.timers.iter().all(|(i, &end)| {
                 active_tiles
-                    && s.networks.is_some()
+                    && native_grid
                     && end > second
                     && matches!(site.countdowns.get(i), Some(ActiveSpecial::Countdown { seconds, .. })
                         if end <= second + u64::from(*seconds)

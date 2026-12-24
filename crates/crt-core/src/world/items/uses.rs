@@ -21,7 +21,7 @@ pub(in crate::world) use surface::SurfaceMarks;
 pub use surface::TileMark;
 mod survey;
 mod transform;
-mod wiring;
+pub(in crate::world) mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
