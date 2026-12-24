@@ -172,16 +172,8 @@ impl World<'_> {
         let paused = batch.preserved(self);
         let clock = if paused { 0 } else { self.elapsed_moves };
         let age_seconds = batch.food_age(clock);
-        let temperature =
-            (self.food_temperature_enabled() && stats.spoils_seconds > 0).then(|| {
-                let base = temperature_at(paused);
-                match self.heated_temperature(id, f32::from(base.temperature_c)) {
-                    Some(temp_c) if temp_c > base.temperature_c => {
-                        super::FoodStorage::Heater.at(f32::from(temp_c), paused)
-                    }
-                    _ => base,
-                }
-            });
+        let temperature = (self.food_temperature_enabled() && stats.spoils_seconds > 0)
+            .then(|| temperature_at(paused));
         let shelf = stats.spoils_seconds;
         let freshness = if shelf == 0 {
             Freshness::Stable

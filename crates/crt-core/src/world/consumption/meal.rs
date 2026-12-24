@@ -123,9 +123,6 @@ impl World<'_> {
 
     /// BN looks at the place that the food lies in. Carried or heated food is warm.
     fn meal_cold(&self, item: Option<u64>) -> Cold {
-        if item.is_some_and(|id| self.is_heated_thawed(id)) {
-            return Cold::No;
-        }
         let Some(position) = item
             .and_then(|id| self.instance(id))
             .and_then(|it| it.position)
@@ -264,13 +261,10 @@ impl World<'_> {
         diet::meal_moves(&|id| self.has_mutation(id), drink, moves)
     }
 
-    /// Warm `EATEN_HOT` food if it is already heated or a heater is in reach.
-    fn warm_meal(&mut self, item: Option<u64>) -> bool {
+    /// Warm `EATEN_HOT` food if a heater is in reach.
+    fn warm_meal(&mut self) -> bool {
         if !self.in_wave(gates::ITEMS_FOOD_HEATING) {
             return false;
-        }
-        if item.is_some_and(|id| self.is_heated_warm(id)) {
-            return true;
         }
         let Some(heater) = self.find_food_heater(true) else {
             return false;
@@ -317,7 +311,7 @@ impl World<'_> {
         let warm = self
             .item_definition(serving.kind)
             .is_some_and(|d| d.flags.contains("EATEN_HOT"))
-            && self.warm_meal(serving.item);
+            && self.warm_meal();
         self.plan(serving, warm).map(|(_, plan)| plan)
     }
 
@@ -370,8 +364,7 @@ impl World<'_> {
             poison: 0,
             marks: Default::default(),
         };
-        let warm = self.in_wave(gates::ITEMS_FOOD_HEATING) && self.is_heated_warm(id);
-        let (taste, plan) = self.plan(&serving, warm)?;
+        let (taste, plan) = self.plan(&serving, false)?;
         let eaten_serving = self.diet_serving(serving);
         let (health, poison) = self.rot_harm(&eaten_serving);
         let morale = self.training().map(|training| {

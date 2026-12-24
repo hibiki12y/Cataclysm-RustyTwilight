@@ -25,8 +25,8 @@ use crate::{
     Calendar, Catalog, MapLibrary, Survivor,
 };
 pub use gear::{
-    CorpseState, CuffsState, FittedToolMod, HeatedFood, ItemBonuses, ItemComponent, ItemLight,
-    NativeItemState, RadioChannel, RobotItemState, StartingItem,
+    CorpseState, CuffsState, FittedToolMod, ItemBonuses, ItemComponent, ItemLight, NativeItemState,
+    RadioChannel, RobotItemState, StartingItem,
 };
 pub use select::{Attributes, CharacterOptions, Points};
 pub use unfinished::{CachedTool, UnfinishedCraft};

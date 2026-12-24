@@ -41,7 +41,6 @@ mod injuries;
 pub use injuries::CareReport;
 mod instruments;
 mod items;
-pub use items::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
 mod lifecycle;
 mod loot_zones;
 #[cfg(feature = "lua")]

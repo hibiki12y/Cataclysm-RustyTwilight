@@ -6,31 +6,17 @@
 //! - `HOTPLATE` and `HEATPACK` toggle the per-item `heats_food` flag (0 moves).
 //! - `HEAT_FOOD` needs no toggle; it works whenever a fire is in reach and
 //!   consumes nothing.
-//! - Heating a specific food item with [`World::heat_food`] works with any
-//!   available heat source (fire > charged hotplate > heat pack), thaws frozen
-//!   food at a higher move cost, records per-item temperature and cooling time
-//!   in `NativeItemState::heated`, and cools according to ambient temperature.
-
-use anyhow::{ensure, Context, Result};
+//! - As BN, nothing heats a food item by itself: eating `EATEN_HOT` food takes
+//!   the first heater of `find_food_heater`.
 
 use super::{
-    super::{
-        super::gates,
-        temperature::{cooling_seconds, HEATED_TEMP_C},
-        Item, World,
-    },
+    super::{super::gates, Item, World},
     UseDenial, UseReport, Used,
 };
-use crate::{character::HeatedFood, MOVES_PER_TURN};
-
-/// Moves to heat non-frozen food (1 turn).
-pub const HEAT_MOVES: u32 = MOVES_PER_TURN;
-/// Moves to thaw and heat frozen food (6 turns).
-pub const THAW_MOVES: u32 = MOVES_PER_TURN * 6;
 
 /// Heat source selected for warming food, in BN `find_food_heater` priority order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Heater {
+pub(in crate::world) enum Heater {
     /// Carried `HEAT_FOOD` tool with a reachable fire (consumes nothing).
     Fire { item: u64 },
     /// Carried `HOTPLATE` tool with enough charges.
@@ -41,17 +27,6 @@ pub enum Heater {
     },
     /// Carried single-use `HEATPACK` (consumes 1 item).
     Consumed { item: u64 },
-}
-
-/// Summary of heating a specific food item with [`World::heat_food`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeatReport {
-    pub item: u64,
-    pub heater: Heater,
-    pub thawed: bool,
-    pub moves: u32,
-    pub temp_c: i16,
-    pub cools_at: u64,
 }
 
 impl<'a> World<'a> {
@@ -142,77 +117,20 @@ impl<'a> World<'a> {
             }
         }
     }
-
-    /// Heat (and thaw, if frozen) a specific accessible food item using any
-    /// available carried heat source. Refuses without spending materials or
-    /// time if no heat source is available or the item is not food.
-    pub fn heat_food(&mut self, food_id: u64) -> Result<HeatReport> {
-        ensure!(
-            self.in_wave(gates::ITEMS_FOOD_HEATING),
-            "food heating is not enabled"
-        );
-        ensure!(self.hp > 0, "only the living heat food");
-        ensure!(
-            !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
-            "stop the vehicle first"
-        );
-        let item = self.instance(food_id).context("no such item")?;
-        if let Some(pos) = item.position {
-            ensure!(self.can_access_items(pos), "food is out of reach");
-        }
-        ensure!(self.food(food_id).is_some(), "item is not food");
-        let heater = self
-            .find_food_heater(false)
-            .context("no heat source available")?;
-
-        let ambient = self.room_or_ambient_c(item.position);
-        let in_freezer = item.position.is_some_and(|pos| {
-            self.map
-                .at(pos)
-                .and_then(|c| c.furniture)
-                .is_some_and(|f| f.flags.contains("FREEZER"))
-        });
-        let thawed = (ambient < 0.0 || in_freezer) && !self.is_heated_thawed(food_id);
-        let moves = if thawed { THAW_MOVES } else { HEAT_MOVES };
-        let cost = self.elapsed_cost(moves);
-        let finish_secs = (self.elapsed_moves + u64::from(cost)) / u64::from(MOVES_PER_TURN);
-        let cools_at = finish_secs + cooling_seconds(ambient);
-
-        let mut next = self.clone();
-        next.consume_food_heater(heater);
-        next.update_item_state(food_id, |state| {
-            state.heated = Some(HeatedFood {
-                temp_c: HEATED_TEMP_C,
-                cools_at,
-            });
-        })?;
-        next.work(cost)?;
-        *self = next;
-        Ok(HeatReport {
-            item: food_id,
-            heater,
-            thawed,
-            moves,
-            temp_c: HEATED_TEMP_C,
-            cools_at,
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        character::NativeItemState,
-        world::{items::FoodStorage, Action},
-        Calendar, Catalog, FieldKind, MapSpec, Point, Survivor, Wave,
+        character::NativeItemState, world::Action, Calendar, Catalog, MapSpec, Point, Survivor,
+        Wave,
     };
     use serde_json::json;
     use std::sync::OnceLock;
 
     const HERE: Point = Point { x: 0, y: 0 };
     const NEXT: Point = Point { x: 1, y: 0 };
-    const FREEZER: Point = Point { x: 0, y: 1 };
 
     fn data() -> &'static Catalog {
         static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -281,17 +199,6 @@ mod tests {
         assert_eq!(report.moves, 0);
     }
 
-    /// Ambient temperature scales how long heated food stays warm: colder air
-    /// cools food much faster than warm air.
-    #[test]
-    fn cooling_seconds_follows_ambient_temperature() {
-        assert_eq!(cooling_seconds(-20.0), 300);
-        assert_eq!(cooling_seconds(0.0), 1400);
-        assert_eq!(cooling_seconds(20.0), 2500);
-        assert_eq!(cooling_seconds(40.0), 3600);
-        assert!(cooling_seconds(-10.0) < cooling_seconds(20.0));
-    }
-
     /// Toggling HOTPLATE or HEATPACK flips `heats_food` at zero move cost and
     /// omits the field from `NativeItemState` once toggled back off.
     #[test]
@@ -315,81 +222,6 @@ mod tests {
         assert!(w.item_state(pack).is_none());
     }
 
-    /// `heat_food` refuses without spending time or resources when no heat
-    /// source is available, and otherwise picks fire > hotplate > heatpack.
-    #[test]
-    fn heat_food_uses_fire_then_hotplate_then_heatpack_and_refuses_without_source() {
-        let mut w = world(Wave::CURRENT);
-        let soup = carry(&mut w, "soup");
-        let before_moves = w.elapsed_moves();
-        assert!(w.heat_food(soup).is_err());
-        assert_eq!(w.elapsed_moves(), before_moves);
-        assert!(w.item_state(soup).is_none());
-
-        let pack = carry(&mut w, "heatpack");
-        let plate = carry(&mut w, "hotplate");
-        let pot = carry(&mut w, "clay_pot");
-        w.add_field(NEXT, FieldKind::Fire, 1).unwrap();
-
-        let report = w.heat_food(soup).unwrap();
-        assert_eq!(report.heater, Heater::Fire { item: pot });
-        assert_eq!(w.tool_charges(plate), Some(10));
-        assert!(w.instance(pack).is_some());
-
-        // Without fire, hotplate takes priority over heatpack.
-        let mut w2 = world(Wave::CURRENT);
-        let soup2 = carry(&mut w2, "soup");
-        let pack2 = carry(&mut w2, "heatpack");
-        let plate2 = carry(&mut w2, "hotplate");
-        let _pot2 = carry(&mut w2, "clay_pot");
-        let report = w2.heat_food(soup2).unwrap();
-        assert!(
-            matches!(report.heater, Heater::Charges { item, charges: 2, .. } if item == plate2)
-        );
-        assert_eq!(w2.tool_charges(plate2), Some(8));
-        assert!(w2.instance(pack2).is_some());
-
-        for _ in 0..4 {
-            w2.heat_food(soup2).unwrap();
-        }
-        assert_eq!(w2.tool_charges(plate2), Some(0));
-
-        let report = w2.heat_food(soup2).unwrap();
-        assert_eq!(report.heater, Heater::Consumed { item: pack2 });
-        assert!(w2.instance(pack2).is_none());
-    }
-
-    /// Heating food in a freezer thaws it at `THAW_MOVES`, marks its
-    /// temperature as `FoodStorage::Heater`, and lets it cool back to freezer
-    /// temperature once `cools_at` has passed.
-    #[test]
-    fn heating_frozen_food_costs_thaw_moves_and_cools_over_time() {
-        let mut w = world(Wave::CURRENT);
-        let _plate = carry(&mut w, "hotplate");
-        w.place_single_by_id(FREEZER, "soup").unwrap();
-        let soup = w
-            .instances()
-            .find(|i| i.position == Some(FREEZER))
-            .unwrap()
-            .id;
-
-        let start = w.elapsed_moves();
-        let report = w.heat_food(soup).unwrap();
-        assert!(report.thawed);
-        assert_eq!(report.moves, THAW_MOVES);
-        assert!(w.elapsed_moves() > start);
-
-        let warm = w.food(soup).unwrap().temperature.unwrap();
-        assert_eq!(warm.storage, FoodStorage::Heater);
-        assert!(warm.temperature_c >= super::super::super::temperature::WARM_THRESHOLD_C);
-
-        let wait_moves = ((report.cools_at + 1) * u64::from(MOVES_PER_TURN))
-            .saturating_sub(w.elapsed_moves()) as u32;
-        w.work(wait_moves).unwrap();
-        let cold = w.food(soup).unwrap().temperature.unwrap();
-        assert_eq!(cold.storage, FoodStorage::Freezer);
-    }
-
     /// Eating `EATEN_HOT` food grants `morale_food_hot` only when warmed by a
     /// heater or already hot; non-`EATEN_HOT` food never spends a heater.
     #[test]
@@ -411,29 +243,14 @@ mod tests {
         assert!(hot_world.consume_food(soup, true).is_ok());
         assert_eq!(hot_world.tool_charges(plate), Some(8));
         assert!(hot_world.training().unwrap().effective_morale() > 0);
-
-        // Already-heated food grants morale without spending another heater charge.
-        let mut pre_world = world(Wave::CURRENT);
-        let soup = carry(&mut pre_world, "soup");
-        let plate = carry(&mut pre_world, "hotplate");
-        pre_world.heat_food(soup).unwrap();
-        assert_eq!(pre_world.tool_charges(plate), Some(8));
-        assert!(pre_world.consume_food(soup, true).is_ok());
-        assert_eq!(pre_world.tool_charges(plate), Some(8));
-        assert!(pre_world.training().unwrap().effective_morale() > 0);
     }
 
-    /// Before `gates::ITEMS_FOOD_HEATING`, no toggle is listed, `heat_food`
-    /// refuses without cost, and `update_item_state` rejects heating fields.
+    /// Before `gates::ITEMS_FOOD_HEATING`, no toggle is listed and `update_item_state` rejects heating fields.
     #[test]
     fn heated_food_gate_keeps_released_waves_unchanged() {
         let mut w = world(Wave::try_from(2).unwrap());
         let plate = carry(&mut w, "hotplate");
-        let soup = carry(&mut w, "soup");
-        let before = w.elapsed_moves();
         assert!(w.item_uses().iter().all(|u| u.item != plate));
-        assert!(w.heat_food(soup).is_err());
-        assert_eq!(w.elapsed_moves(), before);
         assert!(w
             .update_item_state(plate, |s| {
                 *s = NativeItemState {
@@ -451,11 +268,11 @@ mod tests {
         let mut w = world(Wave::CURRENT);
         let soup = carry(&mut w, "soup");
         let pack = carry(&mut w, "heatpack");
+        toggle_use(&mut w, pack);
         let out = w.apply(Action::ToggleInstance(pack));
         assert_eq!(w.weapon_instance(), Some(pack), "{out:?}");
 
-        let report = w.heat_food(soup).unwrap();
-        assert_eq!(report.heater, Heater::Consumed { item: pack });
+        w.consume_food(soup, true).unwrap();
         assert!(w.instance(pack).is_none());
         assert!(w.weapon_instance().is_none());
 
@@ -465,56 +282,5 @@ mod tests {
             .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
             .unwrap();
         assert!(restored.weapon_instance().is_none());
-        assert!(restored.item_state(soup).and_then(|s| s.heated).is_some());
-    }
-
-    /// When `update_item_state` rejects a loose liquid, `heat_food` leaves
-    /// heater charges, heatpacks, and `elapsed_moves` completely untouched.
-    #[test]
-    fn heat_food_failure_on_loose_liquid_spends_nothing() {
-        let mut w = world(Wave::CURRENT);
-        let plate = carry(&mut w, "hotplate");
-        let pack = carry(&mut w, "heatpack");
-        let broth_kind = w.map.catalog().item_kind("broth").unwrap();
-        let broth = *w
-            .place_loose_liquid(NEXT, broth_kind, 1, None)
-            .unwrap()
-            .start();
-        let before_moves = w.elapsed_moves();
-
-        assert!(w.heat_food(broth).is_err());
-        assert_eq!(w.tool_charges(plate), Some(10));
-        assert!(w.instance(pack).is_some());
-        assert_eq!(w.elapsed_moves(), before_moves);
-    }
-
-    /// A toggled `heats_food: true` tool and a `HeatedFood` item round-trip
-    /// through `WorldSnapshot`, while an earlier-wave world rejects both.
-    #[test]
-    fn heated_state_round_trips_and_earlier_wave_rejects_snapshot() {
-        let mut w = world(Wave::CURRENT);
-        let plate = carry(&mut w, "hotplate");
-        let soup = carry(&mut w, "soup");
-        toggle_use(&mut w, plate);
-        let report = w.heat_food(soup).unwrap();
-
-        let snap = w.snapshot().unwrap();
-        let mut restored = world(Wave::CURRENT);
-        restored
-            .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
-            .unwrap();
-        assert!(restored.item_state(plate).unwrap().heats_food);
-        assert_eq!(
-            restored.item_state(soup).unwrap().heated,
-            Some(HeatedFood {
-                temp_c: HEATED_TEMP_C,
-                cools_at: report.cools_at,
-            })
-        );
-
-        let mut old = world(Wave::of_release("0.209.0").unwrap());
-        assert!(old
-            .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
-            .is_err());
     }
 }

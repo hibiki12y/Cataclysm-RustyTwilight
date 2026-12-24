@@ -87,10 +87,7 @@ pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;
-pub use uses::{
-    BloodDraw, HeatReport, Heater, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport,
-    HEAT_MOVES, THAW_MOVES,
-};
+pub use uses::{BloodDraw, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;

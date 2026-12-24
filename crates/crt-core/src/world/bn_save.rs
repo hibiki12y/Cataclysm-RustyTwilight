@@ -998,7 +998,7 @@ impl BnSave {
                                 || save.in_wave(crate::world::gates::ITEMS_TOOLMODS))
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
-                            && ((!s.heats_food && s.heated.is_none())
+                            && (!s.heats_food
                                 || save.in_wave(super::gates::ITEMS_FOOD_HEATING))
                             && (s.magazine.is_none() || item.magazine.is_some())
                             && (!s.carries_wear()

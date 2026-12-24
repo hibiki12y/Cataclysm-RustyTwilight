@@ -11,7 +11,6 @@ mod care;
 mod contacts;
 mod delayed;
 mod heating;
-pub use heating::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
 mod instruments;
 mod media;
 mod packages;

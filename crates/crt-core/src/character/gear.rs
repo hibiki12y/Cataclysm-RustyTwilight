@@ -193,13 +193,6 @@ pub struct NativeItemState {
     /// Whether a `HOTPLATE` or `HEATPACK` is toggled to heat `EATEN_HOT` food.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub heats_food: bool,
-    /// Temperature and cooling deadline of a food item warmed by a heater.
-    #[serde(
-        default,
-        deserialize_with = "crate::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub heated: Option<HeatedFood>,
     /// Radio activation channel attached by a `radio_mod` (BN `RADIOSIGNAL_1..3`).
     #[serde(
         default,
@@ -323,22 +316,6 @@ pub struct CuffsState {
     pub y: u16,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub remaining: u32,
-}
-
-/// Temperature and cooling deadline of a food item warmed by a heater.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct HeatedFood {
-    /// Peak temperature in °C while warm.
-    pub temp_c: i16,
-    /// Elapsed seconds (`elapsed_moves / 100`) at which the food cools back to ambient.
-    pub cools_at: u64,
-}
-
-impl HeatedFood {
-    pub fn valid(&self) -> bool {
-        (-100..=200).contains(&self.temp_c) && self.cools_at > 0
-    }
 }
 
 /// Radio activation channel attached by a `radio_mod` (BN `RADIOSIGNAL_1..3`).
@@ -483,7 +460,6 @@ impl NativeItemState {
                 .cuffs
                 .as_ref()
                 .map_or(true, |c| c.remaining <= i32::MAX as u32)
-            && self.heated.as_ref().map_or(true, HeatedFood::valid)
     }
 
     /// Whether this record, or that of its magazine, holds what only the
