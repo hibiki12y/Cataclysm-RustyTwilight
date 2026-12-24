@@ -184,7 +184,13 @@ pub(super) fn read(value: &Value, terminals_enabled: bool) -> Result<Vec<Console
             };
             failures.push(kind);
         }
-        if !actions.is_empty() || !options.is_empty() || security > 0 || alerts > 0 {
+        if !actions.is_empty()
+            || !options.is_empty()
+            || security > 0
+            || alerts > 0
+            || next_attempt > 0
+            || !failures.is_empty()
+        {
             result.push(Console {
                 at,
                 mission,
@@ -216,7 +222,7 @@ impl Chunk {
         }
         false
     }
-    pub(super) fn validate_consoles(&self) -> Result<()> {
+    pub(super) fn validate_consoles(&self, terminals_enabled: bool) -> Result<()> {
         let mut seen = BTreeSet::new();
         ensure!(
             self.consoles
@@ -225,7 +231,11 @@ impl Chunk {
                     && c.at[0] < SUB
                     && c.at[1] < SUB
                     && seen.insert(c.at)
-                    && (!c.actions.is_empty() || c.has_extended_state())),
+                    && c.security >= 0
+                    && c.options.iter().all(|o| o.security >= 0)
+                    && (c.security == 0 || c.actions.is_empty())
+                    && (terminals_enabled || !c.has_extended_state())
+                    && (!c.actions.is_empty() || c.has_extended_state() || c.next_attempt > 0)),
             "invalid BN mission console"
         );
         Ok(())
@@ -417,5 +427,76 @@ mod tests {
         assert!(legacy_json.get("security").is_none());
         assert!(legacy_json.get("options").is_none());
         assert!(legacy_json.get("failures").is_none());
+    }
+
+    /// `validate_consoles` rejects extended console state before
+    /// `B_TERMINALS`, negative security ratings, and secured consoles with
+    /// open `actions`; `Nearby::consoles()` hides secured/locked consoles and
+    /// exposes unlocked ones once `turn >= next_attempt`.
+    #[test]
+    fn validate_consoles_and_lock_filtering() {
+        let raw = json!([
+            [1, 0],
+            {
+                "name": "Secured",
+                "security": 3,
+                "options": [{ "name": "Mod", "action": "repeater_mod", "security": 0 }]
+            },
+            [2, 0],
+            {
+                "name": "Tripped",
+                "security": 0,
+                "next_attempt": 500,
+                "options": [{ "name": "Mod", "action": "repeater_mod", "security": 0 }]
+            }
+        ]);
+        let parsed = read(&raw, true).unwrap();
+        let make_chunk = |consoles: Vec<Console>| Chunk {
+            sky: None,
+            consoles,
+            at: Point { x: 0, y: 0 },
+            terrain: vec![("t_console".into(), SUB * SUB)],
+            temperature: 0,
+            radiation: vec![],
+            furniture: vec![],
+            traps: vec![],
+        };
+
+        // Extended state accepted when enabled, rejected when disabled.
+        assert!(make_chunk(parsed.clone()).validate_consoles(true).is_ok());
+        assert!(make_chunk(parsed.clone()).validate_consoles(false).is_err());
+
+        // Negative security rejected.
+        let mut neg = parsed.clone();
+        neg[0].security = -1;
+        assert!(make_chunk(neg).validate_consoles(true).is_err());
+
+        // Negative option security rejected.
+        let mut neg_opt = parsed.clone();
+        neg_opt[0].options[0].security = -2;
+        assert!(make_chunk(neg_opt).validate_consoles(true).is_err());
+
+        // Secured console carrying open actions rejected.
+        let mut leaky = parsed.clone();
+        leaky[0].actions.insert(Operation::RepeaterMod);
+        assert!(make_chunk(leaky).validate_consoles(true).is_err());
+
+        // Nearby::consoles() hides secured and locked consoles, then reveals
+        // the unlocked console once turn >= next_attempt.
+        let area = Nearby {
+            origin: [0, 0, 0],
+            chunks: vec![make_chunk(parsed)],
+            conditions: None,
+            ground: vec![],
+            references: Default::default(),
+            carried: vec![],
+            actors: Default::default(),
+            boarding: None,
+            fleet: vec![],
+            extras: None,
+        };
+        assert_eq!(area.consoles(-1, Operation::RepeaterMod, 499).count(), 0);
+        let open: Vec<_> = area.consoles(-1, Operation::RepeaterMod, 500).collect();
+        assert_eq!(open, vec![[2, 0, 0]]);
     }
 }

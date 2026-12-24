@@ -133,7 +133,7 @@ impl ConsoleOption {
     /// Whether this option can be selected given the terminal's lock state.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn selectable(&self, console_locked: bool) -> bool {
-        !console_locked && self.security <= 0 && self.action.is_supported()
+        !console_locked && self.security == 0 && self.action.is_supported()
     }
 
     /// KO and EN reason why this option cannot be selected right now.
@@ -148,7 +148,7 @@ impl ConsoleOption {
                 "This terminal is locked by security.",
             ));
         }
-        if self.security > 0 {
+        if self.security != 0 {
             return Some((
                 "이 명령은 보안 권한이 필요합니다.",
                 "This command requires security clearance.",

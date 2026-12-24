@@ -209,14 +209,14 @@ impl Nearby {
         (z == oz && x < SIDE && y < SIDE).then_some(Point { x, y })
     }
 
-    fn validate_chunks(&self) -> Result<HashSet<Point>> {
+    fn validate_chunks(&self, terminals_enabled: bool) -> Result<HashSet<Point>> {
         ensure!(
             (1..=100).contains(&self.chunks.len()),
             "invalid BN submap count"
         );
         let mut seen = HashSet::new();
         for c in &self.chunks {
-            c.validate_consoles()?;
+            c.validate_consoles(terminals_enabled)?;
             ensure!(
                 c.sky.map_or(true, |rows| (0..10).contains(&self.origin[2])
                     && rows.into_iter().all(|r| r < 1 << SUB)),
@@ -263,7 +263,7 @@ impl Nearby {
         Ok(seen)
     }
 
-    fn validate(&self, player: Abs, starting: bool) -> Result<()> {
+    fn validate(&self, player: Abs, starting: bool, terminals_enabled: bool) -> Result<()> {
         let [x, y, z] = self.origin;
         let home = origin(player)?;
         ensure!(
@@ -278,7 +278,7 @@ impl Nearby {
             },
             "BN world origin mismatch"
         );
-        let seen = self.validate_chunks()?;
+        let seen = self.validate_chunks(terminals_enabled)?;
         let saved = |p: Point| {
             seen.contains(&Point {
                 x: p.x / SUB * SUB,
@@ -475,7 +475,7 @@ impl Nearby {
         }
         area.resolve_active_tiles(tiles, inventory)?;
         area.resolve_vehicle_cables(inventory)?;
-        area.validate(player, starting)?;
+        area.validate(player, starting, terminals_enabled)?;
         if area.chunks.len() < 100 {
             inventory
                 .warnings
@@ -659,7 +659,7 @@ impl BnSave {
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
         let mut area = Nearby::read(&mut source, player, &mut inventory, true, terminals_enabled)?
             .context("missing BN starting floor")?;
-        let mut floors = area.connected_floors(&mut source, &mut inventory)?;
+        let mut floors = area.connected_floors(&mut source, &mut inventory, terminals_enabled)?;
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
             for entry in current.carried.drain(..) {
                 save.carried_animals.push(super::cages::Carried {
