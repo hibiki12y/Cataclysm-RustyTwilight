@@ -2,6 +2,7 @@
 //! never rolls or duplicates its equipment. Each slot has at most one body.
 
 mod births;
+mod blood;
 pub(super) use births::SlotRange;
 #[cfg(test)]
 pub(super) use births::CHAR;

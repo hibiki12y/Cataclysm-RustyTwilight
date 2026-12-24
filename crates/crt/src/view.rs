@@ -2,6 +2,7 @@
 
 mod achievements;
 pub(crate) mod actions;
+mod alarm;
 pub(crate) mod body;
 pub(crate) mod butchery;
 mod campaign;

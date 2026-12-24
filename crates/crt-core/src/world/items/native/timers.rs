@@ -28,6 +28,20 @@ impl World<'_> {
         }
     }
 
+    /// BN reverts a wet towel when its timer ends.
+    fn dry_towel(&mut self, id: u64) {
+        if !self.in_wave(gates::MISC_SURFACE_TOOLS) {
+            return;
+        }
+        let data = self.map.catalog();
+        let wet = self
+            .instance(id)
+            .is_some_and(|it| self.item_id(it.kind) == "towel_wet");
+        if let Some(dry) = data.item_kind("towel").filter(|_| wet) {
+            self.retype(id, dry);
+        }
+    }
+
     /// Advance every active non-food timer on the active floor, carried or in
     /// vehicle cargo by the whole seconds elapsed since `start`. A timer whose
     /// remaining turns reach zero clears once and never repeats.
@@ -50,6 +64,9 @@ impl World<'_> {
         for (id, left) in ids {
             let next = u64::from(left).saturating_sub(elapsed);
             self.set_item_counter(id, (next > 0).then_some(next as u32));
+            if next == 0 {
+                self.dry_towel(id);
+            }
         }
     }
 }

@@ -71,6 +71,8 @@ const ACTIONS: &[&str] = &[
     "FOODPERSON",
     "BULLET_VIBE_ON",
     "NOTE_BIONICS",
+    // The regulator of a diving tank only supplies breath (`use_oxygen`).
+    "DIVE_TANK",
 ];
 
 /// The reasons for actions that a tick would run. Any action that is not in
@@ -110,6 +112,15 @@ pub(in crate::world) fn cannot_run(
 
 /// Whether some switch of the catalog leaves the type `id` running.
 pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
+    // The regulator switches on by its own use and not by a transform.
+    let regulator = id.ends_with("_on")
+        && data
+            .item_kind(id)
+            .and_then(|kind| data.definition_for_item(kind))
+            .is_some_and(is_regulator);
+    if regulator {
+        return true;
+    }
     let mut uses = data.item_definitions().flat_map(|def| def.uses.values());
     uses.any(|a| {
         let rule = match &a.rule {
@@ -135,6 +146,10 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
 
 pub(in crate::world) fn is_tool(def: &ItemDefinition) -> bool {
     matches!(def.kind.as_str(), "TOOL" | "TOOL_ARMOR")
+}
+
+pub(in crate::world) fn is_regulator(def: &ItemDefinition) -> bool {
+    def.use_actions.contains("DIVE_TANK")
 }
 
 /// Whether the type has a rule for its time, so it shines only while it runs.
@@ -429,6 +444,10 @@ impl World<'_> {
         let Some(def) = self.tool_kind(id).and_then(|k| self.item_definition(k)) else {
             return false;
         };
+        // BN switches a regulator off when its tank is not worn.
+        if is_regulator(def) {
+            return !self.worn_armor_ids().any(|worn| worn == id);
+        }
         dependency(def).is_some_and(|flag| {
             !matches!(self.place(id), Some(Place::Carried))
                 || self.main_pieces(flag).next().is_none()
@@ -672,10 +691,16 @@ impl World<'_> {
         let data = self.map.catalog();
         let def = self.tool_kind(id).and_then(|k| self.item_definition(k));
         let to = def.and_then(|d| {
-            d.uses.values().find_map(|a| match &a.rule {
-                UseRule::SetTransformed(rule) => data.item_kind(&rule.change.target),
-                _ => None,
-            })
+            d.uses
+                .values()
+                .find_map(|a| match &a.rule {
+                    UseRule::SetTransformed(rule) => data.item_kind(&rule.change.target),
+                    _ => None,
+                })
+                .or_else(|| {
+                    let off = d.revert_to.as_deref().filter(|_| is_regulator(d));
+                    off.and_then(|off| data.item_kind(off))
+                })
         });
         self.set_running(id, None);
         self.eject_tool_cell(id);

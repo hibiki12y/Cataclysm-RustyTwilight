@@ -37,16 +37,6 @@ impl World<'_> {
         }
     }
 
-    fn item_charges(&self, id: u64) -> u16 {
-        self.raw_pack_charges(id)
-            .or_else(|| self.pack_charges(id))
-            .unwrap_or_else(|| {
-                self.instance(id)
-                    .and_then(|it| self.item_definition(it.kind))
-                    .map_or(0, |d| d.default_charges)
-            })
-    }
-
     /// Armor stats for wearable `DIVE_TANK` gear (`TOOL_ARMOR` in real BN data
     /// and `*_on` variants that also cover `"mouth"`).
     pub(in crate::world) fn dive_tank_armor(&self, item: Item) -> Option<ArmorStats> {
@@ -77,27 +67,22 @@ impl World<'_> {
             .or_else(|| Some(ArmorStats::badge()))
     }
 
-    /// Whether a worn active `DIVE_TANK` with remaining charges is currently
-    /// supplying breath.
+    /// Whether a worn `DIVE_TANK` has its regulator on.
     pub fn active_dive_tank(&self) -> Option<u64> {
         if !self.diving_enabled() {
             return None;
         }
         self.worn_armor_ids().find(|&id| {
-            let Some(item) = self.instance(id) else {
-                return false;
-            };
-            let name = self.item_id(item.kind);
-            name.ends_with("_on")
+            self.tool_running(id)
                 && self
-                    .item_definition(item.kind)
+                    .instance(id)
+                    .and_then(|it| self.item_definition(it.kind))
                     .is_some_and(|d| d.use_actions.contains("DIVE_TANK"))
-                && self.item_charges(id) > 0
         })
     }
 
-    /// BN `iuse::dive_tank` toggle: wearing a tank with charges turns it on
-    /// (`*_on`), turning off or running out reverts to the base tank id.
+    /// BN `iuse::dive_tank` toggle: a worn tank with air turns on (`*_on`) and
+    /// then drains a charge a minute until it is switched off or runs out.
     pub fn use_dive_tank(&mut self, id: u64) -> Result<bool, Outcome> {
         if !self.diving_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
@@ -108,76 +93,51 @@ impl World<'_> {
         let is_dive_tank = self
             .item_definition(item.kind)
             .is_some_and(|d| d.use_actions.contains("DIVE_TANK"));
-        if !is_dive_tank {
-            return Err(Outcome::Blocked);
-        }
-        if !item.equipped || !self.worn_armor_ids().any(|wid| wid == id) {
+        if !is_dive_tank || !self.worn_armor_ids().any(|wid| wid == id) {
             return Err(Outcome::Blocked);
         }
         let name = self.item_id(item.kind).to_owned();
-        let active = name.ends_with("_on");
-        if active {
-            let off_name = name.strip_suffix("_on").ok_or(Outcome::Blocked)?;
-            let off_kind = self
-                .map
-                .catalog()
-                .item_kind(off_name)
-                .ok_or(Outcome::Blocked)?;
-            self.retype(id, off_kind);
+        let data = self.map.catalog();
+        if let Some(off) = name.strip_suffix("_on") {
+            let off = data.item_kind(off).ok_or(Outcome::Blocked)?;
+            self.set_running(id, None);
+            self.retype(id, off);
             return Ok(false);
         }
-        let charges = self.item_charges(id);
-        if charges == 0 {
+        if self.tool_charges(id).unwrap_or(0) == 0 {
             return Err(Outcome::Blocked);
         }
-        let on_name = format!("{name}_on");
-        let on_kind = self
-            .map
-            .catalog()
-            .item_kind(&on_name)
+        let on = data
+            .item_kind(&format!("{name}_on"))
             .ok_or(Outcome::Blocked)?;
-        self.retype(id, on_kind);
+        self.retype(id, on);
+        self.set_running(id, Some(0));
         Ok(true)
     }
 
-    /// Tick active worn `DIVE_TANK` while underwater: tops up `oxygen` by 20
-    /// when `oxygen < 10`, consumes 1 charge, and turns off when empty.
-    pub(in crate::world) fn tick_dive_tanks(&mut self) {
-        if !self.diving_enabled() || self.hp == 0 {
-            return;
-        }
-        let Some(oxygen) = self.oxygen() else {
-            return;
+    /// Breathe `turns` underwater with the regulator on: each turn that the air
+    /// lasts adds 20 oxygen when fewer than 10 are left (BN). Returns the turns
+    /// still to take from the oxygen.
+    pub(in crate::world) fn breathe_from_tank(&mut self, turns: u64) -> u64 {
+        let Some(tank) = self.active_dive_tank() else {
+            return turns;
         };
-        let Some(tank_id) = self.active_dive_tank() else {
-            return;
+        let Some(mut oxygen) = self.oxygen() else {
+            return turns;
         };
-        if oxygen < 10 {
-            let next = oxygen.saturating_add(20).min(self.max_oxygen());
-            if let Some(mobility) = &mut self.mobility {
-                mobility.oxygen = Some(next);
+        let supplied = self.tool_seconds(tank).map_or(turns, |air| turns.min(air));
+        let max = self.max_oxygen();
+        for _ in 0..supplied {
+            if oxygen < 10 {
+                oxygen = oxygen.saturating_add(20).min(max);
             }
-            let charges = self.item_charges(tank_id);
-            if charges > 1 {
-                self.set_pack_charges(tank_id, charges - 1);
-            } else {
-                // Last charge spent: revert tank to its off version.
-                self.set_pack_charges(tank_id, 0);
-                let name = self
-                    .instance(tank_id)
-                    .map(|it| self.item_id(it.kind).to_owned());
-                if let Some(on_name) = name {
-                    if let Some(off_name) = on_name.strip_suffix("_on") {
-                        if let Some(off_kind) = self.map.catalog().item_kind(off_name) {
-                            self.retype(tank_id, off_kind);
-                        }
-                    }
-                }
-            }
+            oxygen = oxygen.saturating_sub(1);
         }
+        self.mobility.as_mut().expect("enabled").oxygen = Some(oxygen);
+        turns - supplied
     }
 
-    /// BN `iuse::oxygen_bottle`: costs 10s and 1 charge, clears smoke, then
+    /// BN `iuse::oxygen_bottle`: costs 10s and one use of charges, clears smoke, then
     /// teargas, then asthma (else grants +8 stim / +2 painkiller when stim <
     /// 16), and always grants +2 painkiller.
     pub fn use_oxygen_bottle(&mut self, id: u64) -> Result<OxygenEffect, Outcome> {
@@ -193,12 +153,14 @@ impl World<'_> {
         {
             return Err(Outcome::Blocked);
         }
-        let charges = self.item_charges(id);
-        if charges == 0 {
+        let spend = self
+            .item_definition(item.kind)
+            .map_or(1, |d| d.charges_per_use.max(1));
+        if self.tool_charges(id).unwrap_or(0) < spend {
             return Err(Outcome::Blocked);
         }
         let mut trial = self.clone();
-        trial.set_pack_charges(id, charges - 1);
+        trial.spend_tool_charges(id, spend);
         trial
             .work(10 * MOVES_PER_TURN)
             .map_err(|_| Outcome::Blocked)?;
@@ -249,17 +211,9 @@ mod tests {
         let rows = json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
             {"type":"terrain","id":"t_water_dp","name":"deep water","symbol":"~","move_cost":8,"flags":["TRANSPARENT","SWIMMABLE","DEEP_WATER"]},
-            {"type":"ARMOR","id":"small_scuba_tank","name":"small scuba tank","symbol":";",
-             "weight":"7000 g","volume":"4 L","covers":["torso"],"material":["aluminum"],
-             "coverage":25,"material_thickness":4,
-             "charges":3,"max_charges":3,"use_action":["DIVE_TANK"]},
-            {"type":"ARMOR","id":"small_scuba_tank_on","name":"small scuba tank (on)","symbol":";",
-             "weight":"7000 g","volume":"4 L","covers":["torso","mouth"],"material":["aluminum"],
-             "coverage":25,"material_thickness":4,
-             "max_charges":3,"revert_to":"small_scuba_tank","use_action":["DIVE_TANK"]},
             {"type":"TOOL","id":"oxygen_tank","name":"oxygen tank","symbol":";",
-             "weight":"2000 g","volume":"2 L","charges":5,"max_charges":5,"charges_per_use":1,
-             "count_by_charges":true,"use_action":["OXYGEN_BOTTLE"]},
+             "weight":"2000 g","volume":"2 L","initial_charges":5,"max_charges":5,"charges_per_use":1,
+             "use_action":["OXYGEN_BOTTLE"]},
             {"type":"effect_type","id":"asthma","rating":"bad"},
             {"type":"effect_type","id":"smoke","rating":"bad"},
         ]);
@@ -289,61 +243,72 @@ mod tests {
         setup_on(data, wave, vec!["....."; 5])
     }
 
-    /// Checks that a worn `DIVE_TANK` turns on, supplies breath while spending
-    /// charges underwater, and reverts to off when empty.
+    fn real() -> &'static Catalog {
+        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load_for_mission(&root).unwrap()
+        })
+    }
+
+    /// Checks the regulator of the real scuba tank: it supplies breath while it
+    /// drains a charge a minute, keeps running through a save, turns off when
+    /// the tank is taken off and reverts when the air ends.
     #[test]
-    fn dive_tank_sustains_oxygen_and_reverts_when_empty() {
-        let data = catalog();
-        let water_rows = vec![".....", ".....", "..~..", ".....", "....."];
-        let mut w = setup_on(&data, Wave::CURRENT, water_rows.clone());
+    fn a_dive_tank_supplies_breath_while_its_air_lasts() {
+        let water = vec![".....", ".....", "..~..", ".....", "....."];
+        let mut w = setup_on(real(), Wave::CURRENT, water.clone());
         let tank = w.place_single_by_id(at(2, 3), "small_scuba_tank").unwrap();
-        w.set_pack_charges(tank, 3);
         let picked = w.apply(Action::Pickup(tank));
         assert!(
             matches!(
                 picked,
                 Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
             ),
-            "pickup tank: {picked:?}"
+            "{picked:?}"
         );
+        assert_eq!(w.use_dive_tank(tank), Err(Outcome::Blocked), "not worn");
         let worn = w.apply(Action::ToggleInstance(tank));
-        assert!(matches!(worn, Outcome::Worn(_)), "wear tank: {worn:?}");
+        assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
         assert!(w.use_dive_tank(tank).unwrap());
         assert_eq!(w.active_dive_tank(), Some(tank));
-        w.restore_underwater(5);
-        assert_eq!(w.oxygen(), Some(5));
+        assert_eq!(w.tool_charges(tank), Some(20));
 
+        w.restore_underwater(5);
         w.use_oxygen(1);
         assert_eq!(w.oxygen(), Some(24));
-        assert_eq!(w.item_charges(tank), 2);
+        // Five minutes under water: far past one breath.
+        let hp = w.hp();
+        w.advance_time(300 * MOVES_PER_TURN).unwrap();
+        assert_eq!(w.hp(), hp);
+        assert_eq!(w.tool_charges(tank), Some(16));
 
-        // Snapshot/restore preserves active dive tank and underwater oxygen.
         let snap = w.snapshot().unwrap();
-        let mut restored = setup_on(&data, Wave::CURRENT, water_rows);
+        let mut restored = setup_on(real(), Wave::CURRENT, water);
         restored
             .restore_snapshot(&snap, |_| unreachable!())
             .unwrap();
         assert_eq!(restored.active_dive_tank(), Some(tank));
-        assert_eq!(restored.oxygen(), Some(24));
-        assert_eq!(restored.item_charges(tank), 2);
+        assert_eq!(restored.tool_charges(tank), Some(16));
 
-        // Spend down to last charge -> turns off automatically.
-        w.set_pack_charges(tank, 1);
-        w.restore_underwater(5);
-        w.tick_dive_tanks();
-        assert_eq!(w.oxygen(), Some(25));
-        assert!(w.active_dive_tank().is_none());
-        assert_eq!(
-            w.item_id(w.instance(tank).unwrap().kind),
-            "small_scuba_tank"
-        );
+        // The air ends after 16 more minutes.
+        restored.advance_time(1_000 * MOVES_PER_TURN).unwrap();
+        assert_eq!(restored.active_dive_tank(), None);
+        let kind = restored.instance(tank).unwrap().kind;
+        assert_eq!(restored.item_id(kind), "small_scuba_tank");
+        assert_eq!(restored.tool_charges(tank), Some(0));
+
+        // Taking the tank off switches the regulator off.
+        let off = w.apply(Action::ToggleInstance(tank));
+        assert!(!matches!(off, Outcome::Blocked), "{off:?}");
+        assert_eq!(w.active_dive_tank(), None);
+        assert!(!w.tool_running(tank), "{off:?}");
 
         // Old wave refuses diving API calls.
-        let mut old = setup(&data, Wave::of_release("0.209.0").unwrap());
+        let mut old = setup(real(), Wave::of_release("0.209.0").unwrap());
         let old_tank = old
             .place_single_by_id(at(2, 3), "small_scuba_tank")
             .unwrap();
-        old.set_pack_charges(old_tank, 3);
         let _ = old.apply(Action::Pickup(old_tank));
         assert!(old.active_dive_tank().is_none());
         assert_eq!(old.use_dive_tank(old_tank), Err(Outcome::Blocked));
@@ -357,7 +322,6 @@ mod tests {
         let data = catalog();
         let mut w = setup(&data, Wave::CURRENT);
         let bottle = w.place_single_by_id(at(2, 3), "oxygen_tank").unwrap();
-        w.set_pack_charges(bottle, 5);
         let picked = w.apply(Action::Pickup(bottle));
         assert!(
             matches!(picked, Outcome::PickedUp(_) | Outcome::Wielded(_)),
@@ -442,7 +406,7 @@ mod tests {
                 .map(|s| s.painkiller),
             Some(14)
         );
-        assert_eq!(w.item_charges(bottle), 0);
+        assert_eq!(w.tool_charges(bottle), Some(0));
 
         // Import clamps to 0..=30 + 2 * str. BN counts below zero in a survivor
         // who drowns, and that save has to load.

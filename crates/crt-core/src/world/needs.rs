@@ -453,9 +453,15 @@ impl World<'_> {
         if self.sleep_rules() {
             return self.try_sleep(moves);
         }
-        self.needs.as_mut().expect("needs enabled").sleeping = true;
+        let needs = self.needs.as_mut().expect("needs enabled");
+        needs.sleeping = true;
+        needs.live.woken = false;
+        let end = self.elapsed_moves + u64::from(moves);
         let result = self.advance_time(moves);
         self.needs.as_mut().expect("needs enabled").sleeping = false;
+        if self.elapsed_moves < end {
+            self.drop_alarm_on_waking();
+        }
         if result.is_ok() && self.hp > 0 {
             self.happened(super::Happening::WokeUp);
         }
@@ -479,12 +485,21 @@ impl World<'_> {
         } else {
             TICK
         };
-        moves.min(period - (self.elapsed_moves % u64::from(period)) as u32)
+        let step = moves.min(period - (self.elapsed_moves % u64::from(period)) as u32);
+        // An alarm rings on its second and not at the next tick.
+        self.until_alarm()
+            .map_or(step, |left| u64::from(step).min(left) as u32)
     }
 
     pub(super) fn woke_up(&mut self) -> bool {
         if self.sleep_rules() {
             return self.sleep_step();
+        }
+        // An alarm has ended this sleep.
+        if let Some(n) = &mut self.needs {
+            if std::mem::take(&mut n.live.woken) {
+                return true;
+            }
         }
         self.needs.as_ref().is_some_and(|n| {
             n.sleeping
@@ -575,11 +590,7 @@ impl World<'_> {
         if let Some(state) = &mut self.needs {
             state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
         }
-        if self.check_alarm() {
-            if let Some(state) = &mut self.needs {
-                state.sleeping = false;
-            }
-        }
+        self.tick_alarm();
         if symptoms && new && self.hp > 0 {
             delay = self.advance_symptoms(start, per_turn_stamina);
             self.suffer(start);

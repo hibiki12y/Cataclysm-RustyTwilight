@@ -80,7 +80,11 @@ impl<'a> World<'a> {
     }
 
     fn drain_camera_charge(&mut self, id: u64, cost: u32) -> bool {
-        if self.drain(id, cost) {
+        // The charge can be in a carried cell, which `power` names.
+        if self
+            .power(id)
+            .is_some_and(|(holder, _)| self.drain(holder, cost))
+        {
             return true;
         }
         if let Some(ins) = self.items.ammo.installed.get_mut(&id) {

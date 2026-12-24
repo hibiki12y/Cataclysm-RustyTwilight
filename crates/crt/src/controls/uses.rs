@@ -2,9 +2,10 @@
 //! and their list are in `world::items::uses` of the core.
 use crate::messages::Message;
 use anyhow::{bail, Context, Result};
-use crt_core::{combat_tool_needs_square, Direction, ItemUse};
+use crt_core::{combat_tool_needs_square, Direction, ItemUse, CAMERA_WIPE_SLOT};
 
 use super::{
+    care,
     panels::{Deed, PanelDef, Said, Step},
     treatment_choices, Session,
 };
@@ -52,6 +53,9 @@ fn unpacked(row: u64) -> Result<(u64, usize)> {
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let (item, slot) = unpacked(row)?;
+    if slot >= CAMERA_WIPE_SLOT {
+        return care::wipe(game, item, deed);
+    }
     let world = &mut game.mission.world;
     let (_, action) = world.use_action(item, slot).context("no such item")?;
     // The capture action of BN is the one that asks for a square.
@@ -60,6 +64,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
+    }
+    if care::handles(&action.action) {
+        return care::choose(game, item, &action.action, deed);
     }
     if action.action == "unfold_vehicle" {
         return unfold(game, item, deed);

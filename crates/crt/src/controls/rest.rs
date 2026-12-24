@@ -248,6 +248,13 @@ impl Session<'_> {
             self.sleeping = !self.sleeping;
             return Ok(());
         }
+        if key == super::alarm::KEY && super::alarm::offered(&self.mission.world) {
+            self.alarm_menu = !self.alarm_menu;
+            return Ok(());
+        }
+        if self.alarm_menu {
+            return self.alarm_key(key);
+        }
         let moves = self
             .wait_moves(key)
             .context("choose one of the listed waits or cancel with ~")?;
@@ -300,10 +307,14 @@ impl Session<'_> {
             {
                 step = u64::from(step).min(fuse.saturating_sub(now).max(1)) as u32;
             }
+            if let Some(left) = world.until_alarm() {
+                step = u64::from(step).min(left) as u32;
+            }
             let noticed = world.timed_event_report();
             world.advance_wait(step)?;
             // A nap ends the wait, and `settle` plays it.
-            if world.sleep_rules() && world.passed_out() {
+            // BN: an alarm cancels what the survivor does.
+            if world.alarm_rang() || world.sleep_rules() && world.passed_out() {
                 break;
             }
             halt = if world.active_explosives().len() != explosives {

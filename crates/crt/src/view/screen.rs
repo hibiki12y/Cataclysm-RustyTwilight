@@ -126,6 +126,7 @@ fn row_key(game: &Session, line: &str) -> Option<char> {
     let key = chars.next().filter(|_| chars.next().is_none())?;
     match game.mode {
         _ if game.start_menu_visible() => key.is_ascii_digit(),
+        Mode::Rest if game.alarm_menu => key.is_ascii_digit(),
         Mode::Rest => game.wait_moves(key).is_some(),
         Mode::Treat => matches!(key, '1'..='6'),
         _ => false,

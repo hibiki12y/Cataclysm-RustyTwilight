@@ -487,6 +487,7 @@ impl Language {
                 }
                 actions
             }
+            Mode::Rest if game.alarm_menu => self.alarm_actions(game),
             Mode::Rest => {
                 let sleep = if game.sleeping {
                     tr("대기로 전환", "Wait instead")
@@ -497,6 +498,7 @@ impl Language {
                     .into_iter()
                     .filter(|&(key, _)| game.wait_moves(key).is_some())
                     .chain(world.needs().map(|_| ('z', sleep)))
+                    .chain(self.alarm_entry(world))
                     .collect()
             }
             Mode::Treat => crate::controls::treatment_choices()

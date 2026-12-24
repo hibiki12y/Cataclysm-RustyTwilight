@@ -7,15 +7,16 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod care;
 mod contacts;
 mod delayed;
 mod heating;
-pub use heating::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
 mod instruments;
 mod media;
 mod packages;
 mod personal;
-pub use personal::TowelOutcome;
+pub use care::CAMERA_WIPE_SLOT;
+pub use personal::{BloodDraw, TowelOutcome};
 mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
 pub use surface::TileMark;
@@ -288,6 +289,31 @@ const RULES: &[Rule] = &[
         wave: gates::SM_RECREATION,
         label: "Meditate",
     },
+    Rule {
+        action: "TOWEL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Use towel",
+    },
+    Rule {
+        action: "DIVE_TANK",
+        wave: gates::SM_DIVING,
+        label: "Switch regulator",
+    },
+    Rule {
+        action: "OXYGEN_BOTTLE",
+        wave: gates::SM_DIVING,
+        label: "Breathe from it",
+    },
+    Rule {
+        action: "BLOOD_DRAW",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Draw blood",
+    },
+    Rule {
+        action: "PETFOOD",
+        wave: gates::PET_HABITS,
+        label: "Feed it to a person",
+    },
 ];
 
 /// One line of the use menu.
@@ -313,6 +339,10 @@ pub struct ItemUse<'a> {
 pub enum UseDenial {
     NotWorn,
     NotWielded,
+    /// A towel that is wet or soiled.
+    TooWet,
+    /// The test tube of a blood draw kit holds something.
+    Full,
     /// The item holds fewer charges than one use of it takes.
     NeedsCharges(u32),
     /// Too few charges for this action.
@@ -547,11 +577,17 @@ impl<'a> World<'a> {
                 let liquid = batch.contents.map(|c| c.kind);
                 let liquid = liquid.into_iter().flat_map(move |kind| {
                     let uses = self.uses_of(kind).into_iter().flatten().enumerate();
-                    uses.filter(|(_, (_, a))| matches!(a.rule, UseRule::Heal(_)))
-                        .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
+                    uses.filter(|(_, (_, a))| {
+                        matches!(a.rule, UseRule::Heal(_)) || a.action == "PETFOOD"
+                    })
+                    .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
                 });
                 own.chain(liquid).filter_map(move |(kind, slot, action)| {
                     let rule = self.use_rule(action)?;
+                    // Pet food is only offered to a person who is there.
+                    if action.action == "PETFOOD" && !self.resident_beside() {
+                        return None;
+                    }
                     let denial = if is_remedy(action) {
                         self.remedy_denial(item, kind, action).err()
                     } else if action.action == carriers::CAPTURE {
@@ -562,6 +598,8 @@ impl<'a> World<'a> {
                     } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
                         // It needs a square, so only the rider is asked here.
                         self.is_riding().then_some(UseDenial::Mounted)
+                    } else if care::is_care(&action.action) {
+                        self.care_denial(item, &action.action)
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(
@@ -594,6 +632,7 @@ impl<'a> World<'a> {
                 })
             })
             .collect();
+        uses.extend(self.camera_wipe_rows());
         for (slot, (kind, action)) in self.remedy_implants().into_iter().enumerate() {
             let Some(rule) = self.use_rule(action) else {
                 continue;
