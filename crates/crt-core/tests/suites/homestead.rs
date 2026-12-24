@@ -51,6 +51,8 @@ mod vehicle_harness;
 mod vehicle_ignition;
 #[path = "../vehicle_leaks.rs"]
 mod vehicle_leaks;
+#[path = "../vehicle_locks.rs"]
+mod vehicle_locks;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
 #[path = "../vehicle_noise.rs"]

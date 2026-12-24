@@ -816,9 +816,12 @@ impl View {
             } else if menu.input.work() {
                 for (i, part) in v.parts.iter().enumerate().skip(start).take(page) {
                     let [x, y] = part.offset;
-                    let notes = self
+                    let mut notes = self
                         .language
                         .part_notes(part.systems.blood(), part.systems.label());
+                    if world.door_fittings_enabled() && part.systems.is_locked() {
+                        notes.push_str(tr("  잠김", "  locked"));
+                    }
                     row(
                         i,
                         format!("({x},{y})  HP {}   {}{notes}", part.hp, part.part),
@@ -875,6 +878,22 @@ impl View {
                     tr("< > 부품  / ID", "< > parts  / ID"),
                     &menu.part[offset..]
                 )));
+                if !menu.part.is_empty() && menu.input == Install {
+                    if let Some(target) = v.parts.get(menu.index) {
+                        let work = crt_core::vehicles::VehicleWork::Install {
+                            part: menu.part.clone(),
+                            offset: target.offset,
+                        };
+                        if let Some(reason) = world.vehicle_work_preview_reason(v.id, &work) {
+                            lines.push(self.paint(DANGER, line(&reason)));
+                        }
+                    }
+                }
+            } else if menu.input == Remove {
+                let work = crt_core::vehicles::VehicleWork::Remove(menu.index);
+                if let Some(reason) = world.vehicle_work_preview_reason(v.id, &work) {
+                    lines.push(self.paint(DANGER, line(&reason)));
+                }
             } else if menu.input.transfer() && !empty_transfer {
                 let amount = menu
                     .amount

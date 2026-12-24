@@ -11,6 +11,7 @@ pub(super) const DEVICES: &[&Device] = &[
     &generators::SWITCH,
     &generators::FUEL,
     &security::SECURITY,
+    &doors::DOOR_MOTORS,
     &CRUISE,
     &AUTOPILOT,
     &REMOTE,

@@ -14,6 +14,8 @@ use crate::{
     world::World,
     Direction, Point,
 };
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
@@ -174,10 +176,34 @@ impl World<'_> {
             }
             fleet.state.vehicles.push(v);
         }
-        for id in cond_locks {
+        for &id in &cond_locks {
             self.apply_condition_lock(id, true);
         }
         self.lock_vehicles(&req_locks, seed);
+        if self.door_fittings_enabled() {
+            let mut applied = BTreeMap::new();
+            for &id in &cond_locks {
+                applied.insert(id, true);
+            }
+            let door_data = self.fleet.as_ref().expect("enabled").data.clone();
+            for &(id, status) in &req_locks {
+                let mut rolls = Random(seed ^ super::super::access::DOOR_STREAM ^ u64::from(id));
+                let lock = match status {
+                    0 => true,
+                    -1 => rolls.below(100) < 67,
+                    1 => rolls.below(100) < 34,
+                    _ => false,
+                };
+                applied.entry(id).or_insert(lock);
+            }
+            for &id in made.iter() {
+                let lock = applied.get(&id).copied().unwrap_or(false);
+                let mut rolls =
+                    Random(seed ^ super::super::access::DOOR_STREAM ^ ((u64::from(id)) << 32));
+                self.vehicle_mut(id)
+                    .init_door_fittings(&door_data, lock, &mut rolls);
+            }
+        }
         self.refresh_vehicle_sight();
         self.refresh_senses();
         Ok(())
