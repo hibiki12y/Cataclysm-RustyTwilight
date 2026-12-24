@@ -12,6 +12,10 @@ use super::{
     offspring::Side,
     Carved, Corpse, Lifecycle, Monster, Population, SlotRange, World, MOVES_PER_TURN,
 };
+use crate::world::{
+    bionics::{marked_volume, whole_water},
+    gates,
+};
 use crate::{
     character::CorpseState, fingerprint::Fingerprint, random::Random, MonsterDefinition, Point,
     SpawnKind,
@@ -98,6 +102,15 @@ fn weaken(actor: &mut Monster<'_>, level: u8) {
 
 fn health(def: &MonsterDefinition, level: u8) -> u16 {
     (f64::from(def.hp) * 0.7) as u16 / (u16::from(level) + 1)
+}
+
+/// The water record of an imported body: what BN wrote down, or the smaller
+/// amount of a butchered one.
+fn water_of(state: &CorpseState, def: &MonsterDefinition) -> Option<u16> {
+    let ml = marked_volume(def.volume_ml, |mark| state.marked(mark));
+    state
+        .water_left
+        .or_else(|| (ml != def.volume_ml).then(|| whole_water(ml)))
 }
 
 /// How much later a body rises that fire has fed on, and how many quarter
@@ -267,8 +280,23 @@ fn check_remains(
         },
         age_seconds: now.age_seconds,
         rot_remainder: now.rot_remainder,
+        water_left: now.water_left,
         ..before.clone()
     };
+    // Only an implant takes water, and it takes some each time it is recorded.
+    let whole = world
+        .map
+        .catalog()
+        .monster_definition(&before.monster)
+        .map_or(0, |d| whole_water(d.volume_ml));
+    ensure!(
+        now.water_left == before.water_left
+            || world.in_wave(gates::SM_BIONIC_SURVIVAL)
+                && now
+                    .water_left
+                    .is_some_and(|n| n > 0 && n < before.water_left.unwrap_or(whole)),
+        "invalid water in a body"
+    );
     ensure!(
         *now == expected && (now.pulped || !before.pulped),
         "a body changed"
@@ -315,6 +343,7 @@ impl World<'_> {
             })
             .collect();
         found.sort_unstable_by_key(|&(id, ..)| id);
+        let water = self.in_wave(gates::SM_BIONIC_SURVIVAL);
         let zone = self.active_zone().to_owned();
         (SlotRange::Bodies.start()..)
             .zip(found)
@@ -352,6 +381,7 @@ impl World<'_> {
                     } else {
                         Carved::default()
                     },
+                    water_left: water.then(|| water_of(&state, def)).flatten(),
                 };
                 Body {
                     shifted: None,

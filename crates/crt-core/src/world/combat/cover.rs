@@ -10,7 +10,7 @@ use crate::{
     catalog::{Cover, Energy, FlightTags, Tire},
     random::Random,
     world::{settlement::smash::Layer, vehicles::PartShot, World},
-    Bash, DamageReport, DamageType, Definition, FieldKind, Point,
+    DamageReport, DamageType, Definition, FieldKind, Point,
 };
 
 /// What a shot struck.
@@ -235,16 +235,6 @@ fn effect(verdict: Verdict) -> Option<CoverEffect> {
 }
 
 impl<'a> World<'a> {
-    /// The force and results of a tile: from the cover rules on as BN
-    /// inherits them.
-    pub(in crate::world) fn bash_rule(&self, def: &'a Definition) -> Option<&'a Bash> {
-        if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
-            def.site.whole.bash.as_ref()
-        } else {
-            def.site.bash.as_ref()
-        }
-    }
-
     /// The name of what a shot struck, as the data gives it.
     pub fn cover_name(&self, hit: &CoverHit) -> Option<&str> {
         let data = self.map.catalog();
@@ -413,7 +403,7 @@ impl<'a> World<'a> {
                     // The blow lands on the furniture first, and opaque
                     // furniture is the obstacle even over an ordinary floor.
                     let struck = cell.furniture.filter(|f| {
-                        self.bash_rule(f).is_some() || !f.flags.contains("TRANSPARENT")
+                        self.bash_rule(&f.site).is_some() || !f.flags.contains("TRANSPARENT")
                     });
                     let found = match struck {
                         Some(f) => CoverHit {
@@ -457,7 +447,7 @@ impl<'a> World<'a> {
             // Cover that cannot break here stands, and the news says so.
             if let Verdict::Held { broken } | Verdict::Through { broken, .. } = &mut verdict {
                 if *broken {
-                    *broken = self.shatter(p, layer, rolls).unwrap_or(false);
+                    *broken = self.shatter_layer(p, layer, rolls).unwrap_or(false);
                 }
             }
             CoverHit::keep(&mut met.cover, effect(verdict).map(hit));

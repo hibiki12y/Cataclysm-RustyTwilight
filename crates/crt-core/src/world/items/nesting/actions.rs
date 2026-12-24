@@ -195,7 +195,7 @@ impl<'a> World<'a> {
         if self.conjured_seconds(item).is_some() || self.conjured_seconds(into).is_some() {
             return Err(NestDenial::Conjured);
         }
-        if self.caged_cat(item).is_some() {
+        if self.holds_animal(item) {
             return Err(NestDenial::Occupied);
         }
         if self.vehicle_assembly_enabled() && self.item_id(child.kind) == "generic_folded_vehicle" {
@@ -880,9 +880,9 @@ mod tests {
         w.snapshot().unwrap();
     }
 
-    /// A container with something in it is not sold or handed in as an empty
-    /// one (BN item::allow_crafting_component and trade of contents), and its
-    /// contents end with it: dismiss it and no id of the tree is left.
+    /// A container with something in it is not sold as an empty one. BN hands
+    /// it in (mission::is_complete counts it). Its contents end with it when
+    /// it is dismissed: no id of the tree is left.
     #[test]
     fn a_filled_container_is_not_sold_and_ends_with_its_contents() {
         let mut w = game();
@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(w.trader_item(small), Some("box_small"));
         w.put_in(hammer, small).unwrap();
         assert_eq!(w.trader_item(small), None);
-        assert!(!w.can_hand_in_object("box_small"));
+        assert!(w.can_hand_in_object("box_small"));
         w.dismiss_item(small);
         assert!(w.items.nested.is_empty());
         let kind = w.map.catalog().item_kind("screwdriver").unwrap();

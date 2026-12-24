@@ -314,7 +314,12 @@ mod tests {
                 .all(|direction| game.key(step_key(direction)).is_ok());
             let login = game.mission.world.terminal(terminal);
             let login = login.and_then(|view| view.login);
-            if walked && login.is_some_and(|login| login.block.is_none()) {
+            // Under the cover rules a turret behind glass shoots through it
+            // and can kill the survivor during the login attempt.
+            let threatened = game.mission.world.monsters().iter().any(|m| {
+                m.kind.id().starts_with("mon_turret") && game.mission.world.can_see(m.position)
+            });
+            if walked && !threatened && login.is_some_and(|login| login.block.is_none()) {
                 return (game, terminal);
             }
         }

@@ -579,3 +579,55 @@ fn changing_just_the_action_cost_invalidates_the_gun_rules_only() {
         "{error:#}"
     );
 }
+
+/// A gun robot that BN saved during its cooldown goes into a carrier at once.
+/// The cooldown stands still inside, and the save after the release opens,
+/// both with gun tactics and without them.
+#[test]
+fn an_imported_gun_cooldown_stands_still_in_a_carrier() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let mods = crt_core::mods::ModIndex::discover(&root).unwrap();
+        mods.resolve(&["DinoMod"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap()
+    });
+    CATALOG.with(|c| c.set(Some(data)));
+    let mut raw = turret(true, 90);
+    raw["active_monsters"][0]["special_attacks"]["gun"]["cooldown"] = json!(1);
+    raw["active_monsters"][0]["pos_abs"] = json!([-6, -7, 0]);
+    let s = outdoors(raw);
+    for guns in [true, false] {
+        let fresh = || {
+            let mut w = if guns { start(&s) } else { reloading(&s) };
+            w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+            let kind = data.item_kind("dino_carrier").unwrap();
+            let carrier = w.give_starting_item(kind).unwrap();
+            (w, carrier)
+        };
+        let (mut w, carrier) = fresh();
+        let at = w.monsters()[0].position;
+        let slot = w
+            .item_uses()
+            .into_iter()
+            .find(|u| u.item == carrier)
+            .unwrap()
+            .slot;
+        let report = w.use_item_at(carrier, slot, at).unwrap();
+        assert_eq!(report.outcome, crt_core::CarrierOutcome::Caught);
+        w.advance_time(50).unwrap();
+        w.use_item_at(carrier, slot, at).unwrap();
+        let saved = w.snapshot().unwrap();
+        let mut back = fresh().0;
+        back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert_eq!(back.monsters(), w.monsters());
+        if guns {
+            assert_eq!(
+                back.monster_gun_status(&back.monsters()[0])[0].cooldown,
+                100
+            );
+        }
+    }
+}

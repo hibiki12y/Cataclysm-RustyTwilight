@@ -1,11 +1,13 @@
 //! The use menu as list data, and what the game says after a use.
 use crt_core::{
-    Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+    CareReport, CarrierDenial, CarrierOutcome, CarrierReport, Item, ItemUse, ToolEffect, Transform,
+    UseAction, UseDenial, UseReport, UseRule, World,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
     controls::{
+        treatment_choices,
         uses::{row, PANEL},
         PanelMenu, Session,
     },
@@ -16,7 +18,9 @@ use crate::{
 const LABELS: &[(&str, &str)] = &[
     ("Activate", "작동"),
     ("Activate Flashlight", "손전등 켜기"),
+    ("Capture/place", "가두기/내려놓기"),
     ("Arm mininuke", "소형 핵폭탄 장전하기"),
+    ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
     ("Cover head", "머리 덮기"),
@@ -25,6 +29,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Expand", "펼치기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
+    ("Heal", "치료"),
     ("Light", "불 켜기"),
     ("Light candy", "로켓 캔디에 불 붙이기"),
     ("Light fuse", "도화선에 불 붙이기"),
@@ -87,7 +92,22 @@ fn filled(text: &str, name: &str) -> String {
     text.replace("%1$s", "%s").replace("%s", name)
 }
 
-pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+/// BN names the strength of a dressing in words.
+fn strength(language: Language, level: i32) -> &'static str {
+    let (ko, en) = match level {
+        ..=2 => ("매우 나쁨", "very poor"),
+        3..=4 => ("나쁨", "poor"),
+        5..=6 => ("보통", "average"),
+        7..=8 => ("좋음", "good"),
+        9..=10 => ("매우 좋음", "very good"),
+        11..=12 => ("훌륭함", "great"),
+        13..=14 => ("탁월함", "outstanding"),
+        _ => ("완벽함", "perfect"),
+    };
+    language.text(ko, en)
+}
+
+pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     let uses = world.item_uses();
@@ -109,7 +129,16 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
                 (None, false) => format!("×{}", it.count),
             };
             let action = label(language, it.label);
-            let cells = [name(world, it.kind).to_owned(), action.clone(), state];
+            let title = if it.item == 0 {
+                tr("내장 공구", "Integrated toolset")
+            } else {
+                name(world, it.kind)
+            };
+            let mut shown = title.to_owned();
+            if let Some(inside) = world.carried_creature(it.item) {
+                shown = format!("{shown} ({})", world.creature_name(inside));
+            }
+            let cells = [shown, action.clone(), state];
             let mut entry = PanelRow::new(row(it)?, cells);
             entry.enabled = it.denial.is_none();
             // The table can shorten a long name or action. Here both are whole.
@@ -122,6 +151,19 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         })
         .collect();
     list.action('.', tr("사용", "Use"));
+    // The keys of the parts that the chosen remedy can treat.
+    let chosen = uses
+        .iter()
+        .find(|it| menu.row.is_some() && row(it) == menu.row)
+        .or(uses.first());
+    if let Some(it) = chosen.filter(|it| it.denial.is_none()) {
+        let parts = world.remedy_parts(&it.action.rule);
+        for (key, part) in treatment_choices() {
+            if parts.contains(&part) {
+                list.action(key, language.body_part(part));
+            }
+        }
+    }
     list
 }
 
@@ -132,7 +174,8 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::SetTransform(set) => Some(&set.change),
         UseRule::SetTransformed(set) => Some(&set.change),
         UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
-        UseRule::Untyped | UseRule::Invalid(_) => None,
+        UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+        UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }
 
@@ -156,8 +199,44 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
 /// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
-    let Some(rule) = change(&it.action.rule) else {
-        return String::new();
+    if it.action.action == "CAPTURE_MONSTER_ACT" {
+        return carrier_preview(language, world, it.item);
+    }
+    let part = world
+        .remedy_choice(&it.action.rule)
+        .map(|part| language.body_part(part));
+    let rule = match &it.action.rule {
+        UseRule::Heal(rule) => {
+            let level = world.skill("firstaid");
+            let mut parts = vec![part.unwrap_or_default().to_owned()];
+            if rule.bleed.ppm > 0 {
+                parts.push(format!(
+                    "{} {}%",
+                    tr("지혈", "Stop bleed"),
+                    rule.bleed.ppm / 10_000
+                ));
+            }
+            for (label, power) in [
+                (tr("붕대", "Bandage"), rule.bandage.at(level)),
+                (tr("소독", "Disinfect"), rule.disinfect.at(level)),
+            ] {
+                if power > 0 {
+                    parts.push(format!("{label} {}", strength(language, power)));
+                }
+            }
+            return parts.join("   ");
+        }
+        UseRule::Cauterize(_) => {
+            return format!(
+                "{}   {}",
+                part.unwrap_or_default(),
+                tr("상처를 지집니다. 아픕니다.", "Burns the wound. It hurts.")
+            );
+        }
+        rule => match change(rule) {
+            Some(rule) => rule,
+            None => return String::new(),
+        },
     };
     let target = world.map().catalog().item_kind(&rule.target);
     let target = target.map_or(rule.target.as_str(), |kind| name(world, kind));
@@ -191,11 +270,117 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     parts.join("   ")
 }
 
+/// The squares of a carrier: the direction, the species and the chance.
+fn carrier_preview(language: Language, world: &World, item: u64) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    let targets = world.carrier_targets(item).unwrap_or_default();
+    if let Some(inside) = world.carried_creature(item) {
+        let name = world.creature_name(inside);
+        return language
+            .text(
+                &format!("{name} · 놓을 방향 선택"),
+                &format!("Choose where to place the {name}"),
+            )
+            .to_owned();
+    }
+    let player = world.player();
+    let directions = language.direction_commands();
+    let parts: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            let found = directions
+                .iter()
+                .find(|(d, _)| player.neighbor(*d) == Some(target.at));
+            let way = found.map_or("", |&(_, name)| name);
+            let chance = target
+                .one_in
+                .map_or_else(|| tr("확실", "certain").to_owned(), |n| format!("1/{n}"));
+            format!("{way} {} {chance}", target.creature)
+        })
+        .collect();
+    parts.join("   ")
+}
+
+/// Why a carrier cannot act, with the species where BN names it.
+fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierDenial) -> String {
+    let item = name(world, it.kind);
+    let inside = world.carried_creature(it.item);
+    // The creature that gave this answer, if it is still to be caught.
+    let near = world
+        .monsters()
+        .iter()
+        .find(|m| world.carrier_refusal(it.item, m.position) == Some(why));
+    let creature = inside
+        .or(near)
+        .map_or_else(String::new, |m| world.creature_name(m));
+    let (ko, en) = match why {
+        CarrierDenial::Mounted => (
+            "탄 채로는 가둘 수 없습니다.".to_owned(),
+            "You cannot capture a creature mounted.".to_owned(),
+        ),
+        CarrierDenial::NoCreature => (
+            "근처에 가둘 동물이 없습니다.".to_owned(),
+            "There is no creature nearby you can capture.".to_owned(),
+        ),
+        CarrierDenial::TooBig => (
+            "너무 커서 들어가지 않습니다.".to_owned(),
+            format!("The {creature} is too big to put in your {item}."),
+        ),
+        CarrierDenial::Bound => (
+            "의뢰나 장치에 묶여 있어 가둘 수 없습니다.".to_owned(),
+            "It belongs to a job or a device.".to_owned(),
+        ),
+        CarrierDenial::TwoHanded => (
+            "방패를 든 채로는 너무 무겁습니다.".to_owned(),
+            "Too heavy to hold with a shield.".to_owned(),
+        ),
+        CarrierDenial::Conjured => (
+            "마법으로 만든 물품에는 가둘 수 없습니다.".to_owned(),
+            "A conjured item cannot hold it.".to_owned(),
+        ),
+        CarrierDenial::NoRoom => (
+            "놓을 자리가 없습니다.".to_owned(),
+            format!("There is no place to put the {creature}."),
+        ),
+        CarrierDenial::QuestCage => (
+            "의뢰 고양이입니다. 의뢰 명령으로 놓아주세요.".to_owned(),
+            "Use the job command for this cat.".to_owned(),
+        ),
+    };
+    language.text(&ko, &en).to_owned()
+}
+
+/// BN's own message in English, and the same in Korean.
+pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
+    let creature = &report.creature;
+    let kind = world.instance(report.item).map(|it| it.kind);
+    let item = kind.map_or("", |kind| name(world, kind));
+    let (tone, korean, english) = match report.outcome {
+        CarrierOutcome::Caught => (
+            Tone::Good,
+            format!("{creature}을(를) {item}에 가뒀습니다."),
+            format!("You capture the {creature} in your {item}."),
+        ),
+        CarrierOutcome::Escaped => (
+            Tone::Warn,
+            format!("{creature}이(가) {item}을(를) 피했습니다."),
+            format!("The {creature} avoids your attempts to put it in the {item}."),
+        ),
+        CarrierOutcome::Released => (
+            Tone::Good,
+            format!("{creature}을(를) 놓아주었습니다."),
+            format!("You release the {creature}."),
+        ),
+    };
+    Message::new(tone, &korean, &english)
+}
+
 fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -> String {
     let item = name(world, it.kind);
     let rule = change(&it.action.rule);
     let own = |text: Option<&String>, usual: &str| filled(text.map_or(usual, |t| t), item);
     let (ko, en) = match denial {
+        UseDenial::Carrier(why) => return carrier_reason(language, world, it, *why),
         UseDenial::NotWorn => (
             "먼저 착용해야 합니다.".to_owned(),
             format!("You need to wear the {item} before activating it."),
@@ -270,12 +455,31 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "마법으로 만든 물품은 바꿀 수 없습니다.".to_owned(),
             "A conjured item cannot change.".to_owned(),
         ),
+        UseDenial::Mounted => (
+            "타고 있는 동안에는 할 수 없습니다.".to_owned(),
+            "You cannot do that while mounted.".to_owned(),
+        ),
+        UseDenial::NoWound => (
+            "출혈이나 물린 상처가 없습니다.".to_owned(),
+            "You are not bleeding or bitten.".to_owned(),
+        ),
+        UseDenial::NoPartHelped => (
+            "이 물품이 도움이 될 부위가 없습니다.".to_owned(),
+            "No limb would benefit from it.".to_owned(),
+        ),
+        UseDenial::Incompatible => (
+            "이 몸에는 맞지 않는 치료품입니다.".to_owned(),
+            "It does not work on your body.".to_owned(),
+        ),
     };
     language.text(&ko, &en).to_owned()
 }
 
 /// BN's own message in English, and what happened in Korean.
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
+    if let Some(care) = report.care {
+        return remedy(care);
+    }
     let (before, after) = (name(world, report.before), name(world, report.after));
     let english = change(&action.rule)
         .and_then(|rule| rule.message.as_ref())
@@ -286,4 +490,113 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         None => format!("{before} → {after}"),
     };
     Message::new(Tone::Good, &korean, &english)
+}
+
+/// What a remedy did to the body part.
+fn remedy(care: CareReport) -> Message {
+    let (ko_part, en_part) = (
+        Language::Ko.body_part(care.part),
+        Language::En.body_part(care.part),
+    );
+    let mut news: Vec<(String, String)> = Vec::new();
+    let mut say = |ko: String, en: String| news.push((ko, en));
+    if care.cauterized && care.painless {
+        say(
+            "상처를 지졌습니다. 조금 가렵습니다.".into(),
+            "You cauterize yourself. It itches a little.".into(),
+        );
+    } else if care.cauterized {
+        say(
+            "상처를 지졌습니다. 몹시 아픕니다!".into(),
+            "You cauterize yourself. It hurts like hell!".into(),
+        );
+    } else {
+        match care.bleed {
+            Some(true) => say("출혈을 멈췄습니다.".into(), "You stop the bleeding.".into()),
+            Some(false) => say(
+                "출혈이 멈추지 않습니다.".into(),
+                "The bleeding goes on.".into(),
+            ),
+            None => {}
+        }
+        if care.bite == Some(true) {
+            say(
+                "물린 상처를 씻었습니다.".into(),
+                "You clean the bite.".into(),
+            );
+        }
+        if care.infection == Some(true) {
+            say(
+                "감염을 치료했습니다.".into(),
+                "You cure the infection.".into(),
+            );
+        }
+        if care.bandage > 0 {
+            say(
+                format!("{ko_part}에 붕대를 감았습니다."),
+                format!("You bandage your {en_part}."),
+            );
+        }
+        if care.disinfect > 0 {
+            say(
+                format!("{ko_part} 상처를 소독했습니다."),
+                format!("You disinfect your {en_part}."),
+            );
+        }
+    }
+    // A failed roll is news too.
+    if care.bite == Some(false) {
+        news.push((
+            "상처가 여전히 쑤십니다.".into(),
+            "Your wound still aches.".into(),
+        ));
+    }
+    if care.infection == Some(false) {
+        news.push((
+            "상처가 여전히 아픕니다.".into(),
+            "Your wound still hurts.".into(),
+        ));
+    }
+    if news.is_empty() {
+        news.push((
+            format!("{ko_part}을(를) 치료했습니다."),
+            format!("You treat your {en_part}."),
+        ));
+    }
+    let (ko, en): (Vec<_>, Vec<_>) = news.into_iter().unzip();
+    let failed = [care.bleed, care.bite, care.infection].contains(&Some(false));
+    let tone = if failed { Tone::Warn } else { Tone::Good };
+    Message::new(tone, &ko.join(" "), &en.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crt_core::BodyPart;
+
+    /// What: the news of a remedy says when a roll failed and when a burn gave
+    /// no pain. Why: a failed bite roll must not read as a success. How: word a
+    /// report of each kind.
+    #[test]
+    fn a_failed_roll_and_a_painless_burn_are_told() {
+        let mut care = CareReport {
+            part: BodyPart::ArmL,
+            gained: 0,
+            bleed: None,
+            bite: Some(false),
+            infection: None,
+            bandage: 0,
+            disinfect: 0,
+            cauterized: false,
+            painless: false,
+        };
+        let said = remedy(care);
+        assert_eq!(said.tone(), Tone::Warn);
+        assert_eq!(said.text(Language::En), "Your wound still aches.");
+        (care.cauterized, care.painless) = (true, true);
+        assert_eq!(
+            remedy(care).text(Language::En),
+            "You cauterize yourself. It itches a little. Your wound still aches."
+        );
+    }
 }

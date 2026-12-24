@@ -86,6 +86,10 @@ pub struct Corpse {
         skip_serializing_if = "Carved::is_empty"
     )]
     carved: Carved,
+    /// Charges of water that an implant left in the body. `None` means that
+    /// none was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_left: Option<u16>,
 }
 
 fn cut_body<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Carved, D::Error> {
@@ -317,6 +321,7 @@ impl<'a> Monster<'a> {
         let friendly_until = self.timers.friendly_until;
         let burning_until = self.timers.burning_until;
         let care = self.timers.care;
+        let held = self.timers.held;
         let leash = self.timers.leash;
         let nickname = self.timers.nickname.take();
         let bag = self.timers.bag.take();
@@ -340,6 +345,7 @@ impl<'a> Monster<'a> {
             self.timers.burning_until = burning_until;
         }
         self.timers.care = care;
+        self.timers.held = held;
         self.timers.leash = leash;
         self.timers.nickname = nickname;
         self.timers.bag = bag;
@@ -639,7 +645,8 @@ impl World<'_> {
             .find(|m| m.spawn_index < SlotRange::Births.start())
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
-            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
+            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1))
+            .max(self.after_contained_slot());
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))
@@ -702,6 +709,7 @@ impl World<'_> {
                 && def.is_some_and(|d| self.map.catalog().corpse_shelf_seconds(d) > 0))
             .then_some(0),
             rot_remainder: 0,
+            water_left: None,
         });
     }
 

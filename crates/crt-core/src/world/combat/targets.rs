@@ -317,8 +317,9 @@ mod tests {
             .position(|p| p.offset == parts[part].offset && p.part.starts_with("door"))
             .expect("a door on the frame");
         let car = Target::Vehicle { id: 1, part };
-        let health = |w: &World<'_>, target| match target {
-            Target::Resident(id) => w.npc(id).unwrap().hp,
+        let health = |w: &World<'_>, target, body| match (target, body) {
+            (Target::Resident(id), Some(body)) => w.npc(id).unwrap().part_hp(body),
+            (Target::Resident(id), None) => w.npc(id).unwrap().hp,
             _ => w.vehicle(1).unwrap().parts[part].hp,
         };
         for (target, name, unknown) in [
@@ -330,10 +331,12 @@ mod tests {
             let chance = target == car && cover;
             let (before, hit) = (0..40)
                 .find_map(|_| {
-                    let before = (health(&w, target), parts(&w));
+                    let before_parts = parts(&w);
+                    let before_hp = health(&w, target, None);
                     let shot = shoot(&mut w, target);
                     let dealt: u16 = shot.damage.iter().map(|row| row.dealt).sum();
-                    (shot.result == HitResult::Hit && dealt > 0).then_some((before, shot))
+                    (shot.result == HitResult::Hit && dealt > 0)
+                        .then_some(((before_hp, before_parts), shot))
                 })
                 .expect("a hit that hurts in forty shots");
             let dealt: u16 = hit.damage.iter().map(|row| row.dealt).sum();
@@ -346,7 +349,7 @@ mod tests {
                     .zip(&after)
                     .any(|(a, b)| a.hp - b.hp == dealt));
             } else {
-                assert_eq!(before.0 - health(&w, target), dealt);
+                assert_eq!(before.0 - health(&w, target, hit.part), dealt);
             }
             if target == car && !cover {
                 let lost = |(a, b): &(&_, &_)| a != b;
@@ -602,8 +605,8 @@ mod tests {
         };
         let you = json!("player");
         for (attacker, defender, part, forged) in [
-            (&you, &resident, Value::Null, json!("torso")),
-            (&monster, &resident, Value::Null, json!("torso")),
+            (&you, &resident, json!("torso"), Value::Null),
+            (&monster, &resident, json!("torso"), Value::Null),
             (&resident, &monster, Value::Null, json!("torso")),
             (&resident, &you, json!("torso"), Value::Null),
         ] {

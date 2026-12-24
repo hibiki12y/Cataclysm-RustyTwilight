@@ -121,7 +121,7 @@ impl World<'_> {
         }
     }
 
-    pub(in crate::world) fn strike_npc(&mut self, target: Point) -> Outcome {
+    pub(in crate::world) fn strike_npc(&mut self, target: Point, cost: &mut u32) -> Outcome {
         if self
             .martial_weapon(self.weapon())
             .and_then(|kind| self.preview_weapon_attack(kind))
@@ -130,30 +130,50 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         let id = self.npc_at(target).expect("hostile NPC").id;
-        let (attacker, units) = if self.piloting_mech() {
+        let piloting = self.piloting_mech();
+        if piloting {
             self.spend_mech_power(2);
-            let mech = self.ridden_animal().expect("pilot");
-            let stats = mech.melee_stats();
-            let mech = mech.definition.expect("mech");
-            let bash = self.roll_melee_dice(stats);
-            (
-                Combatant::Monster(mech.id.clone()),
-                combined(&mech.combat.melee_damage, bash),
-            )
-        } else if self.combat_enabled() {
-            let unit = |row: DamageReport| DamageUnit {
-                kind: row.kind,
-                amount: row.raw,
-                penetration: 0,
-            };
-            let swing = self.average_swing(self.weapon());
-            (Combatant::Player, swing.into_iter().map(unit).collect())
-        } else {
-            (Combatant::Player, combined(&[], self.attack_damage()))
-        };
-        let blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
+        }
         let lesson = self.swing_lesson(self.weapon());
-        self.damage_dealt = self.hit_resident(id, blow, Impact::ordinary(&units));
+        if self.residents_defend() {
+            let (report, swings) = self.swing_at_resident(id);
+            if report.part.is_none() {
+                self.record_blow(report);
+                self.damage_dealt = 0;
+                // The world adds the stumble itself without a choice of
+                // techniques.
+                if self.martial_selection_enabled() && !piloting {
+                    *cost = cost.saturating_add(self.stumble_cost());
+                }
+                self.practice_swing(lesson, false);
+                return Outcome::Missed;
+            }
+            let now = self.elapsed_moves;
+            self.damage_dealt = self.hit_resident_swings(id, report, swings, false, true, now);
+        } else {
+            let (attacker, units) = if piloting {
+                let mech = self.ridden_animal().expect("pilot");
+                let stats = mech.melee_stats();
+                let mech = mech.definition.expect("mech");
+                let bash = self.roll_melee_dice(stats);
+                (
+                    Combatant::Monster(mech.id.clone()),
+                    combined(&mech.combat.melee_damage, bash),
+                )
+            } else if self.combat_enabled() {
+                let unit = |row: DamageReport| DamageUnit {
+                    kind: row.kind,
+                    amount: row.raw,
+                    penetration: 0,
+                };
+                let swing = self.average_swing(self.weapon());
+                (Combatant::Player, swing.into_iter().map(unit).collect())
+            } else {
+                (Combatant::Player, combined(&[], self.attack_damage()))
+            };
+            let blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
+            self.damage_dealt = self.hit_resident(id, blow, Impact::ordinary(&units));
+        }
         // Nothing for a pilot, which practice_swing sees itself.
         self.practice_swing(lesson, true);
         if self.npc(id).expect("hostile NPC").alive() {
@@ -194,9 +214,9 @@ impl World<'_> {
             .map(|n| n.id)
     }
 
-    /// The hit of any attack on a resident that has a report. A monster's
-    /// bite and a spell do not report yet. No armor or dodge applies so far.
-    /// Return the lost health.
+    /// The hit of a shot or another attack on a resident that has a report.
+    /// A melee attack that the resident can dodge goes to
+    /// [`World::hit_resident_swings`]. Return the lost health.
     pub(in crate::world) fn hit_resident(
         &mut self,
         id: u32,
@@ -212,10 +232,16 @@ impl World<'_> {
             }
             _ => report.damage.extend(impact.unarmored()),
         }
-        // A blow without a known part takes the torso.
-        let part = report.part.unwrap_or(BodyPart::Torso);
-        let lost = report.cap_damage(self.resident(id).part_hp(part));
-        self.hurt_part(id, part, lost);
+        let lost = if report.part.is_some() && self.residents_defend() {
+            let now = self.elapsed_moves;
+            self.wound(id, &mut report, false, now)
+        } else {
+            // A blow without a known part takes the torso.
+            let part = report.part.unwrap_or(BodyPart::Torso);
+            let lost = report.cap_damage(self.resident(id).part_hp(part));
+            self.hurt_part(id, part, lost);
+            lost
+        };
         if self.in_wave(2) {
             // A dead passenger leaves the seat free.
             self.release_dead_riders();
@@ -494,6 +520,7 @@ impl World<'_> {
                 self.distance,
                 MOVES_PER_TURN,
                 self.occupied_mounts().filter(|_| !doors),
+                self.in_wave(crate::world::gates::W_LOCKS),
                 |cost, _| cost,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
@@ -550,6 +577,8 @@ impl World<'_> {
             } else {
                 self.npc_mut(id).moves = 0;
             }
+        } else if !self.may_open(step, from) {
+            self.npc_mut(id).moves = 0;
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
             self.npc_mut(id).moves -= MOVES_PER_TURN;
@@ -596,6 +625,8 @@ impl World<'_> {
                         self.foothold(q).is_none() && !self.npc_can_open(q)
                     } else {
                         !self.map.can_walk_or_open(q)
+                            || !self.may_open(q, p)
+                                && self.map.at(q).and_then(crate::Cell::move_cost).is_none()
                     }
                     || self
                         .map
@@ -626,6 +657,7 @@ impl World<'_> {
             let food = self.food_for_npc(it.id)?;
             (food.freshness != Freshness::Rotten
                 && !food.stats.unsafe_to_eat
+                && !self.resident_refuses(it.id)
                 && (food.stats.effective_kcal() > 0 || food.stats.quench > 0))
                 .then_some((pos, it.id))
         }) {

@@ -58,6 +58,16 @@ pub struct TechniqueEffects {
     available: bool,
 }
 
+/// How a technique throws, besides its distance. BN ma_technique::load.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Push {
+    /// The thrower's point of aim can be this many squares off on each axis.
+    pub spread: u8,
+    pub powerful: bool,
+    pub controlled: bool,
+    pub follow: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Technique {
     /// Character checks can be evaluated independently of supported damage effects.
@@ -80,6 +90,9 @@ pub struct Technique {
     pub block_counter: bool,
     pub grab_break: bool,
     pub knockback: u8,
+    /// Not part of [`Catalog::art_hash`]: released campaigns keep theirs.
+    #[serde(skip)]
+    pub push: Push,
     pub supported: bool,
     pub cost_percent: u16,
     damage_percent: [u16; 3],
@@ -93,6 +106,12 @@ impl Technique {
             DamageType::Stab => self.damage_percent[2],
             _ => 100,
         }
+    }
+
+    /// The most squares that one throw of this technique covers.
+    pub fn throw_range(&self) -> u8 {
+        let twice_velocity = u32::from(self.knockback) * if self.push.powerful { 25 } else { 20 };
+        (twice_velocity / 20).min(u32::from(u8::MAX)) as u8
     }
 
     pub fn attack(&self) -> bool {
@@ -154,7 +173,13 @@ impl Technique {
             block_counter: flag("block_counter"),
             grab_break: flag("grab_break"),
             force_unarmed: flag("force_unarmed"),
-            knockback: u8::try_from(row["knockback_dist"].as_u64().unwrap_or(0))?,
+            knockback: whole(row, "knockback_dist", u8::MAX)?,
+            push: Push {
+                spread: whole(row, "knockback_spread", 8)?,
+                powerful: flag("powerful_knockback"),
+                controlled: flag("controlled_knockback"),
+                follow: flag("knockback_follow"),
+            },
             cost_percent: 100,
             damage_percent: [100; 3],
             supported: !["req_buffs", "weapon_categories_allowed", "flat_bonuses"]
@@ -232,6 +257,20 @@ impl Technique {
     }
 }
 
+/// A number without a fraction from 0 to `limit`, 0 when the key is absent.
+/// BN writes the spread of a throw as a float.
+fn whole(row: &Value, key: &str, limit: u8) -> Result<u8> {
+    let Some(value) = row.get(key) else {
+        return Ok(0);
+    };
+    let n = value.as_f64().with_context(|| format!("invalid {key}"))?;
+    ensure!(
+        n.fract() == 0. && (0. ..=f64::from(limit)).contains(&n),
+        "invalid {key} {n}"
+    );
+    Ok(n as u8)
+}
+
 #[derive(Debug, Default, Serialize)]
 pub(super) struct MartialArts {
     styles: BTreeMap<String, MartialStyle>,
@@ -278,6 +317,16 @@ impl Catalog {
     pub fn techniques(&self) -> impl ExactSizeIterator<Item = &Technique> {
         self.arts.techniques.values()
     }
+    /// `base` with the throwing data of every technique that throws.
+    pub(crate) fn knockback_hash(&self, base: u64) -> Result<u64> {
+        let mut h = crate::fingerprint::Fingerprint::new();
+        h.record(&base)?;
+        for t in self.techniques().filter(|t| t.knockback > 0) {
+            h.record(&(&t.id, t.push))?;
+        }
+        Ok(h.finish())
+    }
+
     pub(crate) fn art_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.arts)?;

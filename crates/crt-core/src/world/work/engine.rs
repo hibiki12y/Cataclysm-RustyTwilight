@@ -39,6 +39,15 @@ pub(in crate::world) struct Record {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) work: Option<Work>,
+    /// Paused work beside work that is done and only waits to be finished, as
+    /// a cut tree for the way of its fall. BN asks inside the finish, so the
+    /// paused work stays in its backlog meanwhile.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) held: Option<Work>,
     /// Jobs that started while the clock could stand: those without duration
     /// and those of residents. It tells their dice apart.
     #[serde(default, skip_serializing_if = "is_none_yet")]
@@ -60,20 +69,31 @@ impl Subsystem for Record {
         };
         // The engine takes the record out while its own time passes, so here
         // the survivor did something else.
-        let restarts =
-            Job::named(&work.job).is_some_and(|job| job.interruption == Interruption::Restart);
-        if world.hp == 0 || restarts && world.elapsed_moves > start {
+        if world.hp == 0 || restarts(work) && world.elapsed_moves > start {
             world.take_work();
         }
     }
 
     fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
         ensure!(self.work.is_some() || self.instant > 0, "empty record");
+        if let Some(held) = &self.held {
+            ensure!(
+                self.work.as_ref().is_some_and(|work| work.remaining() == 0),
+                "paused work beside work that is not done"
+            );
+            ensure!(!restarts(held), "paused work that cannot be resumed");
+            world.check_work(held)?;
+        }
         match &self.work {
             Some(work) => world.check_work(work).map(drop),
             None => Ok(()),
         }
     }
+}
+
+/// Work that is lost as soon as time passes without it.
+fn restarts(work: &Work) -> bool {
+    Job::named(&work.job).is_some_and(|job| job.interruption == Interruption::Restart)
 }
 
 /// The job that an open game may run.
@@ -175,6 +195,7 @@ impl World<'_> {
     pub(super) fn take_work(&mut self) -> Option<Work> {
         let record = self.features.work.as_mut()?;
         let work = record.work.take();
+        record.held = None;
         if record.instant == 0 {
             self.features.work = None;
         }
@@ -310,7 +331,7 @@ impl World<'_> {
     }
 
     /// The level of a quality among the implants.
-    fn implant_quality(&self, worker: Worker, quality: &str) -> Option<i16> {
+    pub(in crate::world) fn implant_quality(&self, worker: Worker, quality: &str) -> Option<i16> {
         let recipes = self.map.catalog().recipe_catalog().ok()?;
         self.implant_tools(worker)
             .filter_map(|item| recipes.quality(item, quality))
@@ -473,7 +494,7 @@ impl World<'_> {
 
     /// BN moves of work in 100 moves of world time, at most once for each 100
     /// moves of work. A pause keeps it until the clock has gone on.
-    fn work_rate(&self, job: &Job, work: &Work) -> u32 {
+    pub(in crate::world) fn work_rate(&self, job: &Job, work: &Work) -> u32 {
         if let Some(beat) = work.beat.filter(|beat| beat.at == self.elapsed_moves) {
             return beat.rate;
         }
@@ -500,6 +521,17 @@ impl World<'_> {
     /// BN's `activity_speed` for one of its activities and a worker. Fixed,
     /// because the speed of the worker is already in the number.
     pub(super) fn bn_pace(&self, activity: &str, worker: Worker) -> Pace {
+        self.benched_pace(activity, worker, None)
+    }
+
+    /// [`Self::bn_pace`] for work on something of this mass and volume, which
+    /// a workbench in reach may carry better than the hands.
+    pub(in crate::world) fn benched_pace(
+        &self,
+        activity: &str,
+        worker: Worker,
+        bulk: Option<(u64, u64)>,
+    ) -> Pace {
         let Some(rule) = self.map.catalog().activity_rule(activity) else {
             return Pace::Worker(100);
         };
@@ -546,9 +578,11 @@ impl World<'_> {
         };
         let morale = self.training().map_or(0, |t| t.effective_morale());
         let needs_light = rule.light && survivor;
+        let bench = bulk.map_or(1., |(mass, volume)| self.best_bench(mass, volume));
         Pace::Fixed(pace::rate(
             rule,
             &pace::Hand {
+                bench,
                 speed: self.worker_speed(worker),
                 vision: if needs_light { self.fine_vision() } else { 1. },
                 morale: if survivor { i32::from(morale) } else { 0 },
@@ -597,7 +631,12 @@ impl World<'_> {
         );
         let paused = self
             .current_work()
-            .filter(|w| w.zone == self.active_zone() && w.continues(job.id, &order));
+            .filter(|w| w.zone == self.active_zone() && w.continues(job.id, &order))
+            // Work that starts again does so also with another tool.
+            .filter(|w| {
+                job.interruption != Interruption::Restart
+                    || order.tool.map_or(true, |tool| w.order.tool == Some(tool))
+            });
         if let Some(paused) = paused {
             let mut work = paused.clone();
             if let Some(tool) = order.tool {
@@ -717,10 +756,9 @@ impl World<'_> {
         let paused = self
             .current_work()
             .filter(|old| old.zone != work.zone || !old.continues(&work.job, &work.order))
-            .filter(|old| {
-                Job::named(&old.job).is_some_and(|j| j.interruption != Interruption::Restart)
-            })
+            .filter(|old| Job::named(&old.job).is_some() && !restarts(old))
             .cloned();
+        let held = self.features.work.as_ref().and_then(|r| r.held.clone());
         let mut trial = self.clone();
         trial.take_work();
         // The report of harm covers this command.
@@ -745,12 +783,25 @@ impl World<'_> {
             trial.run_job(job, &mut work, budget, &mut report)?
         };
         report.end = ending.end.clone();
+        // The newer one first. A record that no save could load any more is
+        // given up.
+        let mut older = [paused, held]
+            .into_iter()
+            .flatten()
+            .filter(|old| trial.check_work(old).is_ok())
+            .collect::<Vec<_>>()
+            .into_iter();
         if ending.keep && trial.hp > 0 {
-            trial.record_mut().work = Some(work);
+            let done = work.remaining() == 0;
+            let record = trial.record_mut();
+            record.held = older.next().filter(|_| done);
+            record.work = Some(work);
         } else if ending.end == WorkEnd::Finished {
-            // A record that no save could load any more is given up.
-            if let Some(old) = paused.filter(|old| trial.check_work(old).is_ok()) {
-                trial.record_mut().work = Some(old);
+            if let Some(old) = older.next() {
+                let done = old.remaining() == 0;
+                let record = trial.record_mut();
+                record.held = older.next().filter(|_| done);
+                record.work = Some(old);
             }
         }
         trial.reset_aim();
@@ -840,8 +891,8 @@ impl World<'_> {
                 if self.hp == 0 {
                     break Ending::dropped(WorkEnd::Disturbed);
                 }
-                if let Some(words) = end {
-                    break Ending::kept(WorkEnd::Stopped(words));
+                if let Some(ending) = end {
+                    break ending;
                 }
                 let now = self.watch().enemies;
                 calm &= now <= seen && !self.hurt_since(before);
@@ -889,16 +940,19 @@ impl World<'_> {
         Ok(ending)
     }
 
-    /// [`Job::turn`] for each 100 moves of work that are now done. The reason
-    /// if the job stops.
-    fn turns(&mut self, job: &Job, work: &mut Work, old: u32) -> Result<Option<Words>> {
+    /// [`Job::turn`] for each 100 moves of work that are now done. The end
+    /// of the command if the job stops.
+    fn turns(&mut self, job: &Job, work: &mut Work, old: u32) -> Result<Option<Ending>> {
         for hundred in old / 100 + 1..=work.worked / 100 {
             match (job.turn)(self, work)? {
                 Flow::Go => {}
                 Flow::Stop(words) => {
                     // Work beyond this point is not kept.
                     (work.worked, work.part, work.beat) = (hundred * 100, 0, None);
-                    return Ok(Some(words));
+                    return Ok(Some(Ending::kept(WorkEnd::Stopped(words))));
+                }
+                Flow::Cancel(words) => {
+                    return Ok(Some(Ending::dropped(WorkEnd::Stopped(words))));
                 }
                 Flow::Done => {
                     (work.worked, work.part, work.beat) = (work.total, 0, None);
@@ -960,8 +1014,8 @@ impl World<'_> {
                     at: trial.elapsed_moves,
                     rate,
                 });
-                if let Some(words) = trial.turns(job, &mut next, old)? {
-                    break WorkEnd::Stopped(words);
+                if let Some(ending) = trial.turns(job, &mut next, old)? {
+                    break ending.end;
                 }
                 idle = 0;
                 continue;

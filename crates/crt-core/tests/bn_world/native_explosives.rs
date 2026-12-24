@@ -194,8 +194,6 @@ fn a_slow_fuse_takes_several_turns_for_a_charge() {
 #[test]
 fn a_lit_grenade_without_a_blast_is_reported() {
     let duds = [
-        "flashbang_act",
-        "gasbomb_makeshift_act",
         "grenade_inc_act",
         "molotov_lit",
         "firecracker_act",
@@ -224,20 +222,18 @@ fn a_lit_grenade_without_a_blast_is_reported() {
     assert!(!warnings.any(|s| s.contains("not resumed") || s.contains("Lit explosives")));
 }
 
-/// Not everything that looks lit has a fuse. CRT gives a flashbang no blast,
-/// and BN saves some sticks unlit. Both must come in without stopping the
+/// Not everything that looks lit has a fuse. BN saves some sticks unlit, Both must come in without stopping the
 /// import and stay quiet, next to rocket candy that really burns.
 #[test]
 fn only_a_burning_blast_gets_a_fuse() {
     let pack = json!([
-        {"typeid":"flashbang_act","active":true,"charges":2},
         {"typeid":STICK,"charges":5},
         {"typeid":"dynamite"},
         {"typeid":"tool_rocket_candy_act","active":true,"charges":1}
     ]);
     let save = source(pack, json!([]), &[]);
     let mut w = layered(&save);
-    let quiet = ["flashbang_act", STICK, "dynamite"];
+    let quiet = [STICK, "dynamite"];
     assert!(quiet
         .iter()
         .all(|id| w.item_state(ids(&w, id)[0]).is_none()));
@@ -245,6 +241,28 @@ fn only_a_burning_blast_gets_a_fuse() {
     w.advance_time(2_500).unwrap();
     assert!(quiet.iter().all(|id| ids(&w, id).len() == 1));
     assert!(ids(&w, "tool_rocket_candy_act").is_empty());
+}
+
+/// A lit flashbang and gas bomb of a BN save keep their fuse and go off on the
+/// survivor's square and in the next square. A checkpoint in between loads.
+#[test]
+fn lit_flash_and_gas_bombs_go_off_after_their_fuse() {
+    let bomb = |id: &str, charges| json!({"typeid":id,"active":true,"charges":charges});
+    let save = source(
+        json!([bomb("flashbang_act", 3)]),
+        json!([bomb("tear_gas_payload_act", 2)]),
+        &[],
+    );
+    assert!(save.warnings().iter().any(|s| s.contains("Lit explosives")));
+    let mut w = layered(&save);
+    // BN goes off in the turn that finds no charge left.
+    assert_eq!(fuses(&w), [(3, EAST), (4, HOME)]);
+    w.advance_time(150).unwrap();
+    let mut w = resume(&save, &w);
+    w.advance_time(250).unwrap();
+    assert!(fuses(&w).is_empty());
+    assert!(ids(&w, "flashbang_act").is_empty());
+    assert!(ids(&w, "tear_gas_payload_act").is_empty());
 }
 
 /// Carry a stick away from the square where the save held it. It must go
@@ -377,7 +395,23 @@ fn a_charge_follows_its_item_between_hands_and_ground() {
 /// neither delay the blast nor repeat it.
 #[test]
 fn a_spent_fuse_goes_off_exactly_once() {
-    let save = source(json!([]), json!([lit(None, None)]), &[70, 71]);
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        let row = |&x: &u16| {
+            json!({"typeid":"mon_zombie","hp":80,"speed":1,
+                "pos_abs":[i32::from(x) - 72, -7, 0]})
+        };
+        s["active_monsters"] = [70_u16, 71].iter().map(row).collect();
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([]);
+        // Stand out of point-blank blast range so the survivor lives to wait
+        // another 500 moves and prove the spent fuse never fires a second time.
+        s["player"]["abs_pos"] = json!([-10, -7, 0]);
+    });
+    edit_map(&files, MAP, |row| {
+        row["items"] = json!([6, 5, [lit(None, None)]]);
+    });
+    let save = files.load().unwrap();
     let mut w = resume(&save, &layered(&save));
     w.advance_time(50).unwrap();
     for _ in 0..3 {
@@ -385,10 +419,12 @@ fn a_spent_fuse_goes_off_exactly_once() {
         assert_eq!(w.active_explosives()[0].detonate_at, 100);
     }
     w.advance_time(50).unwrap();
-    assert_eq!(health(&w), [30, 30]);
+    let after = health(&w);
+    // The blast deals 50 (leaving 30); collapsing floor debris may take more.
+    assert!(after.iter().all(|&hp| (1..=30).contains(&hp)), "{after:?}");
     let mut w = resume(&save, &w);
     w.advance_time(500).unwrap();
-    assert_eq!(health(&w), [30, 30]);
+    assert_eq!(health(&w), after);
     assert!(ids(&w, STICK).is_empty() && fuses(&w).is_empty());
 }
 
@@ -400,7 +436,8 @@ fn every_charge_has_a_fuse_of_its_own() {
     let mut w = layered(&save);
     assert_eq!(fuses(&w), [(3, EAST), (9, HOME)]);
     w.advance_time(300).unwrap();
-    assert_eq!(health(&w), [30]);
+    // 50 from the blast plus 21 from the collapsing floor debris.
+    assert_eq!(health(&w), [9]);
     let w = resume(&save, &w);
     assert_eq!(fuses(&w), [(6, HOME)]);
     assert_eq!(ids(&w, STICK).len(), 1);

@@ -748,6 +748,7 @@ fn residents_teach_and_are_taught() {
         serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
             .unwrap();
     let mut levels = std::collections::BTreeSet::new();
+    let mut hit = false;
     for seed in 0..16 {
         let mut w = World::new(spec.build(catalog).unwrap(), AT).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
@@ -775,13 +776,19 @@ fn residents_teach_and_are_taught() {
             .map_or(0, |s| s.teacher);
         w.npc_mut(id).hostile = true;
         let mut struck = w.clone();
-        struck.strike_npc(FOE);
-        assert!((3..=5).contains(&learned(&struck, "melee")));
-        assert!(learned(&struck, "unarmed") >= 4);
+        if struck.strike_npc(FOE, &mut 0) == Outcome::Missed {
+            assert!((1..=3).contains(&learned(&struck, "melee")));
+            assert!((2..=5).contains(&learned(&struck, "unarmed")));
+        } else {
+            hit = true;
+            assert!((3..=5).contains(&learned(&struck, "melee")));
+            assert!(learned(&struck, "unarmed") >= 4);
+        }
         w.advance_npc_turn();
         assert!(w.damage_taken() > 0);
         assert_eq!(learned(&w, "dodge"), u32::from(level));
         levels.insert(level);
     }
+    assert!(hit);
     assert!(levels.iter().any(|&l| l > 0), "{levels:?}");
 }

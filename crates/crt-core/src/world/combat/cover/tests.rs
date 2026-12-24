@@ -621,7 +621,7 @@ fn inherited_tiles_of_the_data_can_break() {
         "t_window_empty_domestic_taped",
         "t_window_alarm_taped",
     ] {
-        let rule = w.bash_rule(real().terrain(id).unwrap());
+        let rule = w.bash_rule(&real().terrain(id).unwrap().site);
         assert!(
             rule.is_some_and(|b| b.max > 0 && b.terrain.is_some()),
             "{id}"
@@ -634,7 +634,7 @@ fn inherited_tiles_of_the_data_can_break() {
         "t_window_empty_domestic_taped",
         "t_window_alarm_taped",
     ] {
-        let next = w.bash_rule(real().terrain(id).unwrap()).unwrap();
+        let next = w.bash_rule(&real().terrain(id).unwrap().site).unwrap();
         let next = next.terrain.clone().unwrap();
         let mut w = real_range(&[(AT, id, None)]);
         assert_eq!(

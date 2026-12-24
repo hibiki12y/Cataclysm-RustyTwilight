@@ -266,7 +266,8 @@ fn a_refused_throw_leaves_the_window() {
 }
 
 /// Checks the price of a body: the round that passed one creature arrives at
-/// the next with 10 damage and 5 penetration less.
+/// the next with 10 damage and 5 penetration less. Shot grading scales each
+/// hit on its own square (`55 -> 62`, then `45 -> 38`).
 #[test]
 fn each_creature_takes_its_share_of_the_round() {
     let data = fixture(10);
@@ -276,12 +277,13 @@ fn each_creature_takes_its_share_of_the_round() {
     assert_eq!(w.apply(Shoot(p(2))), Outcome::Fired);
     let attacks = &w.combat_report().unwrap().attacks;
     let raw: Vec<_> = attacks.iter().map(|a| a.damage[0].raw).collect();
-    assert_eq!(raw, [55, 45]);
+    assert_eq!(raw, [62, 38]);
 }
 
 /// Checks that the penetration that a body takes is gone: the round passes one
 /// unarmored monster and arrives at an armored one with 45 damage and 19 of 24
-/// penetration, so its armor of 30 stops 11.
+/// penetration, so its armor of 30 stops 11, which shot grading on the second
+/// square scales to 38 raw and 9 blocked.
 #[test]
 fn the_next_armor_meets_less_penetration() {
     let data = fixture(10);
@@ -290,7 +292,7 @@ fn the_next_armor_meets_less_penetration() {
     w.spawn_monster(p(2), "plated").unwrap();
     assert_eq!(w.apply(Shoot(p(2))), Outcome::Fired);
     let row = &w.combat_report().unwrap().attacks[1].damage[0];
-    assert_eq!((row.raw, row.blocked), (45, 11));
+    assert_eq!((row.raw, row.blocked), (38, 9));
 }
 
 /// Checks a thrown net: it flies and is reported, and does no damage to the body

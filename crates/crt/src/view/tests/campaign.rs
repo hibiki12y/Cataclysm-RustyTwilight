@@ -4,6 +4,7 @@ mod blast;
 mod character;
 mod community;
 mod crafting;
+mod diet;
 mod flames;
 mod homestead;
 mod item_names;
@@ -452,8 +453,28 @@ fn wait_screen_does_not_hide_an_armed_grenade() {
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves(), detonation);
     assert!(game.mission.world.active_explosives().is_empty());
+    // When the blast collapses a wall, the collapse line takes the single
+    // status row on screen while the message log still records the detonation.
+    let collapsed = game.mission.world.last_collapse().is_some();
     screens(&game, |lang, screen| {
-        assert!(screen.contains(lang.text("폭발", "Detonation")), "{screen}");
+        let log: Vec<_> = game
+            .history
+            .rows()
+            .map(|(_, entry)| entry.message.text(lang))
+            .collect();
+        let blast = lang.text("폭발", "Detonation");
+        assert!(
+            log.iter().any(|line| line.contains(blast)),
+            "missing detonation in log: {log:?}"
+        );
+        if collapsed {
+            assert!(
+                screen.contains(lang.text("건물 일부가 무너져 내립니다!", "Something collapses!")),
+                "{screen}"
+            );
+        } else {
+            assert!(screen.contains(blast), "{screen}");
+        }
     });
 }
 
@@ -466,6 +487,7 @@ fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
         Session::new(
             Start {
                 campaign: true,
+                campaign_rules: CampaignRules::pinned(),
                 wandering_hordes: true,
                 seed: Some(42),
                 survivor: Some(Survivor::new(data)),

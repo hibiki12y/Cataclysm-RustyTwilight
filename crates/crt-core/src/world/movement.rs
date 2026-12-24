@@ -315,6 +315,7 @@ impl World<'_> {
                             .map(|(p, _)| p)
                             .filter(|&p| self.trap_on_the_way(p)),
                     ),
+                self.in_wave(crate::world::gates::W_LOCKS),
                 |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )

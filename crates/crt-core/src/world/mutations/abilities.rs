@@ -78,6 +78,7 @@ impl<'a> World<'a> {
         }
         next.rebuild(data)?;
         self.mutations = Some(next);
+        self.resize_reserve();
         self.invalidate_visibility();
         self.observe();
         Ok(())

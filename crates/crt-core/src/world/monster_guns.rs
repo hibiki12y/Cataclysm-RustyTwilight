@@ -50,6 +50,23 @@ impl GunClock {
         };
     }
 
+    /// Both locks stand still inside a carrier.
+    pub(super) fn postpone(&mut self, caught: u64, by: u64) {
+        for end in [&mut self.ready_at, &mut self.aimed_until] {
+            if *end > caught {
+                *end = end.saturating_add(by);
+            }
+        }
+    }
+
+    /// Whether this is the source clock after `held` moves in carriers at most.
+    fn after_carriers(&self, source: &Self, held: u64) -> bool {
+        let fits = |live: u64, old: u64| live >= old && live - old <= held;
+        self.disabled == source.disabled
+            && fits(self.ready_at, source.ready_at)
+            && fits(self.aimed_until, source.aimed_until)
+    }
+
     pub(super) fn idle(&self, now: u64) -> bool {
         !self.disabled && self.ready_at <= now && self.aimed_until <= now
     }
@@ -178,10 +195,17 @@ impl<'a> World<'a> {
         // A core caller may choose to import the actor without enabling
         // gun tactics. In that case only the untouched source clocks fit.
         if !self.monster_guns_enabled() {
-            ensure!(
-                native.map_or_else(|| m.timers.guns.is_empty(), |n| m.timers.guns == n.guns),
-                "unexpected monster gun clocks"
+            let kept = native.map_or_else(
+                || m.timers.guns.is_empty(),
+                |n| {
+                    n.guns.len() == m.timers.guns.len()
+                        && n.guns.iter().all(|(id, source)| {
+                            let live = m.timers.guns.get(id);
+                            live.is_some_and(|live| live.after_carriers(source, m.timers.held))
+                        })
+                },
             );
+            ensure!(kept, "unexpected monster gun clocks");
             return Ok(());
         }
         for (id, clock) in &m.timers.guns {
@@ -203,9 +227,14 @@ impl<'a> World<'a> {
         if let Some(n) = native {
             for (id, clock) in &n.guns {
                 let live = m.gun_clock(id);
+                // The imported cooldown stood still inside a carrier.
+                let ready_at = match clock.ready_at {
+                    0 => 0,
+                    end => end + m.timers.held,
+                };
                 ensure!(
                     (!clock.disabled || live.disabled)
-                        && (clock.ready_at <= now || live.ready_at == clock.ready_at)
+                        && (ready_at <= now || live.ready_at == ready_at)
                         && (now > 0 || live == *clock),
                     "missing saved monster gun clock"
                 );

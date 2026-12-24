@@ -146,6 +146,11 @@ impl Fields {
         }
     }
 
+    /// BN `mod_field_intensity`: more of a field that keeps its age.
+    pub(super) fn pour(&mut self, map: &Map<'_>, p: Point, kind: FieldKind, intensity: u8) {
+        self.stack(map, p, kind, Cloud { intensity, age: 0 });
+    }
+
     fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
         let cloud = self
             .cells
@@ -497,6 +502,54 @@ impl World<'_> {
         Ok(())
     }
 
+    /// BN `resolve_firestarter_use`: the flammable fields of the square turn
+    /// into a fire that holds their fuel. Without any, the new fire starts
+    /// ten minutes old. A fire that broke out meanwhile takes the fuel.
+    pub(in crate::world) fn light_fire(&mut self, p: Point) {
+        let i = index(&self.map, p);
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        let mut fuel = 0;
+        if let Some(cell) = e.here.cells.get_mut(&i) {
+            cell.retain(|&kind, cloud| {
+                let flammable = self.map.catalog().climate.fields[&kind].nature.flammable;
+                if flammable {
+                    fuel = fuel.max(cloud.intensity);
+                }
+                !flammable
+            });
+            if cell.is_empty() {
+                e.here.cells.remove(&i);
+            }
+        }
+        let (intensity, age) = match fuel {
+            0 => (1, 600),
+            n => (n.clamp(2, 3), -600 * i64::from(n)),
+        };
+        e.here.feed(&self.map, i, Cloud { intensity, age });
+        self.invalidate_visibility();
+        self.observe();
+    }
+
+    /// `map::move_furn` of a pushed piece: a fire of intensity one goes with
+    /// it and keeps its age. A stronger one stays.
+    pub(in crate::world) fn carry_fire(&mut self, from: Point, to: Point) {
+        if !self.in_wave(crate::gates::ITEMS_FIRESTARTING) {
+            return;
+        }
+        let (old, new) = (index(&self.map, from), index(&self.map, to));
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        let Some(fire) = e.here.cloud(old, Fire).filter(|c| c.intensity == 1) else {
+            return;
+        };
+        e.here.erase(old, Fire);
+        e.here.cells.entry(new).or_default().insert(Fire, fire);
+        self.invalidate_visibility();
+    }
+
     fn lay_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         ensure!(
             self.hp > 0 && self.map.at(p).is_some(),
@@ -594,6 +647,20 @@ impl World<'_> {
             e.here
                 .add(index(&self.map, self.player), FieldKind::Web, intensity);
             self.invalidate_visibility();
+        }
+    }
+
+    /// Take the web of the survivor's square away.
+    pub(in crate::world) fn clear_web(&mut self) {
+        let at = index(&self.map, self.player);
+        if let Some(e) = &mut self.environment {
+            if let Some(row) = e.here.cells.get_mut(&at) {
+                row.remove(&FieldKind::Web);
+                if row.is_empty() {
+                    e.here.cells.remove(&at);
+                }
+                self.invalidate_visibility();
+            }
         }
     }
 

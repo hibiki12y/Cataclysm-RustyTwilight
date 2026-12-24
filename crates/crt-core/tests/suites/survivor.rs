@@ -9,6 +9,8 @@ mod arcana;
 mod bionics;
 #[path = "../character.rs"]
 mod character;
+#[path = "../diet.rs"]
+mod diet;
 #[path = "../implants.rs"]
 mod implants;
 #[path = "../magic.rs"]
@@ -29,6 +31,8 @@ mod running;
 mod senses;
 #[path = "../skill_lesson.rs"]
 mod skill_lesson;
+#[path = "../sleep.rs"]
+mod sleep;
 #[path = "../spell_effects.rs"]
 mod spell_effects;
 #[path = "../spell_progression.rs"]
@@ -37,3 +41,5 @@ mod spell_progression;
 mod spell_rules;
 #[path = "../thermal.rs"]
 mod thermal;
+#[path = "../treatment.rs"]
+mod treatment;

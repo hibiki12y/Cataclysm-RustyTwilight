@@ -113,13 +113,14 @@ fn the_map_shows_the_label_of_the_gun_in_the_hands() {
 fn a_long_list_of_refused_items_is_complete() {
     let mut s = hammers_and("refused", |save| {
         let more = (0..14)
-            .map(|n| json!({"typeid":"knife_butcher","item_vars":{"item_label":n.to_string()}}));
+            .map(|n| json!({"typeid":"knife_combat","item_vars":{"item_label":n.to_string()}}));
         save["player"]["inv"].as_array_mut().unwrap().extend(more);
     });
     let w = &mut s.mission.world;
     let east = w.player().neighbor(crt_core::Direction::East).unwrap();
     w.spawn_npc("NPC_homeless_broker", east).unwrap();
-    let knives: Vec<_> = (0..14).map(|nth| id_of(&s, "knife_butcher", nth)).collect();
+    // The first combat knife of the save has no label.
+    let knives: Vec<_> = (1..15).map(|nth| id_of(&s, "knife_combat", nth)).collect();
     let plain = id_of(&s, "hammer", 1);
     s.replay("\"s").unwrap();
     screens(&s, |_, screen| {
@@ -236,6 +237,49 @@ fn an_action_with_its_own_report_still_names_a_vanished_item() {
     }
 }
 
+/// BN writes "sawn-off" for a short barrel and "pistol" for a short stock
+/// before the name of the gun. Import a save with such guns and read the
+/// carried list and the inventory: a label replaces the name of the type, and
+/// the two words stay before it.
+#[test]
+fn a_sawn_gun_is_named_as_bn_does() {
+    let mut s = hammers_and("sawn", |save| {
+        let gun = |parts: &[&str], vars| {
+            let parts: Vec<_> = parts.iter().map(|id| json!({"typeid": id})).collect();
+            json!({"typeid":"shotgun_d","contents":{"items":parts},"item_vars":vars})
+        };
+        save["player"]["inv"] = json!([
+            gun(&["stock_small", "barrel_small"], json!({})),
+            gun(&["barrel_small"], json!({"item_label":"Bess"})),
+        ]);
+    });
+    let id = id_of(&s, "shotgun_d", 0);
+    for (language, name) in [
+        (Language::Ko, "총열 자른 개머리 자른 총"),
+        (Language::En, "sawn-off pistol gun"),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let item = view.own_name(&s.mission.world, id, language.text("총", "gun"));
+        assert_eq!(item.fit(80), name);
+    }
+    let labelled = id_of(&s, "shotgun_d", 1);
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let item = view.own_name(&s.mission.world, labelled, "gun");
+    assert_eq!(item.fit(80), "sawn-off Bess");
+    // The smallest screen cuts the long name after the first words.
+    s.key(';').unwrap();
+    shows(&s, &[("총열 자른 ", "sawn-off "), ("Bess", "Bess")]);
+    s.key(';').unwrap();
+    s.key('i').unwrap();
+    shows(&s, &[("총열 자른 ", "sawn-off ")]);
+}
+
 /// BN puts what fire has done before the name of an item: "badly burnt" from
 /// one point for each 125 ml of a large thing, "burnt" for less and for small
 /// things. Import damaged items and read the pack in both languages, also
@@ -262,4 +306,84 @@ fn a_burnt_item_says_so_before_its_name() {
         s.key(';').unwrap();
         s = reload(&s);
     }
+}
+
+/// A canvas sack with a hammer, a zipper bag around a screwdriver and a
+/// bottle of water, built on the floor at `at`: 1654 g and 1900 ml.
+pub(super) fn filled_sack(w: &mut crt_core::World, at: crt_core::Point) -> u64 {
+    let [sack, hammer, zipper, driver, bottle] = [
+        "bag_canvas",
+        "hammer",
+        "bag_zipper",
+        "screwdriver",
+        "bottle_plastic",
+    ]
+    .map(|id| w.place_single_by_id(at, id).unwrap());
+    let (data, _) = populated_catalog();
+    let water = data.item_kind("water_clean").unwrap();
+    w.place_liquid(bottle, water, 2).unwrap();
+    w.put_in(driver, zipper).unwrap();
+    for child in [hammer, zipper, bottle] {
+        w.put_in(child, sack).unwrap();
+    }
+    sack
+}
+
+/// A filled sack cannot be sold. The list says so on a line of its own that
+/// names the sack alone, beside the line for labelled items, and the plain
+/// hammer is still a row on the smallest screen.
+#[test]
+fn the_sale_list_says_which_items_still_hold_something() {
+    let mut s = hammers("contents");
+    let w = &mut s.mission.world;
+    let east = w.player().neighbor(crt_core::Direction::East).unwrap();
+    w.spawn_npc("NPC_homeless_broker", east).unwrap();
+    let south = w.player().neighbor(crt_core::Direction::South).unwrap();
+    let sack = filled_sack(w, south);
+    w.apply(crt_core::Action::Pickup(sack));
+    assert_eq!(w.instance(sack).unwrap().position, None);
+    let ids = [0, 1, 2].map(|nth| id_of(&s, "hammer", nth));
+    s.replay("\"s").unwrap();
+    screens(&s, |lang, screen| {
+        let line = |reason: &str| {
+            let row = screen.lines().find(|row| row.contains(reason));
+            row.unwrap_or_else(|| panic!("{screen}")).to_owned()
+        };
+        let full = line(lang.text("내용물이 있어 못 팖", "Not sold, has contents"));
+        assert!(full.contains(&format!("#{sack}")), "{screen}");
+        assert!(
+            ids.iter().all(|id| !full.contains(&format!("#{id} "))),
+            "{screen}"
+        );
+        let own = line(lang.text("고유 정보가 있어 못 팖", "Not sold, own label or data"));
+        let named = [ids[0], ids[1], ids[2], sack].map(|id| own.contains(&format!("#{id}")));
+        assert_eq!(named, [true, false, true, false], "{screen}");
+        assert!(
+            screen.contains(&format!("#{} ×1  hammer", ids[1])),
+            "{screen}"
+        );
+    });
+}
+
+/// A sack that is sold with its contents is a row of the sale list, and the
+/// row says how many items go with it.
+#[test]
+fn the_sale_row_of_a_filled_sack_says_what_goes_with_it() {
+    let mut s = hammers("sale-row");
+    let w = &mut s.mission.world;
+    let east = w.player().neighbor(crt_core::Direction::East).unwrap();
+    w.spawn_npc("NPC_homeless_broker", east).unwrap();
+    let south = w.player().neighbor(crt_core::Direction::South).unwrap();
+    let sack = w.place_single_by_id(south, "bag_canvas").unwrap();
+    let hammer = w.place_single_by_id(south, "hammer").unwrap();
+    w.put_in(hammer, sack).unwrap();
+    w.apply(crt_core::Action::Pickup(sack));
+    s.replay("\"s").unwrap();
+    screens(&s, |lang, screen| {
+        let row = screen
+            .lines()
+            .find(|row| row.contains(&format!("#{sack} ×1")));
+        let row = row.unwrap_or_else(|| panic!("{screen}"));
+        assert!(row.contains(lang.text("내용물 1개", "1 items")), "{screen}");
+    });
 }

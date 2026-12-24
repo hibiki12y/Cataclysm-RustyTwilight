@@ -9,7 +9,7 @@ mod bathing;
 mod climb;
 mod construction;
 mod crops;
-mod cutting;
+pub(in crate::world) mod cutting;
 mod deployables;
 pub(super) mod examine;
 mod fluid;
@@ -43,7 +43,7 @@ pub use construction::{
     BuildReport, Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned,
 };
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
-pub use crops::{Before, Crop, CropStage, Taint};
+pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
 pub use grid::GridPower;
 pub use sites::{BuildSite, Reclaimed, SiteReport};
 pub use smash::Collapse;
@@ -324,6 +324,9 @@ impl<'a> World<'a> {
         if self.in_wave(gates::COMBAT_COVER_DAMAGE) {
             rules = data.cover_hash(rules)?;
         }
+        if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
+            rules = data.cutting_hash(rules)?;
+        }
         if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
             rules = data.clearing_hash(rules)?;
         }
@@ -333,6 +336,9 @@ impl<'a> World<'a> {
         if self.in_wave(super::gates::COMBAT_BLAST_BREACH) {
             rules = data.blast_hash(rules)?;
         }
+        if self.in_wave(gates::COMBAT_FLASH_AND_GAS) {
+            rules = data.payload_rules(rules)?;
+        }
         if self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
             rules = data.construction_hash(rules)?;
         }
@@ -341,6 +347,12 @@ impl<'a> World<'a> {
         }
         if self.takedowns_open() {
             rules = data.takedown_hash(rules)?;
+        }
+        if self.in_wave(super::gates::W_LOCKS) {
+            rules = data.lock_hash(rules)?;
+        }
+        if self.in_wave(gates::W_FORAGE) {
+            rules = data.forage_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,
@@ -476,7 +488,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
+    pub(super) fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
         let id = self.active_zone().to_owned();
         self.edit_floor(&id, p, cell).expect("visited zone");
     }
@@ -517,6 +529,7 @@ impl<'a> World<'a> {
         } else {
             start
         });
+        self.tick_flora(start);
     }
 
     /// Countdown furniture changes when its time is up, on every floor, by
@@ -584,7 +597,8 @@ impl<'a> World<'a> {
                 }
             }
         }
-        if self.tick_site(start) || changed {
+        changed |= self.tick_site(start);
+        if self.tick_flora(start) || changed {
             self.refresh_senses();
         }
     }
@@ -674,8 +688,10 @@ impl<'a> World<'a> {
         let before = self.load();
         let mut next = self.clone();
         let poison = next.draw_water_poison(p);
+        // BN's receiving liquid keeps its own poison, see item::fill_with.
+        let keeps = self.contents(vessel).is_some() && self.in_wave(super::gates::B_TAINTED_FOOD);
         next.add_liquid(vessel, liquid, amount)?;
-        next.mix_water_poison(vessel, poison);
+        next.mix_water_poison(vessel, if keeps { 0 } else { poison });
         next.validate_liquid_load(before)?;
         next.work(self.elapsed_cost(100 * u32::from(amount)))?;
         *self = next;
@@ -690,6 +706,7 @@ impl<'a> World<'a> {
         let f = a.furniture.context("no furniture")?;
         ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
+        self.carry_fire(from, to);
         self.set_site_tile(from, a);
         self.edit_site(to, b);
         self.noise(to, 65, self.elapsed_moves);
