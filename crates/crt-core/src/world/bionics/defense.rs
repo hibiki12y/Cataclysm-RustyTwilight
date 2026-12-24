@@ -18,7 +18,10 @@ const ADS_HIT_SLOW_TURNS: u8 = 3;
 const UNCANNY_DODGE_DEFAULT_J: u64 = 100_000;
 
 /// Defensive combat implants handled by this module.
-const DEFENSE_SWITCHES: &[&str] = &["bio_ads", "bio_uncanny_dodge"];
+/// The implant that only pays for what its shield takes. BN never lets its
+/// timer run out, so it has no upkeep.
+pub(super) const SHIELD: &str = "bio_ads";
+const DEFENSE_SWITCHES: &[&str] = &[SHIELD, "bio_uncanny_dodge"];
 const DEFENSE_ONCE: &[&str] = &["bio_time_freeze"];
 
 pub(super) fn supported_in_wave(id: &str, wave: Option<crate::Wave>) -> bool {
@@ -73,6 +76,34 @@ impl DefenseState {
             "invalid ADS hit timer"
         );
         Ok(())
+    }
+}
+
+impl super::Bionics {
+    /// Fill the shield of `bio_ads` from bionic power: 10 kJ/s, halved to
+    /// 5 kJ/s while it recovers from a hit.
+    pub(super) fn charge_shield(&mut self, seconds: u64) {
+        if !self.active.contains(SHIELD) {
+            return;
+        }
+        let mut def = self.defense.unwrap_or_default();
+        for _ in 0..seconds {
+            let full = def.ads_stored_j >= ADS_MAX_STORED_J || self.power == 0;
+            if full && def.ads_hit_timer == 0 {
+                break;
+            }
+            let rate = if def.ads_hit_timer > 0 {
+                def.ads_hit_timer -= 1;
+                ADS_RECHARGE_J_PER_TURN / 2
+            } else {
+                ADS_RECHARGE_J_PER_TURN
+            };
+            let need = ADS_MAX_STORED_J.saturating_sub(def.ads_stored_j);
+            let transfer = rate.min(need).min(self.power);
+            self.power -= transfer;
+            def.ads_stored_j += transfer;
+        }
+        self.defense = (!def.is_empty()).then_some(def);
     }
 }
 
@@ -132,31 +163,6 @@ impl World<'_> {
             }
         }
         Ok(bonus)
-    }
-
-    /// Recharge `bio_ads` capacitor from bionic power over one turn (10 kJ/s,
-    /// halved to 5 kJ/s while recovering from a hit).
-    pub fn tick_ads(&mut self) {
-        if !self.combat_bionics() || !self.bionic_active("bio_ads") {
-            return;
-        }
-        let Some(b) = &mut self.bionics else {
-            return;
-        };
-        let mut def = b.defense.unwrap_or_default();
-        let max_rate = if def.ads_hit_timer > 0 {
-            def.ads_hit_timer -= 1;
-            ADS_RECHARGE_J_PER_TURN / 2
-        } else {
-            ADS_RECHARGE_J_PER_TURN
-        };
-        if def.ads_stored_j < ADS_MAX_STORED_J && b.power > 0 {
-            let need = ADS_MAX_STORED_J - def.ads_stored_j;
-            let transfer = max_rate.min(need).min(b.power);
-            b.power -= transfer;
-            def.ads_stored_j += transfer;
-        }
-        b.defense = (!def.is_empty()).then_some(def);
     }
 
     /// Absorb incoming damage with `bio_ads` capacitor charge, returning the

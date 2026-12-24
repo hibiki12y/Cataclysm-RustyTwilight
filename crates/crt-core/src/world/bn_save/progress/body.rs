@@ -47,6 +47,7 @@ impl ImportedBody {
             if stored > 0 || slowed > 0 {
                 self.shield = Some((stored, slowed));
             }
+            return Ok(());
         }
         // Generators and the switches of the survival rules keep their first
         // free second in their own record.

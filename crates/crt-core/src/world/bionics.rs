@@ -204,12 +204,14 @@ impl Bionics {
     fn drain(&self, data: &Catalog) -> u64 {
         self.active
             .iter()
+            .filter(|id| *id != defense::SHIELD)
             .map(|id| u64::from(data.bionic(id).expect("known").upkeep_j))
             .sum()
     }
     /// Pay large idle intervals in batches. On a shortfall resolve devices
     /// in stable id order, then bulk-pay the ones that remain.
     fn advance(&mut self, data: &Catalog, seconds: u64) {
+        self.charge_shield(seconds);
         let mut seconds = self.pay_timed(data, seconds);
         if seconds > 0 && self.pay_first_second(data) {
             seconds -= 1;
@@ -233,7 +235,7 @@ impl Bionics {
     fn pay_second(&mut self, data: &Catalog, free: &[String]) {
         self.active.retain(|id| {
             let cost = u64::from(data.bionic(id).expect("known").upkeep_j);
-            if free.contains(id) {
+            if free.contains(id) || id == defense::SHIELD {
                 return true;
             }
             if cost > self.power {
