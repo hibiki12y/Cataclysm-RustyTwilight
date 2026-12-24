@@ -537,7 +537,7 @@ impl<'a> World<'a> {
                     state.try_cross(data, cat, 1);
                 }
             }
-            state.mutate(data, cat_id);
+            state.mutate(data, cat_id, self.unbalanced_mutations_enabled());
             if threshold {
                 if let Some(cat) = data.mutation_category(cat_id) {
                     state.try_cross(data, cat, 1);

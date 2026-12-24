@@ -294,18 +294,11 @@ impl Callback<'_> {
         Ok((question, can, messages))
     }
 }
-fn mentions_callback_table(p: &Program, group: Option<&str>) -> bool {
-    p.scripts.iter().any(|(_, src)| match group {
-        Some(name) => src.contains(name),
-        None => GROUPS.iter().any(|(name, _, _)| src.contains(name)),
-    })
-}
-
 impl Session {
     pub(crate) fn has_general_callbacks(&self) -> bool {
         self.programs
             .iter()
-            .any(|p| !p.callback_test() && mentions_callback_table(p, None))
+            .any(|p| !p.callback_test() && !p.callbacks.is_empty())
     }
     pub(crate) fn has_callbacks(&self) -> bool {
         self.programs.iter().any(Program::callback_test)
@@ -351,7 +344,7 @@ impl Session {
         let key = group.map(|g| format!("{g}.{}.{}", c.id, c.hook));
         for p in self.programs.iter() {
             let strict = p.callback_test();
-            if !strict && (!all_mods || !mentions_callback_table(p, group)) {
+            if !strict && (!all_mods || !key.as_ref().is_some_and(|k| p.callbacks.contains(k))) {
                 continue;
             }
             let lua = p.start()?;
@@ -488,6 +481,7 @@ mod tests {
             entries: std::collections::BTreeMap::new(),
             iuse: BTreeSet::new(),
             ai: BTreeSet::new(),
+            callbacks: BTreeSet::new(),
             scripts: vec![(
                 "main.lua",
                 r#"
@@ -527,6 +521,7 @@ mod tests {
             rpg: None,
             linked_devices: None,
             messages: std::collections::VecDeque::new(),
+            last_weather: None,
         };
         assert!(session.has_general_callbacks());
         assert!(!session.has_callbacks());

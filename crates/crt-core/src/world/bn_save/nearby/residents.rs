@@ -300,6 +300,7 @@ mod tests {
             parts: Inventory::part_room(),
             owner: None,
             shooting,
+            keep_resident_gear: false,
             carriers_enabled: false,
             carrier_scope: None,
             carrier_path: Vec::new(),

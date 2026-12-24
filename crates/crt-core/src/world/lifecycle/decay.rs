@@ -225,6 +225,7 @@ impl World<'_> {
             let from = start.max(body.died_at).max(from);
             body.age(world.elapsed_moves.saturating_sub(from), rate);
         };
+        let rot_rate = self.world_options().rot_rate(3600);
         let mut state = self.lifecycle.take().expect("enabled");
         let rules = (state.corpse_rules(), state.decay_rules.is_some());
         let data = self.map.catalog();
@@ -236,7 +237,13 @@ impl World<'_> {
                     if zombify {
                         if let Some(shelf) = super::zombify::should_zombify(data, body) {
                             if fate
-                                .turn(data, rules, self.elapsed_moves, &super::zombify::ZOMBIFY)
+                                .turn(
+                                    data,
+                                    rules,
+                                    self.elapsed_moves,
+                                    rot_rate,
+                                    &super::zombify::ZOMBIFY,
+                                )
                                 .is_ok()
                             {
                                 if let Some(b) = fate.remains.as_mut() {

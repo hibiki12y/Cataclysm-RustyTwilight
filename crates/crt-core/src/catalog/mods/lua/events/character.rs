@@ -453,6 +453,7 @@ mod tests {
             entries: BTreeMap::new(),
             iuse: BTreeSet::new(),
             ai: BTreeSet::new(),
+            callbacks: BTreeSet::new(),
             scripts: vec![("preload.lua", script.into())],
         };
         let lua = program.start().unwrap();

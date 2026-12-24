@@ -92,6 +92,7 @@ impl World<'_> {
             "corpse burning requires COMBAT_ZOMBIFIED_CORPSES"
         );
         let (data, now) = (self.map.catalog(), self.elapsed_moves);
+        let rot_rate = self.world_options().rot_rate(3600);
         let mut life = self.lifecycle.take().context("no lifecycle")?;
         let rules = (life.corpse_rules(), life.decay_rules.is_some());
         let outcome = (|| -> Result<BurnResult> {
@@ -116,7 +117,7 @@ impl World<'_> {
                     .and_then(|id| data.monster_definition(id))
                     .is_some()
             {
-                fate.turn(data, rules, now, &SCORCHED)?;
+                fate.turn(data, rules, now, rot_rate, &SCORCHED)?;
                 if let Some(body) = &mut fate.remains {
                     body.burnt = 0;
                     if body.age_seconds.is_some() {

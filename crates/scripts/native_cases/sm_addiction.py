@@ -1,7 +1,7 @@
 """Native BN save-import case for sm-addiction (S01)."""
 
 GFX = True
-STAGES = ["addicted", "day_later"]
+STAGES = ("addicted", "day_later")
 
 
 def verify(stage):

@@ -342,6 +342,7 @@ impl Session {
             entries: BTreeMap::new(),
             iuse: std::collections::BTreeSet::new(),
             ai: std::collections::BTreeSet::new(),
+            callbacks: std::collections::BTreeSet::new(),
             scripts: vec![("preload.lua", script.into())],
         };
         let lua = program.start().unwrap();

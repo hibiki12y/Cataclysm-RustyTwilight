@@ -138,6 +138,7 @@ mod tests {
             entries: BTreeMap::new(),
             iuse: BTreeSet::new(),
             ai: BTreeSet::new(),
+            callbacks: BTreeSet::new(),
             id: "tbl_test".to_owned(),
             scripts: vec![("main.lua", main_lua.to_owned())],
         }

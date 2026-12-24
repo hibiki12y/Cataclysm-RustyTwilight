@@ -59,10 +59,10 @@ mod martial_buffs;
 mod martial_techniques;
 #[path = "../melee_wear.rs"]
 mod melee_wear;
-#[path = "../monster_spells.rs"]
-mod monster_spells;
 #[path = "../monster_gun_targets.rs"]
 mod monster_gun_targets;
+#[path = "../monster_spells.rs"]
+mod monster_spells;
 #[path = "../monster_targets.rs"]
 mod monster_targets;
 #[path = "../monster_trails.rs"]

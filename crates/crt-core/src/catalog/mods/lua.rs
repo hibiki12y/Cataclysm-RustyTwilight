@@ -28,6 +28,7 @@ struct Program {
     entries: BTreeMap<String, Vec<registry::Entry>>,
     iuse: BTreeSet<String>,
     ai: BTreeSet<String>,
+    callbacks: BTreeSet<String>,
     id: String,
     scripts: Vec<(&'static str, String)>,
 }
@@ -119,6 +120,9 @@ impl Catalog {
             program.iuse = events::item_actions(&lua)?;
             program.ai = events::validate_ai(&lua, self, &mut claimed, program.drone_mod())?;
             checked(program.register(&lua))?;
+            if !program.callback_test() {
+                program.callbacks = checked(events::callbacks::registered_hooks(&lua))?;
+            }
             ensure!(
                 !program
                     .hooks
@@ -228,6 +232,7 @@ impl Program {
             entries: BTreeMap::new(),
             iuse: BTreeSet::new(),
             ai: BTreeSet::new(),
+            callbacks: BTreeSet::new(),
             scripts,
         })
     }
@@ -260,6 +265,12 @@ impl Program {
         }
         if self.callback_test() {
             checked(events::callbacks::install(&lua))?;
+        } else {
+            checked(events::callbacks::install_tables(&lua))?;
+        }
+        {
+            let game: Table = checked(lua.globals().raw_get("game"))?;
+            checked(events::install_tables(&lua, &game))?;
         }
         if self.civilians() {
             checked(events::civilians::preload(&lua))?;
