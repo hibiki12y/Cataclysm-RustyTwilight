@@ -722,16 +722,18 @@
    "rounds": 5,
    "tries": 3,
    "second_review": "none",
-    "play": false,
+   "play": false,
    "gpt": false,
    "models": {
     "port": "sonnet"
    },
    "opus_build": "none",
-   "take": ["crt-port/wave-02-green"]
+   "take": [
+    "crt-port/wave-02-green"
+   ]
   }
  },
- "merged_waves": 2,
+ "merged_waves": 3,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -779,7 +781,7 @@
  "packages": {
   "combat-attack-registry": {
    "title": "몬스터 특성 블록과 이름 기반 특수 공격 등록부",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C10:registry"
@@ -885,7 +887,7 @@
   },
   "combat-conditions": {
    "title": "생존자와 몬스터의 시한부 전투 상태 확장",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C05:conditions"
@@ -1000,7 +1002,7 @@
   },
   "combat-monster-targets": {
    "title": "세력 관계에 따른 몬스터끼리의 표적 선택",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C23:monsters",
@@ -1194,7 +1196,7 @@
   },
   "combat-monster-gait": {
    "title": "몬스터의 비틀거림, 문 열기, 밀기와 등반",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C04:gait",
@@ -2813,7 +2815,7 @@
   },
   "combat-knockback": {
    "title": "무술 밀쳐내기의 방향, 충돌과 넘어짐",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C17"
@@ -2898,7 +2900,7 @@
   },
   "combat-shot-grading": {
    "title": "플레이어 사격과 투척의 명중 등급",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C20",
@@ -2984,7 +2986,7 @@
   },
   "combat-line-of-fire": {
    "title": "사선상 주민의 피해와 차량 모서리",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C18"
@@ -3348,7 +3350,7 @@
   },
   "combat-blast-breach": {
    "title": "폭발이 벽, 물품, 차량과 주민에 주는 피해",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C22:breach"
@@ -3486,7 +3488,7 @@
   },
   "combat-flash-and-gas": {
    "title": "섬광탄과 가스·연기 폭발",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C02:flash-and-gas"
@@ -3760,7 +3762,7 @@
   },
   "combat-weapon-practice": {
    "title": "전투로 익히는 무기 기술과 회피",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C25"
@@ -3939,7 +3941,7 @@
   },
   "sm-timed-effects": {
    "title": "플레이 중 생기는 시간제 효과 저장소",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S02:effects"
@@ -3996,7 +3998,7 @@
   },
   "sm-morale-ledger": {
    "title": "일반 사기 장부와 사기 항목 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S06:ledger"
@@ -4046,7 +4048,7 @@
   },
   "sm-item-use": {
    "title": "물품 사용 동작과 섭취 훅의 공용 구조",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S02:use-action"
@@ -4304,7 +4306,7 @@
   },
   "sm-diet": {
    "title": "음식의 맛, 식성, 알레르기와 섭취 기록",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S19",
@@ -4451,7 +4453,7 @@
   },
   "sm-treatment": {
    "title": "부목, 소독과 소작",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S04",
@@ -5285,7 +5287,7 @@
   },
   "sm-sleep": {
    "title": "잠들기, 깨기, 수면 부족과 열량 상한",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S18",
@@ -5588,7 +5590,7 @@
   },
   "sm-bionic-survival": {
    "title": "생체 장치 지원표, 생존 장치와 결함",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M05:survival",
@@ -6250,7 +6252,7 @@
   },
   "items-use-core": {
    "title": "물품 사용 동작 등록부, 개별 상태, 사용 메뉴와 무전원 도구 전환",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I01:core"
@@ -6315,7 +6317,7 @@
   },
   "items-active-tools": {
    "title": "켜 둔 도구의 전력 소모, 자동 꺼짐과 조명",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I01:power"
@@ -6386,7 +6388,7 @@
   },
   "items-toolmods": {
    "title": "공구 개조 장착과 분리",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I17:toolmods"
@@ -6609,7 +6611,7 @@
   },
   "items-craft-outcome": {
    "title": "제작 실패 판정과 작업 환경에 따른 제작 속도",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I03",
@@ -6664,7 +6666,7 @@
   },
   "items-recipe-learning": {
    "title": "분해로 제작법 익히기와 책을 보며 제작",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I27"
@@ -6735,7 +6737,7 @@
   },
   "items-furniture-tools": {
    "title": "가구가 제공하는 제작 도구와 인접 가구 조사 메뉴",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I05"
@@ -6873,7 +6875,7 @@
   },
   "items-firestarting": {
    "title": "불쏘시개, 돋보기와 가연성 칸의 점화",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I08"
@@ -7082,7 +7084,7 @@
   },
   "items-split-armor": {
    "title": "부위별 값이 다른 분할 방어구",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I12:portions"
@@ -7329,7 +7331,7 @@
   },
   "items-metal-cutting": {
    "title": "쇠톱, 볼트커터, 산소 절단기와 총열·개머리 자르기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I15"
@@ -7694,7 +7696,7 @@
   },
   "items-map-loot": {
    "title": "지도 물품의 손상, 포장, 충전량과 출현율",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I23:map"
@@ -7803,7 +7805,7 @@
   },
   "items-salvage": {
    "title": "물품을 재료로 잘라내기와 공통 시간 작업",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I25"
@@ -8208,7 +8210,7 @@
   },
   "w-smash": {
    "title": "지형 파괴 핵심과 연쇄 붕괴",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W10:collapse"
@@ -8255,7 +8257,7 @@
   },
   "w-events": {
    "title": "예약된 사건 큐",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W21:core"
@@ -8297,7 +8299,7 @@
   },
   "w-mapgen-notes": {
    "title": "mapgen의 글, 단말기와 주유량 보존",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W09:annotations"
@@ -8347,7 +8349,7 @@
   },
   "w-locks": {
    "title": "쇠지렛대, 자물쇠와 금고 따기",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W01",
@@ -8653,7 +8655,7 @@
   },
   "w-forage": {
    "title": "채집, 수액과 비료",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W03",
@@ -8886,7 +8888,7 @@
   },
   "w-mapgen-vehicles": {
    "title": "기호와 중첩 mapgen의 차량 배치",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W09:vehicles"
@@ -9052,7 +9054,7 @@
   },
   "w-extras-core": {
    "title": "지도 특수 요소의 뼈대와 update_mapgen",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W11:updates"
@@ -9259,7 +9261,7 @@
   },
   "w-fire-fuel": {
    "title": "물품과 지형을 태우는 불",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W12:fuel"
@@ -9735,7 +9737,7 @@
   },
   "w-emit": {
    "title": "필드를 내뿜는 가구",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W19"
@@ -9835,7 +9837,7 @@
   },
   "veh-foundation": {
    "title": "차량 확장 지점과 공용 부품 파손",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V01:foundation"
@@ -9955,7 +9957,7 @@
   },
   "veh-noise": {
    "title": "엔진 소음, 배기 연기와 경적",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V16",
@@ -10184,7 +10186,7 @@
   },
   "veh-generators": {
    "title": "풍력 터빈, 물레방아, 원자로와 빗물받이",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V18"
@@ -10529,7 +10531,7 @@
   },
   "veh-tow": {
    "title": "차량 견인",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V04"
@@ -10697,7 +10699,7 @@
   },
   "veh-loot": {
    "title": "생성된 차량의 전리품",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V14"
@@ -11138,7 +11140,7 @@
   },
   "animal-breeding": {
    "title": "동물과 몬스터의 번식",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A02"
@@ -11194,7 +11196,7 @@
   },
   "animal-menu": {
    "title": "반려동물·로봇 메뉴의 동작 등록",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A03:menu"
@@ -11430,7 +11432,7 @@
   },
   "animal-carrier": {
    "title": "운반함과 일반 포획",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A05:capture"
@@ -12300,7 +12302,7 @@
   },
   "npc-dialogue-engine": {
    "title": "BN 대화 주제, 조건과 효과의 해석기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N01:engine"
@@ -12351,7 +12353,7 @@
   },
   "npc-dialogue-ui": {
    "title": "전체 대화 트리를 고르는 화면",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N01:ui"
@@ -12777,7 +12779,7 @@
   },
   "ui-messages": {
    "title": "메시지 기록과 검색, 공용 알림 경로",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U04"
@@ -12825,7 +12827,7 @@
   },
   "ui-look": {
    "title": "둘러보기, 엿보기, 먼 물품 목록과 비교",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U05:look"
@@ -12895,7 +12897,7 @@
   },
   "ui-advanced-inventory": {
    "title": "두 장소 사이의 일괄 옮기기와 물품 끌기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U05:transfer"
@@ -12973,7 +12975,7 @@
   },
   "ui-zones": {
    "title": "구역 관리자",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U01:zones"
@@ -13022,7 +13024,7 @@
   },
   "ui-loot-sorting": {
    "title": "물품 자동 정리와 재료 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U01:sort"
@@ -13272,7 +13274,7 @@
   },
   "ui-translation-loader": {
    "title": "번역 파일 읽기와 언어 13종",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U03:loader"
@@ -14128,7 +14130,7 @@
   },
   "b-map-foundation": {
    "title": "서브맵·오버맵 추가 기록과 타일 변수",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B24:tile-vars"
@@ -14217,7 +14219,7 @@
   },
   "b-activity-dispatch": {
    "title": "활동 분류와 누락 알림",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B01:dispatch"
@@ -14380,7 +14382,7 @@
   },
   "b-corpses": {
    "title": "시체의 종류와 부활 여부",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B03"
@@ -14430,7 +14432,7 @@
   },
   "b-live-explosives": {
    "title": "점화된 폭발물 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B04:explosives"
@@ -14850,7 +14852,7 @@
   },
   "b-survivor-effects": {
    "title": "생존자의 남은 일시 효과",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B08"
@@ -15164,7 +15166,7 @@
   },
   "b-partial-construction": {
    "title": "건설 중인 구조물",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B10:constructions"
@@ -15429,7 +15431,7 @@
   },
   "b-active-tiles": {
    "title": "활성 타일의 저장 상태",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B11:tiles"
@@ -15589,7 +15591,7 @@
   },
   "b-import-limits": {
    "title": "물품·차량·주민·구역 한도 해제",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B20",
@@ -15936,7 +15938,7 @@
   },
   "b-stat-range": {
    "title": "1–20을 벗어난 능력치",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B16:stats"
@@ -16034,7 +16036,7 @@
   },
   "b-planted-crops": {
    "title": "BN에서 심은 작물",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B19"
@@ -16303,7 +16305,7 @@
   },
   "f-targets-reports": {
    "title": "공용 표적 종류와 피격 보고",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
@@ -16414,7 +16416,7 @@
   },
   "f-site-work": {
    "title": "인접 칸 작업 목록과 이어서 하는 공용 작업",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
@@ -16720,7 +16722,7 @@
   },
   "f-client-status": {
    "title": "경로, 저장 슬롯과 거부 결과를 화면 자료에 넣고 SDL에서 세션 읽기를 없애기",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "M",
@@ -16886,8 +16888,8 @@
    }
   },
   "items-nested-storage-core": {
-   "title": "Container tree: put in, take out, limits, weight",
-   "status": "todo",
+   "title": "중첩 용기: 넣기, 꺼내기, 한도와 무게",
+   "status": "done",
    "area": "items",
    "items": [
     "I09:core"
@@ -16970,8 +16972,8 @@
    }
   },
   "items-nested-storage-moves": {
-   "title": "Drop, load, trade and zone moves keep all contents",
-   "status": "todo",
+   "title": "중첩 용기의 내려놓기, 싣기, 거래와 구역 옮기기",
+   "status": "done",
    "area": "items",
    "items": [
     "I09:moves"
@@ -17043,8 +17045,8 @@
    }
   },
   "items-nested-storage-import": {
-   "title": "Nested contents of a BN save",
-   "status": "todo",
+   "title": "BN 저장의 중첩 내용물",
+   "status": "done",
    "area": "items",
    "items": [
     "I09:import"
@@ -17365,8 +17367,8 @@
    ]
   },
   "items-deconstruction-take-apart": {
-   "title": "Deconstruct furniture and terrain",
-   "status": "todo",
+   "title": "가구와 지형 해체",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:deconstruct.take-apart"
@@ -17442,8 +17444,8 @@
    ]
   },
   "items-deconstruction-conditions": {
-   "title": "Construction by-products and condition flags",
-   "status": "todo",
+   "title": "건설 부산물과 조건 플래그",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:deconstruct.conditions"
@@ -17635,8 +17637,8 @@
    "regions": {}
   },
   "items-relic-passive-sums": {
-   "title": "Passive numbers of relics",
-   "status": "todo",
+   "title": "유물의 지속 수치",
+   "status": "done",
    "area": "items",
    "items": [
     "I14:passive.sums"
@@ -17735,8 +17737,8 @@
    "regions": {}
   },
   "items-butchery-methods": {
-   "title": "Six ways to butcher a body",
-   "status": "todo",
+   "title": "도축 방법 6종",
+   "status": "done",
    "area": "items",
    "items": [
     "I18:methods.methods",
@@ -17823,8 +17825,8 @@
    ]
   },
   "items-butchery-yields": {
-   "title": "Yields and body properties",
-   "status": "todo",
+   "title": "도축 산출물과 몸의 상태",
+   "status": "done",
    "area": "items",
    "items": [
     "I18:methods.yields",
@@ -17894,8 +17896,8 @@
    }
   },
   "items-gun-upkeep-repair": {
-   "title": "Repair and improve guns, maintenance of mods",
-   "status": "todo",
+   "title": "총기 수리·개량과 총기 모드 정비",
+   "status": "done",
    "area": "items",
    "items": [
     "I26:repair",
@@ -17994,8 +17996,8 @@
    }
   },
   "items-gun-upkeep-weapons": {
-   "title": "Reinforce weapons, parts of a broken weapon",
-   "status": "todo",
+   "title": "무기 강화와 부서진 무기의 부품",
+   "status": "done",
    "area": "items",
    "items": [
     "I26:weapons",
@@ -18069,8 +18071,8 @@
    ]
   },
   "items-gun-upkeep-clog": {
-   "title": "The clogged gun fault",
-   "status": "todo",
+   "title": "총기 막힘",
+   "status": "done",
    "area": "items",
    "items": [
     "I26:clog",
@@ -18439,8 +18441,8 @@
    "regions": {}
   },
   "w-worksite-menu": {
-   "title": "Key and menu for work on a neighbouring square",
-   "status": "todo",
+   "title": "이웃 칸 작업의 키와 메뉴",
+   "status": "done",
    "area": "world",
    "items": [
     "W05:menu"
@@ -18494,8 +18496,8 @@
    ]
   },
   "w-worksite-logging": {
-   "title": "Fell trees, split logs, saw planks",
-   "status": "todo",
+   "title": "벌목, 통나무 쪼개기와 판자 켜기",
+   "status": "done",
    "area": "world",
    "items": [
     "W05:logging"
@@ -18556,8 +18558,8 @@
    ]
   },
   "w-console-core-frame": {
-   "title": "Terminal screen and basic commands",
-   "status": "todo",
+   "title": "단말기 화면과 기본 명령",
+   "status": "done",
    "area": "world",
    "items": [
     "W13:core.frame"
@@ -18624,8 +18626,8 @@
    }
   },
   "w-console-core-hacking": {
-   "title": "Hack a terminal and suffer the failure",
-   "status": "todo",
+   "title": "단말기 해킹과 실패의 대가",
+   "status": "done",
    "area": "world",
    "items": [
     "W13:core.hacking"
@@ -18694,8 +18696,8 @@
    }
   },
   "veh-access-doors": {
-   "title": "Vehicle doors and one passability rule",
-   "status": "todo",
+   "title": "차량 문과 통행 규칙",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V01:doors.doors",
@@ -18936,8 +18938,8 @@
    }
   },
   "npc-imported-body-body": {
-   "title": "Health per body part, effects and rules of a resident",
-   "status": "todo",
+   "title": "주민의 부위별 체력, 효과와 규칙",
+   "status": "done",
    "area": "social",
    "items": [
     "N04:body"
@@ -19011,8 +19013,8 @@
    }
   },
   "npc-imported-body-import": {
-   "title": "Read that state from a BN save",
-   "status": "todo",
+   "title": "BN 저장에서 주민의 몸 상태 읽기",
+   "status": "done",
    "area": "social",
    "items": [
     "N04:import"
@@ -19307,8 +19309,8 @@
    }
   },
   "npc-trade-barter": {
-   "title": "Trade several goods at once, price by skill",
-   "status": "todo",
+   "title": "여러 물품 맞바꾸기와 교역 기술 가격",
+   "status": "done",
    "area": "social",
    "items": [
     "N02:barter"
@@ -19415,8 +19417,8 @@
    }
   },
   "npc-trade-restock": {
-   "title": "Shops restock after three days",
-   "status": "todo",
+   "title": "사흘마다 상점 재입고",
+   "status": "done",
    "area": "social",
    "items": [
     "N02:restock"
@@ -19627,8 +19629,8 @@
    ]
   },
   "lua-hook-bus-registry": {
-   "title": "All 68 hooks: names, order, dispatch",
-   "status": "todo",
+   "title": "Lua 훅 68종의 이름, 순서와 호출",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:bus.registry"
@@ -20009,8 +20011,8 @@
    }
   },
   "b-craft-in-progress-resume": {
-   "title": "Continue or cancel an unfinished item",
-   "status": "todo",
+   "title": "만들다 만 물품의 제작 잇기와 취소",
+   "status": "done",
    "area": "import",
    "items": [
     "B02:resume",
@@ -20209,7 +20211,7 @@
    }
   },
   "f-world-table": {
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "risk": "medium",
@@ -20234,7 +20236,7 @@
     "Restore order: the table is restored last. A subsystem that the restore of others needs keeps its own field."
    ],
    "regions": {},
-   "title": "One table for the state of whole subsystems",
+   "title": "하위 시스템 상태의 공용 표",
    "size": "M",
    "needs": [
     "f-wave-gate"
@@ -20246,7 +20248,7 @@
    ]
   },
   "f-planned-modules": {
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "risk": "low",
@@ -20265,7 +20267,7 @@
     "Script: /tmp/claude-1000/s/248671535404/scratchpad/flow/graph/stubs.py. Run it as the last commit before the first lane starts."
    ],
    "regions": {},
-   "title": "Create every planned module empty, one export per line",
+   "title": "예정한 모듈의 빈 파일과 등록 줄",
    "size": "S",
    "needs": [
     "f-wave-gate"
@@ -20276,7 +20278,7 @@
    ]
   },
   "f-native-cases": {
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "risk": "low",
@@ -20296,7 +20298,7 @@
    "saved_state": "none",
    "review_notes": [],
    "regions": {},
-   "title": "One file per native save scenario",
+   "title": "원본 저장 시나리오마다 파일 하나",
    "size": "S",
    "needs": [
     "f-wave-gate"
@@ -20307,7 +20309,7 @@
    ]
   },
   "f-site-work-contract": {
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "risk": "medium",
@@ -20324,7 +20326,7 @@
    "saved_state": "none",
    "review_notes": [],
    "regions": {},
-   "title": "Agreed interface of f-site-work: types, signatures, gate",
+   "title": "인접 칸 작업의 공용 형식",
    "size": "S",
    "contract_for": "f-site-work",
    "needs": [
@@ -20336,7 +20338,7 @@
    ]
   },
   "combat-attack-registry-contract": {
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "risk": "medium",
@@ -20353,7 +20355,7 @@
    "saved_state": "none",
    "review_notes": [],
    "regions": {},
-   "title": "Agreed interface of combat-attack-registry: types, signatures, gate",
+   "title": "특수 공격 등록부의 공용 형식",
    "size": "S",
    "contract_for": "combat-attack-registry",
    "needs": [
