@@ -707,9 +707,17 @@ impl World<'_> {
                     promised.insert((chosen.x, chosen.y));
                     chosen
                 };
+                let pos = self.resident(id).position;
                 self.set_order_place(id, Some(dest));
                 self.set_order_rest(id, None);
-                self.npc_mut(id).duty = Duty::Follow;
+                if dest == pos {
+                    if matches!(who, Who::One(_)) {
+                        self.change_company(id, Phase::StopEscort);
+                    }
+                    self.npc_mut(id).duty = Duty::Guard;
+                } else {
+                    self.npc_mut(id).duty = Duty::Follow;
+                }
             }
         } else {
             for &id in &targets {

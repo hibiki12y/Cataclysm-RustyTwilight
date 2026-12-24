@@ -198,7 +198,7 @@ pub(super) fn blast_report(defender: Combatant) -> AttackReport {
 }
 
 impl World<'_> {
-    pub(super) fn arm_explosive(
+    pub(in crate::world) fn arm_explosive(
         &mut self,
         item_id: String,
         position: Point,

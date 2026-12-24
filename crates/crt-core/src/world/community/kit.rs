@@ -241,7 +241,10 @@ impl World<'_> {
         if it.position.is_some() {
             return Err(KitRefusal::OutOfReach);
         }
-        if !self.can_hand_over(it) || (it.equipped && !self.can_drop_at(self.player)) {
+        if !self.can_hand_over(it)
+            || self.fuse_burning(item)
+            || (it.equipped && !self.can_drop_at(self.player))
+        {
             return Err(KitRefusal::CannotLetGo);
         }
         if self.conjured_seconds(item).is_some() {
@@ -327,18 +330,20 @@ impl World<'_> {
         how: Handover,
     ) -> std::result::Result<(), KitRefusal> {
         self.handover(id, item, how)?;
-        let it = self.instance(item).expect("checked");
+        let mut next = self.clone();
+        let it = next.instance(item).expect("checked");
         if it.equipped
             && !matches!(
-                self.drop_item(item, it.count, self.player),
+                next.drop_item(item, it.count, next.player),
                 Outcome::Dropped(_)
             )
         {
             return Err(KitRefusal::CannotLetGo);
         }
-        if self.store_cargo(item).is_err() {
+        if next.store_cargo(item).is_err() {
             return Err(KitRefusal::CannotLetGo);
         }
+        *self = next;
         let kind = self.cargo_item(item).expect("stored").kind;
         let held_before = self
             .resident(id)

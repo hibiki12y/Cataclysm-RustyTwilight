@@ -624,3 +624,54 @@ fn earlier_wave_rejects_orders_and_keeps_follow_distance_one() {
         Err(OrderRefusal::NobodyHears)
     );
 }
+
+/// Ordering `Go` to a companion's own square (even while webbed) switches the
+/// companion to `Duty::Guard` immediately so the save remains valid.
+#[test]
+fn go_to_own_square_guards_and_saves_cleanly() {
+    let (mut w, id) = camp(Wave::CURRENT);
+    let here = w.npc(id).unwrap().position;
+    w.command(Who::One(id), Order::Go(here)).unwrap();
+    assert_eq!(w.npc(id).unwrap().duty, Duty::Guard);
+    assert_eq!(w.companion_place(id), Some(here));
+    let restored = round_trip(&w);
+    assert_eq!(snap_json(&w), snap_json(&restored));
+}
+
+/// Refusing to hand over an equipped item with a burning fuse must fail cleanly
+/// before dropping it on the floor.
+#[test]
+fn refused_handover_of_burning_item_leaves_equipped_state_untouched() {
+    let (mut w, id) = camp(Wave::CURRENT);
+    w.npc_mut(id).position = at(1, 1);
+    give_stored(&mut w, id, "coat_a", "worn");
+    let item = carry_item(&mut w, "bat");
+    assert!(matches!(
+        w.toggle_instance(item),
+        crate::Outcome::Wielded(_)
+    ));
+    assert!(w.instance(item).unwrap().equipped);
+    w.enable_ranged().unwrap();
+    let stats = crate::ExplosionStats {
+        damage: 10,
+        radius: 1,
+        fuse: 5,
+        fragment_damage: 0,
+        fragment_range: 0,
+        fragment_type: crate::DamageType::Bash,
+        fragment_armor_percent: 0,
+    };
+    w.arm_explosive("bat".into(), w.player, stats, Some(item));
+    assert!(w.fuse_burning(item));
+    assert_eq!(
+        w.handover(id, item, Handover::Carry),
+        Err(KitRefusal::CannotLetGo)
+    );
+    assert_eq!(
+        w.give_companion(id, item, Handover::Carry),
+        Err(KitRefusal::CannotLetGo)
+    );
+    let inst = w.instance(item).unwrap();
+    assert!(inst.equipped);
+    assert!(inst.position.is_none());
+}
