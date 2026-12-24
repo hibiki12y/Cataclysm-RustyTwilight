@@ -15,8 +15,6 @@ use crate::{
 
 pub(in crate::world) mod jobs;
 
-/// Moves in one hour of BN exercise (`hours * 360000`).
-
 impl World<'_> {
     /// Current `SKILL_RUST` option for this campaign (defaults to `Off`).
     pub fn skill_rust_mode(&self) -> SkillRust {
