@@ -43,11 +43,12 @@ STAGES = (
 GFX = True
 
 
-def native_combat_swarm_attacks(stage, report, source, cells, slot):
+def verify(stage):
     """Verify imported swarm stages load and retain expected monster ids and hp."""
+    report = stage.report
     check(
         "monsters" in report,
-        f"{stage}: missing monsters list in report",
+        f"{stage.name}: missing monsters list in report",
     )
     for mon in report["monsters"]:
-        check(mon["hp"] > 0, f"{stage}: non-positive monster hp in {mon}")
+        check(mon["hp"] > 0, f"{stage.name}: non-positive monster hp in {mon}")
