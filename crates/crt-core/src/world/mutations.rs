@@ -435,7 +435,13 @@ impl<'a> World<'a> {
                         .id
                         .clone(),
                 });
-                state.oral(data, dose);
+                state.oral(
+                    data,
+                    dose,
+                    self.wave
+                        .is_some_and(|w| w.reaches(super::gates::LUA_OPTION_EFFECTS))
+                        && data.options().bool("BALANCED_MUTATIONS") == Some(false),
+                );
                 self.resize_mutation_health();
                 self.resize_reserve();
                 self.displace_mutation_gear();
@@ -482,7 +488,12 @@ impl<'a> World<'a> {
             saved.appearance.is_empty() || (self.has_lua_haircut() && self.elapsed_moves > 0),
             "unauthorized appearance change"
         );
-        initial.validate_history(self.map.catalog(), saved, self.elapsed_moves)?;
+        initial.validate_history(
+            self.map.catalog(),
+            saved,
+            self.elapsed_moves,
+            self.unbalanced_mutations_enabled(),
+        )?;
         let mut next = saved.clone();
         next.rebuild(self.map.catalog())?;
         ensure!(
