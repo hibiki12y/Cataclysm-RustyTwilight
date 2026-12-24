@@ -1,7 +1,7 @@
 //! Read what ties a BN vehicle to other things. The rules that use it are in
 //! `world::vehicles::links`.
 use super::super::{Abs, Nearby};
-use super::{Inventory, Parked};
+use super::{Inventory, Parked, Point};
 use crate::world::{loot_zones::LootZone, vehicles::VehicleLinks};
 use anyhow::Result;
 use serde::Deserialize;
@@ -87,6 +87,21 @@ pub(super) fn read(
 }
 
 impl Nearby {
+    /// Whether `at` is a seat of a parked vehicle on dry ground. BN leaves a
+    /// passenger there also while the survivor is elsewhere.
+    pub(in crate::world::bn_save::nearby) fn seated(
+        &self,
+        at: Point,
+        inventory: &Inventory<'_>,
+    ) -> Result<bool> {
+        let data = inventory.data.vehicle_catalog()?;
+        let seat = self.fleet.iter().filter(|car| car.parked()).any(|car| {
+            let chassis = car.chassis(0);
+            (0..chassis.parts.len()).any(|i| chassis.native_seat(data, i, at, true))
+        });
+        Ok(seat && crate::world::vehicles::road(&self.map(inventory.data, true)?, at))
+    }
+
     /// Find the tower of each towed vehicle among those of this floor.
     /// `corner` is the absolute square of BN's bubble origin.
     pub(in crate::world::bn_save::nearby) fn join_vehicle_links(
