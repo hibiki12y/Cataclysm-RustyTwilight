@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 5,
+ "merged_waves": 7,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -11710,7 +11710,7 @@
   },
   "animal-fishing": {
    "title": "낚시, 통발과 물고기 개체수",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A07"
@@ -19099,7 +19099,7 @@
   },
   "npc-combat-threat": {
    "title": "Judge danger, flee or fight, choose a weapon",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N08:combat.threat"
