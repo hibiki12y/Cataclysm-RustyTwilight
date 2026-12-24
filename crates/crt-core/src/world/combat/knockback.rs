@@ -56,7 +56,7 @@ impl Course {
     }
 
     /// The square after `from`, if it has coordinates.
-    pub(super) fn step(&mut self, from: Point) -> Option<Point> {
+    pub(in crate::world) fn step(&mut self, from: Point) -> Option<Point> {
         let (dx, dy) = self.advance();
         Some(Point {
             x: from.x.checked_add_signed(dx)?,

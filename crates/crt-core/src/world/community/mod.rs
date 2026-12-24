@@ -558,7 +558,7 @@ impl World<'_> {
     pub(in crate::world) fn npc_mut(&mut self, id: u32) -> &mut Npc {
         &mut self.community.as_mut().expect("registered NPC").state.npcs[id as usize - 1]
     }
-    fn npc_square_free(&self, p: Point) -> bool {
+    pub(in crate::world) fn npc_square_free(&self, p: Point) -> bool {
         p != self.player
             && self.map.standing_cost(p).is_some()
             && self.npc_at(p).is_none()

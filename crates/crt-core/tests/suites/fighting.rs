@@ -11,6 +11,8 @@ mod armor;
 mod attack_targets;
 #[path = "../brittle_weapons.rs"]
 mod brittle_weapons;
+#[path = "../blast_fling.rs"]
+mod blast_fling;
 #[path = "../combat.rs"]
 mod combat;
 #[path = "../combat_catalog.rs"]

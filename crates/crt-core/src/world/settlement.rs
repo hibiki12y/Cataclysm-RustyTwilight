@@ -623,7 +623,7 @@ impl<'a> World<'a> {
         changed
     }
 
-    fn work_site_clear(&self, p: Point) -> bool {
+    pub(in crate::world) fn work_site_clear(&self, p: Point) -> bool {
         self.npc_at(p).is_none()
             && self.vehicle_at(p).is_none()
             && self.camp().map_or(true, |camp| camp.position != p)
