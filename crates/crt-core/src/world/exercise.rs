@@ -137,19 +137,25 @@ impl World<'_> {
                 next.drain(holder, charge_cost);
             }
         }
-        let report = next.run_exercise(&rule, hours)?;
+        let report = next.run_exercise(&rule, hours, true)?;
         *self = next;
         Ok(report)
     }
 
-    /// Execute a `train_skill` session using furniture fake tool at `at`
-    /// (`use_furn_fake_item`).
-    pub fn exercise_with_furniture(&mut self, at: Point, hours: u32) -> Result<ExerciseReport> {
+    /// Check adjacency, charges, and `train_skill` rule for furniture at `at`.
+    pub(in crate::world) fn furniture_train_tool(
+        &self,
+        at: Point,
+    ) -> Result<(String, u32, SkillPractice)> {
         ensure!(
             self.in_wave(gates::SM_EXERCISE),
             "exercise requires newer rules"
         );
         ensure!(!self.is_riding(), "dismount before exercising");
+        ensure!(
+            at.x.abs_diff(self.player.x) <= 1 && at.y.abs_diff(self.player.y) <= 1,
+            "training equipment is out of reach"
+        );
         let tool = self
             .furniture_tools_for(at, "train_skill")
             .pop()
@@ -165,16 +171,47 @@ impl World<'_> {
             tool.charges >= charge_cost,
             "not enough charges on this equipment"
         );
+        Ok((id, charge_cost, rule))
+    }
+
+    /// Execute a `train_skill` session using furniture fake tool at `at`
+    /// (`use_furn_fake_item`).
+    pub fn exercise_with_furniture(&mut self, at: Point, hours: u32) -> Result<ExerciseReport> {
+        self.run_furniture_exercise(at, hours, true)
+    }
+
+    /// Finish a `train_skill` furniture job whose duration was already
+    /// advanced by the work engine.
+    pub(in crate::world) fn finish_furniture_exercise(
+        &mut self,
+        at: Point,
+        hours: u32,
+    ) -> Result<ExerciseReport> {
+        self.run_furniture_exercise(at, hours, false)
+    }
+
+    fn run_furniture_exercise(
+        &mut self,
+        at: Point,
+        hours: u32,
+        advance_clock: bool,
+    ) -> Result<ExerciseReport> {
+        let (id, charge_cost, rule) = self.furniture_train_tool(at)?;
         let mut next = self.clone();
         if charge_cost > 0 {
             next.pay_furniture(at, &id, charge_cost)?;
         }
-        let report = next.run_exercise(&rule, hours)?;
+        let report = next.run_exercise(&rule, hours, advance_clock)?;
         *self = next;
         Ok(report)
     }
 
-    fn run_exercise(&mut self, rule: &SkillPractice, hours: u32) -> Result<ExerciseReport> {
+    fn run_exercise(
+        &mut self,
+        rule: &SkillPractice,
+        hours: u32,
+        advance_clock: bool,
+    ) -> Result<ExerciseReport> {
         let plan = self.exercise_plan(rule, hours)?;
         let start_level = self.skill(&rule.skill);
         let start_moves = self.elapsed_moves;
@@ -187,8 +224,10 @@ impl World<'_> {
             if self.hp == 0 || self.skill(&rule.skill) >= plan.max_level {
                 break;
             }
-            let step = u32::try_from(plan.interval_moves).unwrap_or(u32::MAX);
-            self.advance_fed_time(step)?;
+            if advance_clock {
+                let step = u32::try_from(plan.interval_moves).unwrap_or(u32::MAX);
+                self.advance_fed_time(step)?;
+            }
             remaining -= plan.interval_moves;
             intervals += 1;
             if plan.fatigue_per_interval > 0 {

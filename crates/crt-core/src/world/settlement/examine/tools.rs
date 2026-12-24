@@ -250,17 +250,12 @@ pub(super) const TRAIN: Job = Job {
         }
     },
     plan: |world, order| {
-        on_foot(world)?;
         let at = square(order).map_err(|_| gone())?;
-        let tool = world
-            .furniture_tools_for(at, "train_skill")
-            .pop()
-            .ok_or_else(gone)?;
-        let id = world.item_id(tool.item).to_owned();
-        let def = world.pseudo_tool(&id).ok_or_else(gone)?;
-        let rule = world.train_skill_rule(def).ok_or_else(gone)?;
+        let (_, _, rule) = world
+            .furniture_train_tool(at)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))?;
         let plan = world
-            .exercise_plan(rule, 1)
+            .exercise_plan(&rule, 1)
             .map_err(|e| Words::new(e.to_string(), e.to_string()))?;
         Ok(Plan {
             moves: u32::try_from(plan.total_moves).unwrap_or(u32::MAX),
@@ -270,13 +265,23 @@ pub(super) const TRAIN: Job = Job {
             )),
         })
     },
+    ready: |world, work| {
+        let at = square(&work.order).map_err(|_| gone())?;
+        let (_, _, rule) = world
+            .furniture_train_tool(at)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))?;
+        world
+            .exercise_plan(&rule, 1)
+            .map(drop)
+            .map_err(|e| Words::new(e.to_string(), e.to_string()))
+    },
     check: |world, work| {
         ensure!(work.order.pick.is_empty(), "unexpected train choice");
         saved(work, work.total > 0 && world.in_wave(gates::SM_EXERCISE))
     },
     finish: |world, work| {
         let at = square(&work.order)?;
-        let report = world.exercise_with_furniture(at, 1)?;
+        let report = world.finish_furniture_exercise(at, 1)?;
         let said = Words::new(
             format!(
                 "{} 훈련 ({} -> {})",

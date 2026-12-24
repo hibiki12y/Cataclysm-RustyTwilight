@@ -153,3 +153,120 @@ fn exercise_with_furniture_trains_from_fake_item() {
     assert_eq!(report.fatigue_added, 10);
     assert!(report.gained_xp > 0);
 }
+
+/// Regression (#349): `exercise_with_furniture` refuses equipment beyond
+/// reach (`> 1` tile away).
+#[test]
+fn exercise_with_furniture_rejects_out_of_reach_bench() {
+    let custom = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["FLAT","TRANSPARENT"]},
+            {"type":"furniture","id":"f_bench","name":"bench","symbol":"h","move_cost_mod":0,
+             "required_str":5,"examine_action":"use_furn_fake_item","crafting_pseudo_item":"fake_bench"},
+            {"type":"TOOL","id":"fake_bench","name":"fake bench","weight":"1 kg","volume":"1 L",
+             "use_action":{"type":"train_skill","training_skill":"melee","training_skill_min_level":0,
+                           "training_skill_max_level":3,"training_skill_xp":50,"training_skill_xp_chance":100,
+                           "training_skill_fatigue":5,"training_skill_interval":30,"training_msg":"You practise."}}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", "....h", "....."],
+        "fill_ter": "t_floor",
+        "furniture": {"h": "f_bench"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(&custom).unwrap(), Point { x: 0, y: 1 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let mut s = Survivor::new(&custom);
+    s.melee = 0;
+    w.set_survivor(s).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_training(&CharacterProfile::valley(s, 0)).unwrap();
+    let err = w
+        .exercise_with_furniture(Point { x: 4, y: 1 }, 1)
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("out of reach"),
+        "unexpected error: {err}"
+    );
+}
+
+/// Regression (#349): tampered snapshots carrying `"rust_mode": "off"` or
+/// dropping a level / forging `recovery` under `"rust_mode": "capped"` are
+/// rejected by `restore_snapshot`.
+#[test]
+fn tampered_rust_mode_snapshots_are_rejected() {
+    let w = start(Wave::CURRENT, 2);
+    let mut off_tampered = save(&w);
+    off_tampered["training"]["rust_mode"] = json!("off");
+    assert!(start(Wave::CURRENT, 2)
+        .restore_snapshot(&serde_json::from_value(off_tampered).unwrap(), |_| Ok(
+            bare()
+        ))
+        .is_err());
+
+    let mut cw = start(Wave::CURRENT, 2);
+    cw.set_skill_rust(SkillRust::Capped).unwrap();
+    let mut capped_drop = save(&cw);
+    capped_drop["training"]["skills"]["melee"] = json!(1);
+    assert!(start(Wave::CURRENT, 2)
+        .restore_snapshot(
+            &serde_json::from_value(capped_drop).unwrap(),
+            |_| Ok(bare())
+        )
+        .is_err());
+
+    let mut capped_recovery = save(&cw);
+    capped_recovery["training"]["recovery"] = json!({"melee": 5});
+    assert!(start(Wave::CURRENT, 2)
+        .restore_snapshot(&serde_json::from_value(capped_recovery).unwrap(), |_| Ok(
+            bare()
+        ))
+        .is_err());
+}
+
+/// Regression (#349): completing the `furniture_train` examine job via the
+/// work engine advances `elapsed_moves` by exactly 1 hour (360_000), never 2.
+#[test]
+fn furniture_train_job_advances_exactly_one_hour() {
+    let custom = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["FLAT","TRANSPARENT"]},
+            {"type":"furniture","id":"f_bench","name":"bench","symbol":"h","move_cost_mod":0,
+             "required_str":5,"examine_action":"use_furn_fake_item","crafting_pseudo_item":"fake_bench"},
+            {"type":"TOOL","id":"fake_bench","name":"fake bench","weight":"1 kg","volume":"1 L",
+             "use_action":{"type":"train_skill","training_skill":"melee","training_skill_min_level":0,
+                           "training_skill_max_level":3,"training_skill_xp":50,"training_skill_xp_chance":100,
+                           "training_skill_fatigue":5,"training_skill_interval":30,"training_msg":"You practise."}}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["...", ".h.", "..."],
+        "fill_ter": "t_floor",
+        "furniture": {"h": "f_bench"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(&custom).unwrap(), Point { x: 0, y: 1 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let mut s = Survivor::new(&custom);
+    s.melee = 0;
+    w.set_survivor(s).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_training(&CharacterProfile::valley(s, 0)).unwrap();
+    let order = crt_core::work::Order {
+        worker: crt_core::work::Worker::Survivor,
+        target: crt_core::work::Target::Square(Point { x: 1, y: 1 }),
+        pick: String::new(),
+        tool: None,
+        answer: crt_core::work::Answer::None,
+    };
+    let start_moves = w.elapsed_moves();
+    let report = w.start_work("furniture_train", order, 360_000).unwrap();
+    assert_eq!(report.end, crt_core::work::WorkEnd::Finished);
+    let elapsed = w.elapsed_moves() - start_moves;
+    assert_eq!(elapsed, 360_000, "expected 1 hour, got {elapsed} moves");
+}

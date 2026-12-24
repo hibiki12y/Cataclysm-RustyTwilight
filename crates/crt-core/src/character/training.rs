@@ -414,12 +414,17 @@ impl Training {
     }
 
     pub(crate) fn validate(&self, initial: &Self) -> Result<()> {
+        ensure!(
+            !matches!(self.rust_mode, Some(SkillRust::Off)),
+            "invalid skill rust mode"
+        );
         let rusts = self.rust_mode.is_some();
-        // Promotions are irreversible unless optional skill rust is enabled.
+        let drops = self.rust_mode.is_some_and(SkillRust::drops_levels);
+        // Promotions are irreversible unless optional skill rust drops levels.
         // A rusted skill records its peak in `recovery` for 2x recovery XP.
         ensure!(
             self.recovery.iter().all(|(id, &peak)| {
-                (rusts || initial.recovery.get(id) == Some(&peak))
+                (drops || initial.recovery.get(id) == Some(&peak))
                     && self.skills.contains_key(id)
                     && self.level(id) < peak
                     && peak <= 10
@@ -443,7 +448,7 @@ impl Training {
                         self.level(id) > initial.level(id)
                             || self.practice.get(id).is_some_and(|n| n >= xp)
                     }))
-                && (rusts
+                && (drops
                     || initial.skills.iter().all(|(id, &level)| {
                         self.level(id) >= level && self.skills.contains_key(id)
                     }))

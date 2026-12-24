@@ -715,6 +715,10 @@ impl<'a> World<'a> {
                     learned.rust_mode.is_none() || self.in_wave(super::gates::SM_EXERCISE),
                     "skill rust requires newer rules"
                 );
+                ensure!(
+                    !matches!(learned.rust_mode, Some(crate::character::SkillRust::Off)),
+                    "invalid skill rust mode"
+                );
                 learned.validate(initial)?;
                 let filtered = s.bionics.as_ref().is_some_and(|b| b.filtered());
                 self.check_mood(
