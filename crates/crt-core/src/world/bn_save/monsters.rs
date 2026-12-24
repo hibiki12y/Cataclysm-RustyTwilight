@@ -1490,6 +1490,7 @@ mod named_tests {
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
             owner: None,
+            shooting: false,
         };
         let state = raw
             .read("bomber", Point { x: 1, y: 0 }, 0, false, &mut inventory)

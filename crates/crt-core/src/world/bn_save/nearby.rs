@@ -585,6 +585,9 @@ impl BnSave {
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::UI_LOOT_SORTING))
                 .then_some(save.name.as_str()),
+            shooting: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::NPC_COMBAT_SHOOTING)),
         };
         let hordes = save
             .wave

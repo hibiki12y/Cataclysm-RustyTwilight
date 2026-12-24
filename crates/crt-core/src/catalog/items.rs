@@ -1249,6 +1249,7 @@ impl Sources {
                 .definitions
                 .insert(item, Box::new(loaded.definition));
         }
+        catalog.ranged.even_good = self.ranged.even_good.clone();
         catalog.ranged.finish(&catalog.kinds, &self.ranged);
         toolmods::finish(&mut catalog.definitions);
         Ok(catalog)

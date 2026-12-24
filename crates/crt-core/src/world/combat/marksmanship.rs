@@ -31,6 +31,20 @@ impl Marksman {
             cap: if crits { f64::INFINITY } else { 1.1 },
         }
     }
+
+    /// BN `Creature::deal_projectile_attack` for an NPC shooter: `attributes`
+    /// is dexterity plus perception, `skill` is the gun's weapon skill, and
+    /// `percent` is `Character::hp_percentage` (clamped to 1..=80%).
+    pub(in crate::world) fn resident(attributes: u16, skill: u8, percent: i32) -> Self {
+        let stats = 0.05 * (f64::from(attributes) - 16.0);
+        let trained = 0.1 * f64::from(skill);
+        let condition = (f64::from(percent) / 100.0).clamp(0.01, 0.8);
+        Self {
+            variance: (0.9 - (stats + trained) * condition).clamp(0.05, 0.9),
+            bonus: trained + stats.max(0.0),
+            cap: f64::INFINITY,
+        }
+    }
 }
 
 /// Where a monster can be hit and how much each part can take.

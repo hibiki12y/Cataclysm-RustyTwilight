@@ -60,6 +60,9 @@ pub(super) struct Combat {
     /// Set by the first change of weapon.
     #[serde(skip_serializing_if = "Option::is_none")]
     grip: Option<Grip>,
+    /// Aiming and magazine/ammo delta for `npc-combat-shooting`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gunner: Option<shooting::Gunner>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -92,8 +95,13 @@ pub(super) const COMBAT: Feature = Feature {
     wave: gates::NPC_COMBAT_THREAT,
     check: Some(check),
     gear: |npc, gear| {
-        if let Some(grip) = npc.features.combat.as_ref().and_then(|c| c.grip) {
-            weapons::regrip(gear, grip.held());
+        if let Some(combat) = npc.features.combat.as_ref() {
+            if let Some(gunner) = combat.gunner.as_ref() {
+                shooting::restock(gear, gunner);
+            }
+            if let Some(grip) = combat.grip {
+                weapons::regrip(gear, grip.held());
+            }
         }
     },
     busy: |w, npc| w.resident_on_alert(npc),
@@ -123,6 +131,9 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             && state.grip.map_or(true, |grip| grip.held() == held),
         "invalid resident combat"
     );
+    if let Some(gunner) = &state.gunner {
+        shooting::check_gunner(case, gunner)?;
+    }
     Ok(())
 }
 
@@ -258,6 +269,7 @@ impl World<'_> {
             || self.hazard(npc.position)
             || !self.fires_around(npc.position, 2).is_empty()
             || (npc.hostile && self.resident_sees(npc.id, self.player))
+            || self.resident_gun_busy(npc)
     }
 
     /// A square with a field that BN calls dangerous.
@@ -553,12 +565,31 @@ impl World<'_> {
         )
     }
 
+    fn combined_weapon_value(&self, id: u32, fighter: &Fighter, held: Held) -> f64 {
+        let melee = self.weapon_value(fighter, held, held.is_none());
+        if !self.resident_guns() {
+            return melee;
+        }
+        let Some(wid) = self.npc(id).and_then(|n| n.gear.as_ref()?.weapon) else {
+            return melee;
+        };
+        let Some(gun) = shooting::threat_gun_value(self, id, wid) else {
+            return melee;
+        };
+        let (more, less) = if gun >= melee {
+            (gun, melee)
+        } else {
+            (melee, gun)
+        };
+        more + less / 2.0
+    }
+
     fn own_numbers(&self, id: u32, fighter: &Fighter) -> threat::Own {
         let npc = self.npc(id).expect("registered NPC");
         let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
         let (percent, torso) = self.health_of(id);
         threat::Own {
-            weapon: self.weapon_value(fighter, held, held.is_none()),
+            weapon: self.combined_weapon_value(id, fighter, held),
             percent,
             torso,
         }
@@ -570,7 +601,7 @@ impl World<'_> {
         let npc = self.npc(id).expect("registered NPC");
         let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
         threat::Foe {
-            weapon: self.weapon_value(&fighter, held, held.is_none()),
+            weapon: self.combined_weapon_value(id, &fighter, held),
             dodge: self.resident_dodge(id),
             speed: self.resident_pace(id),
         }
@@ -689,7 +720,14 @@ impl World<'_> {
             let gap = self.follow_distance(id, follows);
             let retreat =
                 follows && (emergency || follow_close) && self.distance_to(at, self.player) > gap;
-            let range = u16::from(self.reach_of(held));
+            let held_id = self.npc(id).and_then(|n| n.gear.as_ref()?.weapon);
+            let gun_range = if self.resident_guns() {
+                let factor = shooting::confidence(rules.aim, ally, emergency);
+                held_id.and_then(|wid| shooting::gun_max_range(self, id, wid, factor))
+            } else {
+                None
+            };
+            let range = gun_range.unwrap_or_else(|| u16::from(self.reach_of(held)));
             let mut near = if follow_close { gap } else { 6 };
             if engagement == Engagement::FreeFire {
                 near = 6.max(range);
@@ -814,22 +852,31 @@ impl World<'_> {
             return None;
         }
         let mut acted = false;
+        let guns = self.resident_guns();
+        let mut rounds = 0_usize;
         loop {
             let npc = self.npc(id)?;
             let before = npc.moves;
-            if !npc.alive() || npc.zone != self.active_zone() || before < MOVES_PER_TURN {
+            let limit = if guns { 10 } else { usize::MAX };
+            let follow_up = guns && acted && before > 0 && self.resident_holds_gun(id);
+            if !npc.alive()
+                || npc.zone != self.active_zone()
+                || rounds >= limit
+                || (before < MOVES_PER_TURN && !self.gun_ready(id) && !follow_up)
+            {
                 break;
             }
             match self.combat_action(id) {
                 Step::Murder => return Some(Turn::Murder),
                 Step::Acted => acted = true,
                 Step::Idle => {
-                    if acted {
+                    if acted && before >= MOVES_PER_TURN {
                         self.npc_mut(id).moves = 0;
                     }
                     break;
                 }
             }
+            rounds += 1;
             if self.npc(id)?.moves >= before {
                 break;
             }
@@ -842,15 +889,16 @@ impl World<'_> {
         let now = self.elapsed_moves;
         let npc = self.npc(id).expect("registered NPC");
         let at = npc.position;
+        let low_moves = npc.moves < MOVES_PER_TURN;
         let state = npc.features.combat.clone().unwrap_or_default();
         let shy = state.shy_until.is_some_and(|until| until > now);
         let burning = self.hazard(at);
-        if burning || shy {
+        if !low_moves && (burning || shy) {
             if let Some(to) = self.escape_square(id, burning) {
                 return self.combat_step(id, at, to);
             }
         }
-        if state.run_until.is_some_and(|until| until > now) {
+        if !low_moves && state.run_until.is_some_and(|until| until > now) {
             return match self.escape_square(id, false) {
                 Some(to) => self.combat_step(id, at, to),
                 None => {
@@ -866,7 +914,7 @@ impl World<'_> {
             return Step::Idle;
         };
         let distance = self.distance_to(at, to);
-        if self.choose_weapon(id, distance) {
+        if self.choose_weapon(id, distance, danger) {
             return Step::Acted;
         }
         let npc = self.npc(id).expect("registered NPC");
@@ -877,9 +925,16 @@ impl World<'_> {
             Engagement::All
         };
         let reach = u16::from(self.reach_of(held));
-        if reach > 1 && reach >= distance && self.clear_reach(at, to, true)
-            || (distance <= 1 && !self.vehicle_wall(at, to))
-        {
+        let reach_ready = reach > 1 && reach >= distance && self.clear_reach(at, to, true);
+        if self.resident_guns() {
+            if let Some(step) = self.gun_round(id, target, danger, reach_ready) {
+                return step;
+            }
+        }
+        if low_moves {
+            return Step::Idle;
+        }
+        if reach_ready || (distance <= 1 && !self.vehicle_wall(at, to)) {
             return self.resident_blow(id, target);
         }
         if matches!(
@@ -968,7 +1023,7 @@ impl World<'_> {
     }
 
     /// npc::wield_better_weapon. Returns whether the action went into it.
-    fn choose_weapon(&mut self, id: u32, distance: u16) -> bool {
+    fn choose_weapon(&mut self, id: u32, distance: u16, danger: f32) -> bool {
         let npc = self.npc(id).expect("registered NPC");
         let weighed = npc.features.combat.as_ref().and_then(|c| c.weighed);
         if weighed == Some(distance) {
@@ -983,6 +1038,20 @@ impl World<'_> {
         if held.is_some_and(|(kind, _)| flagged(kind, "NO_UNWIELD")) {
             return false;
         }
+        let guns = self.resident_guns();
+        let ally = Self::is_resident_ally(npc);
+        let rules = npc.rules().into_owned();
+        let fighter = self.fighter(id);
+        let old_danger = npc
+            .features
+            .combat
+            .as_ref()
+            .map_or(0.0, |c| (f64::from(c.danger) / 1000.0) as f32);
+        let emergency = threat::emergency(old_danger, fighter.bravery, self.health_of(id).0);
+        let can_use_gun =
+            guns && (!ally || rules.allows(AllyRule::UseGuns)) && (danger >= 3.0 || emergency);
+        let use_silent = ally && rules.allows(AllyRule::UseSilent);
+        let factor = shooting::confidence(rules.aim, ally, emergency);
         // What is held, bare hands, then what is carried.
         let mut items = vec![gear.weapon, None];
         items.extend(
@@ -991,10 +1060,31 @@ impl World<'_> {
                 .filter(|&&item| self.is_swing_of(item))
                 .map(|&item| Some(item)),
         );
-        let fighter = self.fighter(id);
         let candidates: Vec<_> = items
             .iter()
             .map(|&item| {
+                if can_use_gun {
+                    if let Some(wid) = item {
+                        if let Some((held_gun, gun)) = self.cargo_gun(wid) {
+                            let ammo_stats = held_gun
+                                .ammo
+                                .or_else(|| self.default_ammo_for(&gun))
+                                .and_then(|a| self.map.catalog().ammo_stats(a));
+                            if !use_silent || gun.volume(ammo_stats) < 50 {
+                                if let Some((range, value)) = shooting::gun_mode_score(
+                                    self,
+                                    id,
+                                    wid,
+                                    distance,
+                                    item == gear.weapon,
+                                    factor,
+                                ) {
+                                    return (range.min(u16::from(u8::MAX)) as u8, value);
+                                }
+                            }
+                        }
+                    }
+                }
                 let candidate = self.held_by_resident(item);
                 let value = self.weapon_value(&fighter, candidate, held.is_none());
                 (self.reach_of(candidate), value)
@@ -1013,6 +1103,7 @@ impl World<'_> {
         if let Some(own) = &mut npc.gear {
             weapons::regrip(own, item);
         }
+        self.spoil_aim(id);
         // Fifteen moves to put away the old one and fifteen to take the new.
         let cost = [gear.weapon, item].iter().flatten().count() as u32 * 15;
         self.spend_moves(id, cost);

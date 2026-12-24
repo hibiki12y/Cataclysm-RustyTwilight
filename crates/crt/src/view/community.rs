@@ -584,6 +584,18 @@ impl View {
             ResidentMood::AvoidingFire => (AMBER, tr("불을 피하는 중", "Avoiding fire").into()),
             ResidentMood::Fighting => (AMBER, tr("교전 중", "Fighting").into()),
         }));
+        if world.resident_aiming_at_player(npc.id) {
+            notes.push((DANGER, tr("나를 조준 중", "Aiming at you").into()));
+        }
+        if let Some((rounds, capacity)) = world.resident_loaded_rounds(npc.id) {
+            notes.push((
+                PALE,
+                format!("{} {rounds}/{capacity}", tr("장전", "Loaded")),
+            ));
+        }
+        if world.resident_out_of_ammo(npc.id) {
+            notes.push((AMBER, tr("탄약 없음", "Out of ammo").into()));
+        }
         let parts = npc.profile().and_then(|p| p.parts.as_ref());
         notes.extend(parts.and_then(|p| hurt_note(lang, p)));
         let effects = effects_note(lang, &world.resident_effects(npc.id), width);

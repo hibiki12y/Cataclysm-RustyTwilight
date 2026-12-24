@@ -16,6 +16,13 @@ use super::{
     ItemDefinition, MagazineStats, Projectile,
 };
 
+/// BN `data/json/hit_range.json` `even_good` fallback for synthetic catalogs.
+pub(super) const DEFAULT_EVEN_GOOD: [i32; 60] = [
+    1724, 860, 573, 429, 343, 286, 245, 214, 191, 171, 156, 141, 127, 122, 114, 102, 101, 95, 90,
+    85, 81, 78, 74, 71, 68, 66, 63, 61, 59, 57, 55, 53, 52, 50, 49, 47, 46, 45, 44, 42, 41, 40, 39,
+    39, 38, 37, 36, 35, 35, 34, 33, 33, 32, 31, 31, 30, 30, 29, 29, 28,
+];
+
 #[derive(Default)]
 pub(in crate::catalog) struct Rules {
     default_ammo: BTreeMap<String, String>,
@@ -28,6 +35,7 @@ pub(in crate::catalog) struct Rules {
     fiery: BTreeSet<String>,
     /// The fields and the unplayed entries of the same records.
     pub(in crate::catalog) ammo: super::effects::Effects,
+    pub(in crate::catalog) even_good: Option<Vec<i32>>,
 }
 
 impl Rules {
@@ -64,6 +72,37 @@ impl Rules {
                 );
             }
         }
+        Ok(())
+    }
+
+    pub(in crate::catalog) fn add_hit_range(
+        &mut self,
+        record: &Value,
+        file: &std::path::Path,
+    ) -> Result<()> {
+        let values = record["even_good"]
+            .as_array()
+            .with_context(|| format!("{}: hit_range missing even_good array", file.display()))?;
+        ensure!(
+            !values.is_empty(),
+            "{}: hit_range even_good must not be empty",
+            file.display()
+        );
+        let mut table = Vec::with_capacity(values.len());
+        for entry in values {
+            let n = entry
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .filter(|&v| v >= 0)
+                .with_context(|| {
+                    format!(
+                        "{}: hit_range even_good entries must be non-negative integers",
+                        file.display()
+                    )
+                })?;
+            table.push(n);
+        }
+        self.even_good = Some(table);
         Ok(())
     }
 
@@ -124,6 +163,7 @@ pub(in crate::catalog) struct Items {
     pub(super) shaped: BTreeSet<Item>,
     /// Entries of ammo effects that CRT reads and does not play.
     pub(super) unplayed: Vec<(String, &'static str)>,
+    pub(in crate::catalog) even_good: Option<Vec<i32>>,
     /// What sets each item off, until the item loader has its materials.
     pub(in crate::catalog) cookoffs: BTreeMap<Item, Cookoff>,
     transforms: Vec<(Item, String, Option<u16>)>,

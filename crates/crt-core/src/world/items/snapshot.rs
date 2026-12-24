@@ -446,6 +446,9 @@ impl World<'_> {
                 ))?;
             }
         }
+        if self.in_wave(crate::world::gates::NPC_COMBAT_SHOOTING) {
+            hash.record(&data.even_good())?;
+        }
         Ok(hash.finish())
     }
 

@@ -85,7 +85,7 @@ impl World<'_> {
     /// the way as a whole one and any other as a tenth (map::ranged_target_size).
     pub(super) fn defender_size(&self, target: Target) -> f64 {
         match target {
-            Target::Player => match self.rider_size().0 {
+            Target::Player => match self.mounts.map_or(0, |_| self.rider_size().0) {
                 30 => 0.10,
                 15 => 0.25,
                 -10 => 0.75,

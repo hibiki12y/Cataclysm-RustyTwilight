@@ -290,6 +290,7 @@ mod tests {
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: 0,
             owner: None,
+            shooting: false,
         };
         let (mut guns, mut typed) = (0, 0);
         for id in data.item_ids() {
@@ -333,6 +334,7 @@ mod tests {
                 read: Budget::new(ImportLimit::ReadRecords),
                 state_bytes: usize::MAX,
                 owner,
+                shooting: false,
             };
             let raw = json!({"typeid":"hammer","item_vars":{"activity_var":name}});
             let row = Row::read(&raw, data, true, 0).unwrap();

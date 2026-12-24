@@ -55,7 +55,7 @@ impl GunCondition {
 
     /// A spent casing allows the shot that lodged it. The next trigger
     /// clears it for 50 moves, while an ongoing burst stops right here.
-    fn check(
+    pub(super) fn check(
         &mut self,
         gun: GunReliability,
         ammo: &AmmoStats,
@@ -91,7 +91,12 @@ impl GunCondition {
         Ok(())
     }
 
-    fn after_shot(&mut self, gun: GunReliability, ammo: &AmmoStats, rolls: &mut Random) -> u8 {
+    pub(super) fn after_shot(
+        &mut self,
+        gun: GunReliability,
+        ammo: &AmmoStats,
+        rolls: &mut Random,
+    ) -> u8 {
         let mut damage = u8::from(self.unlubricated && rolls.below(10_000) < u64::from(self.dirt));
         let fouls = !(ammo.effects.non_fouling || gun.effects.non_fouling || gun.non_fouling);
         let black = ammo.effects.blackpowder || gun.effects.blackpowder;
@@ -138,7 +143,12 @@ impl World<'_> {
         if !self.gun_reliability_enabled() {
             return None;
         }
-        self.map.catalog().gun_stats(self.items.batch(id)?.1.kind)?;
+        let kind = self
+            .items
+            .batch(id)
+            .map(|(_, b)| b.kind)
+            .or_else(|| self.items.cargo.get(&id).map(|b| b.kind))?;
+        self.map.catalog().gun_stats(kind)?;
         Some(
             self.items
                 .ammo

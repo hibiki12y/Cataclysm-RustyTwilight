@@ -87,6 +87,7 @@ impl Candidate {
             read: inv.read,
             state_bytes: inv.state_bytes,
             owner: inv.owner,
+            shooting: inv.shooting,
         };
         let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
         // What was read stays in memory until the search ends.

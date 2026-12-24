@@ -19,7 +19,7 @@ use crate::{
 impl Dispersion {
     /// BN combines a bounded normal weapon roll and independent uniform
     /// contributions from skill, dexterity, encumbrance and current recoil.
-    fn roll(self, rolls: &mut Random) -> f64 {
+    pub(in crate::world) fn roll(self, rolls: &mut Random) -> f64 {
         let linear: f64 = self
             .linear
             .into_iter()

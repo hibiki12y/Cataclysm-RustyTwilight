@@ -175,16 +175,36 @@ struct Shot {
 }
 
 #[derive(Clone, Copy)]
-struct Dispersion {
-    weapon: f64,
-    linear: [f64; 5],
-    multiplier: f64,
+pub(in crate::world) struct Dispersion {
+    pub(in crate::world) weapon: f64,
+    pub(in crate::world) linear: [f64; 5],
+    pub(in crate::world) multiplier: f64,
 }
 
 impl Dispersion {
-    fn maximum(self) -> u32 {
+    pub(in crate::world) fn maximum(self) -> u32 {
         ((self.weapon + self.linear.iter().sum::<f64>()) * self.multiplier) as u32
     }
+}
+
+/// BN `1.0 - logarithmic_range(0, MAX_RECOIL, int(recoil))` aim speed factor.
+pub(in crate::world) fn logistic_rate(recoil: f64) -> f64 {
+    let logistic = |n: f64| 1.0 / (1.0 + (-n).exp());
+    let low = logistic(-4.0);
+    let span = logistic(4.0) - low;
+    (logistic(8.0 * recoil.floor() / MAX_RECOIL - 4.0) - low) / span
+}
+
+/// BN `ranged::burst_penalty`.
+pub(in crate::world) fn burst_penalty(
+    gun_recoil: u32,
+    strength: u8,
+    dexterity: u8,
+    skill: u8,
+) -> u32 {
+    let control = (f32::from(strength) * 0.5 + f32::from(skill.min(10))).max(1.0);
+    let kick = gun_recoil.saturating_sub(10 * u32::from(dexterity));
+    (3.0 * kick as f32 / control) as u32
 }
 
 pub(super) fn angle(from: Point, to: Point) -> f64 {
@@ -352,9 +372,6 @@ impl World<'_> {
             let distance = f64::from(self.distance_to(self.player, target));
             limit = limit.max(1.0_f64.atan2(distance).to_degrees() * 60.0);
         }
-        let logistic = |n: f64| 1.0 / (1.0 + (-n).exp());
-        let low = logistic(-4.0);
-        let span = logistic(4.0) - low;
         let mut moves = 0;
         while moves < 10 && recoil > limit {
             // ranged::get_fastest_sight can switch from a quick reflex
@@ -378,7 +395,7 @@ impl World<'_> {
                 - f64::from(hands) / 10.0)
                 * (1.0 - volume as f64 / 10_000.0).max(0.1)
                 * 6.5;
-            let rate = (logistic(8.0 * recoil.floor() / MAX_RECOIL - 4.0) - low) / span;
+            let rate = logistic_rate(recoil);
             recoil = (recoil - (speed * rate).max(5.0))
                 .max(limit)
                 .max(sight_limit);
@@ -449,19 +466,13 @@ impl World<'_> {
         let skill = self.skill(&gun.skill).min(10);
         // ranged::burst_penalty depends on the chosen mode, even when only
         // one shell is left. The same dispersion is rolled anew for each shot.
-        let burst = mode.filter(|_| requested > 1).map(|id| {
-            let control = (f32::from(profile.strength) * 0.5 + f32::from(skill)).max(1.);
-            let kick = stats
-                .recoil
-                .saturating_sub(10 * u32::from(profile.dexterity));
-            BurstReport {
-                weapon: weapon_id,
-                mode: id.to_owned(),
-                requested,
-                fired: 0,
-                hits: 0,
-                penalty: (3. * kick as f32 / control) as u32,
-            }
+        let burst = mode.filter(|_| requested > 1).map(|id| BurstReport {
+            weapon: weapon_id,
+            mode: id.to_owned(),
+            requested,
+            fired: 0,
+            hits: 0,
+            penalty: burst_penalty(stats.recoil, profile.strength, profile.dexterity, skill),
         });
         let burst_penalty = burst.as_ref().map_or(0, |b| b.penalty);
         let shots = if gun.reload_and_shoot {

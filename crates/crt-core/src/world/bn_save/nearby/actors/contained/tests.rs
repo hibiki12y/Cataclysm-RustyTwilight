@@ -28,6 +28,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
             owner: None,
+            shooting: false,
         },
     )
 }

@@ -156,7 +156,13 @@ impl GunStats {
     /// Character::item_reload_cost for one insertion or loading an integral
     /// gun. Handling excludes the separate cost of obtaining the source.
     pub fn reload_cost(&self, strength: u8, handling: u32) -> u32 {
-        let cost = self.reload_time.saturating_add(handling);
+        self.reload_cost_with_skill(strength, handling, 0)
+    }
+
+    /// Character::item_reload_cost with the shooter's weapon skill.
+    pub(crate) fn reload_cost_with_skill(&self, strength: u8, handling: u32, skill: u8) -> u32 {
+        let time = (f64::from(self.reload_time) / (1.0 + (0.1 * f64::from(skill)).min(1.0))) as u32;
+        let cost = handling.saturating_add(time);
         let factor = if self.str_reload {
             10.0 / f32::from(strength.max(10))
         } else if self.str_draw && self.min_strength > 1 {
@@ -289,6 +295,14 @@ impl AmmoStats {
     pub(crate) fn recoil(&self) -> i32 {
         self.projectile.recoil
     }
+
+    pub(crate) fn gun_dispersion_raw(&self) -> i32 {
+        self.projectile.dispersion
+    }
+
+    pub(crate) fn total_base_damage(&self) -> f64 {
+        self.projectile.damage.iter().map(Impact::total).sum()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -306,10 +320,14 @@ impl MagazineStats {
     /// Load a single batch. BN handles the rounds together but charges
     /// reload_time for every round in the magazine.
     pub fn reload_cost(&self, qty: u16, handling: u32) -> u32 {
-        self.reload_time
-            .saturating_mul(u32::from(qty))
-            .saturating_add(handling)
-            .max(25)
+        self.reload_cost_with_skill(qty, handling, 0)
+    }
+
+    /// Magazine reload cost with the marksmanship (`"gun"`) skill.
+    pub(crate) fn reload_cost_with_skill(&self, qty: u16, handling: u32, skill: u8) -> u32 {
+        let raw = self.reload_time.saturating_mul(u32::from(qty));
+        let time = (f64::from(raw) / (1.0 + (0.1 * f64::from(skill)).min(1.0))) as u32;
+        handling.saturating_add(time).max(25)
     }
 
     pub fn accepts_ammo(&self, ammo: &AmmoStats) -> bool {
@@ -425,6 +443,15 @@ impl Catalog {
 
     pub fn magazine_stats(&self, item: Item) -> Option<&MagazineStats> {
         self.items.ranged.magazines.get(&item)
+    }
+
+    /// BN `hit_range.even_good` table for confident shot distance.
+    pub fn even_good(&self) -> &[i32] {
+        self.items
+            .ranged
+            .even_good
+            .as_deref()
+            .unwrap_or(&load::DEFAULT_EVEN_GOOD)
     }
 
     pub fn explosion_stats(&self, item: Item) -> Option<ExplosionStats> {
