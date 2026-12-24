@@ -309,7 +309,7 @@ impl<'a> World<'a> {
         else {
             return 1;
         };
-        let volume = u64::from(def.volume_ml.max(0) as u64);
+        let volume = def.volume_ml.max(0) as u64;
         let volume = if def.count_by_charges {
             volume * u64::from(count) / u64::from(def.stack_size.max(1))
         } else {

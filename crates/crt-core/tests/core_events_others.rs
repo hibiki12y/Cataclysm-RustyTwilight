@@ -75,6 +75,10 @@ fn state(w: &World<'_>) -> Value {
     serde_json::to_value(w.snapshot().unwrap()).unwrap()
 }
 
+fn pain(w: &World<'_>) -> u16 {
+    w.injuries().unwrap().pain()
+}
+
 /// The forced berry runs the eating rules: a survivor of its color has the
 /// communion and craves the other colors. A save in mid-talk resumes first.
 #[test]
@@ -100,7 +104,7 @@ fn the_rejection_hurts_and_ends_the_colors() {
     say(&mut w, "Black out.");
     assert!(w.has_mutation("MARLOSS_AVOID"));
     assert!(!w.has_mutation("MARLOSS_BLUE"));
-    assert!(w.pain() >= 130, "{}", w.pain());
+    assert!(pain(&w) >= 130, "{}", pain(&w));
     assert!(w.hp() < hp);
 }
 
@@ -111,9 +115,9 @@ fn an_older_campaign_is_not_force_fed() {
     for reply in ["Uh, sure?", "Black out."] {
         let mut w = start(old, &["MARLOSS"]);
         w.interact_npc(ID, NpcAction::Open).unwrap();
-        let (hp, pain) = (w.hp(), w.pain());
+        let (hp, pain) = (w.hp(), pain(&w));
         say(&mut w, reply);
-        assert_eq!((w.hp(), w.pain()), (hp, pain));
+        assert_eq!((w.hp(), pain(&w)), (hp, pain));
         assert!(w.has_mutation("MARLOSS") && !w.has_mutation("MARLOSS_AVOID"));
         assert!(w.addictions().map_or(true, |a| a.is_empty()));
         state(&w);
