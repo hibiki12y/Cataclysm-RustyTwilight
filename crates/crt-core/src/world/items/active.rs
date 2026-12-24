@@ -289,10 +289,12 @@ impl World<'_> {
     /// The running tools of this floor and of the vehicles, by id.
     fn running_tools(&self) -> Vec<u64> {
         let ids = self.items.native.ids_running();
-        ids.filter(|&id| self.place(id).is_some()).collect()
+        ids.filter(|&id| self.place(id).is_some())
+            .filter(|&id| !self.tool_externally_powered(id))
+            .collect()
     }
 
-    fn tool_kind(&self, id: u64) -> Option<Item> {
+    pub(in crate::world) fn tool_kind(&self, id: u64) -> Option<Item> {
         let batch = self.items.batch(id).map(|(_, b)| b);
         Some(batch.or_else(|| self.items.cargo.get(&id).copied())?.kind)
     }
@@ -335,7 +337,7 @@ impl World<'_> {
         }
     }
 
-    fn drain_of(&self, id: u64) -> Option<Drain> {
+    pub(in crate::world) fn drain_of(&self, id: u64) -> Option<Drain> {
         let def = self.item_definition(self.tool_kind(id)?)?;
         Some(Drain {
             turns_per_charge: def.turns_per_charge,
@@ -491,6 +493,7 @@ impl World<'_> {
                 self.part_off(id);
             }
         }
+        self.tick_powered_armor(from, to);
         self.tick_running_effects(from, to);
         self.tick_emitters(from, to);
         self.tick_combat_tools(from, to);
@@ -609,7 +612,7 @@ impl World<'_> {
     }
 
     /// The only way a tool goes out by itself. It never fails.
-    fn stop_tool(&mut self, id: u64, second: u64, cause: ToolStop) {
+    pub(in crate::world) fn stop_tool(&mut self, id: u64, second: u64, cause: ToolStop) {
         let Some(kind) = self.tool_kind(id) else {
             return;
         };

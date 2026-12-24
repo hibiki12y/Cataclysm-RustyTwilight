@@ -110,6 +110,7 @@ impl Bionics {
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::supported_in_wave(&b.id, wave)
                     || defense::supported_in_wave(&b.id, wave)
+                    || interface_in_wave(&b.id, wave)
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -159,6 +160,7 @@ impl Bionics {
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::switch_in_wave(&b.id, wave)
                     || defense::switch_in_wave(&b.id, wave)
+                    || interface_in_wave(&b.id, wave)
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -335,6 +337,12 @@ impl<'a> World<'a> {
     pub fn bionic_power_j(&self) -> u64 {
         self.bionics.as_ref().map_or(0, |s| s.power)
     }
+    /// Drain up to `joules` of bionic power.
+    pub(in crate::world) fn drain_bionic_power_j(&mut self, joules: u64) {
+        if let Some(b) = &mut self.bionics {
+            b.power = b.power.saturating_sub(joules);
+        }
+    }
     /// Drain up to `max_kj` kilojoules of bionic power (in whole kJ), returning
     /// the kilojoules drained.
     pub(in crate::world) fn drain_bionic_power_kj(&mut self, max_kj: u64) -> u64 {
@@ -409,7 +417,8 @@ impl<'a> World<'a> {
                 && self.in_wave(crate::world::gates::ITEMS_UPS))
             || (self.bionics_enabled()
                 && (weapons::switch_in_wave(&b.id, self.wave())
-                    || defense::switch_in_wave(&b.id, self.wave())))
+                    || defense::switch_in_wave(&b.id, self.wave())
+                    || interface_in_wave(&b.id, self.wave())))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
@@ -745,4 +754,12 @@ impl<'a> World<'a> {
         self.bionics = Some(next);
         Ok(())
     }
+}
+
+/// The Power Armor Interfaces, from `gates::ITEMS_POWER_ARMOR` on.
+fn interface_in_wave(id: &str, wave: Option<crate::Wave>) -> bool {
+    matches!(
+        id,
+        "bio_power_armor_interface" | "bio_power_armor_interface_mkII"
+    ) && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_POWER_ARMOR))
 }

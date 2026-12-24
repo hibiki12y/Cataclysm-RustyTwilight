@@ -498,6 +498,7 @@ pub(super) struct ItemCatalog {
     filter_hoods: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
     pub(super) split: BTreeMap<Item, super::SplitArmor>,
+    pub(super) powered: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     sense_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
@@ -1096,6 +1097,14 @@ impl Sources {
                 .with_context(|| format!("{}: {id}", loaded.location))?;
                 if let Some(split) = split {
                     catalog.split.insert(item, split);
+                }
+                if let Some(stats) = ArmorStats::powered(def, &loaded.slot)
+                    .with_context(|| format!("{}: {id}", loaded.location))?
+                {
+                    let max = loaded.max_damage.unwrap_or(4);
+                    if let Ok(profile) = ArmorProfile::read(stats, def, &loaded.slot, &cloth, max) {
+                        catalog.powered.insert(item, (stats, profile));
+                    }
                 }
                 if armor.is_none() {
                     if let Some(stats) = ArmorStats::blocking_armor(def, &loaded.slot) {
