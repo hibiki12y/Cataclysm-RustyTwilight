@@ -3,7 +3,7 @@
 //! clock and the record; this module moves the worker, whoever it is.
 
 mod build;
-mod farm;
+pub(in crate::world) mod farm;
 pub(in crate::world) mod fetch;
 mod gather;
 mod multiple;
