@@ -157,6 +157,25 @@ pub struct NativeItemState {
     /// The tool modifications inside a tool, in BN's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toolmods: Vec<FittedToolMod>,
+    /// Electronic handcuffs: the position where they locked on, and the
+    /// remaining turns/seconds of their active timer.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cuffs: Option<CuffsState>,
+}
+
+/// Active electronic handcuffs state (`HANDCUFFS_X`, `HANDCUFFS_Y`, and
+/// remaining time). Omitted from saves when inactive.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CuffsState {
+    pub x: u16,
+    pub y: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub remaining: u32,
 }
 
 fn is_zero_poison(n: &i32) -> bool {
@@ -238,6 +257,10 @@ impl NativeItemState {
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
             && self.burnt <= i32::MAX as u32
             && (self.burnt == 0 || self.corpse.is_none())
+            && self
+                .cuffs
+                .as_ref()
+                .map_or(true, |c| c.remaining <= i32::MAX as u32)
     }
 
     /// Whether this record, or that of its magazine, holds what only the

@@ -725,6 +725,13 @@ impl World<'_> {
         h.pain = (i64::from(h.pain) - relief).clamp(0, i64::from(u16::MAX)) as u16;
     }
 
+    /// Add pain from a combat tool (e.g. electronic handcuffs shock).
+    pub(in crate::world) fn add_pain(&mut self, amount: u16) {
+        if let Some(h) = &mut self.injuries {
+            h.pain = h.pain.saturating_add(amount);
+        }
+    }
+
     /// BN nanobots staunch one wound per thirty seconds and repair
     /// intact parts once every two minutes, paying per healed part.
     pub(super) fn repair_tissue(&mut self, repair: bool) {

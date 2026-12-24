@@ -204,7 +204,7 @@ impl<'a> World<'a> {
     }
 
     /// BN's `friendly != 0`, which includes friends for a time.
-    fn friend_now(&self, m: &Monster<'_>) -> bool {
+    pub(in crate::world) fn friend_now(&self, m: &Monster<'_>) -> bool {
         m.friendly_animal()
             || m.timers
                 .friendly_until

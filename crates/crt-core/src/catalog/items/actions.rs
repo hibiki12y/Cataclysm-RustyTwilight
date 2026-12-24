@@ -49,11 +49,43 @@ pub enum UseRule {
     SetTransformed(Box<SetTransformed>),
     Heal(Box<crate::Heal>),
     Cauterize(crate::Cauterize),
+    ManualNoise(ManualNoiseActor),
+    PassiveNoise(PassiveNoiseActor),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
     /// never use the action.
     Invalid(String),
+}
+
+/// `manualnoise_actor`: direct-use sound emitter.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ManualNoiseActor {
+    pub moves: u32,
+    pub noise: u8,
+    #[serde(skip)]
+    pub use_message: Option<String>,
+    #[serde(skip)]
+    pub no_charges_message: Option<String>,
+    #[serde(skip)]
+    pub noise_message: Option<String>,
+    #[serde(skip)]
+    pub noise_id: Option<String>,
+    #[serde(skip)]
+    pub noise_variant: Option<String>,
+}
+
+/// `passivenoise_actor`: periodic or direct-use sound emitter.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct PassiveNoiseActor {
+    pub noise: u8,
+    pub noise_chance: u32,
+    #[serde(skip)]
+    pub held_message: Option<String>,
+    #[serde(skip)]
+    pub noise_message: Option<String>,
+    #[serde(skip)]
+    pub noise_variant: Option<String>,
 }
 
 /// iuse_transform. The texts are not part of the rules.
@@ -231,6 +263,24 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         })),
         "heal" => UseRule::Heal(Box::new(crate::Heal::read(value)?)),
         "cauterize" => UseRule::Cauterize(crate::Cauterize::read(value)?),
+        "manualnoise" => UseRule::ManualNoise(ManualNoiseActor {
+            moves: u32::try_from(field::<i64>(value, "moves")?.unwrap_or(0)).unwrap_or(0),
+            noise: field::<i64>(value, "noise")?.unwrap_or(0).clamp(0, 255) as u8,
+            use_message: text(value, "use_message"),
+            no_charges_message: text(value, "no_charges_message"),
+            noise_message: text(value, "noise_message"),
+            noise_id: text(value, "noise_id"),
+            noise_variant: text(value, "noise_variant"),
+        }),
+        "passivenoise" => UseRule::PassiveNoise(PassiveNoiseActor {
+            noise: field::<i64>(value, "noise")?.unwrap_or(0).clamp(0, 255) as u8,
+            noise_chance: u32::try_from(field::<i64>(value, "noise_chance")?.unwrap_or(1))
+                .unwrap_or(1)
+                .max(1),
+            held_message: text(value, "held_message"),
+            noise_message: text(value, "noise_message"),
+            noise_variant: text(value, "noise_variant"),
+        }),
         _ => UseRule::Untyped,
     })
 }
@@ -507,7 +557,10 @@ mod tests {
                             burns += 1;
                         }
                     }
-                    UseRule::Untyped | UseRule::Firestarter(_) => {}
+                    UseRule::Untyped
+                    | UseRule::Firestarter(_)
+                    | UseRule::ManualNoise(_)
+                    | UseRule::PassiveNoise(_) => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }

@@ -21,12 +21,13 @@ mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{has_flag, Item, World};
+use super::{combat_tools, has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
     world::{carriers, gates, items::active::ToolEffect},
     BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
+pub use combat_tools::{combat_tool_needs_square, CombatToolOutcome, CombatToolReport};
 
 /// One action type of BN that has a rule here.
 struct Rule {
@@ -72,6 +73,41 @@ const RULES: &[Rule] = &[
         action: carriers::CAPTURE,
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
+    },
+    Rule {
+        action: combat_tools::TAZER,
+        wave: gates::COMBAT_TOOLS,
+        label: "Tazer",
+    },
+    Rule {
+        action: combat_tools::TAZER2,
+        wave: gates::COMBAT_TOOLS,
+        label: "Tazer",
+    },
+    Rule {
+        action: combat_tools::EXTINGUISHER,
+        wave: gates::COMBAT_TOOLS,
+        label: "Extinguish",
+    },
+    Rule {
+        action: combat_tools::PHEROMONE,
+        wave: gates::COMBAT_TOOLS,
+        label: "Release pheromones",
+    },
+    Rule {
+        action: combat_tools::EHANDCUFFS,
+        wave: gates::COMBAT_TOOLS,
+        label: "Electronic handcuffs",
+    },
+    Rule {
+        action: combat_tools::MANUAL_NOISE,
+        wave: gates::COMBAT_TOOLS,
+        label: "Make noise",
+    },
+    Rule {
+        action: combat_tools::PASSIVE_NOISE,
+        wave: gates::COMBAT_TOOLS,
+        label: "Make noise",
     },
 ];
 
@@ -142,9 +178,9 @@ pub struct UseReport {
 }
 
 /// The world after the use, before its time passes.
-struct Used<'a> {
-    world: World<'a>,
-    report: UseReport,
+pub(super) struct Used<'a> {
+    pub(super) world: World<'a>,
+    pub(super) report: UseReport,
 }
 
 impl<'a> World<'a> {
@@ -181,6 +217,9 @@ impl<'a> World<'a> {
         if action.action == "CONTACTS" {
             return self.wear_contacts(id);
         }
+        if combat_tools::is_combat_tool(&action.action) {
+            return self.use_combat_tool(id, action);
+        }
         if self
             .instance(id)
             .is_some_and(|i| self.taken_by_mouth(i.kind))
@@ -194,6 +233,7 @@ impl<'a> World<'a> {
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
             // [`World::use_remedy`] performs these.
             UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+            UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -252,6 +292,8 @@ impl<'a> World<'a> {
                     } else if action.action == carriers::CAPTURE {
                         // A carrier needs a square, so nothing is tried here.
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
+                    } else if combat_tools::combat_tool_needs_square(&action.action) {
+                        self.combat_tool_denial(item, action)
                     } else {
                         self.attempt(item, action)?.err()
                     };
