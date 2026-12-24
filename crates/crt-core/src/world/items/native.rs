@@ -374,7 +374,9 @@ impl World<'_> {
                 && self.valid_faults(kind, s)
                 && (!s.singed() || self.burns_fuel())
                 && (!s.heats_food && s.heated.is_none()
-                    || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))),
+                    || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
+                && (s.radio_channel.is_none()
+                    || self.in_wave(super::super::gates::ITEMS_RADIO_CONTROL))),
             "invalid item state"
         );
         if let Some(state) = state.as_ref().filter(|s| s.craft.is_some()) {

@@ -185,6 +185,26 @@ const RULES: &[Rule] = &[
         wave: gates::MISC_INSTRUMENTS_METERS,
         label: "Open",
     },
+    Rule {
+        action: "RADIO_MOD",
+        wave: gates::ITEMS_RADIO_CONTROL,
+        label: "Attach radio mod",
+    },
+    Rule {
+        action: "RADIOCONTROL",
+        wave: gates::ITEMS_RADIO_CONTROL,
+        label: "Use remote control",
+    },
+    Rule {
+        action: "RADIOCAR",
+        wave: gates::ITEMS_RADIO_CONTROL,
+        label: "Use RC car",
+    },
+    Rule {
+        action: "RADIOCARON",
+        wave: gates::ITEMS_RADIO_CONTROL,
+        label: "Turn off RC car",
+    },
 ];
 
 /// One line of the use menu.

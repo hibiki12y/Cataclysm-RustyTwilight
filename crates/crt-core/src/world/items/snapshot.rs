@@ -716,6 +716,7 @@ impl World<'_> {
                     && (!state.singed() || self.burns_fuel())
                     && ((!state.heats_food && state.heated.is_none())
                         || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
+                    && (state.radio_channel.is_none() || self.in_wave(gates::ITEMS_RADIO_CONTROL))
                     && batch.units() == 1
                     && (!loose_liquid
                         || (self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)

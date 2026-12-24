@@ -268,7 +268,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn detonate_tool(
+    pub(in crate::world) fn detonate_tool(
         &mut self,
         id: &str,
         at: Point,
