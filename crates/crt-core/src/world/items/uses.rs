@@ -73,6 +73,11 @@ const RULES: &[Rule] = &[
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
     },
+    Rule {
+        action: "CAMERA",
+        wave: gates::MISC_INSTRUMENTS_CAMERA,
+        label: "Take a photo",
+    },
 ];
 
 /// One line of the use menu.
@@ -180,6 +185,9 @@ impl<'a> World<'a> {
         // Lenses are medical supplies that are not swallowed.
         if action.action == "CONTACTS" {
             return self.wear_contacts(id);
+        }
+        if action.action == "CAMERA" {
+            return self.use_camera(id);
         }
         if self
             .instance(id)
