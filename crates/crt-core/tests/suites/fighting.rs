@@ -87,6 +87,8 @@ mod ranged_catalog;
 mod reach;
 #[path = "../resident_targets.rs"]
 mod resident_targets;
+#[path = "../robot_speech.rs"]
+mod robot_speech;
 #[path = "../shot_grading.rs"]
 mod shot_grading;
 #[path = "../shot_paths.rs"]
