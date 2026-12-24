@@ -1,8 +1,6 @@
 //! The Hub elevator carries the vehicles on its platform, as the player rides
 //! it with `[`.
-use crt_core::{
-    community::NpcAction, overmap::RegionCoord, Action, Direction, Outcome, Point, Survivor,
-};
+use crt_core::{community::NpcAction, overmap::RegionCoord, Direction, Point, Survivor};
 
 use crate::{
     client::tests::{assert_same, checkout},

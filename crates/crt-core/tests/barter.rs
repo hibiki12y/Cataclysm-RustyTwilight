@@ -150,6 +150,7 @@ fn deal(give: &[u64], take: &[(&str, u16)]) -> Deal {
         give: give.iter().copied().collect(),
         take: take.iter().map(|&(n, c)| (n.to_owned(), c)).collect(),
         forgive: false,
+        ..Deal::default()
     }
 }
 

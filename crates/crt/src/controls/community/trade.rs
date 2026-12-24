@@ -21,6 +21,9 @@ pub(crate) struct Draft {
     pub take: BTreeMap<String, u16>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub give: BTreeSet<u64>,
+    /// Filled containers to buy back.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub back: BTreeSet<u64>,
     /// The row of a private lesson that the goods pay for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lesson: Option<usize>,
@@ -32,17 +35,22 @@ pub(crate) struct Draft {
 impl Draft {
     fn chosen(&self, row: &TradeRow) -> u16 {
         match row.physical {
-            Some(id) => u16::from(self.give.contains(&id)),
+            Some(id) => u16::from(self.give.contains(&id) || self.back.contains(&id)),
             None => self.take.get(&row.name).copied().unwrap_or(0),
         }
     }
 
-    fn set(&mut self, row: &TradeRow, amount: u16) {
+    /// `buying`: the row is in the list of the resident.
+    fn set(&mut self, row: &TradeRow, amount: u16, buying: bool) {
         match row.physical {
+            Some(id) if amount > 0 && buying => {
+                self.back.insert(id);
+            }
             Some(id) if amount > 0 => {
                 self.give.insert(id);
             }
             Some(id) => {
+                self.back.remove(&id);
                 self.give.remove(&id);
             }
             None if amount > 0 => {
@@ -59,6 +67,7 @@ impl Draft {
         Deal {
             take: self.take.clone(),
             give: self.give.clone(),
+            back: self.back.clone(),
             forgive,
         }
     }
@@ -148,13 +157,17 @@ impl CommunityMenu {
         let [theirs, mine] = self.sides(world, npc);
         draft.take.iter().all(|(name, &n)| {
             n > 0
-                && theirs
-                    .iter()
-                    .any(|r| r.name == *name && u32::from(n) <= u32::from(r.quantity))
+                && theirs.iter().any(|r| {
+                    r.physical.is_none() && r.name == *name && u32::from(n) <= u32::from(r.quantity)
+                })
         }) && draft
             .give
             .iter()
             .all(|id| mine.iter().any(|r| r.physical == Some(*id)))
+            && draft
+                .back
+                .iter()
+                .all(|id| theirs.iter().any(|r| r.physical == Some(*id)))
             && draft
                 .lesson
                 .map_or(true, |row| self.lesson_choice(world, npc, row).is_some())
@@ -205,7 +218,10 @@ impl Mission<'_> {
         let id = npc.id;
         let draft = menu.draft();
         ensure!(
-            draft.lesson.is_some() || !draft.take.is_empty() || !draft.give.is_empty(),
+            draft.lesson.is_some()
+                || !draft.take.is_empty()
+                || !draft.give.is_empty()
+                || !draft.back.is_empty(),
             "choose something to trade"
         );
         let quote = menu.quote(&self.world, npc);
@@ -363,7 +379,7 @@ impl Session<'_> {
                         (typed * 10 + digit).min(available)
                     }
                 };
-                draft.set(row, amount as u16);
+                draft.set(row, amount as u16, menu.input == CommunityInput::Buy);
                 menu.typing = key.is_ascii_digit();
                 menu.deal = (draft != Draft::default()).then_some(draft);
             }

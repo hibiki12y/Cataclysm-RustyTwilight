@@ -314,6 +314,19 @@ impl CommunityMenu {
             return Vec::new();
         }
         if self.input == CommunityInput::Buy {
+            // Sold containers come back whole, in a draft only.
+            let held = world
+                .npc_stocked_items(npc.id)
+                .iter()
+                .filter(|_| deals(world));
+            let held = held.filter_map(|&id| {
+                Some(TradeRow {
+                    name: world.item_id(world.cargo_item(id)?.kind).into(),
+                    physical: Some(id),
+                    price: Some(world.npc_buy_item_price(npc.id, id)?),
+                    quantity: 1,
+                })
+            });
             return npc
                 .stock
                 .iter()
@@ -325,6 +338,7 @@ impl CommunityMenu {
                         quantity,
                     })
                 })
+                .chain(held)
                 .collect();
         }
         world
