@@ -98,6 +98,7 @@ mod tests {
         world.seed_combat(42);
         world.enable_injuries().unwrap();
         world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
         world.enable_needs().unwrap();
         world.enable_mutations(&[]).unwrap();
         world
