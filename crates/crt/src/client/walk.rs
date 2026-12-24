@@ -74,7 +74,7 @@ impl Walk {
                         .abs_diff(pos.x)
                         .max(m.position.y.abs_diff(pos.y))
                         <= 1)
-                    && (!world.senses_enabled() || world.can_see(m.position))
+                    && (!world.senses_enabled() || world.can_see_monster(m))
             })
         {
             return None;

@@ -125,7 +125,7 @@ impl TacticsMenu {
         let mut visible: Vec<_> = w
             .monsters()
             .iter()
-            .filter(|m| w.can_see(m.position))
+            .filter(|m| w.can_see_monster(m))
             .collect();
         visible.sort_by_key(|m| {
             let p = m.position;

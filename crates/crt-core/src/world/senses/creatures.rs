@@ -1,1 +1,176 @@
-//! Planned for the package `combat-stealth-and-glow`.
+//! Dynamic light emitted by glowing or burning creatures, and visibility rules
+//! for creatures with `NIGHT_INVISIBILITY` or `CAMOUFLAGE`.
+//!
+//! Matches BN `map::generate_lightmap` (`src/map/lightmap.cpp:1316-1326`),
+//! `Creature::sees` (`src/creature.cpp:419-422`), and
+//! `Character::spotting_range` (`src/character.cpp:953-958`).
+//! Gated strictly on `gates::COMBAT_STEALTH_AND_GLOW`.
+
+use super::{distance, Monster, World};
+use crate::{world::gates, Point};
+
+/// BN `map::generate_lightmap`: a burning creature emits intensity 8 light.
+pub(in crate::world) const BURNING_GLOW: u16 = 8;
+
+/// BN `LIGHT_AMBIENT_LIT` (`src/map/lightmap.h:16`): anything strictly below
+/// this threshold is `lit_level::LOW` or `DARK`, where `NIGHT_INVISIBILITY`
+/// hides a creature beyond adjacent distance.
+const LOW_LIGHT_LIMIT: u8 = 10;
+
+impl World<'_> {
+    /// Dynamic point lights from living monsters on the active floor: species
+    /// `luminance` and burning light (`BURNING_GLOW`), whichever is stronger.
+    /// Empty before `gates::COMBAT_STEALTH_AND_GLOW`.
+    pub(super) fn creature_lights(&self) -> Vec<(Point, u16)> {
+        if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
+            return Vec::new();
+        }
+        let data = self.map.catalog();
+        let now = self.elapsed_moves;
+        self.zombies
+            .iter()
+            .filter_map(|m| {
+                if m.hp == 0 {
+                    return None;
+                }
+                let species_glow = data
+                    .monster_definition(m.kind.id())
+                    .map_or(0, |d| d.traits.glow);
+                let fire_glow = if m.burning_until() > now {
+                    BURNING_GLOW
+                } else {
+                    0
+                };
+                let power = species_glow.max(fire_glow);
+                (power > 0).then_some((m.position, power))
+            })
+            .collect()
+    }
+
+    /// BN `Character::spotting_range`: current perception plus half of survival
+    /// skill (rounded down).
+    pub(in crate::world) fn spotting_range(&self) -> u16 {
+        u16::from(self.perception()) + u16::from(self.skill("survival")) / 2
+    }
+
+    /// Whether a monster on a visible square stays hidden because of
+    /// `NIGHT_INVISIBILITY` or `CAMOUFLAGE`. Adjacent monsters (Chebyshev
+    /// distance <= 1) are always visible, matching BN `Creature::sees`.
+    fn monster_hidden(&self, monster: &Monster<'_>) -> bool {
+        if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
+            return false;
+        }
+        let dist = distance(self.player, monster.position);
+        if dist <= 1 {
+            return false;
+        }
+        let Some(def) = self.map.catalog().monster_definition(monster.kind.id()) else {
+            return false;
+        };
+        if def.flags.contains("NIGHT_INVISIBILITY")
+            && self.light_at(monster.position) < LOW_LIGHT_LIMIT
+        {
+            return true;
+        }
+        if def.flags.contains("CAMOUFLAGE") && dist > self.spotting_range() {
+            return true;
+        }
+        false
+    }
+
+    /// Whether the survivor can currently see `monster`, combining square
+    /// visibility with `NIGHT_INVISIBILITY` and `CAMOUFLAGE`.
+    pub fn can_see_monster(&self, monster: &Monster<'_>) -> bool {
+        self.can_see(monster.position) && !self.monster_hidden(monster)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+    use std::{path::Path, sync::OnceLock};
+
+    const HOME: Point = Point { x: 10, y: 10 };
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+        })
+    }
+
+    fn night_world(wave: Wave) -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".".repeat(21); 21],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), HOME).unwrap();
+        let midnight = Calendar::new(0, 0, 14).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_senses(midnight).unwrap();
+        w
+    }
+
+    /// What: a burning monster emits BN intensity 8 light on its own square and
+    /// illuminates adjacent squares, disappears when extinguished or dead, and
+    /// stays dark before `COMBAT_STEALTH_AND_GLOW`.
+    /// Why: verifies `creature_lights` and wave gating directly with
+    /// `ignite_monster`.
+    /// How: spawn a plain zombie at midnight 4 squares east and ignite it.
+    #[test]
+    fn burning_monster_emits_intensity_8_until_out_or_dead() {
+        let at = Point { x: 14, y: 10 };
+        let beside = Point { x: 15, y: 10 };
+
+        let mut w = night_world(Wave::CURRENT);
+        w.spawn_monster(at, "mon_zombie").unwrap();
+        assert_eq!(w.light_at(at), 0);
+
+        w.zombies[0].timers.burning_until = w.elapsed_moves + 300;
+        assert_eq!(w.light_at(at), 8);
+        assert_eq!(w.light_at(beside), 6);
+
+        // Moves with the monster.
+        let moved = Point { x: 13, y: 10 };
+        w.zombies[0].position = moved;
+        assert_eq!(w.light_at(moved), 8);
+        assert_eq!(w.light_at(beside), 4);
+
+        // Disappears when extinguished.
+        w.zombies[0].timers.burning_until = w.elapsed_moves;
+        assert_eq!(w.light_at(moved), 0);
+
+        // Disappears when dead.
+        w.zombies[0].timers.burning_until = w.elapsed_moves + 300;
+        assert_eq!(w.light_at(moved), 8);
+        w.zombies[0].hp = 0;
+        assert_eq!(w.light_at(moved), 0);
+
+        // Gated off in wave 0.209.0.
+        let mut old = night_world(Wave::of_release("0.209.0").unwrap());
+        old.spawn_monster(at, "mon_zombie").unwrap();
+        old.zombies[0].timers.burning_until = old.elapsed_moves + 300;
+        assert_eq!(old.light_at(at), 0);
+    }
+
+    /// What: `spotting_range` equals perception plus half of survival skill.
+    /// Why: matches BN `Character::spotting_range` (`src/character.cpp:953`).
+    /// How: compare a default survivor (PER 8, survival 0 -> 8) and a trained
+    /// one (survival 5 -> 10).
+    #[test]
+    fn spotting_range_matches_bn_formula() {
+        let mut w = night_world(Wave::CURRENT);
+        assert_eq!(w.spotting_range(), 8);
+        let mut profile = crate::character::CharacterProfile::valley(w.survivor().unwrap(), 15);
+        profile.skills.insert("survival".into(), 5);
+        w.enable_training(&profile).unwrap();
+        assert_eq!(w.spotting_range(), 10);
+    }
+}

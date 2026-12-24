@@ -348,7 +348,7 @@ impl<'w, 'a> Gaze<'w, 'a> {
 
     /// The one place for creatures that hide on a square in sight.
     pub fn sees_creature(&self, m: &crate::Monster<'a>) -> bool {
-        self.sees(m.position)
+        self.eyes().can_see_monster(m)
     }
 
     pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
