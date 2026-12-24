@@ -169,11 +169,6 @@ impl World<'_> {
         depends.then_some(WearDenial::ComponentsWorn)
     }
 
-    pub(in crate::world) fn power_armor_blocks(&self, id: u64, equipped: bool) -> bool {
-        self.instance(id).is_some_and(|it| it.equipped == equipped)
-            && self.wear_denial(id).is_some()
-    }
-
     /// Whether a running item of this type draws on the interface or a UPS
     /// instead of a cell of its own.
     pub(in crate::world) fn externally_powered(&self, kind: Item) -> bool {

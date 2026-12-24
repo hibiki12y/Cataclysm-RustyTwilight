@@ -767,8 +767,11 @@ impl Session<'_> {
             }
             ('e', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
+                if self.tell_wear_denial(id) {
+                    return Ok(());
+                }
                 ensure!(
-                    world.gear_change(id) != Outcome::Blocked,
+                    self.mission.world.gear_change(id) != Outcome::Blocked,
                     "item cannot be equipped"
                 );
                 self.request_item(key, Action::ToggleInstance(id))?;
