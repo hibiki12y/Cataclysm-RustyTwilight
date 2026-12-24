@@ -251,6 +251,18 @@ pub struct ItemDefinition {
     /// An armed canister: it gives off a field until its countdown ends.
     #[serde(skip)]
     pub(crate) canister: bool,
+    /// BN `emits` IDs emitted each second while active.
+    #[serde(skip)]
+    pub(crate) emits: Vec<String>,
+    /// BN `countdown_interval` in turns (seconds).
+    #[serde(skip)]
+    pub(crate) countdown_interval: u32,
+    /// BN `countdown_action.target` transform target when the countdown ends.
+    #[serde(skip)]
+    pub(crate) countdown_target: Option<String>,
+    /// BN `drop_action` explosion (e.g. `aerial_bomb_armed`).
+    #[serde(skip)]
+    pub(crate) drop_explosion: Option<crate::ExplosionStats>,
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
@@ -1586,6 +1598,28 @@ impl Loaded {
         }
         if record.get("emits").is_some() && record.get("countdown_action").is_some() {
             def.canister = true;
+        }
+        if let Some(list) = record.get("emits").and_then(Value::as_array) {
+            def.emits = list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+        }
+        if let Some(interval) = record.get("countdown_interval").and_then(Value::as_u64) {
+            def.countdown_interval = u32::try_from(interval).unwrap_or(u32::MAX);
+        }
+        if let Some(target) = record
+            .get("countdown_action")
+            .and_then(|a| a.get("target"))
+            .and_then(Value::as_str)
+        {
+            def.countdown_target = Some(target.to_owned());
+        }
+        if let Some(drop_act) = record.get("drop_action") {
+            if drop_act.get("type").and_then(Value::as_str) == Some("explosion") {
+                def.drop_explosion = crate::ExplosionStats::read(&drop_act["explosion"])?;
+            }
         }
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.

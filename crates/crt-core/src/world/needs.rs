@@ -203,7 +203,7 @@ impl Needs {
         self.hunger = self.deficit();
     }
 
-    pub(super) fn charge_needs(&mut self, hunger: i32, thirst: i32, fatigue: i32) {
+    pub(in crate::world) fn charge_needs(&mut self, hunger: i32, thirst: i32, fatigue: i32) {
         self.stored_kcal = self
             .stored_kcal
             .saturating_sub(hunger)

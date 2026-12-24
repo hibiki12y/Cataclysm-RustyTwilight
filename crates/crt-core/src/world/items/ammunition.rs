@@ -898,10 +898,12 @@ impl World<'_> {
                 self.items.native.divide(id, self.items.last_id);
                 self.spend_loose(id, 1);
             } else {
-                return matches!(
-                    self.place_carried(id, item.count, position),
-                    Outcome::Dropped(_)
-                );
+                let outcome = self.place_carried(id, item.count, position);
+                if matches!(outcome, Outcome::Dropped(_)) {
+                    self.trigger_drop_action(id, position);
+                    return true;
+                }
+                return false;
             }
         } else {
             self.items.isolate(id);

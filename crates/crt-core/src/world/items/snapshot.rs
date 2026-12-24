@@ -773,6 +773,14 @@ impl World<'_> {
         charges: Option<u32>,
     ) -> Result<()> {
         let def = self.item_definition(kind).context("running non-item")?;
+        if self.in_wave(gates::ITEMS_RUNNING_EFFECTS)
+            && !installed
+            && !def.emits.is_empty()
+            && def.countdown_interval > 0
+        {
+            ensure!(used < def.countdown_interval, "invalid emitter countdown");
+            return Ok(());
+        }
         ensure!(
             self.active_tools_enabled()
                 && !installed

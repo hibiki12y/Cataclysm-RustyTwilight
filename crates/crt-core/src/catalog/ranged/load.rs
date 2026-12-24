@@ -792,7 +792,7 @@ impl ExplosionStats {
         }
     }
 
-    fn read(data: &Value) -> Result<Option<Self>> {
+    pub(in crate::catalog) fn read(data: &Value) -> Result<Option<Self>> {
         // Older power/shrapnel records and actions such as EMP need other
         // effects. Only the explicit damage/radius and fragment schema is used.
         if data.get("damage").is_none() && data.get("fragment").is_none() {

@@ -51,6 +51,8 @@ mod loot;
 mod nesting;
 #[path = "../relic_passives.rs"]
 mod relic_passives;
+#[path = "../running_effects.rs"]
+mod running_effects;
 #[path = "../split_armor.rs"]
 mod split_armor;
 #[path = "../surface_tools.rs"]
