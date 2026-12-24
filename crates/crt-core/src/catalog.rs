@@ -316,6 +316,7 @@ pub struct Catalog {
     activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
     salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
+    statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
@@ -532,6 +533,15 @@ impl Catalog {
             crate::crafting::salvage::SalvageCatalog::load_layers,
         )?;
         Ok(self.salvage.get_or_init(|| rules))
+    }
+
+    /// BN's event statistics and transformations.
+    pub fn statistics_catalog(&self) -> Result<&crate::StatisticsCatalog> {
+        if let Some(catalog) = self.statistics.get() {
+            return Ok(catalog);
+        }
+        let catalog = self.optional("statistics", crate::StatisticsCatalog::load_layers)?;
+        Ok(self.statistics.get_or_init(|| catalog))
     }
 
     /// The kinds of loot zones and what decides where an item belongs.
@@ -1369,6 +1379,7 @@ impl Sources {
             activities: Default::default(),
             loot: Default::default(),
             salvage: Default::default(),
+            statistics: Default::default(),
             monster_guns: Default::default(),
             descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,

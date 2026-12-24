@@ -122,7 +122,7 @@ impl World<'_> {
             twice_velocity: velocity * 2,
             now: self.elapsed_moves,
             by: report.attacker.clone(),
-            credit: KillCredit::Survivor,
+            credit: KillCredit::Shared,
         };
         let mut next = self.clone();
         next.combat_state().rolls = rolls;
@@ -185,16 +185,20 @@ impl World<'_> {
         credit: KillCredit,
         blasts: &mut BlastQueue,
     ) -> Outcome {
-        if credit == KillCredit::Survivor {
-            return self.damage_monster(index, report, blasts);
+        match credit {
+            KillCredit::Survivor | KillCredit::Shared => {
+                self.damage_monster_as(index, report, credit, blasts)
+            }
+            KillCredit::Other => {
+                let damage = report.impact_damage();
+                report.cap_damage(self.zombies[index].hp);
+                let outcome = self.hit_in(index, damage, KillCredit::Other, blasts);
+                if outcome == Outcome::Hit {
+                    self.bleed_from_hit(index, &report.damage);
+                }
+                outcome
+            }
         }
-        let damage = report.impact_damage();
-        report.cap_damage(self.zombies[index].hp);
-        let outcome = self.hit_in(index, damage, KillCredit::Other, blasts);
-        if outcome == Outcome::Hit {
-            self.bleed_from_hit(index, &report.damage);
-        }
-        outcome
     }
 
     fn fling(

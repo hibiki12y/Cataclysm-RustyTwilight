@@ -488,7 +488,7 @@ impl Mission<'_> {
                 let gate = building
                     .gate(Direction::West)
                     .context("no western entrance")?;
-                self.world.enter_zone_at(
+                self.world.place_in_zone(
                     &Building::REGION.zone_id(),
                     Some(building.fresh(0)?),
                     gate,

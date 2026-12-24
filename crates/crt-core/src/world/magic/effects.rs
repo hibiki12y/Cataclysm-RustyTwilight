@@ -369,7 +369,9 @@ impl World<'_> {
                 e.seconds -= 1;
                 e.seconds > 0
             });
-            self.hurt_monster(index, damage);
+            // BN's damage from an effect has no source.
+            let credit = crate::world::death::KillCredit::Shared;
+            self.apply_monster_hit(index, u32::from(damage), credit);
         }
     }
 }

@@ -50,7 +50,7 @@ mod senses;
 mod sight;
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) mod snapshot;
-mod statistics;
+pub(crate) mod statistics;
 mod tactics;
 #[cfg(test)]
 mod tests;

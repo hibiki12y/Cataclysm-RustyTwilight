@@ -1,5 +1,5 @@
 //! Connect paid actions and the world clock to character progression.
-use super::{ailments::SavedAilments, Outcome, World, MOVES_PER_TURN};
+use super::{ailments::SavedAilments, Happening, Outcome, World, MOVES_PER_TURN};
 use crate::character::{
     CharacterProfile, Ledger, MoodRules, MoraleGain, Predator, SkillGain, Training,
 };
@@ -24,7 +24,18 @@ impl World<'_> {
         if self.in_wave(2) {
             training.open_ledger();
         }
+        let skills: Vec<_> = training
+            .skills
+            .keys()
+            .map(|skill| (skill.clone(), training.level(skill)))
+            .collect();
         self.training = Some(training);
+        // BN records each starting skill once, with its level.
+        for (skill, level) in skills {
+            if level > 0 {
+                self.happened(Happening::SkillLevel { skill, level });
+            }
+        }
         Ok(())
     }
 
@@ -53,19 +64,20 @@ impl World<'_> {
         if new_rule && training.skills.len() >= 4096 && !training.skills.contains_key(skill) {
             return 0;
         }
-        let level = training.level(skill);
+        let before = training.level(skill);
         let earned = training.gain_as(skill, amount, cap, predator);
-        let now = training.level(skill);
-        if new_rule && now > level {
+        let level = training.level(skill);
+        if new_rule && level > before {
             training.gains.push(SkillGain {
                 skill: skill.to_owned(),
-                level: now,
-                trivial: now > cap,
+                level,
+                trivial: level > cap,
             });
         }
         if skill == "melee" {
-            self.survivor.as_mut().expect("training survivor").melee = training.level("melee");
+            self.survivor.as_mut().expect("training survivor").melee = level;
         }
+        self.gained_level(skill, before, level);
         earned
     }
 
@@ -93,10 +105,22 @@ impl World<'_> {
             .checked_add(u64::from(earned))
             .context("skill XP overflow")?;
         training.apply_exercise(skill, earned);
+        let level = training.level(skill);
         if skill == "melee" {
-            self.survivor.as_mut().expect("training survivor").melee = training.level(skill);
+            self.survivor.as_mut().expect("training survivor").melee = level;
         }
+        self.gained_level(skill, initial_level, level);
         Ok(earned)
+    }
+
+    /// One record for every level gained, as BN's practice sends them.
+    fn gained_level(&mut self, skill: &str, before: u8, after: u8) {
+        for level in before..after {
+            self.happened(Happening::SkillLevel {
+                skill: skill.to_owned(),
+                level: level + 1,
+            });
+        }
     }
 
     pub fn adjust_morale(&mut self, points: i16) {

@@ -261,7 +261,10 @@ impl<'a> World<'a> {
                     if stats.melee_dice > 0 && stats.melee_dice_sides > 0 {
                         let damage = self.roll_melee_dice(stats);
                         let by = self.culprit(&attacker);
-                        self.land_blow(enemy, by, |world| world.hurt_monster(enemy, damage));
+                        let credit = crate::world::death::KillCredit::Shared;
+                        self.land_blow(enemy, by, |world| {
+                            world.apply_monster_hit(enemy, u32::from(damage), credit)
+                        });
                     }
                 }
                 continue;
@@ -283,6 +286,22 @@ impl<'a> World<'a> {
                 self.zombies[i].position = p;
                 self.enter_monster_web(i);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+impl Summon {
+    /// A friendly creature that stays, for tests outside of the spells.
+    pub(in crate::world) fn ally_for_test() -> Self {
+        Self {
+            friendly: true,
+            fungus: None,
+            spell: String::new(),
+            hatch: None,
+            level: 0,
+            cast_at: 0,
+            until: u64::MAX,
         }
     }
 }

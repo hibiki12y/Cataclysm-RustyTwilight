@@ -122,21 +122,21 @@ impl PartHealth {
     }
 
     /// `ran_out` tells that the disinfection had time left before this second.
-    fn medicine(&mut self, part: BodyPart, care: &Care, ran_out: bool, rolls: &mut Random) {
+    fn medicine(&mut self, part: BodyPart, care: &Care, ran_out: bool, rolls: &mut Random) -> u16 {
         let bandage = self.bandaged.then_some(self.bandage_seconds);
         let disinfect = (self.disinfected_seconds > 0
             || self.damage_disinfected > 0
             || ran_out && self.hp < self.max_hp)
             .then_some(self.disinfected_seconds);
         if bandage.is_none() && disinfect.is_none() {
-            return;
+            return 0;
         }
         let rate = care.rules.rate_x100(part, bandage, disinfect);
         let amount = f64::from(rate) / 100. * REGEN as f64 / DAY as f64
             * care.factor
             * care.mending_of(part, self);
         let healed = roll(rolls, amount);
-        self.heal(healed);
+        let gained = self.heal(healed);
         if bandage.is_some() && self.damage_bandaged > 0 {
             self.damage_bandaged = self.damage_bandaged.saturating_sub(healed);
             if self.damage_bandaged == 0 {
@@ -150,11 +150,13 @@ impl PartHealth {
             }
         }
         self.drop_dressings_at_full();
+        gained
     }
 }
 
 impl Injuries {
     /// One elapsed second of the calendar. It returns the HP that was lost.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn tick_care(
         &mut self,
         elapsed: u64,
@@ -163,13 +165,16 @@ impl Injuries {
         care: &Care,
         rolls: &mut Random,
         wounds: &mut WoundCare<'_>,
+        happened: &mut Vec<crate::Happening>,
     ) -> u16 {
         let regen = second % REGEN == 0;
         let mut lost = 0_u16;
         for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
             if state.bleeding > 0 {
                 if rolls.below((36 / u64::from(state.bleeding)).max(1)) == 0 {
-                    lost += state.damage(part, 1, rules, Some(&care.rules), rolls);
+                    let hurt = state.damage(part, 1, rules, Some(&care.rules), rolls);
+                    happened.push(super::hurt_of(hurt));
+                    lost += hurt;
                     self.pain = self.pain.saturating_add(1);
                     if part.is_vital() && state.hp == 0 {
                         return lost;
@@ -179,6 +184,7 @@ impl Injuries {
             }
             if state.wound_seconds > 0 && state.progress_wound(rolls, wounds, elapsed) {
                 for (target, p) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
+                    happened.push(super::hurt_of(p.hp));
                     lost = lost.saturating_add(p.hp);
                     p.hp = 0;
                     p.fractured = !target.is_vital();
@@ -200,13 +206,14 @@ impl Injuries {
                     .pain
                     .saturating_sub(rounded(rolls, u64::from(self.pain) + 10, 50));
             }
-            lost = lost.saturating_add(self.natural_pass(care, rolls));
+            lost = lost.saturating_add(self.natural_pass(care, rolls, happened));
             if self.vital_health() == 0 {
                 return lost;
             }
             for part in CARE_ORDER {
                 let i = part.main_index();
-                self.parts[i].medicine(part, care, timed[i], rolls);
+                let gained = self.parts[i].medicine(part, care, timed[i], rolls);
+                happened.push(super::healed_of(gained));
             }
         }
         for state in &mut self.parts {
@@ -222,7 +229,7 @@ impl Injuries {
             for part in CARE_ORDER {
                 let state = &mut self.parts[part.main_index()];
                 if self.mended & (1 << part.main_index()) == 0 {
-                    state.heal(1);
+                    happened.push(super::healed_of(state.heal(1)));
                     state.drop_dressings_at_full();
                 }
             }
@@ -231,7 +238,12 @@ impl Injuries {
         lost
     }
 
-    fn natural_pass(&mut self, care: &Care, rolls: &mut Random) -> u16 {
+    fn natural_pass(
+        &mut self,
+        care: &Care,
+        rolls: &mut Random,
+        happened: &mut Vec<crate::Happening>,
+    ) -> u16 {
         let amount = f64::from(care.natural.abs()) * REGEN as f64;
         let mut lost = 0_u16;
         if care.natural > 0. {
@@ -245,14 +257,16 @@ impl Injuries {
                 if healed > 0 {
                     self.mended |= 1 << part.main_index();
                 }
-                state.heal(healed);
+                happened.push(super::healed_of(state.heal(healed)));
                 state.drop_dressings_at_full();
             }
         } else if care.natural < 0. {
             // hurtall(1) for each point: no dressing is spoilt, one pain each.
             for _ in 0..roll(rolls, amount) {
                 for part in CARE_ORDER {
-                    lost = lost.saturating_add(self.parts[part.main_index()].lose_hp(part, 1));
+                    let hurt = self.parts[part.main_index()].lose_hp(part, 1);
+                    happened.push(super::hurt_of(hurt));
+                    lost = lost.saturating_add(hurt);
                 }
                 if !care.painless {
                     self.pain = self.pain.saturating_add(1);
@@ -535,6 +549,7 @@ impl<'a> World<'a> {
             }
         }
         self.sync_injuries();
+        self.happened(super::healed_of(report.gained));
         if self.ailments_enabled() {
             let data = self.map.catalog();
             for effect in &rule.effects {

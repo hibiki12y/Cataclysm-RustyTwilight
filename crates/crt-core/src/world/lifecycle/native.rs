@@ -150,7 +150,7 @@ impl World<'_> {
             if self.hit_in(
                 index,
                 0,
-                crate::world::death::KillCredit::Survivor,
+                crate::world::death::KillCredit::Shared,
                 &mut blasts,
             ) == crate::Outcome::Blocked
             {

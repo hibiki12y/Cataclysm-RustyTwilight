@@ -86,6 +86,7 @@ impl Throw {
         away: (i32, i32),
         aim: Option<(i32, i32)>,
         now: u64,
+        credit: KillCredit,
         rolls: &mut Random,
     ) -> Self {
         let (line, distance) = if let Some(aim) = aim {
@@ -107,7 +108,7 @@ impl Throw {
             twice_velocity: distance as u32 * if t.push.powerful { 25 } else { 20 },
             now,
             by: Combatant::Player,
-            credit: KillCredit::Survivor,
+            credit,
         }
     }
 }
@@ -138,6 +139,7 @@ pub(super) struct ThrowingBlow<'t> {
     pub now: u64,
     /// Only the blow that the player pays for can take the survivor along.
     pub primary: bool,
+    pub credit: KillCredit,
 }
 
 /// What Character::impact strikes against.
@@ -290,6 +292,7 @@ impl World<'_> {
             technique: t,
             now,
             primary,
+            credit,
         } = blow;
         let slot = self.zombies[index].spawn_index;
         let kind = self.zombies[index].kind;
@@ -313,7 +316,7 @@ impl World<'_> {
             i32::from(at.x) - i32::from(self.player.x),
             i32::from(at.y) - i32::from(self.player.y),
         );
-        let throw = Throw::technique(t, away, aim, now, rolls);
+        let throw = Throw::technique(t, away, aim, now, credit, rolls);
         self.combat_state().rolls = *rolls;
         let flung = self.hurl(Target::Monster(slot), throw, blasts);
         *rolls = self.combat_state().rolls;
@@ -1195,6 +1198,7 @@ mod tests {
                     technique: t,
                     now: 0,
                     primary: true,
+                    credit: KillCredit::Survivor,
                 },
                 &mut rolls,
                 &mut BlastQueue::default(),

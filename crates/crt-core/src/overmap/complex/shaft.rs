@@ -46,7 +46,7 @@ impl<'a> Building<'a> {
         let top = self.fresh(0)?;
         let at = self.shaft_entry()?;
         let mut next = w.clone();
-        next.enter_zone_at(
+        next.place_in_zone(
             &ground.zone_id(),
             Some(top),
             self.gate(Direction::West)
@@ -60,7 +60,7 @@ impl<'a> Building<'a> {
         if next.vehicles_enabled() {
             next.populate_vehicle_sections(self.sections(0), self.seed)?;
         }
-        next.enter_zone_at(&lower.zone_id(), Some(shaft), at)?;
+        next.place_in_zone(&lower.zone_id(), Some(shaft), at)?;
         *w = next;
         Ok(())
     }

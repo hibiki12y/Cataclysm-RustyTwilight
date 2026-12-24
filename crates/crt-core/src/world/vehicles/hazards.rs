@@ -314,7 +314,7 @@ impl World<'_> {
             })
             .collect::<Vec<_>>();
         // All exposure tests use the same pre-damage vehicle silhouettes.
-        self.blast_with_rider(center, stats, self.elapsed_moves, at_contact(self.player));
+        self.trap_blast(center, stats, self.elapsed_moves, at_contact(self.player));
         for (id, amount) in targets {
             self.hurt_npc(id, amount);
         }

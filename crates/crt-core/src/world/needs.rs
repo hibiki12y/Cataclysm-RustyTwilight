@@ -431,6 +431,9 @@ impl World<'_> {
         self.needs.as_mut().expect("needs enabled").sleeping = true;
         let result = self.advance_time(moves);
         self.needs.as_mut().expect("needs enabled").sleeping = false;
+        if result.is_ok() && self.hp > 0 {
+            self.happened(super::Happening::WokeUp);
+        }
         self.observe();
         result
     }

@@ -123,7 +123,9 @@ impl World<'_> {
             }
             let feedback = (self.last_target, self.damage_dealt);
             let mut blasts = Default::default();
-            let outcome = self.damage_monster(i, &mut log, &mut blasts);
+            // BN's traps have no attacker, so the death is nobody's deed.
+            let credit = crate::world::death::KillCredit::Shared;
+            let outcome = self.damage_monster_as(i, &mut log, credit, &mut blasts);
             if seen && outcome != Outcome::Blocked {
                 self.combat_state().record(log);
             } else {
@@ -459,7 +461,7 @@ impl World<'_> {
                 }
             }
             "boobytrap" | "landmine" => {
-                self.blast_at(
+                self.trap_blast(
                     p,
                     ExplosionStats {
                         damage: 40,
@@ -471,6 +473,7 @@ impl World<'_> {
                         fragment_armor_percent: 300,
                     },
                     now,
+                    Some(self.player),
                 );
             }
             _ => {}

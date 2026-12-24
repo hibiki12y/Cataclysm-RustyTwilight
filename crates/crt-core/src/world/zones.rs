@@ -63,6 +63,20 @@ impl<'a> World<'a> {
         destination: Option<Self>,
         arrival: Point,
     ) -> Result<()> {
+        let (from, gait) = (self.elevation(), self.move_gait());
+        self.place_in_zone(id, destination, arrival)?;
+        self.moved_to(from, gait);
+        Ok(())
+    }
+
+    /// As [`World::enter_zone_at`] for an arrival that is no move of the
+    /// survivor, such as a start, a teleport or a ride in a shaft.
+    pub fn place_in_zone(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+    ) -> Result<()> {
         let (map, actors) = match &destination {
             Some(world) => (world.map(), world.monsters()),
             None => {
@@ -86,10 +100,14 @@ impl<'a> World<'a> {
     /// map with None. This swap is free. The client prices travel separately.
     /// A rejected transition never changes the clock, inventory or map.
     pub fn enter_zone(&mut self, id: &str, destination: Option<Self>) -> Result<()> {
-        self.change_zone(id, destination, None)
+        let (from, gait) = (self.elevation(), self.move_gait());
+        self.change_zone(id, destination, None)?;
+        self.moved_to(from, gait);
+        Ok(())
     }
 
-    fn change_zone(
+    /// Enter a zone without a move, as an import does while it builds.
+    pub(in crate::world) fn change_zone(
         &mut self,
         id: &str,
         destination: Option<Self>,

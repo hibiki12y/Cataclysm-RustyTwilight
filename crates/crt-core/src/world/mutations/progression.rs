@@ -393,6 +393,7 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         let time = next.elapsed_cost(250);
         let strength = next.spell_survivor().context("no survivor")?.strength;
+        let tiers = next.mutation_threshold().map_or(0, |(_, tier)| tier);
         let state = next.mutations.as_mut().expect("enabled");
         let change = state.apply_iv(data, def.injection.as_ref().expect("serum"))?;
         state
@@ -404,6 +405,12 @@ impl<'a> World<'a> {
                 item: def.id.clone(),
                 target: None,
             });
+        if let Some((category, tier)) = next.mutation_threshold() {
+            for _ in tiers..tier {
+                let category = category.to_owned();
+                next.happened(crate::Happening::Threshold { category });
+            }
+        }
         next.remove_liquid_portions(id, 1);
         next.resize_mutation_health();
         next.resize_reserve();

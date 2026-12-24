@@ -127,7 +127,7 @@ impl SiteStart {
             } else {
                 stairs.generate(world.map().catalog(), maps)?
             };
-            world.enter_zone_at(SiteStairs::ZONE, Some(zone), stairs.up)?;
+            world.place_in_zone(SiteStairs::ZONE, Some(zone), stairs.up)?;
         }
         Ok(())
     }

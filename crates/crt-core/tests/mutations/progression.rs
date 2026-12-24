@@ -298,3 +298,33 @@ fn restorative_serums_preserve_valid_needs() {
         }
     }
 }
+
+/// What: crossing a mutation threshold. Why: BN sends
+/// `crosses_mutation_threshold` with the category. How: inject serum until the
+/// threshold is crossed and count the rows.
+#[test]
+fn a_crossed_threshold_is_recorded() {
+    let d = real();
+    let mut w = bare(d, false);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_mutations(&[]).unwrap();
+    w.enable_mutation_progression().unwrap();
+    syringe(&mut w);
+    let doses: Vec<_> = (0..10).map(|_| serum(&mut w, "iv_mutagen_beast")).collect();
+    for id in doses {
+        w.inject_mutagen(id).unwrap();
+        if w.mutation_threshold().is_some() {
+            break;
+        }
+    }
+    assert_eq!(w.mutation_threshold(), Some(("BEAST", 1)));
+    let crossed: Vec<_> = w
+        .statistics()
+        .unwrap()
+        .rows()
+        .filter(|(event, _)| matches!(event, crt_core::Happening::Threshold { .. }))
+        .map(|(event, n)| (event.clone(), n))
+        .collect();
+    let category = "BEAST".to_owned();
+    assert_eq!(crossed, [(crt_core::Happening::Threshold { category }, 1)]);
+}

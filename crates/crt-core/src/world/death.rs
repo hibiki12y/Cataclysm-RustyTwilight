@@ -18,6 +18,9 @@ pub use flames::{FlameDeath, FlameOutcome};
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum KillCredit {
     Survivor,
+    /// Counts for quests and the kill number as `Survivor` does, but the
+    /// survivor did not do it: a companion, a friendly animal or nobody.
+    Shared,
     Other,
 }
 
@@ -58,11 +61,21 @@ impl World<'_> {
         damage: u32,
         blasts: &mut BlastQueue,
     ) -> Outcome {
+        self.strike_as(index, damage, KillCredit::Survivor, blasts)
+    }
+
+    pub(super) fn strike_as(
+        &mut self,
+        index: usize,
+        damage: u32,
+        credit: KillCredit,
+        blasts: &mut BlastQueue,
+    ) -> Outcome {
         let target = self.zombies[index].kind;
         let lost = damage.min(u32::from(self.zombies[index].hp)) as u16;
         #[cfg(feature = "lua")]
         let maximum = self.zombies[index].stats.hp;
-        let outcome = self.hit_in(index, damage, KillCredit::Survivor, blasts);
+        let outcome = self.hit_in(index, damage, credit, blasts);
         if outcome == Outcome::Blocked {
             return outcome;
         }
@@ -138,7 +151,10 @@ impl World<'_> {
         // must never charge an attack or remove only part of the loot.
         let actor = &self.zombies[index];
         if actor.summon.is_some() {
-            self.zombies.remove(index);
+            let slain = self.zombies.remove(index);
+            if credit == KillCredit::Survivor {
+                self.happened_to_monster(&slain);
+            }
             return true;
         }
         let Ok(offspring) = self.prepare_offspring(actor) else {
@@ -193,7 +209,7 @@ impl World<'_> {
             let zone = self.active_zone().to_owned();
             self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());
         }
-        let player_kill = credit == KillCredit::Survivor;
+        let player_kill = credit != KillCredit::Other;
         let consumed = burst.consumes_body();
         self.record_death(index, player_kill, consumed, excess);
         let mourning = self.mourners(index);
@@ -213,6 +229,9 @@ impl World<'_> {
         if player_kill {
             self.record_quest_kill(slain.kind);
             self.kills += 1;
+        }
+        if credit == KillCredit::Survivor {
+            self.happened_to_monster(&slain);
         }
         self.release_death_fields(&slain);
         self.splatter_death(&slain, excess, consumed);

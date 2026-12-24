@@ -70,6 +70,27 @@ struct Flight {
     /// A projectile can pass several dodging creatures before the first hit.
     contacts: Vec<Contact>,
     cover: Option<CoverHit>,
+    /// BN `missed_by` when nothing was struck: how far the projectile missed
+    /// what stands at the aimed square, in parts of its size.
+    aim_miss: f64,
+}
+
+impl Flight {
+    fn struck(&self) -> Option<&Contact> {
+        self.contacts.iter().find(|c| c.result == HitResult::Hit)
+    }
+
+    /// BN `character_gets_headshot` for a shot or pellet (`ranged.cpp`): a
+    /// miss within a tenth, whether or not something was struck. A hit
+    /// counts after the dodge; a dodge leaves the miss of the aim.
+    fn shot_to_head(&self) -> bool {
+        self.struck().map_or(self.aim_miss, |c| c.goodhit) <= 0.1
+    }
+
+    /// For a throw BN also asks for a creature that was struck.
+    fn throw_to_head(&self) -> bool {
+        self.struck().is_some_and(|c| c.goodhit <= 0.1)
+    }
 }
 
 /// One projectile under way.
@@ -125,6 +146,8 @@ struct Contact {
     total: f64,
     /// Only a hit under the graded rules has one.
     grade: Option<Grade>,
+    /// The miss distance after the dodge in parts of the size.
+    goodhit: f64,
 }
 
 /// A resident is a medium creature, half a square.
@@ -142,6 +165,7 @@ fn resident_contact(id: u32, result: HitResult, miss: f64, grade: Option<Grade>)
         },
         total: miss,
         grade,
+        goodhit: miss,
     }
 }
 
@@ -696,6 +720,7 @@ impl World<'_> {
             landing: from,
             contacts: Vec::new(),
             cover: None,
+            aim_miss: aim,
         };
         for point in self.flight_squares(line.end) {
             flight.path.push(point);
@@ -774,6 +799,7 @@ impl World<'_> {
             landing: from,
             contacts: Vec::new(),
             cover: None,
+            aim_miss: sighting.aim,
         };
         let mut before = from;
         let mut reach = Reach::new(squares.len(), shell.energy.tire());
@@ -1036,7 +1062,8 @@ impl World<'_> {
         );
         // Read before a death adds reports of its own.
         let passed = self.last_passed();
-        if self.npc(id).is_some_and(|n| !n.alive()) {
+        if let Some(name) = self.npc(id).filter(|n| !n.alive()).map(|n| n.name.clone()) {
+            self.happened(crate::Happening::KillPerson { name });
             self.notify_npc_killed();
         }
         passed
@@ -1264,6 +1291,7 @@ impl World<'_> {
         // The shell is aimed once, and each pellet flies without error at a
         // point of its own, as BN fires them.
         let shell = ((graded || cover) && pellets > 1).then(|| self.aim_line(target, deviation));
+        let mut in_head = false;
         for pellet in 0..pellets {
             let spread = if pellets > 1 && shell.is_none() {
                 (2.0 * self.ranged_state().rolls.uniform() - 1.0)
@@ -1299,6 +1327,7 @@ impl World<'_> {
                 )
             };
             self.ranged_state().rolls = rolls;
+            in_head |= flight.shot_to_head();
             for contact in &flight.contacts {
                 hit |= contact.result == HitResult::Hit;
                 strikes.count(contact);
@@ -1332,6 +1361,10 @@ impl World<'_> {
                 // A recoverable projectile is lost if the tile cannot hold another item.
                 self.recover_projectile(flight.landing, shot.ammo);
             }
+        }
+        // At most one for each shell.
+        if in_head {
+            self.happened(crate::Happening::Headshot);
         }
         hit
     }
@@ -1445,6 +1478,9 @@ impl World<'_> {
         let harmless = self
             .item_definition(item.kind)
             .is_some_and(|def| def.flags.contains("NO_DAMAGE"));
+        if flight.throw_to_head() {
+            self.happened(crate::Happening::Headshot);
+        }
         let mut strikes = Strikes::default();
         for contact in &flight.contacts {
             strikes.count(contact);

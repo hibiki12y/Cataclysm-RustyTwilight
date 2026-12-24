@@ -143,7 +143,8 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         let mut mount = next.zombies.remove(i);
         next.release_mount();
-        next.enter_zone_at(id, destination, arrival)?;
+        let (from, gait) = (self.elevation(), next.move_gait());
+        next.place_in_zone(id, destination, arrival)?;
         next.lifecycle
             .as_mut()
             .context("missing migration state")?
@@ -166,6 +167,8 @@ impl<'a> World<'a> {
         let vertical = u32::from(self.map.elevation() != next.map.elevation());
         next.spend_mech_power(next.mech_step_cost() + vertical);
         next.enter_monster_web(place);
+        // Only now is the animal attached again.
+        next.moved_to(from, gait);
         *self = next;
         Ok(cost)
     }

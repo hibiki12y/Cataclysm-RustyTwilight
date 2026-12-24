@@ -277,6 +277,9 @@ impl<'a> World<'a> {
         };
         self.hurt_npc(id, damage.dealt);
         let killed = !self.npc(id).expect("struck survivor").alive();
+        if killed {
+            self.happened(crate::Happening::KillPerson { name: name.clone() });
+        }
         #[cfg(feature = "lua")]
         if killed {
             if let Some(session) = &mut self.lua_session {

@@ -219,8 +219,10 @@ impl World<'_> {
                 self.monster_hit_units(index, &mut report, Impact::ordinary(&units));
             }
             let by = self.culprit(&report.attacker);
+            // The mech is the killer, not its pilot.
+            let credit = crate::world::death::KillCredit::Shared;
             self.land_blow(index, by, |world| {
-                world.damage_monster(index, &mut report, &mut blasts)
+                world.damage_monster_as(index, &mut report, credit, &mut blasts)
             })
         };
         if result == Outcome::Blocked {

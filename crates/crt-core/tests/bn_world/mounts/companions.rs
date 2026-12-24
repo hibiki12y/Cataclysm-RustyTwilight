@@ -804,6 +804,37 @@ fn assisted_throw_consumes_three_charges_instead_of_stamina() {
     assert!(w.instance(rock).unwrap().position.is_some());
 }
 
+/// What: kills of a piloted mech. Why: BN lets the mech attack, so the mech is
+/// the killer and no `character_kills_monster` follows. How: walk a powered
+/// mech into zombies until one dies; the old kill number grows, the
+/// statistics do not.
+#[test]
+fn a_mech_kill_is_not_the_pilot_kill() {
+    let s = native(frame("mon_mech_lifter", 90_001)).unwrap();
+    let mut w = game(&s);
+    assert!(w.piloting_mech());
+    let at = w.player().neighbor(East).unwrap();
+    w.spawn_monster(at, "mon_zombie").unwrap();
+    for _ in 0..100 {
+        if w.kills() > 0 {
+            break;
+        }
+        let zombie = w
+            .monsters()
+            .iter()
+            .find(|m| w.ridden_animal().unwrap().slot() != m.slot());
+        let to = zombie.unwrap().position;
+        let dir = crt_core::Direction::ALL
+            .into_iter()
+            .find(|&d| w.player().neighbor(d) == Some(to))
+            .expect("adjacent zombie");
+        w.apply(Action::Step(dir));
+    }
+    assert_eq!(w.kills(), 1);
+    let statistics = w.statistics().expect("statistics of a new game");
+    assert_eq!(statistics.kills().count(), 0);
+}
+
 /// A pilot's mech strikes, so the pilot learns nothing from the blows: BN
 /// Character::melee_attack returns before it trains. Step into a zombie
 /// until a blow is logged and compare all skills.

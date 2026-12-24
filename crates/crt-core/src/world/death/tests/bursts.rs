@@ -333,7 +333,7 @@ fn whole_armor_stops_pressure_only_under_the_new_rules() {
         };
         let mut w = arena.with(&actors);
         w.zombies.remove(0);
-        w.blast_with_rider(CENTER, ExplosionStats::pressure(30, 3), 0, None);
+        w.trap_blast(CENTER, ExplosionStats::pressure(30, 3), 0, None);
         assert_eq!(lost(&w), expected);
     }
 }

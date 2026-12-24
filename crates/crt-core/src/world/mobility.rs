@@ -414,7 +414,9 @@ impl World<'_> {
         self.running = false;
         let load = self.load();
         let speed = self.speed_with_load(load);
+        let (from, gait) = (self.elevation(), self.move_gait());
         self.arrive(target);
+        self.moved_to(from, gait);
         let cost = cost.saturating_add(self.trap_delay());
         let elapsed = elapsed_at_speed(cost, speed);
         self.advance_clock(Outcome::Moved, cost, elapsed, load);

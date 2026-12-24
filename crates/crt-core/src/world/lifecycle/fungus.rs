@@ -271,7 +271,8 @@ impl World<'_> {
         }
         actor.position = position;
         actor.fungal_form(def, turn, effects, projectiles, named);
-        if actor.hp == 0 && !self.kill_monster(index) {
+        let credit = crate::world::death::KillCredit::Shared;
+        if actor.hp == 0 && self.apply_monster_hit(index, 0, credit) != crate::Outcome::Killed {
             self.zombies[index].hp = 1;
         }
         true
@@ -303,7 +304,8 @@ impl World<'_> {
             .timers
             .stunned_until
             .max(self.elapsed_moves.saturating_add(duration));
-        self.hurt_monster(index, damage);
+        let credit = crate::world::death::KillCredit::Shared;
+        self.apply_monster_hit(index, u32::from(damage), credit);
         true
     }
 

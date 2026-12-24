@@ -81,15 +81,12 @@ impl World<'_> {
                     let damage = self.roll_melee_dice(stats);
                     let by = self.culprit(&attacker);
                     self.land_blow(i, by, |world| {
-                        if temporary {
-                            world.apply_monster_hit(
-                                i,
-                                u32::from(damage),
-                                super::death::KillCredit::Other,
-                            )
+                        let credit = if temporary {
+                            super::death::KillCredit::Other
                         } else {
-                            world.hurt_monster(i, damage)
-                        }
+                            super::death::KillCredit::Shared
+                        };
+                        world.apply_monster_hit(i, u32::from(damage), credit)
                     });
                 }
                 return true;

@@ -90,6 +90,13 @@ pub struct BnSave {
     /// BN `calendar_start`. Imports before 0.209.0 did not keep it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cataclysm: Option<i64>,
+    /// BN's counters and times. Imports before their wave have none.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    statistics: Option<super::statistics::Statistics>,
     #[serde(default, skip_serializing_if = "LootZones::is_empty")]
     loot_zones: LootZones,
     turn: u32,
@@ -367,6 +374,7 @@ impl BnSave {
             .and_then(|m| data.monster_definition(m["typeid"].as_str()?))
             .filter(|d| d.rideable_mech())
             .and_then(|d| d.mech_weapon.as_deref());
+        let avatar = root["player"]["id"].as_i64();
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -389,6 +397,10 @@ impl BnSave {
         ]);
         warnings.extend(omitted);
         let wave = super::rules::Wave::CURRENT;
+        // Also for an import of the character alone: the deeds are his.
+        let statistics = wave
+            .reaches(super::gates::MISC_STATISTICS_EVENTS)
+            .then(|| super::statistics::read_bn(&root, turn, avatar, &mut warnings));
         let progress = Some(progress::Progress::read(
             &mut player,
             data,
@@ -553,6 +565,7 @@ impl BnSave {
             version,
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
+            statistics,
             loot_zones: LootZones::default(),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
@@ -712,6 +725,9 @@ impl BnSave {
                 && u32::from(speed) != crate::MOVES_PER_TURN),
             "invalid BN base speed"
         );
+        if let Some(statistics) = &self.statistics {
+            statistics.check()?;
+        }
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
         }
@@ -1327,6 +1343,9 @@ impl World<'_> {
         if !save.has_world() {
             next.tend_fuses();
         }
+        // Last, so that the starting skills do not count twice.
+        let counted = save.in_wave(super::gates::MISC_STATISTICS_EVENTS);
+        next.import_statistics(save.statistics.as_ref().filter(|_| counted));
         *self = next;
         Ok(equipment)
     }

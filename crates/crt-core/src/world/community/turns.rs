@@ -188,6 +188,12 @@ impl World<'_> {
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
+            // A mech strikes for its pilot, and BN's event needs a
+            // character as the killer (`npc.cpp:2821`).
+            if !self.piloting_mech() {
+                let name = self.npc(id).expect("hostile NPC").name.clone();
+                self.happened(crate::Happening::KillPerson { name });
+            }
             self.notify_npc_killed();
             Outcome::Killed
         }
@@ -529,7 +535,7 @@ impl World<'_> {
         let maximum = self.zombies[index].max_hp();
         let mut blasts = Default::default();
         let outcome = self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
-            world.hit_in(index, damage, KillCredit::Survivor, &mut blasts)
+            world.hit_in(index, damage, KillCredit::Shared, &mut blasts)
         });
         if outcome == Outcome::Blocked {
             blow.cap_damage(0);

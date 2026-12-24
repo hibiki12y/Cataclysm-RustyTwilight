@@ -182,7 +182,15 @@ fn a_disinfection_in_its_last_second_heals() {
     let arm = &mut health.parts[BodyPart::ArmL.main_index()];
     (arm.hp, arm.disinfected_seconds) = (30, 1);
     let mut wounds = WoundCare::new(None, false, 0);
-    health.tick_care(1, 300, &rules, &care, &mut world.injury_rolls, &mut wounds);
+    health.tick_care(
+        1,
+        300,
+        &rules,
+        &care,
+        &mut world.injury_rolls,
+        &mut wounds,
+        &mut Vec::new(),
+    );
     assert!(health.part(BodyPart::ArmL).hp > 30);
 }
 

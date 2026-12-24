@@ -176,7 +176,7 @@ impl World<'_> {
         if self.death_blasts_enabled() {
             KillCredit::Other
         } else {
-            KillCredit::Survivor
+            KillCredit::Shared
         }
     }
 

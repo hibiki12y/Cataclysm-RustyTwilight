@@ -172,7 +172,9 @@ impl World<'_> {
         });
         let mut blasts = super::BlastQueue::default();
         blasts.drops_first = on_ground;
-        let outcome = self.damage_monster(index, &mut report, &mut blasts);
+        // BN `emp_blast` damages without a source.
+        let credit = crate::world::death::KillCredit::Shared;
+        let outcome = self.damage_monster_as(index, &mut report, credit, &mut blasts);
         // A death that this blast causes in turn runs its own blast first.
         blasts.drops_first = false;
         if outcome == Outcome::Blocked {
