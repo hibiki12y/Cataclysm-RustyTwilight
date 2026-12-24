@@ -42,6 +42,7 @@ const SYSTEMS: &[System] = &[
     super::loot::ROW,
     super::rack::ROW,
     super::propulsion::ROW,
+    super::farming::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -213,6 +214,10 @@ pub struct PartSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) harness: Option<usize>,
+    /// Enabled farming or street-sweeping attachment (`TRANSFORM_TERRAIN`,
+    /// `PLANTER`, `REAPER`, `SCOOP`). Disabled parts are omitted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) farming: bool,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
