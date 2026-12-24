@@ -239,7 +239,10 @@ mod tests {
     fn triffid_heart_death_emits_warning_noise_once() {
         let spawns = [("mon_triffid_heart", Point { x: 5, y: 5 })];
         let mut w = start(Wave::CURRENT, Point { x: 0, y: 0 }, &spawns);
+        w.enable_senses(crate::Calendar::default()).unwrap();
         assert!(w.kill_monster(0));
         assert!(w.zombies.is_empty());
+        let heard = w.sound_at(Point { x: 5, y: 5 });
+        assert!(heard >= 40, "expected warning noise >= 40, got {heard}");
     }
 }
