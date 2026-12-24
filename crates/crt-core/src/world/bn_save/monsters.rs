@@ -1505,6 +1505,7 @@ mod named_tests {
             native_world: true,
             carriers_enabled: false,
             keep_resident_gear: false,
+            vehicle_contents_enabled: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,

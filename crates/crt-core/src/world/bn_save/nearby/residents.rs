@@ -301,6 +301,7 @@ mod tests {
             owner: None,
             shooting,
             keep_resident_gear: false,
+            vehicle_contents_enabled: false,
             carriers_enabled: false,
             carrier_scope: None,
             carrier_path: Vec::new(),

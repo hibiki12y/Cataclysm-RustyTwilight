@@ -635,6 +635,9 @@ impl BnSave {
             keep_resident_gear: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::NPC_STARTING_GEAR)),
+            vehicle_contents_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_CONTENTS)),
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,

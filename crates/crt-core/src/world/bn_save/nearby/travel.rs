@@ -82,6 +82,7 @@ impl Candidate {
             native_world: inv.native_world,
             carriers_enabled: inv.carriers_enabled,
             keep_resident_gear: inv.keep_resident_gear,
+            vehicle_contents_enabled: inv.vehicle_contents_enabled,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,

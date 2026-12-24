@@ -51,6 +51,8 @@ pub(super) struct Inventory<'a> {
     /// Whether `gates::NPC_STARTING_GEAR` keeps resident weapons/ammo/tools in
     /// `NpcGear.carried` instead of abstract `stock`.
     pub(super) keep_resident_gear: bool,
+    /// Whether `gates::B_VEHICLE_CONTENTS` imports non-fuel vehicle part contents.
+    pub(super) vehicle_contents_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,

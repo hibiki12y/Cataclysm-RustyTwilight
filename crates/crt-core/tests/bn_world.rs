@@ -130,6 +130,8 @@ mod travel;
 mod tuition;
 #[path = "bn_world/vehicle_cables.rs"]
 mod vehicle_cables;
+#[path = "bn_world/vehicle_contents.rs"]
+mod vehicle_contents;
 #[path = "bn_world/vehicle_part_state.rs"]
 mod vehicle_part_state;
 #[path = "bn_world/vehicle_tank_state.rs"]

@@ -131,6 +131,7 @@ impl World<'_> {
         let mut mounted = None;
         let mut released = None;
         let mut removed_part = None;
+        let mut drained = Vec::new();
         match work {
             Install { part, .. } => {
                 ensure!(
@@ -204,7 +205,7 @@ impl World<'_> {
                     "unload racked vehicle before removing bike rack"
                 );
                 v.release_mount(i)?;
-                let old = v.parts.remove(i);
+                let mut old = v.parts.remove(i);
                 removed_part = Some(i);
                 super::labels::keep(&mut v, &old);
                 ensure!(
@@ -250,6 +251,7 @@ impl World<'_> {
                         None => recover = true,
                     }
                 }
+                drained = old.drain_contents();
             }
             Repair(i) => {
                 ensure!(v.parts[i].hp < def.durability, "part undamaged");
@@ -274,6 +276,19 @@ impl World<'_> {
         next.advance_time(moves.max(1))?;
         if recover && next.hp > 0 {
             next.make_product(&def.item, 1, self.player, None, &mut report.produced)?;
+        }
+        if next.hp > 0 {
+            for content in drained {
+                if next.map.catalog().item_definition(&content.id).is_some() {
+                    next.make_product(
+                        &content.id,
+                        content.charges,
+                        self.player,
+                        None,
+                        &mut report.produced,
+                    )?;
+                }
+            }
         }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         *self = next;
