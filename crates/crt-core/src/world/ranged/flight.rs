@@ -559,6 +559,7 @@ impl World<'_> {
                             error: (1000.0 * own_error) as i32,
                             total: own_error,
                             grade: None,
+                            goodhit: own_error / size,
                         });
                     }
                     own_error / size
@@ -578,6 +579,7 @@ impl World<'_> {
                     error: (1000.0 * goodhit * size) as i32,
                     total: goodhit,
                     grade: None,
+                    goodhit,
                 };
                 if goodhit < 1.0 {
                     let actor = &self.zombies[index];
@@ -625,6 +627,7 @@ impl World<'_> {
                     error: (1000.0 * offset) as i32,
                     total: offset,
                     grade: None,
+                    goodhit: offset / size,
                 }
             }
         })
@@ -662,6 +665,7 @@ impl World<'_> {
                 error: (1000.0 * error) as i32,
                 total: error,
                 grade: None,
+                goodhit: error / size,
             })
         } else {
             let id = self.resident_in_line(from, target, target)?;
@@ -720,7 +724,7 @@ impl World<'_> {
             landing: from,
             contacts: Vec::new(),
             cover: None,
-            aim_miss: aim,
+            aim_miss: sighting.aim,
         };
         for point in self.flight_squares(line.end) {
             flight.path.push(point);

@@ -73,7 +73,7 @@ impl World<'_> {
     fn blast_culprit(&self, source: &Source) -> Culprit {
         match source {
             Source::Survivor | Source::Item(KillCredit::Survivor) => Culprit::Character,
-            Source::Item(KillCredit::Other) => Culprit::Nobody,
+            Source::Nobody | Source::Item(_) => Culprit::Nobody,
             Source::Monster { id, .. } => self.culprit(&Combatant::Monster(id.clone())),
         }
     }
