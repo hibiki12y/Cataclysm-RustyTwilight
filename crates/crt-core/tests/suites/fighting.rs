@@ -7,6 +7,8 @@ mod ammunition;
 mod armor;
 #[path = "../attack_targets.rs"]
 mod attack_targets;
+#[path = "../blast_fling.rs"]
+mod blast_fling;
 #[path = "../combat.rs"]
 mod combat;
 #[path = "../combat_catalog.rs"]

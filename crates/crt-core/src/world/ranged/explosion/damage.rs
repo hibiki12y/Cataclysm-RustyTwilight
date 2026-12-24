@@ -329,6 +329,9 @@ impl World<'_> {
             }
         }
         let full_armor = self.death_blasts_enabled();
+        let fling = self.blast_fling_enabled();
+        let mut flung_items = BTreeSet::new();
+        let mut fling_candidates = Vec::new();
         let mut smoke = Vec::new();
         let mut fire = Vec::new();
         for square in pressure {
@@ -338,6 +341,19 @@ impl World<'_> {
             }
             let force = item_power(stats.damage, stats.radius, d);
             self.blast_items(p, force, now, &mut rng, queue);
+            if fling {
+                self.fling_blast_items(
+                    super::fling::BlastWave {
+                        center,
+                        radius: stats.radius,
+                        power: stats.damage,
+                    },
+                    p,
+                    d,
+                    &mut rng,
+                    &mut flung_items,
+                );
+            }
             for creature in self.blast_creatures(p, contact) {
                 if !victims.pressed.insert(creature) {
                     continue;
@@ -362,9 +378,21 @@ impl World<'_> {
                 });
                 self.record_victim(creature, &mut victims);
                 queue.settle(self, frame, now, mark);
+                if fling {
+                    let target = match creature {
+                        Creature::Monster(slot) => crate::world::combat::Target::Monster(slot),
+                        Creature::Resident(id) => crate::world::combat::Target::Resident(id),
+                    };
+                    if self.target_square(target) == Some(p) {
+                        fling_candidates.push((target, p, d));
+                    }
+                }
             }
             if frame.rider == Some(p) && self.hp > 0 {
                 self.blast_survivor(&source, wave(stats, d, 0), &mut rng);
+                if fling && self.hp > 0 {
+                    fling_candidates.push((crate::world::combat::Target::Player, p, d));
+                }
             }
             let factor = resist_factor(stats.radius, d, rng.uniform() * 0.3);
             for blow in passes(stats.damage, share(stats.radius, d)) {
@@ -388,6 +416,20 @@ impl World<'_> {
         let mark = queue.after.len();
         self.deal_in(hurts, queue);
         queue.settle(self, frame, now, mark);
+        if fling && !fling_candidates.is_empty() {
+            self.fling_blast_creatures(
+                super::fling::BlastWave {
+                    center,
+                    radius: stats.radius,
+                    power: stats.damage,
+                },
+                &source,
+                fling_candidates,
+                now,
+                &mut rng,
+                queue,
+            );
+        }
         let burnt = fire.iter().any(|&(p, _)| p == self.player);
         self.place_field_area(FieldKind::Smoke, smoke);
         self.place_field_area(FieldKind::Fire, fire);

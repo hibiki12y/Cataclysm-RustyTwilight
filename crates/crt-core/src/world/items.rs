@@ -719,6 +719,31 @@ impl World<'_> {
         Ok(first)
     }
 
+    /// Relocate a ground item batch to `to` without isolating, merging, or
+    /// detaching nested contents. Preserves the exact batch id.
+    pub(in crate::world) fn move_blast_item(&mut self, id: u64, to: Point) -> bool {
+        let Some(batch) = self.items.batches.get_mut(&id) else {
+            return false;
+        };
+        let Some(from) = batch.position else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let (kind, count) = (batch.kind, u32::from(batch.count));
+        batch.position = Some(to);
+        self.items.remove_ground(from, kind, count);
+        self.items.add_ground(to, kind, count);
+        self.invalidate_visibility();
+        true
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn nested_parent(&self, id: u64) -> Option<u64> {
+        self.items.nested.parent(id)
+    }
+
     /// A closing NOITEM door pushes whole physical batches onto an open
     /// tile. Loose liquids spill, and glass can break on impact.
     pub(super) fn clear_gate_items(&mut self, from: Point, to: Point) {

@@ -57,6 +57,38 @@ impl World<'_> {
             .terrain(if open { &gate.floor } else { &gate.door })
             .context("missing gate terrain")?;
         let mut trial = self.clone();
+        let forced = !open
+            && self.in_wave(crate::world::gates::COMBAT_BLAST_FLING)
+            && gate.bashing_damage > 0;
+        if forced {
+            let damage = u16::try_from(gate.bashing_damage).context("invalid gate force")?;
+            let mut blocked = false;
+            for &p in &tiles {
+                let c = trial.map.at(p).context("gate outside the map")?;
+                if c.terrain.id == target.id {
+                    continue;
+                }
+                if c.furniture.is_some() {
+                    blocked = true;
+                } else {
+                    blocked |= !trial.forced_close_gate_tile(p, control, &tiles, damage);
+                }
+            }
+            trial.settle_residents();
+            if !blocked {
+                for &p in &tiles {
+                    let mut c = trial.map.at(p).context("gate outside the map")?;
+                    if c.terrain.id == target.id {
+                        continue;
+                    }
+                    c.terrain = target;
+                    trial.edit_site(p, c);
+                }
+            }
+            trial.work(trial.elapsed_cost(gate.moves))?;
+            *self = trial;
+            return Ok(blocked);
+        }
         for p in tiles {
             let mut c = trial.map.at(p).context("gate outside the map")?;
             if c.terrain.id == target.id {
