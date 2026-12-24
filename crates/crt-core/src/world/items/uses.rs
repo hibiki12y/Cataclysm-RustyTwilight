@@ -238,6 +238,11 @@ const RULES: &[Rule] = &[
         wave: gates::SM_DRUGS,
         label: "Inject",
     },
+    Rule {
+        action: "CAMERA",
+        wave: gates::MISC_INSTRUMENTS_CAMERA,
+        label: "Take a photo",
+    },
 ];
 
 /// One line of the use menu.
@@ -353,6 +358,9 @@ impl<'a> World<'a> {
         }
         if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
             return self.toggle_heats_food(id);
+        }
+        if action.action == "CAMERA" {
+            return self.use_camera(id);
         }
         match action.action.as_str() {
             "gps_device" => return self.use_gps_device(id),
