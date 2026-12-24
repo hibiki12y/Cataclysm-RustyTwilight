@@ -123,9 +123,6 @@ pub(in crate::world) fn kamikaze_spec(
         if let Some(emp) = pulse.radii.emp {
             radius = radius.max(i32::from(emp));
         }
-        if let Some(scrambler) = pulse.radii.scrambler {
-            radius = radius.max(i32::from(scrambler));
-        }
         if let Some(pressure) = pulse.pressure {
             radius = radius.max(i32::from(pressure.radius));
         }
@@ -227,9 +224,9 @@ fn perform_kamikaze(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Perform
     };
     let fuse = Fuse {
         bomb: spec.bomb,
-        detonate_at: turn
-            .now
-            .saturating_add((u64::from(spec.charges) + 1) * SECOND),
+        // BN sets countdown to `charges + 1` and detonates at 1 turn left,
+        // i.e. `charges` seconds after ignition.
+        detonate_at: turn.now.saturating_add(u64::from(spec.charges) * SECOND),
     };
     world.set_attack_memory(turn.slot, "KAMIKAZE", Some(&fuse));
     Performed::Saying(AttackText::new("불이 붙습니다!", "lights up menacingly!"))
@@ -339,12 +336,15 @@ impl World<'_> {
         {
             return;
         }
-        let mut pool: Vec<(String, u32)> = def
-            .starting_ammo
+        let mut pool: Vec<(String, u32)> = actor
+            .ammunition()
             .iter()
             .filter(|&(_, &n)| n > 0)
             .map(|(id, &n)| (id.clone(), n))
             .collect();
+        if pool.is_empty() {
+            return;
+        }
         let mut rng = self.lifecycle_rolls(actor.spawn_index, self.elapsed_moves, b"detonate");
         let mut chosen = Vec::new();
         for _ in 0..3 {
@@ -452,7 +452,7 @@ mod tests {
         let slot = w.zombies[0].spawn_index;
         let fuse = Fuse {
             bomb: "grenade_act".to_owned(),
-            detonate_at: w.elapsed_moves + 6 * SECOND,
+            detonate_at: w.elapsed_moves + 5 * SECOND,
         };
         w.set_attack_memory(slot, "KAMIKAZE", Some(&fuse));
         w.apply(Action::Wait);
@@ -463,5 +463,113 @@ mod tests {
             .restore_snapshot(&saved, |_| panic!("one map"))
             .unwrap();
         assert_eq!(resumed.zombies[0].recall::<Fuse>("KAMIKAZE"), Some(fuse));
+
+        // Pre-gate world rejects a snapshot carrying KAMIKAZE fuse memory.
+        let mut old = arena(Wave::try_from(2).unwrap());
+        old.spawn_enemy(
+            Point { x: 4, y: 3 },
+            crate::ZombieKind::Dynamic("mon_grenade_hack"),
+        )
+        .unwrap();
+        assert!(old.restore_snapshot(&saved, |_| panic!("one map")).is_err());
+    }
+
+    /// What: `SUICIDE` fires at range <= 2 and kills the monster; `KAMIKAZE`
+    /// ignites with `detonate_at = now + charges * SECOND`.
+    /// Why: verify real `prepare`/`perform` dispatch and exact BN timing.
+    /// How: place a `SUICIDE` species within 2 tiles and a `KAMIKAZE` drone
+    /// within ignition range, invoke `prepare`/`perform` directly.
+    #[test]
+    fn suicide_and_kamikaze_rules_run_with_bn_timing() {
+        let mut w = arena(Wave::CURRENT);
+        w.spawn_enemy(
+            Point { x: 4, y: 3 },
+            crate::ZombieKind::Dynamic("mon_grenade_hack"),
+        )
+        .unwrap();
+        let slot = w.zombies[0].spawn_index;
+        let now = w.elapsed_moves;
+        let decl = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("KAMIKAZE")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now,
+            foe: Some(crate::world::combat::Target::Player),
+            attack: &decl,
+        };
+        let plan = prepare_kamikaze(&w, &turn).expect("in range to ignite");
+        assert!(matches!(
+            perform_kamikaze(&mut w, &turn, &plan),
+            Performed::Saying(_)
+        ));
+        let fuse = w.zombies[0]
+            .recall::<Fuse>("KAMIKAZE")
+            .expect("fuse recorded");
+        assert_eq!(fuse.bomb, "grenade_act");
+        assert_eq!(fuse.detonate_at, now + 5 * SECOND);
+
+        // Before detonate_at, prepare returns None.
+        let mid = Turn {
+            now: now + 4 * SECOND,
+            ..turn
+        };
+        assert_eq!(prepare_kamikaze(&w, &mid), None);
+
+        // At detonate_at, prepare fires and perform kills the carrier cleanly.
+        let due = Turn {
+            now: fuse.detonate_at,
+            ..turn
+        };
+        let det_plan = prepare_kamikaze(&w, &due).expect("fuse due");
+        assert!(matches!(
+            perform_kamikaze(&mut w, &due, &det_plan),
+            Performed::Saying(_)
+        ));
+        assert!(w.monster_index(slot).is_none());
+
+        // SUICIDE kills at range 2.
+        let mut s = arena(Wave::CURRENT);
+        s.spawn_enemy(
+            Point { x: 4, y: 3 },
+            crate::ZombieKind::Dynamic("mon_gasbomb_hack"),
+        )
+        .unwrap();
+        let s_slot = s.zombies[0].spawn_index;
+        let s_turn = Turn {
+            slot: s_slot,
+            now: s.elapsed_moves,
+            foe: Some(crate::world::combat::Target::Player),
+            attack: &decl,
+        };
+        let s_plan = prepare_suicide(&s, &s_turn).expect("within range 2");
+        assert!(matches!(
+            perform_suicide(&mut s, &s_turn, &s_plan),
+            Performed::Saying(_)
+        ));
+        assert!(s.monster_index(s_slot).is_none());
+    }
+
+    /// What: `DETONATE` reads live `actor.ammunition()` instead of species defaults.
+    /// Why: spending or clearing a monster's ammo must stop it from detonating defaults.
+    /// How: clear a grenadier's `robot_ammo` and verify `release_detonate_bombs` is a no-op.
+    #[test]
+    fn detonate_uses_live_ammunition() {
+        let mut w = arena(Wave::CURRENT);
+        w.spawn_enemy(
+            Point { x: 4, y: 3 },
+            crate::ZombieKind::Dynamic("mon_zombie_grenadier"),
+        )
+        .unwrap();
+        w.zombies[0].timers.robot_ammo = Some(std::collections::BTreeMap::new());
+        let actor = w.zombies[0].clone();
+        let hp_before = w.hp;
+        w.release_detonate_bombs(&actor);
+        assert_eq!(w.hp, hp_before);
     }
 }
