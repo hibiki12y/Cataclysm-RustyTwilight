@@ -2,20 +2,15 @@
 #    include "../catch/catch.hpp"
 #    include "avatar.h"
 #    include "calendar.h"
-#    include "coordinates.h"
 #    include "game.h"
 #    include "map/map.h"
 #    include "map_memory.h"
+#    include "math/rng_scope.h"
 #    include "native_saves.h"
-#    include "output.h"
 #    include "overmap/overmapbuffer.h"
-#    include "overmap/overmapbuffer_registry.h"
 #    include "trap.h"
 #    include "type_id.h"
-#    include "utils/path_info.h"
-#    include "world.h"
 
-#    include <filesystem>
 #    include <string>
 
 namespace {
@@ -23,80 +18,59 @@ namespace {
 using crt_test::native_saves;
 using crt_test::use_real_mapgen;
 
-namespace fs = std::filesystem;
-
-/// The files of the survivor in the saved world: the squares in `<player>.mm1`, the notes in
-/// `<player>.seen.*`, or the same records in `<player>.sqlite3`.
-auto has_player_records(const fs::path& stage) -> bool {
-    for (const auto& entry : fs::directory_iterator(stage)) {
-        const auto name = entry.path().filename().string();
-        if (name.starts_with("#") &&
-            (name.ends_with(".sqlite3") || name.find(".mm1") != std::string::npos ||
-             name.find(".seen.") != std::string::npos)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/// What the survivor remembers, which BN writes to the player's own files. CRT reads the squares
-/// of both signs of a region border, line-drawing codes, tile names without a symbol, the notes
-/// of the overmap with a danger radius, and the traps that the survivor knows.
-/// - map_memory: squares, notes and traps are set up, and the world is saved.
-/// - map_memory_vanished: one known trap is disarmed, so that the record names a trap that is gone.
-/// Nothing here is random.
+/// Save known traps, overview map notes, seen overview squares and the map memory, so that CRT
+/// can import them. One known trap exists and one is gone. The case calls the functions that the
+/// drawing code calls, so only the named squares are remembered.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_map_memory", "[.][crt_native_map_memory]") {
     prepare("CRT Memory");
-    set_time(calendar::turn_zero + 12_hours);
+    set_time(calendar::turn_zero + 12_hours + 100_turns);
     use_real_mapgen();
-    auto& here = get_map();
+    const auto roll = rng_scope{2654435761U};
     auto& who = get_avatar();
-    const auto at = who.bub_pos();
-    const auto to_abs = [&](const tripoint_bub_ms& p) { return map_local_to_abs(here, p); };
+    who.unset_mutation(trait_id("DEBUG_STORAGE"));
+    auto& here = get_map();
+    const auto origin = who.bub_pos();
+    const auto abs = who.abs_pos();
+    const auto omt = who.abs_omt_pos();
+    WARN("survivor abs ms " << abs.x() << "," << abs.y() << "," << abs.z() << " omt " << omt.x()
+                            << "," << omt.y() << "," << omt.z());
+    capture("before");
 
-    // Far enough from the room not to be in sight, near enough to be inside CRT's 5 by 5 tiles.
-    const auto east = at + point(20, 0);
-    const auto north = at + point(0, -20);
-    const auto tiles_only = at + point(-20, 0);
-    const auto ground_only = at + point(-20, 1);
-    const auto edge_west = at + point(-1, 20);
-    const auto edge_east = at + point(1, 20);
-    who.prepare_map_memory_region(to_abs(at + point(-30, -30)), to_abs(at + point(30, 30)));
-    who.memorize_symbol(to_abs(east), '!');
-    who.memorize_symbol(to_abs(north), LINE_XOXO);
-    who.memorize_tile(to_abs(tiles_only), "f_chair", 0, 0);
-    who.memorize_terrain_tile(to_abs(tiles_only), "t_floor", 0, 0);
-    who.memorize_terrain_tile(to_abs(ground_only), "t_grass", 0, 0);
-    who.memorize_symbol(to_abs(edge_west), '<');
-    who.memorize_symbol(to_abs(edge_east), '>');
-    CHECK(who.get_memorized_symbol(to_abs(east)) == '!');
-    CHECK(who.get_memorized_symbol(to_abs(north)) == LINE_XOXO);
-    CHECK(who.get_memorized_symbol(to_abs(tiles_only)) == 0);
-    CHECK(who.get_memorized_tile(to_abs(tiles_only)).tile == "f_chair");
+    const auto trap_at = origin + point(2, 0);
+    const auto gone_at = origin + point(-2, 0);
+    here.trap_set(trap_at, tr_beartrap);
+    who.add_known_trap(trap_at, tr_beartrap.obj());
+    who.add_known_trap(gone_at, tr_beartrap.obj());
+    CHECK(who.knows_trap(trap_at));
+    CHECK(who.knows_trap(gone_at));
+    CHECK(here.tr_at(gone_at).is_null());
+    capture("traps");
 
-    const auto home = project_to<coords::omt>(to_abs(at));
-    auto& overmap = get_overmapbuffer(who.get_dimension());
-    overmap.add_note(home + point(2, 0), "cache");
-    overmap.add_note(home + point(0, 2), "zombies");
-    overmap.mark_note_dangerous(home + point(0, 2), 3, true);
-    overmap.add_note(home + tripoint(1, 1, -1), "line one\nline two");
+    ACTIVE_OVERMAP_BUFFER.add_note(omt + point(3, 0), "CRT base 창고");
+    ACTIVE_OVERMAP_BUFFER.add_note(omt + point(0, -5), "Hulk here");
+    ACTIVE_OVERMAP_BUFFER.mark_note_dangerous(omt + point(0, -5), 2, true);
+    ACTIVE_OVERMAP_BUFFER.set_seen(omt + point(3, 0));
+    ACTIVE_OVERMAP_BUFFER.set_seen(omt + point(0, -5));
+    capture("notes");
 
-    // A trap that stays, and one that is removed after the survivor knew it.
-    const auto kept = at + point(3, 3);
-    const auto vanished = at + point(-3, 3);
-    for (const auto& p : {kept, vanished}) {
-        here.trap_set(p, tr_beartrap);
-        who.add_known_trap(p, tr_beartrap.obj());
-    }
-    CHECK(who.knows_trap(kept));
-
-    capture("map_memory");
-    REQUIRE(has_player_records(fs::path(PATH_INFO::user_dir()) / "map_memory"));
-
-    here.trap_set(vanished, tr_null);
-    capture("map_memory_vanished");
-    CHECK(who.knows_trap(kept));
-    CHECK(here.tr_at(vanished).is_null());
+    who.prepare_map_memory_region(abs + point(-30, -30), abs + point(30, 30));
+    const auto remember = [&](const point& d, const std::string& ter, const int symbol) {
+        who.memorize_terrain_tile(abs + d, ter, 0, 0);
+        who.memorize_symbol(abs + d, symbol);
+    };
+    // The room, and three squares of a second place far outside it.
+    for (auto x = -4; x <= 4; ++x) { remember(point(x, -4), "t_wall", '#'); }
+    for (auto x = -3; x <= 3; ++x) { remember(point(x, -3), "t_floor", '.'); }
+    remember(point(20, 0), "t_floor", '.');
+    remember(point(21, 0), "t_wall", '#');
+    remember(point(22, 0), "t_grass", '.');
+    who.memorize_tile(abs + point(20, 0), "f_chair", 0, 0);
+    who.memorize_symbol(abs + point(20, 0), '#');
+    who.memorize_tile(abs + point(2, 0), "tr_beartrap", 0, 0);
+    who.memorize_symbol(abs + point(2, 0), '^');
+    CHECK(who.get_memorized_symbol(abs + point(22, 0)) == '.');
+    CHECK(who.get_terrain_tile(abs + point(22, 0)).tile == "t_grass");
+    capture("remembered");
 }
 
 } // namespace

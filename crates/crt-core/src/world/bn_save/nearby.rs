@@ -564,12 +564,11 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        let history = if save.in_wave(crate::world::gates::B_MAP_MEMORY) {
-            "World history is omitted."
+        if save.in_wave(crate::world::gates::B_MAP_MEMORY) {
+            save.warnings.insert("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history is omitted. Power crosses overmap tiles only through saved two-way connections.".into());
         } else {
-            "World history and prior trap knowledge are omitted."
-        };
-        save.warnings.insert(format!("Only saved areas linked by walkable borders or matching stairs and ladders are imported. {history} Power crosses overmap tiles only through saved two-way connections."));
+            save.warnings.insert("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.".into());
+        }
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
