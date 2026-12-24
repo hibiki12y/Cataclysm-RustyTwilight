@@ -3,6 +3,7 @@
 
 mod fixtures;
 mod network;
+pub(in crate::world) use network::NativeFluids;
 pub(super) use network::FluidNetworks;
 pub use network::{FluidOmt, FluidStats};
 

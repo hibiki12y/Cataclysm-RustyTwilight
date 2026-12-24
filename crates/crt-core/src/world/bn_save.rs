@@ -135,6 +135,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wiring: Option<super::settlement::Wiring>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fluids: Option<super::settlement::NativeFluids>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     floors: Option<Vec<nearby::Nearby>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     actors: Option<actors::Actors>,
@@ -750,6 +752,7 @@ impl BnSave {
             underwater,
             nearby: None,
             wiring: None,
+            fluids: None,
             floors: None,
             actors,
             missions,
@@ -1108,6 +1111,7 @@ impl BnSave {
         self.validate_floor_set()?;
         self.validate_extras()?;
         self.validate_wiring()?;
+        self.validate_fluids()?;
         if let Some(journal) = &self.missions {
             journal.validate(self)?;
         }

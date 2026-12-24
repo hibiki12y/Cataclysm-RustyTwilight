@@ -688,6 +688,10 @@ impl BnSave {
         let keep_hallucinations = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::gates::COMBAT_HALLUCINATIONS));
+        let mut fluids = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_FLUID_STORAGE))
+            .then(fluids::Grids::default);
         save.wiring = Some(area.read_actors(
             &mut floors,
             &mut source,
@@ -696,7 +700,12 @@ impl BnSave {
             &mut inventory,
             hordes,
             keep_hallucinations,
+            fluids.as_mut(),
         )?);
+        save.fluids = fluids.and_then(|f| {
+            let areas = std::iter::once(&area).chain(&floors);
+            f.finish(areas, inventory.warnings)
+        });
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
         let mut monsters = Budget::new(ImportLimit::Monsters);
@@ -929,6 +938,9 @@ impl BnSave {
         self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        if let Some(fluids) = &self.fluids {
+            next.install_native_fluids(fluids)?;
+        }
         self.stage_memory(&mut next)?;
         self.plant_crops(&mut next)?;
         next.tend_fuses();

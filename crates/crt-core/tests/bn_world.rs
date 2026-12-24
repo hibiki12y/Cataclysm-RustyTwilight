@@ -2618,6 +2618,8 @@ fn mission_rewards_remove_the_patients_medicine_once() {
     assert!(!paid.mission_rewards().unwrap().residents[&1].infection);
 }
 
+#[path = "bn_world/native_fluids.rs"]
+mod native_fluids;
 #[path = "bn_world/native_followups.rs"]
 mod native_followups;
 

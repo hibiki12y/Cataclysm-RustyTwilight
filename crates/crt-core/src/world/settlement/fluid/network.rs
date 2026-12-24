@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::{index, point, Map, Point, World};
 use crate::world::gates;
 
+mod import;
+mod pairs;
+pub(in crate::world) use import::NativeFluids;
+
 /// Overmap-tile coordinate `(omt_x, omt_y, z)`.
 pub type FluidOmt = (i32, i32, i32);
 
@@ -40,7 +44,7 @@ pub struct FluidStats {
 pub(in crate::world::settlement) struct FluidNetworks {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     links: BTreeSet<(FluidOmt, FluidOmt)>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "pairs")]
     stores: BTreeMap<FluidOmt, BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     assigned: BTreeMap<String, BTreeMap<u32, String>>,
