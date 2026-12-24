@@ -2009,6 +2009,14 @@ fn run() -> Result<()> {
                     maps,
                     load: load_path.as_deref(),
                 };
+                session.set_export_dir(
+                    save_path
+                        .as_deref()
+                        .or(autosave_path.as_deref())
+                        .or(load_path.as_deref())
+                        .and_then(|p| p.parent())
+                        .filter(|p| !p.as_os_str().is_empty()),
+                );
                 if graphics {
                     #[cfg(feature = "graphics")]
                     graphics::play(
@@ -2020,6 +2028,7 @@ fn run() -> Result<()> {
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
                     let language = open_language(&data_dir, plan.as_ref(), locale);
+                    session.set_export_language(language);
                     ended = terminal::play(&mut session, View { language, color }, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
