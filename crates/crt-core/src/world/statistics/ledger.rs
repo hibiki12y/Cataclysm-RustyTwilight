@@ -124,6 +124,9 @@ pub struct Statistics {
     /// Seconds that the survivor was played in BN before the import.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) played_before: u64,
+    /// Achieved goal timestamps (`seconds_survived`), keyed by achievement id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) achievements: BTreeMap<String, u64>,
 }
 
 fn no_rows(rows: &Arc<BTreeMap<Happening, u64>>) -> bool {
@@ -191,18 +194,42 @@ impl Statistics {
         })
     }
 
-    /// Whether every counter of `other` is here at least as high.
+    /// Achieved goal timestamps (`seconds_survived`), keyed by achievement id.
+    pub fn achievements(&self) -> &BTreeMap<String, u64> {
+        &self.achievements
+    }
+
+    /// Record a newly completed achievement at `at_seconds`. Returns true if
+    /// it was not already recorded.
+    pub(in crate::world) fn record_achievement(&mut self, id: String, at_seconds: u64) -> bool {
+        if self.achievements.contains_key(&id) {
+            return false;
+        }
+        self.achievements.insert(id, at_seconds);
+        true
+    }
+
+    /// Whether every counter of `other` is here at least as high, and every
+    /// completed achievement is still present with the same timestamp.
     pub(super) fn holds(&self, other: &Self) -> bool {
         other
             .rows
             .iter()
             .all(|(event, &n)| self.rows.get(event).is_some_and(|&here| here >= n))
+            && other
+                .achievements
+                .iter()
+                .all(|(id, &t)| self.achievements.get(id) == Some(&t))
     }
 
     pub(in crate::world) fn check(&self) -> Result<()> {
         ensure!(
             self.rows.keys().all(Happening::valid),
             "invalid statistics row"
+        );
+        ensure!(
+            self.achievements.keys().all(|id| valid_name(id)),
+            "invalid achievement id"
         );
         Ok(())
     }

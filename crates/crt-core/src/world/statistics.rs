@@ -3,6 +3,7 @@
 //! records come from the [`StatisticsCatalog`] of the data.
 
 mod definitions;
+mod goals;
 mod import;
 mod ledger;
 
@@ -14,6 +15,7 @@ use super::{features::subsystem::Subsystem, gates, Monster, Posture, World, MOVE
 
 pub(crate) use definitions::RECORDS;
 pub use definitions::{StatisticValue, StatisticsCatalog};
+pub use goals::{AchievementState, AchievementView};
 pub(super) use import::read as read_bn;
 pub use ledger::{Gait, Happening, Statistics};
 
@@ -121,8 +123,21 @@ impl Subsystem for Statistics {
     }
 
     /// Play only adds, so the start of the game is the least that a save has.
-    fn validate(&self, _: &World<'_>, initial: &World<'_>) -> Result<()> {
+    fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()> {
         self.check()?;
+        ensure!(
+            self.achievements.is_empty() || world.in_wave(gates::MISC_STATISTICS_GOALS),
+            "achievements need wave {}",
+            gates::MISC_STATISTICS_GOALS
+        );
+        if !self.achievements.is_empty() {
+            let now = world.seconds_survived();
+            let catalog = world.map.catalog().achievements_catalog()?;
+            for (id, &at_seconds) in &self.achievements {
+                ensure!(at_seconds <= now, "achievement timestamp in the future");
+                ensure!(catalog.get(id).is_some(), "unknown achievement {id}");
+            }
+        }
         let start = initial.features.statistics.as_deref();
         let none = Statistics::default();
         let start = start.unwrap_or(&none);
