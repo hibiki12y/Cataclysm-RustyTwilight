@@ -264,7 +264,7 @@ impl Site {
         Ok(())
     }
 
-    fn set_tile<'a>(&mut self, map: &mut Map<'a>, p: Point, cell: Cell<'a>) {
+    pub(super) fn set_tile<'a>(&mut self, map: &mut Map<'a>, p: Point, cell: Cell<'a>) {
         let i = index(map, p);
         let old = map.rebuild_tile(p, cell);
         let entry = self.changes.entry(i).or_insert_with(|| Edit {
