@@ -138,9 +138,15 @@ impl World<'_> {
             } if self.drop_cost(id, count).is_ok() && self.can_drop_at(position) => {
                 let it = self.instance(id)?;
                 let item_id = self.item_id(it.kind);
-                return if item_id == "stick_long" || (self.all_item_callbacks() && !it.equipped) {
+                let wielded = self.weapon_instance() == Some(id);
+                return if item_id == "stick_long"
+                    || (self.all_item_callbacks() && (!it.equipped || wielded))
+                {
                     self.callback_item(it.kind, "on_drop", position)
-                } else if it.equipped && (item_id == "hat_hard" || self.all_item_callbacks()) {
+                } else if it.equipped
+                    && !wielded
+                    && (item_id == "hat_hard" || self.all_item_callbacks())
+                {
                     self.callback_item(it.kind, "can_takeoff", position)
                 } else {
                     None
