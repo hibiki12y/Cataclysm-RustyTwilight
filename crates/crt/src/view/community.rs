@@ -894,6 +894,39 @@ impl View {
                 close,
             ];
         }
+        if let Some(npc) = menu.selected(world).filter(|_| menu.confirm) {
+            if let Some((class, locked)) = menu.lockout(world, npc) {
+                let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+                let question = [
+                    tr(
+                        "이 주문을 배우면 다음 클래스가 됩니다:",
+                        "Learning this spell makes you this class:",
+                    )
+                    .to_owned(),
+                    class.to_owned(),
+                    tr(
+                        "그리고 다음은 영원히 얻을 수 없습니다:",
+                        "It also locks you out of:",
+                    )
+                    .to_owned(),
+                ];
+                lines.extend(question.iter().map(|s| line(s)));
+                let names: Vec<_> = locked.iter().map(|&s| s.to_owned()).collect();
+                let space = usize::from(rows).saturating_sub(12).max(1);
+                lines.extend(
+                    wrap("", &names, width, space)
+                        .iter()
+                        .map(|s| self.paint(AMBER, line(s))),
+                );
+                lines.push(line(tr("계속할까요?", "Continue?")));
+                lines.push(line(tr(
+                    "Y 배우기   N 취소 (비용 없음)",
+                    "Y learn   N cancel (no cost)",
+                )));
+                lines.push(close);
+                return lines;
+            }
+        }
         if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
             return self.draft_panel(session, npc, cols, rows);
         }

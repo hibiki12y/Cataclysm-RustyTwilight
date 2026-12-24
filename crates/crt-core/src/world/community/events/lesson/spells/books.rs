@@ -62,7 +62,7 @@ impl SpellTraining {
         ensure!(
             !self.minimum.contains_key(&entry.spell)
                 && spell.lesson_class().map_or(true, |class| {
-                    data.spell_class_allowed(class, false, |id| {
+                    data.spell_class_allowed(class, false, false, |id| {
                         self.classes.contains(id) || student.is_some_and(|t| t.has_trait(id))
                     })
                 }),

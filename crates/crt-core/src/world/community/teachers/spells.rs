@@ -2,7 +2,10 @@
 //! is zero. Only a student who already knows the spell needs a higher tutor.
 use super::super::{events::tuition::Instructor, Community, Npc, TrainingRoute, World};
 use crate::{
-    world::magic::{learning_moves, spell_level},
+    world::{
+        gates,
+        magic::{learning_moves, spell_level},
+    },
     MOVES_PER_TURN,
 };
 use serde::Serialize;
@@ -17,6 +20,10 @@ pub struct TeacherSpell<'a> {
     pub difficulty: u8,
     pub skill: &'a str,
     pub class: Option<&'a str>,
+    /// Names of the traits that the class of a new spell locks out. The
+    /// player confirms the lesson if there are any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub locks_out: Vec<&'a str>,
     pub required: u32,
     pub expert: u8,
 }
@@ -63,11 +70,35 @@ impl Community {
 
 impl World<'_> {
     /// Check both directions of BN's opposing-trait relation. Acquiring
-    /// a class with cancellations requires a separate confirmation in BN.
+    /// a class with cancellations requires a separate confirmation in BN,
+    /// which books cannot ask.
     pub(in crate::world) fn can_study_spell_class(&self, class: &str, knows: bool) -> bool {
-        self.map.catalog().spell_class_allowed(class, knows, |id| {
-            self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
-        }) && !self.mutations().any(|m| m.cancels.contains(class))
+        self.spell_class_open(class, knows, false)
+    }
+
+    /// An instructor's lesson can ask the question before it starts.
+    pub(in crate::world) fn can_take_spell_class(&self, class: &str, knows: bool) -> bool {
+        self.spell_class_open(class, knows, self.in_wave(gates::NPC_CLASS_LESSON))
+    }
+
+    fn spell_class_open(&self, class: &str, knows: bool, confirmed: bool) -> bool {
+        let data = self.map.catalog();
+        data.spell_class_allowed(class, knows, confirmed, |id| self.holds_class(id))
+            && !self.mutations().any(|m| m.cancels.contains(class))
+    }
+
+    fn holds_class(&self, id: &str) -> bool {
+        self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
+    }
+
+    /// What learning a spell of this class locks out. Empty if the survivor
+    /// already knows the spell or has the class.
+    pub(in crate::world) fn spell_lockout(&self, class: Option<&str>, knows: bool) -> Vec<&'_ str> {
+        class
+            .filter(|id| !knows && !self.holds_class(id))
+            .filter(|_| self.in_wave(gates::NPC_CLASS_LESSON))
+            .and_then(|id| self.map.catalog().spell_class_names(id))
+            .map_or_else(Vec::new, |names| names.1)
     }
 
     /// An imported lesson may belong to another map. Check the same
@@ -92,7 +123,7 @@ impl World<'_> {
         };
         let class = spell.lesson_class();
         if student.is_some_and(|level| level >= spell.level_cap || level >= teacher)
-            || class.is_some_and(|id| !self.can_study_spell_class(id, current.is_some()))
+            || class.is_some_and(|id| !self.can_take_spell_class(id, current.is_some()))
         {
             return None;
         }
@@ -104,6 +135,7 @@ impl World<'_> {
             difficulty: rules.difficulty,
             skill: &rules.skill,
             class,
+            locks_out: self.spell_lockout(class, current.is_some()),
             required: TeacherSpell::duration(
                 rules.difficulty,
                 self.spell_intelligence(),

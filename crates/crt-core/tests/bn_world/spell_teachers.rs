@@ -505,6 +505,8 @@ fn explicit_mod_keeps_native_class_mutations_in_the_normal_index() {
     assert_eq!(bytes(&copy), bytes(&w));
 }
 
+#[path = "class_lessons.rs"]
+mod class_lessons;
 #[path = "spell_import.rs"]
 mod spell_import;
 #[path = "spell_lessons.rs"]

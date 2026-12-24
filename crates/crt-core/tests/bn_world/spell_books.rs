@@ -199,7 +199,9 @@ fn spell_books_check_class_conflicts_only_when_learning() {
         let book = carried(&w, "spell_scroll_phase_door");
         let before = bytes(&w);
         assert!(!w.can_study_spell("phase_door"));
-        assert!(w.teachable_spells(1).unwrap().is_empty());
+        // A teacher can ask the question that a book cannot.
+        let unclassed = !w.has_mutation("MAGUS");
+        assert_eq!(w.teachable_spells(1).unwrap().len(), usize::from(unclassed));
         assert!(w.study_spell(book, "phase_door").is_err());
         assert_eq!(bytes(&w), before);
     }
