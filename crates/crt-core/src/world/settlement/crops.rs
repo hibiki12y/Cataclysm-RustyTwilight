@@ -484,6 +484,27 @@ impl World<'_> {
         true
     }
 
+    /// Record a freshly sown crop at `p` without spending survivor moves.
+    /// Shared by vehicle planters so crops grow by the same rules as hand-sown ones.
+    pub(in crate::world) fn sow_crop_at(&mut self, p: Point, seed: String, taint: Taint) {
+        let i = index(&self.map, p);
+        let crop = Crop {
+            seed,
+            planted_at: self.elapsed_moves,
+            stage: CropStage::Seed,
+            before: None,
+            taint,
+            fertilizer: None,
+        };
+        self.site_mut().crops.insert(i, crop);
+    }
+
+    /// Remove and return the crop record at `p`, if any.
+    pub(in crate::world) fn take_crop_at(&mut self, p: Point) -> Option<Crop> {
+        let i = index(&self.map, p);
+        self.site_mut().crops.remove(&i)
+    }
+
     /// Give a square of an imported floor the record of its BN plant. The
     /// map already has the furniture of that moment.
     pub(in crate::world) fn plant_bn_crop(&mut self, plant: BnPlant<'_>) -> Result<()> {

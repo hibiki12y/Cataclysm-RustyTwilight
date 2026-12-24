@@ -34,6 +34,7 @@ const SYSTEMS: &[System] = &[
     super::stains::BLOOD,
     super::labels::LABEL,
     super::loot::ROW,
+    super::farming::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -168,6 +169,10 @@ pub struct PartSystems {
         skip_serializing_if = "super::generators::Generator::is_empty"
     )]
     pub(super) generator: super::generators::Generator,
+    /// Enabled farming or street-sweeping attachment (`TRANSFORM_TERRAIN`,
+    /// `PLANTER`, `REAPER`, `SCOOP`). Disabled parts are omitted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) farming: bool,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

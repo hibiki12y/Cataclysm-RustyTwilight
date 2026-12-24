@@ -28,15 +28,11 @@ const FAR: u16 = 12;
 
 /// Devices of BN that have no rules in CRT yet. A package that brings one
 /// takes its flag from this list and adds a row to [`arrive`].
-const UNRULED: [&str; 13] = [
+const UNRULED: [&str; 9] = [
     "SPACE_HEATER",
     "COOLER",
     "CAMERA",
     "RECHARGE",
-    "PLOW",
-    "REAPER",
-    "PLANTER",
-    "SCOOP",
     "ROCKWHEEL",
     "ROADHEAD",
     "AUTOPILOT",
@@ -142,6 +138,8 @@ pub(in crate::world) fn arrive(part: &mut VehiclePart, def: &PartDefinition) -> 
         part.systems.lit = Some(current);
     } else if def.flags.contains("STEREO") || def.flags.contains("CHIMES") {
         noise::play(part, def);
+    } else if super::farming::is_farming_part(def) {
+        part.systems.farming = true;
     } else if def.cooler().is_none() {
         // Fridges and freezers are switched on by the import of the cargo.
         let reactor = def.flags.contains("REACTOR") && !def.flags.contains("PERPETUAL");
