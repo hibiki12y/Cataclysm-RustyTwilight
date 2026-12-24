@@ -22,6 +22,7 @@ mod farming;
 mod faults;
 mod foldables;
 mod generators;
+pub use generators::{PowerSources, Reactor};
 mod harness;
 mod hazards;
 mod ignition;
@@ -593,6 +594,7 @@ impl World<'_> {
                 ..VehiclePart::new(&mount.part, mount.offset, def.durability)
             });
         }
+        self.stock_reactors(&mut vehicle, fuel_pct);
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
         Ok(vehicle)

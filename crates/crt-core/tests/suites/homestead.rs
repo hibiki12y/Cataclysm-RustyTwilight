@@ -29,6 +29,8 @@ mod vehicle_access;
 mod vehicle_noise;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
+#[path = "../vehicle_generators.rs"]
+mod vehicle_generators;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]
