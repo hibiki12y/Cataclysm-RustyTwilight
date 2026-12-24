@@ -1401,6 +1401,16 @@ impl World<'_> {
         self.items.isolate(id).stored_charges = Some(n - charges);
     }
 
+    pub(in crate::world) fn add_tool_charges(&mut self, id: u64, added: u32, capacity: u32) -> u32 {
+        let current = self
+            .tool_charges(id)
+            .or_else(|| self.battery(id).map(|b| b.charges))
+            .unwrap_or(0);
+        let next = current.saturating_add(added).min(capacity);
+        self.items.isolate(id).stored_charges = Some(next);
+        next
+    }
+
     pub fn armor_protection(&self, item: Item) -> Option<u16> {
         self.armor_stats(item).map(|stats| stats.protection)
     }
