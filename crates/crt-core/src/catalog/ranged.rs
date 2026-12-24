@@ -13,6 +13,8 @@ mod pulses;
 mod traits;
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};
+pub(crate) use payloads::{flash_rows, FlashRow, FLASH_RANGE};
+pub use payloads::{Flash, GasCloud, Payload, PayloadTool};
 pub use pulses::{PulseRadii, PulseTool};
 pub(crate) use traits::{BlastTraits, Burst, Cookoff};
 

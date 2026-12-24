@@ -3,6 +3,7 @@
 
 mod device_list;
 mod doors;
+mod generators;
 mod noise;
 mod security;
 

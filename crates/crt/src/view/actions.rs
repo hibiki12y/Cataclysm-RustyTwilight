@@ -56,6 +56,10 @@ impl Language {
             return panels::current(game, self).map_or(Vec::new(), |list| list.actions);
         }
         let (current, keys) = self.actions(game);
+        // A seated survivor has the driving actions in place of the main list.
+        // Only that list of an open screen offers the vehicle (`$`), and the
+        // lists, which include the devices of the vehicle, stay in reach.
+        let seated = current && keys.iter().any(|&(key, _)| key == '$');
         let keys = keys.into_iter().map(|(key, label)| {
             let pick = if current {
                 Command::Key { key }
@@ -64,7 +68,7 @@ impl Language {
             };
             item(Some(key), label, pick)
         });
-        let lists = game.lists().filter(|_| !current).map(|def| {
+        let lists = game.lists().filter(|_| !current || seated).map(|def| {
             let (ko, en) = def.label;
             let id = def.id.into();
             item(def.key, self.text(ko, en), Command::Panel { id })
@@ -392,7 +396,7 @@ impl Language {
                     actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
                 if mission.recipes().is_some()
-                    && !selected.is_some_and(|it| world.caged_cat(it.id).is_some())
+                    && !selected.is_some_and(|it| world.holds_animal(it.id))
                 {
                     actions.extend([
                         ('b', tr("읽기", "Read")),
@@ -646,6 +650,18 @@ impl Language {
                     ('y', tr("기술 목록", "Skill list")),
                 ]
             }
+            Mode::Community if game.community.drafting(world) => vec![
+                ('i', tr("대화", "Talk")),
+                ('m', tr("의뢰", "Mission")),
+                ('b', tr("구매", "Buy")),
+                ('s', tr("판매", "Sell")),
+                ('d', tr("기부", "Donate")),
+                ('j', tr("다음 줄", "Next line")),
+                ('k', tr("이전 줄", "Previous line")),
+                ('l', tr("전부", "All")),
+                ('h', tr("없음", "None")),
+                ('.', tr("확정", "Confirm")),
+            ],
             Mode::Community if game.community.input.lists_lessons() => {
                 let training = game.community.input == crate::controls::CommunityInput::Train;
                 let actor = game.community.selected(world);

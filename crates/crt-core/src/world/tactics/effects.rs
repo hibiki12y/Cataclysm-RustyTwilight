@@ -1,6 +1,7 @@
 //! Contact effects use the global campaign clock. Changing maps never freezes
 //! a wound or transfers a grapple to a different monster.
 use super::{distance, MonsterDefinition, Point, SpecialAttack, World, SECOND};
+use crate::world::gates;
 use crate::{
     catalog::{Affliction, AttackProfile},
     AttackReport, BodyPart, Catalog, Combatant, DamageType, Direction,
@@ -41,6 +42,15 @@ impl Affliction {
 }
 
 impl CombatCondition {
+    /// BN `bio_spasm` knocks its owner down for ten turns.
+    pub(in crate::world) fn spasm_seconds(self) -> u16 {
+        if self == Downed {
+            10
+        } else {
+            0
+        }
+    }
+
     /// The bile of a dying boomer lasts longer than its spray.
     pub(in crate::world) fn burst_seconds(self) -> u16 {
         match self {
@@ -92,6 +102,7 @@ impl CombatEffects {
         let water = world.water_sources_enabled();
         let fungus = world.fungal_infections_enabled();
         let bursts = world.in_wave(1);
+        let spasms = world.in_wave(gates::SM_BIONIC_SURVIVAL);
         ensure!(
             !self.inhaled_poison || (fungus && self.conditions.contains_key(&Poisoned)),
             "invalid gas exposure"
@@ -112,7 +123,18 @@ impl CombatEffects {
                 u64::from(
                     kind.max_seconds(data, world.native_mount_fear_enabled())
                         .max(if water && kind == Poisoned { 4 * 60 } else { 0 })
-                        .max(if bursts { kind.burst_seconds() } else { 0 }),
+                        .max(if bursts { kind.burst_seconds() } else { 0 })
+                        // A thrown survivor lies for up to 1 + 3 seconds.
+                        .max(
+                            if kind == Downed
+                                && world.in_wave(super::super::gates::COMBAT_KNOCKBACK)
+                            {
+                                4
+                            } else {
+                                0
+                            },
+                        )
+                        .max(if spasms { kind.spasm_seconds() } else { 0 }),
                 ) * SECOND
             };
             ensure!(
@@ -149,6 +171,7 @@ impl World<'_> {
         mount_fear: bool,
     ) -> Result<()> {
         let bursts = self.in_wave(1);
+        let spasms = self.in_wave(gates::SM_BIONIC_SURVIVAL);
         ensure!(
             self.elapsed_moves == 0
                 && self
@@ -158,7 +181,8 @@ impl World<'_> {
                     && *n
                         <= kind
                             .max_seconds(self.map.catalog(), mount_fear)
-                            .max(if bursts { kind.burst_seconds() } else { 0 })),
+                            .max(if bursts { kind.burst_seconds() } else { 0 })
+                            .max(if spasms { kind.spasm_seconds() } else { 0 })),
             "invalid imported BN combat conditions"
         );
         for (&kind, &seconds) in conditions {
@@ -327,6 +351,15 @@ impl World<'_> {
         }
         if let Some(needs) = &mut self.needs {
             needs.sickness_seconds = 0;
+        }
+    }
+    /// The poisons that BN's blood filter removes. Weakness and food
+    /// poisoning stay.
+    pub(in crate::world) fn clear_filtered_poison(&mut self) {
+        if let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) {
+            effects.conditions.remove(&Poisoned);
+            effects.conditions.remove(&BadlyPoisoned);
+            effects.inhaled_poison = false;
         }
     }
     pub(in crate::world) fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {

@@ -999,6 +999,8 @@ impl World<'_> {
             let slice = self.until_horde_tick(slice);
             let slice = self.until_timed_event(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
+            let slice = self.until_implant_event(slice);
+            // Last, because it feeds the fire at the end of the slice.
             let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);

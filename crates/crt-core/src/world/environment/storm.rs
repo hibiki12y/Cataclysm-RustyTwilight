@@ -104,7 +104,7 @@ impl World<'_> {
         let mut sky = self.map.catalog().storm_sky(e.calendar, seed);
         let mut news = e.storm.unwrap_or_default();
         let awake = !self.needs.as_ref().is_some_and(|n| n.sleeping);
-        let hears = awake && !self.deafened_by_gear();
+        let hears = awake && !self.deafened();
         for second in from + 1..=to {
             let effects = sky.at(second * SECOND);
             if let Some(n) = effects.thunder.filter(|_| hears) {
@@ -125,7 +125,7 @@ impl World<'_> {
         }
     }
 
-    fn wears(&self, flag: &str) -> bool {
+    pub(in crate::world) fn wears(&self, flag: &str) -> bool {
         self.worn_armor_ids()
             .filter_map(|id| self.instance(id))
             .any(|it| self.item_has_flag(it.kind, flag))
@@ -136,11 +136,19 @@ impl World<'_> {
             .is_some_and(|def| def.flags.contains(flag))
     }
 
-    /// BN `is_deaf` without the deaf effect.
+    /// BN `is_deaf` without the deaf effect and the skin of a fungal sleeper.
     pub(in crate::world) fn deafened_by_gear(&self) -> bool {
         self.has_mutation("DEAF")
             || self.wears("DEAF")
             || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")
+    }
+
+    /// BN `is_deaf`. Before the sleep rules only gear counted here.
+    pub(in crate::world) fn deafened(&self) -> bool {
+        self.deafened_by_gear()
+            || self.sleep_rules()
+                && (self.deafness().is_some_and(|d| d.total())
+                    || self.has_mutation("M_SKIN3") && self.in_sleep_state() && self.on_fungus())
     }
 
     /// One chance to get wet in falling snow. Warm clothes slow it down.

@@ -59,6 +59,8 @@ struct Object {
     liquid: Option<(u64, String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     water_poison: Option<u8>,
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    water_marks: crate::Marks,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charges: Option<u32>,
     #[serde(
@@ -210,10 +212,15 @@ impl World<'_> {
         for kind in self.unfinished_kinds() {
             add(kind);
         }
-        for actor in self.zombies.iter().chain(parked.flat_map(|z| &z.monsters)) {
+        let inside = self.contained_creatures();
+        let actors = self.zombies.iter().chain(parked.flat_map(|z| &z.monsters));
+        for actor in actors.chain(inside) {
             for &(kind, _) in actor.death_loot() {
                 add(kind);
             }
+        }
+        for part in self.items.native.toolmod_ids() {
+            add(resolve(data, part)?);
         }
         for bomb in self.saved_ranged().iter().flat_map(|r| &r.explosives) {
             add(resolve(data, &bomb.item_id)?);
@@ -408,6 +415,18 @@ impl World<'_> {
                         .map(|d| (d.flags.contains("NO_DAMAGE"), d.liquid)),
                 ))?;
             }
+            if self.toolmods_enabled() {
+                if let Some(d) = definition {
+                    if d.tool_mod.is_some() || !d.tool_ammo.is_empty() {
+                        hash.record(&(
+                            "BN tool modifications",
+                            &d.tool_mod,
+                            &d.tool_ammo,
+                            &d.own_cells,
+                        ))?;
+                    }
+                }
+            }
             self.record_uses(kind, &mut hash)?;
             self.record_relic_rules(kind, &mut hash)?;
             if self.ranged_enabled() {
@@ -441,6 +460,7 @@ impl World<'_> {
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
             water_poison: batch.contents.map(|s| s.poison).filter(|&n| n > 0),
+            water_marks: batch.contents.map(|s| s.marks).unwrap_or_default(),
             liquid: batch
                 .contents
                 .map(|l| (l.id, self.item_id(l.kind).to_owned(), l.charges)),
@@ -561,12 +581,14 @@ impl World<'_> {
             obj.count > 0 && (!installed || (obj.count == 1 && obj.position.is_none())),
             "invalid object count or installed magazine"
         );
+        let parts = obj.native.as_ref().map_or(&[][..], |s| &s.toolmods);
+        let capacity = self
+            .fitted_kind(kind, parts)
+            .map_or(0, |tool| tool.capacity);
         match (obj.charges, def.and_then(|d| d.battery)) {
             (None, None) => {}
             (Some(level), Some(cell)) if level <= cell.capacity => {}
-            (Some(level), None)
-                if batch.units() == 1
-                    && def.is_some_and(|d| d.tool_capacity > 0 && level <= d.tool_capacity) => {}
+            (Some(level), None) if batch.units() == 1 && capacity > 0 && level <= capacity => {}
             _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
         }
         if let Some(turn) = obj.relic_turn {
@@ -585,12 +607,21 @@ impl World<'_> {
         if let Some(n) = obj.water_poison {
             ensure!(
                 self.water_sources_enabled()
-                    && obj.liquid.as_ref().is_some_and(|(_, name, _)| (1
-                        ..=super::max_water_poison(name))
-                        .contains(&n)),
+                    && obj
+                        .liquid
+                        .as_ref()
+                        .is_some_and(|(_, name, _)| (1..=super::max_water_poison(name))
+                            .contains(&n)
+                            || n > 0 && self.in_wave(crate::world::gates::B_TAINTED_FOOD)),
                 "invalid water contamination"
             );
         }
+        ensure!(
+            (obj.water_marks.is_none() || obj.liquid.is_some())
+                && (obj.water_marks.is_none() && !obj.native.as_ref().is_some_and(|s| s.tainted())
+                    || self.in_wave(crate::world::gates::B_TAINTED_FOOD)),
+            "invalid taint"
+        );
         if let Some((id, name, charges)) = &obj.liquid {
             let host = def.context("missing container")?;
             let slot = host.container.context("liquid without a container")?;
@@ -615,6 +646,7 @@ impl World<'_> {
                 kind: liquid,
                 charges: *charges,
                 poison: obj.water_poison.unwrap_or(0),
+                marks: obj.water_marks,
             });
         }
         if batch.born_at < 0 {
@@ -681,8 +713,11 @@ impl World<'_> {
             if state.craft.is_some() {
                 self.check_unfinished_item(kind, state)?;
             }
+            self.check_toolmods(kind, &state.toolmods, batch.units() == 1 && !installed)?;
             if let Some(used) = state.running {
-                self.check_running(kind, installed, used, obj.charges)?;
+                // A mod can have taken the reservoir away.
+                let charges = obj.charges.or((capacity == 0).then_some(0));
+                self.check_running(kind, installed, used, charges)?;
             }
             self.items.native.insert(obj.id, state.clone());
         }
@@ -807,8 +842,11 @@ impl World<'_> {
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
         // A running tool holds the cell that powers it.
-        let tool = data.definition_for_item(batch.kind).filter(|d| {
-            active::takes_cell(d, self.cells_of(d))
+        let parts = rec.object.native.as_ref().map_or(&[][..], |s| &s.toolmods);
+        let fitted = self.fitted_kind(batch.kind, parts);
+        let takes_cell = fitted.is_some_and(|t| t.capacity == 0 && !t.cells.is_empty());
+        let tool = data.definition_for_item(batch.kind).filter(|_| {
+            takes_cell
                 && rec
                     .object
                     .native
@@ -823,15 +861,16 @@ impl World<'_> {
         );
         // The gas of a tank in a running tool is saved as the load.
         let mut load = rec.load.as_ref();
-        if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
-            let gas = def.tool_cells.is_empty();
+        if let Some(mag) = rec.magazine.as_ref().filter(|_| tool.is_some()) {
+            let gas = fitted.is_some_and(|t| t.gas);
             ensure!(
                 batch.units() == 1 && (gas || rec.load.is_none()) && rec.loose.is_none(),
                 "unexpected ammunition state"
             );
             let cell = self.restore_object(mag, ids, true)?;
             ensure!(
-                self.cells_of(def).contains(&mag.kind) && cell.stored_charges.is_some() != gas,
+                fitted.is_some_and(|t| t.cells.contains(&mag.kind))
+                    && cell.stored_charges.is_some() != gas,
                 "invalid cell of a running tool"
             );
             if let Some((name, rounds)) = load.take() {

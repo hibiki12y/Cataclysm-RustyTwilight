@@ -432,6 +432,49 @@ fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String
     lines
 }
 
+impl View {
+    /// The carried items that a sale list leaves out, with the reason. A stock
+    /// is a count without room for a label or for some contents, such as a
+    /// liquid. The two reasons share `limit` lines.
+    fn unsold(
+        &self,
+        menu: &CommunityMenu,
+        world: &World,
+        npc: u32,
+        width: usize,
+        limit: usize,
+    ) -> Vec<String> {
+        if menu.input != CommunityInput::Sell {
+            return Vec::new();
+        }
+        let refused = |test: &dyn Fn(u64) -> bool| -> Vec<_> {
+            world
+                .instances()
+                .filter(|it| it.position.is_none() && !it.equipped && test(it.id))
+                .map(|it| format!("#{}", it.id))
+                .collect()
+        };
+        let tr = |ko, en| self.language.text(ko, en);
+        let mut lines = Vec::new();
+        for (title, items) in [
+            (
+                tr("내용물이 있어 못 팖:", "Not sold, has contents:"),
+                refused(&|id| world.npc_refuses_contents(npc, id)),
+            ),
+            (
+                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
+                refused(&|id| world.npc_refuses_state(npc, id)),
+            ),
+        ] {
+            if !items.is_empty() {
+                let left = limit.saturating_sub(lines.len()).max(1);
+                lines.extend(wrap(title, &items, width, left));
+            }
+        }
+        lines
+    }
+}
+
 /// The worst hurt body part of a resident and how many others are hurt.
 fn hurt_note(lang: Language, parts: &Parts) -> Option<(u8, String)> {
     let hurt: Vec<_> = parts.iter().filter(|(_, p)| p.hp < p.max).collect();
@@ -813,6 +856,9 @@ impl View {
                 line(tr("Y 허용   N 취소", "Y allow   N cancel")),
                 close,
             ];
+        }
+        if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
+            return self.draft_panel(session, npc, cols, rows);
         }
         if !menu.field && matches!(menu.input, Talk | Dave(_)) {
             if let Some((npc, scene)) = menu
@@ -1453,14 +1499,25 @@ impl View {
                     )),
                 ));
                 if fee.is_some_and(|n| n > npc.credit) {
-                    lines.push(self.paint(
-                        DANGER,
-                        line(tr(
+                    // With goods the same action can pay and begin.
+                    let barter = crate::controls::deals(world);
+                    let text = if barter {
+                        tr(
+                            "신용이 부족합니다. S로 물품을 내고 배우세요.",
+                            "Not enough credit. S pays with goods.",
+                        )
+                    } else {
+                        tr(
                             "신용이 부족합니다. S로 물품을 판매하세요.",
                             "Not enough credit. Press S to sell items.",
-                        )),
-                    ));
-                    tr("S 판매   Y 목록", "S sell   Y list")
+                        )
+                    };
+                    lines.push(self.paint(DANGER, line(text)));
+                    if barter {
+                        tr("S 물품   Y 목록", "S goods   Y list")
+                    } else {
+                        tr("S 판매   Y 목록", "S sell   Y list")
+                    }
                 } else {
                     let text = if list.skill(menu.index).is_some_and(|r| r.student >= 10) {
                         tr("이미 최고 레벨입니다.", "Already at the skill limit.")
@@ -1739,36 +1796,11 @@ impl View {
             )));
             reserved += 1;
         }
-        // A stock is a count without room for a label or for some contents,
-        // such as a liquid. Say why these items wait.
-        let reasons = [
-            (true, tr("내용물이 있어 못 팖:", "Not sold, has contents:")),
-            (
-                false,
-                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
-            ),
-        ];
-        for (contents, title) in reasons {
-            let refused: Vec<_> = world
-                .instances()
-                .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
-                .filter(|it| {
-                    if contents {
-                        world.npc_refuses_contents(npc.id, it.id)
-                    } else {
-                        world.npc_refuses_state(npc.id, it.id)
-                    }
-                })
-                .map(|it| format!("#{}", it.id))
-                .collect();
-            if !refused.is_empty() {
-                // Leave three rows for the goods themselves.
-                let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
-                for text in wrap(title, &refused, width, limit) {
-                    lines.push(self.paint(DIM, line(&text)));
-                    reserved += 1;
-                }
-            }
+        // Leave three rows for the goods themselves.
+        let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
+        for text in self.unsold(menu, world, npc.id, width, limit) {
+            lines.push(self.paint(DIM, line(&text)));
+            reserved += 1;
         }
         if let Some(left) = world.restock_in(npc.id).filter(|_| menu.input == Buy) {
             lines.push(self.paint(DIM, line(&self.language.next_delivery(left))));

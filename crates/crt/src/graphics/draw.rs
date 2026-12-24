@@ -435,6 +435,29 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         )
     }
 
+    /// The main menu over the dimmed game. A frame marks the cursor.
+    fn main_menu(&mut self, client: &Client, cursor: usize) -> Result<()> {
+        let tr = |ko, en| client.language.text(ko, en);
+        self.buttons.clear();
+        self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 205))?;
+        self.fill(Rect::new(440, 200, 400, 420), PANEL)?;
+        self.border(Rect::new(440, 200, 400, 420), LINE)?;
+        self.fill(Rect::new(440, 200, 400, 4), RUST)?;
+        self.text(476, 224, 328, 2, tr("메인 메뉴", "Main menu"), AMBER)?;
+        for (index, entry) in super::main_menu(client.language).into_iter().enumerate() {
+            let area = Rect::new(476, 276 + index as i32 * 54, 328, 44);
+            self.button(area, entry.pick, entry.label)?;
+            if index == cursor {
+                self.border(area, AMBER)?;
+            }
+        }
+        self.button(
+            Rect::new(528, 562, 224, 38),
+            Command::Back,
+            tr("Esc  닫기", "Esc  Close"),
+        )
+    }
+
     /// The question over the dimmed game. Its answers are the only buttons.
     fn question(&mut self, prompt: &Prompt) -> Result<()> {
         self.buttons.clear();
@@ -900,6 +923,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             self.slots(client, slots, index)?;
         } else if client.settings {
             self.settings(client)?;
+        }
+        if let Some(cursor) = client.menu {
+            self.main_menu(client, cursor)?;
         }
         if let Some(cursor) = client.tongue {
             self.languages(client, cursor)?;

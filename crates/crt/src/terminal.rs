@@ -17,10 +17,34 @@ use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
 use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
 
-/// F1 is a local overlay. Opening, paging or canceling does not touch the
-/// session. Only a confirmed selection sends a command.
+/// A row of an overlay. Without a command it opens the list of actions.
+struct Entry {
+    key: String,
+    label: String,
+    pick: Option<Command>,
+}
+
+impl From<ActionItem> for Entry {
+    fn from(item: ActionItem) -> Self {
+        // A list without a key of its own opens from here.
+        let key = match item.key {
+            Some('\u{8}') => '←',
+            Some(key) => key.to_ascii_uppercase(),
+            None => ' ',
+        };
+        Self {
+            key: key.into(),
+            label: item.label,
+            pick: Some(item.pick),
+        }
+    }
+}
+
+/// F1 and the main menu are local overlays. Opening, paging or canceling does
+/// not touch the session. Only a confirmed selection sends a command.
 struct Actions {
-    entries: Vec<ActionItem>,
+    title: &'static str,
+    entries: Vec<Entry>,
     index: usize,
 }
 
@@ -41,7 +65,44 @@ impl Actions {
                 pick: Command::Key { key: '.' },
             });
         }
-        Self { entries, index: 0 }
+        Self {
+            title: language.text("F1   행동 선택", "F1   CHOOSE AN ACTION"),
+            entries: entries.into_iter().map(Entry::from).collect(),
+            index: 0,
+        }
+    }
+
+    /// The menu that BN opens with Esc on the map, with the entries that exist
+    /// here.
+    fn main(language: Language) -> Self {
+        let entry = |key: &str, ko, en, pick| Entry {
+            key: key.into(),
+            label: language.text(ko, en).into(),
+            pick,
+        };
+        Self {
+            title: language.text("Esc   메인 메뉴", "Esc   MAIN MENU"),
+            entries: vec![
+                entry("F1", "행동 목록", "Action menu", None),
+                entry("P", "저장", "Save", Some(Command::Save {})),
+                entry(
+                    " ",
+                    "저장하고 종료",
+                    "Save and quit",
+                    Some(Command::SaveQuit {}),
+                ),
+            ],
+            index: 0,
+        }
+    }
+
+    /// None when nothing can be done now.
+    fn list(language: Language, session: &Session) -> Option<Self> {
+        Some(Self::new(language, session)).filter(|menu| !menu.entries.is_empty())
+    }
+
+    fn is_main(&self) -> bool {
+        self.entries.iter().any(|entry| entry.pick.is_none())
     }
 
     fn page(rows: u16) -> usize {
@@ -53,23 +114,18 @@ impl Actions {
         let start = self.index / page * page;
         let mut lines = vec![
             format!(
-                "  F1   {}   {}/{}",
-                language.text("행동 선택", "CHOOSE AN ACTION"),
+                "  {}   {}/{}",
+                self.title,
                 self.index + 1,
                 self.entries.len()
             ),
             String::new(),
         ];
         for (i, item) in self.entries.iter().enumerate().skip(start).take(page) {
-            // A list without a key of its own opens from here.
-            let key = match item.key {
-                Some('\u{8}') => '←',
-                Some(key) => key.to_ascii_uppercase(),
-                None => ' ',
-            };
             lines.push(format!(
-                "  {}   {key}    {}",
+                "  {}   {:<2}   {}",
                 if i == self.index { '>' } else { ' ' },
+                item.key,
                 item.label
             ));
         }
@@ -127,7 +183,7 @@ fn too_small((cols, rows): (u16, u16)) -> bool {
     cols < MIN_COLS || rows < MIN_ROWS
 }
 
-/// What a key asks of the game. None means that it changed the F1 overlay
+/// What a key asks of the game. None means that it changed the overlay
 /// or nothing at all.
 fn request(
     key: KeyEvent,
@@ -146,10 +202,11 @@ fn request(
         return Some(keys::answer(input(key.code).filter(|_| plain)));
     }
     if key.code == KeyCode::F(1) && !small {
-        *actions = if actions.is_some() {
+        let open = actions.as_ref().is_some_and(|menu| !menu.is_main());
+        *actions = if open {
             None
         } else {
-            Some(Actions::new(language, session)).filter(|menu| !menu.entries.is_empty())
+            Actions::list(language, session)
         };
         return None;
     }
@@ -162,8 +219,15 @@ fn request(
             KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
             KeyCode::Enter if !small => {
                 let cmd = menu.entries[menu.index].pick.clone();
+                *actions = match cmd {
+                    Some(_) => None,
+                    None => Actions::list(language, session),
+                };
+                cmd
+            }
+            KeyCode::Char('p' | 'P') if menu.is_main() => {
                 *actions = None;
-                Some(cmd)
+                Some(Command::Save {})
             }
             code => {
                 menu.navigate(code, size.1);
@@ -465,7 +529,7 @@ fn interact<'a>(
         let Some(cmd) = keyboard.command(key, waited, next, session, view.language, size)? else {
             continue;
         };
-        // A refused key shows nothing in live play. Replays report it as an error.
+        // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
             slots: &mut slots,
             walk: &mut walk,
@@ -474,8 +538,12 @@ fn interact<'a>(
         busy.store(true, Ordering::Relaxed);
         let reply = client::apply(cmd, session, desk);
         busy.store(false, Ordering::Relaxed);
-        if matches!(reply, Reply::Quit) {
-            break;
+        match reply {
+            Reply::Quit => break,
+            Reply::Menu if !too_small(size) => {
+                keyboard.actions = Some(Actions::main(view.language));
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -558,6 +626,49 @@ mod tests {
             assert!(!press(&mut game, KeyCode::Char(answer), none, SIZE));
         }
         assert!(encode(&game) == fresh);
+    }
+
+    /// Esc closes the main menu again, F1 and its first row open the list of
+    /// actions, and P and the other rows send their command. Every frame fits
+    /// the smallest screen. None of the keys reaches the game.
+    #[test]
+    fn the_main_menu_leads_to_actions_saving_and_quitting() {
+        const SIZE: (u16, u16) = (MIN_COLS, MIN_ROWS);
+        let game = crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        for language in [Language::Ko, Language::En] {
+            for (keys, sent) in [
+                (vec![KeyCode::Esc], None),
+                (vec![KeyCode::Char('w')], None),
+                (vec![KeyCode::Char('p')], Some(Command::Save {})),
+                (vec![KeyCode::Char('Q')], Some(Command::Quit {})),
+                (vec![KeyCode::Down, KeyCode::Enter], Some(Command::Save {})),
+                (
+                    vec![KeyCode::Up, KeyCode::Enter],
+                    Some(Command::SaveQuit {}),
+                ),
+                (vec![KeyCode::Enter], None),
+                (vec![KeyCode::F(1)], None),
+            ] {
+                let mut menu = Some(Actions::main(language));
+                let frame = menu.as_ref().unwrap().frame(language, MIN_ROWS);
+                assert!(frame.lines().count() <= usize::from(MIN_ROWS));
+                let wide = |line: &str| line.width() > usize::from(MIN_COLS);
+                assert!(!frame.lines().any(wide), "{frame}");
+                let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+                let last = keys
+                    .iter()
+                    .map(|&code| request(press(code), &mut menu, &game, language, SIZE))
+                    .last();
+                assert_eq!(last, Some(sent.clone()), "{keys:?}");
+                let left = menu.map(|menu| menu.is_main());
+                let expected = match keys[0] {
+                    KeyCode::Char('w' | 'Q') => Some(true),
+                    KeyCode::Enter | KeyCode::F(1) => Some(false),
+                    _ => None,
+                };
+                assert_eq!(left, expected, "{keys:?}");
+            }
+        }
     }
 
     /// Open the question over a pet menu, whose own Esc is held back while the
@@ -811,8 +922,8 @@ mod tests {
         session.key(';').unwrap();
         for language in [Language::Ko, Language::En] {
             let mut actions = Actions::new(language, &session);
-            assert_eq!(actions.entries[0].key, Some('e'));
-            assert_eq!(actions.entries[0].pick, Command::Key { key: 'e' });
+            assert_eq!(actions.entries[0].key, "E");
+            assert_eq!(actions.entries[0].pick, Some(Command::Key { key: 'e' }));
             actions.navigate(KeyCode::Up, MIN_ROWS);
             assert_eq!(actions.index, actions.entries.len() - 1);
             actions.navigate(KeyCode::Down, MIN_ROWS);

@@ -2,6 +2,7 @@ mod achievements;
 mod campaign;
 mod combat;
 mod community;
+pub(crate) use community::deals;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;
@@ -10,7 +11,7 @@ mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
 mod dormant;
-mod extraction;
+pub(crate) mod extraction;
 mod homestead;
 pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
@@ -35,7 +36,7 @@ mod ranged;
 mod rest;
 pub(crate) mod riding;
 mod throws;
-mod toolmods;
+pub(crate) mod toolmods;
 pub(crate) mod transfer;
 mod turrets;
 pub(crate) mod unfinished;
@@ -54,7 +55,7 @@ use crt_core::character::{MoraleSource, Training};
 use crt_core::{vehicles::{DoorRefusal, SeatRefusal}, Action, BodyPart, Direction, Item, Outcome, World};
 
 use crate::{
-    client::Question,
+    client::{Question, Refused},
     messages::{Message, Told},
     mission::Mission,
     view::marks::Tone,
@@ -308,6 +309,9 @@ pub struct Session<'a> {
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
     pub(crate) notice: Option<Notice>,
+    /// The last command of a front end was refused. The inner value is what the
+    /// notice row says, unless the session has answered itself. Never saved.
+    pub(crate) refused: Option<Option<Refused>>,
     /// Asked by the client layer alone. A replay never asks, and neither the
     /// recorded keys nor a save know about it.
     pub(crate) question: Option<Question>,
@@ -337,7 +341,7 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
         let now = mission.world.elapsed_moves();
-        Self {
+        let mut session = Self {
             initial: mission.clone(),
             mission,
             mode: Mode::Move,
@@ -360,6 +364,7 @@ impl<'a> Session<'a> {
             stair_push: None,
             sleeping: false,
             notice: None,
+            refused: None,
             question: None,
             panel: PanelMenu::default(),
             report: None,
@@ -371,7 +376,13 @@ impl<'a> Session<'a> {
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+        };
+        // A save can hold an attempt to sleep that still waits for an answer.
+        if session.mission.world.sleep_question() {
+            let opened = session.open_panel("sleep-question");
+            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         }
+        session
     }
 
     pub fn commands(&self) -> &str {
@@ -467,12 +478,21 @@ impl<'a> Session<'a> {
     /// The reason under a menu for its last refusal is not part of a save.
     /// Take it off, so that a resumed game shows the same screen.
     pub(crate) fn forget_refusals(&mut self) {
-        self.tactics.blocked = false;
-        self.community.blocked = false;
-        self.homestead.blocked = false;
-        self.vehicle.blocked = false;
-        self.powers.blocked = false;
-        self.mobility.blocked = false;
+        for flag in self.blocked_flags() {
+            *flag = false;
+        }
+    }
+
+    /// The menus that keep a reason for their last refusal.
+    pub(crate) fn blocked_flags(&mut self) -> [&mut bool; 6] {
+        [
+            &mut self.tactics.blocked,
+            &mut self.community.blocked,
+            &mut self.homestead.blocked,
+            &mut self.vehicle.blocked,
+            &mut self.powers.blocked,
+            &mut self.mobility.blocked,
+        ]
     }
 
     /// A crossing is a mission operation shared by two maps. On a rejected
@@ -687,6 +707,7 @@ impl<'a> Session<'a> {
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::Throw { .. }
+                | Action::Hurl { .. }
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -849,6 +870,7 @@ impl<'a> Session<'a> {
             }
             self.cancel();
         }
+        self.body_news()?;
         self.remember();
         Ok(slept)
     }
@@ -1235,6 +1257,9 @@ impl<'a> Session<'a> {
     pub fn replay(&mut self, keys: &str) -> Result<()> {
         let mut characters = keys.chars().enumerate();
         while let Some((i, key)) = characters.next() {
+            // The list that asks about sleep opens by itself. A recorded
+            // command after it was chosen without it.
+            self.leave_sleep_question();
             if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()

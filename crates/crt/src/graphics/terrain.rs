@@ -68,7 +68,7 @@ impl Client {
 
     /// The square under the mouse as long as the map is in front.
     fn hovered(&self, shown: &Snapshot, view: Viewport) -> Option<Point> {
-        let covered = self.settings || self.tongue.is_some();
+        let covered = self.settings || self.tongue.is_some() || self.menu.is_some();
         let front = shown.map && !covered && shown.status.slots.selected.is_none();
         let (width, height) = (shown.scene.width, shown.scene.height);
         view.pick(self.cursor)

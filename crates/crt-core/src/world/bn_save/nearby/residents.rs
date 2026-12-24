@@ -36,6 +36,7 @@ struct Opinion {
 struct Personality {
     // BN stores this field as a signed char. Older imports omit personality.
     aggression: i8,
+    altruism: i8,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -151,6 +152,8 @@ impl ResidentState {
             intelligence: stat("int_cur", "int_max"),
             perception: stat("per_cur", "per_max"),
             aggression: i16::from(raw.personality.aggression),
+            altruism: raw.personality.altruism,
+            shopkeeper: n["mission"] == 3,
             spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
             ..Default::default()
         };

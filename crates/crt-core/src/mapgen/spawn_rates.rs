@@ -34,12 +34,12 @@ pub(super) enum RateRule {
 }
 
 /// A whole number with the mean `n`, BN's roll_remainder.
-fn roll_remainder(n: f64, rng: &mut Random) -> u32 {
+pub(super) fn roll_remainder(n: f64, rng: &mut Random) -> u32 {
     let whole = n.max(0.0).floor();
     whole as u32 + u32::from(rng.uniform() < n.max(0.0) - whole)
 }
 
-fn option(data: &Catalog, name: &str) -> f64 {
+pub(super) fn option(data: &Catalog, name: &str) -> f64 {
     data.options()
         .number(name)
         .filter(|n| n.is_finite())
@@ -93,7 +93,7 @@ fn category(def: &ItemDefinition) -> &str {
 }
 
 /// item_category_spawn_rate. A filled container counts as its contents.
-fn category_rate(data: &Catalog, item: &FoundPiece) -> f64 {
+pub(super) fn category_rate(data: &Catalog, item: &FoundPiece) -> f64 {
     let mut named = item;
     while let Some(content) = named.inside.first().filter(|_| {
         data.item_definition(&named.id)

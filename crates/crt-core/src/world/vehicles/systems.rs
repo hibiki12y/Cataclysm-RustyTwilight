@@ -21,10 +21,12 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::generators::ROW,
     WRECK,
     DOORS,
     super::noise::NOISE,
     super::seats::COAST,
+    super::loot::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -94,6 +96,11 @@ pub struct PartSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) noise: Option<super::noise::Playing>,
+    #[serde(
+        default,
+        skip_serializing_if = "super::generators::Generator::is_empty"
+    )]
+    pub(super) generator: super::generators::Generator,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

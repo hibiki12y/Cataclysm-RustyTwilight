@@ -4,16 +4,31 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{gates, growable, overhead::Overhead, point, Settlement, Site, Tile, World, SECOND};
+use super::{
+    gates, growable, overhead::Overhead, point, Fertilizer, Settlement, Site, Tile, World, SECOND,
+};
 use crate::{catalog::ActiveSpecial, Cell, Map};
 
 /// Compare the saved crops with those of the fresh world from the import. A
 /// crop of the import can only disappear, or give its square to a sown one.
-fn check_crops(fresh: &Settlement, saved: &Settlement) -> Result<()> {
+fn check_crops(fresh: &Settlement, saved: &Settlement, fertilizer: bool) -> Result<()> {
     for (id, zone) in &saved.zones {
         let start = fresh.zones.get(id);
         for (i, crop) in &zone.crops {
             let first = start.and_then(|s| s.crops.get(i));
+            // The token of a BN plant is in the import, or nowhere. A plant of
+            // the import or a sown one can get fertilizer in play.
+            let imported = crop.fertilizer == Some(Fertilizer::Imported);
+            let token = match (crop.before, first) {
+                (Some(_), Some(first)) => {
+                    first.fertilizer == crop.fertilizer || first.fertilizer.is_none() && !imported
+                }
+                _ => !imported,
+            };
+            ensure!(
+                token && (crop.fertilizer.is_none() || fertilizer),
+                "invalid fertilizer of a crop"
+            );
             let ok = match (crop.before, first) {
                 (Some(before), Some(first)) => {
                     first.before == Some(before)
@@ -49,7 +64,7 @@ impl<'a> World<'a> {
                     && saved.zones.keys().map(String::as_str).eq(ids),
                 "settlement rules or zones changed"
             );
-            check_crops(current, saved)?;
+            check_crops(current, saved, self.in_wave(crate::world::gates::W_FORAGE))?;
             let networks = super::network::Networks::restore(
                 current.networks.as_ref(),
                 saved.networks.as_ref(),
@@ -124,6 +139,7 @@ impl<'a> World<'a> {
         let fluids = self.trap_scripts_enabled();
         let collapses = self.in_wave(super::smash::WAVE);
         let takedowns = self.takedowns_open();
+        let taint = self.in_wave(gates::B_TAINTED_FOOD);
         let active_tiles = self.in_wave(gates::B_ACTIVE_TILES);
         let second = self.elapsed_moves / super::SECOND;
         let Some(s) = &mut self.settlement else {
@@ -172,6 +188,10 @@ impl<'a> World<'a> {
             }
         }
         for (&i, crop) in &site.crops {
+            ensure!(
+                crop.taint.is_none() || taint && crop.before.is_none(),
+                "invalid taint of a crop"
+            );
             ensure!(
                 i < len && crop.expected(map, s.calendar, now) == Some(crop.stage),
                 "invalid planted crop"

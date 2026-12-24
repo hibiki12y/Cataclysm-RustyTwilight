@@ -8,7 +8,7 @@ use crate::{
     Freshness, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct Source<'a> {
     id: u64,
@@ -18,6 +18,10 @@ struct Source<'a> {
     fuel: u32,
     component: bool,
     tool: bool,
+    /// The magazines of this copy, once a mod can change them.
+    cells: Option<&'a BTreeSet<String>>,
+    /// The tool around this cell, which only that tool can use.
+    inside: Option<u64>,
 }
 
 impl Source<'_> {
@@ -180,17 +184,40 @@ impl Plan {
             }
         }
         let powered = planner.recipes.batteries(id);
-        let mut found_tool = None;
+        let mut found = Vec::new();
         for s in stock {
             if s.name == id && self.supplied(s) {
-                found_tool = Some(s.id);
+                found.push(s);
                 if s.fuel > 0 && self.drain(s, &mut remaining) {
                     return true;
                 }
             }
         }
-        if let (Some(tool), Some(cells)) = (found_tool, powered) {
-            self.report.reusable.insert(tool);
+        // BN adds the charges of every such tool. The cells inside them go
+        // before the loose ones.
+        for cell in stock {
+            let Some(tool) = found.iter().find(|t| cell.inside == Some(t.id)) else {
+                continue;
+            };
+            let before = remaining;
+            let done = self.drain(cell, &mut remaining);
+            if remaining < before {
+                self.report.reusable.insert(tool.id);
+            }
+            if done {
+                return true;
+            }
+        }
+        // Each copy takes its own magazines. Without mods they are all those
+        // of the type, and the last copy stands for the others.
+        for tool in found.into_iter().rev() {
+            let Some(cells) = tool.cells.or(powered) else {
+                continue;
+            };
+            if cells.is_empty() {
+                continue;
+            }
+            self.report.reusable.insert(tool.id);
             for cell in stock {
                 if cells.contains(cell.name)
                     && self.supplied(cell)
@@ -198,6 +225,9 @@ impl Plan {
                 {
                     return true;
                 }
+            }
+            if tool.cells.is_none() {
+                break;
             }
         }
         if integrated && id == "toolset" {
@@ -375,11 +405,12 @@ impl World<'_> {
             || self.items.ammo.has_attachments(id)
             || self.tool_running(id);
         let component = !self.items.equipped(id)
-            && self.caged_cat(id).is_none()
+            && !self.holds_animal(id)
             && self.conjured_seconds(id).is_none()
             && !loaded
             && placed.contents.is_none()
             && !self.holds_items(id)
+            && self.toolmods(id).is_empty()
             && !spoiled
             && !self.needs_container(placed.kind);
         let stored = self.items.cargo.get(&id);
@@ -399,7 +430,25 @@ impl World<'_> {
             fuel,
             component,
             tool: true,
+            cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
+            inside: None,
         });
+        for (child, fuel) in self.inner_cells(id) {
+            let Some(batch) = self.items.nested.get(child) else {
+                continue;
+            };
+            stock.push(Source {
+                id: child,
+                name: self.item_id(batch.kind),
+                vessel: None,
+                available: 1,
+                fuel,
+                component: false,
+                tool: false,
+                cells: None,
+                inside: Some(id),
+            });
+        }
         if let Some(liquid) = placed.contents {
             stock.push(Source {
                 id: liquid.id,
@@ -409,6 +458,8 @@ impl World<'_> {
                 fuel: 0,
                 component: !spoiled,
                 tool: false,
+                cells: None,
+                inside: None,
             });
         }
     }
@@ -547,6 +598,8 @@ impl World<'_> {
                     fuel: 0,
                     component: false,
                     tool: false,
+                    cells: None,
+                    inside: None,
                 });
             }
         }

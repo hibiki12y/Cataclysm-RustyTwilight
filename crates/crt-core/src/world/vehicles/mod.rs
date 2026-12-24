@@ -22,6 +22,7 @@ mod farming;
 mod faults;
 mod foldables;
 mod generators;
+pub use generators::{PowerSources, Reactor};
 mod harness;
 mod hazards;
 mod ignition;
@@ -31,6 +32,7 @@ mod lamps;
 mod leaks;
 mod links;
 mod loot;
+pub use loot::LootEntry;
 mod network;
 mod noise;
 pub use noise::{HornState, Ready, Speaker, SpeakerState};
@@ -605,6 +607,7 @@ impl World<'_> {
                 ..VehiclePart::new(&mount.part, mount.offset, def.durability)
             });
         }
+        self.stock_reactors(&mut vehicle, fuel_pct);
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
         Ok(vehicle)
@@ -635,19 +638,24 @@ impl World<'_> {
     pub(in crate::world) fn replace_generated_vehicles(
         &mut self,
         edits: &std::collections::BTreeMap<u32, String>,
+        discard_cargo: bool,
     ) -> Result<()> {
         for &id in edits.keys() {
             let v = self.vehicle(id).context("missing generated vehicle")?;
             ensure!(
                 v.zone == self.active_zone()
                     && !self.vehicle_has_cables(id)
-                    && v.cargo.is_empty()
+                    && (discard_cargo || v.cargo.is_empty())
                     && !v.engine_on
                     && v.speed == 0
                     && self.boarded_vehicle().map(|v| v.id) != Some(id),
                 "vehicle has a driver, cargo or motion"
             );
-            self.vehicle_mut(id).parts.clear();
+            let v = self.vehicle_mut(id);
+            v.parts.clear();
+            v.cargo_parts.clear();
+            let old = std::mem::take(&mut v.cargo);
+            self.discard_cargo(&old);
         }
         for (&id, model) in edits {
             let v = self.vehicle(id).expect("checked");
