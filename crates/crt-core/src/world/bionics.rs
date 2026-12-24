@@ -593,10 +593,16 @@ impl<'a> World<'a> {
         }
     }
     pub(super) fn vision_bonus(&self) -> f32 {
-        self.installed_bionics()
+        let base = self
+            .installed_bionics()
             .filter(|(b, _)| b.night_vision > 0 && self.bionic_active(&b.id))
             .map(|(b, _)| f32::from(b.night_vision))
-            .fold(self.mutation_effects().night_vision_range, f32::max)
+            .fold(self.mutation_effects().night_vision_range, f32::max);
+        if self.mech_recon_vision() {
+            base.max(10.)
+        } else {
+            base
+        }
     }
     pub(super) fn implant_protect(&self, part: BodyPart, unit: &mut DamageUnit, percent: u16) {
         for (b, _) in self.installed_bionics() {

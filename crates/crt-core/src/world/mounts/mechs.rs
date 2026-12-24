@@ -313,6 +313,18 @@ impl<'a> World<'a> {
         !self.piloting_mech() || self.mech_charge().is_some_and(|charge| charge > 0)
     }
 
+    /// BN `MF_MECH_RECON_VISION`: piloting a powered recon mech grants night
+    /// vision range 10.0 and IR vision (`Character::night_vision_sight_range`,
+    /// `Character::recalc_sight_limits`).
+    pub(in crate::world) fn mech_recon_vision(&self) -> bool {
+        self.in_wave(crate::world::gates::LUA_MECH_VISION)
+            && self.piloting_mech()
+            && self.mount_powered()
+            && self
+                .ridden_animal()
+                .is_some_and(|m| m.has_monster_flag("MECH_RECON_VISION"))
+    }
+
     pub(in crate::world) fn mech_step_cost(&self) -> u32 {
         if self.running {
             3

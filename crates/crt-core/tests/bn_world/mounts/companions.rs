@@ -414,6 +414,57 @@ fn battery_exchange_preserves_the_chosen_cell_and_all_charge_bits() {
     assert_eq!(ids(&resume(&s, &w), CELL).len(), 2);
 }
 
+/// Piloting a powered `mon_mech_recon` (`MECH_RECON_VISION`) enables infrared
+/// warmth detection (revealing a warm creature) and night vision; losing power
+/// or dismounting removes it, while `mon_mech_combat` keeps default vision.
+#[test]
+fn recon_mech_grants_night_vision_and_ir_only_while_mounted_and_powered() {
+    let mut raw = pen(
+        "mon_mech_recon",
+        json!([{"typeid":CELL,"charges":100},{"typeid":CELL,"charges":0}]),
+    );
+    raw["player"]["worn"] = json!([{"typeid":"rucksack"}]);
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_senses(s.calendar()).unwrap();
+    let cells = ids(&w, CELL);
+
+    // Before mounting: no IR vision.
+    assert!(!w.infrared());
+
+    // Mount with powered cell: IR turns on.
+    w.change_mech_battery(East, MechAction::Insert(cells[0]))
+        .unwrap();
+    w.mount_animal(East).unwrap();
+    assert!(w.infrared());
+
+    // Dismount: IR turns off.
+    w.dismount_animal(West).unwrap();
+    assert!(!w.infrared());
+
+    // Swap in empty cell and remount: IR stays off without power.
+    w.change_mech_battery(East, MechAction::Remove).unwrap();
+    w.change_mech_battery(East, MechAction::Insert(cells[1]))
+        .unwrap();
+    w.mount_animal(East).unwrap();
+    assert!(!w.infrared());
+
+    // A non-recon mech with full power never grants IR vision.
+    let mut other_raw = pen("mon_mech_combat", json!([{"typeid":CELL,"charges":100}]));
+    other_raw["player"]["worn"] = json!([{"typeid":"rucksack"}]);
+    let other_s = native(other_raw).unwrap();
+    let mut other = game(&other_s);
+    other.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    other.enable_senses(other_s.calendar()).unwrap();
+    let other_cells = ids(&other, CELL);
+    other
+        .change_mech_battery(East, MechAction::Insert(other_cells[0]))
+        .unwrap();
+    other.mount_animal(East).unwrap();
+    assert!(!other.infrared());
+}
+
 /// A mech with a rider needs its battery, so the import cannot leave out one
 /// that a spell made. Load such a mech, wait past the end of the spell and take
 /// the battery out: it must still be there, as an ordinary item with its name.

@@ -146,16 +146,18 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Whether a trait, a bionic or a device shows warmth.
+    /// Whether a trait, a bionic, a device, or a powered recon mech shows warmth.
     pub fn infrared(&self) -> bool {
-        self.keen_senses()
-            && (self
-                .born_traits()
-                .any(|m| m.traits.special_vision.contains("INFRARED"))
-                || self
-                    .installed_bionics()
-                    .any(|(b, _)| b.infrared && self.bionic_active(&b.id))
-                || self.relic_infrared())
+        self.senses_enabled()
+            && (self.mech_recon_vision()
+                || (self.keen_senses()
+                    && (self
+                        .born_traits()
+                        .any(|m| m.traits.special_vision.contains("INFRARED"))
+                        || self
+                            .installed_bionics()
+                            .any(|(b, _)| b.infrared && self.bionic_active(&b.id))
+                        || self.relic_infrared())))
     }
 
     /// The warm creatures that only their warmth shows. They are not in view.
