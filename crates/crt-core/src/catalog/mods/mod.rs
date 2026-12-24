@@ -14,10 +14,14 @@ pub(crate) use lua::events::{
 pub(crate) use lua::events::{Calls, Reply, Stop};
 // For the packages that read what the hooks answered.
 #[cfg(feature = "lua")]
+pub(crate) use lua::events::MonsterRef;
+#[cfg(feature = "lua")]
 #[allow(unused_imports)]
 pub(crate) use lua::events::{Answer, Row};
 #[cfg(feature = "lua")]
-pub use lua::events::{LuaConversation, LuaMenu, RpgProgress, SkillDisplay};
+pub use lua::events::{
+    ExamineEntry, ExamineOutcome, LuaConversation, LuaMenu, RpgProgress, SkillDisplay,
+};
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
 pub use misfit::{BrokenFile, Misfit, MissingMod, ScriptsChanged};

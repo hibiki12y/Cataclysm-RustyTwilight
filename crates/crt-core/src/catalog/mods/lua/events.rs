@@ -25,6 +25,9 @@ pub(super) use item_use::{appearance, item_actions, Appearance};
 pub use rpg::RpgProgress;
 mod dialogue;
 pub use dialogue::{LuaConversation, LuaMenu};
+mod examine;
+pub(crate) use examine::MonsterRef;
+pub use examine::{ExamineEntry, ExamineOutcome};
 mod skills;
 mod storage;
 pub(super) use skills::prepare_ui;
@@ -119,10 +122,19 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::waiting("on_mission_end"),
     Hook::waiting("on_weather_changed"),
     // robot-menu-hooks
-    Hook::waiting("on_monster_get_examine_menu_entries"),
-    Hook::waiting("on_monster_examine_menu_entry"),
+    Hook::since(
+        "on_monster_get_examine_menu_entries",
+        crate::world::gates::ROBOT_MENU_HOOKS,
+    ),
+    Hook::since(
+        "on_monster_examine_menu_entry",
+        crate::world::gates::ROBOT_MENU_HOOKS,
+    ),
+    Hook::since(
+        "on_try_monster_interaction",
+        crate::world::gates::ROBOT_MENU_HOOKS,
+    ),
     // no package yet
-    Hook::waiting("on_try_monster_interaction"),
     Hook::waiting("on_make_mapgen_factory_list"),
 ];
 
