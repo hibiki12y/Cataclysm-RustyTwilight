@@ -556,10 +556,25 @@ fn field_assignment_in(
     s.replay("\"a.aeddvag").unwrap();
     let gate = s.mission.region_exit(Direction::East).unwrap();
     for _ in 0..96 {
-        if s.mission.world.player() == gate {
+        let here = s.mission.world.player();
+        if here == gate {
             break;
         }
         s.key('>').unwrap();
+        // A monster pulled beside the route stops the guide; fight it and go on.
+        if s.mission.world.player() == here {
+            if let Some(dir) = Direction::ALL.into_iter().find(|&d| {
+                here.neighbor(d).is_some_and(|p| {
+                    s.mission
+                        .world
+                        .monsters()
+                        .iter()
+                        .any(|m| m.hp > 0 && m.position == p)
+                })
+            }) {
+                s.key(crate::controls::step_key(dir)).unwrap();
+            }
+        }
     }
     s.key('d').unwrap();
     resume(&s)

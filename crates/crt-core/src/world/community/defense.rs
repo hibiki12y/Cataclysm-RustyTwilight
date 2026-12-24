@@ -128,6 +128,21 @@ impl World<'_> {
         self.in_wave(gates::NPC_DEFENSE) && self.combat_enabled()
     }
 
+    /// The dexterity that serves every blow and dodge of a resident.
+    pub(in crate::world) fn resident_dexterity(&self, id: u32) -> i32 {
+        let (Some(c), Some(npc)) = (self.community.as_ref(), self.npc(id)) else {
+            return 8;
+        };
+        let class = c.data.templates().get(&npc.template).map(|t| &t.class);
+        let Some(class) = class.and_then(|class| c.data.classes().get(class)) else {
+            return 8;
+        };
+        let seed = c.teacher_seed.unwrap_or(0);
+        class
+            .dexterity
+            .value(seed ^ DEXTERITY_SALT ^ u64::from(npc.id))
+    }
+
     /// The dodge of a resident at this moment.
     pub(in crate::world) fn resident_dodge(&self, id: u32) -> f32 {
         self.resident_agility(id, self.elapsed_moves)
@@ -140,18 +155,16 @@ impl World<'_> {
         let (Some(c), Some(npc)) = (self.community.as_ref(), self.npc(id)) else {
             return 0.0;
         };
-        let Some(class) = c
-            .data
+        if c.data
             .templates()
             .get(&npc.template)
             .and_then(|t| c.data.classes().get(&t.class))
-        else {
+            .is_none()
+        {
             return 0.0;
-        };
+        }
         let seed = c.teacher_seed.unwrap_or(0);
-        let dexterity = class
-            .dexterity
-            .value(seed ^ DEXTERITY_SALT ^ u64::from(npc.id));
+        let dexterity = self.resident_dexterity(id);
         // One level serves lessons and fights.
         let skill = c
             .skill_levels(npc, seed)

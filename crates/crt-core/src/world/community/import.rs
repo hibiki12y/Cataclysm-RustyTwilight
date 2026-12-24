@@ -179,6 +179,8 @@ impl World<'_> {
             if let Some(value) = saved.filter(|_| save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE)) {
                 class.dexterity = super::defense::Dexterity::Saved(value);
             }
+            let saved = state.and_then(|s| s.bravery);
+            class.bravery = saved.filter(|_| save.in_wave(crate::gates::NPC_COMBAT_THREAT));
             ensure!(
                 rules.classes.insert(key.clone(), class).is_none()
                     && rules.factions.contains_key(&row.faction),
@@ -304,6 +306,9 @@ pub(in crate::world) struct ResidentState {
     /// BN `dex_max`. Earlier imports have none and roll it from the class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dexterity: Option<u8>,
+    /// BN `personality.bravery`, a signed char.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bravery: Option<i8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,10 +439,11 @@ impl World<'_> {
             self.in_wave(gates::NPC_IMPORTED_BODY_IMPORT),
             "resident state needs a new game with its rules"
         );
-        match &state.profile {
-            Some(profile) => self.install_profile(id, profile.as_ref().clone()),
-            None => Ok(()),
+        if let Some(profile) = &state.profile {
+            self.install_profile(id, profile.as_ref().clone())?;
         }
+        self.import_resident_combat(id, state.flee_seconds, state.fire_seconds);
+        Ok(())
     }
 
     fn install_resident(&mut self, id: u32, state: &ResidentState) -> Result<()> {
@@ -493,6 +499,7 @@ impl World<'_> {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
         npc.features.bile = None;
+        npc.features.combat = None;
         npc.features.fetched = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
