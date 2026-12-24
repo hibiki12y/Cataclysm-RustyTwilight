@@ -482,6 +482,7 @@ impl<'a> World<'a> {
         self.validate_pet_training(restored)?;
         self.validate_mount_wait(restored)?;
         self.validate_allegiance(restored)?;
+        self.validate_struck(restored, now)?;
         self.validate_robot_ammo(restored)
     }
 }

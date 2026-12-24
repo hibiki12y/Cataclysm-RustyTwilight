@@ -1,6 +1,6 @@
 //! Show the exact physical trade row and faction balance before an action.
 
-mod orders;
+pub(crate) mod orders;
 pub(crate) mod topics;
 mod trade;
 
@@ -562,6 +562,23 @@ impl View {
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
         let mut notes = Vec::new();
+        if let Some(rest) = world.companion_rest(npc.id) {
+            match rest {
+                crt_core::community::RestView::Asleep => {
+                    notes.push((PALE, tr("잠듦", "Asleep").into()));
+                }
+                crt_core::community::RestView::Lying => {
+                    notes.push((PALE, tr("눕는 중", "Lying down").into()));
+                }
+                crt_core::community::RestView::Seeking(_) => {
+                    notes.push((PALE, tr("이동 중", "On the way").into()));
+                }
+            }
+        } else if let Some(place) = world.companion_place(npc.id) {
+            if npc.duty == Duty::Follow && npc.position != place {
+                notes.push((PALE, tr("이동 중", "On the way").into()));
+            }
+        }
         if npc.webbed > 0 {
             let note = format!(
                 "{} ×{}   {} -{}",
@@ -1660,6 +1677,15 @@ impl View {
         }
         let rep = world.reputation(&npc.faction).expect("known faction");
         let mut state = self.resident_state(world, npc, width);
+        if world.companion_rest(npc.id) == Some(crt_core::community::RestView::Asleep) {
+            state.push(self.paint(
+                AMBER,
+                tr(
+                    "자고 있다. 따라오라고 하거나 지키게 하면 깬다.",
+                    "Asleep. Follow or Guard wakes them.",
+                ),
+            ));
+        }
         if state.is_empty() {
             state.push(rule.clone());
         }

@@ -121,6 +121,24 @@ impl Survival {
     }
 }
 
+impl World<'_> {
+    /// Remove an item picked up by survival if present. Returns whether it was found there.
+    pub(super) fn take_survival_found(&mut self, id: u32, item: u64) -> bool {
+        let npc = self.npc_mut(id);
+        let Some(state) = &mut npc.features.survival else {
+            return false;
+        };
+        let Some(pos) = state.found.iter().position(|&x| x == item) else {
+            return false;
+        };
+        state.found.remove(pos);
+        if **state == Survival::default() {
+            npc.features.survival = None;
+        }
+        true
+    }
+}
+
 /// Something a resident did that a survivor who sees it is told. It is never
 /// saved.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1531,6 +1549,7 @@ impl<'a> World<'a> {
         rates.thirst *= if fed { 0.0 } else { 0.25 };
         let mut now = (start / TICK + 1) * TICK;
         while now <= self.elapsed_moves {
+            let asleep = self.companion_sleep_state(id);
             let state = &mut self.community.as_mut().expect("enabled").state;
             let n = &mut state.npcs[id as usize - 1];
             if n.hp == 0 {
@@ -1543,7 +1562,7 @@ impl<'a> World<'a> {
             .map_or((&mut n.food_kcal, &mut n.water), |camp| {
                 (&mut camp.food_kcal, &mut camp.water)
             });
-            let slept = n.needs.settle_tick(rates, food, water);
+            let slept = n.needs.settle_tick(rates, food, water, asleep);
             if fed {
                 n.needs.stored_kcal = n.needs.healthy_kcal;
                 n.needs.stomach_kcal = 0;
@@ -1559,6 +1578,7 @@ impl<'a> World<'a> {
             if !self.npc(id).expect("resident").alive() {
                 return;
             }
+            self.companion_sleep_tick(id, now);
             if now % DAY == 0 {
                 self.minimum_healing(id);
             }

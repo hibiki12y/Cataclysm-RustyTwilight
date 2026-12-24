@@ -197,6 +197,26 @@ impl World<'_> {
         Some(batch.damage)
     }
 
+    pub(in crate::world) fn item_damage(&self, id: u64) -> u32 {
+        self.items.batch(id).map_or(0, |(_, b)| b.damage)
+    }
+
+    pub(in crate::world) fn mouth_encumbrance(&self) -> u32 {
+        self.worn_armor_ids()
+            .filter_map(|id| {
+                let kind = self.items.batches.get(&id)?.kind;
+                let armor = self.armor_instance_stats(id)?;
+                (armor.covers_mouth() || self.respirator(kind).is_some()).then(|| {
+                    if armor.is_split() {
+                        armor.encumbrance_mouth()
+                    } else {
+                        u32::from(armor.encumbrance)
+                    }
+                })
+            })
+            .sum()
+    }
+
     pub(in crate::world) fn set_armor_damage(&mut self, id: u64, damage: u32) {
         debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
         #[cfg(feature = "lua")]
@@ -439,6 +459,10 @@ impl World<'_> {
     /// displace both items, which must fit into the remaining pockets together.
     fn overlaps(&self, old_id: u64, new: Item, stats: ArmorStats) -> bool {
         let old = self.items.batches[&old_id].kind;
+        self.garments_clash(old, new, stats)
+    }
+
+    pub(in crate::world) fn garments_clash(&self, old: Item, new: Item, stats: ArmorStats) -> bool {
         let data = self.map.catalog();
         if self.filter_gear
             && data.gas_mask_filter(old).is_some()
@@ -518,7 +542,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn wearing(&self, id: u64, stats: ArmorStats) -> Worn {
+    pub(in crate::world) fn wearing(&self, id: u64, stats: ArmorStats) -> Worn {
         let mut worn = self.items.worn.clone();
         if stats.is_shield() {
             if let Some(old) = worn.shield_id() {

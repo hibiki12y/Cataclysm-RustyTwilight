@@ -939,6 +939,7 @@ impl World<'_> {
             Target::Player | Target::Vehicle { .. } => return None,
         };
         let index = self.monster_index(slot)?;
+        self.mark_struck(index);
         let actor = &self.zombies[index];
         let mut report = AttackReport {
             technique: None,

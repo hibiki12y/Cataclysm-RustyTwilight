@@ -6,6 +6,8 @@ use super::*;
 pub(crate) const PANELS: &[&PanelDef] = &[
     // One entry on each line.
     &community::TALK,
+    &community::orders::ORDERS,
+    &community::orders::GEAR,
     &uses::PANEL,
     &unfinished::PANEL,
     &console::PANEL,

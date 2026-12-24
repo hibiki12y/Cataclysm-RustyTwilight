@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{suffer::stream, NativeModifier, Needs, World, MOVES_PER_TURN};
 use crate::{fingerprint::Fingerprint, BodyPart, FieldKind, MonsterAttitude, Point, ThermalPart};
 
-mod spot;
+pub(in crate::world) mod spot;
 pub use spot::Comfort;
 use spot::Sleeper;
 pub(in crate::world) use spot::{between, lifted, one_in};

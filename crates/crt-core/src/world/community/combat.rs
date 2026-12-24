@@ -586,26 +586,81 @@ impl World<'_> {
         })
     }
 
+    pub(super) fn resident_in_danger(&self, id: u32, now: u64) -> bool {
+        self.npc(id)
+            .and_then(|n| n.features.combat.as_ref())
+            .is_some_and(|c| c.danger > 0 || c.run_until.is_some_and(|until| until > now))
+    }
+
+    pub(super) fn resident_weapon_value_of(&self, id: u32, kind: Item, damage: u32) -> f64 {
+        let fighter = self.fighter(id);
+        let level = self
+            .weapon_durability(kind)
+            .map_or(0, |d| crate::catalog::damage_level(damage, d.max_damage));
+        let held = Some((kind, level));
+        self.weapon_value(&fighter, held, false)
+    }
+
+    pub(super) fn resident_unarmed_value(&self, id: u32) -> f64 {
+        let fighter = self.fighter(id);
+        self.weapon_value(&fighter, None, true)
+    }
+
+    pub(super) fn set_resident_grip(
+        &mut self,
+        id: u32,
+        item: Option<u64>,
+        clear_weighed: bool,
+        debt: u32,
+    ) {
+        let state = self
+            .npc_mut(id)
+            .features
+            .combat
+            .get_or_insert_with(Default::default);
+        state.grip = Some(item.map_or(Grip::Fists, Grip::Item));
+        if clear_weighed {
+            state.weighed = None;
+        }
+        if debt > 0 {
+            state.debt = state.debt.saturating_add(debt).min(MAX_DEBT);
+        }
+    }
+
+    pub(super) fn regrip_gear(npc: &super::Npc, gear: &mut super::NpcGear) {
+        if let Some(grip) = npc.features.combat.as_ref().and_then(|c| c.grip) {
+            weapons::regrip(gear, grip.held());
+        }
+    }
+
     fn is_resident_ally(npc: &super::Npc) -> bool {
         !npc.hostile && npc.duty != Duty::Guard
+    }
+
+    fn is_resident_ally_of(&self, npc: &super::Npc) -> bool {
+        if self.orders_enabled() {
+            !npc.hostile && (npc.duty != Duty::Guard || self.obeys(npc))
+        } else {
+            Self::is_resident_ally(npc)
+        }
     }
 
     /// Residents of this floor whose faction watches this one's back.
     fn friends_of(&self, id: u32) -> Vec<(u32, Point)> {
         let c = self.community.as_ref().expect("enabled");
-        fn side(n: &super::Npc) -> &str {
-            if World::is_resident_ally(n) {
+        fn side<'a>(w: &World<'_>, n: &'a super::Npc) -> &'a str {
+            if w.is_resident_ally_of(n) {
                 "your_followers"
             } else {
                 n.faction.as_str()
             }
         }
-        let mine = side(self.npc(id).expect("registered NPC"));
+        let mine = side(self, self.npc(id).expect("registered NPC"));
         let guards = c.data.factions().get(mine).map(|f| &f.guards);
         let zone = self.active_zone();
         self.npcs()
             .filter(|n| {
-                let theirs = side(n);
+                let theirs = side(self, n);
                 n.id != id
                     && n.alive()
                     && n.zone == zone
@@ -618,6 +673,9 @@ impl World<'_> {
 
     fn follow_distance(&self, id: u32, follows: bool) -> u16 {
         let npc = self.npc(id).expect("registered NPC");
+        if self.orders_enabled() {
+            return self.follow_distance_of(npc);
+        }
         let stairs = self.map.at(self.player).is_some_and(|c| {
             c.terrain.flags.contains("GOES_UP") || c.terrain.flags.contains("GOES_DOWN")
         });
@@ -640,7 +698,7 @@ impl World<'_> {
         let at = npc.position;
         let hostile = npc.hostile;
         let follows = npc.duty == Duty::Follow;
-        let ally = Self::is_resident_ally(npc);
+        let ally = self.is_resident_ally_of(npc);
         let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
         let mut state = npc.features.combat.clone().unwrap_or_default();
         state.run_until = state.run_until.filter(|&until| until > now);
@@ -727,8 +785,7 @@ impl World<'_> {
                                 || self.distance_to(z.position, player) <= near
                         }
                         Engagement::Weak => f64::from(z.hp) <= value,
-                        // No record says which monster the survivor hit.
-                        Engagement::Hit => false,
+                        Engagement::Hit => self.orders_enabled() && z.timers.struck_until > now,
                         Engagement::NoMove | Engagement::FreeFire => distance <= range,
                         Engagement::All => true,
                     };
@@ -871,7 +928,7 @@ impl World<'_> {
         }
         let npc = self.npc(id).expect("registered NPC");
         let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
-        let engagement = if Self::is_resident_ally(npc) {
+        let engagement = if self.is_resident_ally_of(npc) {
             npc.rules().engagement
         } else {
             Engagement::All

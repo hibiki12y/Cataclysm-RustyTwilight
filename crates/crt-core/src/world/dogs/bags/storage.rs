@@ -44,13 +44,17 @@ impl World<'_> {
         })
     }
 
-    pub(super) fn pet_supply(&self, it: ItemInstance) -> bool {
+    pub(in crate::world) fn can_hand_over(&self, it: ItemInstance) -> bool {
         self.item_definition(it.kind).is_some_and(|def| {
             !(def.flags.contains("NO_DROP") || it.equipped && def.flags.contains("NO_UNWIELD"))
         }) && !self.holds_animal(it.id)
             && !self.fuse_burning(it.id)
             && (!self.vehicle_assembly_enabled()
                 || self.item_id(it.kind) != "generic_folded_vehicle")
+    }
+
+    pub(super) fn pet_supply(&self, it: ItemInstance) -> bool {
+        self.can_hand_over(it)
     }
 
     pub(super) fn pet_transfer_cost(&self, it: ItemInstance) -> Option<u32> {

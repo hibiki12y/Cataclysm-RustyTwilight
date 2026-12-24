@@ -273,6 +273,10 @@ impl Needs {
         self.rolls.below(n) == 0
     }
 
+    pub(super) fn below_roll(&mut self, n: u64) -> u64 {
+        self.rolls.below(n)
+    }
+
     /// `x_in_y` with a chance in millionths.
     pub(super) fn chance(&mut self, ppm: u32) -> bool {
         self.rolls.below(1_000_000) < u64::from(ppm)
@@ -300,14 +304,16 @@ impl Needs {
         }
     }
 
-    /// Returns whether the tick was sleep.
+    /// Returns whether the tick was sleep. `asleep: None` uses the old
+    /// implicit rule (`fatigue >= 192`).
     pub(super) fn settle_tick(
         &mut self,
         rates: NeedsRates,
         food: &mut u32,
         water: &mut u32,
+        asleep: Option<bool>,
     ) -> bool {
-        let slept = self.fatigue >= 192;
+        let slept = asleep.unwrap_or(self.fatigue >= 192);
         self.sleeping = slept;
         if self.hunger >= 250 {
             let meal = (*food).min(self.hunger as u32).min(500);
