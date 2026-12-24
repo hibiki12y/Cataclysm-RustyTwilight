@@ -13,7 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{features::subsystem::Subsystem, World};
+use super::{
+    features::subsystem::Subsystem,
+    lifecycle::{BirthCause, Newborn, Side},
+    World,
+};
 use crate::{
     gates,
     work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker},
@@ -58,8 +62,20 @@ impl Subsystem for Devices {
             for (&index, state) in cells {
                 state.validate(world)?;
                 if zone == world.active_zone() {
-                    let size = u32::from(world.map().width()) * u32::from(world.map().height());
+                    let width = u32::from(world.map().width());
+                    let height = u32::from(world.map().height());
+                    let size = width * height;
                     ensure!(index < size, "smelter cell {index} out of bounds in {zone}");
+                    let at = Point {
+                        x: (index % width) as u16,
+                        y: (index / width) as u16,
+                    };
+                    ensure!(
+                        world.furniture_is(at, smelter::FURN_FULL),
+                        "active smelter at ({}, {}) missing filled furniture",
+                        at.x,
+                        at.y
+                    );
                 }
             }
         }
@@ -177,6 +193,28 @@ pub(super) fn square(order: &Order) -> Result<Point, Words> {
     }
 }
 
+pub(super) fn in_reach(world: &World<'_>, at: Point) -> Result<(), Words> {
+    if world.player.x.abs_diff(at.x) <= 1 && world.player.y.abs_diff(at.y) <= 1 {
+        Ok(())
+    } else {
+        Err(Words::new(
+            "장치가 너무 멉니다.",
+            "That device is out of reach.",
+        ))
+    }
+}
+
+/// A `mon_signal_maw` released when opening `digital_corrupted_file`.
+pub(in crate::world) static CORRUPTED_FILE_SPAWN: BirthCause = BirthCause {
+    name: "corrupted_file",
+    wave: gates::LUA_CORE_DEVICES,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none() && birth.side == Side::Wild && birth.kind == SIGNAL_MAW_ID
+    },
+    shape: |_, _| {},
+};
+
 fn corrupted_item(world: &World<'_>, order: &Order) -> Result<u64, Words> {
     let Target::Item(id) = order.target else {
         return Err(Words::new("파일을 찾을 수 없습니다.", "The file is gone."));
@@ -285,7 +323,13 @@ pub(in crate::world) const OPEN_CORRUPTED: Job = Job {
         };
         let mut spawned = false;
         for pos in nearby_spawn_tiles(world.player) {
-            if world.spawn_monster(pos, SIGNAL_MAW_ID).is_ok() {
+            let young = Newborn {
+                kind: SIGNAL_MAW_ID,
+                maker: None,
+                side: Side::Wild,
+                position: pos,
+            };
+            if world.give_birth(&CORRUPTED_FILE_SPAWN, young).is_ok() {
                 spawned = true;
                 break;
             }
@@ -299,6 +343,7 @@ pub(in crate::world) const OPEN_CORRUPTED: Job = Job {
                 next: None,
             });
         }
+        world.isolate_item(id);
         world.devices_mut().spent_files.insert(id);
         Ok(Finish {
             said: vec![Words::new(
@@ -332,6 +377,7 @@ mod tests {
         let mut world = World::new(Map::from_cells(data, 3, 3, cells), HOME).unwrap();
         world.enable_wave(Wave::CURRENT).unwrap();
         world.enable_settlement(Calendar::default()).unwrap();
+        world.enable_lifecycle(42).unwrap();
         world
     }
 
@@ -487,5 +533,174 @@ mod tests {
         assert!(world
             .start_work(OPEN_CORRUPTED.id, order, CORRUPTED_FILE_MOVES)
             .is_err());
+    }
+
+    fn restored(initial: World<'static>, from: &World<'_>) -> World<'static> {
+        let mut copy = initial;
+        copy.restore_snapshot(&from.snapshot().expect("snapshot"), |_| {
+            anyhow::bail!("no other zones")
+        })
+        .expect("restore snapshot");
+        copy
+    }
+
+    /// Checks: active smelter survives snapshot/restore and finishes cleanly
+    /// after restore. Why: ensures `features.devices` round-trips through saves.
+    #[test]
+    fn smelter_snapshot_round_trip() {
+        let make = || {
+            let mut w = yard(Some(smelter::FURN_EMPTY));
+            w.place_item_by_id(BENCH, "iron_ore", 1).unwrap();
+            place_charges(&mut w, BENCH, "charcoal", 16);
+            w
+        };
+        let mut world = make();
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(BENCH),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        };
+        world
+            .start_work(smelter::SMELT_START.id, order.clone(), 100)
+            .expect("start smelting");
+        let mut copy = restored(make(), &world);
+        assert!(copy.furniture_is(BENCH, smelter::FURN_FULL));
+        copy.elapsed_moves += smelter::SMELT_DURATION;
+        copy.start_work(smelter::SMELT_CHECK.id, order, 100)
+            .expect("retrieve after restore");
+        assert!(copy.furniture_is(BENCH, smelter::FURN_EMPTY));
+        assert_eq!(copy.available_device_material("steel_lump"), 1);
+        assert!(copy.features.devices.is_none());
+    }
+
+    /// Checks: CVD diamond coating persists across snapshot/restore and cannot
+    /// be applied a second time after restore.
+    #[test]
+    fn cvd_coating_snapshot_round_trip() {
+        let data = crate::catalog::checkout::data();
+        let make = || {
+            let mut w = yard(Some(cvd::FURN_CVD));
+            let knife_id = w.place_single_by_id(BENCH, "knife_combat").unwrap();
+            let kind = w.instance(knife_id).unwrap().kind;
+            let vol = data.definition_for_item(kind).unwrap().volume_ml;
+            let batches = cvd::batches_for_volume(vol);
+            place_charges(&mut w, BENCH, "plasma", (batches * 5) as u16);
+            place_charges(&mut w, BENCH, "charcoal", (batches * 25) as u16);
+            (w, knife_id, batches)
+        };
+        let (mut world, knife_id, batches) = make();
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(BENCH),
+            pick: knife_id.to_string(),
+            tool: None,
+            answer: Answer::None,
+        };
+        world
+            .start_work(
+                cvd::COAT.id,
+                order.clone(),
+                batches * cvd::TIME_PER_BATCH_MOVES,
+            )
+            .expect("coat blade");
+        let mut copy = restored(make().0, &world);
+        assert!(copy.is_diamond_coated(knife_id));
+        assert!(copy.start_work(cvd::COAT.id, order, 100).is_err());
+    }
+
+    /// Checks: `OPEN_CORRUPTED` uses `BirthCause` so the spawned
+    /// `mon_signal_maw` and `spent_files` survive snapshot/restore cleanly.
+    #[test]
+    fn corrupted_file_snapshot_round_trip() {
+        let make = || {
+            let mut w = yard(None);
+            let file_id = w.place_single_by_id(BENCH, CORRUPTED_FILE_ID).unwrap();
+            (w, file_id)
+        };
+        let (mut world, file_id) = make();
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Item(file_id),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        };
+        world
+            .start_work(OPEN_CORRUPTED.id, order.clone(), CORRUPTED_FILE_MOVES)
+            .expect("open file");
+        let mut copy = restored(make().0, &world);
+        assert!(copy.is_corrupted_file_spent(file_id));
+        assert!(copy
+            .zombies
+            .iter()
+            .any(|m| m.definition.is_some_and(|d| d.id == SIGNAL_MAW_ID)));
+        assert!(copy
+            .start_work(OPEN_CORRUPTED.id, order, CORRUPTED_FILE_MOVES)
+            .is_err());
+    }
+
+    /// Checks: smelter and CVD jobs reject out-of-reach targets and are
+    /// rejected on waves before `gates::LUA_CORE_DEVICES` (e.g. `0.209.0`).
+    #[test]
+    fn out_of_reach_and_legacy_wave_rejected() {
+        let data = crate::catalog::checkout::data();
+        let cell = Cell {
+            terrain: data.terrain("t_dirt").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![cell; 25];
+        let far = Point { x: 4, y: 4 };
+        cells[4 * 5 + 4].furniture = Some(data.furniture(smelter::FURN_EMPTY).unwrap());
+        cells[0].furniture = Some(data.furniture(cvd::FURN_CVD).unwrap());
+        let mut world = World::new(Map::from_cells(data, 5, 5, cells), HOME).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_settlement(Calendar::default()).unwrap();
+
+        let far_order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(far),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        };
+        assert!(world
+            .start_work(smelter::SMELT_START.id, far_order, 100)
+            .is_err());
+
+        let knife_id = world.place_single_by_id(BENCH, "knife_combat").unwrap();
+        let cvd_far = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(Point { x: 0, y: 0 }),
+            pick: knife_id.to_string(),
+            tool: None,
+            answer: Answer::None,
+        };
+        assert!(world.start_work(cvd::COAT.id, cvd_far, 100).is_err());
+
+        // Older wave before LUA_CORE_DEVICES rejects device jobs.
+        let cell = Cell {
+            terrain: data.terrain("t_dirt").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![cell; 9];
+        cells[5].furniture = Some(data.furniture(smelter::FURN_EMPTY).unwrap());
+        let mut legacy = World::new(Map::from_cells(data, 3, 3, cells), HOME).unwrap();
+        legacy
+            .enable_wave(Wave::of_release("0.209.0").unwrap())
+            .unwrap();
+        legacy.enable_settlement(Calendar::default()).unwrap();
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(BENCH),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        };
+        assert!(legacy
+            .start_work(smelter::SMELT_START.id, order, 100)
+            .is_err());
+        assert!(legacy.features.devices.is_none());
     }
 }

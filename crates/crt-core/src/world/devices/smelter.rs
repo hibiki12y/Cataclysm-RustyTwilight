@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{on_foot, square};
+use super::{in_reach, on_foot, square};
 use crate::{
     gates,
     work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker},
@@ -81,6 +81,7 @@ fn ores_at(world: &World<'_>, at: Point) -> (Vec<u64>, BTreeMap<String, u32>, u3
 fn plan_start(world: &World<'_>, order: &Order) -> Result<(Point, u32), Words> {
     on_foot(world)?;
     let at = square(order)?;
+    in_reach(world, at)?;
     if !world.furniture_is(at, FURN_EMPTY) {
         return Err(Words::new(
             "빈 제련로가 아닙니다.",
@@ -206,6 +207,7 @@ pub(in crate::world) const SMELT_CHECK: Job = Job {
     plan: |world, order| {
         on_foot(world)?;
         let at = square(order)?;
+        in_reach(world, at)?;
         if !world.furniture_is(at, FURN_FULL) {
             return Err(Words::new(
                 "가동 중인 제련로가 아닙니다.",
@@ -220,6 +222,7 @@ pub(in crate::world) const SMELT_CHECK: Job = Job {
     ready: |world, work| {
         on_foot(world)?;
         let at = square(&work.order)?;
+        in_reach(world, at)?;
         if !world.furniture_is(at, FURN_FULL) {
             return Err(Words::new(
                 "가동 중인 제련로가 아닙니다.",
@@ -250,6 +253,12 @@ pub(in crate::world) const SMELT_CHECK: Job = Job {
                 });
             }
         };
+        if let Err(words) = in_reach(world, at) {
+            return Ok(Finish {
+                said: vec![words],
+                next: None,
+            });
+        }
         if !world.furniture_is(at, FURN_FULL) {
             return Ok(Finish {
                 said: vec![Words::new(

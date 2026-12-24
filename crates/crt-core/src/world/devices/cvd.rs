@@ -3,7 +3,7 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{on_foot, square};
+use super::{in_reach, on_foot, square};
 use crate::{
     gates,
     work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker},
@@ -68,6 +68,7 @@ struct CoatPlan {
 fn plan_coat(world: &World<'_>, order: &Order) -> Result<CoatPlan, Words> {
     on_foot(world)?;
     let at = square(order)?;
+    in_reach(world, at)?;
     if !world.furniture_is(at, FURN_CVD) {
         return Err(Words::new(
             "CVD 장치가 아닙니다.",
@@ -187,6 +188,7 @@ pub(in crate::world) const COAT: Job = Job {
         };
         world.consume_device_material(plan.gas.0, plan.gas.1);
         world.consume_device_material(plan.carbon.0, plan.carbon.1);
+        world.isolate_item(plan.item_id);
         world.devices_mut().coated.insert(plan.item_id);
         let name = world
             .instance(plan.item_id)
