@@ -175,6 +175,7 @@ impl Nearby {
             })
             .then_some(p)
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn read_actors(
         &mut self,
         floors: &mut [Nearby],
