@@ -147,7 +147,6 @@ fn all_22_deploy_furn_items_place_their_furniture() {
 #[test]
 fn all_15_deployed_furniture_fold_back_to_their_item() {
     for &(furn_id, item_id) in FOLDABLE_FURNITURE {
-        let row = "...";
         let spec: MapSpec = serde_json::from_value(json!({
             "rows": ["...", "..f", "..."],
             "fill_ter": "t_dirt",
@@ -348,4 +347,48 @@ fn deployed_furniture_survives_save_reload_and_zone_travel() {
             .map(|f| f.id.as_str()),
         Some("f_tourist_table")
     );
+}
+
+/// Deploying a wielded `camp_chair` or `tent_kit` clears `weapon_instance()`
+/// and leaves a snapshot that restores cleanly without dangling ids.
+#[test]
+fn deploying_wielded_item_clears_weapon_and_restores() {
+    let mut w = flat_world(12, 12, "t_dirt", HERE);
+    let chair = give(&mut w, "camp_chair");
+    w.wield_starting_item(chair).unwrap();
+    assert_eq!(w.weapon_instance(), Some(chair));
+    w.deploy_furniture(chair, BESIDE).unwrap();
+    assert_eq!(w.weapon_instance(), None);
+    let snap = w.snapshot().unwrap();
+    let mut restored = flat_world(12, 12, "t_dirt", HERE);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.weapon_instance(), None);
+
+    let mut w2 = flat_world(12, 12, "t_dirt", HERE);
+    let kit = give(&mut w2, "tent_kit");
+    w2.deploy_tent(kit, Direction::East).unwrap();
+    assert!(w2.instance(kit).is_none());
+    let snap2 = w2.snapshot().unwrap();
+    let mut restored2 = flat_world(12, 12, "t_dirt", HERE);
+    restored2
+        .restore_snapshot(&snap2, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored2.weapon_instance(), None);
+}
+
+/// Deploying a non-empty `box_large` is refused without deleting the box or
+/// any nested item inside it.
+#[test]
+fn deploying_non_empty_container_is_refused() {
+    let mut w = flat_world(9, 9, "t_dirt", HERE);
+    let box_id = give(&mut w, "box_large");
+    let rock = give(&mut w, "rock");
+    w.put_in(rock, box_id).unwrap();
+    assert!(w.holds_items(box_id));
+    assert!(w.deploy_furniture(box_id, BESIDE).is_err());
+    assert!(w.instance(box_id).is_some());
+    assert!(w.holds_items(box_id));
+    assert!(w.map().at(BESIDE).and_then(|c| c.furniture).is_none());
 }

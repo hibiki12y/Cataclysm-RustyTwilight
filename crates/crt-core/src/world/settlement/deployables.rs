@@ -288,6 +288,10 @@ impl World<'_> {
         ensure!(self.hp > 0 && !self.is_riding(), "cannot deploy now");
         let it = self.instance(id).context("missing deployable item")?;
         ensure!(it.position.is_none(), "pick the item up first");
+        ensure!(
+            !self.holds_items(id) && self.contents(id).is_none(),
+            "empty the item first"
+        );
         let furn_id = self
             .uses_of(it.kind)
             .and_then(|uses| {
@@ -322,7 +326,7 @@ impl World<'_> {
         let mut cell = cell;
         cell.furniture = Some(furn);
         next.edit_site(at, cell);
-        next.items.consume_one(id);
+        next.dismiss_item(id);
         let cost = next.elapsed_cost(DEPLOY_FURN_MOVES);
         next.work(cost)?;
         *self = next;
@@ -338,6 +342,10 @@ impl World<'_> {
         ensure!(self.hp > 0 && !self.is_riding(), "cannot deploy now");
         let it = self.instance(id).context("missing tent kit")?;
         ensure!(it.position.is_none(), "pick the item up first");
+        ensure!(
+            !self.holds_items(id) && self.contents(id).is_none(),
+            "empty the item first"
+        );
         let rule = self
             .uses_of(it.kind)
             .and_then(|uses| {
@@ -413,7 +421,7 @@ impl World<'_> {
             });
             next.edit_site(dest, cell);
         }
-        next.items.consume_one(id);
+        next.dismiss_item(id);
         next.reset_aim();
         next.invalidate_visibility();
         next.observe();

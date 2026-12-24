@@ -404,7 +404,7 @@ impl Items {
 
     /// Remove one unit from a batch. Isolate a specific physical
     /// object first if the caller needs to preserve the other ids.
-    pub(in crate::world) fn consume_one(&mut self, first: u64) {
+    fn consume_one(&mut self, first: u64) {
         let batch = self.batches.get_mut(&first).expect("live batch");
         let quantities = self.quantities.get_mut(&batch.kind).expect("live item");
         quantities.total -= 1;
