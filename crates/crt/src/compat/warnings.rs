@@ -40,6 +40,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Some mutation names are retained without all their effects.", "일부 변이는 이름만 남고 효과가 모두 나타나지는 않습니다."),
     ("Active mutation timers were reset.", "켜진 변이의 타이머를 초기화했습니다."),
     ("The bionic module {} is not supported and was omitted.", "지원하지 않는 생체 모듈은 제외했습니다: {}."),
+    ("The bionic module {} does not fit into the body slots and was omitted.", "신체 슬롯이 부족해 제외한 생체 모듈: {}."),
     ("The active mutation {} cannot be continued and was switched off.", "이어 갈 수 없어 끈 변이: {}."),
     ("Unsupported bionic modules were omitted.", "지원하지 않는 생체 모듈은 제외했습니다."),
     ("Some bionic activation or ammunition states were reset.", "일부 생체 모듈의 작동 상태나 장전 상태를 초기화했습니다."),
