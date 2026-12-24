@@ -49,6 +49,8 @@ pub(super) enum Effect {
     Credit(Vec<(Factor, i32)>),
     Equipment,
     Accept,
+    /// Give and accept a mission of another chain.
+    Add(String),
     Report,
     Clear,
     Reward,
@@ -129,6 +131,7 @@ impl Effect {
             (_, "lose_effect") => Self::Cure(who, word()?),
             (Who::Resident, "add_trait") => Self::Learn(word()?),
             (Who::Resident, "first_topic") => Self::FirstNamed(word()?),
+            (Who::Resident, "add_mission") => Self::Add(word()?),
             (Who::Player, "buy_item") => Self::Buy {
                 item: word()?,
                 count: u16::try_from(count()).ok()?,
@@ -172,7 +175,13 @@ impl Effect {
     fn booked(&self) -> bool {
         matches!(
             self,
-            Self::Accept | Self::Clear | Self::Reward | Self::Fail | Self::Follow | Self::Guard
+            Self::Accept
+                | Self::Add(_)
+                | Self::Clear
+                | Self::Reward
+                | Self::Fail
+                | Self::Follow
+                | Self::Guard
         )
     }
 
@@ -238,6 +247,7 @@ impl World<'_> {
         }
         let mut wallet = npc.balance();
         out.effects.iter().find_map(|effect| match effect {
+            Effect::Add(mission) => self.gift_lock(id, mission),
             Effect::Set(_, key, _) | Effect::Forget(_, key) | Effect::Adjust(_, key, _)
                 if topics.keeps(key) =>
             {
@@ -514,6 +524,7 @@ impl World<'_> {
                 self.pay_gifts(&[gift], report)?;
             }
             Effect::Accept => self.for_mission(id, NpcAction::Accept, report)?,
+            Effect::Add(mission) => self.give_mission(id, mission, report)?,
             Effect::Report => {
                 let ready = self.scene(id).is_some_and(|s| s.ready());
                 ensure!(ready, "the mission is not complete");
