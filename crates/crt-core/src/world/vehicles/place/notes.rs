@@ -133,6 +133,10 @@ impl World<'_> {
                     let health = (u32::from(part.hp) * u32::from(request.wear) / 100).max(1);
                     v.set_health(i, durability, health);
                 }
+                if request.status != 0 && self.in_wave(crate::world::gates::ITEMS_ENGINE_FAULTS) {
+                    let stream = seed ^ FAULT_STREAM ^ ((number as u64) << 32) ^ index as u64;
+                    v.add_engine_faults(false, &data, items, &mut Random(stream));
+                }
                 if self.generators_enabled() {
                     let stream = seed ^ REACTOR_STREAM ^ ((number as u64) << 32) ^ index as u64;
                     let fuel = i32::from(request.fuel);
