@@ -28,7 +28,7 @@ struct Stored {
 
 /// Litres of water charges; a charge is a quarter litre.
 fn litres(charges: u32) -> String {
-    let tenths = (u64::from(charges) * 5 + 1) / 2;
+    let tenths = (u64::from(charges) * 5).div_ceil(2);
     match tenths % 10 {
         0 => format!("{}", tenths / 10),
         rest => format!("{}.{rest}", tenths / 10),
@@ -92,8 +92,8 @@ impl World<'_> {
         let stored = self.network_water(omt);
         let (need, clean, regular) = (litres(needed), litres(stored.clean), litres(stored.regular));
         Words::new(
-            &format!("물 {need}L 필요. 깨끗한 물 {clean}L, 물 {regular}L."),
-            &format!("Need {need} L: {clean} L clean, {regular} L regular."),
+            format!("물 {need}L 필요. 깨끗한 물 {clean}L, 물 {regular}L."),
+            format!("Need {need} L: {clean} L clean, {regular} L regular."),
         )
     }
 
