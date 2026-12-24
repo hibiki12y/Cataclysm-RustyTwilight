@@ -1271,6 +1271,34 @@ fn a_monster_without_birth_clock_or_time_limit_loads() {
     assert_eq!(tactical(&files.load().unwrap()).monsters().len(), 1);
 }
 
+/// BN dates an animal long before the import, so its next young can be due at
+/// once. A save made after that date is known must open again.
+#[test]
+fn an_imported_birth_date_survives_a_save() {
+    let files = Files::new();
+    actors(
+        &files,
+        json!([{
+            "typeid":"mon_chicken","pos_abs":[-6,-6,0],"hp":8,
+            "reproduces":true,"baby_timer":1
+        }]),
+    );
+    let save = files.load().unwrap();
+    let mut w = tactical(&save);
+    w.advance_time(100).unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    let dates = &saved["features"]["breeding"]["next"];
+    assert!(dates.as_object().is_some_and(|d| !d.is_empty()), "{dates}");
+    let mut copy = tactical(&save);
+    copy.restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        saved
+    );
+}
+
 /// BN saves the mods that are sewn into a garment as tags of the item. They
 /// must reach the new world and its save, or the garment loses protection.
 #[test]

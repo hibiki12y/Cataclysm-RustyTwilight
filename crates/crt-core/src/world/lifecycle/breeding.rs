@@ -385,6 +385,7 @@ impl Subsystem for State {
         let now = world.elapsed_moves;
         let midnight = calendar.seconds(now) / DAY_SECONDS * DAY_SECONDS;
         let scaling = world.breeding_scaling();
+        let (_, longest) = world.breeding_intervals();
         let seed = world.lifecycle.as_ref().map_or(0, |l| l.seed);
         let mut state = world.features.breeding.take().unwrap_or_else(|| {
             Box::new(State {
@@ -417,7 +418,7 @@ impl Subsystem for State {
             let dates = state.next.entry(parent.home.clone()).or_default();
             let next = *dates.entry(parent.original).or_insert_with(|| {
                 if let Some(due) = imported_due {
-                    return due;
+                    return due.min(now.saturating_add(longest));
                 }
                 let from = if parent.grown { now } else { parent.born };
                 from.saturating_add(interval)
@@ -463,6 +464,22 @@ impl Subsystem for State {
         );
         let (shortest, longest) = world.breeding_intervals();
         let latest = world.elapsed_moves.saturating_add(longest);
+        // BN dated the creatures of an imported map long before the import.
+        let parked = world.zones.parked.values().flat_map(|z| &z.monsters);
+        let dated = world.in_wave(gates::B_MONSTER_ECOLOGY)
+            && world.zombies.iter().chain(parked).any(|m| {
+                let native = m.native.as_ref();
+                native
+                    .and_then(|n| n.ecology.as_ref()?.baby_due_moves())
+                    .is_some()
+            });
+        let first = |slot: usize| {
+            if dated && slot < super::SlotRange::Births.start() {
+                0
+            } else {
+                shortest
+            }
+        };
         for (home, dates) in &self.next {
             let population = life
                 .zones
@@ -474,7 +491,7 @@ impl Subsystem for State {
                     slot < super::SlotRange::Summons.start()
                         && (super::SlotRange::of(slot) != super::SlotRange::Births
                             || slot - births < population.births.len())
-                        && (shortest..=latest).contains(&next)
+                        && (first(slot)..=latest).contains(&next)
                 }),
                 "impossible date of offspring"
             );
@@ -500,7 +517,7 @@ impl Subsystem for State {
                     self.next
                         .get(home)
                         .and_then(|dates| dates.get(&original))
-                        .map_or(true, |&next| next >= born.saturating_add(shortest)),
+                        .map_or(true, |&next| next >= born.saturating_add(first(original))),
                     "offspring due before its parent"
                 );
             }
