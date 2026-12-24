@@ -1,7 +1,7 @@
 //! Monster weapons and the ammunition accepted by their reload slots.
 mod fire;
 use anyhow::{Context, Result};
-pub(crate) use fire::{Firearm, MonsterGuns, Round};
+pub(crate) use fire::{Firearm, GunPayload, MonsterGuns, Round};
 use serde::Deserialize;
 use serde_json::Value;
 

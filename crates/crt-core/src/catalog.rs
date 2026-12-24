@@ -116,7 +116,7 @@ pub use martial::{
 };
 pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
-pub(crate) use monsters::{Firearm, MonsterGuns, Round};
+pub(crate) use monsters::{Firearm, GunPayload, MonsterGuns, Round};
 pub(crate) use morale::EffectMood;
 pub use morale::MoraleType;
 pub use mutations::{
@@ -334,6 +334,7 @@ pub struct Catalog {
     achievements: std::sync::OnceLock<crate::AchievementsCatalog>,
     perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
+    monster_gun_payloads: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     fuel_explosions: std::sync::OnceLock<BTreeMap<String, crate::world::vehicles::FuelExplosion>>,
     terrain: Definitions,
@@ -1496,6 +1497,7 @@ impl Sources {
             achievements: Default::default(),
             perks: Default::default(),
             monster_guns: Default::default(),
+            monster_gun_payloads: Default::default(),
             descriptions: Default::default(),
             fuel_explosions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,

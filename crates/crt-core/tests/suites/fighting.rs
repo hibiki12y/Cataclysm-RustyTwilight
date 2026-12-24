@@ -65,6 +65,8 @@ mod martial_techniques;
 mod melee_wear;
 #[path = "../monster_gun_targets.rs"]
 mod monster_gun_targets;
+#[path = "../monster_gun_payloads.rs"]
+mod monster_gun_payloads;
 #[path = "../monster_spells.rs"]
 mod monster_spells;
 #[path = "../monster_targets.rs"]

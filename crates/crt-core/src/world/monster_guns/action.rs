@@ -333,18 +333,20 @@ impl<'a> World<'a> {
             if !still_there {
                 break;
             }
-            let count = ammo.get_mut(&round.id).expect("loaded cartridge");
-            *count -= u32::from(gun.ammo_per_shot);
-            if *count == 0 {
-                ammo.remove(&round.id);
+            if gun.ammo_per_shot > 0 {
+                let count = ammo.get_mut(&round.id).expect("loaded cartridge");
+                *count -= u32::from(gun.ammo_per_shot);
+                if *count == 0 {
+                    ammo.remove(&round.id);
+                }
             }
             match target.defender {
                 CombatTarget::Player => {
-                    self.fire_cartridge(shooter, None, gun, round, ordinal, now);
+                    self.fire_gun_payload(shooter, None, gun, round, ordinal, now);
                 }
                 CombatTarget::Monster(id) => {
                     if let Ok(i) = self.zombies.binary_search_by_key(&id, |m| m.spawn_index) {
-                        self.fire_cartridge(shooter, Some(i), gun, round, ordinal, now);
+                        self.fire_gun_payload(shooter, Some(i), gun, round, ordinal, now);
                     }
                 }
                 CombatTarget::Resident(_) | CombatTarget::Vehicle { .. } => {
