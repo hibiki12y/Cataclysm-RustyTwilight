@@ -111,7 +111,11 @@ impl World<'_> {
     }
 
     fn companion_strays(&self, n: &Npc) -> bool {
-        n.duty == Duty::Follow && distance(n.position, self.player) > 1
+        if self.orders_enabled() {
+            self.orders_companion_strays(n)
+        } else {
+            n.duty == Duty::Follow && distance(n.position, self.player) > 1
+        }
     }
 
     /// Awake on the player's floor and free to move.
@@ -409,18 +413,37 @@ impl World<'_> {
         if self.community.is_none() {
             return;
         }
+        let orders = self.orders_enabled();
+        if orders {
+            let on_old: Vec<u32> = self
+                .npcs()
+                .filter(|n| n.alive() && n.zone == old)
+                .map(|n| n.id)
+                .collect();
+            for id in on_old {
+                self.set_order_rest(id, None);
+            }
+        }
         let followers: Vec<_> = self
             .npcs()
             .filter(|n| n.alive() && n.zone == old && n.duty == Duty::Follow)
-            .map(|n| (n.id, n.position, n.webbed))
+            .map(|n| {
+                let busy = orders && self.companion_has_order_or_rest(n);
+                (n.id, n.position, n.webbed, busy)
+            })
             .collect();
-        for (id, at, webbed) in followers {
-            let landing =
-                (webbed == 0 && self.boarded_vehicle().is_none() && distance(at, departure) <= 2)
-                    .then(|| self.near_free(self.player, 1))
-                    .flatten();
+        for (id, at, webbed, busy) in followers {
+            let landing = (!busy
+                && webbed == 0
+                && self.boarded_vehicle().is_none()
+                && distance(at, departure) <= 2)
+                .then(|| self.near_free(self.player, 1))
+                .flatten();
             if let Some(point) = landing {
                 let zone = self.active_zone().to_owned();
+                if orders {
+                    self.clear_orders_on_leave(id);
+                }
                 let n = self.npc_mut(id);
                 n.position = point;
                 n.zone = zone;
@@ -446,25 +469,28 @@ impl World<'_> {
             return self.live(id, start);
         }
         let period = u64::from(super::super::needs::TICK);
-        let ticks = self.elapsed_moves / period - start / period;
+        let mut now = (start / period + 1) * period;
         let rates = self.map.catalog().needs_rates();
-        let state = &mut self.community.as_mut().expect("enabled").state;
-        let n = &mut state.npcs[id as usize - 1];
-        let (food, water) = match n.duty {
-            Duty::Settled | Duty::Forage => state.camps.get_mut(&n.zone),
-            Duty::Guard | Duty::Follow => None,
-        }
-        .map_or((&mut n.food_kcal, &mut n.water), |camp| {
-            (&mut camp.food_kcal, &mut camp.water)
-        });
-        for _ in 0..ticks {
+        while now <= self.elapsed_moves {
+            let asleep = self.companion_sleep_state(id);
+            let state = &mut self.community.as_mut().expect("enabled").state;
+            let n = &mut state.npcs[id as usize - 1];
             if n.hp == 0 {
                 return;
             }
-            n.needs.settle_tick(rates, food, water);
+            let (food, water) = match n.duty {
+                Duty::Settled | Duty::Forage => state.camps.get_mut(&n.zone),
+                Duty::Guard | Duty::Follow => None,
+            }
+            .map_or((&mut n.food_kcal, &mut n.water), |camp| {
+                (&mut camp.food_kcal, &mut camp.water)
+            });
+            n.needs.settle_tick(rates, food, water, asleep);
             if n.needs.death.is_some() {
                 return self.hurt_npc(id, u16::MAX);
             }
+            self.companion_sleep_tick(id, now);
+            now += period;
         }
     }
 
@@ -564,7 +590,7 @@ impl World<'_> {
             .max(25)
     }
 
-    fn resident(&self, id: u32) -> &Npc {
+    pub(super) fn resident(&self, id: u32) -> &Npc {
         self.npc(id).expect("registered NPC")
     }
 
@@ -685,6 +711,7 @@ impl World<'_> {
     pub(super) fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
         let decks = self.vehicle_decks(Walker::Npc);
+        let extra = self.order_avoid_squares(id, from, to, true);
         let Some(direction) = self
             .map
             .route_with(
@@ -692,7 +719,7 @@ impl World<'_> {
                 to,
                 self.distance,
                 MOVES_PER_TURN,
-                self.occupied_mounts().filter(|_| !doors),
+                self.occupied_mounts().filter(|_| !doors).chain(extra),
                 self.in_wave(crate::world::gates::W_LOCKS),
                 |cost, _| cost,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
@@ -743,6 +770,7 @@ impl World<'_> {
                 n.moves -= cost;
                 n.position = step;
                 self.enter_resident_web(id);
+                self.maybe_close_door(id, from);
             }
         } else if doors && self.vehicle_at(step).is_some() {
             if self.move_door(from, step, true, Walker::Npc) {

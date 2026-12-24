@@ -207,6 +207,10 @@ impl<'a> World<'a> {
         self.traps.as_ref()?.last.as_ref()
     }
 
+    pub(super) fn trap_comfort_at(&self, at: Point) -> Option<i16> {
+        Some(self.trap_area()?.active(&self.map, at)?.comfort)
+    }
+
     fn trap_area(&self) -> Option<&Area> {
         self.traps.as_ref()?.areas.get(self.active_zone())
     }

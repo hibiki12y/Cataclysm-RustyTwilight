@@ -694,6 +694,7 @@ impl World<'_> {
             self.ring_ears(arrived.saturating_add(attenuation), at, count, earlier);
         }
         self.noise_at_bed(bedside, at);
+        self.wake_sleepers_by_noise(|p| field.get(&p).copied().unwrap_or(0), at);
     }
 
     pub(super) fn leave_scent(&mut self) {

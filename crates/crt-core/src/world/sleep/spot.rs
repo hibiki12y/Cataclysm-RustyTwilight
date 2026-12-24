@@ -93,7 +93,12 @@ pub(super) fn light_wakes(light: i32, fatigue: i32, heavy: bool, rolls: &mut Ran
 }
 
 /// Every noise is judged on its own.
-pub(super) fn noise_wakes(volume: i32, ambient: i32, resist: i32, rolls: &mut Random) -> bool {
+pub(in crate::world) fn noise_wakes(
+    volume: i32,
+    ambient: i32,
+    resist: i32,
+    rolls: &mut Random,
+) -> bool {
     between(rolls, ambient, 10 + ambient + resist) <= volume
 }
 

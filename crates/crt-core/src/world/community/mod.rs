@@ -44,6 +44,7 @@ pub use hospital::HospitalProgress;
 pub(in crate::world) use hospital::DATA as ANALYSIS_FILE;
 mod import;
 mod kit;
+pub use kit::{Handover, KitRefusal};
 mod lift;
 mod native;
 pub use native::NativeObjective;
@@ -57,6 +58,7 @@ pub(in crate::world) use import::NativeReport;
 pub use import::NpcGear;
 pub(super) use import::{InstructorRecord, Resident, ResidentState};
 mod orders;
+pub use orders::{CommandReport, Order, OrderRefusal, RestView, RuleEdit, Who};
 mod outfit;
 mod ranch;
 mod ranch_works;
@@ -106,6 +108,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
     turns::NEEDS,
+    orders::ORDERS,
     defense::DEFENSE,
     turns::JOBS,
     save::WEBS,
@@ -119,10 +122,12 @@ const FEATURES: &[features::Feature] = &[
     save::PROGRESS,
     #[cfg(test)]
     features::tests::DRILL,
+    kit::KIT,
     combat::COMBAT,
     turns::BRAWL,
     survival::SURVIVAL,
     turns::FORAGE,
+    orders::MARCH,
     turns::WALK,
 ];
 
@@ -217,6 +222,10 @@ pub struct NativeContact {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Features {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    orders: Option<orders::Orders>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kit: Option<kit::Kit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]

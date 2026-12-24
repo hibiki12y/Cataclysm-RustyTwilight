@@ -412,6 +412,12 @@ impl World<'_> {
         report: &mut NpcReport,
     ) -> Result<()> {
         ensure!(
+            !self.orders_enabled()
+                || !self.companion_is_asleep(id)
+                || matches!(action, NpcAction::Follow | NpcAction::Guard),
+            "this companion is asleep"
+        );
+        ensure!(
             !self.is_vehicle_passenger(id)
                 || !matches!(
                     action,
@@ -481,6 +487,7 @@ impl World<'_> {
                 );
                 let returns = self.is_ally(self.npc(id).expect("registered"));
                 self.change_company(id, Phase::Recruit);
+                self.clear_orders_on_leave(id);
                 self.npc_mut(id).duty = Duty::Follow;
                 if returns {
                     self.greet_next(id, "TALK_FRIEND");
@@ -491,6 +498,11 @@ impl World<'_> {
                     self.greet_next(id, "TALK_FRIEND_GUARD");
                 }
                 self.change_company(id, Phase::StopEscort);
+                let at = self.npc(id).expect("registered").position;
+                if self.orders_enabled() {
+                    self.set_order_place(id, Some(at));
+                    self.set_order_rest(id, None);
+                }
                 self.npc_mut(id).duty = Duty::Guard;
             }
             NpcAction::Settle => {
@@ -512,10 +524,12 @@ impl World<'_> {
                 camp.water = camp.water.saturating_add(std::mem::take(&mut n.water));
                 n.duty = Duty::Settled;
                 self.change_company(id, Phase::StopEscort);
+                self.clear_orders_on_leave(id);
             }
             NpcAction::Forage => {
                 ensure!(npc.duty == Duty::Settled, "assign a resident to forage");
                 self.npc_mut(id).duty = Duty::Forage;
+                self.clear_orders_on_leave(id);
             }
             NpcAction::Donate(item) => {
                 ensure!(

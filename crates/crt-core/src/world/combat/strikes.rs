@@ -908,6 +908,7 @@ impl<'a> World<'a> {
         let records = self.combat_report().map_or(0, |log| log.attacks.len());
         let stood = self.player;
         let mut thrown = false;
+        self.mark_struck(index);
         let outcome = if report.result == HitResult::Hit {
             let clean = hit_roll(&mut rolls, accuracy) > dodge as f32 * 1.5;
             let chance = critical_chance(survivor, self.perception(), weapon, clean);
@@ -1358,6 +1359,9 @@ impl<'a> World<'a> {
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let hits_mount = matches!(report.defender, Combatant::Monster(_));
         let aimed = !hits_mount && (!aimed_mount || projectile);
+        if aimed {
+            self.mark_struck(index);
+        }
         // BN on_dodge. Its spread is cut towards zero, so a tie is both a
         // dodge and a hit. The older rule rounded the dodge first.
         let evaded = aimed

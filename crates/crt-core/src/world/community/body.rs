@@ -248,11 +248,132 @@ impl Default for Rules {
 }
 
 impl Rules {
+    /// All 17 follower rule flags in BN bit order.
+    pub const ALL_RULES: [AllyRule; 17] = [
+        AllyRule::UseGuns,
+        AllyRule::UseGrenades,
+        AllyRule::UseSilent,
+        AllyRule::AvoidFriendlyFire,
+        AllyRule::AllowPickUp,
+        AllyRule::AllowBash,
+        AllyRule::AllowSleep,
+        AllyRule::AllowComplain,
+        AllyRule::AllowPulp,
+        AllyRule::CloseDoors,
+        AllyRule::FollowClose,
+        AllyRule::AvoidDoors,
+        AllyRule::HoldTheLine,
+        AllyRule::IgnoreNoise,
+        AllyRule::ForbidEngage,
+        AllyRule::FollowDistance2,
+        AllyRule::MoveOwnPace,
+    ];
+
     pub fn allows(&self, rule: AllyRule) -> bool {
         self.forced
             .get(&rule)
             .copied()
             .unwrap_or_else(|| self.on.contains(&rule))
+    }
+
+    /// BN `toggle_npc_rule`: reads the effective value (with override) and
+    /// sets the underlying flag to its opposite.
+    pub fn toggle(&mut self, rule: AllyRule) {
+        if self.allows(rule) {
+            self.on.remove(&rule);
+        } else {
+            self.on.insert(rule);
+        }
+    }
+
+    /// BN temporary order: removes a matching override, otherwise sets it.
+    pub fn force_toggle(&mut self, rule: AllyRule, state: bool) {
+        if self.forced.get(&rule) == Some(&state) {
+            self.forced.remove(&rule);
+        } else {
+            self.forced.insert(rule, state);
+        }
+    }
+
+    /// BN danger signal: clears all overrides and sets the five emergency ones.
+    pub fn danger(&mut self) {
+        use AllyRule::*;
+        self.forced.clear();
+        self.forced.insert(FollowClose, true);
+        self.forced.insert(AvoidDoors, true);
+        self.forced.insert(HoldTheLine, true);
+        self.forced.insert(AllowSleep, false);
+        self.forced.insert(CloseDoors, false);
+    }
+
+    /// Clear all temporary overrides.
+    pub fn clear_forced(&mut self) {
+        self.forced.clear();
+    }
+
+    /// Force `allow_sleep` off without disturbing other overrides.
+    pub fn keep_awake(&mut self) {
+        self.forced.insert(AllyRule::AllowSleep, false);
+    }
+
+    /// Whether a rule has no reader in CRT yet.
+    pub fn idle(rule: AllyRule) -> bool {
+        use AllyRule::*;
+        matches!(
+            rule,
+            UseGuns
+                | UseGrenades
+                | UseSilent
+                | AvoidFriendlyFire
+                | AllowBash
+                | AllowPulp
+                | AllowComplain
+                | IgnoreNoise
+                | MoveOwnPace
+        )
+    }
+
+    pub fn next_engagement(e: Engagement) -> Engagement {
+        use Engagement::*;
+        match e {
+            None => Close,
+            Close => Weak,
+            Weak => Hit,
+            Hit => All,
+            All => FreeFire,
+            FreeFire => NoMove,
+            NoMove => None,
+        }
+    }
+
+    pub fn next_aim(a: Aim) -> Aim {
+        use Aim::*;
+        match a {
+            WhenConvenient => Spray,
+            Spray => Precise,
+            Precise => StrictlyPrecise,
+            StrictlyPrecise => WhenConvenient,
+        }
+    }
+
+    pub fn next_reserve(current: u8) -> u8 {
+        match current {
+            76.. => 75,
+            51..=75 => 50,
+            26..=50 => 25,
+            1..=25 => 0,
+            0 => 100,
+        }
+    }
+
+    pub fn next_recharge(current: u8) -> u8 {
+        match current {
+            76.. => 75,
+            51..=75 => 50,
+            26..=50 => 25,
+            11..=25 => 10,
+            0..=10 => 90,
+        }
     }
 }
 
@@ -441,6 +562,15 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         p.remaining(now)
     });
     let fought = case.world.residents_defend() && npc.alive();
+    let orders = case.world.orders_enabled();
+    let rules_ok = |rules: Option<&Rules>| {
+        !orders
+            || rules.map_or(true, |r| {
+                r.reserve <= 100
+                    && r.recharge <= 100
+                    && case.world.valid_pickup_rules(npc.id, &r.pickup)
+            })
+    };
     let valid = match (saved, &expected) {
         (None, None) => true,
         (Some(saved), Some(start)) => {
@@ -467,20 +597,40 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 && saved.implants == start.implants
                 && saved.power == start.power
                 && saved.mutations == start.mutations
-                && saved.rules == start.rules
+                && (if orders {
+                    rules_ok(saved.rules.as_ref())
+                } else {
+                    saved.rules == start.rules
+                })
                 && saved.post == start.post
                 && saved.restock == start.restock
                 && saved.errand == start.errand
         }
-        // A fight made this profile: parts and maybe bleeding.
-        (Some(saved), None) if fought => {
+        // A fight made parts/bleeding, or orders edited rules.
+        (Some(saved), None) if fought || (orders && npc.alive()) => {
+            let rules_only = orders && saved.rules.is_some();
             let empty = Profile {
-                parts: saved.parts.clone(),
-                afflictions: saved.afflictions.clone(),
+                parts: if fought { saved.parts.clone() } else { None },
+                afflictions: if fought {
+                    saved.afflictions.clone()
+                } else {
+                    Vec::new()
+                },
+                rules: if rules_only {
+                    saved.rules.clone()
+                } else {
+                    None
+                },
                 ..Profile::default()
             };
-            saved.parts.as_ref().is_some_and(|p| new_parts(p, npc))
+            let parts_ok = match &saved.parts {
+                Some(p) => fought && new_parts(p, npc),
+                None => true,
+            };
+            parts_ok
                 && *saved == empty
+                && (saved.parts.is_some() || rules_only)
+                && rules_ok(saved.rules.as_ref())
                 && same_effects(saved, &Profile::default(), now)
         }
         _ => false,
@@ -557,6 +707,9 @@ impl World<'_> {
             n.features.defense = None;
             self.release_resident_gear(id);
         } else {
+            if damage > 0 {
+                self.wake_resident(id);
+            }
             self.resident_harmed(id, part, damage);
         }
     }

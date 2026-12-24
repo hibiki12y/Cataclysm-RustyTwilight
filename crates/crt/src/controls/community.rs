@@ -3,7 +3,7 @@
 
 mod dialogue;
 mod markers;
-mod orders;
+pub(crate) mod orders;
 mod trade;
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
 pub(crate) use trade::{deals, Draft};

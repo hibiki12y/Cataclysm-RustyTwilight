@@ -185,6 +185,10 @@ pub(super) struct Timers {
     /// countdowns stood still for them.
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) held: u64,
+    /// On the world clock: the player attacked this creature or it attacked
+    /// the player or an ally before this moment (BN `hit_by_player`).
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) struck_until: u64,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -231,6 +235,7 @@ impl Timers {
             &mut self.sap_until,
             &mut self.stunned_until,
             &mut self.down_until,
+            &mut self.struck_until,
         ]
         .into_iter()
         .for_each(shift);
@@ -299,6 +304,7 @@ impl Timers {
             && self.sap_until <= now
             && self.burning_until <= now
             && self.down_until <= now
+            && self.struck_until <= now
             && self.ready.values().all(|deadline| *deadline <= now)
     }
 
@@ -517,6 +523,21 @@ impl<'a> World<'a> {
 
     pub fn monster_tactics_enabled(&self) -> bool {
         self.tactics.is_some()
+    }
+
+    pub(in crate::world) fn mark_struck(&mut self, index: usize) {
+        if self.in_wave(gates::NPC_ORDERS) {
+            self.zombies[index].timers.struck_until = self.elapsed_moves.saturating_add(60_000);
+        }
+    }
+
+    pub(in crate::world) fn validate_struck(&self, restored: &Monster<'_>, now: u64) -> Result<()> {
+        let struck = restored.timers.struck_until;
+        ensure!(
+            struck == 0 || self.in_wave(gates::NPC_ORDERS) && struck <= now.saturating_add(60_000),
+            "invalid struck mark"
+        );
+        Ok(())
     }
     pub fn last_special_attacker(&self) -> Option<&str> {
         self.tactics.as_ref()?.last_attacker.as_deref()
