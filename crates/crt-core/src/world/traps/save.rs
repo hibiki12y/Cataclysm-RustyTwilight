@@ -3,6 +3,7 @@
 use super::{index, point, Area, Map, State, TrapOutcome, World};
 use crate::{fingerprint::Fingerprint, world::items::snapshot::Ids, Catalog};
 use anyhow::{ensure, Context, Result};
+use std::collections::BTreeMap;
 
 pub(super) fn rules(data: &Catalog, seed: u64) -> Result<u64> {
     let mut rules = Fingerprint::new();
@@ -42,6 +43,7 @@ impl Area {
             replaced: vec![],
             installed: vec![],
             defenders: vec![],
+            markers: BTreeMap::new(),
             placed: map
                 .initial_traps()
                 .iter()
@@ -55,6 +57,22 @@ impl Area {
         ensure!(self.layout == expected.layout, "trap layout changed");
         self.placed = expected.placed;
         self.restore_installations(map, world, ids)?;
+        ensure!(
+            world.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_SPECIAL)
+                || self.markers.is_empty(),
+            "construction markers require items-construction-special rules"
+        );
+        let limit = u32::from(map.width()) * u32::from(map.height());
+        for (&key, id) in &self.markers {
+            ensure!(
+                key < limit
+                    && matches!(id.as_str(), "tr_firewood_source" | "tr_practice_target")
+                    && map.catalog().trap(id).is_some()
+                    && !self.placed.contains_key(&key),
+                "invalid construction marker"
+            );
+            self.placed.insert(key, id.clone());
+        }
         ensure!(
             (wheels || self.replaced.is_empty())
                 && self.replaced.windows(2).all(|w| w[0].0 < w[1].0),

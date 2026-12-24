@@ -6,6 +6,7 @@ pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Tak
 mod levels;
 mod ramps;
 mod special;
+pub use special::{GraveReport, TrunkPlankReport};
 mod support;
 
 use std::collections::BTreeMap;

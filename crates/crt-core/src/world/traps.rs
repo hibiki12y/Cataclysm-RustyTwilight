@@ -73,6 +73,9 @@ struct Area {
     installed: Vec<deployment::Installation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     defenders: Vec<(usize, Point, u64)>,
+    /// Firewood and practice-target markers placed by special constructions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    markers: BTreeMap<u32, String>,
     #[serde(skip)]
     placed: BTreeMap<u32, String>,
 }
@@ -205,6 +208,41 @@ impl<'a> World<'a> {
 
     pub fn trap_event(&self) -> Option<&TrapEvent> {
         self.traps.as_ref()?.last.as_ref()
+    }
+
+    /// Place a firewood or practice-target marker on an empty trap tile.
+    pub(in crate::world) fn mark_trap(&mut self, p: Point, trap_id: &str) -> Result<()> {
+        ensure!(
+            self.in_wave(super::gates::ITEMS_CONSTRUCTION_SPECIAL),
+            "construction markers require items-construction-special rules"
+        );
+        ensure!(
+            matches!(trap_id, "tr_firewood_source" | "tr_practice_target"),
+            "unsupported construction marker {trap_id}"
+        );
+        ensure!(self.traps_enabled(), "traps disabled");
+        ensure!(self.map.at(p).is_some(), "marker outside map");
+        ensure!(
+            self.traps_on(p).next().is_none(),
+            "trap already on this tile"
+        );
+        let trap = self
+            .map
+            .catalog()
+            .trap(trap_id)
+            .with_context(|| format!("unknown trap {trap_id}"))?;
+        let key = index(&self.map, p);
+        let area = self.trap_area_mut();
+        if let Ok(i) = area.removed.binary_search(&key) {
+            area.removed.remove(i);
+        }
+        if let Ok(i) = area.replaced.binary_search_by_key(&key, |r| r.0) {
+            area.replaced.remove(i);
+        }
+        area.markers.insert(key, trap.id.clone());
+        area.placed.insert(key, trap.id.clone());
+        area.remember(key, trap);
+        Ok(())
     }
 
     fn trap_area(&self) -> Option<&Area> {

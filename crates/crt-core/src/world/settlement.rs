@@ -8,6 +8,7 @@ mod alarm;
 mod bathing;
 mod climb;
 mod construction;
+pub use construction::{GraveReport, TrunkPlankReport};
 mod crops;
 pub(in crate::world) mod cutting;
 mod deployables;

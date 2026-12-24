@@ -596,6 +596,33 @@ impl World<'_> {
         self.corpses_of(self.active_zone())
     }
 
+    /// Removes every corpse at `p` in the active zone and returns their monster ids.
+    pub(in crate::world) fn bury_corpses_at(&mut self, p: Point) -> Vec<String> {
+        let zone = self.active_zone().to_owned();
+        let Some(state) = self.lifecycle.as_mut() else {
+            return Vec::new();
+        };
+        let Some(area) = state.zones.get_mut(&zone) else {
+            return Vec::new();
+        };
+        let mut buried = Vec::new();
+        for life in area.changed.values_mut() {
+            if life.remains.as_ref().is_some_and(|c| c.position == p) {
+                if let Some(corpse) = life.remains.take() {
+                    buried.push(corpse.monster);
+                }
+            }
+        }
+        for body in &mut area.bodies {
+            if body.remains.as_ref().is_some_and(|c| c.position == p) {
+                if let Some(corpse) = body.remains.take() {
+                    buried.push(corpse.monster);
+                }
+            }
+        }
+        buried
+    }
+
     fn corpses_of(&self, zone: &str) -> impl Iterator<Item = &Corpse> {
         self.lifecycle
             .as_ref()
