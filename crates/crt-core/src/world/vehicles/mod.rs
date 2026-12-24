@@ -1,7 +1,10 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod access;
-pub use access::DoorRefusal;
+pub use access::{
+    DoorPickReport, DoorRefusal, MotorAction, MotorDoor, MotorRefusal, MotorReport,
+    DOOR_MOTOR_COST_J,
+};
 pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
 mod assembly;

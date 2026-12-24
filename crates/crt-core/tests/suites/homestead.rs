@@ -39,6 +39,8 @@ mod vehicle_autopilot;
 mod vehicle_generators;
 #[path = "../vehicle_ignition.rs"]
 mod vehicle_ignition;
+#[path = "../vehicle_locks.rs"]
+mod vehicle_locks;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
 #[path = "../vehicle_noise.rs"]

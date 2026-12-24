@@ -23,7 +23,7 @@ use crate::{
 const FINGERPICK_BIONIC: &str = "bio_lockpick";
 
 /// Moves of picking with a lock pick of this quality.
-pub(super) fn pick_moves(quality: i16, dexterity: u8, mechanics: u8) -> u32 {
+pub(in crate::world) fn pick_moves(quality: i16, dexterity: u8, mechanics: u8) -> u32 {
     let moves =
         60_000 - 6000 * i64::from(quality) - (i64::from(dexterity) + i64::from(mechanics)) * 2300;
     moves.clamp(1000, 60_000) as u32
@@ -31,13 +31,13 @@ pub(super) fn pick_moves(quality: i16, dexterity: u8, mechanics: u8) -> u32 {
 
 /// How well a pick does, against a lock roll of 1 to 120. `damage` counts the
 /// whole levels of CRT, two for each 4 points that BN subtracts per thousand.
-pub(super) fn pick_roll(quality: i16, dexterity: u8, mechanics: u8, damage: u32) -> i32 {
+pub(in crate::world) fn pick_roll(quality: i16, dexterity: u8, mechanics: u8, damage: u32) -> i32 {
     let skill = 1.3_f64.powi(mechanics.into()) + f64::from(quality) - f64::from(damage) / 2.;
     (5. * skill + f64::from(dexterity) / 4.) as i32
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Picked {
+pub(in crate::world) struct Picked {
     pub open: bool,
     pub damaged: bool,
     pub practice: u32,
@@ -46,7 +46,7 @@ pub(super) struct Picked {
 }
 
 /// The dice of one finished attempt.
-pub(super) fn pick(
+pub(in crate::world) fn pick(
     rolls: &mut Random,
     roll: i32,
     mechanics: u8,

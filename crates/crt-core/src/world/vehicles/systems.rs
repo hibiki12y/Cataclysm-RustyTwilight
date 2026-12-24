@@ -25,6 +25,7 @@ const SYSTEMS: &[System] = &[
     super::generators::ROW,
     WRECK,
     DOORS,
+    super::access::LOCKS,
     super::noise::NOISE,
     super::ignition::IGNITION,
     super::seats::COAST,
@@ -138,6 +139,9 @@ pub struct PartSystems {
     /// A door or curtain that stands open. Closed parts are left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
+    /// A door lock that is engaged. Unlocked parts are left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    locked: bool,
     /// This loudspeaker plays.
     #[serde(
         default,
@@ -189,6 +193,11 @@ impl PartSystems {
         self.open
     }
 
+    /// Whether this door's lock is engaged.
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
     /// How bloody this part is.
     pub fn blood(&self) -> u32 {
         self.blood
@@ -201,6 +210,10 @@ impl PartSystems {
 
     pub(in crate::world) fn set_open(&mut self, open: bool) {
         self.open = open;
+    }
+
+    pub(in crate::world) fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
     }
 }
 

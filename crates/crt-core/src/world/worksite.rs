@@ -8,7 +8,7 @@ mod forage;
 mod hacking;
 mod interior;
 mod ledge;
-mod locks;
+pub(in crate::world) mod locks;
 mod logging;
 mod machines;
 mod marloss;
