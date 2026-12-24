@@ -2,7 +2,7 @@
 
 mod gait;
 mod residents;
-mod targets;
+pub(super) mod targets;
 mod vehicles;
 
 use std::cmp::Reverse;
@@ -332,6 +332,11 @@ impl World<'_> {
                 self.hurt_npc(id, damage);
                 continue;
             }
+            match self.hunt(index, now) {
+                targets::Hunt::Acted => continue,
+                targets::Hunt::Waits => return,
+                targets::Hunt::Survivor => (),
+            }
             let typed_attack = self.combat_enabled()
                 && self.zombies[index].stats.melee_dice_sides == 0
                 && self
@@ -466,6 +471,11 @@ impl World<'_> {
                 if zombie.credit < 50 * SCALE {
                     return;
                 }
+                match self.strike_blocker(index, target, now) {
+                    Some(targets::Hunt::Acted) => continue,
+                    Some(_) => return,
+                    None => (),
+                }
                 let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) else {
                     if self.monster_bash(index, target, now) {
                         return;
@@ -535,7 +545,8 @@ impl World<'_> {
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
-        if self.npc_at(to).is_some() || self.vehicle_at(to).is_some() {
+        if self.npc_at(to).is_some() || self.vehicle_at(to).is_some() || self.vehicle_wall(from, to)
+        {
             return None;
         }
         let cost = self.map.step_cost(from, to, self.distance)?;

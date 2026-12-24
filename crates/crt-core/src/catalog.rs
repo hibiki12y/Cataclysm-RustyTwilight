@@ -17,8 +17,9 @@ mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
-mod cutting;
+pub(crate) mod cutting;
 mod descriptions;
+pub use descriptions::Described;
 mod dreams;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
@@ -33,6 +34,7 @@ mod injury;
 mod items;
 mod lifecycle;
 mod locks;
+pub(crate) use locks::{korean, Loot, Pry};
 mod magic;
 mod martial;
 pub mod mods;
@@ -77,13 +79,19 @@ pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
+pub(crate) use food::DietTraits;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
-pub use injury::{BandageTreatment, InjuryRules};
-pub(crate) use items::RobotUse;
-pub use items::{
-    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
-    SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
+pub(crate) use furniture_tools::FurnitureTools;
+pub use injury::{
+    BandageTreatment, Cauterize, Chance, DressingRules, Heal, InjuryRules, Leavings, Splint,
+    Strength,
 };
+pub(crate) use items::{after_turn, sun_power, turns, Fuel};
+pub use items::{
+    BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, Instrument, ItemDefinition,
+    SetTransform, SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
+};
+pub(crate) use items::{ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
@@ -113,6 +121,7 @@ pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};
@@ -284,20 +293,25 @@ pub struct Catalog {
     excluded_items: BTreeSet<String>,
     excluded_monsters: BTreeSet<String>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
+    held_parts: std::sync::OnceLock<std::collections::BTreeSet<Item>>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
+    salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
+    descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
     benches: workbench::Benches,
+    furniture_tools: furniture_tools::FurnitureTools,
     items: items::ItemCatalog,
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
+    dressings: DressingRules,
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
@@ -481,6 +495,18 @@ impl Catalog {
         Ok(self.vehicles.get_or_init(|| catalog))
     }
 
+    /// What each material gives when an item is cut.
+    pub(crate) fn salvage_catalog(&self) -> Result<&crate::crafting::salvage::SalvageCatalog> {
+        if let Some(rules) = self.salvage.get() {
+            return Ok(rules);
+        }
+        let rules = self.optional(
+            "salvage",
+            crate::crafting::salvage::SalvageCatalog::load_layers,
+        )?;
+        Ok(self.salvage.get_or_init(|| rules))
+    }
+
     /// The kinds of loot zones and what decides where an item belongs.
     pub fn loot_catalog(&self) -> Result<&crate::LootCatalog> {
         if let Some(catalog) = self.loot.get() {
@@ -552,6 +578,25 @@ impl Catalog {
     /// Only missions with individual health pools include these rules in checkpoints.
     pub fn injury_rules(&self) -> &InjuryRules {
         &self.injuries
+    }
+
+    /// The effects `bandaged` and `disinfected`.
+    pub fn dressing_rules(&self) -> &DressingRules {
+        &self.dressings
+    }
+
+    /// Whether the item is a splint, and for which limbs.
+    pub fn splint(&self, item: Item) -> Option<Splint> {
+        self.definition_for_item(item)?.splint
+    }
+
+    /// The furniture with a `use_furn_fake_item` tool, in id order.
+    pub(crate) fn furniture_pseudo_tools(&self) -> impl Iterator<Item = (&str, &[String])> + '_ {
+        self.furniture
+            .entries
+            .iter()
+            .filter(|(_, f)| f.site.examine.as_deref() == Some("use_furn_fake_item"))
+            .map(|(id, f)| (id.as_str(), f.site.pseudo_tools.as_slice()))
     }
 
     /// Every EXTERNAL_OPTION of the core data and the active mods.
@@ -658,6 +703,10 @@ impl Catalog {
             let _ = self.activities.set(rules.ok()?);
         }
         self.activities.get()?.get(id)
+    }
+
+    pub(crate) fn furniture_tools(&self) -> &furniture_tools::FurnitureTools {
+        &self.furniture_tools
     }
 
     pub(crate) fn benches(&self) -> &workbench::Benches {
@@ -787,7 +836,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key) || matches!(key, "harvest_by_season" | "oxytorch" | "pry")
+    described(key) || key == "harvest_by_season"
 }
 
 #[derive(Default, Deserialize)]
@@ -847,6 +896,7 @@ struct Sources {
     trap_layers: BTreeMap<String, usize>,
     furniture: Table,
     benches: workbench::Loader,
+    furniture_tools: furniture_tools::Loader,
     items: items::Sources,
     monsters: monsters::Sources,
     attack_definitions: BTreeMap<String, serde_json::Value>,
@@ -1073,6 +1123,9 @@ impl Sources {
             "item_group" => return self.item_groups.add(input),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
+                }
                 if let Some(settings) = RegionSettings::read(text)? {
                     ensure!(
                         self.region.is_none() || self.region_layer != self.layer,
@@ -1080,6 +1133,12 @@ impl Sources {
                     );
                     self.region_layer = self.layer;
                     self.region = Some(settings);
+                }
+                return Ok(());
+            }
+            "region_overlay" | "map_extra" | "overmap_terrain" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_extra_data(kind, input)?;
                 }
                 return Ok(());
             }
@@ -1141,6 +1200,8 @@ impl Sources {
             "furniture" => {
                 let bench = self.benches.add_furniture(text);
                 self.tolerate(bench, file, index);
+                let tools = self.furniture_tools.add_furniture(text);
+                self.tolerate(tools, file, index);
                 &mut self.furniture
             }
             _ => return Ok(()),
@@ -1206,6 +1267,8 @@ impl Sources {
         let mut tolerated = self.tolerated;
         tolerated.append(&mut items.tolerated);
         tolerated.append(&mut benches.tolerated);
+        let mut furniture_tools = self.furniture_tools.finish();
+        tolerated.append(&mut furniture_tools.tolerated);
         let mut monsters = self.monsters.resolve(&self.factions)?;
         // A child repeats what its parent left out.
         let rows = monsters.definitions.values().chain(monsters.later.values());
@@ -1249,20 +1312,25 @@ impl Sources {
             excluded_items: BTreeSet::new(),
             excluded_monsters: BTreeSet::new(),
             recipes: Default::default(),
+            held_parts: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
             activities: Default::default(),
             loot: Default::default(),
+            salvage: Default::default(),
             monster_guns: Default::default(),
+            descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             benches,
+            furniture_tools,
             tolerated,
             groups: self.groups,
             item_groups: self.item_groups,
             original_groups: !self.mission_only && self.migrations.is_empty(),
             monsters,
+            dressings: injuries.dressings(),
             injuries: injuries.rules,
             status: self.status,
             effect_kinds: self.effect_kinds,

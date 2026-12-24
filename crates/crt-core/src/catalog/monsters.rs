@@ -17,7 +17,10 @@ pub(crate) use guns::{Firearm, GunAttack, MonsterGuns, Round};
 use super::combat::MonsterSource;
 use super::items::{assigned, tags};
 use super::{MonsterCombat, ZombieKind, ZombieStats};
-use crate::{attitude::Factions, FactionRelation};
+use crate::{
+    attitude::{Factions, Relations},
+    FactionRelation,
+};
 
 /// Resolved separately from older campaign monster fingerprints.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -460,13 +463,24 @@ fn identifier(value: &Value) -> Result<&str> {
 
 #[derive(Debug, Default)]
 pub(super) struct MonsterCatalog {
-    /// For what two monster factions think of each other.
-    factions: Factions,
     pub(super) preview_only: BTreeSet<String>,
     pub(super) definitions: BTreeMap<String, MonsterDefinition>,
     /// Creatures that only a spell of a later wave calls. The list above is
     /// part of older saves, so these are found by their id alone.
     pub(super) later: BTreeMap<String, MonsterDefinition>,
+    /// What the factions of all monsters think of each other.
+    pub(super) relations: Relations,
+}
+
+impl crate::Catalog {
+    /// What the monsters of faction `source` think of those of `target`.
+    pub(crate) fn faction_relation(&self, source: &str, target: &str) -> FactionRelation {
+        self.monsters.relations.between(source, target)
+    }
+
+    pub(crate) fn faction_rules(&self) -> u64 {
+        self.monsters.relations.rules()
+    }
 }
 
 #[derive(Default)]
@@ -605,10 +619,7 @@ impl Sources {
             tags(&src.record, "flags", &mut s.flags)?;
             tags(&src.record, "fear_triggers", &mut s.fear)
         })?;
-        let mut catalog = MonsterCatalog {
-            factions: factions.clone(),
-            ..MonsterCatalog::default()
-        };
+        let mut catalog = MonsterCatalog::default();
         let monsters = self
             .monsters
             .resolve(|fields: &mut Loaded, src| fields.apply(src))?;
@@ -637,6 +648,8 @@ impl Sources {
             definition.combat = fields.combat.finish(&definition.flags);
             catalog.definitions.insert(id, definition);
         }
+        let used = catalog.definitions.values();
+        catalog.relations = Relations::new(factions, used.map(|d| d.default_faction.as_str()))?;
         Ok(catalog)
     }
 }
@@ -828,14 +841,6 @@ impl super::Catalog {
             }
         }
         Ok(())
-    }
-}
-
-impl super::Catalog {
-    /// What the monster faction `name` thinks of the faction `of`. The load
-    /// has refused a faction with a cycle for every species.
-    pub(crate) fn faction_relation(&self, name: &str, of: &str) -> crate::FactionRelation {
-        self.monsters.factions.between(name, of).unwrap_or_default()
     }
 }
 

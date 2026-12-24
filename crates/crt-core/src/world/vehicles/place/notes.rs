@@ -125,7 +125,7 @@ impl World<'_> {
                 }
                 let mut rolls =
                     Random(seed ^ REQUEST_STREAM ^ ((number as u64) << 32) ^ index as u64);
-                self.settle_vehicle(v, &mut lot, &mut rolls);
+                self.settle_among_monsters(v, &mut lot, &mut rolls);
             }
             for (at, note) in here(true) {
                 self.settle_note(*at, note, &mut lot)?;
@@ -187,7 +187,7 @@ impl World<'_> {
             }
         }
         // For `veh-loot`: BN fills the cargo here, before the collision.
-        self.settle_vehicle(v, lot, &mut rolls);
+        self.settle_among_monsters(v, lot, &mut rolls);
         Ok(())
     }
 

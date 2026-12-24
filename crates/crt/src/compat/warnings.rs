@@ -19,6 +19,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Mood entries of inactive effects were omitted.", "걸려 있지 않은 효과의 사기 항목은 제외했습니다."),
     ("The hands-free combat preference is not imported.", "맨손 전투 우선 설정은 가져오지 않습니다."),
     ("Unknown martial arts were omitted.", "알 수 없는 무술은 제외했습니다."),
+    ("Meals of unknown types were left out of the food record.", "알 수 없는 음식은 식사 기록에서 제외했습니다."),
     ("Unavailable martial style was deselected.", "쓸 수 없는 무술의 선택을 해제했습니다."),
     ("Some timed effects have additional behavior outside the supported modifier and symptom rules.", "일부 시한 효과에는 CRT가 아직 지원하지 않는 작용이 더 있습니다."),
     ("Strong dressings were limited to the CRT treatment duration.", "붕대와 소독 효과의 시간을 CRT 치료 시간으로 줄였습니다."),
@@ -67,12 +68,14 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),
     ("Variables saved on a liquid were omitted.", "액체에 저장된 변수는 제외했습니다."),
     ("Variables saved on a digital file were omitted.", "디지털 파일에 저장된 변수는 제외했습니다."),
+    ("A folded vehicle stays an item and cannot be unfolded.", "접은 차량은 물품으로 남으며 펼칠 수 없습니다."),
     ("Oversized item variables were omitted.", "너무 큰 물품 변수는 제외했습니다."),
     ("Item variables beyond the limit for one save were omitted.", "저장 하나의 한도를 넘는 물품 변수는 제외했습니다."),
     ("A robot item name CRT cannot show was omitted.", "CRT가 표시할 수 없는 로봇 물품의 이름은 제외했습니다."),
     ("Liquid container wear was omitted.", "액체 용기의 마모는 제외했습니다."),
     ("Unsupported item wear or reinforcement was omitted.", "지원하지 않는 물품의 마모나 보강은 제외했습니다."),
     ("Partial item wear was rounded to whole CRT increments.", "물품의 마모를 CRT 단위로 반올림했습니다."),
+    ("Unknown gun faults were omitted.", "알 수 없는 총기 결함은 제외했습니다."),
     // The map
     ("Unfinished construction {} can only be taken down.", "짓다 만 시설 {}은(는) 철거만 할 수 있습니다."),
     ("Unfinished constructions of an old BN version can only be taken down.", "옛 BN 버전의 짓다 만 시설은 철거만 할 수 있습니다."),
@@ -109,7 +112,13 @@ const WARNINGS: &[(&str, &str)] = &[
     ("An unsupported BN pet play activity was omitted.", "지원하지 않는 BN 반려동물 놀이 작업은 제외했습니다."),
     ("An unsupported BN pet stash activity was omitted.", "지원하지 않는 BN 반려동물 가방 보관 작업은 제외했습니다."),
     // Residents and missions
-    ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
+    ("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
+    ("Residents saved without all six body parts use torso health.", "부위 여섯 곳의 체력이 모두 저장되지 않은 주민은 몸통 체력을 씁니다."),
+    ("Effects, bionics and mutations of residents are kept but do not act yet.", "주민의 효과, 생체 모듈과 변이는 보존하지만 아직 작용하지 않습니다."),
+    ("Follower rules, guard posts, restock times and companion missions of residents are kept but not followed yet.", "주민의 동료 규칙, 경비 위치, 재입고 시각과 동료 임무는 보존하지만 아직 따르지 않습니다."),
+    ("Some effects, bionics, mutations or orders of residents were omitted.", "주민의 일부 효과, 생체 모듈, 변이나 지시는 제외했습니다."),
+    ("Follower rules outside the BN range were changed to valid ones.", "BN 범위를 벗어난 동료 규칙은 허용되는 값으로 바꿨습니다."),
+    ("Items that residents carry on companion missions were omitted.", "동료 임무에 가져간 주민의 물품은 제외했습니다."),
     ("Followers in other areas guard their original position until recruited.", "다른 구역의 동료는 다시 합류할 때까지 원래 자리를 지킵니다."),
     ("Followers outside the imported area are recorded but cannot accompany you.", "가져온 구역 밖의 동료는 기록만 남고 함께 다닐 수 없습니다."),
     ("Unknown NPC equipment was omitted.", "알 수 없는 NPC 장비는 제외했습니다."),
@@ -124,6 +133,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.", "저장된 차량의 소유자를 표시합니다. 절도와 세력의 불이익은 계산하지 않습니다."),
     ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
     ("Vehicle cables to the stationary grid are inactive.", "고정 전력망에 이은 차량 케이블은 작동하지 않습니다."),
+    ("Portals and links to other grids are kept as records only. They do not work.", "포털과 원격 전력망 연결은 기록으로만 보관합니다. 작동하지 않습니다."),
+    ("A grid connector without its saved vehicle was left disconnected.", "저장된 차량을 찾지 못한 전력망 연결기는 끊긴 채로 두었습니다."),
+    ("Some grid devices use the values of the current data.", "일부 전력 장치는 현재 데이터의 값을 씁니다."),
     ("A BN cable without a saved connection is inactive.", "저장된 연결이 없는 BN 케이블은 작동하지 않습니다."),
     ("A power cable beyond this BN area was left disconnected.", "이 BN 구역을 벗어나는 전력 케이블은 끊긴 채로 두었습니다."),
     ("An unmatched BN power cable was left disconnected.", "짝이 없는 BN 전력 케이블은 끊긴 채로 두었습니다."),
@@ -138,10 +150,13 @@ const WARNINGS: &[(&str, &str)] = &[
 ];
 
 /// Warnings of earlier releases, which their saves still show.
-const RETIRED: &[(&str, &str)] = &[(
-    "Health was limited to the CRT integer range.",
-    "건강 수치를 CRT 정수 범위로 맞췄습니다.",
-)];
+const RETIRED: &[(&str, &str)] = &[
+    ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
+    (
+        "Health was limited to the CRT integer range.",
+        "건강 수치를 CRT 정수 범위로 맞췄습니다.",
+    ),
+];
 
 /// Why a mission is only a record.
 const REASONS: &[(&str, &str)] = &[
@@ -378,6 +393,7 @@ mod tests {
         let mut sources: Vec<_> = [
             "bn_save.rs",
             "loot_zones/import.rs",
+            "consumption/history.rs",
             "../character/training/ledger.rs",
         ]
         .map(|file| fs::read_to_string(core.join(file)).unwrap())

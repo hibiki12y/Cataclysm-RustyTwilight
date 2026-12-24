@@ -34,13 +34,16 @@ impl World<'_> {
             .batches
             .iter()
             .chain(&self.items.cargo)
+            .map(|(&id, b)| (id, b))
+            .chain(self.items.nested.batches())
             .chain(
                 self.zones
                     .parked
                     .values()
-                    .flat_map(|zone| &zone.ground.batches),
+                    .flat_map(|zone| &zone.ground.batches)
+                    .map(|(&id, b)| (id, b)),
             )
-            .filter_map(|(&id, b)| Some((id, b.contents.filter(|s| s.poison > 0)?)))
+            .filter_map(|(id, b)| Some((id, b.contents.filter(|s| s.poison > 0)?)))
             .collect()
     }
 

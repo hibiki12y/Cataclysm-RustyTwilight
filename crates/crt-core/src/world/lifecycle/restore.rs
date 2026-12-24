@@ -232,6 +232,7 @@ impl World<'_> {
                         && (self.monster_guns_enabled()
                             || self.robot_pulses_enabled()
                             || self.death_blasts_enabled()
+                            || self.faction_fights()
                             || self.native_companions_enabled()
                                 && def.is_some_and(|d| self.native_companion_actions_enabled()
                                     || d.animal_mount()
@@ -286,7 +287,15 @@ impl World<'_> {
                 c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
                 let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));
                 c.check_damage(s.yield_rules.is_some(), nogib)?;
-                let deadline = if revives && !c.pulped {
+                ensure!(
+                    if self.butchery_methods_enabled() {
+                        c.carved.check(c.died_at, self.elapsed_moves)
+                    } else {
+                        c.carved.is_empty()
+                    },
+                    "invalid cuts of a corpse"
+                );
+                let deadline = if revives && c.can_rise() {
                     f.waits_from(c.died_at).checked_add(REVIVAL)
                 } else {
                     None

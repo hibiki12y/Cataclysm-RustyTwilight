@@ -7,6 +7,8 @@ mod advanced_tactics;
 mod bile_release;
 #[path = "../breeding.rs"]
 mod breeding;
+#[path = "../butchery.rs"]
+mod butchery;
 #[path = "../encounter.rs"]
 mod encounter;
 #[path = "../encounter_items.rs"]

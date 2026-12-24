@@ -121,20 +121,6 @@ pub(super) fn away_rate(per_second: u16, revives: bool, living: bool) -> (u64, u
     }
 }
 
-/// Weather of BN whose `sun_intensity` is none.
-/// BN's `power_rating` of a monster: its size from tiny 0 to huge 4, less
-/// one, and 2 more for a machine.
-pub(super) fn monster_power(size_penalty: i16, electronic: bool) -> i8 {
-    let size = match size_penalty {
-        30 => 0,
-        15 => 1,
-        0 => 2,
-        -10 => 3,
-        _ => 4,
-    };
-    size - 1 + if electronic { 2 } else { 0 }
-}
-
 /// BN's `rate_target` of a target that is seen. A monster with
 /// PRIORITIZE_TARGETS divides the distance by the target's power.
 pub(super) fn rating(distance: u16, power: Option<i8>) -> f32 {
@@ -146,6 +132,7 @@ pub(super) fn rating(distance: u16, power: Option<i8>) -> f32 {
     }
 }
 
+/// Weather of BN whose `sun_intensity` is none.
 pub(super) fn hides_sun(weather: &str) -> bool {
     matches!(
         weather,

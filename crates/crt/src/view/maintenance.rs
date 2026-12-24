@@ -1,11 +1,22 @@
 //! Inspect a method and its alternatives without committing any work.
 use super::{fit_name, seconds, Language, Session, View, AMBER, DANGER, MINT, RUST, WATER};
-use crt_core::crafting::{GunMaintenance, ItemWork};
+use crt_core::{
+    crafting::{fault_left, GunMaintenance, ItemWork, RecipeCatalog},
+    World,
+};
+use std::borrow::Cow;
 
 impl Language {
-    pub(super) fn maintenance_label(self, method: GunMaintenance, done: bool) -> &'static str {
+    /// `item` is the name of the mended item, for a message from the data.
+    pub(super) fn maintenance_label<'a>(
+        self,
+        recipes: Option<&'a RecipeCatalog>,
+        method: &GunMaintenance,
+        done: bool,
+        item: &str,
+    ) -> Cow<'a, str> {
         use GunMaintenance::*;
-        match (method, done) {
+        Cow::Borrowed(match (method, done) {
             (Eject, false) => self.text("탄피 배출", "Eject spent casing"),
             (Eject, true) => self.text("탄피 배출 완료", "Casing ejected"),
             (Clean, false) => self.text("총기 세척", "Clean gun"),
@@ -22,7 +33,37 @@ impl Language {
             }
             (Lubricate, false) => self.text("윤활", "Lubricate"),
             (Lubricate, true) => self.text("윤활 완료", "Lubricated"),
+            // The words of the data are English until they are translated.
+            (Other { method: id, .. }, _) => {
+                let Some(data) = recipes.and_then(|r| r.fault_method(method)) else {
+                    return Cow::Owned(id.clone());
+                };
+                return if done {
+                    Cow::Owned(data.message(item))
+                } else {
+                    Cow::Borrowed(data.name.as_str())
+                };
+            }
+        })
+    }
+
+    /// What a method from the data does, and the faults that it changes.
+    fn fault_effect(
+        self,
+        recipes: &RecipeCatalog,
+        method: &GunMaintenance,
+        needs_no_lube: bool,
+    ) -> Option<String> {
+        let data = recipes.fault_method(method)?;
+        let mut text = data.description.clone();
+        let left = fault_left(data.turns_into.as_deref(), needs_no_lube);
+        if let Some(next) = left.map(|id| fault_name(recipes, id)) {
+            text = format!("{} {next}. {text}", self.text("이후:", "Leaves:"));
         }
+        if let Some(other) = data.also_mends.as_deref().map(|id| fault_name(recipes, id)) {
+            text = format!("{} {other}. {text}", self.text("함께 해소:", "Also mends:"));
+        }
+        Some(text)
     }
 }
 
@@ -30,7 +71,7 @@ impl View {
     pub(super) fn maintenance_panel(
         &self,
         session: &Session,
-        method: GunMaintenance,
+        method: &GunMaintenance,
         offset: usize,
         width: usize,
         rows: u16,
@@ -49,10 +90,20 @@ impl View {
                 world.item_id(target.kind)
             )),
         )];
-        for (i, &(m, service)) in options.iter().enumerate() {
-            let left = world.work_remaining(id, ItemWork::Maintain(m));
+        let recipes = session.mission.recipes();
+        let selected = options
+            .iter()
+            .position(|(m, _)| m == method)
+            .expect("selected method");
+        // Keep five rows below the list for the requirements and the keys.
+        let room = usize::from(rows).saturating_sub(15).max(3);
+        let first = (selected + 1)
+            .saturating_sub(room)
+            .min(options.len().saturating_sub(room));
+        for (i, (m, service)) in options.iter().enumerate().skip(first).take(room) {
+            let left = world.work_remaining(id, ItemWork::Maintain(m.clone()));
             let marker = if m == method { ">" } else { " " };
-            let name = self.language.maintenance_label(m, false);
+            let name = self.language.maintenance_label(recipes, m, false, "");
             let time = seconds(u64::from(left.unwrap_or(service.moves)));
             let text = line(&format!("{marker} {}  {time}s  {name}", i + 1));
             lines.push(if m == method {
@@ -61,12 +112,17 @@ impl View {
                 text
             });
         }
-        let service = options
-            .iter()
-            .find(|(m, _)| *m == method)
-            .expect("selected method")
-            .1;
-        let effect = if service.turns_unlubricated
+        let service = options[selected].1;
+        let custom = matches!(method, GunMaintenance::Other { .. })
+            .then(|| {
+                let flags = &world.item_definition(target.kind)?.flags;
+                let dry = flags.contains("NEEDS_NO_LUBE");
+                self.language.fault_effect(recipes?, method, dry)
+            })
+            .flatten();
+        let effect = if let Some(text) = &custom {
+            text.as_str()
+        } else if service.turns_unlubricated
             && !world
                 .item_definition(target.kind)
                 .expect("gun")
@@ -79,7 +135,7 @@ impl View {
             )
         } else if service.also_lubricates {
             tr("기존 윤활 부족도 해소합니다.", "Also restores lubrication.")
-        } else if method == GunMaintenance::Eject {
+        } else if *method == GunMaintenance::Eject {
             tr("탄약은 그대로 유지됩니다.", "Live ammunition stays loaded.")
         } else {
             tr(
@@ -88,7 +144,11 @@ impl View {
             )
         };
         lines.push(line(effect));
-        let readiness = match world.gun_maintenance_preview(id, method) {
+        if let Some(part) = fitted_fault(world, id, method.fault()) {
+            let name = self.item(&session.mission, part).1;
+            lines.push(line(&format!("{} {name}", tr("부착물:", "On the mod:"))));
+        }
+        let readiness = match world.gun_maintenance_preview(id, method.clone()) {
             Ok(_) => self.paint(MINT, line(tr("정비 가능", "Ready for maintenance"))),
             Err(reason) => {
                 let text = match reason.to_string().as_str() {
@@ -147,4 +207,19 @@ impl View {
         )));
         lines
     }
+}
+
+/// The part that has the fault, if the gun itself does not.
+fn fitted_fault(world: &World, gun: u64, fault: &str) -> Option<crt_core::Item> {
+    if !world.gun_upkeep() || world.faults_of(gun).contains(fault) {
+        return None;
+    }
+    let mut parts = world.gun_mods(gun);
+    parts
+        .find(|&(part, _)| world.faults_of(part).contains(fault))
+        .map(|(_, kind)| kind)
+}
+
+fn fault_name<'a>(recipes: &'a RecipeCatalog, id: &'a str) -> &'a str {
+    recipes.fault(id).map_or(id, |f| f.name.as_str())
 }

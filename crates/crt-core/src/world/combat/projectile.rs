@@ -393,6 +393,7 @@ impl World<'_> {
         let stopper = matches!(shot.defender, Target::Resident(_) | Target::Vehicle { .. })
             .then_some(shot.aim);
         let mut contact = None;
+        let mut bile = false;
         for p in steps {
             path.path.push(p);
             // The corner of a turned vehicle ends the shot before its square.
@@ -471,6 +472,7 @@ impl World<'_> {
             if total >= 1.0 && p != shot.aim {
                 continue;
             }
+            bile |= kind == Some(Boomer) && defender == Target::Player;
             report.defender = self.combatant(defender);
             report.attack_roll = (1000. * size) as i32;
             report.dodge_roll = (1000. * total * size) as i32;
@@ -488,6 +490,10 @@ impl World<'_> {
             self.projectile_contact(&shot, report, defender, error, now);
         } else {
             self.record_blow(report);
+        }
+        // BN calls on_dodge after the bile, whether it lands or not.
+        if bile {
+            self.dodge_bile(index, now);
         }
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);

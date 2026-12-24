@@ -35,7 +35,7 @@ impl World<'_> {
             return false;
         }
         let anger = if actor.has_monster_flag("FACTION_MEMORY") {
-            actor.anger_at_mount(&mount.default_faction)
+            actor.anger_towards(&mount.default_faction)
         } else {
             mood.anger.unwrap_or(def.aggression)
         };

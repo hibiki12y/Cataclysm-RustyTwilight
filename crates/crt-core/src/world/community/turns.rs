@@ -6,6 +6,7 @@ use crate::{
     world::{
         combat::{combined, Impact, Target},
         death::KillCredit,
+        vehicles::{Walker, OPEN_MOVES},
     },
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     Direction, Freshness, InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
@@ -69,7 +70,10 @@ pub(super) const WALK: Feature = Feature {
     act: |w, &Actor { id, at, .. }| {
         let npc = w.resident(id);
         let walks = w.companion_strays(npc)
-            || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(npc));
+            || (npc.hostile
+                // A slanted wall between them keeps him from striking.
+                && (distance(at, w.player) > 1 || w.vehicle_wall(at, w.player))
+                && w.hostile_sees_player(npc));
         walks.then(|| {
             w.walk_npc(id, at, w.player);
             Turn::Done
@@ -77,6 +81,10 @@ pub(super) const WALK: Feature = Feature {
     },
     ..Feature::NONE
 };
+
+fn overdue(q: &Quest, now: u64) -> bool {
+    q.status == QuestStatus::Active && q.deadline.is_some_and(|end| now > end)
+}
 
 impl World<'_> {
     fn hostile_sees_player(&self, npc: &Npc) -> bool {
@@ -144,7 +152,10 @@ impl World<'_> {
             (Combatant::Player, combined(&[], self.attack_damage()))
         };
         let blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
+        let lesson = self.swing_lesson(self.weapon());
         self.damage_dealt = self.hit_resident(id, blow, Impact::ordinary(&units));
+        // Nothing for a pilot, which practice_swing sees itself.
+        self.practice_swing(lesson, true);
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
@@ -302,28 +313,50 @@ impl World<'_> {
         let now = self.elapsed_moves;
         let Community { state, data, .. } = self.community.as_ref().expect("enabled");
         let n = &state.npcs[id as usize - 1];
-        let overdue =
-            |q: &Quest| q.status == QuestStatus::Active && q.deadline.is_some_and(|end| now > end);
         // Check the whole book before applying failures. A lethal
         // timeout also fails other active jobs, even earlier slots.
         if state.events.is_some()
             && n.alive()
             && n.quests()
-                .any(|q| overdue(q) && data.missions()[&q.id].events.lethal_failure)
+                .any(|q| overdue(q, now) && data.missions()[&q.id].events.lethal_failure)
         {
             self.hurt_npc(id, u16::MAX);
         }
+        self.fail_jobs(id, now);
+    }
+
+    /// Fail the jobs that ran out, and every running job of a dead resident.
+    fn fail_jobs(&mut self, id: u32, now: u64) {
         let n = self.npc_mut(id);
         let dead = !n.alive();
         let mut failures = 0;
         for q in n.quests_mut() {
-            if overdue(q) || (dead && q.status == QuestStatus::Active) {
+            if overdue(q, now) || (dead && q.status == QuestStatus::Active) {
                 q.status = QuestStatus::Failed;
                 failures += 1;
             }
         }
         for _ in 0..failures {
             self.earn_trust(id, -3);
+        }
+    }
+
+    /// End what a dead or hostile resident cannot keep: the conversation and,
+    /// for the dead, the running jobs. A save with either of them is refused.
+    /// The clock calls this last, and so do the actions that can end without
+    /// it, such as the collapse that also kills the survivor, and those that
+    /// hurt after their time, such as the shutters of the ranch.
+    pub(in crate::world) fn settle_residents(&mut self) {
+        let now = self.elapsed_moves;
+        for id in 1..=self.npcs().count() as u32 {
+            let npc = self.resident(id);
+            let dead = !npc.alive();
+            if dead || npc.hostile {
+                self.drop_mission_talk(id);
+            }
+            if dead {
+                self.fail_jobs(id, now);
+            }
         }
     }
 
@@ -372,7 +405,9 @@ impl World<'_> {
     /// A monster within reach comes first, then a hostile strikes the player.
     fn strike_neighbor(&mut self, &Actor { id, at, strength }: &Actor) -> Option<Turn> {
         if let Some(index) = self.zombies.iter().position(|z| {
-            distance(z.position, at) == 1 && z.attitude(at) == MonsterAttitude::Attack
+            distance(z.position, at) == 1
+                && z.attitude(at) == MonsterAttitude::Attack
+                && !self.vehicle_wall(at, z.position)
         }) {
             self.npc_mut(id).moves -= MOVES_PER_TURN;
             let damage = strength.saturating_add(2);
@@ -411,7 +446,10 @@ impl World<'_> {
             }
             return Some(Turn::Done);
         }
-        if !self.resident(id).hostile || distance(at, self.player) != 1 {
+        if !self.resident(id).hostile
+            || distance(at, self.player) != 1
+            || self.vehicle_wall(at, self.player)
+        {
             return None;
         }
         self.npc_mut(id).moves -= MOVES_PER_TURN;
@@ -430,6 +468,16 @@ impl World<'_> {
         blow.damage.push(row);
         blow.cap_damage(self.damage_taken.saturating_sub(before));
         self.record_blow(blow);
+        // BN on_hit: the melee skill of the resident is the lesson.
+        let melee = self.community.as_ref().and_then(|c| {
+            let mut skills = c.teacher_levels(self.resident(id))?;
+            skills
+                .find(|&(skill, ..)| skill == "melee")
+                .map(|row| row.2)
+        });
+        self.practice_failed_dodge(
+            crate::world::combat::Contact::Contest.struck(f32::from(melee.unwrap_or(0))),
+        );
         Some(if self.hp == 0 {
             Turn::Murder
         } else {
@@ -438,6 +486,8 @@ impl World<'_> {
     }
 
     fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
+        let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+        let decks = self.vehicle_decks(Walker::Npc);
         let Some(direction) = self
             .map
             .route_with(
@@ -445,8 +495,10 @@ impl World<'_> {
                 to,
                 self.distance,
                 MOVES_PER_TURN,
-                self.occupied_mounts(),
+                self.occupied_mounts().filter(|_| !doors),
+                self.in_wave(crate::world::gates::W_LOCKS),
                 |cost, _| cost,
+                (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .and_then(|route| route.steps.first().copied())
         else {
@@ -457,7 +509,7 @@ impl World<'_> {
         self.step_npc(id, from, step);
     }
 
-    fn step_npc(&mut self, id: u32, from: Point, step: Point) {
+    pub(in crate::world) fn step_npc(&mut self, id: u32, from: Point, step: Point) {
         // npc::move_to pays for the attempt even on success. An idle NPC
         // does not call Character::wait_effects, and adjacent melee bypasses
         // move_to entirely.
@@ -468,15 +520,24 @@ impl World<'_> {
             self.struggle_resident_web(id, strength);
             return;
         }
-        if step == self.player
+        // BN asks the wall of a slanted vehicle before it looks at who is
+        // behind it.
+        if self.vehicle_wall(from, step)
+            || step == self.player
             || self.npc_at(step).is_some()
             || self.zombies.iter().any(|z| z.position == step)
         {
             self.npc_mut(id).moves = 0;
             return;
         }
-        if let Some(cost) = self.map.step_cost(from, step, self.distance) {
-            if !self.npc_square_free(step) {
+        let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+        let cost = if doors {
+            self.walk_cost(from, step)
+        } else {
+            self.map.step_cost(from, step, self.distance)
+        };
+        if let Some(cost) = cost {
+            if !self.npc_can_enter(step) {
                 self.npc_mut(id).moves = 0;
                 return;
             }
@@ -486,6 +547,14 @@ impl World<'_> {
                 n.position = step;
                 self.enter_resident_web(id);
             }
+        } else if doors && self.vehicle_at(step).is_some() {
+            if self.move_door(from, step, true, Walker::Npc) {
+                self.npc_mut(id).moves -= OPEN_MOVES;
+            } else {
+                self.npc_mut(id).moves = 0;
+            }
+        } else if !self.may_open(step, from) {
+            self.npc_mut(id).moves = 0;
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
             self.npc_mut(id).moves -= MOVES_PER_TURN;
@@ -495,7 +564,7 @@ impl World<'_> {
     /// Search for an accessible square beside a cache, including when the
     /// cache itself is on a counter. The player and other actors can block a
     /// corridor. A nearer inaccessible meal must not stall the entire camp.
-    fn forage_step(
+    pub(in crate::world) fn forage_step(
         &self,
         at: Point,
         base: Point,
@@ -513,7 +582,8 @@ impl World<'_> {
             }
             let neighbors = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
             if let Some(item) = std::iter::once(p)
-                .chain(neighbors.clone())
+                // BN takes nothing through the wall of a slanted vehicle.
+                .chain(neighbors.clone().filter(|&q| !self.vehicle_wall(p, q)))
                 .filter_map(|q| provisions.get(&q))
                 .min()
             {
@@ -521,12 +591,19 @@ impl World<'_> {
             }
             for q in neighbors {
                 if distance(q, base) > FORAGE_RADIUS
+                    // Another square can still lead there.
+                    || self.vehicle_wall(p, q)
                     || !seen.insert(q)
                     || q == self.player
                     || self.npc_at(q).is_some()
-                    || self.vehicle_at(q).is_some()
                     || self.zombies.iter().any(|z| z.position == q)
-                    || !self.map.can_walk_or_open(q)
+                    || if self.vehicle_at(q).is_some() {
+                        self.foothold(q).is_none() && !self.npc_can_open(q)
+                    } else {
+                        !self.map.can_walk_or_open(q)
+                            || !self.may_open(q, p)
+                                && self.map.at(q).and_then(crate::Cell::move_cost).is_none()
+                    }
                     || self
                         .map
                         .at(q)

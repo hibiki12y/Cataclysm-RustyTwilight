@@ -1,6 +1,6 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
-use super::{combined, AttackReport, Combatant, DamageReport, HitResult};
+use super::{combined, AttackReport, Combatant, Contact, DamageReport, HitResult, Lesson};
 use crate::world::enchantments::MeleeRelic;
 use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
@@ -586,8 +586,27 @@ impl<'a> World<'a> {
         let Some(survivor) = self.spell_survivor() else {
             return Vec::new();
         };
-        if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
             return Vec::new();
+        };
+        used.roll(
+            survivor,
+            false,
+            None,
+            None,
+            technique,
+            &self.martial_bonuses(weapon, self.elapsed_moves),
+        )
+    }
+
+    /// The item, attack and technique of a blow at a resident, so that the
+    /// damage and the lesson agree.
+    fn swing_against_a_person(
+        &self,
+        weapon: Option<Item>,
+    ) -> Option<(Weapon<'a>, Option<&crate::Technique>, Option<Item>)> {
+        if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
+            return None;
         }
         let swung = self.martial_weapon(weapon);
         let profile = swung.and_then(|k| self.preview_weapon_attack(k));
@@ -596,15 +615,24 @@ impl<'a> World<'a> {
                 || !t.effects.critical_only
                     && swung.map_or(true, |kind| self.technique_profile(t, kind, profile))
         });
-        self.technique_weapon(self.melee_weapon(swung, profile), technique)
-            .roll(
-                survivor,
-                false,
-                None,
-                None,
-                technique,
-                &self.martial_bonuses(weapon, self.elapsed_moves),
-            )
+        let used = self.technique_weapon(self.melee_weapon(swung, profile), technique);
+        Some((used, technique, swung))
+    }
+
+    /// The lesson of a blow that was made with `used` while `swung` was held.
+    fn lesson_of(&self, used: Weapon<'_>, swung: Option<Item>) -> Lesson {
+        let def = swung
+            .filter(|_| !used.empty)
+            .and_then(|item| self.item_definition(item));
+        Lesson::of(def, used.profile)
+    }
+
+    /// The lesson of a blow at a resident, which is measured before it lands.
+    pub(in crate::world) fn swing_lesson(&self, weapon: Option<Item>) -> Lesson {
+        self.swing_against_a_person(weapon)
+            .map_or(Lesson::Unarmed, |(used, _, swung)| {
+                self.lesson_of(used, swung)
+            })
     }
 
     pub(in crate::world) fn stumble_cost(&self) -> u32 {
@@ -698,6 +726,8 @@ impl<'a> World<'a> {
         let mut extra = Vec::new();
         let mut blasts = Default::default();
         let primary = cost.is_some();
+        // What the blow was made with: a kick drops the weapon.
+        let mut used = weapon;
         let outcome = if report.result == HitResult::Hit {
             let clean = hit_roll(&mut rolls, accuracy) > dodge as f32 * 1.5;
             let chance = critical_chance(survivor, self.perception(), weapon, clean);
@@ -732,14 +762,8 @@ impl<'a> World<'a> {
             if self.martial_techniques_enabled() {
                 report.technique = active.map(|t| t.id.clone());
             }
-            report.damage = self.technique_weapon(weapon, active).roll(
-                survivor,
-                crit,
-                Some(&mut rolls),
-                stats,
-                active,
-                &buffs,
-            );
+            used = self.technique_weapon(weapon, active);
+            report.damage = used.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -798,10 +822,16 @@ impl<'a> World<'a> {
             } else {
                 now
             };
+            let lesson = self.lesson_of(used, swung);
             if outcome == Outcome::Missed {
+                self.practice_swing(lesson, false);
                 self.trigger_buffs(BuffEvent::Miss, now, completion);
             } else {
                 self.trigger_buffs(BuffEvent::Hit, now, completion);
+                // The extra targets of a sweep teach first, as in BN.
+                if extra.is_empty() {
+                    self.practice_swing(lesson, true);
+                }
                 if report.result == HitResult::Critical {
                     self.trigger_buffs(BuffEvent::Critical, now, completion);
                 }
@@ -814,8 +844,13 @@ impl<'a> World<'a> {
             state.rolls = rolls;
             state.record(report);
             blasts.resolve(self);
-            if !extra.is_empty() && self.hp > 0 {
-                self.additional_strikes(&extra);
+            if !extra.is_empty() {
+                if self.hp > 0 {
+                    self.additional_strikes(&extra);
+                }
+                if outcome != Outcome::Missed {
+                    self.practice_swing(lesson, true);
+                }
             }
         }
         outcome
@@ -939,19 +974,40 @@ impl<'a> World<'a> {
         let target = &self.zombies[enemy];
         let defenses = self.monster_defenses(target);
         let penalty = defenses.as_ref().map_or(0, |s| i32::from(s.size_penalty));
+        let fights = self.faction_fights();
+        // Creature::deal_melee_attack finds an immobile target an easy one.
+        let helpless = fights && target.has_monster_flag("IMMOBILE");
         let mut report = AttackReport::new(
             Combatant::Monster(kind.id().to_owned()),
             Combatant::Monster(target.kind.id().to_owned()),
-            roll.saturating_sub(penalty),
+            roll.saturating_sub(penalty)
+                .saturating_add(if helpless { 40 } else { 0 }),
             self.dodge_roll_of(target, defenses.as_deref(), now),
         );
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
+        // BN tells nothing of a blow by a monster that is out of sight.
+        let untold = fights && report.unseen_attacker;
+        let before = self.combat_report().map_or(0, |log| log.attacks.len());
         let bash = self.roll_melee_dice(stats);
         if report.result == HitResult::Hit {
             let units = creature_damage(def, bash, disarmed);
             self.resolve_creature_damage(enemy, report, super::Impact::ordinary(&units));
         } else {
             self.combat_state().record(report);
+        }
+        if untold {
+            self.forget_attack(before);
+        }
+    }
+
+    /// Drop one record. A report without any entry does not exist.
+    fn forget_attack(&mut self, index: usize) {
+        let state = self.combat_state();
+        if let Some(log) = &mut state.report {
+            log.attacks.remove(index);
+            if log.attacks.is_empty() && log.armor_damage.is_empty() {
+                state.report = None;
+            }
         }
     }
 
@@ -967,10 +1023,23 @@ impl<'a> World<'a> {
         let disarmed = actor.disarmed();
         use crate::SpecialAttack::*;
         let projectile = matches!(special, Some(Acid | Boomer));
-        let remote = projectile
-            || actor.position.x.abs_diff(self.player.x) > 1
-            || actor.position.y.abs_diff(self.player.y) > 1;
+        let beside = actor.position.x.abs_diff(self.player.x) <= 1
+            && actor.position.y.abs_diff(self.player.y) <= 1;
+        let remote = projectile || !beside;
         let def = self.monster_definition(kind);
+        let teaches = self.combat_practice_enabled();
+        // Read before a counter can remove the attacker.
+        let slot = actor.spawn_index;
+        let plain = def.map_or(0, |d| d.combat.melee_skill);
+        let trained = actor.trained_melee(plain);
+        // Only the mech has the upper-case SMASH, which no table of attacks
+        // declares yet.
+        let hydraulic = special == Some(Smash)
+            && def.is_some_and(|d| {
+                d.tactics.declared.contains_key("SMASH")
+                    || d.tactics.declared.is_empty() && d.flags.contains("RIDEABLE_MECH")
+            });
+        let contact = Contact::of(special, hydraulic);
         let profile = special.and_then(|k| def?.tactics.profiles.get(&k));
         let accuracy = profile.and_then(|p| p.accuracy).map_or_else(
             || def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill)),
@@ -992,7 +1061,8 @@ impl<'a> World<'a> {
             };
         let aimed_mount = (special.is_none() || projectile) && self.targets_mount(index, now);
         let buffs = self.martial_bonuses(self.weapon(), now);
-        let dodge = (self.survivor_avoidance(now, &buffs) * 5.0) as i32;
+        let avoidance = self.survivor_avoidance(now, &buffs) * 5.0;
+        let dodge = avoidance as i32;
         let attack = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
         let mut report = AttackReport::incoming(kind, attack, dodge);
         if projectile {
@@ -1003,22 +1073,57 @@ impl<'a> World<'a> {
         }
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let hits_mount = matches!(report.defender, Combatant::Monster(_));
-        if !hits_mount && (!aimed_mount || projectile) && attack <= dodge {
+        let aimed = !hits_mount && (!aimed_mount || projectile);
+        // BN on_dodge. Its spread is cut towards zero, so a tie is both a
+        // dodge and a hit. The older rule rounded the dodge first.
+        let evaded = aimed
+            && match contact {
+                Contact::Contest if teaches => (attack as f32 - avoidance) < 1.0,
+                Contact::Exclusive { .. } if teaches => report.result != HitResult::Hit,
+                Contact::Always if teaches => true,
+                _ => attack <= dodge,
+            };
+        if evaded {
             let state = self.combat_state();
             state.dodges = state.dodges.saturating_add(1);
         }
         // BN rolls monster damage even when the attack misses.
         let bash = self.roll_melee_dice(stats);
+        // The buffs and the counter hang on the same event as the lesson.
+        let event = teaches && contact != Contact::Silent;
+        // BN tests the counter by distance, also for bile.
+        let bile = event && special == Some(Boomer) && beside;
+        let dodged = if event {
+            evaded
+        } else {
+            !hits_mount && report.result == HitResult::Dodge
+        };
         if report.result != HitResult::Hit {
-            let dodged = !hits_mount && report.result == HitResult::Dodge;
             self.combat_state().record(report);
             if dodged {
+                if event {
+                    self.practice_dodge(contact.dodged(plain, trained));
+                }
                 self.trigger_buffs(BuffEvent::Dodge, now, now);
             }
-            if dodged && !remote {
+            if dodged && (!remote || bile) {
                 self.counterattack(index, now, true);
             }
             return false;
+        }
+        // A tie, or bile that hit: BN dodges first and then goes on.
+        let (mut index, mut remote) = (index, remote);
+        if event && dodged {
+            self.practice_dodge(contact.dodged(plain, trained));
+            self.trigger_buffs(BuffEvent::Dodge, now, now);
+            if !remote || bile {
+                self.counterattack(index, now, true);
+                match self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+                    Ok(found) => index = found,
+                    // Its blow still lands.
+                    Err(_) => remote = true,
+                }
+            }
         }
         let part = (!hits_mount).then(|| {
             if let Some(p) = profile.filter(|p| !p.parts.is_empty()) {
@@ -1057,6 +1162,8 @@ impl<'a> World<'a> {
         } else {
             match special {
                 Some(Boomer | RangedPull | GrabDrag) => vec![],
+                // BN only takes hold here. An ordinary blow follows.
+                Some(Grab) if teaches => vec![],
                 Some(Tazer) => vec![crate::DamageUnit {
                     kind: DamageType::Electric,
                     amount: 1 + self.combat_state().rolls.below(5) as u16,
@@ -1105,7 +1212,8 @@ impl<'a> World<'a> {
         let equipment_blocks = self.equipment_blocks_enabled();
         // JSON monster attack actors and shocks deal damage directly.
         // GRAB follows its grapple with an ordinary melee attack.
-        let blockable_melee = special.is_none() || special == Some(Grab) && stats.melee_dice > 0;
+        let blockable_melee =
+            special.is_none() || special == Some(Grab) && stats.melee_dice > 0 && !teaches;
         let buffs = if equipment_blocks
             && blockable_melee
             && !self.needs.as_ref().is_some_and(|n| n.sleeping)
@@ -1161,7 +1269,24 @@ impl<'a> World<'a> {
                 self.on_melee_block(index, now, remote);
             }
         }
+        // BN calls on_hit after everything that the attack itself does.
+        if teaches {
+            self.practice_failed_dodge(contact.struck(trained));
+        }
         true
+    }
+
+    /// The ordinary blow that BN makes after it has taken hold, with its own
+    /// roll. Its result does not change the hold.
+    pub(in crate::world) fn blow_after_grab(&mut self, slot: usize, now: u64) {
+        if !self.combat_practice_enabled() || self.hp == 0 {
+            return;
+        }
+        if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+            if self.zombies[index].melee_stats().melee_dice > 0 {
+                self.monster_strike(index, now, None);
+            }
+        }
     }
 }
 

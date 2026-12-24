@@ -24,4 +24,7 @@ subsystems! {
     tools: super::items::active::Tools,
     terminals: super::console::Terminals,
     heals: super::mood::Heals,
+    broken_weapon: super::items::Breakage,
+    haul: super::items::Haul,
+    diet: super::consumption::history::History,
 }

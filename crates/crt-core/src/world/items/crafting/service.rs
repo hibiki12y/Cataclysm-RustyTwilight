@@ -54,9 +54,14 @@ impl World<'_> {
             recovery: None,
             remaining: None,
             lesson: None,
+            gun_repair: None,
         };
         let mut next = self.clone();
-        match action {
+        match result.action {
+            // A kit repairs or accurizes a firearm at once, as in BN.
+            ItemWork::Repair if next.gun_upkeep() && next.firearm(item) => {
+                next.repair_gun(&mut result)?
+            }
             ItemWork::Dismantle | ItemWork::Repair | ItemWork::Maintain(_)
                 if next.items.workshop.is_some() =>
             {
@@ -100,7 +105,7 @@ impl World<'_> {
                 .checked_add((book.moves / 10) * u32::from(deficit.min(10)))
                 .context("reading time overflow")?
         };
-        self.advance_time(time)?;
+        self.advance_fed_time(time)?;
         if self.hp == 0 {
             return Ok(());
         }
@@ -172,7 +177,7 @@ impl World<'_> {
             self.apply_consumption(&plan);
             report.consumption = plan;
             report.skill = Some(skill.to_owned());
-            self.advance_time(moves)?;
+            self.advance_fed_time(moves)?;
             if self.hp > 0 && self.instance(id).is_some() {
                 let copy = self.items.isolate(id);
                 #[cfg(feature = "lua")]
@@ -266,7 +271,7 @@ impl World<'_> {
         self.apply_consumption(&source);
         report.consumption = self.consume_requirements(recipes, &needs, 1)?;
         report.consumption.components.extend(source.components);
-        self.advance_time(time)?;
+        self.advance_fed_time(time)?;
         if self.hp == 0 {
             return Ok(());
         }

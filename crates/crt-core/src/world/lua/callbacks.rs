@@ -174,7 +174,7 @@ impl World<'_> {
         self.lua_session = Some(session);
         pass
     }
-    fn item_event(&mut self, kind: Item, hook: &'static str, damage: (u32, u32)) {
+    fn item_event(&mut self, kind: Item, hook: &'static str, damage: (i32, i32)) {
         if !self
             .lua_session
             .as_ref()
@@ -286,7 +286,30 @@ impl World<'_> {
     }
     pub(in crate::world) fn lua_durability(&mut self, kind: Item, old: u32, new: u32) {
         if old != new {
-            self.item_event(kind, "on_durability_change", (old, new));
+            self.item_event(kind, "on_durability_change", (old as i32, new as i32));
+        }
+    }
+
+    /// The reinforcement of a weapon or garment wore off. BN goes from -1000
+    /// thousandths to none.
+    pub(in crate::world) fn lua_reinforcement_lost(&mut self, kind: Item) {
+        if self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+            self.item_event(kind, "on_durability_change", (-1, 0));
+        }
+    }
+
+    /// item::mod_damage reports the step past the limit before it clamps.
+    pub(in crate::world) fn lua_weapon_destroyed(&mut self, kind: Item, limit: u32) {
+        if self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+            let limit = limit as i32;
+            self.item_event(kind, "on_durability_change", (limit, limit + 1));
+        }
+    }
+
+    /// A part of a broken weapon went into the empty hand.
+    pub(in crate::world) fn lua_part_wielded(&mut self, kind: Item) {
+        if self.item_id(kind) == "stick_long" {
+            self.item_event(kind, "on_wield", (0, 0));
         }
     }
 }

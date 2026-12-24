@@ -12,9 +12,12 @@ mod clothing_mods;
 mod combat_tools;
 mod commerce;
 mod crafting;
+pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
 pub(in crate::world) use crafting::Unfinished;
+pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
 mod fire;
+pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
 mod firing;
 mod flaming;
 mod food;
@@ -25,7 +28,7 @@ mod holsters;
 mod liquids;
 mod loot;
 mod marks;
-mod modifications;
+pub(in crate::world) mod modifications;
 mod native;
 mod nesting;
 mod overflow;
@@ -36,6 +39,7 @@ mod radio;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
+pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(super) mod snapshot;
 mod tailoring;
@@ -53,13 +57,17 @@ mod zones;
 pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
+pub use crafting::{Breakage, BrokenPart, PartFate};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
+pub(super) use haul::Haul;
+pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
+pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub use uses::{ItemUse, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
@@ -201,6 +209,9 @@ pub(super) struct Items {
     /// Ordinary BN analysis files have no mission_id. Preserve the media
     /// and count from the import. The mission log owns subsequent removals.
     pub(super) analysis_files: Option<BTreeMap<u64, (Item, u16)>>,
+    /// A medium that came back from an abandoned craft under a new id, with
+    /// the id under which the import and the mission log know its files.
+    pub(super) moved_media: BTreeMap<u64, u64>,
     food_clock: Option<temperature::FoodClock>,
     /// A cowl may spend its last charge on activation. Rebuilt from the
     /// active flag and explicit zero charge when a checkpoint is opened.
@@ -744,6 +755,12 @@ impl World<'_> {
                 .is_some_and(|cell| !has_flag(cell, "SEALED"))
     }
 
+    /// In reach and not behind the wall of a slanted vehicle, through which
+    /// BN picks nothing up.
+    pub fn can_pick_up_at(&self, pos: Point) -> bool {
+        self.can_access_items(pos) && !self.vehicle_wall(self.player, pos)
+    }
+
     /// Character::drop also requires map::can_put_items_ter_furn at the destination.
     pub fn can_drop_at(&self, pos: Point) -> bool {
         self.can_access_items(pos)
@@ -943,7 +960,7 @@ impl World<'_> {
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
-        if self.hp == 0 || !item.position.is_some_and(|p| self.can_access_items(p)) {
+        if self.hp == 0 || !item.position.is_some_and(|p| self.can_pick_up_at(p)) {
             return Outcome::Blocked;
         }
         let kind = item.kind;
@@ -995,6 +1012,7 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
+        self.spill_bucket(id, self.player);
         if worn {
             self.put_on(id);
         }
@@ -1025,7 +1043,9 @@ impl World<'_> {
         if self.needs_container(item.kind) {
             return Err(Outcome::CannotDrop);
         }
-        if item.equipped && self.armor_stats(item.kind).is_some() {
+        if item.equipped
+            && (self.armor_stats(item.kind).is_some() || self.splint_kind(item.kind).is_some())
+        {
             if self.limited_inventory()
                 && !self.fits_equipment(
                     self.weapon_instance(),
@@ -1182,6 +1202,24 @@ impl World<'_> {
             } else {
                 Outcome::Wielded(kind)
             }
+        } else if self.splint_kind(kind).is_some() {
+            let worn = if item.equipped {
+                self.items.worn.without(id)
+            } else {
+                let Some(limb) = self.splint_place(kind) else {
+                    return Outcome::Blocked;
+                };
+                self.items.worn.splinted_with(id, limb)
+            };
+            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), &worn, None)
+            {
+                return Outcome::NoStorage;
+            }
+            if item.equipped {
+                Outcome::Removed(kind)
+            } else {
+                Outcome::Worn(kind)
+            }
         } else if let Some(stats) = self.armor_stats(kind) {
             let worn = if item.equipped {
                 self.items.worn.without(id)
@@ -1212,7 +1250,10 @@ impl World<'_> {
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
                 let before: Vec<_> = self.worn_armor_ids().collect();
-                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                self.items.worn = match self.splint_place(kind) {
+                    Some(limb) => self.items.worn.splinted_with(id, limb),
+                    None => self.wearing(id, self.armor_stats(kind).expect("wearable item")),
+                };
                 for old in before {
                     if !self.worn_armor_ids().any(|it| it == old) {
                         self.took_off(old);
@@ -1322,6 +1363,7 @@ impl World<'_> {
         } else {
             self.map.catalog().weapon_stats(item)
         }
+        .or_else(|| self.held_part(item).map(|part| part.0))
     }
 
     pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {

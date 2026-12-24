@@ -15,9 +15,10 @@ mod rules;
 mod tests;
 
 use super::actor_state::Slot;
+use super::chase::targets::{monster_power, survivor_gap, survivor_power, Held};
 use super::features::subsystem::Subsystem;
 use super::{gates, Combatant, Monster, Outcome, World, MOVES_PER_TURN};
-use crate::attitude::{FactionRelation, Mood};
+use crate::attitude::{FactionRelation, Mood, Stance};
 use crate::{FieldKind, Map, MonsterAttitude, MonsterDefinition, Point, Season};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -172,6 +173,8 @@ impl Culprit {
 enum Target {
     Survivor,
     Resident(u32),
+    /// The index of a monster of a hostile faction.
+    Monster(usize),
 }
 
 /// The monsters of its faction that saw a victim, and what they make of it.
@@ -201,8 +204,8 @@ impl Monster<'_> {
         mood
     }
 
-    /// The anger of a `FACTION_MEMORY` monster towards the faction of a mount.
-    pub(super) fn anger_at_mount(&self, faction: &str) -> i32 {
+    /// The anger of a `FACTION_MEMORY` monster towards a faction.
+    pub(super) fn anger_towards(&self, faction: &str) -> i32 {
         match &self.timers.state.grudges {
             Some(grudges) => grudges.towards.get(faction),
             None => self
@@ -305,13 +308,14 @@ impl Monster<'_> {
         def.flags.contains(flag) || self.has_monster_flag(flag)
     }
 
-    /// `monster::is_fleeing` from a person at this square.
-    fn flees_from(&self, now: Temperament, at: Point) -> bool {
+    /// `monster::is_fleeing` from a person at this square, `gap` squares away
+    /// by BN's rounded distance.
+    fn flees_from(&self, now: Temperament, at: Point, gap: u16) -> bool {
         now.anger < 100
             && now.morale < 100
             && match self.attitude(at) {
                 MonsterAttitude::Flee => true,
-                MonsterAttitude::Follow => distance(self.position, at) <= 4,
+                MonsterAttitude::Follow => gap <= 4,
                 _ => false,
             }
     }
@@ -326,10 +330,6 @@ impl Monster<'_> {
             || self.tamed_by_feeding()
             || self.summon.as_ref().is_some_and(|s| s.friendly())
     }
-}
-
-fn distance(a: Point, b: Point) -> u16 {
-    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
 
 /// NETHER_ATTENTION is a rule of the attitude, not an event of the mood. No
@@ -763,7 +763,11 @@ impl World<'_> {
         }
         let memory = actor.flagged(def, "FACTION_MEMORY");
         let mut now = actor.temperament(def);
-        if actor.flees_from(now, self.player) {
+        if actor.flees_from(
+            now,
+            self.player,
+            self.distance_to(actor.position, self.player),
+        ) {
             now.morale = def.morale;
             if !memory {
                 now.anger = def.aggression;
@@ -838,8 +842,7 @@ impl World<'_> {
         let every = afraid && def.fear_triggers.contains("PLAYER_CLOSE");
         // BN's monsters that the noise draws and does not frighten off: they
         // also pass over the noise of neutral factions.
-        let drawn = angry && !(afraid && def.fear_triggers.contains("HOSTILE_CLOSE"));
-        let drawn = drawn && !actor.is_pet();
+        let drawn = angry && !every && !actor.is_pet();
         // The weather muffled the noise when it was made. BN raises only the
         // noise around the listener, which is part of the floor.
         let muffled = self.weather().map_or(0, |w| w.sound_attenuation);
@@ -880,7 +883,8 @@ impl World<'_> {
         }
     }
 
-    /// The part of `monster::compute_plan` that looks at people.
+    /// The part of `monster::compute_plan` that moves the mood: people, then
+    /// monsters of hostile factions, then the own faction.
     fn regard(&mut self, index: usize, def: &MonsterDefinition, rolls: &mut crate::random::Random) {
         const PLANNED: [&str; 4] = [
             "PLAYER_CLOSE",
@@ -904,7 +908,8 @@ impl World<'_> {
         let group = grouped && start.morale < def.morale;
         let sight = def.vision_day.max(actor.stats.vision_night);
         let mut new = start;
-        let mut remembered = 0;
+        // The grudges of a remembering monster, by faction.
+        let mut remembered: Vec<(&str, i32)> = Vec::new();
         let memory = actor.flagged(def, "FACTION_MEMORY");
         let anger_at = |trigger: &str| def.traits.temper.anger.contains(trigger);
         let mating = anger_at("MATING_SEASON")
@@ -916,9 +921,9 @@ impl World<'_> {
         let draw = |anger: i32, rolls: &mut crate::random::Random| {
             anger > 0 && (rolls.below(100) as i32) < anger
         };
-        let mut raise = |new: &mut Temperament, amount: i32| {
+        let mut raise = |new: &mut Temperament, faction, amount: i32| {
             if memory {
-                remembered += amount;
+                remembered.push((faction, amount));
             } else {
                 new.anger = new.anger.saturating_add(amount);
             }
@@ -928,27 +933,30 @@ impl World<'_> {
         let smart = actor.flagged(def, "PRIORITIZE_TARGETS");
         // The rating of the current target, as BN's `dist`.
         let mut best = if smart { 8.6 } else { f32::from(sight) };
-        let apart = distance(at, self.player);
+        // BN cuts the circular distance to the survivor to whole squares and
+        // rounds the other ones.
+        let apart = survivor_gap(self.distance, at, self.player);
         let seen = self.hp > 0
             && (apart < sight || smart && apart == sight)
             && self.sees_survivor(actor, now);
-        let survivor_power = (smart).then(|| self.survivor_power());
+        let survivor_power = (smart).then(|| self.survivor_threat());
         let mut target = None;
         let mut fleeing = false;
         if seen {
             best = rules::rating(apart, survivor_power);
             target = Some(Target::Survivor);
-            fleeing = actor.flees_from(start, self.player);
+            let gap = self.distance_to(at, self.player);
+            fleeing = actor.flees_from(start, self.player, gap);
             if best <= 5.0 {
                 if anger_at("PLAYER_CLOSE") {
-                    raise(&mut new, 5);
+                    raise(&mut new, PLAYER, 5);
                     new.aggro |= draw(new.anger, rolls);
                 }
                 if near_fear {
                     new.morale = new.morale.saturating_sub(5);
                 }
                 if mating {
-                    raise(&mut new, 3);
+                    raise(&mut new, PLAYER, 3);
                     new.aggro |= draw(new.anger, rolls);
                 }
             }
@@ -959,14 +967,15 @@ impl World<'_> {
                 // BN writes this loop twice over one running distance.
                 for &cub in cubs.iter().chain(&cubs) {
                     let cub = &self.zombies[cub];
-                    let rating = rules::rating(distance(cub.position, self.player), survivor_power);
+                    let gap = survivor_gap(self.distance, cub.position, self.player);
+                    let rating = rules::rating(gap, survivor_power);
                     best = if (smart || rating < best) && self.sees_survivor(cub, now) {
                         rating
                     } else {
                         f32::MAX
                     };
                     if best <= 3.0 {
-                        raise(&mut new, 8);
+                        raise(&mut new, PLAYER, 8);
                         new.morale = new.morale.saturating_add(4);
                         new.aggro = true;
                     }
@@ -978,7 +987,7 @@ impl World<'_> {
         {
             let zone = self.active_zone();
             for npc in self.npcs().filter(|n| n.alive() && n.zone == zone) {
-                let d = distance(at, npc.position);
+                let d = self.distance_to(at, npc.position);
                 if d > sight {
                     continue;
                 }
@@ -992,7 +1001,7 @@ impl World<'_> {
                     f32::MAX
                 };
                 let closer = rating < best;
-                let flees = actor.flees_from(start, npc.position);
+                let flees = actor.flees_from(start, npc.position, d);
                 // BN takes a hated person also when farther or out of sight.
                 if def.player_relation == FactionRelation::Hate
                     || closer
@@ -1007,30 +1016,78 @@ impl World<'_> {
                     continue;
                 }
                 if anger_at("PLAYER_CLOSE") {
-                    raise(&mut new, 5);
+                    raise(&mut new, PLAYER, 5);
                 }
                 if near_fear {
                     new.morale = new.morale.saturating_sub(5);
                 }
                 if mating {
-                    raise(&mut new, 3);
+                    raise(&mut new, PLAYER, 3);
                     new.aggro |= draw(new.anger, rolls);
+                }
+            }
+        }
+        // `process_sight`: each hostile monster that is rated nearer than the
+        // target so far becomes the target, and one rated within 5 counts.
+        let weak = anger_at("PLAYER_WEAK");
+        let ridden = self.ridden_slot();
+        for (i, other) in self.zombies.iter().enumerate() {
+            let Some(kind) = self.kind_definition(i).filter(|_| i != index) else {
+                continue;
+            };
+            // BN files a pet and a ridden animal with the faction of the player.
+            let theirs = ridden == Some(other.spawn_index) || other.on_survivors_side();
+            let side = if theirs {
+                PLAYER
+            } else {
+                &kind.default_faction
+            };
+            if !matches!(
+                self.map
+                    .catalog()
+                    .faction_relation(&def.default_faction, side),
+                FactionRelation::ByMood | FactionRelation::Hate
+            ) {
+                continue;
+            }
+            let d = self.distance_to(at, other.position);
+            if d > sight {
+                continue;
+            }
+            let rating = rules::rating(d, smart.then(|| self.power_towards(i, kind, index)));
+            // A farther one matters only as a target.
+            if !(smart || rating < best)
+                || rating > 5.0 && !weak && !grouped
+                || !self.sees_actor_at(actor, other.position, 100, now)
+            {
+                continue;
+            }
+            if rating < best {
+                best = rating;
+                target = Some(Target::Monster(i));
+            }
+            if rating <= 5.0 {
+                if anger_at("PLAYER_CLOSE") {
+                    raise(&mut new, side, 5);
+                }
+                if near_fear {
+                    new.morale = new.morale.saturating_sub(5);
                 }
             }
         }
         if group {
             for (i, other) in self.zombies.iter().enumerate() {
-                let d = distance(at, other.position);
-                let Some(kind) = self
-                    .kind_definition(i)
-                    .filter(|d| i != index && d.default_faction == def.default_faction)
-                else {
+                // A pet or ridden animal is not of the faction that it was born to.
+                let Some(kind) = self.kind_definition(i).filter(|d| {
+                    i != index
+                        && d.default_faction == def.default_faction
+                        && ridden != Some(other.spawn_index)
+                        && !other.on_survivors_side()
+                }) else {
                     continue;
                 };
-                let power = smart.then(|| {
-                    let electronic = other.flagged(kind, "ELECTRONIC");
-                    rules::monster_power(kind.combat.size_penalty, electronic)
-                });
+                let d = self.distance_to(at, other.position);
+                let power = smart.then(|| self.power_towards(i, kind, index));
                 let rating = rules::rating(d, power);
                 if d <= sight
                     && rating <= 10.0
@@ -1041,15 +1098,29 @@ impl World<'_> {
                 }
             }
         }
-        if let Some(target) = target
-            .filter(|_| anger_at("PLAYER_WEAK") && def.player_relation != FactionRelation::Friendly)
-        {
-            let percent = match target {
-                Target::Survivor => self.survivor_health_percent(),
-                Target::Resident(id) => self.resident_health_percent(id),
+        if let Some(target) = target.filter(|_| weak) {
+            let friend = def.player_relation == FactionRelation::Friendly;
+            let (percent, faction) = match target {
+                Target::Survivor => ((!friend).then(|| self.survivor_health_percent()), PLAYER),
+                Target::Resident(id) => {
+                    ((!friend).then(|| self.resident_health_percent(id)), PLAYER)
+                }
+                Target::Monster(i) => {
+                    let other = &self.zombies[i];
+                    let percent = u32::from(other.hp) * 100 / u32::from(other.max_hp().max(1));
+                    let friend = self.attitude_to_monster(actor, other) == Stance::Friendly;
+                    let faction = if ridden == Some(other.spawn_index) || other.on_survivors_side()
+                    {
+                        PLAYER
+                    } else {
+                        self.kind_definition(i)
+                            .map_or("", |d| d.default_faction.as_str())
+                    };
+                    ((!friend).then_some(percent), faction)
+                }
             };
-            if let Some(amount) = rules::weak_amount(percent) {
-                raise(&mut new, amount);
+            if let Some(amount) = percent.and_then(rules::weak_amount) {
+                raise(&mut new, faction, amount);
                 if new.anger <= 40 {
                     new.aggro |= draw(new.anger, rolls);
                 }
@@ -1059,31 +1130,9 @@ impl World<'_> {
         if new != start {
             actor.keep_temperament(def, new);
         }
-        actor.resent(def, PLAYER, remembered);
-    }
-
-    /// BN's `Character::power_rating`: what a person holds, a huge body and
-    /// power armor.
-    fn person_power(&self, weapon: Option<crate::Item>, worn: &[u64], huge: bool) -> i8 {
-        let flagged = |item, flag: &str| {
-            self.item_definition(item)
-                .is_some_and(|d| d.flags.contains(flag))
-        };
-        if worn
-            .iter()
-            .filter_map(|&id| self.kind_of_batch(id))
-            .any(|item| flagged(item, "POWERARMOR_EXO"))
-        {
-            return 5;
+        for (faction, amount) in remembered {
+            actor.resent(def, faction, amount);
         }
-        let held = weapon.and_then(|item| self.item_definition(item));
-        let power = match held {
-            Some(d) if d.volume_ml <= 250 => 2,
-            Some(d) if d.kind == "GUN" => 4,
-            Some(d) if d.bashing.max(d.cutting) > 12 => 3,
-            _ => 2,
-        };
-        power + i8::from(huge)
     }
 
     fn kind_of_batch(&self, id: u64) -> Option<crate::Item> {
@@ -1093,14 +1142,14 @@ impl World<'_> {
             .map(|(_, batch)| batch.kind)
     }
 
-    fn survivor_power(&self) -> i8 {
-        let huge = self
-            .mutations()
-            .filter_map(|m| m.body_size.as_deref())
-            .last()
-            == Some("HUGE");
-        let worn: Vec<u64> = self.worn_armor_ids().collect();
-        self.person_power(self.weapon(), &worn, huge)
+    /// BN's `power_rating` of a monster, as the one at `asker` rates it.
+    fn power_towards(&self, index: usize, kind: &MonsterDefinition, asker: usize) -> i8 {
+        let (other, actor) = (&self.zombies[index], &self.zombies[asker]);
+        monster_power(
+            kind.combat.size_penalty,
+            other.flagged(kind, "ELECTRONIC"),
+            self.attitude_to_monster(other, actor) == Stance::Hostile,
+        )
     }
 
     fn resident_power(&self, id: u32) -> i8 {
@@ -1108,10 +1157,17 @@ impl World<'_> {
             .npcs()
             .find(|n| n.id == id)
             .and_then(|n| n.gear.as_ref());
-        let weapon = gear
+        let held = gear
             .and_then(|g| g.weapon)
-            .and_then(|id| self.kind_of_batch(id));
-        self.person_power(weapon, gear.map_or(&[], |g| &g.worn), false)
+            .and_then(|id| self.kind_of_batch(id))
+            .and_then(|item| self.item_definition(item))
+            .map(Held::of);
+        let powered = gear.map_or(&[][..], |g| &g.worn).iter().any(|&id| {
+            self.kind_of_batch(id)
+                .and_then(|item| self.item_definition(item))
+                .is_some_and(|d| d.flags.contains("POWERARMOR_EXO"))
+        });
+        survivor_power(held, false, powered)
     }
 
     fn survivor_health_percent(&self) -> u32 {

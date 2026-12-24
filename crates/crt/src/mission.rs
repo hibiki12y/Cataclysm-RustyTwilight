@@ -999,6 +999,7 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::RobotPulses {
                 game.world.enable_robot_pulses(seed)?;
             }
+            game.tell_known_recipes();
             return Ok(game);
         }
         ensure!(

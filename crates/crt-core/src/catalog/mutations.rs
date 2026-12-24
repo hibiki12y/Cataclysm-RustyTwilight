@@ -130,6 +130,8 @@ pub struct Mutation {
     #[serde(skip)]
     pub(crate) food_parasite_immune: bool,
     #[serde(skip)]
+    pub(crate) diet: super::DietTraits,
+    #[serde(skip)]
     pub threshold_tier: u8,
     #[serde(skip)]
     pub traits: MutationTraits,
@@ -285,6 +287,7 @@ pub(super) fn resolve(
             super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
         branch.food_parasite_immune =
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
+        branch.diet = super::DietTraits::read(food_enchantments);
         #[cfg(feature = "lua")]
         {
             branch.perks = perks::Perks::read(&row)?;

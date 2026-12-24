@@ -266,7 +266,7 @@ impl<'a> World<'a> {
         let practice = self.learned_spell_level(id).is_some();
         self.reset_aim();
         self.running = false;
-        self.advance_activity(moves)?;
+        self.advance_tending_activity(moves)?;
         let learned = self.hp > 0
             && self.can_read_spellbook()
             && self.damage_taken == 0

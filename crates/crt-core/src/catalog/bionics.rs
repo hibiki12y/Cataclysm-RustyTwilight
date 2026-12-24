@@ -102,6 +102,8 @@ pub struct Bionic {
     pub(crate) lie: i16,
     #[serde(skip)]
     pub(crate) food_parasite_immune: bool,
+    #[serde(skip)]
+    pub(crate) diet: super::DietTraits,
 }
 impl Bionic {
     /// Each social enchantment currently declared by BN is passive.
@@ -241,6 +243,7 @@ impl Implants {
         b.food_poison_immune = super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
         b.food_parasite_immune =
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
+        b.diet = super::DietTraits::read(food_enchantments);
         b.activation_j = joules(&row["act_cost"])?;
         b.upkeep_j = joules(&row["react_cost"])?;
         b.trigger_j = joules(&row["trigger_cost"])?;

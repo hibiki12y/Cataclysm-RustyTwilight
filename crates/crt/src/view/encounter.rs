@@ -63,7 +63,7 @@ impl View {
         }
     }
 
-    fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
+    pub(super) fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
         let tr = |ko, en| self.language.text(ko, en);
         match mood {
             MonsterAttitude::Attack => (DANGER, tr("공격", "Attack")),
@@ -284,7 +284,10 @@ impl View {
             }
         }
         let unplaced = world.unplaced_monsters();
-        if unplaced > 0 {
+        // On the ground of a region, BN drops what a map extra crowds out without a word.
+        let region =
+            game.region_kind() != crt_core::overmap::RegionKind::Valley && world.elevation() == 0;
+        if unplaced > 0 && !region {
             labels.push(self.paint(AMBER, format!("{} {unplaced}", tr("미배치", "Unplaced"))));
         }
         labels

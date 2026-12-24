@@ -6,6 +6,7 @@ mod snapshot;
 
 pub(crate) use snapshot::MapDelta;
 
+pub(crate) use route::Deck;
 pub use route::Route;
 
 use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};
@@ -263,6 +264,26 @@ impl<'a> Map<'a> {
 
     pub(crate) fn outdoors(&self, p: Point) -> bool {
         self.elevation >= 0 && self.admits_daylight(p) && self.overhead_at(p).is_none()
+    }
+
+    /// BN `!is_outside`: no open sky over the square or over one next to it.
+    pub(crate) fn inside(&self, p: Point) -> bool {
+        let near = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
+        !std::iter::once(p)
+            .chain(near)
+            .any(|q| self.outdoors(q) && self.at(q).is_some())
+    }
+
+    /// Whether somebody at `from` can open or close `door`, as far as its
+    /// latch is concerned (BN `OPENCLOSE_INSIDE`).
+    pub(crate) fn latch_yields(&self, door: Point, from: Point) -> bool {
+        let latched = self.at(door).is_some_and(|cell| {
+            cell.terrain.flags.contains("OPENCLOSE_INSIDE")
+                || cell
+                    .furniture
+                    .is_some_and(|f| f.flags.contains("OPENCLOSE_INSIDE"))
+        });
+        !latched || self.inside(from)
     }
 
     pub(crate) fn supported(&self, cell: Cell<'_>) -> bool {

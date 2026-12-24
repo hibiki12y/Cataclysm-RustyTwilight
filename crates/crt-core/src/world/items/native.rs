@@ -19,7 +19,7 @@ mod wear;
 
 use super::{super::FADED_LIMIT, World};
 use crate::{
-    character::{NativeItemState, StartingItem},
+    character::{NativeItemState, StartingItem, UnfinishedCraft},
     Item, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -35,6 +35,11 @@ pub(in crate::world) struct NativeStates(BTreeMap<u64, Arc<NativeItemState>>);
 impl NativeStates {
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
         self.0.get(&id).map(Arc::as_ref)
+    }
+
+    /// The work inside every unfinished item, on any floor.
+    pub(super) fn crafts(&self) -> impl Iterator<Item = &UnfinishedCraft> {
+        self.0.values().filter_map(|state| state.craft.as_deref())
     }
 
     /// The ids of the running tools, in order.
@@ -348,9 +353,13 @@ impl World<'_> {
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
+                && self.valid_faults(kind, s)
                 && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );
+        if let Some(state) = state.as_ref().filter(|s| s.craft.is_some()) {
+            self.check_unfinished_item(kind, state)?;
+        }
         if self.instance(id).is_some() {
             self.items.isolate(id);
         }

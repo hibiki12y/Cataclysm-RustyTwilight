@@ -873,6 +873,10 @@ impl Journal {
         &self.factions
     }
 
+    /// BN counts some residents of old saves as allies by what they do.
+    pub(in crate::world) fn legacy_ally(&self, id: i32) -> bool {
+        self.contacts.get(&id).is_some_and(|c| c.legacy_ally)
+    }
     pub(in crate::world) fn relationship(&self, id: i32) -> NativeContact {
         let o = &self.contacts[&id].opinion;
         let mut contact = NativeContact {

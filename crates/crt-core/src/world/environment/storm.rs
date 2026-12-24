@@ -104,7 +104,7 @@ impl World<'_> {
         let mut sky = self.map.catalog().storm_sky(e.calendar, seed);
         let mut news = e.storm.unwrap_or_default();
         let awake = !self.needs.as_ref().is_some_and(|n| n.sleeping);
-        let hears = awake && !self.deafened();
+        let hears = awake && !self.deafened_by_gear();
         for second in from + 1..=to {
             let effects = sky.at(second * SECOND);
             if let Some(n) = effects.thunder.filter(|_| hears) {
@@ -136,7 +136,8 @@ impl World<'_> {
             .is_some_and(|def| def.flags.contains(flag))
     }
 
-    fn deafened(&self) -> bool {
+    /// BN `is_deaf` without the deaf effect.
+    pub(in crate::world) fn deafened_by_gear(&self) -> bool {
         self.has_mutation("DEAF")
             || self.wears("DEAF")
             || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")
@@ -149,7 +150,7 @@ impl World<'_> {
             .is_some_and(|item| self.item_has_flag(item, "RAIN_PROTECT"));
         if amount < 1
             || self.sheltered(self.player)
-            || self.inside_vehicle()
+            || self.under_vehicle_cover()
             || umbrella
             || self.has_mutation("FEATHERS")
             || self.mutation_powered("SHELL2")

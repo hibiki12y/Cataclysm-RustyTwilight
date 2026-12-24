@@ -304,7 +304,7 @@ impl Session<'_> {
             world.advance_wait(step)?;
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
-            } else if world.combat_report().is_some() {
+            } else if world.survivor_fought() {
                 Some(Halt::Fight)
             } else if world.damage_taken() > 0 {
                 Some(Halt::Hurt(world.environmental_harm()))
@@ -486,6 +486,28 @@ mod tests {
         let leg = |(part, _): &(BodyPart, &PartHealth)| *part == BodyPart::LegL;
         assert!(w.injuries().unwrap().parts().find(leg).unwrap().1.infected);
         assert_eq!(wounds(w), bitten + 1);
+    }
+
+    /// A wasp hates the bee beside it and neither cares about the survivor.
+    /// Their fight is in sight, and the minute of waiting passes in full.
+    #[test]
+    fn a_fight_between_monsters_ends_no_wait() {
+        let mut game = open(start(10_000));
+        game.key('a').unwrap();
+        let w = &mut game.mission.world;
+        let me = w.player();
+        let west = |squares| Point {
+            x: me.x - squares,
+            ..me
+        };
+        w.spawn_monster(west(4), "mon_wasp").unwrap();
+        w.spawn_monster(west(5), "mon_bee").unwrap();
+        let (then, hp) = (w.elapsed_moves(), w.monsters().last().unwrap().hp);
+        game.replay("~1").unwrap();
+        let w = &game.mission.world;
+        assert_eq!(w.elapsed_moves() - then, u64::from(60 * MOVES_PER_TURN));
+        let bee = w.monsters().iter().find(|m| m.kind.id() == "mon_bee");
+        assert!(bee.map_or(0, |m| m.hp) < hp);
     }
 
     /// Stand in the west doorway of the shelter. A zombie six squares away

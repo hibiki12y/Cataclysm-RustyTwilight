@@ -199,7 +199,7 @@ fn a_remembering_monster_bears_a_grudge() {
     strike(&mut w, bot, 30);
     assert_eq!(w.zombies[bot].hp, 60);
     assert_eq!((feels(&w, bot).0, feels(&w, bot).1), (before.0, before.1));
-    assert_eq!(w.zombies[bot].anger_at_mount("player"), 26);
+    assert_eq!(w.zombies[bot].anger_towards("player"), 26);
     assert_eq!(w.zombies[bot].mood().player_anger, 26);
     let copy = load(fresh(&w, noon()), save(&w)).unwrap();
     assert_eq!(copy.zombies[bot].mood(), w.zombies[bot].mood());
@@ -546,7 +546,7 @@ fn a_split_wait_ends_like_a_long_one() {
         let mut w = noon();
         let zombie = put(&mut w, at(20, 8), "mon_zombie_radiation_2");
         w.zombies[zombie].hp = 20;
-        put(&mut w, at(-5, -5), "mon_wolf");
+        put(&mut w, at(-4, -3), "mon_wolf");
         w
     };
     let mut long = start();
@@ -823,7 +823,7 @@ fn a_blast_is_blamed_on_who_set_it_off() {
         let moose = put(&mut w, at(6, 1), "mon_moose");
         w.blast_at(at(6, 0), stats, 0);
         assert!(w.zombies[bot].hp < w.zombies[bot].stats.hp);
-        assert!(w.zombies[bot].anger_at_mount("player") > 0, "{settled}");
+        assert!(w.zombies[bot].anger_towards("player") > 0, "{settled}");
         assert!(feels(&w, moose).2, "{settled}");
 
         let mut w = world();
@@ -831,8 +831,8 @@ fn a_blast_is_blamed_on_who_set_it_off() {
         let mut queue = super::super::ranged::BlastQueue::default();
         queue.push("mon_zombie", at(6, 0), stats, Random(1));
         queue.resolve(&mut w);
-        assert!(w.zombies[bot].anger_at_mount("zombie") > 0, "{settled}");
-        assert_eq!(w.zombies[bot].anger_at_mount("player"), 0);
+        assert!(w.zombies[bot].anger_towards("zombie") > 0, "{settled}");
+        assert_eq!(w.zombies[bot].anger_towards("player"), 0);
 
         // A kill by a blast leaves a grudge in those that saw it.
         let mut w = world();
@@ -843,7 +843,7 @@ fn a_blast_is_blamed_on_who_set_it_off() {
         w.blast_at(at(3, 0), stats, 0);
         let witness = w.monster_index(witness).unwrap();
         assert_eq!(w.zombies.len(), 1);
-        assert_eq!(w.zombies[witness].anger_at_mount("player"), 15, "{settled}");
+        assert_eq!(w.zombies[witness].anger_towards("player"), 15, "{settled}");
     }
 }
 
@@ -898,6 +898,19 @@ fn a_drawn_monster_passes_over_neutral_noise() {
     assert_eq!(heard(70, true), 0);
     assert!(heard(100, true) > 0);
     assert!(heard(70, false) > 0);
+    // One that fears both noises and near enemies is not drawn by noise, and so
+    // hears a neutral faction too.
+    wasp_def
+        .fear_triggers
+        .extend(["SOUND", "PLAYER_CLOSE"].map(str::to_owned));
+    let mut w = noon();
+    let wasp = put(&mut w, at(5, 0), "mon_wasp");
+    let bot = put(&mut w, at(9, 0), "mon_secubot");
+    let before = feels(&w, wasp).1;
+    let (p, kind) = (w.zombies[wasp].position, w.zombies[bot].kind);
+    w.monster_noise(kind, p, 70, 0);
+    w.hear(wasp, &wasp_def, 1);
+    assert!(feels(&w, wasp).1 < before);
 }
 
 /// The weather muffles a noise once. Under heavy rain a noise of 40 dB still
@@ -972,7 +985,7 @@ fn a_dead_summon_is_not_mourned() {
         let witness = w.zombies[witness].spawn_index;
         strike(&mut w, victim, 10000);
         let witness = w.monster_index(witness).unwrap();
-        let grudge = w.zombies[witness].anger_at_mount("player");
+        let grudge = w.zombies[witness].anger_towards("player");
         // FRIEND_ATTACKED is 15 either way, FRIEND_DIED 15 more.
         assert_eq!(grudge, if summoned { 15 } else { 30 });
     }
@@ -1137,4 +1150,180 @@ fn a_revived_healer_does_not_heal_the_absence() {
     w.enter_zone("valley", None).unwrap();
     assert_eq!(w.zombies.len(), 1, "it revives");
     assert!(w.zombies[0].hp <= most.div_ceil(2), "{}", w.zombies[0].hp);
+}
+
+/// Gives a monster a mood of its own.
+fn set_mood(w: &mut World<'static>, index: usize, anger: i32, morale: i32) {
+    let def = w.kind_definition(index).unwrap();
+    let mut now = w.zombies[index].temperament(def);
+    (now.anger, now.morale, now.aggro) = (anger, morale, true);
+    w.zombies[index].keep_temperament(def, now);
+}
+
+/// BN cuts the circular distance to the survivor to whole squares and rounds
+/// the one that decides whether a monster flees. A wolf notices the survivor
+/// from (4,4), which is 5 squares, and not from (5,4), which is 6. It is put
+/// on a diagonal because both kinds of distance agree on a straight line.
+#[test]
+fn a_diagonal_is_measured_as_in_bn() {
+    for (x, y, anger) in [(5, 5, 0), (5, 4, 0), (4, 4, 5)] {
+        let mut w = noon();
+        let wolf = put(&mut w, at(x, y), "mon_wolf");
+        let before = feels(&w, wolf).0;
+        regard(&mut w, wolf);
+        assert_eq!(feels(&w, wolf).0 - before, anger, "{x} {y}");
+    }
+    // At (4,4) the rounded distance is 6, so an animal that only follows does
+    // not flee and keeps its morale. At (2,2) it does and calms at once.
+    for (away, fled) in [(4, false), (2, true)] {
+        let mut w = noon();
+        let wolf = put(&mut w, at(away, away), "mon_wolf");
+        set_mood(&mut w, wolf, 60, -50);
+        let def = w.kind_definition(wolf).unwrap();
+        assert_eq!(attitude(&w, wolf), MonsterAttitude::Follow);
+        w.restore_morale(wolf, def);
+        assert_eq!(feels(&w, wolf).1 > 0, fled, "{away}");
+    }
+    // A cub at (3,3) is 4 squares from the survivor, too far to anger.
+    for (away, anger) in [(3, 0), (2, 8)] {
+        let mut w = noon();
+        let bear = put(&mut w, at(-10, 0), "mon_bear");
+        put(&mut w, at(away, away), "mon_bear_cub");
+        let before = feels(&w, bear).0;
+        regard(&mut w, bear);
+        assert_eq!(feels(&w, bear).0 - before, anger, "{away}");
+    }
+    // MATING_SEASON shares the truncated circular distance with PLAYER_CLOSE:
+    // an autumn moose at (4,4) gets +3, while at (5,4) it gets 0.
+    for (x, y, anger) in [(5, 4, 0), (4, 4, 3)] {
+        let mut w = noon();
+        w.senses.as_mut().unwrap().calendar = Calendar::new(28 + 1, 12, 14).unwrap();
+        let moose = put(&mut w, at(x, y), "mon_moose");
+        let before = feels(&w, moose).0;
+        regard(&mut w, moose);
+        assert_eq!(feels(&w, moose).0 - before, anger, "moose {x} {y}");
+    }
+    // HOSTILE_CLOSE against another monster uses BN's rounded distance:
+    // (4,3) is 5 squares, (4,4) is 6.
+    for (dx, dy, anger) in [(4, 4, 0), (4, 3, 5)] {
+        let mut w = noon();
+        let wolf = put(&mut w, at(-9, -4), "mon_wolf");
+        put(&mut w, at(-9 + dx, -4 + dy), "mon_zombie");
+        let before = feels(&w, wolf).0;
+        regard(&mut w, wolf);
+        assert_eq!(feels(&w, wolf).0 - before, anger, "hostile {dx} {dy}");
+    }
+    // GROUP_MORALE also uses the rounded distance: a dog at (6,6) is 8 away
+    // (+2 morale, not +4 from Chebyshev 6).
+    let mut w = noon();
+    let dog = put(&mut w, at(-10, -10), "mon_dog");
+    put(&mut w, at(-4, -4), "mon_dog");
+    set_mood(&mut w, dog, 0, 0);
+    regard(&mut w, dog);
+    assert_eq!(feels(&w, dog).1, 2);
+}
+
+/// `process_sight` of BN: a monster of a hostile faction angers when it is
+/// rated within 5 and nearer than the target so far. So of two zombies the
+/// farther one counts only when it is looked at first.
+#[test]
+fn a_near_hostile_monster_angers() {
+    for (first, second, anger) in [(2, 4, 5), (4, 2, 10), (7, 7, 0)] {
+        let mut w = noon();
+        let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+        put(&mut w, at(-9, first), "mon_zombie");
+        put(&mut w, at(-9, -second), "mon_zombie");
+        let before = feels(&w, wolf).0;
+        regard(&mut w, wolf);
+        assert_eq!(feels(&w, wolf).0 - before, anger, "{first} {second}");
+    }
+    // A remembering monster keeps the anger for the faction of the other.
+    let mut w = noon();
+    let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+    put(&mut w, at(-9, 2), "mon_zombie");
+    let mut def = w.kind_definition(wolf).unwrap().clone();
+    def.flags.insert("FACTION_MEMORY".to_owned());
+    w.regard(wolf, &def, &mut Random(1));
+    assert_eq!(w.zombies[wolf].anger_towards("zombie"), 5);
+    assert_eq!(w.zombies[wolf].anger_towards("player"), 0);
+    // A pet is filed under "player", so a remembering monster blames "player"
+    // rather than the pet's original species faction.
+    let mut w = noon();
+    let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+    let dog = put(&mut w, at(-9, 2), "mon_dog");
+    w.zombies[dog].timers.friendly_until = Some(u64::MAX);
+    let mut def = w.kind_definition(wolf).unwrap().clone();
+    def.flags.insert("FACTION_MEMORY".to_owned());
+    w.regard(wolf, &def, &mut Random(1));
+    assert_eq!(w.zombies[wolf].anger_towards("player"), 5);
+    assert_eq!(w.zombies[wolf].anger_towards("dog"), 0);
+}
+
+/// PLAYER_WEAK reads the health of whatever the plan is after, a monster
+/// included: at half health a zombie angers a wolf by 5 more.
+#[test]
+fn a_weak_hostile_monster_angers() {
+    for (hurt, anger) in [(false, 5), (true, 10)] {
+        let mut w = noon();
+        let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+        let zombie = put(&mut w, at(-9, 2), "mon_zombie");
+        if hurt {
+            w.zombies[zombie].hp = w.zombies[zombie].max_hp() / 2;
+        }
+        let before = feels(&w, wolf).0;
+        regard(&mut w, wolf);
+        assert_eq!(feels(&w, wolf).0 - before, anger, "{hurt}");
+    }
+    // A remembering monster stores HOSTILE_WEAK against the target's faction.
+    let mut w = noon();
+    let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+    let zombie = put(&mut w, at(-9, 2), "mon_zombie");
+    w.zombies[zombie].hp = w.zombies[zombie].max_hp() / 2;
+    let mut def = w.kind_definition(wolf).unwrap().clone();
+    def.flags.insert("FACTION_MEMORY".to_owned());
+    w.regard(wolf, &def, &mut Random(1));
+    assert_eq!(w.zombies[wolf].anger_towards("zombie"), 10);
+    // And a weak pet is blamed on "player".
+    let mut w = noon();
+    let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+    let dog = put(&mut w, at(-9, 2), "mon_dog");
+    w.zombies[dog].timers.friendly_until = Some(u64::MAX);
+    w.zombies[dog].hp = w.zombies[dog].max_hp() / 2;
+    let mut def = w.kind_definition(wolf).unwrap().clone();
+    def.flags.insert("FACTION_MEMORY".to_owned());
+    w.regard(wolf, &def, &mut Random(1));
+    assert_eq!(w.zombies[wolf].anger_towards("player"), 10);
+    assert_eq!(w.zombies[wolf].anger_towards("dog"), 0);
+}
+
+/// The choice between monsters reads the mood of this module: a wolf attacks
+/// a zombie only once something made it angry.
+#[test]
+fn a_provoked_monster_turns_on_another() {
+    let mut w = noon();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    let wolf = put(&mut w, at(-9, 0), "mon_wolf");
+    let zombie = put(&mut w, at(-9, 2), "mon_zombie");
+    let [wolf_slot, zombie_slot] = [wolf, zombie].map(|i| w.zombies[i].spawn_index);
+    assert_eq!(w.monster_quarry(wolf_slot), None);
+    set_mood(&mut w, wolf, 50, 20);
+    assert_eq!(w.monster_quarry(wolf_slot), Some(zombie_slot));
+}
+
+/// A pet is of the survivor's side, so it gives no courage to the pack that it
+/// was born to.
+#[test]
+fn a_pet_gives_no_group_morale() {
+    for (pet, more) in [(false, true), (true, false)] {
+        let mut w = noon();
+        let dog = put(&mut w, at(-9, 0), "mon_dog");
+        let other = put(&mut w, at(-9, 2), "mon_dog");
+        if pet {
+            w.zombies[other].timers.friendly_until = Some(u64::MAX);
+        }
+        set_mood(&mut w, dog, 0, 0);
+        regard(&mut w, dog);
+        assert_eq!(feels(&w, dog).1 > 0, more, "{pet}");
+    }
 }

@@ -16,7 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use self::commands::Effect;
 pub use self::commands::Missing;
-use super::{features::subsystem::Subsystem, gates, World, MOVES_PER_TURN};
+pub(super) use self::failures::CONSOLE_FAILURE;
+use super::{
+    features::subsystem::Subsystem, gates, movement::elapsed_at_speed, settlement::index, World,
+    MOVES_PER_TURN,
+};
 use crate::{
     annotations::{Console, ConsoleOption},
     fingerprint::Fingerprint,
@@ -140,6 +144,8 @@ pub struct TerminalView<'w> {
     pub commands: Vec<CommandView<'w>>,
     /// Only the page of this terminal, and only until the next action.
     pub page: Option<&'w TerminalPage>,
+    /// The attempt to get past a secured login.
+    pub login: Option<HackView>,
 }
 
 #[derive(Debug)]
@@ -152,6 +158,67 @@ pub struct CommandView<'w> {
     /// BN moves, 0 if it cannot run.
     pub cost: u32,
     pub denial: Option<CommandDenial>,
+    /// The attempt to get the password, where [`CommandDenial::Password`]
+    /// asks for one.
+    pub hack: Option<HackView>,
+}
+
+/// What an attempt would take. Asking draws no random number.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct HackView {
+    /// With the alerts of the terminal.
+    pub security: u64,
+    /// BN moves of the attempt alone.
+    pub cost: u32,
+    /// Even the best dice cannot pass.
+    pub hopeless: bool,
+    /// Why the attempt is refused before it costs anything.
+    pub block: Option<HackBlock>,
+    /// Commands of the menu that CRT lacks. Only counted for a login.
+    pub idle: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum HackBlock {
+    /// The terminal has a failure that CRT lacks.
+    Failure,
+    /// The menu has commands, but none of them runs in CRT.
+    Commands,
+    /// The console of the transcript job has its own login.
+    Job,
+}
+
+/// What came of an attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum HackReport {
+    /// The login or the password is broken. A command has run.
+    Passed(Option<TerminalReport>),
+    /// No failure is listed: only the time is gone.
+    Refused,
+    /// BN's null failure: the terminal is locked and nothing else happens.
+    Locked,
+    Shutdown,
+    Alarm,
+    /// How many came. Zero if there was no room.
+    Manhacks(u8),
+    Secubots(u8),
+    /// What each main part lost.
+    Shock(u8),
+    Insulated,
+    Blood(SampleError),
+    Data(SampleError),
+}
+
+/// What a failure found on the machines around the survivor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum SampleError {
+    NoMachine,
+    Nothing,
+    Several,
+    WrongItem,
+    Empty,
+    WrongContent,
+    Destroyed,
 }
 
 /// In the order in which BN and then CRT check.
@@ -176,7 +243,7 @@ pub enum CommandDenial {
     Password,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum TerminalReport {
     Doors {
         changed: usize,
@@ -253,7 +320,27 @@ impl<'a> World<'a> {
         let blocked_until = state
             .and_then(|state| state.blocked_until)
             .filter(|&until| security > 0 && until > self.elapsed_moves);
-        let texts = !self.map.catalog().terminal_texts.get(LAB_NOTES).is_empty();
+        let texts = self.has_notes();
+        let hacking = self.in_wave(gates::W_CONSOLE_CORE_HACKING);
+        let unknown = hacking
+            && record.is_some_and(|record| {
+                (record.failures.iter()).any(|name| failures::find(self, name).is_none())
+            });
+        let skill = self.skill("computer");
+        let intelligence =
+            self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+        let attempt = move |security: i32, block, idle| {
+            let security = security::effective(security, alerts);
+            HackView {
+                security,
+                cost: security::cost(security, skill),
+                hopeless: security::hopeless(security, skill, intelligence),
+                block,
+                idle,
+            }
+        };
+        // The console of the transcript job belongs to the job screen.
+        let job = hacking && self.analyzer().is_some_and(|a| a.console == at);
         let command = |(option, entry): (usize, &'w ConsoleOption)| {
             let option = u16::try_from(option).ok()?;
             if state.is_some_and(|state| state.spent.contains(&option)) {
@@ -272,14 +359,45 @@ impl<'a> World<'a> {
                 // Once the alarm is tripped, BN asks for every command.
                 (password + i64::from(alerts) > 0).then_some(CommandDenial::Password)
             };
+            let hack = (hacking && denial == Some(CommandDenial::Password)).then(|| {
+                let password = if opened { 0 } else { entry.security };
+                let block = job
+                    .then_some(HackBlock::Job)
+                    .or(unknown.then_some(HackBlock::Failure));
+                attempt(password, block, 0)
+            });
             Some(CommandView {
                 option,
                 name: &entry.name,
                 action: &entry.action,
                 cost: denial.map_or_else(|| commands::cost(effect, texts), |_| 0),
                 denial,
+                hack,
             })
         };
+        let commands: Vec<_> = record.map_or_else(Vec::new, |record| {
+            record
+                .options
+                .iter()
+                .enumerate()
+                .filter_map(command)
+                .collect()
+        });
+        let secured = hacking && denial.is_none() && security > 0 && blocked_until.is_none();
+        let login = secured.then(|| {
+            let idle = commands
+                .iter()
+                .filter(|c| matches!(commands::effect(c.action), Effect::Todo(_)))
+                .count();
+            let block = if job {
+                Some(HackBlock::Job)
+            } else if unknown {
+                Some(HackBlock::Failure)
+            } else {
+                (idle > 0 && idle == commands.len()).then_some(HackBlock::Commands)
+            };
+            attempt(security, block, u16::try_from(idle).unwrap_or(u16::MAX))
+        });
         Some(TerminalView {
             at,
             denial,
@@ -288,17 +406,11 @@ impl<'a> World<'a> {
             security,
             alerts,
             blocked_until,
-            commands: record.map_or_else(Vec::new, |record| {
-                record
-                    .options
-                    .iter()
-                    .enumerate()
-                    .filter_map(command)
-                    .collect()
-            }),
+            commands,
             page: self.terminal_page.as_deref().filter(|page| {
                 page.at == at && page.zone == zone && page.clock == self.elapsed_moves
             }),
+            login,
         })
     }
 
@@ -357,27 +469,44 @@ impl<'a> World<'a> {
         ensure!(command.denial.is_none(), "this command cannot run");
         let (effect, cost) = (commands::effect(command.action), command.cost);
         let alerts = view.alerts;
-        let record = self
-            .annotated_map()
-            .and_then(|map| map.console_at(at))
-            .context("no terminal here")?
-            .fingerprint();
+        let record = self.console_record(at)?.fingerprint();
         let mut trial = self.clone();
+        let (report, text) = trial.perform(at, effect, alerts, record)?;
+        trial.work(trial.elapsed_cost(cost))?;
+        trial.show_page(at, option, text);
+        *self = trial;
+        Ok(report)
+    }
+
+    fn console_record(&self, at: Point) -> Result<&Console> {
+        self.annotated_map()
+            .and_then(|map| map.console_at(at))
+            .context("no terminal here")
+    }
+
+    /// What a command does, without its time. `alerts` is the count before it.
+    fn perform(
+        &mut self,
+        at: Point,
+        effect: &Effect,
+        alerts: u32,
+        record: u64,
+    ) -> Result<(TerminalReport, Option<PageText>)> {
         let mut alerted = false;
         let mut text = None;
         let report = match effect {
             &Effect::Doors { from, to, radius } => TerminalReport::Doors {
-                changed: trial.turn_doors(from, to, radius)?,
+                changed: self.turn_doors(from, to, radius)?,
             },
             Effect::Toll => {
-                trial.noise(trial.player, 130, trial.elapsed_moves);
+                self.noise(self.player, 130, self.elapsed_moves);
                 TerminalReport::Tolled
             }
             Effect::Research => {
-                let notes = trial.map.catalog().terminal_texts.get(LAB_NOTES);
+                let notes = self.map.catalog().terminal_texts.get(LAB_NOTES);
                 let note = (!notes.is_empty()).then(|| {
-                    let section = trial.map.section_seed;
-                    let seed = note_seed(trial.active_zone(), section, trial.player, alerts);
+                    let section = self.map.section_seed;
+                    let seed = note_seed(self.active_zone(), section, self.player, alerts);
                     notes[Random(seed).below(notes.len() as u64) as usize].clone()
                 });
                 text = Some(PageText::Note(note));
@@ -388,7 +517,7 @@ impl<'a> World<'a> {
             }
             Effect::Archive => {
                 // Three draws in this order, with or without a text.
-                let rolls = &mut trial
+                let rolls = &mut self
                     .settlement
                     .as_mut()
                     .context("missing settlement")?
@@ -396,7 +525,7 @@ impl<'a> World<'a> {
                 let number = 1 + rolls.below(9999) as u16;
                 let seed = rolls.next();
                 alerted = rolls.below(3) == 0;
-                let texts = trial.map.catalog().terminal_texts.get(RADIO_ARCHIVE);
+                let texts = self.map.catalog().terminal_texts.get(RADIO_ARCHIVE);
                 let recording = if texts.is_empty() {
                     String::new()
                 } else {
@@ -415,20 +544,121 @@ impl<'a> World<'a> {
             Effect::Todo(_) => unreachable!("a missing command is denied"),
         };
         if alerted {
-            trial.raise_alert(at, record);
+            self.raise_alert(at, record);
         }
-        trial.work(trial.elapsed_cost(cost))?;
-        trial.terminal_page = text.map(|text| {
+        Ok((report, text))
+    }
+
+    fn show_page(&mut self, at: Point, option: u16, text: Option<PageText>) {
+        self.terminal_page = text.map(|text| {
             Box::new(TerminalPage {
                 at,
                 option,
                 text,
-                zone: trial.active_zone().to_owned(),
-                clock: trial.elapsed_moves,
+                zone: self.active_zone().to_owned(),
+                clock: self.elapsed_moves,
             })
         });
+    }
+
+    /// Try to get past the security of the login. An error changes nothing.
+    pub fn hack_terminal(&mut self, at: Point) -> Result<HackReport> {
+        self.hack(at, None)
+    }
+
+    /// Try to get the password of the command at place `option`, and run it if
+    /// that works. An error changes nothing.
+    pub fn hack_command(&mut self, at: Point, option: u16) -> Result<HackReport> {
+        self.hack(at, Some(option))
+    }
+
+    /// BN `computer_session::hack_attempt` and what follows it: the lesson,
+    /// then the result, then the time.
+    fn hack(&mut self, at: Point, option: Option<u16>) -> Result<HackReport> {
+        let view = self.terminal(at).context("no terminal here")?;
+        ensure!(view.denial.is_none(), "you cannot use this terminal");
+        let (attempt, action) = match option {
+            None => (view.login, None),
+            Some(option) => {
+                let command = view
+                    .commands
+                    .iter()
+                    .find(|command| command.option == option)
+                    .context("no such command")?;
+                (command.hack, Some(command.action))
+            }
+        };
+        let attempt = attempt.context("nothing to hack here")?;
+        ensure!(attempt.block.is_none(), "this terminal cannot be hacked");
+        ensure!(
+            self.lifecycle_enabled() && self.injuries().is_some(),
+            "hacking needs the rules for creatures and injuries"
+        );
+        let effect = action.map(commands::effect);
+        let alerts = view.alerts;
+        let record = self.console_record(at)?;
+        let fingerprint = record.fingerprint();
+        let listed = record.failures.clone();
+        // A password with record security 0 is only asked because of alerts.
+        let protected = option
+            .and_then(|option| record.options.get(usize::from(option)))
+            .is_some_and(|entry| entry.security != 0);
+        let skill = self.skill("computer");
+        let intelligence =
+            self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+        // The price of the row: the pain of a shock does not raise it.
+        let speed = self.speed();
+        let mut trial = self.clone();
+        // One stream for the whole attempt, apart from all other rolls.
+        let slot = index(&trial.map, at) as usize;
+        let mut rng = trial.lifecycle_rolls(slot, trial.elapsed_moves, b"console_hack");
+        let dice = attempt.security.min(security::UNBEATABLE) as u32;
+        let passed = Self::computer_access(&mut rng, skill, intelligence, dice);
+        trial.practice("computer", security::award(attempt.security, passed), 10);
+        let mut moves = attempt.cost;
+        let mut page = None;
+        let report = if passed {
+            match option.zip(effect) {
+                None => {
+                    trial.changed(at, fingerprint).security = Some(0);
+                    HackReport::Passed(None)
+                }
+                Some((option, effect)) => {
+                    if protected {
+                        trial.changed(at, fingerprint).opened.insert(option);
+                    }
+                    let (report, text) = trial.perform(at, effect, alerts, fingerprint)?;
+                    moves = moves.saturating_add(commands::cost(effect, trial.has_notes()));
+                    page = Some((option, text));
+                    HackReport::Passed(Some(report))
+                }
+            }
+        } else if option.is_none() && listed.is_empty() {
+            HackReport::Refused
+        } else {
+            let until = trial.elapsed_moves.saturating_add(LOCKOUT);
+            trial.changed(at, fingerprint).blocked_until = Some(until);
+            let name = if listed.is_empty() {
+                "shutdown"
+            } else {
+                &listed[rng.below(listed.len() as u64) as usize]
+            };
+            let rule = failures::find(&trial, name).context("unknown failure")?;
+            (rule.run)(&mut trial, &mut rng)?
+        };
+        // A shock can kill, and the dead spend no time.
+        if trial.hp > 0 {
+            trial.work(elapsed_at_speed(moves, speed))?;
+        }
+        if let Some((option, text)) = page {
+            trial.show_page(at, option, text);
+        }
         *self = trial;
         Ok(report)
+    }
+
+    fn has_notes(&self) -> bool {
+        !self.map.catalog().terminal_texts.get(LAB_NOTES).is_empty()
     }
 
     /// BN `translate_radius` around the survivor, not the terminal.
@@ -456,7 +686,8 @@ impl<'a> World<'a> {
         Ok(doors.len())
     }
 
-    fn raise_alert(&mut self, at: Point, record: u64) {
+    /// The saved state of a terminal, made on its first change.
+    fn changed(&mut self, at: Point, record: u64) -> &mut Changed {
         let zone = self.active_zone().to_owned();
         let state = self.features.terminals.get_or_insert_with(Default::default);
         let index = state.find(&zone, at).unwrap_or_else(|index| {
@@ -473,7 +704,11 @@ impl<'a> World<'a> {
             state.0.insert(index, entry);
             index
         });
-        let alerts = &mut state.0[index].alerts;
+        &mut state.0[index]
+    }
+
+    fn raise_alert(&mut self, at: Point, record: u64) {
+        let alerts = &mut self.changed(at, record).alerts;
         *alerts = alerts.saturating_add(1);
     }
 }

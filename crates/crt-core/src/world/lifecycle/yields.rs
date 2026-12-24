@@ -6,6 +6,7 @@
 
 mod amounts;
 
+pub(super) use amounts::Condition;
 pub(in crate::world) use amounts::Hands;
 pub(super) use amounts::{damage_level, death_damage};
 
@@ -16,7 +17,7 @@ use crate::{
     random::Random,
     FieldKind, MonsterDefinition, Part, Point, SpawnKind, Yield,
 };
-use amounts::{range, Condition};
+use amounts::range;
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeMap;
 
@@ -119,19 +120,36 @@ impl World<'_> {
             .is_some_and(|s| s.yield_rules.is_some())
     }
 
-    /// The best BUTCHER quality in reach. None with claws alone, and an error
-    /// without any.
+    /// The best BUTCHER quality in reach. None with claws alone or, with BN's
+    /// methods, a switched-off implant alone, and an error without any.
     pub fn butcher_level(&self, recipes: &RecipeCatalog) -> Result<Option<i16>> {
+        // BN takes every implant that is not switched off.
+        let implants: Vec<&str> = if self.butchery_methods_enabled() {
+            self.installed_bionics()
+                .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
+                .filter_map(|(b, _)| b.fake_item.as_deref())
+                .collect()
+        } else {
+            self.crafting_implants().collect()
+        };
         let tools = self
             .instances()
             .filter(|item| item.position.map_or(true, |p| self.can_access_items(p)))
             .map(|item| self.item_id(item.kind))
-            .chain(self.crafting_implants())
+            .chain(implants)
             // Extended claws and blades are never physical items.
             .chain(self.implant_weapon().map(|item| self.item_id(item)));
         let best = tools.filter_map(|id| recipes.quality(id, "BUTCHER")).max();
+        // BN starts the work with any installed implant, on or off.
+        let folded = || {
+            self.butchery_methods_enabled()
+                && self.installed_bionics().any(|(b, _)| {
+                    let item = b.fake_item.as_deref();
+                    item.is_some_and(|id| recipes.quality(id, "BUTCHER").is_some())
+                })
+        };
         ensure!(
-            best.is_some() || self.mutation_modifiers().butchering_quality > 0,
+            best.is_some() || self.mutation_modifiers().butchering_quality > 0 || folded(),
             "a butcher tool is needed"
         );
         Ok(best)
@@ -205,14 +223,24 @@ impl World<'_> {
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone())?.found_state(body.slot));
         let marked = |mark: &str| found.is_some_and(|f| f.marked(mark));
+        let (skinned, quartered, dressed, botched) = if self.butchery_methods_enabled() {
+            body.carved.condition()
+        } else {
+            (
+                marked("SKINNED"),
+                marked("QUARTERED"),
+                marked("FIELD_DRESS"),
+                marked("FIELD_DRESS_FAILED"),
+            )
+        };
         Condition {
             damage_level: damage_level(body.damage.into()),
             gibbed: body.gibbed,
-            skinned: marked("SKINNED"),
-            quartered: marked("QUARTERED"),
             bled: marked("BLED"),
-            dressed: marked("FIELD_DRESS"),
-            botched: marked("FIELD_DRESS_FAILED"),
+            skinned,
+            quartered,
+            dressed,
+            botched,
         }
     }
 
@@ -397,6 +425,15 @@ impl World<'_> {
             cells.retain(|&(p, _)| self.map.at(p).is_some());
             self.place_field_area(kind, cells);
         }
+    }
+
+    /// The first gibs of a dismembering, on the square of the worker.
+    pub(super) fn gib_blot(&mut self, at: Point, species: &MonsterDefinition, rolls: &mut Random) {
+        let size = i32::from(species.size_rank());
+        let mut splash = Splash::default();
+        let n = range(size + 2, 2 * (size + 1), rolls);
+        splash.put(species.gibs(), Some(at), n);
+        self.soil(splash);
     }
 
     /// The mess of a ruined body, around the worker. Remove the body first.

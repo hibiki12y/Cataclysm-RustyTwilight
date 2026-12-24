@@ -4,7 +4,7 @@
 //! their configured kJ per interval, and watchers switch on at min_power.
 
 use super::{index, point, Device, Site, World, SECOND};
-use crate::{Calendar, Map, Point};
+use crate::{catalog::ActiveSpecial, Calendar, Map, Point};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
@@ -15,6 +15,17 @@ pub struct GridPower {
     pub solar_watts: u64,
     pub wind_watts: u64,
     pub chargers: u32,
+    /// What BN reads for a grid that found a vehicle: the sum that a walk
+    /// from that vehicle reaches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicles_kj: Option<u64>,
+}
+
+impl GridPower {
+    /// The energy that the checks of devices and tools see.
+    pub fn available_kj(&self) -> u64 {
+        self.vehicles_kj.unwrap_or(self.stored_kj)
+    }
 }
 
 impl Site {
@@ -29,6 +40,13 @@ impl Site {
                 let tile = map.at(p).expect("map cell");
                 if let Some(device) = tile.furniture.and_then(|f| f.site.device.as_ref()) {
                     site.devices.insert(index(map, p), device.clone());
+                }
+                let countdown = tile
+                    .furniture
+                    .and_then(|f| f.site.special.as_ref())
+                    .filter(|s| matches!(s, ActiveSpecial::Countdown { .. }));
+                if let Some(countdown) = countdown {
+                    site.countdowns.insert(index(map, p), countdown.clone());
                 }
             }
         }
@@ -52,6 +70,7 @@ impl Site {
             solar_watts: 0,
             wind_watts: 0,
             chargers: 0,
+            vehicles_kj: None,
         };
         let weather = seed.map(|n| map.catalog().weather_at(clock, n, now));
         let sun = clock.at(now).solar_light;
@@ -158,6 +177,15 @@ impl World<'_> {
         ))
     }
 
+    /// The network of this square and its usable energy, or `None` without
+    /// settlement.
+    pub(in crate::world) fn grid_store(&self, p: Point) -> Option<(Option<[i32; 3]>, u64)> {
+        if self.has_native_networks() {
+            return self.native_store(p).map(|(root, kj)| (Some(root), kj));
+        }
+        self.grid_at(p).map(|grid| (None, grid.stored_kj))
+    }
+
     pub fn switch_appliance(&mut self, p: Point) -> Result<()> {
         let mut cell = self.work_square(p)?;
         let id = cell
@@ -179,7 +207,7 @@ impl World<'_> {
             && matches!(target.site.device,Some(Device::Steady {kj,..}) if kj>0)
         {
             anyhow::ensure!(
-                self.grid_at(p).is_some_and(|grid| grid.stored_kj > 0),
+                self.grid_at(p).is_some_and(|grid| grid.available_kj() > 0),
                 "appliance has no power"
             );
         }
@@ -200,7 +228,7 @@ impl World<'_> {
                     return None;
                 }
                 let stored = if native {
-                    self.grid_at(p)?.stored_kj
+                    self.grid_at(p)?.available_kj()
                 } else {
                     site.stored_kj
                 };
