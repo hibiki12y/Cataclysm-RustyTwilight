@@ -90,6 +90,12 @@ impl<'a> World<'a> {
         found
     }
 
+    /// A new item on a square, the survivor's own included.
+    fn drop_new(&mut self, p: Point, id: &str, count: u16) -> Result<()> {
+        let kind = self.map.catalog().item_kind(id).context("missing item")?;
+        self.place_ground_stack(p, kind, count)
+    }
+
     fn ground_ids(&self, p: Point) -> Vec<u64> {
         self.instances()
             .filter(|item| item.position == Some(p))
@@ -396,7 +402,7 @@ impl<'a> World<'a> {
                         "메모리 뱅크: 군용 헥스론 암호화.  녹취록을 인쇄합니다.",
                         "Memory Bank: Military Hexron Encryption.  Printing Transcript",
                     );
-                    self.place_item_by_id(self.player, "black_box_transcript", 1)?;
+                    self.drop_new(self.player, "black_box_transcript", 1)?;
                 }
                 "usb_drive" if id.is_some_and(|id| !self.has_recording(id)) => say(
                     lines,
@@ -682,8 +688,8 @@ impl<'a> World<'a> {
         };
         let slot = self.player.x as usize;
         let mut rolls = self.lifecycle_rolls(slot, self.elapsed_moves, b"console_extract");
-        let count = 8 + rolls.below(8) as u32;
-        self.place_item_by_id(platform, "cobalt_60", count)?;
+        let count = 8 + rolls.below(8) as u16;
+        self.drop_new(platform, "cobalt_60", count)?;
         self.turn_doors("t_rad_platform", "t_concrete", 8)?;
         self.spend_commands(at, record, Some(&["irradiator", "extract_rad_source"]))?;
         say(
