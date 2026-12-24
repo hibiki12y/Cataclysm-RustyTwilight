@@ -365,6 +365,7 @@ impl<'a> World<'a> {
     /// Break one tile of the active floor. The dice come in the order
     /// resistance, debris, collapse.
     fn smash(&mut self, p: Point, blow: Blow, rolls: &mut Random) -> Result<Wreck> {
+        self.alarm_bashed(p);
         let pressure = matches!(blow, Blow::Pressure(_) | Blow::Wave { .. });
         // A full stack is lost in a blast or a shot.
         let lossy = !matches!(blow, Blow::Force(_));

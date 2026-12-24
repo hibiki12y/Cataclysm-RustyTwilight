@@ -101,6 +101,10 @@ pub(super) struct TimedEvents {
         skip_serializing_if = "Option::is_none"
     )]
     report: Option<TimedEventReport>,
+    /// The moves at which an alarm last went off, for the news of that
+    /// action only.
+    #[serde(skip)]
+    alarm: Option<u64>,
 }
 
 impl TimedEvents {
@@ -183,6 +187,24 @@ impl World<'_> {
         self.timed_events.queue.push(event);
         self.observe();
         Ok(())
+    }
+
+    /// The last event reports another square than the survivor's, such as the
+    /// place of an alarm. `square` must be on the active map.
+    pub(in crate::world) fn place_last_event(&mut self, square: Point) {
+        if let Some(event) = self.timed_events.queue.last_mut() {
+            event.square = square;
+        }
+    }
+
+    /// An alarm goes off now.
+    pub(in crate::world) fn note_alarm(&mut self) {
+        self.timed_events.alarm = Some(self.elapsed_moves);
+    }
+
+    /// Whether an alarm went off in the action that began at `start` moves.
+    pub fn alarm_sounded_since(&self, start: u64) -> bool {
+        self.timed_events.alarm.is_some_and(|at| at >= start)
     }
 
     /// Every event that has not ended yet, oldest first.
