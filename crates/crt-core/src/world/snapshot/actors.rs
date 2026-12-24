@@ -58,8 +58,12 @@ struct Actor {
     bleed_seconds: u32,
     credit: u64,
     last_seen: Option<(Point, u64)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    drop_state: Vec<crate::character::StartingItem>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    drop_state: Option<Vec<crate::character::StartingItem>>,
 }
 
 fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool, advanced: bool) -> Result<u64> {
@@ -104,7 +108,7 @@ impl Actor {
         data: &Catalog,
         combat: bool,
         advanced: bool,
-        drop_state: Vec<crate::character::StartingItem>,
+        drop_state: Option<Vec<crate::character::StartingItem>>,
     ) -> Result<Self> {
         Ok(Self {
             slot: actor.spawn_index,
@@ -280,9 +284,7 @@ impl Area {
                         map.catalog(),
                         w.combat_enabled(),
                         w.advanced_tactics_enabled(),
-                        w.drop_state_for(id, o.actor.spawn_index)
-                            .map(<[_]>::to_vec)
-                            .unwrap_or_default(),
+                        w.drop_state_for(id, o.actor.spawn_index).map(<[_]>::to_vec),
                     )?,
                 })
             })
@@ -304,9 +306,7 @@ impl Area {
                         map.catalog(),
                         w.combat_enabled(),
                         w.advanced_tactics_enabled(),
-                        w.drop_state_for(id, m.spawn_index)
-                            .map(<[_]>::to_vec)
-                            .unwrap_or_default(),
+                        w.drop_state_for(id, m.spawn_index).map(<[_]>::to_vec),
                     )
                 })
                 .collect::<Result<_>>()?,
@@ -411,13 +411,8 @@ impl Area {
                 }
             }
             world.validate_restored(&restored, &initial.map, self.paused_at)?;
-            if !actor.drop_state.is_empty() {
-                ensure!(
-                    world.in_wave(super::super::gates::ITEMS_DEATH_LOOT),
-                    "death loot state requires its rule wave"
-                );
-                Arc::make_mut(&mut world.drop_states)
-                    .insert((self.id.clone(), actor.slot), actor.drop_state.clone());
+            if let Some(items) = &actor.drop_state {
+                restore_drop_state(world, &self.id, actor.slot, items)?;
             }
             monsters.push(restored);
             previous = Some(actor.slot);
@@ -461,13 +456,8 @@ impl Area {
             world.validate_spell_effects(&actor.spell_effects, false)?;
             let restored = actor.restore(initial, saved.caught_at, world, true)?;
             world.validate_restored(&restored, &initial.map, saved.caught_at)?;
-            if !actor.drop_state.is_empty() {
-                ensure!(
-                    world.in_wave(super::super::gates::ITEMS_DEATH_LOOT),
-                    "death loot state requires its rule wave"
-                );
-                Arc::make_mut(&mut world.drop_states)
-                    .insert((self.id.clone(), actor.slot), actor.drop_state.clone());
+            if let Some(items) = &actor.drop_state {
+                restore_drop_state(world, &self.id, actor.slot, items)?;
             }
             let occupant = Occupant {
                 zone: self.id.clone(),
@@ -483,6 +473,21 @@ impl Area {
         }
         Ok(())
     }
+}
+
+fn restore_drop_state(
+    world: &mut World<'_>,
+    zone: &str,
+    slot: usize,
+    items: &[crate::character::StartingItem],
+) -> Result<()> {
+    ensure!(
+        world.in_wave(super::super::gates::ITEMS_DEATH_LOOT),
+        "death loot state requires its rule wave"
+    );
+    world.validate_drop_state(items)?;
+    Arc::make_mut(&mut world.drop_states).insert((zone.to_owned(), slot), items.to_vec());
+    Ok(())
 }
 
 fn occupied_slots(monsters: &[Monster<'_>]) -> HashSet<usize> {

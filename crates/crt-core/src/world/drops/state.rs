@@ -22,17 +22,14 @@ const DEATH_LOOT_STATE_SEED: u64 = 0x646c_7374_6174_6501;
 /// drops. Empty for old waves and monsters without death drops.
 pub(in crate::world) type DropStates = Arc<BTreeMap<(String, usize), Vec<StartingItem>>>;
 
-fn clamped_damage(world: &World<'_>, data: &Catalog, id: &str, damage: u32) -> Option<u32> {
-    if damage == 0 {
-        return None;
-    }
-    let kind = data.item_kind(id)?;
-    let def = data.definition_for_item(kind)?;
+fn max_damage_for(world: &World<'_>, data: &Catalog, kind: crate::Item) -> u32 {
+    let Some(def) = data.definition_for_item(kind) else {
+        return 0;
+    };
     if def.count_by_charges {
-        return None;
+        return 0;
     }
-    let max = data
-        .combat_durability(kind)
+    data.combat_durability(kind)
         .or_else(|| def.fist_weapon.filter(|_| world.fist_gear).map(|(_, d)| d))
         .map_or(0, |d| d.max_damage)
         .max(world.armor_profile(kind).map_or(0, |d| d.max_damage))
@@ -42,8 +39,68 @@ fn clamped_damage(world: &World<'_>, data: &Catalog, id: &str, damage: u32) -> O
             def.gun_durability.map_or(0, |d| d.max_damage)
         } else {
             0
-        });
+        })
+}
+
+fn clamped_damage(world: &World<'_>, data: &Catalog, id: &str, damage: u32) -> Option<u32> {
+    if damage == 0 {
+        return None;
+    }
+    let kind = data.item_kind(id)?;
+    let max = max_damage_for(world, data, kind);
     (max > 0).then(|| damage.min(max))
+}
+
+fn validate_item(world: &World<'_>, data: &Catalog, item: &StartingItem, depth: u8) -> Result<()> {
+    anyhow::ensure!(depth < 32, "death loot nesting too deep");
+    let kind = data
+        .item_kind(&item.id)
+        .ok_or_else(|| anyhow::anyhow!("unknown death loot item {}", item.id))?;
+    let def = data
+        .definition_for_item(kind)
+        .ok_or_else(|| anyhow::anyhow!("missing death loot definition {}", item.id))?;
+    anyhow::ensure!(
+        (1..=u32::from(u16::MAX)).contains(&item.count),
+        "invalid death loot count for {}",
+        item.id
+    );
+    if let Some(damage) = item.damage {
+        let max = max_damage_for(world, data, kind);
+        anyhow::ensure!(
+            max > 0 && (1..=max).contains(&damage),
+            "invalid death loot damage for {}",
+            item.id
+        );
+    }
+    if let Some(charges) = item.charges {
+        anyhow::ensure!(
+            charges <= u32::from(u16::MAX),
+            "invalid death loot charges for {}",
+            item.id
+        );
+        if let Some(cell) = def.battery {
+            anyhow::ensure!(charges <= cell.capacity, "death loot battery over capacity");
+        } else if def.tool_capacity > 0 {
+            anyhow::ensure!(
+                charges <= def.tool_capacity,
+                "death loot tool over capacity"
+            );
+        }
+    }
+    if let Some(container) = &item.container {
+        let vessel = data
+            .item_kind(container)
+            .and_then(|k| data.definition_for_item(k))
+            .ok_or_else(|| anyhow::anyhow!("unknown death loot container {container}"))?;
+        anyhow::ensure!(
+            vessel.container.is_some_and(|s| s.watertight) && def.liquid && def.count_by_charges,
+            "invalid death loot container {container}"
+        );
+    }
+    for child in &item.contents {
+        validate_item(world, data, child, depth + 1)?;
+    }
+    Ok(())
 }
 
 fn convert_piece(
@@ -142,9 +199,20 @@ impl World<'_> {
         for piece in &pieces {
             convert_piece(self, data, piece, &mut items);
         }
-        if !items.is_empty() {
-            let key = (self.active_zone().to_owned(), slot);
-            Arc::make_mut(&mut self.drop_states).insert(key, items);
+        // Always record an entry for monsters with death drops under
+        // ITEMS_DEATH_LOOT, even when filtered to empty by spawn rates, so
+        // death does not fall back to the unfiltered legacy `actor.loot`.
+        let key = (self.active_zone().to_owned(), slot);
+        Arc::make_mut(&mut self.drop_states).insert(key, items);
+        Ok(())
+    }
+
+    /// Validate deserialized `drop_state` items before restoring into a live
+    /// or contained monster.
+    pub(in crate::world) fn validate_drop_state(&self, items: &[StartingItem]) -> Result<()> {
+        let data = self.map.catalog();
+        for item in items {
+            validate_item(self, data, item, 0)?;
         }
         Ok(())
     }
@@ -366,6 +434,79 @@ mod tests {
             .expect("mission item survives 0.0 spawn rate");
         assert_eq!(state.len(), 1);
         assert_eq!(state[0].id, "test_clue");
+
+        // A monster with only non-mission items records `Some([])` so killing
+        // it drops nothing instead of falling back to unfiltered `actor.loot`.
+        w.spawn_monster(Point { x: 3, y: 1 }, "carrier_foe")
+            .unwrap();
+        let non_mission_slot = w
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "carrier_foe")
+            .unwrap()
+            .slot();
+        assert_eq!(
+            w.drop_state_for(w.active_zone(), non_mission_slot),
+            Some(&[][..])
+        );
+        let snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let carrier_json = snap["zones"][0]["monsters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["slot"] == non_mission_slot)
+            .unwrap();
+        assert_eq!(carrier_json["drop_state"], json!([]));
+        let idx = w
+            .monsters()
+            .iter()
+            .position(|m| m.slot() == non_mission_slot)
+            .unwrap();
+        assert!(w.kill_monster(idx));
+        assert!(
+            w.instances()
+                .all(|it| it.position != Some(Point { x: 3, y: 1 })),
+            "filtered-empty death loot must not fall back to actor.loot"
+        );
+    }
+
+    /// Checks that tampered `drop_state` entries (unknown id, zero count, or
+    /// invalid damage) are rejected during `restore_snapshot`.
+    #[test]
+    fn tampered_drop_state_is_rejected_on_restore() {
+        let data = catalog(vec![]);
+        let mut w = yard(&data, Wave::CURRENT);
+        w.spawn_monster(FOE, "carrier_foe").unwrap();
+        let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+        for bad in [
+            vec![StartingItem {
+                id: "no_such_item".into(),
+                count: 1,
+                ..Default::default()
+            }],
+            vec![StartingItem {
+                id: "test_rock".into(),
+                count: 0,
+                ..Default::default()
+            }],
+            vec![StartingItem {
+                id: "test_shirt".into(),
+                count: 1,
+                damage: Some(99),
+                ..Default::default()
+            }],
+        ] {
+            let mut copy = base.clone();
+            copy["zones"][0]["monsters"][0]["drop_state"] = serde_json::to_value(&bad).unwrap();
+            let tampered: crate::WorldSnapshot = serde_json::from_value(copy).unwrap();
+            assert!(
+                w.clone()
+                    .restore_snapshot(&tampered, |_| unreachable!())
+                    .is_err(),
+                "tampered drop_state must be rejected: {bad:?}"
+            );
+        }
     }
 
     /// Checks that older snapshots without `drop_state` restore cleanly and

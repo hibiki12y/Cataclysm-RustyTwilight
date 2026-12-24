@@ -182,17 +182,18 @@ impl World<'_> {
             .unwrap_or_default();
         let zone_id = self.active_zone().to_owned();
         let slot = actor.spawn_index;
-        let state = if self.in_wave(super::gates::ITEMS_DEATH_LOOT) {
-            self.drop_state_for(&zone_id, slot)
-                .map(<[_]>::to_vec)
-                .unwrap_or_default()
+        let (state, has_state) = if self.in_wave(super::gates::ITEMS_DEATH_LOOT) {
+            match self.drop_state_for(&zone_id, slot) {
+                Some(items) => (items.to_vec(), true),
+                None => (Vec::new(), false),
+            }
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
-        let mut loot = if state.is_empty() {
-            actor.loot.clone()
-        } else {
+        let mut loot = if has_state {
             Vec::new()
+        } else {
+            actor.loot.clone()
         };
         loot.extend(offspring.scrap);
         if armed {
