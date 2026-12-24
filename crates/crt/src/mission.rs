@@ -6,6 +6,9 @@ mod community;
 mod crafting;
 pub use clock::ClockStart;
 mod diary;
+#[cfg(test)]
+pub(crate) use diary::DiaryChange;
+pub(crate) use diary::{format_change, format_time, Diary};
 mod memorial;
 mod powers;
 pub(crate) use powers::PowerOptions;
@@ -1070,6 +1073,7 @@ pub struct Mission<'a> {
     pub limit: u64,
     pub phase: Phase,
     pub last: Option<(Outcome, u64)>,
+    pub(crate) diary: Diary,
 }
 
 impl<'a> Mission<'a> {
@@ -1115,6 +1119,7 @@ impl<'a> Mission<'a> {
             limit: u64::from(turn_limit) * u64::from(MOVES_PER_TURN),
             phase: Phase::FindBattery,
             last: None,
+            diary: Diary::default(),
         })
     }
 
@@ -1273,6 +1278,7 @@ impl<'a> Mission<'a> {
             survival,
             phase: Phase::FindBattery,
             last: None,
+            diary: Diary::default(),
         };
         game.with_rules(options)
     }
@@ -1585,6 +1591,7 @@ impl<'a> Mission<'a> {
             limit: 0,
             phase: Phase::Exploring,
             last: None,
+            diary: Diary::default(),
             world,
         })
     }

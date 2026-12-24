@@ -150,6 +150,7 @@ fn graded_mission(data: &Catalog, wave: Option<Wave>) -> Session<'_> {
         limit: 10_000,
         phase: Phase::FindBattery,
         last: None,
+        diary: Default::default(),
     })
 }
 

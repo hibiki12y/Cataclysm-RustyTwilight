@@ -339,6 +339,10 @@ pub struct Session<'a> {
     committed: usize,
     /// A failed pre-v0.13.4 pickup that would now try to equip armor.
     pub(crate) legacy_pickup: Option<u64>,
+    /// Directory next to the save where diary exports are written. Never saved.
+    export_dir: Option<std::path::PathBuf>,
+    /// Active UI language for client-side exports. Never saved.
+    export_language: crate::view::Language,
 }
 
 impl<'a> Session<'a> {
@@ -379,6 +383,8 @@ impl<'a> Session<'a> {
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+            export_dir: None,
+            export_language: crate::view::Language::Ko,
         };
         // A save can hold an attempt to sleep that still waits for an answer.
         if session.mission.world.sleep_question() {
@@ -386,6 +392,24 @@ impl<'a> Session<'a> {
             debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         }
         session
+    }
+
+    pub(crate) fn set_export_dir(&mut self, dir: Option<&std::path::Path>) {
+        self.export_dir = dir
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf);
+    }
+
+    pub(crate) fn export_dir(&self) -> Option<&std::path::Path> {
+        self.export_dir.as_deref()
+    }
+
+    pub(crate) fn set_export_language(&mut self, language: crate::view::Language) {
+        self.export_language = language;
+    }
+
+    pub(crate) fn export_language(&self) -> crate::view::Language {
+        self.export_language
     }
 
     pub fn commands(&self) -> &str {

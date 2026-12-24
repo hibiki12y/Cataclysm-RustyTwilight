@@ -1,1 +1,345 @@
-//! Planned for the package `misc-diary`.
+//! The diary panel: add dated pages, record progression deltas automatically,
+//! edit or append Korean/English free text via `Step::Text`, delete pages, and
+//! export plain text next to the save.
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::gates;
+
+use super::{
+    panels::{Deed, Said, Step, TEXT_LIMIT},
+    PanelDef, Session,
+};
+use crate::{
+    messages::Message,
+    view::{
+        diary::{content, EXPORT, ID},
+        marks::Tone,
+    },
+};
+
+const BODY: &str = "body";
+const MORE: &str = "more";
+const NEW: char = 'n';
+const EDIT: char = 'e';
+const APPEND: char = 'a';
+const DELETE: char = 'd';
+
+pub(crate) const PANEL: PanelDef = PanelDef {
+    id: ID,
+    key: None,
+    label: ("일지", "Diary"),
+    available: |game| game.mission.world.in_wave(gates::MISC_DIARY),
+    open: |_| Step::Free,
+    content,
+    choose,
+};
+
+fn prefix_within(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    match deed {
+        Deed::Act(NEW) => {
+            let profile = game.mission.character().cloned();
+            let id = game
+                .mission
+                .diary
+                .new_page(&game.mission.world, profile.as_ref());
+            game.tell(Message::new(
+                Tone::Good,
+                "새 쪽을 썼습니다.",
+                "Added a diary page.",
+            ));
+            let _ = id;
+            Ok(Step::Changed)
+        }
+        Deed::Act(EXPORT) => {
+            let Some(dir) = game.export_dir() else {
+                return Err(Said(Message::new(
+                    Tone::Warn,
+                    "내보낼 저장 폴더가 없습니다.",
+                    "No save directory is available for export.",
+                ))
+                .into());
+            };
+            game.mission
+                .diary
+                .export_to_dir(dir, game.export_language())
+                .context("diary export failed")?;
+            Err(Said(Message::new(
+                Tone::Good,
+                "일지를 텍스트 파일로 내보냈습니다.",
+                "Exported diary to text file.",
+            ))
+            .into())
+        }
+        Deed::Act(EDIT) => {
+            let page = game.mission.diary.page(row).context("no such diary page")?;
+            Ok(Step::Text {
+                field: BODY,
+                label: ("글 고치기", "Edit entry"),
+                text: prefix_within(&page.text, TEXT_LIMIT),
+                limit: TEXT_LIMIT,
+            })
+        }
+        Deed::Act(APPEND) => {
+            let _ = game.mission.diary.page(row).context("no such diary page")?;
+            Ok(Step::Text {
+                field: MORE,
+                label: ("글 덧붙이기", "Append entry"),
+                text: String::new(),
+                limit: TEXT_LIMIT,
+            })
+        }
+        Deed::Act(DELETE) => {
+            game.mission.diary.delete_page(row)?;
+            game.tell(Message::new(
+                Tone::Plain,
+                "쪽을 지웠습니다.",
+                "Deleted the diary page.",
+            ));
+            Ok(Step::Changed)
+        }
+        Deed::Text { field, text } => {
+            ensure!(text.len() <= TEXT_LIMIT, "text exceeds limit");
+            match field.as_str() {
+                BODY => {
+                    game.mission.diary.set_text(row, text.clone())?;
+                    Ok(Step::Changed)
+                }
+                MORE => {
+                    game.mission.diary.append_text(row, text)?;
+                    Ok(Step::Changed)
+                }
+                _ => bail!("unknown diary field"),
+            }
+        }
+        _ => bail!("unsupported diary action"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        checkpoint,
+        controls::panels::Deed,
+        mission::{DiaryChange, Mission},
+        tests::catalog,
+        view::{panels, Language},
+    };
+    use crt_core::Wave;
+    use std::path::PathBuf;
+
+    fn world_data() -> &'static (crt_core::Catalog, crt_core::MapLibrary) {
+        static DATA: std::sync::OnceLock<(crt_core::Catalog, crt_core::MapLibrary)> =
+            std::sync::OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            crt_core::Catalog::load_with_maps(&root).unwrap()
+        })
+    }
+
+    fn session(wave: bool) -> Session<'static> {
+        let (data, maps) = world_data();
+        if wave {
+            let mission = crate::mission::Start {
+                campaign: true,
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap();
+            return Session::new(mission);
+        }
+        Session::new(Mission::new(data).unwrap())
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("crt-diary-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A diary is gated on `MISC_DIARY`: before its wave it is unavailable.
+    #[test]
+    fn diary_waits_for_its_wave() {
+        let s = session(false);
+        assert!(!(PANEL.available)(&s));
+        let s = session(true);
+        assert!((PANEL.available)(&s));
+    }
+
+    /// Creating a second page automatically records stat and skill deltas
+    /// since the previous page, and deleting removes only the chosen page.
+    #[test]
+    fn new_page_records_deltas_since_previous() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        assert_eq!(s.mission.diary.pages().len(), 1);
+        let p1 = s.mission.diary.pages()[0].id;
+        assert!(s.mission.diary.changes(p1).is_empty());
+
+        // Also verify mutation/kill deltas don't depend on campaign setup.
+        let mut plain = Mission::new(catalog()).unwrap().world;
+        plain.enable_wave(Wave::CURRENT).unwrap();
+        let mut s2 = Session::new(Mission::new(catalog()).unwrap());
+        s2.mission.world.enable_wave(Wave::CURRENT).unwrap();
+        let _ = s2.mission.diary.new_page(&plain, None);
+        let mut progressed = crt_core::Survivor::new(catalog());
+        progressed.strength = 10;
+        progressed.melee = 1;
+        let mut w2 = Mission::new(catalog()).unwrap().world;
+        w2.set_survivor(progressed).unwrap();
+        let p2 = s2.mission.diary.new_page(&w2, None);
+        let changes = s2.mission.diary.changes(p2);
+        assert!(changes.contains(&DiaryChange::Stat {
+            label: ("힘", "STR"),
+            from: 8,
+            to: 10,
+        }));
+        assert!(changes.contains(&DiaryChange::Skill {
+            id: "melee".to_owned(),
+            from: 0,
+            to: 1,
+        }));
+
+        s.choose(ID, p1, Deed::Act(DELETE)).unwrap();
+        assert_eq!(s.mission.diary.pages().len(), 0);
+    }
+
+    /// Korean free text can be entered and edited, and pages longer than 2048
+    /// bytes can be built across multiple `Step::Text` append entries and
+    /// survive a checkpoint save/restore round-trip.
+    #[test]
+    fn korean_and_long_pages_persist_across_checkpoint() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        let id = s.mission.diary.pages()[0].id;
+
+        s.choose(
+            ID,
+            id,
+            Deed::Text {
+                field: BODY.into(),
+                text: "오늘 대피소에서 살아남았다.".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.mission.diary.page(id).unwrap().text,
+            "오늘 대피소에서 살아남았다."
+        );
+
+        let chunk = "가".repeat(600); // 1800 UTF-8 bytes (< 2048)
+        s.choose(
+            ID,
+            id,
+            Deed::Text {
+                field: MORE.into(),
+                text: chunk.clone(),
+            },
+        )
+        .unwrap();
+        s.choose(
+            ID,
+            id,
+            Deed::Text {
+                field: MORE.into(),
+                text: chunk.clone(),
+            },
+        )
+        .unwrap();
+        let expected_len = "오늘 대피소에서 살아남았다.".len() + chunk.len() * 2;
+        assert!(expected_len > TEXT_LIMIT);
+        assert_eq!(s.mission.diary.page(id).unwrap().text.len(), expected_len);
+
+        let (data, maps) = world_data();
+        let bytes = checkpoint::encode(data, &s).unwrap();
+        let restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(restored.mission.diary, s.mission.diary);
+    }
+
+    /// Exporting writes `diary.txt` into the launcher-supplied directory and
+    /// never prints the filesystem path in the notice. Without a directory it
+    /// refuses without writing to cwd or HOME.
+    #[test]
+    fn export_writes_to_launcher_dir_without_leaking_path() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        let id = s.mission.diary.pages()[0].id;
+        s.choose(
+            ID,
+            id,
+            Deed::Text {
+                field: BODY.into(),
+                text: "내보내기 시험".into(),
+            },
+        )
+        .unwrap();
+
+        // Without an export directory, export refuses cleanly.
+        let err = s.choose(ID, 0, Deed::Act(EXPORT));
+        assert!(err.is_err());
+
+        let dir = temp_dir("export");
+        s.set_export_dir(Some(&dir));
+        let err = s.choose(ID, 0, Deed::Act(EXPORT)).unwrap_err();
+        let said = err.downcast_ref::<Said>().expect("notice");
+        let text = said.0.text(Language::En);
+        assert!(!text.contains(&dir.to_string_lossy().to_string()));
+        let written = std::fs::read_to_string(dir.join("diary.txt")).unwrap();
+        assert!(written.contains("내보내기 시험"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Verify the diary panel renders cleanly in KO and EN at both 56x21 and
+    /// 80x24 without overflowing widths.
+    #[test]
+    fn diary_renders_in_ko_and_en_at_56x21_and_80x24() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        let id = s.mission.diary.pages()[0].id;
+        s.choose(
+            ID,
+            id,
+            Deed::Text {
+                field: BODY.into(),
+                text: "첫날 기록: 물과 통조림 확보.".into(),
+            },
+        )
+        .unwrap();
+        for language in [Language::Ko, Language::En] {
+            for (w, h) in [(56u16, 21u16), (80, 24)] {
+                let panel = panels::current(&s, language).expect("diary panel");
+                let rows = panels::rows(&panel, w, h);
+                let text = rows
+                    .iter()
+                    .map(|row| crate::view::screen::plain(&row.line))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(text.contains("일지") || text.contains("Diary"));
+                for row in &rows {
+                    let line = crate::view::screen::plain(&row.line);
+                    assert!(
+                        unicode_width::UnicodeWidthStr::width(line.as_str()) <= usize::from(w),
+                        "{language:?} {w}x{h} overflow: {line}"
+                    );
+                }
+            }
+        }
+    }
+}

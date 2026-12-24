@@ -107,6 +107,7 @@ fn arena_with_data(
         limit: 10_000,
         phase: Phase::FindBattery,
         last: None,
+        diary: Default::default(),
     })
 }
 
@@ -1286,6 +1287,7 @@ fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
         limit: 0,
         phase: Phase::Exploring,
         last: None,
+        diary: Default::default(),
     });
     for lang in [Language::Ko, Language::En] {
         let screen = frame(&session, lang);

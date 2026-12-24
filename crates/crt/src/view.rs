@@ -10,7 +10,7 @@ pub(crate) mod community;
 pub(crate) mod console;
 pub(crate) mod containers;
 mod crafting;
-mod diary;
+pub(crate) mod diary;
 pub(crate) mod dormant;
 mod effects;
 mod encounter;
