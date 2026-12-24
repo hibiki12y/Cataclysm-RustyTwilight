@@ -11,6 +11,7 @@ mod modifications;
 mod payloads;
 mod pulses;
 mod traits;
+pub(crate) use effects::{Fields as AmmoFields, Spread};
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};
 pub(crate) use payloads::{flash_rows, FlashRow, FLASH_RANGE};
@@ -124,6 +125,8 @@ pub struct GunStats {
     #[serde(skip)]
     pub(crate) legacy_durability: u8,
     #[serde(skip)]
+    pub(crate) fields: effects::Fields,
+    #[serde(skip)]
     pub(crate) wear_dispersion: i32,
     #[serde(skip)]
     pub(crate) wear_level: i8,
@@ -216,6 +219,7 @@ impl GunStats {
             half_angle: 0,
             explosion: None,
             flight: self.reliability.effects.flight,
+            fields: self.fields.clone(),
         }
     }
 
@@ -252,6 +256,8 @@ pub struct AmmoStats {
     pub loudness: i32,
     #[serde(skip)]
     pub(crate) effects: FiringEffects,
+    #[serde(skip)]
+    pub(crate) fields: effects::Fields,
     pub ammo_type: String,
     /// Whether this item is named by its caliber's ammunition_type.default.
     /// A partial catalog may omit either that record or the matching round.
@@ -361,6 +367,9 @@ pub struct ShotStats {
     /// Kept out of the hash of monster rounds.
     #[serde(skip)]
     pub(crate) flight: FlightTags,
+    /// The fields of the effects of the gun and of the round.
+    #[serde(skip)]
+    pub(crate) fields: effects::Fields,
 }
 
 impl ShotStats {
@@ -500,6 +509,7 @@ impl Catalog {
             half_angle: round.half_angle,
             explosion: self.explosion_stats(ammo),
             flight: weapon.reliability.effects.flight.join(round.effects.flight),
+            fields: weapon.fields.join(&round.fields),
         })
     }
 

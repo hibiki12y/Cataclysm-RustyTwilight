@@ -249,11 +249,12 @@ impl Combat {
                     "invalid attack by or on a resident or vehicle"
                 );
             }
+            let burning = world.in_wave(crate::world::gates::COMBAT_BURNING_AMMO);
             ensure!(
                 log.attacks
                     .iter()
                     .flat_map(|a| &a.damage)
-                    .all(|d| u32::from(d.dealt) + u32::from(d.blocked) <= u32::from(d.raw)),
+                    .all(|d| d.consistent() && (burning || d.flared == crate::world::Flared::None)),
                 "invalid damage record"
             );
             Some(CombatReport {

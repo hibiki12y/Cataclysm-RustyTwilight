@@ -760,6 +760,7 @@ impl<'a> World<'a> {
                         raw,
                         blocked: raw - unit.amount,
                         dealt: unit.amount.min(m.hp),
+                        flared: crate::world::Flared::None,
                     };
                     let mut rows = vec![damage];
                     let mut total = u32::from(unit.amount);
@@ -780,6 +781,7 @@ impl<'a> World<'a> {
                             raw,
                             blocked: raw - extra.amount,
                             dealt,
+                            flared: crate::world::Flared::None,
                         });
                     }
                     let outcome = self.land_blow(index, super::mood::Culprit::Character, |world| {

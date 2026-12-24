@@ -78,6 +78,7 @@ impl World<'_> {
                 raw,
                 blocked,
                 dealt: raw - blocked,
+                flared: crate::world::Flared::None,
             });
         };
         let sharp = self.map.at(at).is_some_and(|c| has_flag(c, "SHARP"));

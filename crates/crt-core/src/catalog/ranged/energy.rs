@@ -21,6 +21,9 @@ pub(crate) struct FlightTags {
     pub no_recovery: bool,
     /// The round carries its `drop` item.
     pub leaves_item: bool,
+    /// IGNITE sets creatures alight. Kept out of the hash of the tags.
+    #[serde(skip)]
+    pub ignite: bool,
 }
 
 impl FlightTags {
@@ -36,6 +39,7 @@ impl FlightTags {
             no_overshoot: any(&["NO_OVERSHOOT"]),
             no_recovery: any(&["IGNITE", "EXPLOSIVE"]),
             leaves_item: false,
+            ignite: any(&["IGNITE"]),
         }
     }
 
@@ -51,6 +55,7 @@ impl FlightTags {
             no_overshoot: self.no_overshoot || other.no_overshoot,
             no_recovery: self.no_recovery || other.no_recovery,
             leaves_item: self.leaves_item || other.leaves_item,
+            ignite: self.ignite || other.ignite,
         }
     }
 }

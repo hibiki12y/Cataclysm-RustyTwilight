@@ -319,6 +319,7 @@ impl World<'_> {
                 raw,
                 blocked: raw.saturating_sub(dealt),
                 dealt,
+                flared: crate::world::Flared::None,
             });
         }
         rows

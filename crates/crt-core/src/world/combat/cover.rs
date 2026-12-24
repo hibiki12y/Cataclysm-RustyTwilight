@@ -323,9 +323,10 @@ impl<'a> World<'a> {
         tests::ALARMS.with(|a| a.borrow_mut().push(_p));
     }
 
-    /// A shot that carries fire has met flammable cover. Filled by the
-    /// package of burning ammunition.
-    fn cover_lit(&mut self, _p: Point) {}
+    /// A shot that carries fire has met flammable cover.
+    fn cover_lit(&mut self, p: Point) {
+        self.light_cover(p);
+    }
 
     /// BN `map::shoot`: what one square takes from the shot, and what breaks.
     /// `from` is the square of the shooter and `aimed` is set for the end
@@ -466,7 +467,6 @@ impl<'a> World<'a> {
                 Verdict::Over | Verdict::Scorched => {}
             }
         }
-        // The fields of burning ammunition and its trails come here.
         let web = self.field_at(p, FieldKind::Web);
         if web > 0 && !hot && dam > f32::from(5 + 5 * u16::from(web)) {
             let chance = u64::from(5_u8.saturating_sub(web).max(1));
@@ -474,6 +474,9 @@ impl<'a> World<'a> {
                 dam -= 1.0 + rolls.below(2 + 2 * u64::from(web)) as f32;
                 self.tear_web(p);
             }
+        }
+        if hot {
+            self.scorch_square(p);
         }
         energy.weaken(start, start_pen, dam, pen);
         met

@@ -115,6 +115,7 @@ fn land(
                 raw,
                 blocked: raw - dealt,
                 dealt,
+                flared: crate::world::Flared::None,
             }
         })
         .collect()

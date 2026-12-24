@@ -577,6 +577,7 @@ impl World<'_> {
                     raw: part.amount,
                     blocked: part.amount - part.lost,
                     dealt: part.lost,
+                    flared: crate::world::Flared::None,
                 });
                 hit.trajectory = Some(path.clone());
                 self.record_blow(hit);

@@ -88,9 +88,44 @@ pub struct DamageReport {
     pub blocked: u16,
     /// Actual HP removed, capped at the target's remaining health.
     pub dealt: u16,
+    /// What fire did to this row. Only a creature that burns can have it.
+    #[serde(default, skip_serializing_if = "Flared::is_none")]
+    pub flared: Flared,
+}
+
+/// The effect of fire on one row of damage.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Flared {
+    #[default]
+    None,
+    /// The blow set the target alight.
+    Lit,
+    /// A volatile target took ten times `raw` minus `blocked`. `dealt` is
+    /// that tenfold amount before the cut to the health of the target.
+    Tenfold,
+}
+
+impl Flared {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
 }
 
 impl DamageReport {
+    /// Whether the three numbers of a row can come from one blow.
+    pub(in crate::world) fn consistent(&self) -> bool {
+        let (raw, blocked, dealt) = (
+            u32::from(self.raw),
+            u32::from(self.blocked),
+            u32::from(self.dealt),
+        );
+        match self.flared {
+            Flared::Tenfold => blocked <= raw && dealt <= 10 * (raw - blocked),
+            _ => dealt + blocked <= raw,
+        }
+    }
+
     /// Solid projectile hits scale damage after protection. Scale both
     /// endpoints before subtracting so rounding never creates another hit.
     fn mitigated(kind: DamageType, raw: u16, remaining: u16, scale: f64) -> Self {
@@ -102,6 +137,7 @@ impl DamageReport {
             raw,
             blocked: raw - dealt,
             dealt,
+            flared: Flared::None,
         }
     }
 
@@ -123,6 +159,7 @@ impl DamageReport {
             raw,
             blocked: raw - dealt,
             dealt,
+            flared: Flared::None,
         }
     }
 }

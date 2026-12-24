@@ -56,13 +56,17 @@ impl World<'_> {
             && self.hazard_fields_enabled()
             && now >= SECOND
             && until <= now.saturating_add(burn_moves(MAX_FIRE));
+        // A blow or a round that sets a creature alight rounds the end to a
+        // whole second.
+        let from_hit = self.in_wave(crate::world::gates::COMBAT_BURNING_AMMO)
+            && until <= now.saturating_add(burn_moves(MAX_FIRE));
         // A stay in a carrier moves the imported end by whole seconds.
         let carried = actor.timers.held > 0
             && original.is_some_and(|end| until >= end)
             && until <= now.saturating_add(burn_moves(MAX_FIRE));
         ensure!(
             until % SECOND == 0
-                && (Some(until) == original || from_field || carried)
+                && (Some(until) == original || from_field || carried || from_hit)
                 && self
                     .monster_definition(actor.kind)
                     .is_some_and(MonsterDefinition::flammable),

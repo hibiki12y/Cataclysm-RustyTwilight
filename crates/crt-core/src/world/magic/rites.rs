@@ -274,6 +274,7 @@ impl<'a> World<'a> {
             raw: hit.raw,
             blocked: 0,
             dealt: ((f64::from(hit.raw) * hit.severity) as u16).min(n.part_hp(BodyPart::Torso)),
+            flared: crate::world::Flared::None,
         };
         self.hurt_npc(id, damage.dealt);
         let killed = !self.npc(id).expect("struck survivor").alive();
@@ -354,6 +355,7 @@ impl<'a> World<'a> {
                         raw,
                         blocked,
                         dealt: dealt as u16,
+                        flared: crate::world::Flared::None,
                     }
                 })
                 .collect();

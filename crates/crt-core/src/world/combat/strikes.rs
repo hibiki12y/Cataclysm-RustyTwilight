@@ -141,6 +141,7 @@ impl Weapon<'_> {
                     raw,
                     blocked: raw - dealt,
                     dealt,
+                    flared: crate::world::Flared::None,
                 }
             })
             .collect()
@@ -1118,6 +1119,23 @@ impl<'a> World<'a> {
         credit: crate::world::death::KillCredit,
         blasts: &mut crate::world::ranged::BlastQueue,
     ) -> Outcome {
+        let previous = self.zombies[index].burning_until();
+        let flared = self.flare_monster(index, report);
+        let result = self.damage_monster_bare(index, report, credit, blasts);
+        if flared && result == Outcome::Blocked {
+            self.zombies[index].timers.burning_until = previous;
+        }
+        result
+    }
+
+    /// The blow without any fire of its own: the shock of an EMP.
+    pub(in crate::world) fn damage_monster_bare(
+        &mut self,
+        index: usize,
+        report: &mut AttackReport,
+        credit: crate::world::death::KillCredit,
+        blasts: &mut crate::world::ranged::BlastQueue,
+    ) -> Outcome {
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
         let result = self.strike_as(index, damage, credit, blasts);
@@ -1142,12 +1160,17 @@ impl<'a> World<'a> {
         }
         let hp = self.zombies[index].hp;
         let left = hp - combo.damage.min(u32::from(hp)) as u16;
+        let previous = self.zombies[index].burning_until();
         // A target that fangs or horns have killed takes nothing from the blow.
+        let flared = left > 0 && self.flare_monster(index, report);
         let damage = combo
             .damage
             .saturating_add(if left > 0 { report.impact_damage() } else { 0 });
         report.cap_damage(left);
         let result = self.strike_as(index, damage, credit, blasts);
+        if flared && result == Outcome::Blocked {
+            self.zombies[index].timers.burning_until = previous;
+        }
         if result == Outcome::Hit {
             for natural in &combo.reports {
                 self.bleed_from_hit(index, &natural.damage);

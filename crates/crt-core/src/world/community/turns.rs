@@ -175,6 +175,7 @@ impl World<'_> {
                             raw,
                             blocked: 0,
                             dealt: 0,
+                            flared: crate::world::Flared::None,
                         }
                     })
                     .collect();
@@ -578,6 +579,7 @@ impl World<'_> {
                 raw: damage,
                 blocked: 0,
                 dealt: damage.min(foe.hp),
+                flared: crate::world::Flared::None,
             });
             self.resident_hits_monster(id, index, blow, u32::from(damage), witnessed);
             return Some(Turn::Done);
@@ -615,6 +617,7 @@ impl World<'_> {
             raw,
             blocked: raw - damage,
             dealt: damage,
+            flared: crate::world::Flared::None,
         };
         blow.damage.push(row);
         blow.cap_damage(self.damage_taken.saturating_sub(before));

@@ -1,6 +1,8 @@
 //! Fighting: melee, ranged and martial attacks, the weapons and armour of a fight, stamina and injuries.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../ammo_effects.rs"]
+mod ammo_effects;
 #[path = "../ammunition.rs"]
 mod ammunition;
 #[path = "../armor.rs"]
