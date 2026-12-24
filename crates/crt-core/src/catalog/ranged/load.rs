@@ -596,6 +596,10 @@ impl Items {
                         pellets,
                         half_angle: number(&data["shot"], "half_angle", 0)?,
                         cone: parse_cone_shape(&data["shape"]),
+                        drop: data["drop"]
+                            .as_str()
+                            .filter(|&id| id != "null")
+                            .map(str::to_owned),
                         projectile,
                     },
                 );
@@ -735,6 +739,7 @@ impl Items {
                 half_angle: 0,
                 cone: None,
                 fields: rules.ammo.fields(&effects),
+                drop: None,
                 projectile,
             },
         );

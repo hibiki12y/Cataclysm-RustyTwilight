@@ -394,6 +394,13 @@ impl View {
                 ));
             }
         }
+        if report.unsated {
+            let text = lang.text(
+                "불이 성에 차지 않습니다. 더 질러야 합니다.",
+                "It isn't enough. You need to light more.",
+            );
+            return Some(fit_name(text, width));
+        }
         if let Some(result) = report.winch {
             use crt_core::community::WinchResult::*;
             let text = match result {

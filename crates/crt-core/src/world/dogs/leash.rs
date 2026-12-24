@@ -141,7 +141,11 @@ impl World<'_> {
             return vec![];
         };
         let mut actions = Vec::new();
-        if state.tied {
+        // A net or bolas that holds the pet is untied first (BN untie_pet).
+        let netted = self
+            .adjacent_companion(dir)
+            .is_some_and(|i| self.zombies[i].bound().is_some());
+        if netted || state.tied {
             actions.push(Untie);
         } else if state.leashed {
             actions.extend([Remove, Tie]);
@@ -177,6 +181,12 @@ impl World<'_> {
             self.leash_actions(dir).contains(&action),
             "unavailable leash action"
         );
+        if action == Untie && self.zombies[index].bound().is_some() {
+            self.release_monster(self.zombies[index].spawn_index);
+            self.clear_action_feedback();
+            self.reset_aim();
+            return Ok(self.zombies[index].leash_state());
+        }
         match action {
             Attach(id) => {
                 self.store_cargo(id)?;

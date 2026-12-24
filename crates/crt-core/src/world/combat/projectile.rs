@@ -973,7 +973,12 @@ impl World<'_> {
         let guard = self.incoming_guard(now, part, impact.units, &buffs, true);
         let part = guard.target(part);
         let previous = self.damage_taken;
+        let tangles = cartridge.is_some_and(|c| c.flight.disabling.tangle);
         self.resolve_impact(report, part, impact, false, None, guard);
+        // BN deal_projectile_attack: a net or bolas downs and stuns a person.
+        if tangles && self.hp > 0 && self.in_wave(crate::world::gates::COMBAT_DISABLING_AMMO) {
+            let _ = self.entangle_survivor();
+        }
         let dealt = self.damage_taken.saturating_sub(previous);
         if kind == Some(SpitSap) {
             let protection = self

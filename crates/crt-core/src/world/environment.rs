@@ -3,6 +3,7 @@
 
 mod emit;
 mod fields;
+pub(in crate::world) use fields::roll_remainder;
 mod hazards;
 pub use hazards::FungalInfection;
 mod parked;

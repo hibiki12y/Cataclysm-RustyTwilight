@@ -123,6 +123,7 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("motor_seizure", &[("발작", "Seizure")]),
+    ("onfire", &[("불붙음", "On Fire")]),
     ("panacea", &[("만병통치약", "Panacea")]),
     (
         "paralyzepoison",

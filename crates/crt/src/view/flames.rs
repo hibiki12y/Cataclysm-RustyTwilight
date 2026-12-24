@@ -22,6 +22,13 @@ impl View {
     /// Lead with the worst fire of the last action and count the others.
     pub(super) fn flame_line(&self, game: &Mission, cols: u16) -> Option<String> {
         let deaths = game.world.flame_deaths();
+        if deaths.is_empty() && game.world.on_fire() {
+            let text = self.language.text(
+                "  몸에 불이 붙었습니다! 대기(.)하면 끕니다.",
+                "  You're on fire! Wait (.) to put it out.",
+            );
+            return Some(self.paint(DANGER, text));
+        }
         let worst = deaths.iter().map(|death| death.outcome).max()?;
         let death = deaths.iter().find(|death| death.outcome == worst)?;
         let tr = |ko, en| self.language.text(ko, en);

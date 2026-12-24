@@ -10,12 +10,14 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result};
 
 use crate::{
-    catalog::CreatureSize,
+    catalog::{CreatureSize, Disabling},
     world::{
         conditions::{Binding, MonsterCondition},
-        gates, World, MOVES_PER_TURN,
+        gates,
+        ranged::flight::Contact,
+        World, MOVES_PER_TURN,
     },
-    MonsterDefinition, Point,
+    AttackReport, BodyPart, MonsterDefinition, Point,
 };
 
 const POISON_SECONDS: u32 = 5 * 60; // BN 5_minutes
@@ -62,6 +64,53 @@ pub fn binding_for_item(item_id: &str) -> Binding {
 }
 
 impl World<'_> {
+    pub(super) fn bound_monsters(&self) -> usize {
+        self.zombies.iter().filter(|m| m.bound().is_some()).count()
+    }
+
+    /// Whether the states of monsters can hold a disabling hit.
+    fn disables(&self) -> bool {
+        self.in_wave(gates::COMBAT_DISABLING_AMMO)
+            && self.in_wave(gates::COMBAT_CONDITIONS)
+            && self.combat_enabled()
+    }
+
+    /// A shot or throw of the survivor that landed on the monster of `slot`.
+    /// `drop` is what a tangled monster holds.
+    pub(super) fn disable_by_projectile(
+        &mut self,
+        slot: usize,
+        tags: Disabling,
+        drop: Option<&str>,
+        contact: &Contact,
+        report: &AttackReport,
+    ) {
+        if !self.disables() || self.monster_index(slot).is_none() {
+            return;
+        }
+        let dealt = report.damage.iter().map(|row| u32::from(row.dealt)).sum();
+        let head_shot = contact.grade.is_some_and(|g| g.part == BodyPart::Head);
+        let mut effects = tags.ids();
+        // BN ties only what has an item to hold it.
+        if drop.is_none() {
+            effects.remove("TANGLE");
+        }
+        // BN blinds briefly when the armor takes all of a hit to the head.
+        if tags.blinds && head_shot && dealt == 0 && !report.damage.is_empty() {
+            let secs = 1 + self.ranged_state().rolls.below(3) as u32;
+            let _ = self.afflict_monster(slot, MonsterCondition::Blind, secs, 1);
+        }
+        let hit = DisablingAmmoHit {
+            effects: &effects,
+            damage_dealt: dealt,
+            critical: contact.grade.is_some_and(|g| g.critical),
+            head_shot,
+            drop_item: drop,
+        };
+        let applied = self.apply_disabling_ammo_effects(slot, hit);
+        debug_assert!(applied.is_ok(), "{applied:?}");
+    }
+
     /// Apply BN disabling ammo effects (`PARALYZEPOISON`, `POISON`,
     /// `BLINDS_EYES`, `BEANBAG`, `LARGE_BEANBAG`, `TANGLE`) to monster `slot`.
     /// No-op when `gates::COMBAT_DISABLING_AMMO` is disabled.
@@ -139,7 +188,7 @@ impl World<'_> {
     /// BN `apply_net_tangle_aoe` (`src/ballistics.cpp:251-277`): tie every
     /// eligible untied monster within the 3x3 square around `center`.
     pub fn apply_net_tangle_aoe(&mut self, center: Point, item_id: Option<&str>) -> u32 {
-        if !self.in_wave(gates::COMBAT_DISABLING_AMMO) {
+        if !self.disables() {
             return 0;
         }
         let item = item_id.unwrap_or("net");

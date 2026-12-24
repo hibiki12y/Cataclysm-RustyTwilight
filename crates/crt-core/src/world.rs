@@ -1233,6 +1233,7 @@ impl<'a> World<'a> {
         let elapsed = movement::elapsed_at_speed(cost, speed);
         if explicit_wait && action == Action::Wait && !struggle {
             self.search_traps();
+            self.beat_out_flames();
             let now = self.elapsed_moves;
             self.trigger_buffs(
                 crate::catalog::BuffEvent::Pause,
@@ -1328,6 +1329,7 @@ impl<'a> World<'a> {
         self.retire_buffs();
         self.use_oxygen(turns);
         self.advance_environment(start);
+        self.advance_ablaze(start);
         self.retire_combat_conditions();
         self.advance_lifecycle(start, false);
         self.advance_hordes(start);

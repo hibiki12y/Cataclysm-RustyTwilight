@@ -1,5 +1,7 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
+mod ablaze;
+mod arson;
 mod bionic_powers;
 mod blast;
 mod character;
@@ -30,6 +32,7 @@ mod relics;
 mod senses;
 mod special_builds;
 mod tactics;
+mod tangle;
 mod vehicles;
 mod weather;
 mod whistle;

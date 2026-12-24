@@ -215,6 +215,7 @@ impl World<'_> {
     }
 
     pub(super) fn enter_water(&mut self) {
+        self.douse_in_water();
         if !self.mobility_enabled() {
             return;
         }

@@ -614,6 +614,26 @@ impl World<'_> {
             .filter(|&left| left > 0)
     }
 
+    /// The seconds left of `id` on `part` when the second that ends at
+    /// `second` began, for a row that was there before.
+    pub(in crate::world) fn part_effect_during(
+        &self,
+        id: &str,
+        part: &str,
+        second: u64,
+    ) -> Option<u32> {
+        let schedule = self.native_modifiers.as_deref()?;
+        let before = second.checked_sub(1)?;
+        schedule
+            .rows
+            .iter()
+            .filter(|row| row.id == id && row.part == part)
+            .filter(|row| row.active(before, schedule.lingers))
+            .map(|row| row.end().saturating_sub(before) as u32)
+            .max()
+            .filter(|&left| left > 0)
+    }
+
     fn schedule_for_change(&self) -> Schedule {
         self.native_modifiers
             .as_deref()
