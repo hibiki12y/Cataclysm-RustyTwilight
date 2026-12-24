@@ -657,6 +657,46 @@ fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
     u32::try_from(capacity).unwrap_or(u32::MAX)
 }
 
+impl World<'_> {
+    /// Try to stow ground items `ids` into a working cargo hold covering `at`
+    /// under `gates::ROBOT_AMMO_OVERFLOW`, respecting hold volume limits.
+    pub(in crate::world) fn try_overflow_into_cargo(&mut self, at: Point, ids: &[u64]) -> bool {
+        if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW)
+            || !self.vehicle_refrigeration_enabled()
+            || ids.is_empty()
+        {
+            return false;
+        }
+        let total_ml: u64 = ids
+            .iter()
+            .filter_map(|&id| self.instance(id))
+            .fold(0, |sum, it| sum.saturating_add(self.dimensions(it).1));
+        let Some((vid, part)) = self
+            .vehicles()
+            .filter(|v| v.zone == self.active_zone() && v.folded_item.is_none())
+            .find_map(|v| {
+                self.cargo_holds(v.id).into_iter().find_map(|h| {
+                    let pos = v.position(v.parts.get(h.part)?.offset)?;
+                    (pos == at && h.working && h.used_ml.saturating_add(total_ml) <= h.capacity_ml)
+                        .then_some((v.id, h.part))
+                })
+            })
+        else {
+            return false;
+        };
+        for &id in ids {
+            self.shelve(id);
+        }
+        let v = self.vehicle_mut(vid);
+        for &id in ids {
+            let pos = v.cargo.partition_point(|&existing| existing < id);
+            v.cargo.insert(pos, id);
+            v.cargo_parts.insert(pos, part);
+        }
+        true
+    }
+}
+
 #[cfg(feature = "lua")]
 impl World<'_> {
     /// Called only on an uncommitted world. Release all replaced footprints

@@ -513,6 +513,13 @@ impl World<'_> {
             });
         let target = if destroyed || no_drop {
             None
+        } else if self.try_overflow_into_cargo(origin, ids)
+            || self.try_drop_to_floor_below(origin, ids)
+        {
+            return ItemDrop::Placed {
+                at: origin,
+                ids: ids.to_vec(),
+            };
         } else if origin_cell.is_some_and(|c| self.accepts(c, origin, ids, liquid, false)) {
             Some(origin)
         } else {
@@ -546,6 +553,51 @@ impl World<'_> {
             at,
             ids: ids.to_vec(),
         }
+    }
+
+    /// Under `ROBOT_AMMO_OVERFLOW`, items placed on a `NO_FLOOR` tile drop to
+    /// the same `(x, y)` on the parked floor directly below when one exists.
+    fn try_drop_to_floor_below(&mut self, origin: Point, ids: &[u64]) -> bool {
+        if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW) || ids.is_empty() {
+            return false;
+        }
+        if !self.map.at(origin).is_some_and(|c| has_flag(c, "NO_FLOOR")) {
+            return false;
+        }
+        let target_z = self.map.elevation() - 1;
+        let Some(below_id) = self
+            .zones
+            .parked
+            .iter()
+            .find(|(_, z)| z.map.elevation() == target_z && z.map.at(origin).is_some())
+            .map(|(id, _)| id.clone())
+        else {
+            return false;
+        };
+        for &id in ids {
+            self.items.isolate(id);
+            let Some(mut batch) = self.items.batches.remove(&id) else {
+                continue;
+            };
+            self.items
+                .remove_ground(origin, batch.kind, u32::from(batch.count));
+            batch.position = Some(origin);
+            let zone = std::sync::Arc::make_mut(
+                self.zones
+                    .parked
+                    .get_mut(&below_id)
+                    .expect("checked lower zone"),
+            );
+            let entry = zone.ground.stacks.entry(origin).or_default();
+            if let Some((_, count)) = entry.iter_mut().find(|(k, _)| *k == batch.kind) {
+                *count += u32::from(batch.count);
+            } else {
+                entry.push((batch.kind, u32::from(batch.count)));
+            }
+            zone.ground.batches.insert(id, batch);
+        }
+        self.invalidate_visibility();
+        true
     }
 
     /// BN moves what lies on a finished construction site to another square,
