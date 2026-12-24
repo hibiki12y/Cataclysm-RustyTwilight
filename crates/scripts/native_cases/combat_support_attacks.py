@@ -22,8 +22,33 @@ STAGES = (
 )
 
 
+def _active_monsters(world):
+    zones = world.get("zones") or []
+    check(zones, "expected at least one world zone")
+    return zones[0].get("monsters") or []
+
+
 def verify(stage):
     data = json.loads(stage.slot.read_bytes())
     world = data["game"]["state"]["world"]
     check(isinstance(world, dict), f"{stage.name} missing world state")
-    check("zones" in world, f"{stage.name} missing world zones")
+    monsters = _active_monsters(world)
+    kinds = {m.get("kind") for m in monsters}
+    if stage.name.startswith("resurrect_"):
+        check("mon_zombie_necro" in kinds, f"{stage.name} missing mon_zombie_necro: {kinds}")
+    elif stage.name.startswith("buff_"):
+        check("mon_zombie_master" in kinds, f"{stage.name} missing mon_zombie_master: {kinds}")
+    elif stage.name.startswith("generator_"):
+        check("mon_generator" in kinds, f"{stage.name} missing mon_generator: {kinds}")
+    elif stage.name.startswith("fuse_"):
+        check("mon_devourer" in kinds, f"{stage.name} missing mon_devourer: {kinds}")
+    elif stage.name.startswith("strike_mon_leech_root_drone_"):
+        check(
+            "mon_leech_root_drone" in kinds or "mon_leech_pod_cluster" in kinds,
+            f"{stage.name} missing root drone/cluster: {kinds}",
+        )
+    elif stage.name.startswith("strike_mon_leech_root_runner_"):
+        check(
+            bool(monsters),
+            f"{stage.name} expected monsters present after root runner strike",
+        )

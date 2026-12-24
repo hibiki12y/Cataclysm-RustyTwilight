@@ -415,10 +415,15 @@ fn perform_generator(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Pe
     let Some(idx) = world.monster_index(turn.slot) else {
         return Performed::No;
     };
-    let max_hp = world.zombies[idx].max_hp();
-    let hp = world.zombies[idx].hp;
-    if hp < max_hp {
-        world.zombies[idx].hp = hp.saturating_add(1).min(max_hp);
+    let origin = world.zombies[idx].position;
+    let _ = world.emit_sound(origin, 90);
+    // BN `src/monattack.cpp:4559`: `once_every_this_tick(1_minutes)`.
+    if turn.now % (60 * SECOND) < SECOND {
+        let max_hp = world.zombies[idx].max_hp();
+        let hp = world.zombies[idx].hp;
+        if hp < max_hp {
+            world.zombies[idx].hp = hp.saturating_add(1).min(max_hp);
+        }
     }
     Performed::Saying(AttackText::new("우우웅...", "Hmmm..."))
 }
@@ -446,8 +451,9 @@ fn find_fuse_target(world: &World<'_>, actor_slot: usize) -> Option<usize> {
         if !same_side {
             return None;
         }
+        // Smaller monsters have a larger `size_penalty` (`catalog/combat.rs:322`).
         let other_size = other.definition.map_or(0, |d| d.combat.size_penalty);
-        if other_size > actor_size {
+        if other_size < actor_size {
             return None;
         }
         Some(other.spawn_index)
@@ -555,10 +561,13 @@ fn perform_evolve_kill_strike(world: &mut World<'_>, turn: &Turn<'_>, plan: &Pla
                 return Performed::No;
             };
             let target_pos = world.zombies[prey_idx].position;
+            let is_flesh = world.zombies[prey_idx]
+                .definition
+                .is_some_and(|d| d.life.materials.contains("flesh"));
             let mut blasts = BlastQueue::default();
             let outcome = world.strike_as(prey_idx, damage, KillCredit::Other, &mut blasts);
             blasts.resolve(world);
-            if outcome == crate::Outcome::Killed {
+            if outcome == crate::Outcome::Killed && is_flesh {
                 if let Some(idx) = world.monster_index(turn.slot) {
                     let next_id = world.zombies[idx]
                         .definition
@@ -573,8 +582,14 @@ fn perform_evolve_kill_strike(world: &mut World<'_>, turn: &Turn<'_>, plan: &Pla
                             world.zombies[idx].hp = world.zombies[idx].hp.min(max_hp);
                         }
                     }
-                    let empty = !world.zombies.iter().any(|m| m.position == target_pos)
-                        && world.player != target_pos;
+                    let passable = world
+                        .map
+                        .at(target_pos)
+                        .is_some_and(|c| c.move_cost().is_some());
+                    let empty = passable
+                        && !world.zombies.iter().any(|m| m.position == target_pos)
+                        && world.player != target_pos
+                        && world.npc_at(target_pos).is_none();
                     if empty {
                         world.zombies[idx].position = target_pos;
                     }
@@ -582,10 +597,236 @@ fn perform_evolve_kill_strike(world: &mut World<'_>, turn: &Turn<'_>, plan: &Pla
             }
             Performed::Saying(AttackText::new("먹잇감을 꿰뚫습니다!", "Impales its prey!"))
         }
-        Target::Player => Performed::Saying(AttackText::new(
-            "가슴을 향해 찌릅니다!",
-            "Lunges at your chest!",
-        )),
+        Target::Player => {
+            if world.monster_strike(actor_idx, turn.now, None) {
+                Performed::Saying(AttackText::new(
+                    "가슴을 향해 찌릅니다!",
+                    "Lunges at your chest!",
+                ))
+            } else {
+                Performed::No
+            }
+        }
         Target::Resident(_) | Target::Vehicle { .. } => Performed::No,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Point, Survivor, Wave, World};
+    use serde_json::json;
+
+    fn at(x: u16, y: u16) -> Point {
+        Point { x, y }
+    }
+
+    fn catalog() -> Catalog {
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_wall","name":"wall","symbol":"#","move_cost":0,"flags":["NOITEM"]},
+            {"type":"MONSTER","id":"mon_zombie","name":{"str":"zombie"},"symbol":"Z","color":"ltgreen",
+             "species":["ZOMBIE"],"material":["flesh"],"hp":60,"speed":70,"melee_skill":4,"melee_dice":2,"melee_dice_sides":4,
+             "vision_day":40,"vision_night":4,"aggression":100,"morale":100,"volume":"62500 ml","weight":"81500 g",
+             "flags":["SEES","HEARS","SMELLS","REVIVES","FILTHY"],"size":"MEDIUM"},
+            {"type":"MONSTER","id":"mon_zombie_necro","name":{"str":"zombie necromancer"},"symbol":"Z","color":"dkgray",
+             "species":["ZOMBIE"],"material":["flesh"],"hp":140,"speed":100,"melee_skill":4,"melee_dice":2,"melee_dice_sides":4,
+             "vision_day":40,"vision_night":4,"aggression":100,"morale":100,"volume":"62500 ml","weight":"81500 g",
+             "flags":["SEES","HEARS","SMELLS","REVIVES"],"size":"MEDIUM",
+             "special_attacks":[["RESURRECT", 1]]},
+            {"type":"MONSTER","id":"mon_generator","name":{"str":"generator"},"symbol":"G","color":"ltgray",
+             "species":["ROBOT"],"material":["steel"],"hp":100,"speed":100,"melee_skill":0,"melee_dice":1,"melee_dice_sides":1,
+             "vision_day":40,"vision_night":4,"aggression":0,"morale":100,"volume":"62500 ml","weight":"81500 g",
+             "flags":["NOHEAD"],"size":"MEDIUM",
+             "special_attacks":[["GENERATOR", 1]]},
+            {"type":"MONSTER","id":"mon_devourer","name":{"str":"devourer"},"symbol":"Z","color":"green",
+             "species":["ZOMBIE"],"material":["flesh"],"hp":180,"speed":70,"melee_skill":4,"melee_dice":2,"melee_dice_sides":4,
+             "vision_day":40,"vision_night":4,"aggression":100,"morale":100,"volume":"92500 ml","weight":"120000 g",
+             "flags":["SEES","HEARS","SMELLS","REVIVES"],"size":"LARGE",
+             "special_attacks":[["ZOMBIE_FUSE", 1]]},
+            {"type":"MONSTER","id":"mon_leech_root_drone","name":{"str":"root drone"},"symbol":"p","color":"blue",
+             "species":["LEECH_PLANT"],"material":["flesh"],"hp":40,"speed":80,"melee_skill":4,"melee_dice":2,"melee_dice_sides":6,
+             "vision_day":30,"vision_night":5,"aggression":100,"morale":100,"volume":"3000 ml","weight":"2000 g",
+             "flags":["SEES"],"size":"SMALL",
+             "upgrades":{"half_life":999,"into":"mon_leech_pod_cluster"},
+             "special_attacks":[["EVOLVE_KILL_STRIKE", 1]]},
+            {"type":"MONSTER","id":"mon_leech_pod_cluster","name":{"str":"pod cluster"},"symbol":"p","color":"cyan",
+             "species":["LEECH_PLANT"],"material":["flesh"],"hp":80,"speed":60,"melee_skill":2,"melee_dice":1,"melee_dice_sides":2,
+             "vision_day":30,"vision_night":5,"aggression":100,"morale":100,"volume":"6000 ml","weight":"4000 g",
+             "flags":["SEES"],"size":"MEDIUM"},
+        ]);
+        Catalog::from_json(&rows.to_string()).unwrap()
+    }
+
+    fn setup<'a>(data: &'a Catalog, monsters: &[(&str, Point)]) -> World<'a> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..............."; 15],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), at(1, 7)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.seed_combat(7);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_monster_tactics().unwrap();
+        for &(id, pos) in monsters {
+            w.spawn_monster(pos, id).unwrap();
+        }
+        w
+    }
+
+    fn dummy_turn<'a>(
+        slot: usize,
+        now: u64,
+        foe: Option<Target>,
+        attack: &'a crate::catalog::AttackDeclaration,
+    ) -> Turn<'a> {
+        Turn {
+            slot,
+            now,
+            foe,
+            attack,
+        }
+    }
+
+    #[test]
+    fn resurrect_charges_raises_and_reuses_slot_without_duplicate_kills() {
+        let data = catalog();
+        let mut w = setup(
+            &data,
+            &[("mon_zombie_necro", at(6, 7)), ("mon_zombie", at(6, 9))],
+        );
+        let necro_slot = w.zombies[0].spawn_index;
+        let z_slot = w.zombies[1].spawn_index;
+        // Kill the zombie cleanly (exact HP) so its unsmashed body sits in sight.
+        let mut blasts = BlastQueue::default();
+        w.strike_as(1, 60, KillCredit::Survivor, &mut blasts);
+        blasts.resolve(&mut w);
+        let kills_before = w.kills;
+        assert_eq!(w.corpses().count(), 1);
+        let attack = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+
+        // First call charges level 0 -> 1.
+        let turn = dummy_turn(necro_slot, w.elapsed_moves, None, &attack);
+        let plan = prepare_resurrect(&w, &turn).expect("plan should exist");
+        perform_resurrect(&mut w, &turn, &plan);
+        assert_eq!(w.raising_state_at(necro_slot).unwrap().level, 1);
+        assert_eq!(w.corpses().count(), 1);
+
+        // Second call charges level 1 -> 2 (2 * 40 = 80 >= 60).
+        perform_resurrect(&mut w, &turn, &plan);
+        assert_eq!(w.raising_state_at(necro_slot).unwrap().level, 2);
+
+        // Third call raises the corpse reusing `z_slot`, with no extra kill.
+        perform_resurrect(&mut w, &turn, &plan);
+        assert_eq!(w.corpses().count(), 0);
+        assert_eq!(w.kills, kills_before);
+        let state = w.raising_state_at(necro_slot).unwrap();
+        assert_eq!(state.level, 0);
+        assert_eq!(state.fatigue, 10);
+        assert!(w.monster_index(z_slot).is_some());
+    }
+
+    #[test]
+    fn generator_heals_once_per_minute_and_caps_at_max() {
+        let data = catalog();
+        let mut w = setup(&data, &[("mon_generator", at(6, 7))]);
+        let slot = w.zombies[0].spawn_index;
+        w.zombies[0].hp = 99;
+        let attack = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let plan = Plan::default();
+
+        // Off the minute tick -> does not heal.
+        let off_turn = dummy_turn(slot, 10 * SECOND, None, &attack);
+        perform_generator(&mut w, &off_turn, &plan);
+        assert_eq!(w.zombies[0].hp, 99);
+
+        // On the minute tick -> heals 1 HP up to 100.
+        let on_turn = dummy_turn(slot, 60 * SECOND, None, &attack);
+        perform_generator(&mut w, &on_turn, &plan);
+        assert_eq!(w.zombies[0].hp, 100);
+
+        // Already full -> stays capped at 100.
+        perform_generator(&mut w, &on_turn, &plan);
+        assert_eq!(w.zombies[0].hp, 100);
+    }
+
+    #[test]
+    fn zombie_fuse_absorbs_ally_without_corpse_and_caps_hp() {
+        let data = catalog();
+        let mut w = setup(
+            &data,
+            &[("mon_devourer", at(4, 7)), ("mon_zombie", at(5, 7))],
+        );
+        let dev_slot = w.zombies[0].spawn_index;
+        w.zombies[0].hp = 150;
+        w.zombies[1].hp = 60;
+        let attack = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let turn = dummy_turn(dev_slot, w.elapsed_moves, Some(Target::Player), &attack);
+        let plan = prepare_zombie_fuse(&w, &turn).expect("fuse plan");
+        perform_zombie_fuse(&mut w, &turn, &plan);
+        assert_eq!(w.zombies.len(), 1);
+        assert_eq!(w.zombies[0].hp, 180);
+        assert_eq!(w.fuse_growth_at(dev_slot), 60);
+        assert_eq!(w.corpses().count(), 0);
+    }
+
+    #[test]
+    fn evolve_kill_strike_evolves_fleshy_kill_and_caps_hp() {
+        let data = catalog();
+        let mut w = setup(
+            &data,
+            &[("mon_leech_root_drone", at(4, 7)), ("mon_zombie", at(5, 7))],
+        );
+        let drone_slot = w.zombies[0].spawn_index;
+        let z_slot = w.zombies[1].spawn_index;
+        w.zombies[1].hp = 1;
+        let attack = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let turn = dummy_turn(
+            drone_slot,
+            w.elapsed_moves,
+            Some(Target::Monster(z_slot)),
+            &attack,
+        );
+        let plan = prepare_evolve_kill_strike(&w, &turn).expect("strike plan");
+        perform_evolve_kill_strike(&mut w, &turn, &plan);
+        let idx = w.monster_index(drone_slot).unwrap();
+        assert_eq!(w.zombies[idx].kind.id(), "mon_leech_pod_cluster");
+        assert!(w.zombies[idx].hp <= w.zombies[idx].max_hp());
     }
 }
