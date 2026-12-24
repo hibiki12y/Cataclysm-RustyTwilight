@@ -171,7 +171,10 @@ fn is_friendly(actor: &Monster<'_>) -> bool {
 
 fn prepare_copbot(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     let actor = &world.zombies[world.monster_index(turn.slot)?];
-    if is_friendly(actor) {
+    if is_friendly(actor)
+        || (turn.foe.is_none() && !world.sees(actor.position, world.player))
+        || distance(actor.position, world.player) > 20
+    {
         return None;
     }
     Some(Plan {
@@ -223,7 +226,10 @@ fn perform_copbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perfo
 
 fn prepare_riotbot(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     let actor = &world.zombies[world.monster_index(turn.slot)?];
-    if is_friendly(actor) {
+    if is_friendly(actor)
+        || (turn.foe.is_none() && !world.sees(actor.position, world.player))
+        || distance(actor.position, world.player) > 20
+    {
         return None;
     }
     Some(Plan {
@@ -281,7 +287,7 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
         // BN 1-in-10 arrest check after scanning.
         if world.combat_state().rolls.below(10) == 0 {
             if let Some(kind) = world.map.catalog().item_kind("e_handcuffs") {
-                if let Ok(cuffs) = world.give_starting_item(kind) {
+                if let Ok(cuffs) = world.insert_items(kind, 1, None) {
                     world.items.equip_weapon(Some(cuffs));
                     state.cuffed = true;
                 }
@@ -308,7 +314,10 @@ fn prepare_multi_robot(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         return None;
     }
     let dist = distance(actor.position, world.player);
-    if dist >= 50 || !world.sees(actor.position, world.player) {
+    if dist >= 50
+        || (dist > 30 && world.boarded_vehicle().is_none())
+        || !world.sees(actor.position, world.player)
+    {
         return None;
     }
     Some(Plan {
@@ -620,6 +629,10 @@ mod tests {
             Ok(bare(Point { x: 0, y: 0 }, &spawns))
         })
         .unwrap();
+        let restored = into.zombies[0]
+            .recall::<SearchlightState>("SEARCHLIGHT")
+            .expect("restored");
+        assert_eq!(restored.spot_x, 1);
         let unpowered = SearchlightState {
             powered: false,
             spot_x: 1,
@@ -627,5 +640,95 @@ mod tests {
         };
         w.set_attack_memory(slot, "SEARCHLIGHT", Some(&unpowered));
         assert!(prepare_searchlight(&w, &turn).is_none());
+    }
+
+    /// Regression (#728): `RIOTBOT` emits `fd_relax_gas` and handcuffs the
+    /// player mid-game (`elapsed_moves > 0`) via `insert_items`.
+    #[test]
+    fn riotbot_emits_relax_gas_and_handcuffs_mid_game() {
+        let spawns = [("mon_riotbot", Point { x: 1, y: 2 })];
+        let mut w = start(Point { x: 0, y: 2 }, &spawns);
+        w.elapsed_moves = 60 * SECOND;
+        let slot = w.zombies[0].spawn_index;
+        let decl = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("RIOTBOT")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now: 60 * SECOND,
+            foe: Some(Target::Player),
+            attack: &decl,
+        };
+        let mut cuffed = false;
+        for _ in 0..40 {
+            let plan = prepare_riotbot(&w, &turn).expect("plan");
+            perform_riotbot(&mut w, &turn, &plan);
+            if player_cuffed(&w) {
+                cuffed = true;
+                break;
+            }
+        }
+        assert!(
+            w.field_at(Point { x: 1, y: 2 }, FieldKind::RelaxGas) > 0,
+            "expected fd_relax_gas"
+        );
+        assert!(cuffed, "expected riotbot to equip e_handcuffs mid-game");
+    }
+
+    /// Regression (#728): `MULTI_ROBOT` prepares shots inside `<= 30` and
+    /// refuses `31..50` without a boarded vehicle.
+    #[test]
+    fn multi_robot_respects_range_bands_and_vehicle_rule() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["........................................"; 5],
+            "fill_ter": "t_pavement",
+        }))
+        .unwrap();
+        let make = |rx: u16| {
+            let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 2 }).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.spawn_monster(Point { x: rx, y: 2 }, "mon_tankbot")
+                .unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_environment(Calendar::default(), 42).unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            w
+        };
+        for (rx, allowed) in [(10, true), (25, true), (35, false)] {
+            let w = make(rx);
+            let slot = w.zombies[0].spawn_index;
+            let decl = w.zombies[0]
+                .definition
+                .unwrap()
+                .tactics
+                .declared
+                .get("MULTI_ROBOT")
+                .unwrap()
+                .clone();
+            let turn = Turn {
+                slot,
+                now: 0,
+                foe: Some(Target::Player),
+                attack: &decl,
+            };
+            assert_eq!(prepare_multi_robot(&w, &turn).is_some(), allowed, "rx={rx}");
+        }
+    }
+
+    /// Regression (#728): earlier campaigns (`0.209.0`) keep `ROBOT_LAW` off.
+    #[test]
+    fn earlier_wave_leaves_robot_law_disabled() {
+        let w = bare(Point { x: 0, y: 0 }, &[]);
+        assert!(!Wave::of_release("0.209.0")
+            .unwrap()
+            .reaches(gates::ROBOT_LAW));
+        let _ = w;
     }
 }
