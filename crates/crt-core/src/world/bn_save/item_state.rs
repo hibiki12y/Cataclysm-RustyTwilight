@@ -165,11 +165,14 @@ fn read_bonuses(raw: &Value, id: &str) -> Result<Option<ItemBonuses>> {
     Ok((!bonuses.is_empty()).then_some(bonuses))
 }
 
+/// BN `item::io` writes `irradiation` under this misspelled key.
+const IRRADIATION: &str = "irridation";
+
 /// Whether `raw` carries any `I20` extra field that requires a `NativeItemState`.
 pub(in crate::world::bn_save) fn has_item_extras(raw: &Value) -> bool {
     raw.get("components").is_some()
         || raw
-            .get("irradiation")
+            .get(IRRADIATION)
             .and_then(Value::as_i64)
             .is_some_and(|n| n > 0)
         || raw
@@ -212,7 +215,7 @@ pub(in crate::world::bn_save) fn read_item_extras(
     gear: &mut StartingItem,
 ) -> Result<()> {
     let components = read_components(raw, id)?;
-    let irradiation = match raw.get("irradiation") {
+    let irradiation = match raw.get(IRRADIATION) {
         Some(v) => {
             let n = v
                 .as_i64()
@@ -280,7 +283,7 @@ mod tests {
                 {"typeid": "rag"},
                 {"typeid": "felt_patch"}
             ],
-            "irradiation": 45,
+            "irridation": 45,
             "techniques": ["RAPID", "WBLOCK_1"],
             "light": 300,
             "light_width": 30,
