@@ -791,10 +791,11 @@ impl World<'_> {
             let draws = def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0;
             if self.holds_cell(id) && draws && !self.items.ammo.installed.contains_key(&id) {
                 let cell = holder.filter(|&cell| {
-                    let batch = self.items.batch(cell);
-                    cell != id && batch.is_some_and(|(_, b)| self.tool_takes(id, b.kind))
+                    let outer = self.items.batch(cell).map(|(_, b)| b);
+                    let batch = outer.or_else(|| self.items.nested.get(cell).copied());
+                    cell != id && batch.is_some_and(|b| self.tool_takes(id, b.kind))
                 })?;
-                self.install_magazine(id, cell);
+                self.install_cell(id, cell);
             }
             self.set_running(id, Some(used));
             return Some(());

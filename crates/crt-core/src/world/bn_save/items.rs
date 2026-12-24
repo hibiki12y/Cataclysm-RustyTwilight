@@ -389,10 +389,15 @@ impl Inventory<'_> {
                 gear.ammo = magazine.ammo;
                 gear.charges = magazine.charges;
             } else {
-                self.warnings
-                    .insert(format!("{}: nested solid items separated", row.id));
-                gear.contents
-                    .push(self.item(child, Some("no_auto_equip"), row.depth + 1)?);
+                let item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
+                let inside = data
+                    .item_definition(&item.id)
+                    .is_some_and(|def| crate::world::items::stays_inside(row.def, def, &item));
+                if !inside {
+                    self.warnings
+                        .insert(format!("{}: nested solid items separated", row.id));
+                }
+                gear.contents.push(item);
             }
         }
         if let Some((ammo, amount)) = loaded {

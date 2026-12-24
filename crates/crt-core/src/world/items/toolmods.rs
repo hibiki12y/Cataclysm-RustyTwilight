@@ -155,14 +155,8 @@ impl<'a> World<'a> {
             let uses = self
                 .item_definition(it.kind)
                 .map_or(0, |def| def.charges_per_use);
-            let cell = || {
-                self.instances().any(|cell| {
-                    cell.position.is_none()
-                        && self.tool_takes(it.id, cell.kind)
-                        && self.battery(cell.id).is_some_and(|b| b.charges >= uses)
-                })
-            };
-            if uses == 0 || self.tool_charges(it.id).is_some_and(|n| n >= uses) || cell() {
+            let own = self.tool_charges(it.id).is_some_and(|n| n >= uses);
+            if uses == 0 || own || self.cell_for(it.id, uses).is_some() {
                 return None;
             }
             needs = Some(uses);

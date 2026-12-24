@@ -300,7 +300,7 @@ impl World<'_> {
     /// The holder of at least `need` charges for `tool` and its level: the
     /// tool itself, a battery, or of the carried welding tanks the one with
     /// the least gas that will do. BN keeps one tank in the torch, so the gas
-    /// of several is not added. Else the fullest.
+    /// of several is not added, and a tank inside goes first. Else the fullest.
     fn fuel(&self, tool: u64, need: u32) -> Option<(u64, u32)> {
         let kind = self.instance(tool)?.kind;
         let def = self.item_definition(kind)?;
@@ -311,10 +311,10 @@ impl World<'_> {
             let fits = b.position.is_none() && def.gas_cells.contains(self.item_id(b.kind));
             fits.then(|| Some((id, self.gas_level(id)?)))?
         });
-        tanks.min_by_key(|&(id, level)| {
+        tanks.chain(self.inner_cells(tool)).min_by_key(|&(id, level)| {
             let short = level < need;
             let order = if short { u32::MAX - level } else { level };
-            (short, order, id)
+            (short, !short && !self.is_nested(id), order, id)
         })
     }
 

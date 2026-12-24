@@ -129,6 +129,9 @@ impl View {
     fn liquid_label(&self, game: &Mission, id: u64) -> Option<String> {
         let world = &game.world;
         let kind = world.instance(id)?.kind;
+        if world.item_definition(kind)?.container.is_none() {
+            return super::held::label(self.language, world, id);
+        }
         let capacity = world.item_definition(kind)?.container.as_ref()?.capacity_ml;
         if let Some(label) = super::containers::solids_label(self.language, world, id) {
             return Some(label);
@@ -283,6 +286,7 @@ impl View {
                 world
                     .item_definition(it.kind)
                     .is_some_and(|def| def.container.is_some())
+                    || world.nested(it.id).next().is_some()
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
                     || world.caged_cat(it.id).is_some()

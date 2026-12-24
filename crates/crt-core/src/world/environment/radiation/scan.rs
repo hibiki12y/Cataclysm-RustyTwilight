@@ -82,14 +82,8 @@ impl World<'_> {
                 if !def.use_actions.contains("GEIGER") || def.charges_per_use == 0 {
                     return None;
                 }
-                self.items.batches().find_map(|(cell, c)| {
-                    (c.position.is_none()
-                        && self.tool_takes(meter, c.kind)
-                        && self
-                            .battery(cell)
-                            .is_some_and(|s| s.charges >= def.charges_per_use))
-                    .then_some((meter, cell, def.charges_per_use))
-                })
+                let cell = self.cell_for(meter, def.charges_per_use)?;
+                Some((meter, cell, def.charges_per_use))
             })
     }
     /// Show the actual cost before activation. Handheld costs are battery
@@ -122,8 +116,7 @@ impl World<'_> {
             (None, None)
         } else {
             let (meter, cell, _) = self.meter().context("missing Geiger counter")?;
-            self.change_battery(cell, spent, false)
-                .map_err(|_| anyhow::anyhow!("empty Geiger counter"))?;
+            ensure!(self.draw_cell(cell, spent), "empty Geiger counter");
             (Some(meter), Some(cell))
         };
         let reading = RadiationReading {

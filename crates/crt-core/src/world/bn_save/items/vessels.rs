@@ -1,5 +1,5 @@
-//! What an item contains: one liquid in a vessel, or solid items that CRT
-//! places next to their container.
+//! What an item contains: one liquid in a vessel, or solid items that stay
+//! inside it. A warning names the items that CRT must place beside it.
 use super::{children, Inventory, Row, StartingItem};
 use crate::character::FittedToolMod;
 use anyhow::{ensure, Context, Result};
@@ -80,25 +80,34 @@ impl Inventory<'_> {
         Ok(Some(item))
     }
 
-    /// Empty sealed packages migrate in BN on load. Separating solid
-    /// contents also opens the package, leaving the real reusable vessel.
+    /// Empty sealed packages migrate in BN on load. Solid contents stay
+    /// inside, so a filled package stays sealed.
     pub(super) fn read_package(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         if let Some(opened) = &row.def.unseals_into {
             ensure!(
                 self.data.item_kind(opened).is_some(),
                 "unknown BN opened vessel"
             );
-            gear.id.clone_from(opened);
+            // item::deserialize: only an empty package turns into its
+            // opened form. A filled one stays sealed.
+            if row.contents.is_empty() {
+                gear.id.clone_from(opened);
+            }
         }
         for child in row.contents {
             if self.read_toolmod(row, child, gear)? {
                 continue;
             }
             let mut item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
-            if !self.stored_file(row, child) {
+            let stored = self.stored_file(row, child);
+            let inside = self
+                .data
+                .item_definition(&item.id)
+                .is_some_and(|def| crate::world::items::stays_inside(row.def, def, &item));
+            if !stored && !inside {
                 self.warnings
                     .insert(format!("{}: nested solid items separated", row.id));
-            } else if item.native.take().is_some() {
+            } else if stored && item.native.take().is_some() {
                 self.warnings
                     .insert("Variables saved on a digital file were omitted.".into());
             }

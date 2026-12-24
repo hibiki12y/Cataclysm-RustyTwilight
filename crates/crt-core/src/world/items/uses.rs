@@ -363,6 +363,10 @@ impl<'a> World<'a> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
+        // The cells inside go first, as BN has no other ones.
+        if let Some(inner) = self.inner_power(id, cells, 1) {
+            return Some(inner);
+        }
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
@@ -410,14 +414,7 @@ impl<'a> World<'a> {
             self.spend_tool_charges(holder, charges);
             return true;
         }
-        if let Some(level) = self.gas_level(holder) {
-            let enough = level >= charges;
-            if enough {
-                self.set_gas_level(holder, level - charges);
-            }
-            return enough;
-        }
-        self.change_battery(holder, charges, false).is_ok()
+        self.draw_cell(holder, charges)
     }
 
     /// Character::has_fire and use_fire in one step. Only the first kind of

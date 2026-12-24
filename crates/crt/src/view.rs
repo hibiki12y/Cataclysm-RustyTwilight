@@ -18,6 +18,7 @@ mod events;
 mod flames;
 pub(crate) mod graphical;
 mod hands;
+mod held;
 mod homestead;
 pub(crate) use homestead::takedown_block_text;
 mod inventory;

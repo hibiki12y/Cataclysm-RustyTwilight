@@ -3,6 +3,9 @@
 use super::*;
 use crt_core::{overmap::Vertical, Action, Outcome};
 
+#[path = "native_items/nested.rs"]
+mod nested;
+
 /// The square east of the survivor, where `map()` keeps its item stack.
 const EAST: Point = Point { x: 66, y: 65 };
 
@@ -462,7 +465,7 @@ fn native_items_conjured_for_others_are_left_out() {
 }
 
 /// BN lets one put a conjured blade into an ordinary sheath, and rounds or a
-/// magazine into a gun. CRT takes such contents out of their container, so
+/// magazine into a gun. Such contents stay inside their container in CRT, so
 /// only the container may reach a vehicle or a resident. Hide a conjured item
 /// at different depths and check that the rest of each stack arrives.
 #[test]
@@ -476,7 +479,7 @@ fn native_items_conjured_inside_others_are_left_out() {
         holding("backpack", json!([sheath, conjured("ax"), {"typeid":"rock"}])),
         holding("glock_19", json!([conjured("glockmag")]))
     ]);
-    let arrived = ["backpack", "glock_19", "rock", "sheath", "sheath", "sheath"];
+    let arrived = ["backpack", "glock_19", "sheath", "sheath"];
     let omitted = "Conjured items in vehicles and with residents were omitted.";
     for resident in [false, true] {
         let files = Files::new();
@@ -501,6 +504,15 @@ fn native_items_conjured_inside_others_are_left_out() {
         }
         let w = start(&save);
         let names = |ids: Vec<u64>| {
+            let inside: Vec<_> = ids
+                .iter()
+                .flat_map(|&id| w.nested(id))
+                .map(|it| w.item_id(it.kind))
+                .collect();
+            assert!(
+                inside.is_empty() || inside == ["sheath", "rock"],
+                "{inside:?}"
+            );
             let mut names: Vec<_> = ids
                 .into_iter()
                 .map(|id| w.item_id(w.cargo_item(id).unwrap().kind).to_owned())

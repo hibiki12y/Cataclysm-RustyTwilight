@@ -282,6 +282,13 @@ pub struct ItemDefinition {
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
     pub storage_ml: u64,
+    /// `rigid: false` in BN: the item grows by the volume of its contents,
+    /// with or without a container slot.
+    #[serde(skip)]
+    pub(crate) flexible: bool,
+    /// The part of a magazine that sits inside this item and adds no volume.
+    #[serde(skip)]
+    pub(crate) magazine_well_ml: u64,
     #[serde(skip)]
     pub(crate) pet_armor: Option<Box<super::protection::PetArmor>>,
     /// The item's own container slot, distinct from its default packaging.
@@ -918,6 +925,7 @@ impl Sources {
         let mut next = 0_u32;
         for (id, mut loaded) in self.concrete {
             loaded.definition.opened_package = opened.contains(&id);
+            loaded.definition.flexible = loaded.rigid == Some(false);
             let item = if let Some(item) = builtin(&id) {
                 item
             } else {
@@ -1428,6 +1436,12 @@ impl Loaded {
             ensure!(ml >= 0, "negative volume");
             def.volume_ml = ml;
             self.has_volume = true;
+        }
+        // Guns already read this field strictly. Elsewhere earlier releases
+        // ignored it, so a bad value must not stop a campaign.
+        let well = def.magazine_well_ml as i64;
+        if let Ok(Some(ml)) = assigned(&record, "magazine_well", well, weapon::volume_ml) {
+            def.magazine_well_ml = u64::try_from(ml).unwrap_or(0);
         }
         if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;

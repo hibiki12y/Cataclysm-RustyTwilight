@@ -20,6 +20,8 @@ struct Source<'a> {
     tool: bool,
     /// The magazines of this copy, once a mod can change them.
     cells: Option<&'a BTreeSet<String>>,
+    /// The tool around this cell, which only that tool can use.
+    inside: Option<u64>,
 }
 
 impl Source<'_> {
@@ -189,6 +191,21 @@ impl Plan {
                 if s.fuel > 0 && self.drain(s, &mut remaining) {
                     return true;
                 }
+            }
+        }
+        // BN adds the charges of every such tool. The cells inside them go
+        // before the loose ones.
+        for cell in stock {
+            let Some(tool) = found.iter().find(|t| cell.inside == Some(t.id)) else {
+                continue;
+            };
+            let before = remaining;
+            let done = self.drain(cell, &mut remaining);
+            if remaining < before {
+                self.report.reusable.insert(tool.id);
+            }
+            if done {
+                return true;
             }
         }
         // Each copy takes its own magazines. Without mods they are all those
@@ -414,7 +431,24 @@ impl World<'_> {
             component,
             tool: true,
             cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
+            inside: None,
         });
+        for (child, fuel) in self.inner_cells(id) {
+            let Some(batch) = self.items.nested.get(child) else {
+                continue;
+            };
+            stock.push(Source {
+                id: child,
+                name: self.item_id(batch.kind),
+                vessel: None,
+                available: 1,
+                fuel,
+                component: false,
+                tool: false,
+                cells: None,
+                inside: Some(id),
+            });
+        }
         if let Some(liquid) = placed.contents {
             stock.push(Source {
                 id: liquid.id,
@@ -425,6 +459,7 @@ impl World<'_> {
                 component: !spoiled,
                 tool: false,
                 cells: None,
+                inside: None,
             });
         }
     }
@@ -564,6 +599,7 @@ impl World<'_> {
                     component: false,
                     tool: false,
                     cells: None,
+                    inside: None,
                 });
             }
         }
