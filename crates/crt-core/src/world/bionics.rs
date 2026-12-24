@@ -145,6 +145,8 @@ impl Bionics {
             active.iter().all(|id| installed.contains_key(id)
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
+                    || (id == "bio_ups"
+                        && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
