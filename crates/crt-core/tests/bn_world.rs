@@ -72,6 +72,8 @@ mod native_forage;
 mod native_items;
 #[path = "bn_world/native_packs.rs"]
 mod native_packs;
+#[path = "bn_world/native_pursuit.rs"]
+mod native_pursuit;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
 #[path = "bn_world/native_residents.rs"]

@@ -1,6 +1,7 @@
 //! BN saves active monsters with the avatar, NPCs with the overmap, and
 //! mission ownership in master.gsav. Join those ids before allocating CRT ids.
 mod contained;
+use super::super::monsters::pursuit::{Foes, Pursuit};
 use super::super::monsters::{NativeMonster, RawMonster};
 use super::limits::MAX_MONSTERS;
 use super::{valid_id, Abs, Budget, ImportLimit, Inventory, Nearby, Point, Source, StartingItem};
@@ -19,6 +20,10 @@ pub(super) struct Actors {
     pub monsters: Vec<(Point, String, u16)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<NativeMonster>,
+    /// Import only. The queue of creatures that follow the survivor on a
+    /// stair is placed together with the other spawns.
+    #[serde(skip)]
+    pub stairs: Vec<super::spawns::Arrival>,
     pub residents: Vec<Resident>,
     /// Import only. Seat assignments are resolved before storing this record.
     #[serde(skip)]
@@ -325,6 +330,14 @@ impl Nearby {
             }
         }
         let active = rows.len();
+        let pursuit = crate::Wave::CURRENT.reaches(crate::world::gates::B_MONSTER_PURSUIT);
+        let foes = Foes {
+            survivor: player["id"].as_i64().and_then(|id| i32::try_from(id).ok()),
+            residents: areas
+                .iter()
+                .flat_map(|a| a.actors.residents.iter().map(|r| r.id))
+                .collect(),
+        };
         let mut kept = Budget::new(ImportLimit::Monsters);
         let monsters = rows.iter().map(Monster::deserialize);
         for (index, m) in monsters.chain(archived.into_iter().map(Ok)).enumerate() {
@@ -339,9 +352,21 @@ impl Nearby {
                 continue;
             }
             kept.take(1)?;
+            let raw = m.state.pursuit_fields();
             let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
+            if pursuit {
+                state.pursuit = Pursuit::read(
+                    &raw,
+                    pos,
+                    |abs| area.local(abs),
+                    &foes,
+                    |text| {
+                        inventory.warnings.insert(text.into());
+                    },
+                )?;
+            }
             if rider == Some(index) {
                 if let Some(gun) = inventory
                     .data
@@ -368,6 +393,50 @@ impl Nearby {
             }
             area.actors.states.push(state);
             area.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
+        }
+        // The creatures on the stair arrive once, on the floor of the survivor.
+        let rows = body
+            .get("stair_monsters")
+            .filter(|_| pursuit)
+            .map(|v| v.as_array().context("invalid BN stair monsters"))
+            .transpose()?
+            .map_or(&[][..], Vec::as_slice);
+        for row in rows {
+            let m = Monster::deserialize(row)?;
+            if m.dead || m.hallucination {
+                continue;
+            }
+            let floor = &mut *areas[0];
+            let [x, y, _] = m.pos_abs;
+            let Some(center) = floor.saved_actor_position([x, y, floor.origin[2]]) else {
+                inventory
+                    .warnings
+                    .insert("A monster on the stairs outside the imported map was omitted.".into());
+                continue;
+            };
+            kept.take(1)?;
+            let raw = m.state.pursuit_fields();
+            let mut state = m
+                .state
+                .read(&m.typeid, center, m.friendly, false, inventory)?;
+            state.pursuit = Pursuit::read(
+                &raw,
+                center,
+                |abs| floor.local(abs),
+                &foes,
+                |text| {
+                    inventory.warnings.insert(text.into());
+                },
+            )?;
+            if let Some(uid) = m.mission_id.filter(|&uid| uid != -1) {
+                ensure!(uid > 0, "invalid BN monster mission");
+                state.mission = Some((uid, m.pos_abs));
+            }
+            floor.actors.stairs.push(super::spawns::Arrival {
+                kind: m.typeid,
+                hp: m.hp,
+                state,
+            });
         }
         Ok(wiring.finish(inventory.warnings))
     }

@@ -125,6 +125,7 @@ impl World<'_> {
                 if self.arcana_enabled() || self.trap_scripts_enabled() {
                     self.advance_summons(now);
                 }
+                self.advance_pursuit(now);
                 self.advance_npc_turn();
                 if self.hp == 0 {
                     return;
@@ -364,6 +365,7 @@ impl World<'_> {
                     .monster_definition(self.zombies[index].kind)
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
             let rally = self.zombies[index].rally_destination(now);
+            let wander = self.wander_goal(index);
             let clue = self
                 .perceived_target(&self.zombies[index], now)
                 .or_else(|| self.pack_target(index, now));
@@ -428,7 +430,10 @@ impl World<'_> {
                     continue;
                 }
             }
-            if matches!(attitude, MonsterAttitude::Ignore | MonsterAttitude::Friend)
+            // A creature that ignores the survivor still walks to its saved goal.
+            let ignores = attitude == MonsterAttitude::Ignore && wander.is_none();
+            if ignores
+                || attitude == MonsterAttitude::Friend
                 || rooted
                 || !gait
                     && zombie.definition.is_some_and(|def| {
@@ -446,13 +451,14 @@ impl World<'_> {
                 }
                 return;
             }
-            if let Some(target) = clue {
+            if let Some(target) = clue.filter(|_| attitude != MonsterAttitude::Ignore) {
                 zombie.last_seen = Some((target, now.saturating_add(MEMORY)));
             }
             let Some((target, _)) = zombie
                 .last_seen
                 .filter(|&(p, until)| p != pos && now <= until)
                 .or_else(|| rally.map(|p| (p, now)))
+                .or_else(|| wander.map(|p| (p, now)))
             else {
                 zombie.last_seen = None;
                 if gait {
@@ -491,7 +497,9 @@ impl World<'_> {
                 }
                 actor.position = next;
                 self.on_monster_trap(index, now);
-            } else if distance == 1 && attitude != MonsterAttitude::Flee {
+            } else if distance == 1
+                && !matches!(attitude, MonsterAttitude::Flee | MonsterAttitude::Ignore)
+            {
                 if attitude == MonsterAttitude::Follow
                     || zombie.stats.melee_dice == 0
                     || (zombie.stats.melee_dice_sides == 0 && !typed_attack)
