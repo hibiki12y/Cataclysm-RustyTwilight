@@ -753,6 +753,7 @@ mod tests {
                     | UseRule::PassiveNoise(_)
                     | UseRule::DeployFurn { .. }
                     | UseRule::DeployTent(_) => {}
+                    UseRule::RevealMap(rule) => assert!(!rule.terrain.is_empty(), "{id}"),
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }
