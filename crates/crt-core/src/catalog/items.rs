@@ -273,6 +273,9 @@ pub struct ItemDefinition {
     /// The `manualnoise` actor, for tools of furniture.
     #[serde(skip)]
     pub(crate) manual_noise: Option<ManualNoise>,
+    /// The `unfold_vehicle` action.
+    #[serde(skip)]
+    pub(crate) unfold: Option<crate::vehicles::UnfoldVehicle>,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -1388,6 +1391,7 @@ impl Loaded {
         }
         actions::apply(record.row, &mut def.uses);
         def.manual_noise = ManualNoise::apply(record.row, def.manual_noise);
+        def.unfold = crate::vehicles::UnfoldVehicle::apply(record.row, def.unfold.take());
         if let Some(capacity) = CreatureSize::capacity_property(record.row) {
             def.creature_capacity = capacity;
         }

@@ -27,6 +27,7 @@ mod drive;
 mod farming;
 mod faults;
 mod foldables;
+pub(crate) use foldables::UnfoldVehicle;
 mod generators;
 pub use generators::{PowerSources, Reactor};
 mod harness;
@@ -34,6 +35,7 @@ mod hazards;
 mod ignition;
 pub use ignition::{Ignition, IgnitionReport, Start};
 mod jacks;
+pub use jacks::Jacking;
 mod labels;
 mod lamps;
 pub(in crate::world) use labels::readable;
@@ -172,6 +174,10 @@ pub struct Vehicle {
     /// A packed chassis keeps its fleet id, but occupies no map squares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folded_item: Option<u64>,
+    /// The `unfold_vehicle` item that a vehicle with other parts than
+    /// foldable ones folds back into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub converts_to: Option<String>,
     #[serde(default, skip_serializing_if = "VehicleSystems::is_empty")]
     pub systems: VehicleSystems,
 }
@@ -275,6 +281,7 @@ impl Vehicle {
             cooling_parts: BTreeSet::new(),
             battery_j: 0,
             folded_item: None,
+            converts_to: None,
             systems: VehicleSystems::default(),
         }
     }
