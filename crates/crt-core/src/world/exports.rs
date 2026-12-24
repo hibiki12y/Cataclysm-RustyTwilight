@@ -188,6 +188,7 @@ pub use super::ranged::BombSource;
 pub use super::ranged::BurstReport;
 pub use super::ranged::RangedPreview;
 pub use super::ranged::RangedReport;
+pub use super::recreation::{RecreationKind, RecreationReport, RecreationState, RecreationStop};
 pub use super::rules::Wave;
 pub use super::save_fault::SaveFault;
 pub use super::senses::{HearingProtection, Visibility};

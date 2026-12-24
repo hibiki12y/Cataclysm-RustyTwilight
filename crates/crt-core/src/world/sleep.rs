@@ -707,7 +707,7 @@ impl World<'_> {
         }
     }
 
-    fn enemy_within(&self, range: u16) -> bool {
+    pub(super) fn enemy_within(&self, range: u16) -> bool {
         let near = |p: Point| {
             p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= range && self.can_see(p)
         };
