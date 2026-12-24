@@ -251,6 +251,9 @@ impl World<'_> {
     ) {
         use BodyPart::*;
         use DamageType::*;
+        if super::temple::from_temple(t) {
+            return self.spring_temple_trap(p, t, actor);
+        }
         // BN's shadow ignores everyone but the survivor.
         if t.action == "shadow" && actor.is_some() {
             return;

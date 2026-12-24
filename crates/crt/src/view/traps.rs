@@ -74,7 +74,7 @@ impl View {
         let event = game.world.trap_event()?;
         let trap = game.world.map().catalog().trap(&event.id)?;
         let tr = |ko, en| self.language.text(ko, en);
-        let (color, what) = match event.outcome {
+        let (mut color, what) = match event.outcome {
             Spotted => (AMBER, tr("함정 발견", "Spotted")),
             Avoided => (MINT, tr("함정 회피", "Avoided")),
             Triggered if event.monster.is_some() => {
@@ -100,8 +100,24 @@ impl View {
                 NoPower => tr("전력 부족", "No power"),
                 Spray { acid: true, .. } => tr("산 분사", "Acid spray"),
                 Spray { acid: false, .. } => tr("물 분사", "Water spray"),
+                Flooding => tr(
+                    "헐거운 타일을 밟아 방에 물이 차오르기 시작합니다!",
+                    "A loose tile! Water starts to flood the room.",
+                ),
+                RockShift => tr(
+                    "바위가 갈리며 움직이는 소리가 들립니다.",
+                    "You hear the grinding of shifting rock.",
+                ),
             };
-            text = format!("{detail}  {name}  {},{}", p.x, p.y);
+            // The temple traps stay unnamed: the sentence stands alone.
+            text = match effect {
+                Flooding => detail.to_owned(),
+                RockShift => {
+                    color = AMBER;
+                    detail.to_owned()
+                }
+                _ => format!("{detail}  {name}  {},{}", p.x, p.y),
+            };
             match effect {
                 Shock => text.push_str("  -100 kJ"),
                 Spray { charges, .. } => text.push_str(&format!("  -{charges}")),

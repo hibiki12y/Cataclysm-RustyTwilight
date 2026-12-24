@@ -449,3 +449,71 @@ fn a_latched_window_says_why_it_stays_shut() {
         )],
     );
 }
+
+/// The temple traps tell one sentence that fits both sizes and languages,
+/// without the trap's name or id, on the line and in the message list. The
+/// flood and the toggle are stepped on, the toggle also set off by placing a
+/// trap on it, and each state survives a checkpoint.
+#[test]
+fn temple_traps_tell_only_what_is_heard_and_felt() {
+    let flood = (
+        "헐거운 타일을 밟아 방에 물이 차오르기 시작합니다!",
+        "A loose tile! Water starts to flood the room.",
+    );
+    let shift = (
+        "바위가 갈리며 움직이는 소리가 들립니다.",
+        "You hear the grinding of shifting rock.",
+    );
+    for (id, ground, tools, keys, sentence) in [
+        ("tr_temple_flood", "t_rock_floor", &[][..], "6", flood),
+        ("tr_temple_toggle", "t_floor_red", &[][..], "6", shift),
+        (
+            "tr_temple_toggle",
+            "t_floor_red",
+            &["board_trap"][..],
+            "|6o.",
+            shift,
+        ),
+    ] {
+        let mut game = with_tools(id, 8, ground, tools);
+        game.replay(keys).unwrap();
+        assert_eq!(
+            game.mission.world.trap_event().unwrap().outcome,
+            TrapOutcome::Triggered,
+            "{id}"
+        );
+        let game = resumed(&game);
+        check_screen(&game, &[sentence]);
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            for language in [Language::Ko, Language::En] {
+                let frame = View {
+                    language,
+                    color: false,
+                }
+                .frame(&game, cols, rows);
+                let line = frame
+                    .lines()
+                    .find(|l| l.contains(language.text(sentence.0, sentence.1)))
+                    .unwrap();
+                assert!(
+                    !line.contains("tr_temple") && !line.contains("ledge"),
+                    "{line}"
+                );
+                assert!(!line.contains("낭떠러지"), "{line}");
+            }
+        }
+        let mut told = with_tools(id, 8, ground, tools);
+        for key in keys.chars() {
+            told.key(key).unwrap();
+        }
+        for language in [Language::Ko, Language::En] {
+            let wanted = language.text(sentence.0, sentence.1);
+            assert!(
+                told.history
+                    .rows()
+                    .any(|(_, e)| e.message.text(language) == wanted),
+                "{id}"
+            );
+        }
+    }
+}

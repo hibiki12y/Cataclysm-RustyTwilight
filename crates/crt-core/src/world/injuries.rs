@@ -988,8 +988,7 @@ impl World<'_> {
         let load = self.load();
         if landing && (self.traps_enabled() || self.web_fields_enabled()) {
             let speed = self.speed_with_load(load);
-            self.on_player_trap();
-            self.search_traps();
+            self.meet_traps();
             moves =
                 moves.saturating_add(super::movement::elapsed_at_speed(self.trap_delay(), speed));
         }
