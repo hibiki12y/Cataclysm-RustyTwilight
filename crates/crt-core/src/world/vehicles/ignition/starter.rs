@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Engine faults that `items-engine-faults` populates. Until then every field
 /// is false.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct Faults {
+pub(in crate::world::vehicles) struct Faults {
     pub glow_plug: bool,
     pub immobiliser: bool,
     pub starter: bool,
