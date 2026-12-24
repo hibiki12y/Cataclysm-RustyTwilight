@@ -466,6 +466,7 @@ impl World<'_> {
                     raw,
                     dealt,
                     blocked: raw - dealt,
+                    flared: crate::world::Flared::None,
                 });
             };
             if distance <= stats.fragment_range {

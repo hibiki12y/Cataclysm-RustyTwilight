@@ -1249,7 +1249,7 @@ impl Sources {
                 .definitions
                 .insert(item, Box::new(loaded.definition));
         }
-        catalog.ranged.finish(&catalog.kinds);
+        catalog.ranged.finish(&catalog.kinds, &self.ranged);
         toolmods::finish(&mut catalog.definitions);
         Ok(catalog)
     }
@@ -1820,6 +1820,7 @@ impl Loaded {
             "resistance",
             "consumed_slots",
             "explosion",
+            "shape",
             "explode_in_fire",
             "stackable",
         ] {

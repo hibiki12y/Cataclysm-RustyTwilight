@@ -253,7 +253,7 @@ impl Combat {
                 log.attacks
                     .iter()
                     .flat_map(|a| &a.damage)
-                    .all(|d| u32::from(d.dealt) + u32::from(d.blocked) <= u32::from(d.raw)),
+                    .all(|d| d.consistent()),
                 "invalid damage record"
             );
             Some(CombatReport {

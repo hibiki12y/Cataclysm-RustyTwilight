@@ -993,6 +993,8 @@ impl World<'_> {
                 for row in &mut report.damage {
                     row.dealt = 0;
                 }
+            } else if let (Some(stats), Some(index)) = (stats, self.monster_index(slot)) {
+                self.ignite_by_round(index, stats.flight);
             }
         }
         self.combat_state().record(report);
@@ -1341,6 +1343,7 @@ impl World<'_> {
                     self.projectile_hit(contact, &shot.stats.damage, Some(&shot.stats), load);
                 }
             }
+            self.lay_ammo_fields(&flight.path, flight.landing, &shot.stats.fields);
             if first && pellet == 0 {
                 self.ranged_state().report = Some(RangedReport {
                     target,

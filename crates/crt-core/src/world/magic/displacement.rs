@@ -128,6 +128,7 @@ impl World<'_> {
                     raw,
                     blocked: 0,
                     dealt: raw.min(self.zombies[i].hp),
+                    flared: crate::world::Flared::None,
                 };
                 let monster = self.zombies[i].kind.id().to_owned();
                 let position = self.zombies[i].position;

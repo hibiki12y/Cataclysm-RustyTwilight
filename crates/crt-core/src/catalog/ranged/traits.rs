@@ -1,6 +1,8 @@
 //! What a blast reads of an item on the ground and of a body: durability,
 //! shattering and what can set it off. None of it is part of an older hash.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use serde::Serialize;
 
@@ -61,6 +63,36 @@ impl Catalog {
             .filter_map(|id| self.items.materials.get(id).copied())
             .collect();
         chip_resistance(&materials, false)
+    }
+
+    /// The fields that rounds and guns lay, for the rules of a new site.
+    pub(crate) fn ammo_effect_hash(&self, rules: u64) -> Result<u64> {
+        let ranged = &self.items.ranged;
+        let mut rows = BTreeMap::new();
+        let guns = ranged.guns.iter().map(|(i, g)| (i, &g.fields));
+        let powered = ranged.powered.iter().map(|(i, g)| (i, &g.1.fields));
+        let rounds = ranged.ammo.iter().map(|(i, a)| (i, &a.fields));
+        for (&item, fields) in guns.chain(powered).chain(rounds) {
+            if !fields.is_empty() {
+                rows.insert(self.item_id(item), fields);
+            }
+        }
+        let mut hash = Fingerprint::new();
+        hash.record(&("ammo_effects", rules, rows))?;
+        Ok(hash.finish())
+    }
+
+    /// Entries of ammo effects that CRT reads and does not play, as
+    /// (effect id, entry).
+    pub fn unplayed_ammo_effects(&self) -> &[(String, &'static str)] {
+        &self.items.ranged.unplayed
+    }
+
+    /// Rounds with a `shape`, such as the cone of a dragon's breath shell.
+    /// CRT fires them as ordinary projectiles.
+    pub fn shaped_ammo(&self) -> Vec<&str> {
+        let ids = self.items.ranged.shaped.iter();
+        ids.map(|&item| self.item_id(item)).collect()
     }
 
     /// Extend the site rules by what a blast reads of items and bodies.

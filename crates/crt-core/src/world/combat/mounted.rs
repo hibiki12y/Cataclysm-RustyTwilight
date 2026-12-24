@@ -213,6 +213,7 @@ impl World<'_> {
                     raw,
                     blocked,
                     dealt: raw - blocked,
+                    flared: crate::world::Flared::None,
                 });
             } else {
                 let units = creature_damage(Some(def), bash, disarmed);

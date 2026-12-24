@@ -120,6 +120,7 @@ impl World<'_> {
                     raw,
                     blocked: raw - unit.amount,
                     dealt: unit.amount,
+                    flared: crate::world::Flared::None,
                 });
             }
             let feedback = (self.last_target, self.damage_dealt);

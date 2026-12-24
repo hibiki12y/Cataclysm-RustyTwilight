@@ -26,6 +26,8 @@ pub(in crate::catalog) struct Rules {
     effects: BTreeMap<String, ExplosionStats>,
     /// Effects whose explosion leaves fire.
     fiery: BTreeSet<String>,
+    /// The fields and the unplayed entries of the same records.
+    pub(in crate::catalog) ammo: super::effects::Effects,
 }
 
 impl Rules {
@@ -39,8 +41,12 @@ impl Rules {
                 self.default_ammo.insert(id.to_owned(), round.to_owned());
             }
         } else if record["type"] == "ammo_effect" {
+            let id = record["id"].as_str().context("missing ammo_effect id")?;
+            // A later record replaces the earlier one as a whole.
+            self.effects.remove(id);
+            self.fiery.remove(id);
+            self.ammo.add(record)?;
             if let Some(blast) = ExplosionStats::read(&record["explosion"])? {
-                let id = record["id"].as_str().context("missing ammo_effect id")?;
                 self.effects.insert(id.to_owned(), blast);
                 if record["explosion"]["fire"] == true {
                     self.fiery.insert(id.to_owned());
@@ -114,6 +120,10 @@ pub(in crate::catalog) struct Items {
     pub(super) payloads: super::payloads::Payloads,
     pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
     pub(super) fiery_rounds: BTreeSet<Item>,
+    /// Rounds with a `shape`, which CRT fires as ordinary projectiles.
+    pub(super) shaped: BTreeSet<Item>,
+    /// Entries of ammo effects that CRT reads and does not play.
+    pub(super) unplayed: Vec<(String, &'static str)>,
     /// What sets each item off, until the item loader has its materials.
     pub(in crate::catalog) cookoffs: BTreeMap<Item, Cookoff>,
     transforms: Vec<(Item, String, Option<u16>)>,
@@ -392,6 +402,7 @@ impl Items {
                             effects
                         },
                     },
+                    fields: rules.ammo.fields(&slot.effects),
                     wear_dispersion: rules.wear_dispersion.unwrap_or(30),
                     wear_level: 0,
                     divider: rules.divider.unwrap_or(18.0),
@@ -413,6 +424,9 @@ impl Items {
                 ensure!(pellets > 0, "invalid shot count");
                 ensure!(dont_recover_one_in > 0, "invalid dont_recover_one_in");
                 let projectile = *slot.projectile.context("missing ammo data")?;
+                if data.get("shape").is_some() {
+                    self.shaped.insert(item);
+                }
                 let loudness = number(data, "loudness", -1_i32)?;
                 self.ammo.insert(
                     item,
@@ -428,6 +442,7 @@ impl Items {
                                 data["drop"].as_str().is_some_and(|id| id != "null");
                             effects
                         },
+                        fields: rules.ammo.fields(&slot.effects),
                         ammo_type: ammo_type.to_owned(),
                         default_for_type: rules.default_ammo.get(ammo_type) == Some(&def.id),
                         dont_recover_one_in,
@@ -584,7 +599,8 @@ impl Items {
         }
     }
 
-    pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>) {
+    pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>, rules: &Rules) {
+        self.unplayed = rules.ammo.unsupported();
         self.payloads.finish(kinds);
         for (item, id, fuse) in self.transforms.drain(..) {
             let Some(&active) = kinds.get(&id) else {

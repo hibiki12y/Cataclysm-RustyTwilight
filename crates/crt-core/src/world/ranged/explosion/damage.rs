@@ -466,6 +466,7 @@ impl World<'_> {
             raw,
             dealt,
             blocked: raw - dealt,
+            flared: crate::world::Flared::None,
         });
         let dead = match creature {
             Creature::Monster(slot) => {
