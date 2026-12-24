@@ -139,6 +139,7 @@ pub use crate::mapgen::ItemSource;
 pub use crate::mapgen::MapExtra;
 pub use crate::mapgen::MapLibrary;
 pub use crate::mapgen::MapSpec;
+pub use crate::mapgen::Neighbors;
 pub use crate::mapgen::Spawn;
 pub use crate::mapgen::SpawnKind;
 pub use crate::mapgen::Surroundings;

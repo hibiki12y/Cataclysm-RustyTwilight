@@ -7,7 +7,7 @@ mod frontier;
 pub(crate) mod levels;
 mod terrain;
 
-pub use frontier::{Frontier, FrontierRegion, RegionCoord, RegionKind};
+pub use frontier::{BridgePart, Frontier, FrontierRegion, RegionCoord, RegionKind};
 pub use levels::{LevelCoord, LevelRegion, Vertical};
 
 use serde::Deserialize;
