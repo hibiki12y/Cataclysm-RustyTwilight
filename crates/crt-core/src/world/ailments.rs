@@ -174,6 +174,20 @@ pub(super) struct Schedule {
     pub(super) dormant: Vec<super::survivor_effects::Dormant>,
 }
 
+impl Schedule {
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn active_rows(
+        &self,
+        second: u64,
+    ) -> impl Iterator<Item = (&str, &str, u16)> + '_ {
+        let lingers = self.lingers;
+        self.rows
+            .iter()
+            .filter(move |row| row.active(second, lingers))
+            .map(|row| (row.id.as_str(), row.part.as_str(), row.intensity))
+    }
+}
+
 /// The part of a snapshot that play adds to the imported effects.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -436,6 +450,8 @@ impl World<'_> {
             return Ok(DoseOutcome::Extended);
         }
         self.symptom_onset(rule, part, intensity, second);
+        #[cfg(feature = "lua")]
+        self.lua_on_effect_added(id, part, intensity);
         Ok(DoseOutcome::Started)
     }
 
@@ -481,6 +497,8 @@ impl World<'_> {
         next.settle(self.map.catalog(), second);
         let lingers = next.lingers;
         let mut ended = false;
+        #[cfg(feature = "lua")]
+        let mut removed = Vec::new();
         for row in &mut next.rows {
             if row.id == id
                 && part.map_or(true, |part| row.part == part)
@@ -489,11 +507,17 @@ impl World<'_> {
             {
                 row.cut(second);
                 ended = true;
+                #[cfg(feature = "lua")]
+                removed.push((row.id.clone(), row.part.clone(), row.intensity));
             }
         }
         if ended {
             self.adopt_schedule(next);
             self.follow_moods([id]);
+            #[cfg(feature = "lua")]
+            for (eff_id, eff_part, eff_int) in removed {
+                self.lua_on_effect_removed(&eff_id, &eff_part, eff_int);
+            }
         }
         Ok(ended)
     }

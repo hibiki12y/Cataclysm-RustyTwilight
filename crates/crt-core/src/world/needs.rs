@@ -545,6 +545,14 @@ impl World<'_> {
             delay = delay.saturating_add(std::mem::take(&mut self.suffer_delay));
             self.retire_ailments();
         }
+        #[cfg(feature = "lua")]
+        if seconds > 0 && self.hp > 0 {
+            let start_sec = start / u64::from(MOVES_PER_TURN);
+            let end_sec = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+            for sec in (start_sec + 1)..=end_sec {
+                self.lua_tick_effects(sec);
+            }
+        }
         delay
     }
 

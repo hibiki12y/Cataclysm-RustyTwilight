@@ -334,15 +334,48 @@ impl World<'_> {
             return Err(result);
         };
         let food = self.food(id).expect("checked serving");
-        let serving = self.serving_of(id, kind, &food);
+        #[cfg_attr(not(feature = "lua"), allow(unused_mut))]
+        let mut serving = self.serving_of(id, kind, &food);
         if !consent && !self.diet_warnings(&serving).is_empty() {
             return Err(Outcome::MealNeedsConsent);
         }
+        #[cfg(feature = "lua")]
+        let applied_values = {
+            let Some(overrides) = self.lua_try_consume(
+                kind,
+                serving.stats.effective_kcal(),
+                serving.stats.quench,
+                0,
+                0,
+            ) else {
+                return Err(Outcome::Blocked);
+            };
+            if let Some(kcal) = overrides.nutrition {
+                serving.stats.kcal = kcal;
+            }
+            if let Some(thirst) = overrides.thirst {
+                serving.stats.quench = thirst;
+            }
+            (
+                serving.stats.effective_kcal(),
+                serving.stats.quench,
+                overrides.fun.unwrap_or(0),
+                overrides.fun_max.unwrap_or(0),
+            )
+        };
         self.use_before_eating(&serving)?;
         let meal = self.meal_plan(&serving);
         self.remove_portion(id, food);
         self.swallow(&serving);
         self.finish_meal(meal);
+        #[cfg(feature = "lua")]
+        self.lua_on_consume(
+            kind,
+            applied_values.0,
+            applied_values.1,
+            applied_values.2,
+            applied_values.3,
+        );
         Ok(kind)
     }
 

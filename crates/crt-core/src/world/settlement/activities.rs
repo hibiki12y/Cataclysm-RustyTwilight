@@ -195,6 +195,10 @@ impl World<'_> {
         job.bonus += u64::from(rate - 100) * u64::from(moves);
         if self.hp == 0 || job.remaining() > 0 || !self.work_site_clear(p) {
             if self.hp > 0 {
+                #[cfg(feature = "lua")]
+                if job.remaining() == 0 && !self.work_site_clear(p) {
+                    self.lua_on_construction_fail(p, id);
+                }
                 // A creature that reaches the plot on the last turn blocks the
                 // final placement. Keep the last movement point uncommitted.
                 job.worked = job.worked.min(job.total - 1);
@@ -212,6 +216,8 @@ impl World<'_> {
         let (_, cell) = self.blueprint(p, id, skills, Stage::Finish)?;
         let consumed = self.consume_requirements(recipes, &needs, 1)?;
         let leftovers = self.finish_build(p, plan, cell)?;
+        #[cfg(feature = "lua")]
+        self.lua_on_construction_complete(p, id);
         Ok(BuildReport {
             moves,
             consumed,

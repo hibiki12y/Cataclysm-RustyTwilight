@@ -7,6 +7,9 @@ pub(crate) use ai::{AiDefinition, AiState, AiTurn};
 pub(super) mod callbacks;
 pub(crate) use callbacks::Callback;
 mod character;
+pub(crate) use character::{
+    CharacterEvent, ConsumeOverrides, ConsumeParams, CraftResultParams, MoveParams,
+};
 pub(super) mod civilians;
 pub(crate) use civilians::CivilianTurn;
 mod creature;
@@ -73,26 +76,77 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::now("on_character_display_skill_info"),
     Hook::now("on_mapgen_postprocess"),
     // lua-character-hooks
-    Hook::waiting("on_character_consume"),
-    Hook::waiting("on_character_try_consume"),
-    Hook::waiting("on_character_get_consume_values"),
-    Hook::waiting("on_character_effect"),
-    Hook::waiting("on_character_effect_added"),
-    Hook::waiting("on_character_effect_removed"),
-    Hook::waiting("on_character_try_move"),
-    Hook::waiting("on_player_try_move"),
-    Hook::waiting("on_npc_try_move"),
-    Hook::waiting("on_character_try_wear"),
-    Hook::waiting("on_character_try_takeoff"),
-    Hook::waiting("on_character_item_wear"),
-    Hook::waiting("on_character_item_takeoff"),
-    Hook::waiting("on_character_wake_up"),
-    Hook::waiting("on_character_wield"),
-    Hook::waiting("on_character_unwield"),
-    Hook::waiting("on_construction_complete"),
-    Hook::waiting("on_construction_fail"),
-    Hook::waiting("on_control_npc"),
-    Hook::waiting("on_craft_result"),
+    Hook::since(
+        "on_character_consume",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_try_consume",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_get_consume_values",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_effect",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_effect_added",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_effect_removed",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_try_move",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_player_try_move",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since("on_npc_try_move", crate::world::gates::LUA_CHARACTER_HOOKS),
+    Hook::since(
+        "on_character_try_wear",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_try_takeoff",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_item_wear",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_item_takeoff",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_wake_up",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_wield",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_character_unwield",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_construction_complete",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since(
+        "on_construction_fail",
+        crate::world::gates::LUA_CHARACTER_HOOKS,
+    ),
+    Hook::since("on_control_npc", crate::world::gates::LUA_CHARACTER_HOOKS),
+    Hook::since("on_craft_result", crate::world::gates::LUA_CHARACTER_HOOKS),
     // lua-creature-hooks
     Hook::waiting("on_creature_attacked_by_character"),
     Hook::waiting("on_creature_blocked"),
@@ -135,6 +189,7 @@ pub(crate) enum Event<'a> {
     Killed(&'a str, i32, i32),
     NpcKilled,
     Map(&'a [u32]),
+    Character(CharacterEvent<'a>),
 }
 
 impl Event<'_> {
@@ -149,6 +204,7 @@ impl Event<'_> {
             Self::Killed(..) => &["on_mon_death"],
             Self::NpcKilled => &["on_character_death"],
             Self::Map(_) => &["on_mapgen_postprocess"],
+            Self::Character(event) => event.names(),
         }
     }
 }
