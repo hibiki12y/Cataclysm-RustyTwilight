@@ -236,8 +236,7 @@ impl World<'_> {
             recipes.resolve(&plan.requirements).ok()
         };
         let takes_apart = |plan: &Construction| {
-            plan.rules.byproducts.is_some()
-                && needs(plan).map_or(false, |n| n.components.is_empty())
+            plan.rules.byproducts.is_some() && needs(plan).is_some_and(|n| n.components.is_empty())
         };
         let probe = self.standing_at(site.stand);
         let mut queue: BinaryHeap<_> = roots
@@ -611,7 +610,7 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
                 notes.site.is_some()
                     && haul.count > 0
                     && inside(haul.from)
-                    && haul.to.map_or(false, inside)
+                    && haul.to.is_some_and(inside)
                     && (1..=world.items.last_id).contains(&haul.item),
                 "invalid building haul"
             );
