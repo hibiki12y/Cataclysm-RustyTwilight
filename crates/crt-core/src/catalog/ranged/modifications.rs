@@ -14,6 +14,7 @@ use super::super::{
     weapon,
 };
 use super::{damage, Catalog, GunStats, Impact, Item, ItemDefinition};
+use crate::DamageType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum GunModRules {
@@ -22,6 +23,7 @@ pub(crate) enum GunModRules {
     Burst,
     Reliability,
     Wear,
+    Auxiliary,
 }
 
 type Tags = BTreeSet<String>;
@@ -124,6 +126,128 @@ impl Default for GunModWear {
     }
 }
 
+/// Embedded gun data on an auxiliary `GUNMOD` (e.g. underbarrel shotgun or
+/// grenade launcher). Stored outside the original gunmod fingerprint so
+/// released saves stay identical.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuxiliaryGun {
+    pub ammo: Option<String>,
+    pub skill: String,
+    pub range: i32,
+    pub damage: i32,
+    pub damage_type: DamageType,
+    pub dispersion: i32,
+    pub clip_size: u16,
+    pub reload: u32,
+    pub loudness: u32,
+    pub modes: BTreeMap<String, u16>,
+}
+
+impl AuxiliaryGun {
+    fn from_json(data: &Value) -> Result<Self> {
+        let mut aux = Self {
+            ammo: data
+                .get("ammo")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            skill: data
+                .get("skill")
+                .and_then(Value::as_str)
+                .unwrap_or("rifle")
+                .to_owned(),
+            range: data.get("range").and_then(Value::as_i64).unwrap_or(0) as i32,
+            dispersion: data.get("dispersion").and_then(Value::as_i64).unwrap_or(0) as i32,
+            clip_size: data
+                .get("clip_size")
+                .and_then(Value::as_u64)
+                .map(|n| n.min(u64::from(u16::MAX)) as u16)
+                .unwrap_or(0),
+            reload: data.get("reload").and_then(Value::as_u64).unwrap_or(100) as u32,
+            loudness: data.get("loudness").and_then(Value::as_u64).unwrap_or(0) as u32,
+            damage: 0,
+            damage_type: DamageType::Bullet,
+            modes: data
+                .get("modes")
+                .map(super::modes::read)
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        aux.modes.entry("DEFAULT".to_owned()).or_insert(1);
+        if let Some(dmg) = data.get("ranged_damage") {
+            if let Some(amount) = dmg.get("amount").and_then(Value::as_i64) {
+                aux.damage = amount as i32;
+            }
+            if let Some(kind) = dmg.get("damage_type").and_then(Value::as_str) {
+                aux.damage_type = match kind {
+                    "bash" => DamageType::Bash,
+                    "cut" => DamageType::Cut,
+                    "stab" => DamageType::Stab,
+                    "heat" => DamageType::Heat,
+                    "cold" => DamageType::Cold,
+                    "acid" => DamageType::Acid,
+                    "electric" => DamageType::Electric,
+                    "bio" | "biological" => DamageType::Biological,
+                    "pure" | "true" => DamageType::True,
+                    _ => DamageType::Bullet,
+                };
+            }
+        }
+        Ok(aux)
+    }
+
+    /// Build a temporary `GunStats` representing this auxiliary barrel so
+    /// shot calculation reuses `Catalog::configured_shot`.
+    pub(crate) fn as_gun_stats(&self) -> GunStats {
+        let ammo_types = self.ammo.clone().into_iter().collect();
+        let damage = if self.damage != 0 {
+            vec![super::damage::Impact {
+                kind: self.damage_type,
+                amount: self.damage as f32,
+                penetration: 0.0,
+                armor_multiplier: 1.0,
+                damage_multiplier: 1.0,
+            }]
+        } else {
+            Vec::new()
+        };
+        GunStats {
+            default_magazine: None,
+            default_ammo: None,
+            skill: self.skill.clone(),
+            ammo_types,
+            magazines: BTreeMap::new(),
+            clip_size: self.clip_size,
+            ammo_to_fire: 1,
+            reload_time: self.reload,
+            reload_one: false,
+            reload_and_shoot: false,
+            magazine_well_ml: 0,
+            min_strength: 0,
+            str_draw: false,
+            str_reload: false,
+            sight_dispersion: 0,
+            fire_time: 100,
+            modes: self.modes.clone(),
+            attack_time: (0, 0),
+            mounts: Mounts::default(),
+            reliability: super::GunReliability::default(),
+            legacy_durability: 0,
+            wear_dispersion: 0,
+            wear_level: 0,
+            handling: 0,
+            loudness: self.loudness as i32,
+            divider: 1.0,
+            projectile: super::Projectile {
+                range: self.range,
+                dispersion: self.dispersion,
+                damage,
+                ..super::Projectile::default()
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct GunModStats {
     pub location: String,
@@ -144,6 +268,8 @@ pub struct GunModStats {
     pub(crate) mode_difficulty: Option<bool>,
     #[serde(skip)]
     other_effects: bool,
+    #[serde(skip)]
+    pub auxiliary: Option<AuxiliaryGun>,
     #[serde(skip)]
     pub waterproof: bool,
     #[serde(skip)]
@@ -282,6 +408,11 @@ impl GunModStats {
                 } else {
                     stats.divisor = n;
                 }
+            }
+        }
+        if let Some(gun_data) = record.get("gun_data") {
+            if gun_data.is_object() {
+                self.auxiliary = Some(AuxiliaryGun::from_json(gun_data)?);
             }
         }
         self.other_effects |= [
@@ -507,7 +638,7 @@ impl Catalog {
         rules: GunModRules,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let (_, base) = self.mounted_gun(weapon).ok_or(GunModError::Incompatible)?;
-        self.assembled_from(base, weapon, parts, rules, &[])
+        self.assembled_from(base, weapon, parts, rules, &[], rules >= GunModRules::Auxiliary)
     }
 
     /// A saved or live weapon carries its detachable factory parts explicitly.
@@ -531,8 +662,25 @@ impl Catalog {
         rules: GunModRules,
         by_hand: &[Item],
     ) -> Result<Cow<'_, GunStats>, GunModError> {
+        self.gun_with_parts_aux(
+            weapon,
+            parts,
+            rules,
+            by_hand,
+            rules >= GunModRules::Auxiliary,
+        )
+    }
+
+    pub(crate) fn gun_with_parts_aux(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+        rules: GunModRules,
+        by_hand: &[Item],
+        auxiliary: bool,
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
         let base = self.gun_stats(weapon).ok_or(GunModError::Incompatible)?;
-        self.assembled_from(base, weapon, parts, rules, by_hand)
+        self.assembled_from(base, weapon, parts, rules, by_hand, auxiliary)
     }
 
     fn assembled_from<'a>(
@@ -542,6 +690,7 @@ impl Catalog {
         parts: &[Item],
         rules: GunModRules,
         by_hand: &[Item],
+        auxiliary: bool,
     ) -> Result<Cow<'a, GunStats>, GunModError> {
         use GunModError::*;
         let advanced = rules >= GunModRules::Advanced;
@@ -571,7 +720,8 @@ impl Catalog {
                 || advanced && part.difficult
                 || burst && part.adds_firing_modes()
                 || reliability && part.waterproof
-                || rules >= GunModRules::Wear && part.wear.is_some())
+                || rules >= GunModRules::Wear && part.wear.is_some()
+                || auxiliary && part.auxiliary.is_some())
             {
                 return Err(Unsupported);
             }

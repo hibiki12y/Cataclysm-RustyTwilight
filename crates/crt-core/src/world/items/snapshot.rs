@@ -108,6 +108,9 @@ pub(in crate::world) struct Record {
     gun_condition: Option<crate::GunCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     load: Option<(String, u16)>,
+    /// Loaded rounds of installed auxiliary barrels: `(mod_id, ammo_id, rounds)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    aux_loads: Vec<(u64, String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loose: Option<u16>,
     /// Solid items inside, in order.
@@ -503,6 +506,16 @@ impl World<'_> {
                 .loads
                 .get(&holder)
                 .map(|load| (self.item_id(load.ammo).to_owned(), load.rounds)),
+            aux_loads: ammo
+                .mods
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    let load = ammo.loads.get(&m.id)?;
+                    Some((m.id, self.item_id(load.ammo).to_owned(), load.rounds))
+                })
+                .collect(),
             loose: self.items.portions.get(&id).copied(),
             contents: self
                 .items
@@ -1004,12 +1017,54 @@ impl World<'_> {
             state.validate(gun.reliability, self.gun_upkeep())?;
             self.items.ammo.condition.insert(id, state);
         }
-        if let Some(mode) = &rec.fire_mode {
+        if !rec.aux_loads.is_empty() {
             ensure!(
-                self.burst_fire_enabled()
-                    && batch.units() == 1
+                self.auxiliary_guns_enabled() && batch.units() == 1,
+                "unexpected auxiliary barrel load"
+            );
+            for (mod_id, ammo_name, rounds) in &rec.aux_loads {
+                let (_, aux) = self
+                    .auxiliary_spec(id, *mod_id)
+                    .context("unknown auxiliary barrel load")?;
+                let ammo_kind = data
+                    .item_kind(ammo_name)
+                    .context("unknown auxiliary ammo")?;
+                let ammo_stats = data
+                    .ammo_stats(ammo_kind)
+                    .context("unknown auxiliary ammo stats")?;
+                ensure!(
+                    *rounds > 0
+                        && *rounds <= aux.clip_size
+                        && aux.ammo.is_some()
+                        && aux.ammo.as_deref() == Some(ammo_stats.ammo_type.as_str()),
+                    "invalid auxiliary barrel load"
+                );
+                ensure!(
+                    self.items
+                        .ammo
+                        .loads
+                        .insert(
+                            *mod_id,
+                            Load {
+                                ammo: ammo_kind,
+                                rounds: *rounds,
+                            },
+                        )
+                        .is_none(),
+                    "duplicate auxiliary barrel load"
+                );
+            }
+        }
+        if let Some(mode) = &rec.fire_mode {
+            let aux_ok = self.auxiliary_guns_enabled()
+                && super::firing::parse_aux_mode(mode)
+                    .is_some_and(|mid| self.auxiliary_spec(id, mid).is_some());
+            ensure!(
+                batch.units() == 1
                     && mode != "DEFAULT"
-                    && gun.is_some_and(|g| g.modes.contains_key(mode)),
+                    && (aux_ok
+                        || (self.burst_fire_enabled()
+                            && gun.is_some_and(|g| g.modes.contains_key(mode)))),
                 "invalid saved firing mode"
             );
             self.items.ammo.modes.insert(id, mode.clone());

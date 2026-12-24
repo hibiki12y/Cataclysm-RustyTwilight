@@ -60,6 +60,7 @@ impl Ammunition {
         self.modes.remove(&id);
         self.condition.remove(&id);
         for part in self.mods.remove(&id).into_iter().flatten() {
+            self.loads.remove(&part.id);
             quantities
                 .get_mut(&part.batch.kind)
                 .expect("installed gunmod")

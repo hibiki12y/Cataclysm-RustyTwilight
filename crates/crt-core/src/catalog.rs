@@ -133,8 +133,8 @@ pub(crate) use ranged::GunModRules;
 pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub(crate) use ranged::{AmmoFields, Energy, FlightTags, Spread, Tire};
 pub use ranged::{
-    AmmoStats, ConeShape, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability,
-    GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,
+    AmmoStats, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats, GunModWear,
+    GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,
 };
 pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;

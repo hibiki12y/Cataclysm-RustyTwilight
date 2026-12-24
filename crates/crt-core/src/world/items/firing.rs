@@ -2,6 +2,7 @@
 //! time or disturb aim. DEFAULT can itself be a multi-round mode.
 
 mod auxiliary;
+pub(in crate::world) use auxiliary::{format_aux_mode, parse_aux_mode};
 
 use super::World;
 use anyhow::{ensure, Context, Result};
@@ -39,15 +40,30 @@ impl<'a> World<'a> {
     }
 
     pub fn can_cycle_fire_mode(&self) -> bool {
-        self.burst_fire_enabled()
+        let has_aux = self.auxiliary_guns_enabled()
             && self.hp > 0
             && self
                 .firing_weapon_id()
-                .and_then(|id| self.firing_gun(id))
-                .is_some_and(|g| g.modes.len() > 1)
+                .is_some_and(|id| id != 0 && !self.auxiliary_guns(id).is_empty());
+        has_aux
+            || (self.burst_fire_enabled()
+                && self.hp > 0
+                && self
+                    .firing_weapon_id()
+                    .and_then(|id| self.firing_gun(id))
+                    .is_some_and(|g| g.modes.len() > 1))
     }
 
     pub fn fire_mode(&self, id: u64) -> Option<&str> {
+        if self.auxiliary_guns_enabled() {
+            if let Some(mode) = self.items.ammo.modes.get(&id) {
+                if let Some(mid) = parse_aux_mode(mode) {
+                    if self.auxiliary_spec(id, mid).is_some() {
+                        return Some(mode.as_str());
+                    }
+                }
+            }
+        }
         if !self.burst_fire_enabled() {
             return None;
         }
@@ -65,28 +81,42 @@ impl<'a> World<'a> {
         )
     }
 
-    /// The BN ballistic cycle starts with DEFAULT, AUTO and any other
-    /// modes. Keep case-sensitive ids such as the bionic gun's "burst".
+    /// The BN ballistic cycle starts with DEFAULT, AUTO, other gun modes, and
+    /// then any installed auxiliary barrels. Keep case-sensitive ids.
     pub fn cycle_fire_mode(&mut self) -> Result<()> {
         let id = self.firing_weapon_id().context("no weapon")?;
-        let mode = self.fire_mode(id).context("firing modes disabled")?;
+        let aux_modes: Vec<String> = if id != 0 && self.auxiliary_guns_enabled() {
+            self.auxiliary_guns(id)
+                .into_iter()
+                .map(|a| format_aux_mode(a.mod_id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mode = self
+            .fire_mode(id)
+            .or_else(|| (!aux_modes.is_empty()).then_some("DEFAULT"))
+            .context("firing modes disabled")?;
         let gun = self.firing_gun(id).context("not a gun")?;
-        ensure!(
-            self.hp > 0 && gun.modes.len() > 1,
-            "no alternative firing mode"
-        );
         let order = |id: &str| match id {
             "DEFAULT" => 0,
             "AUTO" => 1,
             _ => 2,
         };
-        let mut modes: Vec<_> = gun.modes.keys().collect();
-        modes.sort_by_key(|m| order(m));
+        let mut modes: Vec<String> = if self.burst_fire_enabled() {
+            let mut list: Vec<&String> = gun.modes.keys().collect();
+            list.sort_by_key(|m| order(m));
+            list.into_iter().cloned().collect()
+        } else {
+            vec!["DEFAULT".to_owned()]
+        };
+        modes.extend(aux_modes);
+        ensure!(self.hp > 0 && modes.len() > 1, "no alternative firing mode");
         let index = modes
             .iter()
-            .position(|&m| m == mode)
+            .position(|m| m == mode)
             .context("invalid firing mode")?;
-        let next = modes[(index + 1) % modes.len()];
+        let next = &modes[(index + 1) % modes.len()];
         if id == 0 {
             self.set_mech_mode((next != "DEFAULT").then(|| next.clone()));
         } else if next == "DEFAULT" {

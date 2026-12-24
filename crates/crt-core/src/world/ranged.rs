@@ -435,6 +435,60 @@ impl World<'_> {
         let current = self.wielded_ranged().ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
         let weapon_id = self.firing_weapon_id().ok_or(Outcome::NoGun)?;
+        if weapon_id != 0 {
+            if let Some(aux) = self.selected_auxiliary(weapon_id) {
+                let ammo = aux.ammo.ok_or(Outcome::NoAmmo)?;
+                if aux.rounds == 0 {
+                    return Err(Outcome::NoAmmo);
+                }
+                let stats = self
+                    .auxiliary_shot_stats(weapon_id, aux.mod_id)
+                    .ok_or(Outcome::NoAmmo)?;
+                let distance = self.check_target(target, stats.range)?;
+                let start_recoil = self.recoil_at(target);
+                let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
+                let profile = self.spell_survivor().expect("ranged survivor");
+                let skill = self.skill(&aux.skill).min(10);
+                let weapon = f64::from(stats.dispersion);
+                let aim = f64::from(self.skill(&aux.skill) + self.skill("gun")) / 20.0;
+                let perception = 8.0 - f64::from(self.perception().min(20));
+                let dispersion = Dispersion {
+                    weapon,
+                    linear: [
+                        f64::from(20_u8.saturating_sub(profile.dexterity) / 2),
+                        f64::from(arms) / 5.0,
+                        ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
+                            + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),
+                        0.0,
+                        start_recoil,
+                    ],
+                    multiplier: 2.0 * self.implant_dispersion(),
+                };
+                let preview = RangedPreview {
+                    range: stats.range,
+                    distance,
+                    aim_cost: 0,
+                    shots: 1,
+                    burst_penalty: 0,
+                    move_cost: stats.fire_time.max(100),
+                    blocked_at: self.blocked_at(target),
+                    cover_at: self.cover_at(target),
+                    dispersion: dispersion.maximum(),
+                };
+                return Ok(Shot {
+                    ammo,
+                    burst: None,
+                    stats,
+                    preview,
+                    start_recoil,
+                    aimed_recoil: start_recoil,
+                    reload_and_shoot: false,
+                    draw_stamina: 0,
+                    dispersion,
+                    skill,
+                });
+            }
+        }
         let gun = &*self.firing_gun(weapon_id).ok_or(Outcome::NoGun)?;
         let profile = self.spell_survivor().expect("ranged survivor");
         let required = if gun.str_draw {

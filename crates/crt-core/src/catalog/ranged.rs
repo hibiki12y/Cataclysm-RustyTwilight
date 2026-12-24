@@ -14,7 +14,7 @@ mod traits;
 pub(crate) use effects::{Fields as AmmoFields, Spread};
 pub use incendiaries::ThrownTool;
 pub(crate) use modifications::GunModRules;
-pub use modifications::{GunModError, GunModStats, GunModWear};
+pub use modifications::{AuxiliaryGun, GunModError, GunModStats, GunModWear};
 pub(crate) use payloads::{flash_rows, FlashRow, FLASH_RANGE};
 pub use payloads::{Flash, GasCloud, Payload, PayloadTool};
 pub use pulses::{PulseRadii, PulseTool};
@@ -32,7 +32,7 @@ pub(super) use load::{Items, Rules, Slot};
 
 /// Values used by ranged::handle_gun_damage. Durability determines the
 /// probability of mechanical failure separately from the item's wear tier.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct GunReliability {
     pub durability: u8,
     pub blackpowder_tolerance: u16,
@@ -46,7 +46,7 @@ pub struct GunReliability {
     pub(crate) effects: FiringEffects,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct FiringEffects {
     pub(crate) recycled: bool,
     pub(crate) blackpowder: bool,
