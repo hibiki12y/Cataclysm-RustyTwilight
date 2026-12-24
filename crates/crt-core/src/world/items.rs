@@ -3,7 +3,8 @@
 pub(in crate::world) mod active;
 mod ammunition;
 mod armor;
-mod auto_pickup;
+pub(in crate::world) mod auto_pickup;
+pub use auto_pickup::PickupRule;
 mod batteries;
 #[cfg(test)]
 mod blast_tests;

@@ -315,6 +315,7 @@ pub use crate::world::PetStashPlan;
 pub use crate::world::PetStashReport;
 pub use crate::world::PetTrainingPreview;
 pub use crate::world::PetTrainingReport;
+pub use crate::world::PickupRule;
 pub use crate::world::Posture;
 pub use crate::world::PurificationPreview;
 pub use crate::world::RadiationProtection;

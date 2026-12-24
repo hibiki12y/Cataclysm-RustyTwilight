@@ -332,7 +332,7 @@ impl World<'_> {
                 .items_at(target)
                 .iter()
                 .map(|&(kind, _)| kind)
-                .filter(|&kind| self.stays_on_floor(kind, target))
+                .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
             let (stacks, ids) = self.items.take_at(target, |kind| leave.contains(&kind));
             self.last_pickups = stacks;

@@ -114,6 +114,7 @@ pub use super::items::Item;
 pub use super::items::ItemInstance;
 pub use super::items::ItemUse;
 pub use super::items::LiquidStack;
+pub use super::items::PickupRule;
 pub use super::items::RangedWeaponState;
 pub use super::items::ResumeDenial;
 pub use super::items::ToolModDenial;

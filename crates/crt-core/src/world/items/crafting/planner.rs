@@ -405,6 +405,7 @@ impl World<'_> {
             || self.items.ammo.has_attachments(id)
             || self.tool_running(id);
         let component = !self.items.equipped(id)
+            && !self.item_favorite(id)
             && !self.holds_animal(id)
             && self.conjured_seconds(id).is_none()
             && !loaded

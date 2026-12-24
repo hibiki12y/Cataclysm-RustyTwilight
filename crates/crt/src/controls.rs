@@ -23,7 +23,7 @@ pub(crate) mod messages;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
 mod panel_list;
-mod pickup_rules;
+pub(crate) mod pickup_rules;
 mod powers;
 pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
