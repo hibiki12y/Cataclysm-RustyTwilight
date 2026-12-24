@@ -454,6 +454,9 @@ pub struct World<'a> {
     /// between actions, so no save holds it.
     suffer_delay: u32,
     dose_notes: Vec<consumption::DoseNote>,
+    /// Item and denial for the most recent `Outcome::DoseRefused`. Always
+    /// cleared on the next action, so no save holds it.
+    last_dose_refusal: Option<(Item, consumption::DoseDenial)>,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
@@ -579,6 +582,7 @@ impl<'a> World<'a> {
             damage_dealt: 0,
             suffer_delay: 0,
             dose_notes: Vec::new(),
+            last_dose_refusal: None,
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
@@ -828,6 +832,7 @@ impl<'a> World<'a> {
         self.stopped_running = false;
         self.features.broken_weapon = None;
         self.dose_notes.clear();
+        self.last_dose_refusal = None;
         self.peeked = None;
     }
 
@@ -927,7 +932,13 @@ impl<'a> World<'a> {
                 cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id, matches!(action, Action::ConsumeAnyway(_))) {
                     Ok(item) => Outcome::Consumed(item),
-                    Err(reason) => return reason,
+                    Err(reason) => {
+                        if reason == Outcome::DoseRefused {
+                            self.last_dose_refusal =
+                                self.food(id).map(|f| f.kind).zip(self.dose_refusal(id));
+                        }
+                        return reason;
+                    }
                 }
             }
             Action::Sleep(moves) => {

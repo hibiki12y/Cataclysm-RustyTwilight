@@ -144,6 +144,10 @@ impl<'a> World<'a> {
         &self.dose_notes
     }
 
+    pub fn last_dose_refusal(&self) -> Option<(Item, DoseDenial)> {
+        self.last_dose_refusal
+    }
+
     pub(super) fn push_dose_note(&mut self, note: DoseNote) {
         self.dose_notes.push(note);
     }

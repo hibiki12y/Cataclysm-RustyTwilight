@@ -62,6 +62,11 @@ def verify(stage):
         bonuses = stage.report["tactics"]
         mods = {row["id"]: row for row in bonuses.get("native_modifiers", [])}
         check("stim" in mods or needs["stimulant"] == 36, f"{stage.name}: {mods}")
+    if stage.name == "pills_0h":
+        check(
+            "took_xanax" in imported,
+            f"{stage.name} took_xanax: {imported}",
+        )
     if stage.name == "vodka_0h":
         check(
             "drunk" in imported and imported["drunk"][1] == 2,
@@ -89,13 +94,16 @@ def resume(run):
         expected = run.initial[end]["needs"]["stimulant"]
         # sm_drugs_test.cpp's fresh_body() leaves prior crack/caffeine addictions
         # from the stimulant scene active, so BN's vodka_1h loses 6 extra stim
-        # from craving ticks (sm-addiction is not in this package). Similarly,
-        # took_xanax is in PLAYED (not IDS), so imported pills_0h has no xanax
-        # timer until b-survivor-effects lands (-12 -> 0 instead of -1).
+        # from craving ticks (sm-addiction is not in this package). For pills_0h
+        # (turn 43300), took_xanax IS imported and ticks at turn % 150 == 0,
+        # but CRT's 5-min stim decay runs on elapsed % 300 == 0 (46900) rather
+        # than BN's calendar turn % 300 == 0 (46800), so BN's 46800 decay (-1 -> 0)
+        # precedes took_xanax's 46800 tick (0 -> -1, depressants start_turn 46801)
+        # whereas CRT decays -1 -> 0 at 46900 after the last 46800 tick.
         if scene == "vodka":
             check(actual == -24, f"{start} +1h stim: {actual} (expected -24 without addiction)")
         elif scene == "pills":
-            check(actual == 0, f"{start} +1h stim: {actual} (expected 0 without imported took_xanax)")
+            check(actual == 0, f"{start} +1h stim: {actual} (expected 0 from 5-min decay phase)")
         else:
             check(
                 actual == expected,

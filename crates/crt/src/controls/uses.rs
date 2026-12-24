@@ -564,6 +564,53 @@ mod tests {
         assert_same(&game, &replayed, "ecig replayed");
     }
 
+    /// What: a cigarette that finishes while waiting and a refused cigarette
+    /// render their specific note/denial wording in KO and EN at 56x21 and
+    /// 80x24. Why: players must see `FinishedSmoke` on normal wait frames and
+    /// why `DoseRefused` failed. How: try consuming an unlit `cig` without a
+    /// lighter, then light it with a charged lighter, wait until it finishes,
+    /// and check both `Outcome::Waited` and `last = None` frames.
+    #[test]
+    fn drug_wait_notes_and_dose_refusal_are_shown() {
+        let (mut session, ids) = game(CampaignRules::default(), &["cig"]);
+        let cig = ids[0];
+        let refused = session.mission.world.apply(crt_core::Action::Consume(cig));
+        assert_eq!(refused, crt_core::Outcome::DoseRefused);
+        session.mission.last = Some((refused, 0));
+        check_frames(&session, |language| {
+            vec![language
+                .text("불이 필요합니다.", "You need a source of fire!")
+                .to_owned()]
+        });
+
+        let (mut game, ids) = game(CampaignRules::default(), &["lighter", "cig"]);
+        let lighter = ids[0];
+        let cig = ids[1];
+        game.mission.world.set_initial_charge(lighter, 10).unwrap();
+        assert!(matches!(
+            game.mission.world.apply(crt_core::Action::Consume(cig)),
+            crt_core::Outcome::Consumed(_)
+        ));
+        let (_, remaining) = game.mission.world.smoking().expect("smoking started");
+        let wait_moves = remaining * 100;
+        game.mission
+            .world
+            .advance_time(wait_moves.saturating_sub(100).try_into().unwrap())
+            .unwrap();
+        let waited = game.mission.world.apply(crt_core::Action::Wait);
+        assert_eq!(waited, crt_core::Outcome::Waited);
+        assert!(game.mission.world.smoking().is_none());
+        let finished = |language: Language| {
+            vec![language
+                .text("다 피웠습니다.", "You finish your")
+                .to_owned()]
+        };
+        game.mission.last = Some((crt_core::Outcome::Waited, 100));
+        check_frames(&game, finished);
+        game.mission.last = None;
+        check_frames(&game, finished);
+    }
+
     /// What: a part key on a remedy row treats that part, and the list, the
     /// news and the wound screen fit both sizes in both languages. Why: BN
     /// lets the player choose the body part. How: disinfect a hurt left arm
