@@ -16,16 +16,16 @@ use crate::random::Random;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
-pub(super) struct Suffering {
+pub(in crate::world) struct Suffering {
     /// Names the random stream. Never rename a row or use a name twice.
-    pub(super) name: &'static str,
+    pub(in crate::world) name: &'static str,
     /// The wave that added the rule.
-    pub(super) wave: u16,
+    pub(in crate::world) wave: u16,
     /// Whether the rule can do anything now. It must not roll.
-    pub(super) applies: fn(&World<'_>) -> bool,
+    pub(in crate::world) applies: fn(&World<'_>) -> bool,
     /// Gets the seconds since the start of the game and the rolls for this
     /// second. Add `World::effect_epoch` for the time on the calendar.
-    pub(super) act: fn(&mut World<'_>, u64, Random),
+    pub(in crate::world) act: fn(&mut World<'_>, u64, Random),
 }
 
 /// Every rule, in the order in which BN checks them.
@@ -40,6 +40,7 @@ const RULES: &[Suffering] = &[
     bionics::ITCHY,
     bionics::GLOWY,
     exhaustion::SYMPTOMS,
+    super::tactics::control::ATTENTION,
 ];
 
 /// Hash the name, so that the place of a row in the list does not matter.

@@ -546,7 +546,8 @@ impl<'a> World<'a> {
     /// enemy that it sees itself, also a permanent one without eyes for it.
     fn named_foe(&self, index: usize, now: u64) -> Option<Target> {
         let actor = &self.zombies[index];
-        let attitude = actor.attitude(self.player);
+        let attention = self.has_attention();
+        let attitude = actor.attitude_with_attention(self.player, attention);
         if attitude == MonsterAttitude::Friend {
             if actor.is_docile() {
                 return None;
@@ -557,7 +558,8 @@ impl<'a> World<'a> {
                 .iter()
                 .filter(|other| {
                     other.spawn_index != actor.spawn_index
-                        && other.attitude(self.player) == MonsterAttitude::Attack
+                        && other.attitude_with_attention(self.player, attention)
+                            == MonsterAttitude::Attack
                         && gap(other) <= 8
                         && self.sees_actor_at(actor, other.position, 100, now)
                 })

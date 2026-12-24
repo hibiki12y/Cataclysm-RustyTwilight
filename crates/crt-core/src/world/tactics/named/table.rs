@@ -10,4 +10,12 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,
+    &super::super::control::FEAR_PARALYZE,
+    &super::super::control::STARE,
+    &super::super::control::PARA_STING,
+    &super::super::control::GENE_STING,
+    &super::super::control::PULL_METAL_WEAPON,
+    &super::super::control::BIO_OP_TAKEDOWN,
+    &super::super::control::BIO_OP_BIOJUTSU,
+    &super::super::control::BRANDISH,
 ];
