@@ -7,6 +7,7 @@ use super::NamedAttack;
 #[rustfmt::skip]
 pub(super) static NAMED: &[&NamedAttack] = &[
     // One row per line.
+    &super::super::spellcasting::SPELL,
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,

@@ -8,6 +8,7 @@ mod named;
 mod spellcasting;
 pub(crate) use effects::{Affliction, AttackProfile};
 pub(crate) use named::AttackDeclaration;
+pub(crate) use spellcasting::MonsterSpell;
 
 use super::{Catalog, MonsterDefinition};
 use crate::fingerprint::Fingerprint;
