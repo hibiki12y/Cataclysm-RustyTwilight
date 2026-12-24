@@ -544,7 +544,7 @@ impl World<'_> {
         }
         let strength = self.map.at(p).and_then(|tile| {
             let site = &tile.furniture.unwrap_or(tile.terrain).site;
-            site.bash.as_ref().map(|b| 2 * u32::from(b.max))
+            self.bash_rule(site).map(|b| 2 * u32::from(b.max))
         });
         speed.min(strength.unwrap_or(0))
     }
@@ -558,7 +558,7 @@ impl World<'_> {
         let bashable = self
             .map
             .at(p)
-            .is_some_and(|t| t.furniture.unwrap_or(t.terrain).site.bash.is_some());
+            .is_some_and(|t| self.bash_rule(&t.furniture.unwrap_or(t.terrain).site).is_some());
         if self.settlement_enabled() && bashable {
             self.bash_with_force(p, strength)?;
             self.noise(p, 95, now);
@@ -663,7 +663,7 @@ impl World<'_> {
                 let bashable = self
                     .map
                     .at(landing)
-                    .is_some_and(|t| t.furniture.unwrap_or(t.terrain).site.bash.is_some());
+                    .is_some_and(|t| self.bash_rule(&t.furniture.unwrap_or(t.terrain).site).is_some());
                 if self.settlement_enabled() && bashable {
                     let _ = self.bash_with_force(landing, strength.min(u32::from(u16::MAX)) as u16);
                 }

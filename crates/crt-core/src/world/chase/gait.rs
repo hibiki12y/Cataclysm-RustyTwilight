@@ -452,7 +452,7 @@ impl<'a> World<'a> {
                 None if path.allow_open_doors && self.map.opens(p) => Some(200 * speed),
                 None if flag("CLIMBS") && has_flag(cell, "CLIMBABLE") => Some(300 * speed),
                 None => {
-                    let bash = cell.furniture.unwrap_or(cell.terrain).site.bash.as_ref()?;
+                    let bash = self.bash_rule(&cell.furniture.unwrap_or(cell.terrain).site)?;
                     match bash_rating(strength, bash.min, bash.max) {
                         0 => None,
                         1 => Some(24000 * speed),
