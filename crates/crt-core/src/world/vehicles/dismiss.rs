@@ -15,10 +15,10 @@ impl World<'_> {
             .cargo
             .iter()
             .enumerate()
-            .filter_map(|(i, &item)| {
+            .map(|(i, &item)| {
                 let part = v.cargo_parts.get(i).and_then(|&p| v.parts.get(p));
                 let at = part.and_then(|p| v.position(p.offset)).unwrap_or(v.origin);
-                Some((at, item))
+                (at, item)
             })
             .collect();
         let guns: Vec<u64> = v
