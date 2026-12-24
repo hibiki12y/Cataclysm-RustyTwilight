@@ -115,9 +115,9 @@ fn an_older_campaign_is_not_force_fed() {
     for reply in ["Uh, sure?", "Black out."] {
         let mut w = start(old, &["MARLOSS"]);
         w.interact_npc(ID, NpcAction::Open).unwrap();
-        let (hp, pain) = (w.hp(), pain(&w));
+        let before = (w.hp(), pain(&w));
         say(&mut w, reply);
-        assert_eq!((w.hp(), pain(&w)), (hp, pain));
+        assert_eq!((w.hp(), pain(&w)), before);
         assert!(w.has_mutation("MARLOSS") && !w.has_mutation("MARLOSS_AVOID"));
         assert!(w.addictions().map_or(true, |a| a.is_empty()));
         state(&w);
