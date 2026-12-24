@@ -393,8 +393,9 @@ impl Actors {
                         && Dormant::defined(data, id)
                         && !Dormant::thermal(id)
                     {
-                        // The mood ledger already plays a drug with a mood.
-                        if !mood && !Dormant::derived(id) {
+                        // The mood ledger plays a drug's mood, while its
+                        // symptom rules still need the effect row.
+                        if (!mood || data.effect_rule(id).is_some()) && !Dormant::derived(id) {
                             let kind = data.effect_type(id);
                             result.dormant.push(Dormant {
                                 id: id.into(),

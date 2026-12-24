@@ -170,6 +170,12 @@ pub(super) struct Batch {
 }
 
 impl Batch {
+    pub(in crate::world) fn clear_contents(&mut self) {
+        self.contents = None;
+        self.born_at = 0;
+        self.rot_delta = 0;
+    }
+
     pub(super) fn units(&self) -> u16 {
         if self.kind == Item::Bandage {
             1
@@ -269,13 +275,28 @@ impl Items {
         self.batches.iter().map(|(&first, &batch)| (first, batch))
     }
 
-    fn batch(&self, id: u64) -> Option<(u64, Batch)> {
+    pub(in crate::world) fn batch(&self, id: u64) -> Option<(u64, Batch)> {
         let (&first, &batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some((first, batch))
     }
 
     /// Make one unit a batch of its own, for state that only it has. False
     /// when no batch of this world holds the id.
+    pub(in crate::world) fn portion_of(&self, id: u64) -> Option<u16> {
+        self.portions.get(&id).copied()
+    }
+
+    pub(in crate::world) fn set_portion(&mut self, id: u64, count: Option<u16>) {
+        match count {
+            Some(n) => {
+                self.portions.insert(id, n);
+            }
+            None => {
+                self.portions.remove(&id);
+            }
+        }
+    }
+
     pub(in crate::world) fn set_apart(&mut self, id: u64) -> bool {
         let found = self.batch(id).is_some();
         if found {
@@ -292,7 +313,7 @@ impl Items {
 
     /// All equipped ids start a batch of their own. This keeps consumption of
     /// a spare independent of which member the player originally selected.
-    fn isolate(&mut self, id: u64) -> &mut Batch {
+    pub(in crate::world) fn isolate(&mut self, id: u64) -> &mut Batch {
         let (first, batch) = self.batch(id).expect("live item");
         if batch.units() > 1 {
             let before = (id - first) as u16;
@@ -398,13 +419,13 @@ impl Items {
         (stacks, ids)
     }
 
-    fn equipped(&self, id: u64) -> bool {
+    pub(in crate::world) fn equipped(&self, id: u64) -> bool {
         self.weapon == Some(id) || self.worn.ids().any(|worn| worn == id)
     }
 
     /// Remove one unit from a batch. Isolate a specific physical
     /// object first if the caller needs to preserve the other ids.
-    fn consume_one(&mut self, first: u64) {
+    pub(in crate::world) fn consume_one(&mut self, first: u64) {
         let batch = self.batches.get_mut(&first).expect("live batch");
         let quantities = self.quantities.get_mut(&batch.kind).expect("live item");
         quantities.total -= 1;
@@ -1406,7 +1427,9 @@ impl World<'_> {
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
-        if self.expedition_badge(item) {
+        if self.expedition_badge(item)
+            || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
+        {
             return Some(ArmorStats::badge());
         }
         if self.shield_gear {

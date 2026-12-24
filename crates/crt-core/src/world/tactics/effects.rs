@@ -362,6 +362,22 @@ impl World<'_> {
             effects.inhaled_poison = false;
         }
     }
+    pub(in crate::world) fn inflict_if_active(
+        &mut self,
+        kind: CombatCondition,
+        now: u64,
+        seconds: u16,
+    ) {
+        if self
+            .tactics
+            .as_ref()
+            .and_then(|t| t.effects.as_ref())
+            .is_some()
+        {
+            self.inflict(kind, now, seconds);
+        }
+    }
+
     pub(in crate::world) fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
         if matches!(kind, Poisoned | BadlyPoisoned | Weakened)
             && self.has_spell_effect("adventure_cure")

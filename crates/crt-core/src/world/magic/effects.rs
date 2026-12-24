@@ -292,7 +292,10 @@ impl World<'_> {
                         "hunger" => n.charge_needs(*value, 0, 0),
                         "thirst" => n.charge_needs(0, *value, 0),
                         "health" => n.health = n.health.saturating_add(*value).clamp(-200, 200),
-                        "vomit" => n.vomit(),
+                        "vomit" => {
+                            n.vomit();
+                            self.vomit_drugs();
+                        }
                         "pain" => self.spell_pain(-i64::from(*value)),
                         "stamina" => {
                             self.modify_energy(super::SpellEnergy::Stamina, i64::from(*value))

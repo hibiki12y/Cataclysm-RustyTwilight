@@ -145,7 +145,7 @@ impl View {
             ),
         )];
         if let Some(needs) = game.world.needs() {
-            lines.push(self.needs_hud(needs));
+            lines.push(self.needs_hud_with_drugs(needs, &game.world));
         }
         if game.phase.finished() {
             return lines;

@@ -11,6 +11,8 @@ mod bionics;
 mod character;
 #[path = "../diet.rs"]
 mod diet;
+#[path = "../drugs.rs"]
+mod drugs;
 #[path = "../fishing.rs"]
 mod fishing;
 #[path = "../hearing.rs"]

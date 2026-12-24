@@ -314,6 +314,15 @@ impl Injuries {
         (f64::from(pain).powf(f64::from(0.7_f32)) as u32).min(30)
     }
 
+    pub(super) fn clear_infections(&mut self) {
+        for part in &mut self.parts {
+            part.infected = false;
+            if !part.bitten {
+                part.wound_seconds = 0;
+            }
+        }
+    }
+
     pub(super) fn has_effects(&self) -> bool {
         self.pain > 0
             || self.parts.iter().any(|p| {

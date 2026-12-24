@@ -130,6 +130,10 @@ impl Needs {
         }
     }
 
+    pub(super) fn rolls(&mut self) -> &mut Random {
+        &mut self.rolls
+    }
+
     /// A resident has no traits and does not sleep by these rules.
     pub(super) fn validate(&self, hp: u16) -> Result<()> {
         ensure!(
@@ -145,6 +149,17 @@ impl Needs {
         disease: bool,
         parasites: bool,
         elapsed: u64,
+    ) -> Result<()> {
+        self.validate_patient_with(hp, disease, parasites, elapsed, false)
+    }
+
+    pub(super) fn validate_patient_with(
+        &self,
+        hp: u16,
+        disease: bool,
+        parasites: bool,
+        elapsed: u64,
+        drug_overdose: bool,
     ) -> Result<()> {
         ensure!(
             self.infestation.is_some() == parasites
@@ -173,10 +188,9 @@ impl Needs {
             "invalid survival needs"
         );
         if let Some(death) = self.death {
-            ensure!(
-                hp == 0 && self.fatal() == Some(death),
-                "invalid cause of death"
-            );
+            let valid =
+                self.fatal() == Some(death) || death == NeedDeath::Overdose && drug_overdose;
+            ensure!(hp == 0 && valid, "invalid cause of death");
         }
         Ok(())
     }
@@ -443,9 +457,12 @@ impl World<'_> {
             return moves;
         }
         let period = if self.sleep_slices()
+            || self.smoking().is_some()
             || self.needs().is_some_and(Needs::needs_symptom_checks)
             || self.fungal_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
             || self.timed_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
+            || self.in_wave(super::gates::SM_DRUGS)
+                && self.needs().is_some_and(|n| n.stimulant != 0)
         {
             MOVES_PER_TURN
         } else {
@@ -607,6 +624,13 @@ impl World<'_> {
         };
         for tick in before + 1..=before + ticks {
             let elapsed = tick * 300;
+            if self.drug_overdose() {
+                if let Some(state) = &mut self.needs {
+                    state.death = Some(NeedDeath::Overdose);
+                }
+                self.die_from_needs();
+                break;
+            }
             let slumber = Slumber {
                 new,
                 bedding,

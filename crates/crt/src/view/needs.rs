@@ -2,8 +2,8 @@
 //! Keep effects and quantities tied to the selected physical item.
 
 use crt_core::{
-    Comfort, FoodState, Freshness, MealRefusal, MealWarning, Medicine, NeedDeath, Needs, Outcome,
-    Outlook, World,
+    Comfort, DoseDenial, DoseNote, DosePreview, FoodState, Freshness, Item, MealRefusal,
+    MealWarning, Medicine, NeedDeath, Needs, Outcome, Outlook, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -97,6 +97,30 @@ impl View {
             },
             text,
         )
+    }
+
+    pub(super) fn needs_hud_with_drugs(&self, n: &Needs, world: &World) -> String {
+        let base = self.needs_hud(n);
+        let drunk = world
+            .native_modifiers()
+            .any(|m| m.id == "drunk" && m.intensity > 0);
+        if !drunk || n.ill() {
+            return base;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        let text = format!(
+            "{}{} {}{} {}",
+            tr("갈증", "T"),
+            n.thirst,
+            tr("피로", "F"),
+            n.fatigue,
+            tr("취함", "Drunk")
+        );
+        if text.width() <= usize::from(SIDEBAR_COLS) {
+            self.paint(AMBER, text)
+        } else {
+            base
+        }
     }
 
     pub(super) fn needs_summary(&self, n: &Needs) -> String {
@@ -262,7 +286,84 @@ impl View {
                 rows.push(self.paint(AMBER, line(&text)));
             }
         }
+        let active_drugs = self.active_drug_summary(world);
+        if !active_drugs.is_empty() {
+            let mut text = String::new();
+            for entry in active_drugs {
+                if !text.is_empty() {
+                    if text.width() + 3 + entry.width() > width {
+                        rows.push(self.paint(AMBER, line(&text)));
+                        text.clear();
+                    } else {
+                        text.push_str(" · ");
+                    }
+                }
+                text.push_str(&entry);
+            }
+            if !text.is_empty() {
+                rows.push(self.paint(AMBER, line(&text)));
+            }
+        }
+        if let Some((lit, left)) = world.smoking() {
+            let name = world
+                .map()
+                .catalog()
+                .item_kind(lit)
+                .and_then(|k| world.item_definition(k))
+                .map_or(lit, |d| d.name.as_str());
+            rows.push(self.paint(
+                AMBER,
+                line(&format!(
+                    "{} {name} {}",
+                    tr("흡연 중", "Smoking"),
+                    format_duration(self.language, left as u32)
+                )),
+            ));
+        }
         rows
+    }
+
+    fn active_drug_summary(&self, world: &World) -> Vec<String> {
+        let mut pkill_s = 0u32;
+        let mut entries = Vec::new();
+        for m in world.native_modifiers() {
+            let secs = (m.remaining_moves / 100) as u32;
+            if secs == 0 {
+                continue;
+            }
+            if matches!(m.id, "pkill1" | "pkill2" | "pkill3" | "pkill_l") {
+                pkill_s = pkill_s.max(secs);
+                continue;
+            }
+            let Some(name) = effect_name(self.language, m.id) else {
+                continue;
+            };
+            let time = format_duration(self.language, secs);
+            let label = if m.id == "drunk" {
+                format!(
+                    "{name} {} {}",
+                    self.language.text(
+                        &format!("{}단계", m.intensity),
+                        &format!("{},", m.intensity)
+                    ),
+                    time
+                )
+            } else {
+                format!("{name} {time}")
+            };
+            entries.push(label);
+        }
+        if pkill_s > 0 {
+            entries.insert(
+                0,
+                format!(
+                    "{} {}",
+                    self.language.text("진통", "Painkiller"),
+                    format_duration(self.language, pkill_s)
+                ),
+            );
+        }
+        entries
     }
 
     /// The deterministic preview already accounts for raw food, parasites,
@@ -284,7 +385,7 @@ impl View {
         let action = if let Some(moves) = cost {
             let verb = if stats.drink {
                 tr("마시기", "Drink")
-            } else if medicine.is_some() {
+            } else if medicine.is_some() || world.dose_preview(id).is_some() {
                 tr("복용", "Take dose")
             } else {
                 tr("먹기", "Eat")
@@ -298,6 +399,10 @@ impl View {
                     let (ko, en) = refusal_words(refusal);
                     tr(ko, en).into()
                 }
+                Outcome::DoseRefused => match world.dose_refusal(id) {
+                    Some(denial) => dose_denial_words(self.language, world, food.kind, denial),
+                    None => tr("섭취 불가", "Cannot consume").into(),
+                },
                 Outcome::TooFull => format!("{} {}s", tr("포만", "Too full"), n.bloated_seconds),
                 _ => tr("섭취 불가", "Cannot consume").into(),
             }
@@ -488,6 +593,19 @@ impl View {
                 stats.contamination
             ));
         }
+        if let Some(dose) = world.dose_preview(id) {
+            let (dose_effects, dose_warnings) = dose_preview_parts(self.language, &dose);
+            for part in dose_effects {
+                if !effects.contains(&part) {
+                    effects.push(part);
+                }
+            }
+            for warn in dose_warnings {
+                if !warnings.contains(&warn) {
+                    warnings.push(warn);
+                }
+            }
+        }
         let mut text = effects.join("  ");
         if text.width() > width && warnings.is_empty() {
             let mut extra = Vec::new();
@@ -574,5 +692,199 @@ pub(super) fn refusal_words(refusal: MealRefusal) -> (&'static str, &'static str
             "몸이 받아들이지 않는 음식입니다.",
             "Your body cannot take this food.",
         ),
+    }
+}
+
+pub(super) fn format_duration(language: Language, secs: u32) -> String {
+    if secs >= 3600 {
+        let h = secs / 3600;
+        let m = secs / 60 % 60;
+        if m > 0 {
+            language
+                .text(&format!("{h}시간 {m}분"), &format!("{h}h {m}m"))
+                .into()
+        } else {
+            language.text(&format!("{h}시간"), &format!("{h}h")).into()
+        }
+    } else if secs >= 60 {
+        let m = secs / 60;
+        language.text(&format!("{m}분"), &format!("{m}m")).into()
+    } else {
+        language
+            .text(&format!("{secs}초"), &format!("{secs}s"))
+            .into()
+    }
+}
+
+pub(super) fn effect_name(language: Language, id: &str) -> Option<&'static str> {
+    let (ko, en) = match id {
+        "pkill1" | "pkill2" | "pkill3" | "pkill_l" => ("진통", "Painkiller"),
+        "drunk" => ("취기", "Drunk"),
+        "cig" => ("니코틴", "Nicotine"),
+        "cocaine_high" => ("코카인", "Cocaine high"),
+        "weed_high" => ("대마", "Weed high"),
+        "meth" => ("각성제(메스)", "Meth"),
+        "took_xanax" => ("자낙스", "Xanax"),
+        "took_prozac" => ("프로작", "Prozac"),
+        "took_prozac_bad" => ("프로작 부작용", "Prozac adverse"),
+        "took_flumed" => ("감기약", "Cold medicine"),
+        "took_antiasthmatic" => ("천식약", "Antiasthmatic"),
+        "took_antinarcoleptic" => ("GHB", "GHB"),
+        "melatonin" => ("멜라토닌", "Melatonin"),
+        "fungal_rage" => ("진균 광분", "Fungal rage"),
+        "iodine" => ("아이오딘", "Iodine"),
+        "lactaid" => ("유당분해효소", "Lactaid"),
+        "hallu" => ("환각", "Hallucinating"),
+        "pblue" => ("프러시안 블루", "Prussian blue"),
+        "tummy_tablet" => ("위장약", "Soothed stomach"),
+        "cureall" | "cureall_lesser" => ("해독", "Cure-all"),
+        "panacea" => ("만병통치약", "Panacea"),
+        "stimpack" => ("각성제 투여", "Stimpack"),
+        "potion_numbness" => ("마비 물약", "Numbness"),
+        "potion_strength" => ("힘 물약", "Strength"),
+        "potion_speed" => ("속도 물약", "Speed"),
+        "cough_suppress" => ("기침 억제", "Cough relief"),
+        "shakes" => ("떨림", "Shakes"),
+        "visuals" => ("시각 왜곡", "Visuals"),
+        "nausea" => ("메스꺼움", "Nausea"),
+        "sleep" => ("수면", "Sleep"),
+        _ => return None,
+    };
+    Some(language.text(ko, en))
+}
+
+pub(super) fn dose_preview_parts(
+    language: Language,
+    dose: &DosePreview,
+) -> (Vec<String>, Vec<String>) {
+    let tr = |ko, en| language.text(ko, en);
+    let mut effects = Vec::new();
+    let mut warnings = Vec::new();
+    let mut pkill_s = 0u32;
+    for (id, secs) in &dose.effects {
+        if matches!(id.as_str(), "pkill1" | "pkill2" | "pkill3" | "pkill_l") {
+            pkill_s = pkill_s.max(*secs);
+            continue;
+        }
+        if let Some(name) = effect_name(language, id) {
+            if *secs > 0 {
+                effects.push(format!("{name} {}", format_duration(language, *secs)));
+            } else {
+                effects.push(name.to_owned());
+            }
+        }
+    }
+    if pkill_s > 0 {
+        effects.insert(
+            0,
+            format!(
+                "{} {}",
+                tr("진통", "Painkiller"),
+                format_duration(language, pkill_s)
+            ),
+        );
+    }
+    let delta = dose.stimulant[1] - dose.stimulant[0];
+    if delta != 0 {
+        effects.push(format!("{} {delta:+}", tr("각성", "Stim")));
+    }
+    if let Some([_, next_level]) = dose.drunk {
+        if dose.drunk_seconds > 0 {
+            let dur = format_duration(language, dose.drunk_seconds as u32);
+            effects.push(format!(
+                "{} {dur} ({})",
+                tr("취기", "Drunk"),
+                language.text(&format!("{next_level}단계"), &format!("level {next_level}"))
+            ));
+        }
+        if next_level >= 5 {
+            warnings.push(tr("치명적", "deadly").into());
+        } else if next_level == 4 {
+            warnings.push(tr("기절할 수 있음", "may pass out").into());
+        }
+    }
+    if dose.overdose_risk {
+        warnings.push(tr("과다 복용 위험", "overdose risk").into());
+    }
+    (effects, warnings)
+}
+
+pub(super) fn dose_denial_words(
+    language: Language,
+    world: &World,
+    item: Item,
+    denial: DoseDenial,
+) -> String {
+    let item_name = world
+        .item_definition(item)
+        .map_or(world.item_id(item), |d| d.name.as_str());
+    match denial {
+        DoseDenial::Tool(tool) | DoseDenial::Charges(tool) => {
+            let tool_name = world
+                .item_definition(tool)
+                .map_or(world.item_id(tool), |d| d.name.as_str());
+            language
+                .text(
+                    &format!("{item_name}: {tool_name}이(가) 필요합니다."),
+                    &format!("You need {tool_name} to consume {item_name}!"),
+                )
+                .into()
+        }
+        DoseDenial::Apparatus => language
+            .text("피울 도구가 필요합니다.", "You need a smoking apparatus.")
+            .into(),
+        DoseDenial::NoFire => language
+            .text("불이 필요합니다.", "You need a source of fire!")
+            .into(),
+        DoseDenial::Smoking => language
+            .text("이미 피우고 있습니다.", "You're already smoking.")
+            .into(),
+    }
+}
+
+pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    match note {
+        DoseNote::TooMuch => tr(
+            "니코틴이 과해 속이 메스껍습니다.",
+            "Ugh, too much nicotine… you feel nasty.",
+        )
+        .into(),
+        DoseNote::Hollow => tr(
+            "갑자기 마음이 텅 빈 듯합니다.",
+            "You suddenly feel hollow inside.",
+        )
+        .into(),
+        DoseNote::Shakes => tr("몸이 걷잡을 수 없이 떨립니다.", "You shake uncontrollably.").into(),
+        DoseNote::Nausea => tr("속이 메스껍습니다…", "You feel nauseous…").into(),
+        DoseNote::Spasm => tr(
+            "근육이 경련해 쓰러집니다!",
+            "Your muscles spasm! You fall to the ground!",
+        )
+        .into(),
+        DoseNote::Blackout => tr("의식을 잃습니다!", "You black out!").into(),
+        DoseNote::Tired => tr("피곤합니다…", "You feel tired…").into(),
+        DoseNote::Sleepy => tr("졸립니다…", "You feel sleepy…").into(),
+        DoseNote::Dread => tr(
+            "불길한 예감이 듭니다.",
+            "You have a bad feeling about this.",
+        )
+        .into(),
+        DoseNote::Inhaler => tr(
+            "흡입기를 들이마셨습니다.",
+            "You take a puff from your inhaler.",
+        )
+        .into(),
+        DoseNote::FinishedSmoke(kind) => {
+            let name = world
+                .item_definition(kind)
+                .map_or(world.item_id(kind), |d| d.name.as_str());
+            language
+                .text(
+                    &format!("{name}: 다 피웠습니다."),
+                    &format!("You finish your {name}."),
+                )
+                .into()
+        }
     }
 }

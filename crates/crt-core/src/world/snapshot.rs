@@ -729,11 +729,13 @@ impl<'a> World<'a> {
             );
         }
         if let Some(needs) = &s.needs {
-            needs.validate_patient(
+            let overdose = self.is_drug_overdose(needs);
+            needs.validate_patient_with(
                 s.hp,
                 self.disease_progression_enabled(),
                 self.parasites_enabled(),
                 s.elapsed_moves,
+                overdose,
             )?;
             let initial_symptoms = self.needs().and_then(|n| n.effect_symptoms);
             ensure!(

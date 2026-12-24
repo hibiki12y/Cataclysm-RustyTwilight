@@ -1219,6 +1219,16 @@ impl View {
             if !faded.is_empty() {
                 return self.paint(AMBER, faded.trim_start());
             }
+            let notes = game
+                .world
+                .dose_notes()
+                .iter()
+                .map(|&note| needs::dose_note_words(self.language, &game.world, note))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !notes.is_empty() {
+                return self.paint(AMBER, fit_name(&notes, usize::from(cols)));
+            }
             if game.world.magic_enabled() {
                 return tr(
                     "@ 전술  @C 시체  0 변이·생체공학·주문",
@@ -1468,6 +1478,18 @@ impl View {
                 description = format!("{verb}  {name}");
                 &description
             }
+            Outcome::DoseRefused => {
+                if let Some((item, denial)) = game.world.last_dose_refusal() {
+                    description =
+                        needs::dose_denial_words(self.language, &game.world, item, denial);
+                    &description
+                } else {
+                    tr(
+                        "복용에 필요한 도구나 불이 없습니다.",
+                        "Cannot consume right now.",
+                    )
+                }
+            }
             Outcome::NotFood => tr("먹을 수 없는 물건입니다.", "You cannot consume that."),
             Outcome::TooFull => tr("배가 너무 부릅니다.", "Too full to eat or drink."),
             Outcome::Spoiled => tr("상해서 먹을 수 없습니다.", "Too spoiled to consume."),
@@ -1593,6 +1615,20 @@ impl View {
             | Outcome::Removed(_)
             | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
+        let notes = game
+            .world
+            .dose_notes()
+            .iter()
+            .map(|&note| needs::dose_note_words(self.language, &game.world, note))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let text = if notes.is_empty() {
+            text.to_owned()
+        } else if outcome == Outcome::Waited {
+            notes
+        } else {
+            format!("{text} {notes}")
+        };
         let symptoms = game.world.needs().and_then(|n| n.infestation);
         let (color, effect) = if symptoms.is_some_and(|p| p.last_vomit_turn > since) {
             (DANGER, tr("  구토", "  Vomited").to_owned())
@@ -1622,7 +1658,7 @@ impl View {
             time = format!(" {}s", seconds(cost));
         }
         let text = fit_name(
-            text,
+            &text,
             usize::from(cols)
                 .saturating_sub(1 + effects + wound.width() + guard.width() + time.width()),
         );

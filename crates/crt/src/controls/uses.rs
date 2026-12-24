@@ -510,6 +510,108 @@ mod tests {
         check_frames(&reload(&game), told);
     }
 
+    /// What: an ecig taken through the use panel and vodka drunk via `!`
+    /// render previews, messages and active drug timers cleanly in KO and EN
+    /// at both 56x21 and 80x24, and survive save/reload and replay.
+    #[test]
+    fn drugs_are_shown_used_saved_and_replayed() {
+        let start = || game(CampaignRules::default(), &["ecig", "vodka"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let ecig = row_of(&game, ids[0], "consume_drug");
+        let choose = |row: u64, action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(ecig, SELECT), &mut game);
+        check_frames(&game, |language| {
+            let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
+            vec![text("니코틴", "Nicotine"), text("각성", "Stim")]
+        });
+        send(&mut table, choose(ecig, '.'), &mut game);
+        assert_eq!(game.mission.world.needs().unwrap().stimulant, 1);
+        check_frames(&game, |language| {
+            vec![language.text("복용했습니다", "disposable vape").to_owned()]
+        });
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        let mut copy = reload(&game);
+        assert_same(&game, &copy, "after ecig");
+
+        // Drink vodka through the world action and inspect the needs screen.
+        let vodka = ids[1];
+        let vodka_kind = copy.mission.world.instance(vodka).unwrap().kind;
+        assert!(matches!(
+            copy.mission
+                .world
+                .apply(crt_core::Action::ConsumeAnyway(vodka)),
+            crt_core::Outcome::Consumed(_)
+        ));
+        assert!(copy
+            .mission
+            .world
+            .native_modifiers()
+            .any(|m| m.id == "drunk"));
+        copy.mission.last = Some((crt_core::Outcome::Consumed(vodka_kind), 250));
+        check_frames(&copy, |language| {
+            vec![language.text("취함", "Drunk").to_owned()]
+        });
+        let (mut replayed, _) = start();
+        replayed.replay(game.commands()).unwrap();
+        assert_same(&game, &replayed, "ecig replayed");
+    }
+
+    /// What: a cigarette that finishes while waiting and a refused cigarette
+    /// render their specific note/denial wording in KO and EN at 56x21 and
+    /// 80x24. Why: players must see `FinishedSmoke` on normal wait frames and
+    /// why `DoseRefused` failed. How: try consuming an unlit `cig` without a
+    /// lighter, then light it with a charged lighter, wait until it finishes,
+    /// and check both `Outcome::Waited` and `last = None` frames.
+    #[test]
+    fn drug_wait_notes_and_dose_refusal_are_shown() {
+        let (mut session, ids) = game(CampaignRules::default(), &["cig"]);
+        let cig = ids[0];
+        let refused = session.mission.world.apply(crt_core::Action::Consume(cig));
+        assert_eq!(refused, crt_core::Outcome::DoseRefused);
+        session.mission.last = Some((refused, 0));
+        check_frames(&session, |language| {
+            vec![language
+                .text("불이 필요합니다.", "You need a source of fire!")
+                .to_owned()]
+        });
+
+        let (mut game, ids) = game(CampaignRules::default(), &["lighter", "cig"]);
+        let lighter = ids[0];
+        let cig = ids[1];
+        game.mission.world.set_initial_charge(lighter, 10).unwrap();
+        assert!(matches!(
+            game.mission.world.apply(crt_core::Action::Consume(cig)),
+            crt_core::Outcome::Consumed(_)
+        ));
+        let (_, remaining) = game.mission.world.smoking().expect("smoking started");
+        let wait_moves = remaining * 100;
+        game.mission
+            .world
+            .advance_time(wait_moves.saturating_sub(100).try_into().unwrap())
+            .unwrap();
+        let waited = game.mission.world.apply(crt_core::Action::Wait);
+        assert_eq!(waited, crt_core::Outcome::Waited);
+        assert!(game.mission.world.smoking().is_none());
+        let finished = |language: Language| {
+            vec![language
+                .text("다 피웠습니다.", "You finish your")
+                .to_owned()]
+        };
+        game.mission.last = Some((crt_core::Outcome::Waited, 100));
+        check_frames(&game, finished);
+        game.mission.last = None;
+        check_frames(&game, finished);
+    }
+
     /// What: a part key on a remedy row treats that part, and the list, the
     /// news and the wound screen fit both sizes in both languages. Why: BN
     /// lets the player choose the body part. How: disinfect a hurt left arm

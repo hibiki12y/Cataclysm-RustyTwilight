@@ -68,12 +68,33 @@ const PLAYED: &[(&str, u16)] = &[
     ("corroding", gates::COMBAT_CONDITIONS),
     ("contacts", gates::SM_SENSES),
     ("glowy_led", gates::SM_BIONIC_SURVIVAL),
+    ("took_xanax", gates::SM_DRUGS),
+    ("took_prozac", gates::SM_DRUGS),
+    ("took_prozac_bad", gates::SM_DRUGS),
+    ("took_flumed", gates::SM_DRUGS),
+    ("took_antiasthmatic", gates::SM_DRUGS),
+    ("took_antinarcoleptic", gates::SM_DRUGS),
+    ("melatonin", gates::SM_DRUGS),
+    ("fungal_rage", gates::SM_DRUGS),
+    ("iodine", gates::SM_DRUGS),
+    ("lactaid", gates::SM_DRUGS),
+    ("pblue", gates::SM_DRUGS),
+    ("tummy_tablet", gates::SM_DRUGS),
+    ("cureall", gates::SM_DRUGS),
+    ("cureall_lesser", gates::SM_DRUGS),
+    ("potion_numbness", gates::SM_DRUGS),
+    ("potion_strength", gates::SM_DRUGS),
+    ("potion_speed", gates::SM_DRUGS),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.
 const RELIEF: &str = "pkill";
 /// BN derives this effect from the sleep debt each turn, in the same way.
 const DEBT: &str = "sleep_deprived";
+/// BN derives these three effects from the stimulant level each turn.
+const STIM: &str = "stim";
+const DEPRESSANTS: &str = "depressants";
+const STIM_OVERDOSE: &str = "stim_overdose";
 /// The wave in which play could first start the imported effects as well.
 const FIRST_DOSE: u16 = 2;
 const STATS: [&str; 5] = ["str_mod", "dex_mod", "per_mod", "int_mod", "speed_mod"];
@@ -258,12 +279,17 @@ impl ModifierRule {
             return Ok(());
         };
         let played = PLAYED.iter().find(|row| row.0 == id).map(|row| row.1);
+        let pseudo = matches!(id, RELIEF | DEBT | STIM | DEPRESSANTS | STIM_OVERDOSE);
         let known = id == RELIEF || IDS.contains(&id);
-        let played = played.or_else(|| (id == DEBT).then_some(crate::world::gates::SM_SLEEP));
+        let played = played
+            .or_else(|| (id == DEBT).then_some(gates::SM_SLEEP))
+            .or_else(|| {
+                matches!(id, STIM | DEPRESSANTS | STIM_OVERDOSE).then_some(gates::SM_DRUGS)
+            });
         let Some(wave) = played.or_else(|| known.then_some(FIRST_DOSE)) else {
             return Ok(());
         };
-        if raw["permanent"] == true && id != RELIEF && id != DEBT {
+        if raw["permanent"] == true && !pseudo {
             table.remove(id);
             return Ok(());
         }
@@ -278,8 +304,18 @@ impl ModifierRule {
         let after = raw["effects_on_remove"]
             .as_array()
             .and_then(|a| a.first())
-            .filter(|e| id == "adrenaline" && e["effect_type"] == "adrenaline_comedown")
-            .map(|e| seconds(&e["duration"]).map(|n| ("adrenaline_comedown".to_owned(), n)))
+            .filter(|e| {
+                id == "adrenaline" && e["effect_type"] == "adrenaline_comedown"
+                    || id == "fungal_rage" && e["effect_type"] == "shakes"
+            })
+            .map(|e| {
+                let next = if id == "adrenaline" {
+                    "adrenaline_comedown"
+                } else {
+                    "shakes"
+                };
+                seconds(&e["duration"]).map(|n| (next.to_owned(), n))
+            })
             .transpose()?;
         let has_symptoms = ["base_mods", "scaling_mods"].iter().any(|name| {
             raw[*name]
@@ -374,7 +410,9 @@ impl Catalog {
 
     /// The rule of any effect the survivor can have.
     pub(crate) fn effect_rule(&self, id: &str) -> Option<&ModifierRule> {
-        self.status.get(id).filter(|_| id != RELIEF && id != DEBT)
+        self.status
+            .get(id)
+            .filter(|_| !matches!(id, RELIEF | DEBT | STIM | DEPRESSANTS | STIM_OVERDOSE))
     }
 
     /// The penalties of sleep debt.
@@ -382,12 +420,17 @@ impl Catalog {
         self.status.get(DEBT).map(|rule| (DEBT, rule))
     }
 
+    /// A pseudo effect derived from a numeric body value (painkiller, stimulant).
+    pub(crate) fn pseudo_effect(&self, id: &str, value: u16) -> Option<(&str, &ModifierRule, u16)> {
+        let (key, rule) = self.status.get_key_value(id).filter(|_| value > 0)?;
+        let (_, level) = rule.dose(None, value.into(), 1);
+        Some((key.as_str(), rule, level))
+    }
+
     /// The effect of a painkiller value with its level, which numbs the
     /// survivor a little.
     pub(crate) fn relief(&self, painkiller: u16) -> Option<(&str, &ModifierRule, u16)> {
-        let rule = self.status.get(RELIEF).filter(|_| painkiller > 0)?;
-        let (_, level) = rule.dose(None, painkiller.into(), 1);
-        Some((RELIEF, rule, level))
+        self.pseudo_effect(RELIEF, painkiller)
     }
 }
 

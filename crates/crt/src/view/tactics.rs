@@ -80,6 +80,8 @@ impl Language {
             Cough => self.text("기침", "Cough"),
             Vomit => self.text("구토", "Vomiting"),
             Stamina => self.text("지구력", "Stamina"),
+            Stimulant => self.text("각성", "Stimulant"),
+            Radiation => self.text("방사능", "Radiation"),
         }
     }
 
