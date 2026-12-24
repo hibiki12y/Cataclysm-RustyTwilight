@@ -15,6 +15,20 @@ const TOWEL_BASE_MOVES: u32 = 50;
 const TOWEL_WET_SECONDS: u32 = 30 * 60;
 const BLOOD_DRAW_MOVES: u32 = MOVES_PER_TURN;
 const BLOOD_ID: &str = "blood";
+const ACID_ID: &str = "acid";
+/// 10 nutrition of BN in kilocalories.
+const OWN_BLOOD_KCAL: i32 = 87;
+const OWN_BLOOD_THIRST: i32 = 10;
+const OWN_BLOOD_PAIN: u16 = 3;
+
+/// What the kit drew.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BloodDraw {
+    pub from_corpse: bool,
+    pub acid: bool,
+    /// The body has no more.
+    pub drained: bool,
+}
 
 /// Outcome of using a towel (`src/iuse.cpp:5236`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -80,15 +94,9 @@ impl World<'_> {
         Ok(TowelOutcome::AlreadyDry)
     }
 
-    /// Draw blood from the survivor or a corpse on the survivor's square into
-    /// an empty accessible container (BN `iuse::blood_draw`). Returns the
-    /// number of blood charges placed into `container_id`.
-    pub fn draw_blood(
-        &mut self,
-        tool_id: u64,
-        container_id: u64,
-        from_corpse: bool,
-    ) -> Result<u16> {
+    /// Draw blood into the empty test tube of the kit: from the body on the
+    /// survivor's square, or else the survivor's own (BN `iuse::blood_draw`).
+    pub fn draw_blood(&mut self, tool_id: u64, from_corpse: bool) -> Result<BloodDraw> {
         ensure!(
             self.in_wave(gates::MISC_SURFACE_TOOLS),
             "surface tool rules are not active in this world"
@@ -102,40 +110,56 @@ impl World<'_> {
                 .is_some_and(|def| def.use_actions.contains("BLOOD_DRAW")),
             "item cannot be used to draw blood"
         );
-        let host = self
-            .instance(container_id)
-            .context("container not accessible")?;
         ensure!(
-            host.position.map_or(true, |pos| self.can_access_items(pos)),
-            "container is out of reach"
+            self.care_denial(tool_id, "BLOOD_DRAW").is_none(),
+            "the kit cannot be used now"
         );
-        ensure!(
-            self.item_definition(host.kind)
-                .is_some_and(|def| def.container.as_ref().is_some_and(|slot| slot.watertight)),
-            "container must be watertight"
-        );
-        ensure!(
-            self.contents(container_id).is_none(),
-            "container must be empty"
-        );
-        if from_corpse {
-            let here = self.player;
-            let has_corpse = self
-                .instances()
-                .any(|it| it.position == Some(here) && self.item_id(it.kind) == "corpse")
-                || self.corpses().any(|c| c.position == here);
-            ensure!(has_corpse, "no corpse on the survivor's square");
-        }
-        let blood = self
+        let mut next = self.clone();
+        let (item, report) = if from_corpse {
+            let slot = next
+                .bleedable_body()
+                .context("no body here with blood left")?;
+            let drawn = next.draw_body_blood(slot)?;
+            let report = BloodDraw {
+                from_corpse: true,
+                acid: drawn.acid,
+                drained: drawn.drained,
+            };
+            let item = if drawn.acid {
+                ACID_ID.to_owned()
+            } else {
+                drawn.item
+            };
+            (item, report)
+        } else {
+            // BN takes 10 nutrition, 10 thirst and 3 pain.
+            if let Some(needs) = &mut next.needs {
+                needs.charge_needs(OWN_BLOOD_KCAL, OWN_BLOOD_THIRST, 0);
+            }
+            if next.injuries.is_some() {
+                next.add_pain(OWN_BLOOD_PAIN);
+            }
+            let report = BloodDraw {
+                from_corpse: false,
+                acid: false,
+                drained: false,
+            };
+            (BLOOD_ID.to_owned(), report)
+        };
+        let blood = next
             .map
             .catalog()
-            .item_kind(BLOOD_ID)
+            .item_kind(&item)
             .context("missing blood item")?;
-        let amount = self.remaining_charges(container_id, blood);
-        ensure!(amount > 0, "container has no room for blood");
-        self.fill_empty_vessel(container_id, blood, amount)?;
-        self.advance_time(BLOOD_DRAW_MOVES)?;
-        Ok(amount)
+        next.fill_empty_vessel(tool_id, blood, 1)?;
+        next.work(next.elapsed_cost(BLOOD_DRAW_MOVES))?;
+        *self = next;
+        Ok(report)
+    }
+
+    /// Whether the kit can draw from a body here.
+    pub fn can_draw_corpse_blood(&self) -> bool {
+        self.bleedable_body().is_some()
     }
 }
 

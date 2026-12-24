@@ -2,6 +2,7 @@
 use crt_core::{
     CareReport, CarrierDenial, CarrierOutcome, CarrierReport, CombatToolOutcome, CombatToolReport,
     Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+    CAMERA_WIPE_SLOT,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
@@ -28,8 +29,10 @@ const LABELS: &[(&str, &str)] = &[
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
     ("Disarm bomb", "폭탄 해체"),
+    ("Draw blood", "피 뽑기"),
     ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),
+    ("Feed it to a person", "사람에게 먹이기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
     ("Heal", "치료"),
@@ -77,6 +80,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Unwrap badge", "배지 포장 뜯기"),
     ("Unzip", "지퍼 열기"),
     ("Use towel", "수건으로 닦기"),
+    ("Wipe storage", "저장 공간 지우기"),
     ("Wrap tighter", "더 단단히 감기"),
     ("Zip up", "지퍼 올리기"),
 ];
@@ -171,6 +175,10 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
         .iter()
         .find(|it| menu.row.is_some() && row(it) == menu.row)
         .or(uses.first());
+    let own = chosen.is_some_and(|it| it.action.action == "BLOOD_DRAW" && it.denial.is_none());
+    if own && world.can_draw_corpse_blood() {
+        list.action('o', tr("내 피", "Own blood"));
+    }
     if let Some(it) = chosen.filter(|it| it.denial.is_none()) {
         let parts = world.remedy_parts(&it.action.rule);
         for (key, part) in treatment_choices() {
@@ -219,7 +227,26 @@ fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
 /// What a use with a call of its own would do.
 fn care_preview(language: Language, world: &World, it: &ItemUse) -> Option<String> {
     let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+    if it.slot >= CAMERA_WIPE_SLOT {
+        let photos = world.camera_photos(it.item).len();
+        return Some(tr(
+            &format!("사진 {photos}장을 지웁니다."),
+            &format!("Erase {photos} photographs."),
+        ));
+    }
     Some(match it.action.action.as_str() {
+        "BLOOD_DRAW" if world.can_draw_corpse_blood() => tr(
+            "여기 시체에서 뽑습니다. O는 내 피.",
+            "Draw from the corpse here. O: own blood.",
+        ),
+        "BLOOD_DRAW" => tr(
+            "자신의 피를 뽑습니다. 갈증과 통증.",
+            "Draw your own blood: thirst and pain.",
+        ),
+        "PETFOOD" => tr(
+            "정말 사람에게 먹입니까? 옆 사람을 고르세요.",
+            "Really feed a person? Choose who.",
+        ),
         "TOWEL" => tr("몸을 닦거나 말립니다.", "Wipe or dry yourself."),
         "DIVE_TANK" if world.tool_running(it.item) => tr("끄고 뗍니다.", "Turn it off."),
         "DIVE_TANK" => tr(
@@ -520,6 +547,10 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::TooWet => (
             format!("{item}: 너무 젖어 더 닦을 수 없습니다."),
             format!("That {item} is too wet to soak up any more liquid!"),
+        ),
+        UseDenial::Full => (
+            format!("{item}이(가) 가득 차 있습니다!"),
+            format!("That {item} is full!"),
         ),
         UseDenial::NotWielded => (
             "먼저 손에 들어야 합니다.".to_owned(),

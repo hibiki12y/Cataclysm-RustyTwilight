@@ -16,7 +16,8 @@ mod instruments;
 mod media;
 mod packages;
 mod personal;
-pub use personal::TowelOutcome;
+pub use care::CAMERA_WIPE_SLOT;
+pub use personal::{BloodDraw, TowelOutcome};
 mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
 pub use surface::TileMark;
@@ -299,6 +300,16 @@ const RULES: &[Rule] = &[
         wave: gates::SM_DIVING,
         label: "Breathe from it",
     },
+    Rule {
+        action: "BLOOD_DRAW",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Draw blood",
+    },
+    Rule {
+        action: "PETFOOD",
+        wave: gates::PET_HABITS,
+        label: "Feed it to a person",
+    },
 ];
 
 /// One line of the use menu.
@@ -326,6 +337,8 @@ pub enum UseDenial {
     NotWielded,
     /// A towel that is wet or soiled.
     TooWet,
+    /// The test tube of a blood draw kit holds something.
+    Full,
     /// The item holds fewer charges than one use of it takes.
     NeedsCharges(u32),
     /// Too few charges for this action.
@@ -557,11 +570,17 @@ impl<'a> World<'a> {
                 let liquid = batch.contents.map(|c| c.kind);
                 let liquid = liquid.into_iter().flat_map(move |kind| {
                     let uses = self.uses_of(kind).into_iter().flatten().enumerate();
-                    uses.filter(|(_, (_, a))| matches!(a.rule, UseRule::Heal(_)))
-                        .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
+                    uses.filter(|(_, (_, a))| {
+                        matches!(a.rule, UseRule::Heal(_)) || a.action == "PETFOOD"
+                    })
+                    .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
                 });
                 own.chain(liquid).filter_map(move |(kind, slot, action)| {
                     let rule = self.use_rule(action)?;
+                    // Pet food is only offered to a person who is there.
+                    if action.action == "PETFOOD" && !self.resident_beside() {
+                        return None;
+                    }
                     let denial = if is_remedy(action) {
                         self.remedy_denial(item, kind, action).err()
                     } else if action.action == carriers::CAPTURE {
@@ -603,6 +622,7 @@ impl<'a> World<'a> {
                 })
             })
             .collect();
+        uses.extend(self.camera_wipe_rows());
         for (slot, (kind, action)) in self.remedy_implants().into_iter().enumerate() {
             let Some(rule) = self.use_rule(action) else {
                 continue;

@@ -684,3 +684,28 @@ fn a_dressed_or_skinned_body_never_rises() {
     assert!(cut("field_dress", 0, 4, true), "no bad dressing");
     assert!(cut("skin_body", 0, 8, false), "no skinning");
 }
+
+/// The blood draw kit draws from the body under the survivor, as BN: the test
+/// tube gets the blood of the species, and a species without a blood entry
+/// gives nothing. The survivor kills a creature, steps onto it and draws.
+#[test]
+fn the_blood_draw_kit_draws_from_the_body_on_the_square() {
+    for (species, has_blood) in [("mon_deer", true), ("mon_ant", false)] {
+        let (mut w, _) = with_body(&PLAIN, &["vacutainer"], species);
+        let kit = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "vacutainer")
+            .unwrap()
+            .id;
+        assert!(!w.can_draw_corpse_blood(), "one square away");
+        w.apply(Action::Step(Direction::East));
+        assert_eq!(w.can_draw_corpse_blood(), has_blood, "{species}");
+        if has_blood {
+            assert!(w.draw_blood(kit, true).unwrap().from_corpse);
+            let contents = w.contents(kit).unwrap();
+            assert_eq!(w.item_id(contents.kind), "animal_blood");
+        } else {
+            assert!(w.draw_blood(kit, true).is_err());
+        }
+    }
+}

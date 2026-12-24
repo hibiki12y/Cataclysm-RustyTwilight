@@ -187,30 +187,25 @@ fn towel_cleans_slimed_converts_and_restores() {
     );
 }
 
-/// BLOOD_DRAW fills an empty reachable container with blood from the survivor
-/// and refuses a non-empty container.
+/// BLOOD_DRAW fills the test tube of the kit with the survivor's own blood, as
+/// BN does without a body, at the cost of thirst, and refuses a full tube.
 #[test]
-fn blood_draw_fills_empty_container_and_refuses_full_one() {
+fn blood_draw_fills_the_kit_and_refuses_a_full_one() {
     let mut w = world(Some(Wave::CURRENT));
-    import_items(
-        &mut w,
-        json!([{"typeid": "vacutainer"}, {"typeid": "bottle_plastic"}]),
-    );
+    import_items(&mut w, json!([{"typeid": "vacutainer"}]));
     let kit = item_id_by_name(&w, "vacutainer");
-    let bottle = item_id_by_name(&w, "bottle_plastic");
-    let backpack = item_id_by_name(&w, "backpack");
+    let thirst = w.needs().unwrap().thirst;
 
-    // Non-watertight container is refused.
-    assert!(w.draw_blood(kit, backpack, false).is_err());
-
-    let amount = w.draw_blood(kit, bottle, false).unwrap();
-    assert!(amount > 0);
-    let contents = w.contents(bottle).unwrap();
+    assert!(!w.can_draw_corpse_blood());
+    assert!(w.draw_blood(kit, true).is_err(), "no body here");
+    let drawn = w.draw_blood(kit, false).unwrap();
+    assert!(!drawn.from_corpse);
+    let contents = w.contents(kit).unwrap();
     assert_eq!(w.item_id(contents.kind), "blood");
-    assert_eq!(contents.charges, amount);
+    assert_eq!(contents.charges, 1);
+    assert!(w.needs().unwrap().thirst >= thirst + 10);
 
-    // Non-empty container is refused.
-    assert!(w.draw_blood(kit, bottle, false).is_err());
+    assert!(w.draw_blood(kit, false).is_err(), "full");
 }
 
 /// LADDER places `f_ladder` on an empty adjacent square, consumes the ladder

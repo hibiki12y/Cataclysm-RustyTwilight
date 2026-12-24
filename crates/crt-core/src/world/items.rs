@@ -86,9 +86,10 @@ pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub(in crate::world) use uses::SurfaceMarks;
+pub use uses::CAMERA_WIPE_SLOT;
 pub use uses::{
-    HeatReport, Heater, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport, HEAT_MOVES,
-    THAW_MOVES,
+    BloodDraw, HeatReport, Heater, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport,
+    HEAT_MOVES, THAW_MOVES,
 };
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
@@ -1029,10 +1030,6 @@ impl World<'_> {
             self.items.portions.remove(&id);
             self.items.native.remove(id);
         }
-    }
-
-    pub(super) fn raw_pack_charges(&self, id: u64) -> Option<u16> {
-        self.items.portions.get(&id).copied()
     }
 
     pub(super) fn set_pack_charges(&mut self, id: u64, charges: u16) {

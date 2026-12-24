@@ -1,15 +1,24 @@
 //! The uses of the use menu that run through their own calls: the towel, the
-//! regulator of a diving tank and the oxygen bottle. The words are BN's.
+//! regulator of a diving tank, the oxygen bottle, the blood draw kit, a
+//! camera's storage and pet food for a person. The words are BN's.
 
 use anyhow::{anyhow, Result};
-use crt_core::{Item, OxygenEffect, TowelOutcome, World};
+use crt_core::{
+    BloodDraw, Direction, Item, OxygenEffect, Point, ResidentFeedingOutcome, TowelOutcome, World,
+};
 
-use super::{panels::Step, Session};
+use super::{
+    panels::{Deed, Step},
+    Session,
+};
 use crate::{messages::Message, view::marks::Tone};
 
 /// Whether `choose` takes the action.
 pub(super) fn handles(action: &str) -> bool {
-    matches!(action, "TOWEL" | "DIVE_TANK" | "OXYGEN_BOTTLE")
+    matches!(
+        action,
+        "TOWEL" | "DIVE_TANK" | "OXYGEN_BOTTLE" | "BLOOD_DRAW" | "PETFOOD"
+    )
 }
 
 fn name(world: &World, kind: Item) -> String {
@@ -17,7 +26,102 @@ fn name(world: &World, kind: Item) -> String {
     def.map_or(world.item_id(kind), |def| &def.name).to_owned()
 }
 
-pub(super) fn choose(game: &mut Session, item: u64, action: &str) -> Result<Step> {
+/// The key that draws one's own blood although a body lies here.
+pub(crate) const OWN_BLOOD: char = 'o';
+
+/// Erase the photographs of a camera.
+pub(super) fn wipe(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    if *deed != Deed::Act('.') {
+        return Err(anyhow!("no such action"));
+    }
+    game.mission.world.wipe_camera_photos(item)?;
+    game.tell(Message::new(
+        Tone::Good,
+        "카메라 저장 공간을 지웠습니다.",
+        "You have successfully wiped the camera's storage.",
+    ));
+    Ok(Step::Changed)
+}
+
+/// Pet food for a person: first the square, as BN's choice of a target.
+fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at: Point = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            return Ok(Step::Square {
+                from: world.player(),
+            })
+        }
+        _ => return Err(anyhow!("no such action")),
+    };
+    let player = world.player();
+    let dir = Direction::ALL
+        .into_iter()
+        .find(|&d| player.neighbor(d) == Some(at))
+        .ok_or_else(|| anyhow!("choose an adjacent square"))?;
+    let kind = world.instance(item).map(|it| it.kind);
+    let kind = world.contents(item).map(|c| c.kind).or(kind);
+    let food = kind.map_or_else(String::new, |kind| name(world, kind));
+    let person = world
+        .npc_at(at)
+        .map_or_else(String::new, |n| n.name.clone());
+    // The choice of the square is the answer to BN's question.
+    let message = match world.offer_resident_pet_food(dir, item, true)? {
+        ResidentFeedingOutcome::Tolerated => Message::new(
+            Tone::Plain,
+            &format!("{person}의 입에 {food}을(를) 넣었습니다. \"다시는 주지 마.\""),
+            &format!(
+                "You put your {food} into {person}'s mouth!  \"Okay, but please, don't give me this again...\""
+            ),
+        ),
+        ResidentFeedingOutcome::Angered => Message::new(
+            Tone::Warn,
+            &format!("{person}이(가) {food}을(를) 손에서 쳐냈습니다!"),
+            &format!("{person} knocks the {food} out from your hand!"),
+        ),
+        ResidentFeedingOutcome::Declined => return Err(anyhow!("nothing was offered")),
+    };
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
+fn blood(drawn: BloodDraw) -> Message {
+    let (tone, ko, en) = match drawn {
+        BloodDraw { acid: true, .. } => (
+            Tone::Warn,
+            "산성 피를 뽑았습니다.",
+            "You drew acidic blood from the corpse…",
+        ),
+        BloodDraw { drained: true, .. } => (
+            Tone::Good,
+            "시체의 마지막 피를 뽑았습니다.",
+            "You drained the last dregs of blood from the corpse…",
+        ),
+        BloodDraw {
+            from_corpse: true, ..
+        } => (
+            Tone::Good,
+            "시체에서 피를 뽑았습니다.",
+            "You drew blood from the corpse…",
+        ),
+        _ => (
+            Tone::Warn,
+            "자신의 피를 뽑았습니다.",
+            "You drew your own blood…",
+        ),
+    };
+    Message::new(tone, ko, en)
+}
+
+pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -> Result<Step> {
+    if action == "PETFOOD" {
+        return feed(game, item, deed);
+    }
+    let own = action == "BLOOD_DRAW" && *deed == Deed::Act(OWN_BLOOD);
+    if *deed != Deed::Act('.') && !own {
+        return Err(anyhow!("no such action"));
+    }
     let world = &mut game.mission.world;
     let kind = world.instance(item).map(|it| it.kind);
     let item_name = kind.map_or_else(String::new, |kind| name(world, kind));
@@ -46,6 +150,10 @@ pub(super) fn choose(game: &mut Session, item: u64, action: &str) -> Result<Step
                 .use_oxygen_bottle(item)
                 .map_err(|_| anyhow!("the bottle cannot be used now"))?;
             breath(effect, &item_name)
+        }
+        "BLOOD_DRAW" => {
+            let corpse = !own && world.can_draw_corpse_blood();
+            blood(world.draw_blood(item, corpse)?)
         }
         _ => return Err(anyhow!("no such action")),
     };
@@ -251,5 +359,120 @@ pub(crate) mod tests {
         let (mut game, _) = game(&["towel_wet"]);
         game.open_panel(PANEL.id).unwrap();
         check_frames(&game, ["너무 젖어", "too wet to soak up"]);
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::tests::{check_frames, game, pick, reload, row_of, said};
+    use super::*;
+    use crate::{
+        client::tests::{assert_same, Table},
+        controls::{panels::Deed, uses::PANEL},
+    };
+    use crt_core::{Direction, CAMERA_WIPE_SLOT};
+
+    /// Without a body the kit draws the survivor's own blood into its tube,
+    /// and a full tube says so. The history replays to the same game.
+    #[test]
+    fn the_kit_draws_blood_from_the_menu() {
+        let (mut game, ids) = game(&["vacutainer"]);
+        game.open_panel(PANEL.id).unwrap();
+        check_frames(&game, ["자신의 피를 뽑습니다", "Draw your own blood"]);
+        game.cancel();
+        let mut table = Table::new(&game);
+        let row = row_of(&game, ids[0], "BLOOD_DRAW");
+        pick(&mut table, row, &mut game);
+        said(&game, "You drew your own blood");
+        assert!(game.mission.world.contents(ids[0]).is_some());
+        let game_again = reload(&game);
+        assert_same(&game, &game_again, "saved");
+        game.cancel();
+        game.open_panel(PANEL.id).unwrap();
+        check_frames(&game, ["가득 차 있습니다", "is full!"]);
+        game.cancel();
+        let (mut again, _) = self::game(&["vacutainer"]);
+        again.replay(&game.commands).unwrap();
+        again.cancel();
+        assert_same(&again, &game, &game.commands);
+    }
+
+    /// A camera that holds photographs has a row that erases them.
+    #[test]
+    fn a_camera_with_photos_can_be_wiped() {
+        // A camera takes its power from a carried cell.
+        let loaded = || {
+            let (mut game, ids) = game(&["camera", "light_battery_cell"]);
+            game.mission.world.set_initial_charge(ids[1], 50).unwrap();
+            (game, ids)
+        };
+        let (mut game, ids) = loaded();
+        let camera = ids[0];
+        let wipes = |game: &Session| {
+            let uses = game.mission.world.item_uses();
+            uses.iter()
+                .find(|it| it.slot >= CAMERA_WIPE_SLOT)
+                .map(|it| crate::controls::uses::row(it).unwrap())
+        };
+        assert!(wipes(&game).is_none(), "no photographs yet");
+        let mut table = Table::new(&game);
+        pick(&mut table, row_of(&game, camera, "CAMERA"), &mut game);
+        assert!(!game.mission.world.camera_photos(camera).is_empty());
+        let row = wipes(&game).expect("a row");
+        game.cancel();
+        game.open_panel(PANEL.id).unwrap();
+        check_frames(&game, ["저장 공간 지우기", "Wipe storage"]);
+        game.cancel();
+        let mut table = Table::new(&game);
+        pick(&mut table, row, &mut game);
+        assert!(game.mission.world.camera_photos(camera).is_empty());
+        said(&game, "You have successfully wiped the camera's storage.");
+        let (mut again, _) = loaded();
+        again.replay(&game.commands).unwrap();
+        game.cancel();
+        again.cancel();
+        assert_same(&again, &game, &game.commands);
+    }
+
+    /// Pet food is offered only when a person stands beside the survivor. The
+    /// menu asks for the square, the food is used up and the history replays
+    /// to the same game.
+    #[test]
+    fn pet_food_is_put_into_a_persons_mouth() {
+        let offered = |game: &Session, item: u64| {
+            let uses = game.mission.world.item_uses();
+            uses.iter()
+                .any(|it| it.item == item && it.action.action == "PETFOOD")
+        };
+        // The campaign starts beside a scavenger. Two steps west leave them.
+        let (mut away, ids) = game(&["dogfood"]);
+        assert!(offered(&away, ids[0]));
+        for _ in 0..2 {
+            away.mission
+                .world
+                .apply(crt_core::Action::Step(Direction::West));
+        }
+        assert!(!offered(&away, ids[0]), "nobody there");
+        let (mut game, ids) = game(&["dogfood"]);
+        let food = ids[0];
+        let at = game
+            .mission
+            .world
+            .npcs()
+            .next()
+            .expect("a resident")
+            .position;
+        let row = row_of(&game, food, "PETFOOD");
+        game.open_panel(PANEL.id).unwrap();
+        check_frames(&game, ["정말 사람에게", "Really feed a person?"]);
+        game.choose(PANEL.id, row, Deed::Act('.')).unwrap();
+        game.choose(PANEL.id, row, Deed::Square(at)).unwrap();
+        assert!(game.mission.world.instance(food).is_none());
+        let history = game.commands.clone();
+        let (mut again, _) = self::game(&["dogfood"]);
+        again.replay(&history).unwrap();
+        game.cancel();
+        again.cancel();
+        assert_same(&again, &game, &history);
     }
 }
