@@ -100,6 +100,8 @@ impl Bionics {
             ensure!(
                 (test_module(b)
                     || senses::supported_in_wave(&b.id, wave)
+                    || (id == "bio_ups"
+                        && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -145,6 +147,8 @@ impl Bionics {
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
                     || senses::switch_in_wave(&b.id, wave)
+                    || (id == "bio_ups"
+                        && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -320,6 +324,27 @@ impl<'a> World<'a> {
     pub fn bionic_power_j(&self) -> u64 {
         self.bionics.as_ref().map_or(0, |s| s.power)
     }
+    /// Drain up to `max_kj` kilojoules of bionic power (in whole kJ), returning
+    /// the kilojoules drained.
+    pub(in crate::world) fn drain_bionic_power_kj(&mut self, max_kj: u64) -> u64 {
+        let Some(b) = &mut self.bionics else {
+            return 0;
+        };
+        let bio_kj = (b.power / 1000).min(max_kj);
+        b.power -= bio_kj * 1000;
+        bio_kj
+    }
+    /// Add up to `gain_j` joules of bionic power, capped at capacity, returning
+    /// the joules actually stored.
+    pub(in crate::world) fn add_bionic_power_j(&mut self, gain_j: u64) -> u64 {
+        let Some(b) = &mut self.bionics else {
+            return 0;
+        };
+        let room = b.capacity.saturating_sub(b.power);
+        let added = gain_j.min(room);
+        b.power += added;
+        added
+    }
     #[cfg(feature = "lua")]
     pub(super) fn apply_lua_charge(&mut self, power: u64) {
         if let Some(b) = &mut self.bionics {
@@ -368,6 +393,9 @@ impl<'a> World<'a> {
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
             || (self.sense_implants() && senses::is_switch(&b.id))
+            || (b.id == "bio_ups"
+                && self.bionics_enabled()
+                && self.in_wave(crate::world::gates::ITEMS_UPS))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {

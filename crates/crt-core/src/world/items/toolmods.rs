@@ -82,10 +82,9 @@ impl<'a> World<'a> {
             .map_or(&[], |state| state.toolmods.as_slice())
     }
 
-    /// Whether a UPS can power a tool. `items-ups` turns this into its gate:
-    /// until then a UPS mod must not take the magazines of a tool away.
+    /// Whether a UPS can power a tool, gated on `gates::ITEMS_UPS`.
     fn tool_ups_enabled(&self) -> bool {
-        false
+        self.in_wave(gates::ITEMS_UPS)
     }
 
     /// The magazines and the reservoir of a tool type with these mods. An
