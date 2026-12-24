@@ -2,6 +2,7 @@
 
 import json
 
+from native_cases.item_vars import rows
 from native_shared.common import check
 
 GFX = True
@@ -11,8 +12,8 @@ STAGES = ("kept", "disassembled")
 
 
 def _checkpoint_items(stage):
-    data = json.loads(stage.slot.read_text("utf-8"))
-    return data.get("world", {}).get("items", [])
+    world = json.loads(stage.slot.read_bytes())["game"]["state"]["world"]
+    return list(rows(world))
 
 
 def verify(stage):
@@ -21,7 +22,7 @@ def verify(stage):
     if stage.name == "kept":
         by_id = {}
         for row in items:
-            by_id.setdefault(row.get("item"), []).append(row)
+            by_id.setdefault(row.get("kind"), []).append(row)
         # Verify sheet components, burnt jeans, knife bonuses/techniques,
         # gun bonuses, radio frequency, rad_badge irradiation and rock light.
         sheet = [r for r in by_id.get("sheet", []) if r.get("native", {}).get("components")]
@@ -55,5 +56,5 @@ def verify(stage):
         ]
         check(glow, "kept: missing rock light=300")
     elif stage.name == "disassembled":
-        kinds = {row.get("item") for row in items}
+        kinds = {row.get("kind") for row in items}
         check("rag" in kinds and "felt_patch" in kinds, f"disassembled: missing parts in {kinds}")
