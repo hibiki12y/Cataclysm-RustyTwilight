@@ -1,6 +1,6 @@
 mod achievements;
 mod body;
-mod campaign;
+pub(crate) mod campaign;
 mod combat;
 pub(crate) mod community;
 pub(crate) use community::deals;
@@ -344,6 +344,10 @@ pub struct Session<'a> {
     export_dir: Option<std::path::PathBuf>,
     /// Active UI language for client-side exports. Never saved.
     export_language: crate::view::Language,
+    /// Player-written overmap notes saved in the checkpoint when non-empty.
+    pub(crate) map_notes: crate::map_notes::MapNotes,
+    /// Active multi-region overmap auto-travel route.
+    pub(crate) overmap_route: Option<campaign::route::OvermapRoute>,
 }
 
 impl<'a> Session<'a> {
@@ -386,6 +390,8 @@ impl<'a> Session<'a> {
             legacy_pickup: None,
             export_dir: None,
             export_language: crate::view::Language::Ko,
+            map_notes: Default::default(),
+            overmap_route: None,
         };
         // A save can hold an attempt to sleep that still waits for an answer.
         if session.mission.world.sleep_question() {

@@ -14,6 +14,71 @@ pub(crate) struct Walk {
     pub due: Option<Instant>,
 }
 
+/// Shared single-step safety check used by both local click-to-walk and
+/// multi-region overmap auto-travel.
+pub(crate) fn step_safe(
+    game: &Session,
+    direction: Direction,
+    pos: Point,
+) -> Option<crate::controls::campaign::route::RouteStop> {
+    use crate::controls::campaign::route::RouteStop;
+    let world = &game.mission.world;
+    if game.mode != Mode::Move {
+        return Some(RouteStop::NotMoveMode);
+    }
+    if game.mission.phase.finished() {
+        return Some(RouteStop::Finished);
+    }
+    if world.boarded_vehicle().is_some() {
+        return Some(RouteStop::InVehicle);
+    }
+    if world.webbed() > 0 || world.mount_webbed() > 0 || world.grabbed() {
+        return Some(RouteStop::Restrained);
+    }
+    if world.player().neighbor(direction) != Some(pos) {
+        return Some(RouteStop::Blocked);
+    }
+    if world.senses_enabled() && !world.can_see(pos) {
+        return Some(RouteStop::Unseen);
+    }
+    if world.trap_on_the_way(pos) {
+        return Some(RouteStop::Trap);
+    }
+    if world.harmful_field(pos) {
+        return Some(RouteStop::Hazard);
+    }
+    if world.radiation_at(pos).is_some_and(|n| n > 0) {
+        return Some(RouteStop::Radiation);
+    }
+    let cell = world.map().at(pos)?;
+    if cell.terrain.flags.contains("DEEP_WATER") {
+        return Some(RouteStop::DeepWater);
+    }
+    if world.npc_at(pos).is_some() {
+        return Some(RouteStop::Npc);
+    }
+    // A vehicle square stops the walk only if it can be neither entered nor opened.
+    if world.vehicle_at(pos).is_some()
+        && world.walk_cost(world.player(), pos).is_none()
+        && world.vehicle_door(pos) != Some(false)
+    {
+        return Some(RouteStop::VehicleBlocked);
+    }
+    if world.monsters().iter().any(|m| {
+        m.position != world.player()
+            && (m
+                .position
+                .x
+                .abs_diff(pos.x)
+                .max(m.position.y.abs_diff(pos.y))
+                <= 1)
+            && (!world.senses_enabled() || world.can_see_monster(m))
+    }) {
+        return Some(RouteStop::Enemy);
+    }
+    None
+}
+
 impl Walk {
     pub fn plan(game: &Session, target: Point) -> Option<Self> {
         let world = &game.mission.world;
@@ -47,36 +112,7 @@ impl Walk {
 
     pub fn next(&self, game: &Session) -> Option<char> {
         let &(direction, pos) = self.steps.front()?;
-        let world = &game.mission.world;
-        if game.mode != Mode::Move
-            || game.mission.phase.finished()
-            || world.boarded_vehicle().is_some()
-            || world.webbed() > 0
-            || world.mount_webbed() > 0
-            || world.grabbed()
-            || world.player().neighbor(direction) != Some(pos)
-            || world.senses_enabled() && !world.can_see(pos)
-            || world.trap_on_the_way(pos)
-            || world.harmful_field(pos)
-            || world.radiation_at(pos).is_some_and(|n| n > 0)
-            || world.map().at(pos)?.terrain.flags.contains("DEEP_WATER")
-            || world.npc_at(pos).is_some()
-            // A vehicle square stops the walk only if it can be neither
-            // entered nor opened.
-            || world.vehicle_at(pos).is_some()
-                && world.walk_cost(world.player(), pos).is_none()
-                && world.vehicle_door(pos) != Some(false)
-            || world.monsters().iter().any(|m| {
-                m.position != world.player()
-                    && (m
-                        .position
-                        .x
-                        .abs_diff(pos.x)
-                        .max(m.position.y.abs_diff(pos.y))
-                        <= 1)
-                    && (!world.senses_enabled() || world.can_see_monster(m))
-            })
-        {
+        if step_safe(game, direction, pos).is_some() {
             return None;
         }
         Some(step_key(direction))
