@@ -4,6 +4,7 @@
 mod deconstruct;
 pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 mod levels;
+pub use levels::{StairKind, StairReport};
 mod ramps;
 mod special;
 mod support;
