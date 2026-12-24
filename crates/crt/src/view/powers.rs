@@ -175,6 +175,10 @@ impl View {
                 format!("{} {}", tr("투여 후 변이 수", "Traits after dose"), r.units)
             }
             Doses => format!("{} {}", tr("섭취 후 변이 수", "Traits after dose"), r.units),
+            Implants if r.units == 2 => tr("혈액 정화 완료", "Blood filtered").into(),
+            Implants if r.units == 3 => {
+                format!("{} +{}", tr("깨끗한 물", "Clean water"), r.hits)
+            }
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
             Install | Remove if game.world.surgery_enabled() => {
@@ -894,7 +898,9 @@ impl View {
             }
             Implants => {
                 for (i, (b, n)) in w.installed_bionics().enumerate() {
-                    let state = if !w.bionic_switchable(b) {
+                    let state = if w.bionic_runs(b) {
+                        tr("1회", "Once")
+                    } else if !w.bionic_switchable(b) {
                         tr("상시", "Passive")
                     } else if w.bionic_active(&b.id) {
                         tr("켬", "On")
@@ -979,6 +985,13 @@ impl View {
                             tr("수술대 필요", "No Autodoc")
                         }
                     ));
+                    if !p.cancels.is_empty() {
+                        details.push(format!(
+                            "{}: {}",
+                            tr("제거되는 변이", "Removes traits"),
+                            p.cancels.join(", ")
+                        ));
+                    }
                     if let Some(id) = p.assistant {
                         details.push(format!("{} #{id}", tr("수술 보조자", "Surgical assistant")));
                     }

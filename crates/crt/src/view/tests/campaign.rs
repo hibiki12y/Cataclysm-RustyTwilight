@@ -4,6 +4,7 @@ mod blast;
 mod character;
 mod community;
 mod crafting;
+mod diet;
 mod flames;
 mod homestead;
 mod item_names;
@@ -466,6 +467,7 @@ fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
         Session::new(
             Start {
                 campaign: true,
+                campaign_rules: CampaignRules::pinned(),
                 wandering_hordes: true,
                 seed: Some(42),
                 survivor: Some(Survivor::new(data)),

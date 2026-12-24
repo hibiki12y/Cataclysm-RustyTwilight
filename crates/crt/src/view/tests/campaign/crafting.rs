@@ -1455,3 +1455,185 @@ fn a_broken_halberd_names_its_parts() {
         assert!(screen.contains(&line), "{line}\n{screen}");
     });
 }
+
+/// A report can name what a tool of furniture paid. The save keeps it and the
+/// reason of the stop, and a load refuses a payment that no craft writes, and
+/// any such payment in a campaign of an earlier release.
+#[test]
+fn a_report_keeps_what_furniture_paid() {
+    let (data, maps) = populated_catalog();
+    for (mut game, new) in [(shelter(), true), (earlier(), false)] {
+        game.replay("+/pointy_stick.*13.").unwrap();
+        assert!(game.mission.world.current_craft().is_some());
+        let at = serde_json::to_value(game.mission.world.player()).unwrap();
+        let before = encode(&game);
+        let load = |tool: &str, kj: u32| {
+            let mut file: serde_json::Value = serde_json::from_slice(&before).unwrap();
+            let report = &mut file["game"]["state"]["craft_report"];
+            report["consumption"]["fixtures"] =
+                serde_json::json!([{"at": at, "tool": tool, "kj": kj}]);
+            report["outcome"] = serde_json::json!({"stop": "charges"});
+            let bytes = crate::checkpoint::signed(file).unwrap();
+            crate::checkpoint::decode_with_maps(&bytes, data, maps)
+        };
+        let loaded = load("fake_gridwelder", 5);
+        assert_eq!(loaded.is_ok(), new, "{:?}", loaded.err());
+        assert!(load("fake_gridwelder", 0).is_err());
+        assert!(load("rock", 5).is_err());
+        if let Ok(copy) = load("fake_gridwelder", 5) {
+            let report = copy.mission.craft_report().unwrap();
+            assert_eq!(report.consumption.fixtures[0].kj, 5);
+            assert_eq!(
+                report.outcome.as_ref().and_then(|o| o.stop),
+                Some(crt_core::crafting::CraftStop::Charges)
+            );
+            assert_eq!(encode(&copy), encode(&reload(&copy)));
+        }
+    }
+}
+
+/// Fifteen pieces of meat need more heat than the shelter has, but not more
+/// than a twentieth of it at the start. The preview says that the charges are
+/// paid in parts, on both screen sizes and in both languages.
+#[test]
+fn the_preview_says_that_charges_are_paid_in_parts() {
+    let mut game = shelter();
+    game.replay("^,56b").unwrap();
+    let world = &mut game.mission.world;
+    let shelf = world.instance(19).unwrap().position.unwrap();
+    world.place_item_by_id(shelf, "meat", 15).unwrap();
+    game.replay("+/meat_cooked.*15").unwrap();
+    screens(&game, |lang, screen| {
+        let line = lang.text("충전량을 5%마다 나눠 씀", "Charges paid per 5%");
+        assert!(screen.contains(line), "{screen}");
+    });
+}
+
+/// An import with this weapon in the hands and these things in the bag, set up
+/// so that a checkpoint of it can be loaded.
+fn dusty_session(weapon: serde_json::Value, inv: serde_json::Value) -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],"inv":inv,"weapon":weapon}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut mission = start.prepare(data, Some(maps)).unwrap();
+    let setup = crate::compat::Options::default()
+        .setup(data, None, Some(save.clone()))
+        .unwrap();
+    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+    mission.activate_start().unwrap();
+    Session::new(mission)
+}
+
+fn load_again(session: &Session<'_>) -> anyhow::Result<Session<'static>> {
+    let (data, maps) = populated_catalog();
+    let bytes = crate::checkpoint::encode(data, session)?;
+    crate::checkpoint::decode_with_maps(&bytes, data, maps)
+}
+
+fn carried_id(session: &Session<'_>, name: &str) -> u64 {
+    let data = &populated_catalog().0;
+    let kind = data.item_kind(name).unwrap();
+    let mut items = session.mission.world.instances();
+    items.find(|it| it.kind == kind).unwrap().id
+}
+
+fn dust_word(lang: Language) -> &'static str {
+    lang.text("  먼지", "  Dusty")
+}
+
+/// BN's "Dusty" from a save shows in the gun list, the fitted part's row and
+/// the detail of a spare, in both languages and sizes. The method to wipe it
+/// has Korean words, costs one second, replays and takes the word away.
+#[test]
+fn dusty_guns_are_named_and_wiped_clean() {
+    let dust = ["fault_gun_clogged"];
+    let mut game = dusty_session(
+        serde_json::json!({"typeid":"glock_19","contents":[{"typeid":"red_dot_sight","faults":dust}]}),
+        serde_json::json!([{"typeid":"m134","faults":dust}]),
+    );
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    let spare = carried_id(&game, "m134");
+    for keys in [format!(";{id}"), format!(";{spare}"), format!(";{id}g")] {
+        let mut list = Session::new(initial.clone());
+        list.replay(&keys).unwrap();
+        screens(&list, |lang, screen| {
+            assert!(screen.contains(dust_word(lang)), "{keys}\n{screen}")
+        });
+    }
+    // The JSON report says it of the wielded gun.
+    let report = crate::report(&game.mission);
+    assert_eq!(report["equipment"]["ranged"]["dusty"], true);
+    game.replay(&format!(";{id}l")).unwrap();
+    shows(
+        &game,
+        &[
+            ("먼지 닦기", "Wipe clean"),
+            ("먼지는 사격에 영향을", "Has no effect"),
+            ("1.00s", "1.00s"),
+        ],
+    );
+    game.key('.').unwrap();
+    shows(&game, &[("먼지 닦기 완료", "You clean you")]);
+    let report = crate::report(&game.mission);
+    assert!(report["equipment"]["ranged"]["dusty"].is_null());
+    let mut clean = Session::new(game.mission.clone());
+    clean.replay(&format!(";{id}")).unwrap();
+    screens(&clean, |lang, screen| {
+        assert!(!screen.contains(dust_word(lang)), "{screen}")
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    for world in [&game.mission.world, &replay.mission.world] {
+        assert!(!world.dusty(id) && world.dusty(spare));
+        assert_eq!(world.elapsed_moves(), 100);
+    }
+}
+
+/// The status of a dusty pistol and the row of a loose dusty sight say so
+/// before and after a reload. The sight is wiped on its own, and the game with
+/// that report must load: the loader takes a mended gun mod only when it is
+/// dusty's. The same report beside the still dusty sight is refused.
+#[test]
+fn a_loose_dusty_sight_is_wiped_and_the_game_loads() {
+    let dust = ["fault_gun_clogged"];
+    let game = dusty_session(
+        serde_json::json!({"typeid":"glock_19","faults":dust}),
+        serde_json::json!([{"typeid":"red_dot_sight","faults":dust}]),
+    );
+    let id = game.mission.world.weapon_instance().unwrap();
+    let sight = carried_id(&game, "red_dot_sight");
+    // The row of the selected item is the one with its number.
+    let row = |session: &Session<'_>, item: u64, dusty: bool| {
+        let mut list = Session::new(session.mission.clone());
+        list.replay(&format!(";{item}")).unwrap();
+        screens(&list, |lang, screen| {
+            assert_eq!(screen.contains(dust_word(lang)), dusty, "{screen}");
+        });
+    };
+    let loaded = load_again(&game).unwrap();
+    for item in [id, sight] {
+        row(&game, item, true);
+        row(&loaded, item, true);
+    }
+
+    let mut wiped = Session::new(game.mission.clone());
+    wiped.replay(&format!(";{sight}l.")).unwrap();
+    assert!(!wiped.mission.world.dusty(sight) && wiped.mission.world.dusty(id));
+    row(&wiped, sight, false);
+    let report = wiped.mission.work_report().unwrap().clone();
+    assert!(report.completed);
+    load_again(&wiped).unwrap();
+    assert!(accepts(&wiped, report.clone()));
+    // A turn of waiting pays for the moves that the report claims.
+    let mut early = Session::new(game.mission.clone());
+    early.replay(".").unwrap();
+    assert!(!accepts(&early, report));
+}

@@ -603,7 +603,8 @@ impl World<'_> {
                 gun.map_or(base, |kind| {
                     let fitted = row.gun_mods.iter().filter_map(|m| data.item_kind(&m.id));
                     mods.extend(fitted.filter(|&m| data.gun_mod_stats(m).is_some()));
-                    data.fitted_dimensions(kind, &mods, base)
+                    let exact = self.in_wave(gates::ITEMS_METAL_CUTTING);
+                    data.fitted_dimensions(kind, &mods, base, exact)
                 })
             }
             None => (0, 0),

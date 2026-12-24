@@ -185,6 +185,7 @@ impl World<'_> {
             }
         }
         let layered = self.layered_floors_enabled();
+        let vents = self.vents(start);
         let mut previous = start / SECOND;
         let end = self.elapsed_moves / SECOND;
         while previous < end && self.hp > 0 {
@@ -209,6 +210,7 @@ impl World<'_> {
             } else {
                 (previous / 60 + 1) * 60
             };
+            let tick = self.before_puff(&vents, previous, tick);
             self.storm_turns(previous, tick.min(end));
             if radiation {
                 self.irradiate();
@@ -281,6 +283,7 @@ impl World<'_> {
                     self.thermal_tick(tick);
                 }
             }
+            self.vent_furniture(&vents, tick);
             previous = tick;
         }
         // An imported clock need not start on a minute boundary. The

@@ -8,6 +8,7 @@ use super::{
 use crate::{
     overmap::{levels::closest, Vertical},
     vehicles::Vehicle,
+    world::{gates, Monster},
     MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -26,6 +27,7 @@ impl Nearby {
         save: &BnSave,
         seed: u64,
     ) -> Result<World<'a>> {
+        let data = map.catalog();
         let mut world = World::new(map, at)?;
         world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
@@ -58,16 +60,26 @@ impl Nearby {
                 .get(i)
                 .and_then(|m| m.pet)
                 .is_some_and(|pet| pet.rider);
-            let index = world.spawn_native_monster(*pos, id, ridden)?;
-            let actor = &mut world.zombies[index];
-            if let Some(state) = self.actors.states.get(i) {
-                state.apply(actor, world.map.catalog())?;
-                if *hp > actor.max_hp() {
-                    if let Some(maximum) = state.fragment_health(actor) {
-                        actor.stats.hp = maximum;
+            let state = self.actors.states.get(i);
+            let apply = |actor: &mut Monster<'a>| {
+                if let Some(state) = state {
+                    state.apply(actor, data)?;
+                    if *hp > actor.max_hp() {
+                        if let Some(maximum) = state.fragment_health(actor) {
+                            actor.stats.hp = maximum;
+                        }
                     }
                 }
-            }
+                Ok(())
+            };
+            let index = if save.in_wave(gates::COMBAT_MONSTER_GAIT) {
+                world.spawn_saved_monster(*pos, id, ridden, apply)?
+            } else {
+                let index = world.spawn_native_monster(*pos, id, ridden)?;
+                apply(&mut world.zombies[index])?;
+                index
+            };
+            let actor = &mut world.zombies[index];
             ensure!(
                 (1..=actor.max_hp()).contains(hp),
                 "invalid BN monster health"
@@ -204,7 +216,7 @@ impl BnSave {
                 record.validate(area, self.position.context("missing driver position")?)?;
             }
             for car in &area.fleet {
-                car.validate_tanks(self.turn)?;
+                car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
                     "unexpected BN ownership"

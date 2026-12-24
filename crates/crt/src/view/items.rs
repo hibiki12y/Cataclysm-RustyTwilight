@@ -47,6 +47,9 @@ impl View {
         if world.caged_cat(it.id).is_some() {
             return self.language.text("고양이 1마리", "1 cat").into();
         }
+        if let Some(inside) = world.carried_creature(it.id) {
+            return fit_name(&world.creature_name(inside), 12).to_string();
+        }
         if world.ranged_enabled() {
             if let Some((ammo, rounds)) = world.magazine_load(it.id) {
                 return format!("{} ×{rounds}", fit_name(world.item_id(ammo), 10));
@@ -57,11 +60,7 @@ impl View {
         }
         if game.character().is_some() {
             if let Some(charges) = world.tool_charges(it.id) {
-                let capacity = world
-                    .item_definition(it.kind)
-                    .expect("tool definition")
-                    .tool_capacity;
-                return format!("{charges}/{capacity}");
+                return format!("{charges}/{}", world.tool_capacity(it.id));
             }
         }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
@@ -133,6 +132,9 @@ impl View {
     fn liquid_label(&self, game: &Mission, id: u64) -> Option<String> {
         let world = &game.world;
         let kind = world.instance(id)?.kind;
+        if world.item_definition(kind)?.container.is_none() {
+            return super::held::label(self.language, world, id);
+        }
         let capacity = world.item_definition(kind)?.container.as_ref()?.capacity_ml;
         if let Some(label) = super::containers::solids_label(self.language, world, id) {
             return Some(label);
@@ -287,9 +289,10 @@ impl View {
                 world
                     .item_definition(it.kind)
                     .is_some_and(|def| def.container.is_some())
+                    || world.nested(it.id).next().is_some()
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
-                    || world.caged_cat(it.id).is_some()
+                    || world.holds_animal(it.id)
                     || world.robot_deployment(it.id).is_some()
                     || (!nearby && world.can_blow_dog_whistle(it.id))
             });
@@ -360,6 +363,31 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        if let Some(meal) = selected
+            .filter(|_| menu.confirm_meal)
+            .and_then(|it| world.meal_preview(it.id))
+        {
+            let drink = selected
+                .and_then(|it| world.food(it.id))
+                .is_some_and(|food| food.stats.drink);
+            for warning in meal.warnings {
+                let (ko, en) = super::needs::warning_words(warning);
+                lines.push(self.paint(DANGER, line(tr(ko, en))));
+            }
+            lines.push(self.paint(
+                AMBER,
+                line(if drink {
+                    tr(
+                        "그래도 마실까요?  Enter 마시기",
+                        "Drink it anyway?  Enter drink",
+                    )
+                } else {
+                    tr("그래도 먹을까요?  Enter 먹기", "Eat it anyway?  Enter eat")
+                }),
+            ));
+            lines.push(line(shortcuts));
+            return lines;
+        }
         if let Some(plan) = deploy.filter(|_| menu.deploying) {
             lines.push(self.paint(WATER, line(&deploy_line(plan))));
             lines.push(self.paint(
@@ -392,6 +420,7 @@ impl View {
                         Err(reason) => self.ranged_error(reason),
                     };
                     let mut hint = format!("{hint}   #{} {}", it.id, part.location);
+                    hint.push_str(self.dust_word(world.dusty(it.id)));
                     if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
                         hint.push_str(&format!("  {} {damage}/{limit}", tr("손상", "wear")));
                     }
@@ -479,7 +508,8 @@ impl View {
                 format!("{prefix}{name}{cost}")
             } else {
                 let note = self.note(world, it.id);
-                format!("{action} ×{count}  {time}   #{}  {name}{note}", it.id)
+                let dust = self.dust_word(world.dusty(it.id));
+                format!("{action} ×{count}  {time}   #{}  {name}{dust}{note}", it.id)
             }
         } else if let Some(id) = menu.id {
             format!("#{id}   {}", tr("목록에 없는 번호", "ID outside this list"))
@@ -586,7 +616,7 @@ impl View {
                     return Some(self.paint(WATER, line(&prompt)));
                 }
                 if let Some(blast) = world.charge_stats(it.id).filter(|_| world.ranged_enabled()) {
-                    if let Some(name) = self.pulse_label(world, it.kind) {
+                    if let Some(name) = self.bomb_label(world, it.kind) {
                         let prompt = format!(
                             "{name}  {} {}s   {} {}",
                             tr("신관", "Fuse"),
@@ -659,6 +689,17 @@ impl View {
                         "{} · HP {hp} · {} #{uid}",
                         tr("닭장에 고양이 있음", "Cat in cage"),
                         tr("의뢰", "Mission")
+                    );
+                } else if let Some(inside) = selected.and_then(|it| world.carried_creature(it.id)) {
+                    let nickname = inside
+                        .pet_nickname()
+                        .map_or_else(String::new, |n| format!(" \"{n}\""));
+                    contents = format!(
+                        "{}: {}{nickname} · HP {}/{}",
+                        tr("안에 있음", "Contains"),
+                        world.creature_name(inside),
+                        inside.hp,
+                        inside.max_hp()
                     );
                 } else if let Some((it, mask)) =
                     selected.and_then(|it| Some((it, world.gas_mask(it.id)?)))

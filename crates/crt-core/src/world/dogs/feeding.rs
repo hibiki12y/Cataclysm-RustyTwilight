@@ -26,6 +26,15 @@ pub(in crate::world) struct BondChange {
     until: u64,
 }
 
+impl BondChange {
+    /// BN's `pet_bonding` is an effect, which stands still inside a carrier.
+    pub(in crate::world) fn postpone(&mut self, caught: u64, by: u64) {
+        if self.until > caught {
+            self.until = self.until.saturating_add(by);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct PetBond {
     pub bond_level: u8,
@@ -70,7 +79,10 @@ impl Monster<'_> {
         let native = self.native.as_ref();
         BondChange {
             level: native.map_or(0, |n| n.pet_bond_level),
-            until: u64::from(native.and_then(|n| n.pet_bonding).unwrap_or(0)) * SECOND,
+            until: match u64::from(native.and_then(|n| n.pet_bonding).unwrap_or(0)) * SECOND {
+                0 => 0,
+                end => end + self.timers.held,
+            },
         }
     }
 
@@ -163,6 +175,8 @@ impl World<'_> {
             return Ok(());
         };
         let old = m.initial_bond();
+        // A bond that ran out before a stay in a carrier did not move.
+        let earliest = old.until.saturating_sub(m.timers.held);
         let gained = u64::from(bond.level.saturating_sub(old.level));
         let duration = gained * BOND_DURATION;
         ensure!(
@@ -175,7 +189,7 @@ impl World<'_> {
                 && self.elapsed_moves > 0
                 && gained > 0
                 && bond.level <= MAX_BOND
-                && (old.until.saturating_add(duration)
+                && (earliest.saturating_add(duration)
                     ..=old.until.max(self.elapsed_moves).saturating_add(duration))
                     .contains(&bond.until),
             "invalid pet bond"

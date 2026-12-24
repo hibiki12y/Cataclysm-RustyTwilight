@@ -103,6 +103,18 @@ impl Language {
                 "Cannot be finished yet. Only taking down works.",
             ),
             "dismount first" => self.text("먼저 내리세요.", "Dismount first."),
+            "work would block the stairs" => self.text(
+                "계단이 없어지는 작업은 할 수 없습니다.",
+                "This would remove the stairs.",
+            ),
+            "work would block the entrance" => self.text(
+                "입구가 막히는 작업은 할 수 없습니다.",
+                "This would block the entrance.",
+            ),
+            "work would block the lower floor" => self.text(
+                "아래층이 막히는 작업은 할 수 없습니다.",
+                "This would block the lower floor.",
+            ),
             "return to the same building site or cancel" => self.text(
                 "건설 현장으로 돌아가거나 작업을 포기하세요.",
                 "Return to the building site or abandon the job.",
@@ -982,6 +994,17 @@ impl View {
                         .into()
                     };
                     lines.push(self.paint(DANGER, line(&warning)));
+                }
+                Light if world.lights_by_job() => {
+                    let advice = match world.fire_advice(target) {
+                        Ok(note) => note.map_or_else(
+                            || tr("선택한 칸에 불을 붙입니다.", "Light a fire there.").into(),
+                            |w| lang.text(&w.ko, &w.en).to_owned(),
+                        ),
+                        Err(w) => lang.text(&w.ko, &w.en).to_owned(),
+                    };
+                    let rows = super::panels::wrap(&advice, width);
+                    lines.extend(rows.iter().map(|row| line(row)));
                 }
                 _ => lines.push(line(match menu.input {
                     Inspect => world

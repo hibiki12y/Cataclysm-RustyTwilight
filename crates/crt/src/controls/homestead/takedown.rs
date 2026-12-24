@@ -148,7 +148,7 @@ impl TakedownNote {
 
 impl Mission<'_> {
     /// Refuse a job that would cut a way before any time is spent on it.
-    pub(super) fn check_takedown_passages(&self, p: Point) -> Result<()> {
+    pub(crate) fn check_takedown_passages(&self, p: Point) -> Result<()> {
         for (zone, old, new) in self.world.takedown_changes(p) {
             self.check_stairs(old, new)?;
             if zone == self.world.active_zone() {

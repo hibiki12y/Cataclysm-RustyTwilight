@@ -141,6 +141,20 @@ impl Selected {
             .collect()
     }
 
+    /// Damage units for a resident who dodges and wears armor.
+    pub(in crate::world) fn swings(&self) -> Vec<crate::world::community::Swing> {
+        self.units
+            .iter()
+            .map(|u| crate::world::community::Swing {
+                kind: u.kind,
+                amount: u.amount,
+                multiplier: u.damage_multiplier,
+                armor: u.armor_multiplier,
+                penetration: u.penetration.max(0.0) as u32,
+            })
+            .collect()
+    }
+
     pub(in crate::world) fn strike(&self) -> MutationStrike {
         self.strike.clone()
     }

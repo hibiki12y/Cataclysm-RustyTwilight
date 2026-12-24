@@ -254,7 +254,7 @@ impl World<'_> {
             let light = self.can_read_spellbook();
             let units = practice.work(self.speed());
             let intelligence = self.spell_intelligence();
-            let uninterrupted = self.advance_guided_activity(MOVES_PER_TURN, |_| true)?;
+            let uninterrupted = self.advance_tending(MOVES_PER_TURN, |_| true)?;
             if !uninterrupted {
                 break;
             }

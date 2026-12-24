@@ -24,6 +24,7 @@ mod style_training;
 mod teacher_skills;
 
 use super::*;
+use crate::mission::CampaignRules;
 use crt_core::{
     character::CharacterOptions,
     community::{Duty, QuestStatus},
@@ -35,11 +36,20 @@ fn campaign(
     character: Option<&CharacterOptions>,
     site: Option<&str>,
 ) -> Session<'static> {
+    campaign_with(CampaignRules::pinned(), seed, character, site)
+}
+
+fn campaign_with(
+    rules: CampaignRules,
+    seed: u64,
+    character: Option<&CharacterOptions>,
+    site: Option<&str>,
+) -> Session<'static> {
     let (data, maps) = checkout();
     Session::new(
         Start {
             campaign: true,
-            campaign_rules: crate::mission::CampaignRules::pinned(),
+            campaign_rules: rules,
             seed: Some(seed),
             survivor: Some(Survivor::new(data)),
             character,
@@ -121,6 +131,7 @@ fn shore_errand_survives_load() {
 
 /// Restoring a selected trade row must target the same physical item. An
 /// unaffordable choice cannot change credit, inventory, position or time.
+/// The rules of the release before one deal could hold several goods.
 #[test]
 fn trade_from_saved_row() {
     let mut game = campaign(42, None, None);
@@ -144,6 +155,41 @@ fn trade_from_saved_row() {
         && w.item_id(i.kind) == "light_disposable_cell"
         && w.battery(i.id).is_some_and(|v| v.charges > 0)));
     assert_eq!(w.elapsed_moves(), 400);
+}
+
+/// Choose goods on both sides of one deal with the real keys, save in the
+/// middle and confirm. A stranger keeps no credit, so the first '.' only asks.
+/// The record of the session must replay the whole deal.
+#[test]
+fn a_deal_of_both_sides_survives_load() {
+    let mut game = campaign_with(CampaignRules::default(), 42, None, None);
+    game.replay("ws\"s1jj1bl").unwrap();
+    let mut game = resume(&game);
+    let draft = game.community.draft();
+    assert_eq!(draft.give.iter().copied().collect::<Vec<_>>(), [12, 17]);
+    assert_eq!(draft.take.len(), 1);
+    // A digit sets an amount, never more than the resident has.
+    game.replay("j9").unwrap();
+    assert_eq!(game.community.draft().take.get("jerky"), Some(&2));
+    let moves = game.mission.world.elapsed_moves();
+    game.key('.').unwrap();
+    let mut game = resume(&game);
+    assert!(game.community.draft().warned);
+    assert_eq!(game.mission.world.elapsed_moves(), moves);
+    game.key('.').unwrap();
+    let game = resume(&game);
+    let w = &game.mission.world;
+    assert_eq!(game.community.draft(), Default::default());
+    assert_eq!(w.elapsed_moves(), moves + 100);
+    assert_eq!(w.npc(1).unwrap().balance(), 0);
+    assert!(w.instance(12).is_none() && w.instance(17).is_none());
+    assert!(!w.npc(1).unwrap().stock.contains_key("jerky"));
+    let mut replayed = campaign_with(CampaignRules::default(), 42, None, None);
+    replayed.replay(game.commands()).unwrap();
+    assert_eq!(
+        crate::report(&replayed.mission),
+        crate::report(&game.mission)
+    );
 }
 
 /// The same recruit follows a real stair trip, then guards on

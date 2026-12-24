@@ -1,4 +1,4 @@
-use super::result_text;
+use super::{result_text, shooters};
 use crate::{
     controls::Session,
     mission::{Mission, Phase},
@@ -34,6 +34,20 @@ fn attack(attacker: Combatant, result: HitResult) -> AttackReport {
 fn text(log: &[AttackReport], graded: bool, grazed: bool, thrown: bool) -> [&'static str; 2] {
     let (ko, en) = result_text(log.iter(), graded, grazed, thrown);
     [ko, en]
+}
+
+/// A turret that hits another monster in the same action must not make the
+/// survivor's miss read as a hit. Two reports, one of each. A campaign without
+/// fights between monsters keeps its old line.
+#[test]
+fn a_turrets_hit_is_not_the_survivors_shot() {
+    let log = [
+        attack(Combatant::Player, HitResult::Miss),
+        attack(Combatant::Monster("mon_turret".into()), HitResult::Hit),
+    ];
+    let line = |fights| result_text(shooters(log.iter(), fights), false, false, false).1;
+    assert_eq!(line(true), "Shot missed.");
+    assert_eq!(line(false), "Shot hit.");
 }
 
 /// A graded campaign names a critical or grazing shot of the player in both

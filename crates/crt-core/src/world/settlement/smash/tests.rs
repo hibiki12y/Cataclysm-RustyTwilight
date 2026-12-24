@@ -507,6 +507,7 @@ fn a_falling_floor_keeps_an_imported_plant() {
         w.enter_zone("cellar", Some(home)).unwrap();
         w.enter_zone("valley", None).unwrap();
         let crop = Crop {
+            taint: Default::default(),
             seed: "seed_zucchini".into(),
             planted_at: 0,
             stage: CropStage::Seed,
@@ -515,6 +516,7 @@ fn a_falling_floor_keeps_an_imported_plant() {
                 stage: CropStage::Seed,
                 taint: Default::default(),
             }),
+            fertilizer: None,
         };
         let i = index(&w.map, BESIDE);
         let site = w.settlement.as_mut().unwrap().zones.get_mut("cellar");

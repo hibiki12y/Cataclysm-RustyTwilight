@@ -17,6 +17,8 @@ pub(in crate::world) struct Worn {
     layers: Vec<u64>,
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
+    /// Splints and their limbs. They are no armor.
+    splints: Vec<(u64, BodyPart)>,
 }
 
 impl Worn {
@@ -37,7 +39,13 @@ impl Worn {
             .filter(|&id| Some(id) != self.shield_id())
     }
 
+    /// Everything that is worn.
     pub(in crate::world) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.armor().chain(self.splints.iter().map(|&(id, _)| id))
+    }
+
+    /// The worn armor, without the splints.
+    fn armor(&self) -> impl Iterator<Item = u64> + '_ {
         let (inner, outer) = self.layers.split_at(self.shield_index());
         inner
             .iter()
@@ -48,11 +56,30 @@ impl Worn {
 
     pub(super) fn remove(&mut self, id: u64) {
         self.layers.retain(|&old| old != id);
+        self.splints.retain(|&(old, _)| old != id);
         if self.gloves == Some(id) {
             self.gloves = None;
         } else if self.shield.is_some_and(|(shield, _)| shield == id) {
             self.shield = None;
         }
+    }
+
+    pub(in crate::world) fn splints(&self) -> &[(u64, BodyPart)] {
+        &self.splints
+    }
+
+    pub(super) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
+        let mut next = self.clone();
+        next.splints.push((id, limb));
+        next
+    }
+
+    pub(super) fn take_splints(&mut self) -> Vec<(u64, BodyPart)> {
+        std::mem::take(&mut self.splints)
+    }
+
+    pub(super) fn set_splints(&mut self, splints: Vec<(u64, BodyPart)>) {
+        self.splints = splints;
     }
 
     pub(super) fn without(&self, id: u64) -> Self {
@@ -72,7 +99,7 @@ fn arm(side: Side) -> BodyPart {
 impl World<'_> {
     /// Return each worn item once, even if it covers more than one part.
     pub fn worn_armor_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.items.worn.ids()
+        self.items.worn.armor()
     }
 
     pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
@@ -127,6 +154,10 @@ impl World<'_> {
                     legs + a.encumbrance_on(BodyPart::LegL) + a.encumbrance_on(BodyPart::LegR),
                 )
             });
+        let implants =
+            |ids: [&str; 2]| -> u32 { ids.map(|id| self.implant_encumbrance(id)).iter().sum() };
+        let feet = feet + implants(["foot_l", "foot_r"]);
+        let legs = legs + implants(["leg_l", "leg_r"]);
         (feet as f32 * 2.5 + legs as f32 * 1.5) / 10.0
     }
 
@@ -196,7 +227,15 @@ impl World<'_> {
             .clothing()
             .filter_map(|id| self.armor_instance_stats(id))
             .map(|armor| armor.encumbrance_on(part))
-            .sum()
+            .sum::<u32>()
+            + self
+                .splints()
+                .iter()
+                .filter(|&&(_, limb)| limb == part)
+                .filter_map(|&(id, _)| self.items.batch(id))
+                .map(|(_, batch)| self.splint_encumbrance(batch.kind))
+                .sum::<u32>()
+            + self.implant_encumbrance(part.id())
     }
 
     pub fn gloves_instance(&self) -> Option<u64> {
@@ -248,6 +287,10 @@ impl World<'_> {
                 .split_clothing()
                 .map(|a| a.encumbrance_hand(side))
                 .sum::<u32>()
+            + self.implant_encumbrance(match side {
+                Side::Left => "hand_l",
+                Side::Right => "hand_r",
+            })
     }
 
     /// The burden of one worn copy on one of the twelve parts, or `None` if
@@ -323,7 +366,8 @@ impl World<'_> {
     }
 
     /// The burden of one of the twelve parts in a game with the natural body:
-    /// all worn copies that cover it, mutations and athletics, each once.
+    /// all worn copies that cover it, splints, implants, mutations and
+    /// athletics, each once.
     pub fn site_encumbrance(&self, site: BodySite) -> u32 {
         let worn: u32 = self
             .worn_armor_ids()
@@ -332,14 +376,26 @@ impl World<'_> {
         if !self.natural_body() {
             return worn;
         }
+        let splint: u32 = self
+            .splints()
+            .iter()
+            .filter(|&&(_, limb)| BodySite::from(limb) == site)
+            .filter_map(|&(id, _)| self.items.batch(id))
+            .map(|(_, batch)| self.splint_encumbrance(batch.kind))
+            .sum();
+        let implant = self.implant_encumbrance(site.id());
         // `calc_encumbrance` takes the present athletics skill from the total.
         let athletics = if self.training().is_some() {
             self.skill("swimming")
         } else {
             self.swimming_level()
         };
-        (i64::from(worn) + i64::from(self.mutation_burden(site)) - i64::from(athletics))
-            .clamp(0, i64::from(u32::MAX)) as u32
+        (i64::from(worn)
+            + i64::from(splint)
+            + i64::from(implant)
+            + i64::from(self.mutation_burden(site))
+            - i64::from(athletics))
+        .clamp(0, i64::from(u32::MAX)) as u32
     }
 
     /// Dodge lost to the burden of the legs and the torso.
@@ -493,10 +549,31 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn set_shield_side(&mut self, id: u64, side: Side) -> Outcome {
+        if let Some(at) = self.splints().iter().position(|&(splint, _)| splint == id) {
+            return self.swap_splint(at, side);
+        }
         if self.shield_instance() != Some(id) || self.shield_side() == Some(side) {
             return Outcome::Blocked;
         }
         self.items.worn.shield = Some((id, side));
+        Outcome::ShieldSide(side)
+    }
+
+    /// BN `change_side`: a splint can also go to a healthy limb, but only to
+    /// one without a splint.
+    fn swap_splint(&mut self, at: usize, side: Side) -> Outcome {
+        let limb = self.items.worn.splints[at].1;
+        let leg = matches!(limb, BodyPart::LegL | BodyPart::LegR);
+        let next = match (leg, side) {
+            (false, Side::Left) => BodyPart::ArmL,
+            (false, Side::Right) => BodyPart::ArmR,
+            (true, Side::Left) => BodyPart::LegL,
+            (true, Side::Right) => BodyPart::LegR,
+        };
+        if next == limb || self.splinted(next) {
+            return Outcome::Blocked;
+        }
+        self.items.worn.splints[at].1 = next;
         Outcome::ShieldSide(side)
     }
 
@@ -536,7 +613,7 @@ impl World<'_> {
         Some(self.handling_moves(self.instance(id)?))
     }
 
-    pub(super) fn handling_moves(&self, it: ItemInstance) -> u32 {
+    pub(in crate::world) fn handling_moves(&self, it: ItemInstance) -> u32 {
         let (weight, volume) = self.dimensions(it);
         self.handling_cost_for_size(it, weight, volume)
     }

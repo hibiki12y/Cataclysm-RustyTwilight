@@ -637,7 +637,7 @@ fn a_burst_does_not_move_a_robot_out_of_the_pulse() {
         w.zombies[0].hp = 1;
         w.zombies[1].hp = 1;
         w.zombies[2].hp = 5000;
-        w.apply_pulses(center, radii, 0);
+        w.apply_pulses(center, radii, 0, true);
         let [robot] = &w.zombies[..] else {
             panic!("{seed}: {:?}", w.zombies)
         };

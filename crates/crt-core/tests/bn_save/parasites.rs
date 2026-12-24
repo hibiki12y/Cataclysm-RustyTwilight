@@ -60,7 +60,7 @@ fn parasites_from_fish_affect_energy_and_treatment_by_species() {
         assert!(!first.parasites);
         assert_eq!(before, bytes(&w));
         assert!(matches!(
-            w.apply(Action::Consume(fish)),
+            w.apply(Action::ConsumeAnyway(fish)),
             Outcome::Consumed(_)
         ));
         let mut expected = [false; 4];
@@ -145,7 +145,7 @@ fn parasites_respect_immune_traits_and_digestive_implants() {
         let food = w.place_single_by_id(Point { x: 0, y: 0 }, "fish").unwrap();
         assert_eq!(w.food(food).unwrap().stats.parasites, 0);
         assert!(matches!(
-            w.apply(Action::Consume(food)),
+            w.apply(Action::ConsumeAnyway(food)),
             Outcome::Consumed(_)
         ));
         assert_eq!(species(state(&w)), [false, false, implant, false]);

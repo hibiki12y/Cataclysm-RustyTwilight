@@ -187,6 +187,10 @@ impl World<'_> {
                 }
             }
         }
+        if self.survival_implants() {
+            // Not the eyes: the sealing of an eye implant counts on its own.
+            gear.mouth = gear.mouth.saturating_add(self.implant_sealing_of("mouth"));
+        }
         gear
     }
 

@@ -31,6 +31,15 @@ pub(super) const WAVE: u16 = 2;
 const LAYERS: usize = 26;
 /// BN `OVERMAP_DEPTH`. The rock below the deepest floor has no end.
 const DEPTH: i8 = 10;
+/// BN `bash` without a `sound_vol`: 20 + strength, at most 140.
+const BREAK_VOLUME: u8 = 140;
+/// BN's noise of glass that shatters and of a blow on a vehicle.
+const CRASH_VOLUME: u8 = 70;
+/// BN's noise of a blow that breaks nothing: without a `sound_fail_vol`, the
+/// most of one, and on a solid tile that cannot be bashed.
+const FAIL_VOLUME: u8 = 70;
+const MOST_FAIL_VOLUME: u8 = 120;
+const SOLID_VOLUME: u8 = 80;
 
 /// What came down during the last action.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -54,6 +63,9 @@ enum Blow {
     /// One pass of a blast, at a place between the lowest and the highest
     /// resistance that its distance gives (BN `map::bash_ter_furn`).
     Wave { force: u16, factor: f64 },
+    /// A falling weight. It hits like `Force`, but debris that finds no
+    /// room, as under the survivor, is no error.
+    Fall(u16),
 }
 
 /// One square of one visited floor.
@@ -223,6 +235,120 @@ impl<'a> World<'a> {
         self.release_dead_riders();
     }
 
+    /// BN `map::batter`: up to `tries` blows on one square, while each one
+    /// succeeds. A blow removes a web, breaks glass that lies there, and hits
+    /// one part of a vehicle, else the tile. A web spares the tile.
+    pub(in crate::world) fn batter_down(
+        &mut self,
+        p: Point,
+        force: u16,
+        tries: u8,
+        rolls: &mut Random,
+    ) {
+        for _ in 0..tries {
+            let sealed = self.map.at(p).is_some_and(|c| has_flag(c, "SEALED"));
+            let web = self.tear_web(p) > 0;
+            if !sealed {
+                self.shatter_under(p, rolls);
+            }
+            let vehicle = self.batter_vehicle(p, force, rolls);
+            let mut broke = false;
+            if sealed || !web && !vehicle {
+                // An error means that there is nothing to break, before any change.
+                match self.smash(p, Blow::Fall(force), rolls) {
+                    Ok(wreck) if wreck.broken => {
+                        broke = true;
+                        self.deal(wreck.hurts);
+                        self.noise(p, BREAK_VOLUME, self.elapsed_moves);
+                    }
+                    Ok(_) => {
+                        let bash = self.bash_result(p, false).ok();
+                        let volume = bash.and_then(|(_, bash)| bash.fail_volume);
+                        let volume = volume.unwrap_or(FAIL_VOLUME);
+                        self.noise(p, volume.min(MOST_FAIL_VOLUME), self.elapsed_moves);
+                    }
+                    Err(_) => {
+                        if self.map.at(p).is_some_and(|c| c.move_cost().is_none()) {
+                            self.noise(p, SOLID_VOLUME, self.elapsed_moves);
+                        }
+                    }
+                }
+            }
+            if !broke && !vehicle {
+                break;
+            }
+        }
+    }
+
+    /// BN `map::bash_items` for a falling weight: each glass item on the square shatters in half of
+    /// the cases, and what it held stays.
+    fn shatter_under(&mut self, p: Point, rolls: &mut Random) {
+        let mut shattered = false;
+        for id in self.glass_at(p) {
+            if rolls.below(2) == 0 {
+                self.shatter(id, p);
+                shattered = true;
+            }
+        }
+        if shattered {
+            self.noise(p, CRASH_VOLUME, self.elapsed_moves);
+        }
+    }
+
+    /// The items on `p` that a blow can shatter, BN `item::can_shatter`.
+    fn glass_at(&self, p: Point) -> Vec<u64> {
+        self.instances()
+            .filter(|it| it.position == Some(p) && !it.equipped)
+            .filter(|it| {
+                self.item_definition(it.kind).is_some_and(|d| {
+                    d.flags.contains("SHATTERS")
+                        || d.materials.len() == 1 && d.materials.contains("glass")
+                })
+            })
+            .map(|it| it.id)
+            .collect()
+    }
+
+    /// BN `map::bash_vehicle`: the blow lands on one part of the square, drawn
+    /// from all of them, against its armor and resistance.
+    fn batter_vehicle(&mut self, p: Point, force: u16, rolls: &mut Random) -> bool {
+        let Some(vehicle) = self.vehicle_at(p) else {
+            return false;
+        };
+        let parts: Vec<usize> = (0..vehicle.parts.len())
+            .filter(|&i| vehicle.position(vehicle.parts[i].offset) == Some(p))
+            .collect();
+        let id = vehicle.id;
+        let part = parts[rolls.below(parts.len() as u64) as usize];
+        self.damage_vehicle_part(id, part, DamageType::Bash, force)
+            .expect("a part of a vehicle on the square");
+        self.noise(p, CRASH_VOLUME, self.elapsed_moves);
+        true
+    }
+
+    /// Change the terrain of a square and leave its furniture. Nothing falls.
+    pub(in crate::world) fn lay_terrain(&mut self, p: Point, id: &str) -> Result<()> {
+        let mut cell = self.map.at(p).context("outside the map")?;
+        cell.terrain = self.map.catalog().terrain(id).context("unknown terrain")?;
+        let i = index(&self.map, p);
+        self.site_mut().break_crop(i, true);
+        self.edit_site(p, cell);
+        Ok(())
+    }
+
+    /// BN `map::collapse_at` for a square that carried something until now:
+    /// what is over it may come down.
+    pub(in crate::world) fn lose_support(&mut self, p: Point, rolls: &mut Random) {
+        if self.map.at(p).map_or(true, |c| supports(c.terrain)) {
+            return;
+        }
+        let zone = self.active_zone().to_owned();
+        let mut hurts = Vec::new();
+        self.collapse(Spot { zone, at: p }, rolls, &mut hurts);
+        self.refresh_senses();
+        self.deal(hurts);
+    }
+
     /// Break one tile of the active floor. The dice come in the order
     /// resistance, debris, collapse.
     fn smash(&mut self, p: Point, blow: Blow, rolls: &mut Random) -> Result<Wreck> {
@@ -230,7 +356,9 @@ impl<'a> World<'a> {
         let (cell, bash) = self.bash_result(p, pressure)?;
         let [low, high] = self.resistance(p, bash);
         let broken = match blow {
-            Blow::Force(n) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
+            Blow::Force(n) | Blow::Fall(n) => {
+                n >= low + rolls.below(1 + u64::from(high - low)) as u16
+            }
             Blow::Pressure(n) => n >= low,
             Blow::Wave { force, factor } => force >= low + (factor * f64::from(high - low)) as u16,
         };
@@ -243,7 +371,19 @@ impl<'a> World<'a> {
         let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
         self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
-        if cell.terrain.cost > 0 {
+        if cell.terrain.cost > 0 && matches!(blow, Blow::Fall(_)) {
+            let zone = self.active_zone().to_owned();
+            for (name, count) in drops {
+                self.scatter(
+                    &Spot {
+                        zone: zone.clone(),
+                        at: p,
+                    },
+                    name,
+                    count,
+                );
+            }
+        } else if cell.terrain.cost > 0 {
             for (name, count) in drops {
                 if self.map.catalog().item_kind(name).is_some() {
                     let placed = self.place_item_by_id(p, name, u32::from(count));
@@ -329,11 +469,11 @@ impl<'a> World<'a> {
         mut cell: Cell<'a>,
         collapse: bool,
     ) -> Result<(Cell<'a>, &'a Bash)> {
-        if let Some(bash) = cell.furniture.and_then(|f| f.site.bash.as_ref()) {
+        if let Some(bash) = cell.furniture.and_then(|f| self.bash_rule(&f.site)) {
             cell.furniture = self.broken_furniture(bash)?;
             return Ok((cell, bash));
         }
-        let rule = cell.terrain.site.bash.as_ref();
+        let rule = self.bash_rule(&cell.terrain.site);
         let bash = rule.context("nothing to bash")?;
         ensure!(collapse || !bash.below, "nothing to bash");
         cell.terrain = match bash.terrain.as_deref().filter(|&id| id != "t_null") {
@@ -352,7 +492,7 @@ impl<'a> World<'a> {
 
     /// BN `map::get_roof` for the floor below. Solid ground is assumed below
     /// a floor nobody has visited, and another storey below an upper one.
-    fn floor_over(&self, zone: &str, p: Point) -> Result<&'a Definition> {
+    pub(super) fn floor_over(&self, zone: &str, p: Point) -> Result<&'a Definition> {
         let z = self.level_of(zone);
         let below = self
             .floor_beside(zone, Vertical::Down)
