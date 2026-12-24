@@ -99,6 +99,18 @@ fn check_harness(case: &Case<'_, '_>) -> Result<()> {
             seen.insert(spawn_index),
             "animal {spawn_index} is harnessed more than once"
         );
+        let total = case
+            .saved
+            .vehicles
+            .iter()
+            .filter(|v| v.zone == case.vehicle.zone)
+            .flat_map(|v| &v.parts)
+            .filter(|p| p.systems.harness == Some(spawn_index))
+            .count();
+        ensure!(
+            total <= 1,
+            "animal {spawn_index} is harnessed more than once across vehicles"
+        );
         if case.vehicle.zone == case.world.active_zone() {
             let animal = case
                 .world
@@ -186,6 +198,18 @@ fn prune_harnessed(world: &mut World<'_>, vehicle_id: u32, _elapsed: u64) {
     }
 }
 
+fn within_reach(world: &World<'_>, vehicle_id: u32, dest: crate::Point) -> bool {
+    if world.boarded_vehicle().is_some_and(|v| v.id == vehicle_id) {
+        return true;
+    }
+    world
+        .player
+        .x
+        .abs_diff(dest.x)
+        .max(world.player.y.abs_diff(dest.y))
+        <= 1
+}
+
 fn carry_harnessed(
     world: &mut World<'_>,
     vehicle: &mut Vehicle,
@@ -193,6 +217,57 @@ fn carry_harnessed(
     step: Step,
 ) -> Result<()> {
     if step == Step::Crossing {
+        let mut crossed = Vec::new();
+        for idx in 0..vehicle.parts.len() {
+            let (old_spawn, hp, offset) = {
+                let part = &vehicle.parts[idx];
+                let Some(old_spawn) = part.systems.harness else {
+                    continue;
+                };
+                (old_spawn, part.hp, part.offset)
+            };
+            if hp == 0 {
+                vehicle.parts[idx].systems.harness = None;
+                continue;
+            }
+            let Some(dest) = vehicle.position(offset) else {
+                continue;
+            };
+            if let Some(animal) = world
+                .zombies
+                .iter_mut()
+                .find(|m| m.spawn_index == old_spawn && m.hp > 0)
+            {
+                animal.position = dest;
+                continue;
+            }
+            let mut found = None;
+            for parked in world.zones.parked.values_mut() {
+                if let Some(pos) = parked
+                    .monsters
+                    .iter()
+                    .position(|m| m.spawn_index == old_spawn && m.hp > 0)
+                {
+                    found = Some(std::sync::Arc::make_mut(parked).monsters.swap_remove(pos));
+                    break;
+                }
+            }
+            if let Some(mut animal) = found {
+                let next_spawn = world
+                    .zombies
+                    .iter()
+                    .map(|m| m.spawn_index)
+                    .max()
+                    .map_or(old_spawn, |m| m.saturating_add(1));
+                animal.spawn_index = next_spawn;
+                animal.position = dest;
+                vehicle.parts[idx].systems.harness = Some(next_spawn);
+                crossed.push(animal);
+            } else {
+                vehicle.parts[idx].systems.harness = None;
+            }
+        }
+        world.zombies.extend(crossed);
         return Ok(());
     }
     let moves: Vec<(usize, crate::Point)> = vehicle
@@ -270,6 +345,10 @@ impl World<'_> {
             let dest = vehicle
                 .position(part.offset)
                 .context("harness position is out of bounds")?;
+            ensure!(
+                within_reach(self, vehicle_id, dest),
+                "harness is out of reach"
+            );
             (dest, already_used)
         };
         ensure!(!already_used, "animal is already harnessed to a vehicle");
@@ -302,18 +381,34 @@ impl World<'_> {
             self.in_wave(gates::VEH_HARNESS),
             "vehicle harnesses require the rules of veh-harness"
         );
-        let fleet = self.fleet.as_mut().context("vehicles are disabled")?;
+        let dest = {
+            let fleet = self.fleet.as_ref().context("vehicles are disabled")?;
+            let vehicle = fleet
+                .state
+                .vehicles
+                .iter()
+                .find(|v| v.id == vehicle_id)
+                .context("vehicle not found")?;
+            let part = vehicle
+                .parts
+                .get(part_index)
+                .context("invalid part index")?;
+            vehicle
+                .position(part.offset)
+                .context("harness position is out of bounds")?
+        };
+        ensure!(
+            within_reach(self, vehicle_id, dest),
+            "harness is out of reach"
+        );
+        let fleet = self.fleet.as_mut().expect("fleet");
         let vehicle = fleet
             .state
             .vehicles
             .iter_mut()
             .find(|v| v.id == vehicle_id)
-            .context("vehicle not found")?;
-        let part = vehicle
-            .parts
-            .get_mut(part_index)
-            .context("invalid part index")?;
-        Ok(part.systems.harness.take())
+            .expect("vehicle");
+        Ok(vehicle.parts[part_index].systems.harness.take())
     }
 
     /// Returns the `spawn_index` of the animal hitched to `part_index`, if any.
@@ -349,10 +444,23 @@ mod tests {
             "fill_ter": "t_dirt"
         }))
         .unwrap();
-        let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 4, y: 1 }).unwrap();
         w.enable_wave(wave).unwrap();
         w.set_survivor(Survivor::new(data)).unwrap();
-        w.enable_vehicles(&vehicles, Calendar::default()).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        let calendar = Calendar::new(0, 12, 30).unwrap();
+        w.enable_senses(calendar).unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_environment(calendar, 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_animal_mounts(175).unwrap();
+        w.enable_animal_care().unwrap();
+        w.enable_vehicles(&vehicles, calendar).unwrap();
+        w.elapsed_moves = 100;
         let vid = w
             .spawn_vehicle("bicycle", Point { x: 4, y: 2 }, Direction::East, 0)
             .unwrap();
@@ -363,10 +471,11 @@ mod tests {
             .iter_mut()
             .find(|v| v.id == vid)
             .unwrap();
+        let hp = fleet.data.parts()["yoke_harness"].durability;
         v.parts.push(VehiclePart {
             part: "yoke_harness".into(),
             offset: [1, 0],
-            hp: 100,
+            hp,
             fuel: None,
             charges: 0,
             liquid: None,
@@ -376,21 +485,31 @@ mod tests {
         w.spawn_monster(Point { x: 6, y: 2 }, "mon_horse").unwrap();
         let animal = w.zombies.last_mut().unwrap();
         let spawn_index = animal.spawn_index;
-        let mut state = animal.allegiance();
-        state.friendly = true;
-        state.pet = Some(1);
-        animal.set_allegiance(state);
+        animal.timers.care = Some(
+            serde_json::from_value(
+                json!({"fed_until": 8_640_000, "tack": null, "tack_removed": false}),
+            )
+            .unwrap(),
+        );
         (w, vid, part_idx, spawn_index)
     }
 
-    /// Verify wave gating (`0.209.0`), hitch/unhitch, `has_harnessed_animal`,
-    /// movement alignment, pruning on death, and duplicate/missing rejection.
+    /// Verify wave gating (`0.209.0`), reach check, hitch/unhitch,
+    /// `has_harnessed_animal`, `detach_harness`, `release_broken_harness`,
+    /// pruning on death, and snapshot round-trip + tampered snapshot rejection
+    /// (missing, dead, hostile, duplicate on same vehicle & across two vehicles,
+    /// and non-empty `harness` on `0.209.0`).
     #[test]
     fn harness_lifecycle_engine_source_and_validation() {
         let (mut old, vid, part_idx, spawn) = test_setup(Wave::of_release("0.209.0").unwrap());
         assert!(old.harness_animal(vid, part_idx, spawn).is_err());
 
         let (mut w, vid, part_idx, spawn) = test_setup(Wave::CURRENT);
+        // Out of reach is refused.
+        w.player = Point { x: 0, y: 0 };
+        assert!(w.harness_animal(vid, part_idx, spawn).is_err());
+        w.player = Point { x: 4, y: 1 };
+
         {
             let fleet = w.fleet.as_ref().unwrap();
             let v = fleet.state.vehicles.iter().find(|v| v.id == vid).unwrap();
@@ -398,14 +517,119 @@ mod tests {
         }
         w.harness_animal(vid, part_idx, spawn).unwrap();
         assert_eq!(w.harnessed_animal(vid, part_idx), Some(spawn));
+        // Out-of-reach unhitch is refused.
+        w.player = Point { x: 0, y: 0 };
+        assert!(w.unharness_animal(vid, part_idx).is_err());
+        w.player = Point { x: 4, y: 1 };
+
+        // Occupied harness cannot be detached.
         {
             let fleet = w.fleet.as_ref().unwrap();
             let v = fleet.state.vehicles.iter().find(|v| v.id == vid).unwrap();
             assert!(v.has_harnessed_animal(&fleet.data));
+            assert!(detach_harness(v, part_idx).is_err());
             let pos = v.position(v.parts[part_idx].offset).unwrap();
             let animal = w.zombies.iter().find(|m| m.spawn_index == spawn).unwrap();
             assert_eq!(animal.position, pos);
         }
+
+        // Snapshot round-trip preserves hitched animal.
+        let snap = w.snapshot().unwrap();
+        let (mut restored, _, _, _) = test_setup(Wave::CURRENT);
+        restored.elapsed_moves = 0;
+        restored
+            .restore_snapshot(&snap, |_| anyhow::bail!("no zones"))
+            .unwrap();
+        assert_eq!(restored.harnessed_animal(vid, part_idx), Some(spawn));
+
+        // 0.209.0 rejects non-empty harness state.
+        let (mut legacy, _, _, _) = test_setup(Wave::of_release("0.209.0").unwrap());
+        legacy.elapsed_moves = 0;
+        assert!(legacy
+            .restore_snapshot(&snap, |_| anyhow::bail!("no zones"))
+            .is_err());
+
+        // check_harness rejects duplicate hitches on the same vehicle AND across two vehicles.
+        let mut dup = w.clone();
+        let hp = dup.fleet.as_ref().unwrap().data.parts()["yoke_harness"].durability;
+        let v_mut = dup
+            .fleet
+            .as_mut()
+            .unwrap()
+            .state
+            .vehicles
+            .iter_mut()
+            .find(|v| v.id == vid)
+            .unwrap();
+        v_mut.parts.push(VehiclePart {
+            part: "yoke_harness".into(),
+            offset: [2, 0],
+            hp,
+            fuel: None,
+            charges: 0,
+            liquid: None,
+            systems: Default::default(),
+        });
+        let second_part = v_mut.parts.len() - 1;
+        v_mut.parts[second_part].systems.harness = Some(spawn);
+        let dup_snap = dup.snapshot().unwrap();
+        let (mut target, _, _, _) = test_setup(Wave::CURRENT);
+        target.elapsed_moves = 0;
+        assert!(target
+            .restore_snapshot(&dup_snap, |_| anyhow::bail!("no zones"))
+            .is_err());
+
+        // Cross-vehicle duplicate check.
+        let mut xdup = w.clone();
+        let v2_id = xdup
+            .spawn_vehicle("bicycle", Point { x: 1, y: 0 }, Direction::East, 0)
+            .unwrap();
+        let hp = xdup.fleet.as_ref().unwrap().data.parts()["yoke_harness"].durability;
+        let v2 = xdup
+            .fleet
+            .as_mut()
+            .unwrap()
+            .state
+            .vehicles
+            .iter_mut()
+            .find(|v| v.id == v2_id)
+            .unwrap();
+        v2.parts.push(VehiclePart {
+            part: "yoke_harness".into(),
+            offset: [1, 0],
+            hp,
+            fuel: None,
+            charges: 0,
+            liquid: None,
+            systems: Default::default(),
+        });
+        let v2_part = v2.parts.len() - 1;
+        v2.parts[v2_part].systems.harness = Some(spawn);
+        let xdup_snap = xdup.snapshot().unwrap();
+        let (mut target2, _, _, _) = test_setup(Wave::CURRENT);
+        target2.elapsed_moves = 0;
+        assert!(target2
+            .restore_snapshot(&xdup_snap, |_| anyhow::bail!("no zones"))
+            .is_err());
+
+        // Breaking the harness releases the animal.
+        let mut broken_w = w.clone();
+        let zone = broken_w.active_zone().to_owned();
+        release_broken_harness(
+            &mut broken_w,
+            &BrokenPart {
+                vehicle: vid,
+                zone,
+                part: part_idx,
+                position: Point { x: 5, y: 2 },
+                damage: crate::DamageType::Bash,
+                fuel: None,
+                charges: 0,
+                liquid: None,
+            },
+        );
+        assert_eq!(broken_w.harnessed_animal(vid, part_idx), None);
+
         // Killing the animal causes prune_harnessed to release it.
         if let Some(m) = w.zombies.iter_mut().find(|m| m.spawn_index == spawn) {
             m.hp = 0;
