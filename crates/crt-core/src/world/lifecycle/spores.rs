@@ -140,15 +140,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         ensure!(self.free_square(position), "occupied spore site");
         let slot = FIRST + direction;
-        let mut actor =
-            self.spore_template(self.active_zone(), self.elapsed_moves, position, slot)?;
-        if self.in_wave(crate::world::gates::COMBAT_FUNGAL_ATTACKS) {
-            actor.import_named_attack(
-                "PLANT",
-                self.elapsed_moves
-                    .saturating_add(100 * u64::from(crate::MOVES_PER_TURN)),
-            );
-        }
+        let actor = self.spore_template(self.active_zone(), self.elapsed_moves, position, slot)?;
         ensure!(
             self.map
                 .at(position)
@@ -174,6 +166,9 @@ impl<'a> World<'a> {
             .expect("zone");
         zone.spores.as_mut().expect("spore release").directions |= 1 << direction;
         self.zombies.insert(index, actor);
+        if self.in_wave(crate::world::gates::COMBAT_FUNGAL_ATTACKS) {
+            self.set_attack_wait(slot, "PLANT", self.elapsed_moves, 100);
+        }
         Ok(())
     }
 
