@@ -46,7 +46,7 @@ fn coughing(effects: &Value) -> Result<Option<u64>> {
 /// BN rolls again 30 minutes after the last try. Elapsed seconds start at 0.
 fn next_try(turn: u32, last: Option<i64>) -> Option<u64> {
     let since = i64::from(turn).saturating_sub(last.unwrap_or(0));
-    (0..1800).contains(&since).then(|| (1800 - since) as u64)
+    (0..1800).contains(&since).then_some((1800 - since) as u64)
 }
 pub(super) mod monsters;
 mod nearby;

@@ -219,7 +219,8 @@ impl World<'_> {
         let Some(load) = load.filter(|l| l.rounds > 0) else {
             return;
         };
-        if !self.items.ammo.loads.contains_key(&holder) {
+        let empty = !self.items.ammo.loads.contains_key(&holder);
+        if empty {
             self.items.isolate(gun);
             self.items.ammo.loads.insert(holder, load);
         }
@@ -256,7 +257,8 @@ impl World<'_> {
                 .as_deref()
                 .and_then(|a| data.item_kind(a));
             if let Some(round) = round.filter(|_| ammo && self.ranged_enabled()) {
-                if !self.items.ammo.loads.contains_key(&id) {
+                let empty = !self.items.ammo.loads.contains_key(&id);
+                if empty {
                     self.items.isolate(id);
                     let load = Load {
                         ammo: round,

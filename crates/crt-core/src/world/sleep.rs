@@ -990,9 +990,8 @@ impl World<'_> {
                 let covers = [BodyPart::Torso, BodyPart::LegL, BodyPart::LegR]
                     .into_iter()
                     .any(|part| stats.covers_on(part, None));
-                (covers && def.volume_ml > 250).then(|| {
-                    60 * i64::from(def.warmth) * def.volume_ml / 2500 * i64::from(count)
-                })
+                (covers && def.volume_ml > 250)
+                    .then(|| 60 * i64::from(def.warmth) * def.volume_ml / 2500 * i64::from(count))
             })
             .sum();
         let fur: i32 = self

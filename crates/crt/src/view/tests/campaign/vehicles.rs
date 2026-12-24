@@ -571,7 +571,7 @@ fn stocked_cargo_shows_its_liquids() {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
     let items: Vec<_> = std::iter::once("cola")
-        .chain(std::iter::repeat_n("rag", 30))
+        .chain(std::iter::repeat("rag").take(30))
         .collect();
     let cars = crt_core::vehicles::VehicleCatalog::from_json(
         &serde_json::json!([

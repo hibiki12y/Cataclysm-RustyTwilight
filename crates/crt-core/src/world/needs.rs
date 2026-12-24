@@ -301,13 +301,7 @@ impl Needs {
         self.sleeping = false;
     }
 
-    fn tick(
-        &mut self,
-        rates: NeedsRates,
-        pain: u16,
-        recovery: f32,
-        slumber: Slumber,
-    ) {
+    fn tick(&mut self, rates: NeedsRates, pain: u16, recovery: f32, slumber: Slumber) {
         if self.digest(rates, slumber) {
             self.rest_tick(rates, pain, recovery, slumber);
         }

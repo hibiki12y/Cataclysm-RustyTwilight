@@ -555,10 +555,10 @@ impl World<'_> {
             self.gate_impact(p, strength);
             return Ok(());
         }
-        let bashable = self
-            .map
-            .at(p)
-            .is_some_and(|t| self.bash_rule(&t.furniture.unwrap_or(t.terrain).site).is_some());
+        let bashable = self.map.at(p).is_some_and(|t| {
+            self.bash_rule(&t.furniture.unwrap_or(t.terrain).site)
+                .is_some()
+        });
         if self.settlement_enabled() && bashable {
             self.bash_with_force(p, strength)?;
             self.noise(p, 95, now);
@@ -660,10 +660,10 @@ impl World<'_> {
                 let modifier = self.fall_modifier();
                 let lost = self.survivor_impact(force, surface, Some(modifier), throw);
                 let strength = u32::from(obstacle_strength(grams, size.0, speed)).max(lost) / 4;
-                let bashable = self
-                    .map
-                    .at(landing)
-                    .is_some_and(|t| self.bash_rule(&t.furniture.unwrap_or(t.terrain).site).is_some());
+                let bashable = self.map.at(landing).is_some_and(|t| {
+                    self.bash_rule(&t.furniture.unwrap_or(t.terrain).site)
+                        .is_some()
+                });
                 if self.settlement_enabled() && bashable {
                     let _ = self.bash_with_force(landing, strength.min(u32::from(u16::MAX)) as u16);
                 }

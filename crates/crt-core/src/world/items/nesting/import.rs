@@ -103,7 +103,7 @@ mod tests {
     /// body, and a lit fuse leave their holder. Ask each case on its own.
     #[test]
     fn a_row_stays_inside_unless_crt_cannot_hold_it() {
-        let item = || ItemDefinition::default();
+        let item = ItemDefinition::default;
         let row = StartingItem::default();
         assert!(stays_inside(&item(), &item(), &row));
         let mut body = item();

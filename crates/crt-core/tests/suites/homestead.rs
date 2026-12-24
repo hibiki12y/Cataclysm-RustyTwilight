@@ -25,12 +25,12 @@ mod nested_moves;
 mod settlement;
 #[path = "../vehicle_access.rs"]
 mod vehicle_access;
-#[path = "../vehicle_noise.rs"]
-mod vehicle_noise;
-#[path = "../vehicle_loot.rs"]
-mod vehicle_loot;
 #[path = "../vehicle_generators.rs"]
 mod vehicle_generators;
+#[path = "../vehicle_loot.rs"]
+mod vehicle_loot;
+#[path = "../vehicle_noise.rs"]
+mod vehicle_noise;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]

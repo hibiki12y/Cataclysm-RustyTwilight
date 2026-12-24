@@ -311,11 +311,13 @@ impl World<'_> {
             let fits = b.position.is_none() && def.gas_cells.contains(self.item_id(b.kind));
             fits.then(|| Some((id, self.gas_level(id)?)))?
         });
-        tanks.chain(self.inner_cells(tool)).min_by_key(|&(id, level)| {
-            let short = level < need;
-            let order = if short { u32::MAX - level } else { level };
-            (short, !short && !self.is_nested(id), order, id)
-        })
+        tanks
+            .chain(self.inner_cells(tool))
+            .min_by_key(|&(id, level)| {
+                let short = level < need;
+                let order = if short { u32::MAX - level } else { level };
+                (short, !short && !self.is_nested(id), order, id)
+            })
     }
 
     /// BN's `flammable_items_at`: whether something on `p` can take fire.
