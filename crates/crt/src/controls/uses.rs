@@ -52,6 +52,9 @@ fn unpacked(row: u64) -> Result<(u64, usize)> {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    if super::gear::owns(row) {
+        return super::gear::choose(game, row, deed);
+    }
     let (item, slot) = unpacked(row)?;
     if slot >= CAMERA_WIPE_SLOT {
         return care::wipe(game, item, deed);

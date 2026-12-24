@@ -205,6 +205,11 @@ pub(crate) struct RepairChoice<'a> {
 }
 
 impl RecipeCatalog {
+    /// The item that mends `material`.
+    pub(crate) fn repair_part(&self, material: &str) -> Option<&str> {
+        self.repair_parts.get(material).map(String::as_str)
+    }
+
     /// Whether a repair with this tool can take this many moves.
     pub(crate) fn repair_takes(&self, tool: &str, moves: u32) -> bool {
         let actors = self.tools.repairs.get(tool);

@@ -10,8 +10,21 @@ use anyhow::{ensure, Result};
 
 const INVLET_VAR: &str = "invlet";
 const FAVORITE_VAR: &str = "favorite";
+/// BN `inv_chars`, without the braces and the two characters that close an
+/// item list or end an entry in this client.
+const SYMBOLS: &str = "!\"#&()*+:=@[\\]^_|";
+
+/// Whether an item can carry `letter`: BN allows no digit.
+pub fn item_letter_allowed(letter: char) -> bool {
+    letter.is_ascii_alphabetic() || SYMBOLS.contains(letter)
+}
 
 impl World<'_> {
+    /// Whether this game has item letters.
+    pub fn item_letters_enabled(&self) -> bool {
+        self.in_wave(gates::UI_PICKUP_RULES)
+    }
+
     /// Assigned inventory letter for item `id`, if any.
     pub fn item_letter(&self, id: u64) -> Option<char> {
         if !self.in_wave(gates::UI_PICKUP_RULES) {
@@ -23,15 +36,38 @@ impl World<'_> {
         chars.next().is_none().then_some(ch)
     }
 
-    /// Assign or clear the inventory letter of physical item `id`.
+    /// The carried item that has `letter`.
+    pub fn lettered_item(&self, letter: char) -> Option<u64> {
+        self.instances()
+            .filter(|it| it.position.is_none())
+            .map(|it| it.id)
+            .find(|&id| self.item_letter(id) == Some(letter))
+    }
+
+    /// Assign or clear the inventory letter of physical item `id`. As BN
+    /// `reassign_item`, a carried item that had the letter takes the old
+    /// letter of this one.
     pub fn set_item_letter(&mut self, id: u64, letter: Option<char>) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_PICKUP_RULES),
             "item letters require the rules of the current wave"
         );
-        if let Some(ch) = letter {
-            ensure!(ch.is_ascii_alphanumeric(), "invalid inventory letter");
+        ensure!(
+            letter.map_or(true, item_letter_allowed),
+            "invalid inventory letter"
+        );
+        let old = self.item_letter(id);
+        let other = letter
+            .and_then(|ch| self.lettered_item(ch))
+            .filter(|&other| other != id);
+        self.write_letter(id, letter)?;
+        if let Some(other) = other {
+            self.write_letter(other, old)?;
         }
+        Ok(())
+    }
+
+    fn write_letter(&mut self, id: u64, letter: Option<char>) -> Result<()> {
         self.update_item_state(id, |state| match letter {
             Some(ch) => {
                 state.vars.insert(INVLET_VAR.into(), ch.to_string());

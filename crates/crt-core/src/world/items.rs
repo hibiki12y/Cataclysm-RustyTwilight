@@ -11,6 +11,7 @@ mod blast_tests;
 pub(in crate::world) mod cash;
 pub(in crate::world) use cash::Payment;
 mod clothing_mods;
+pub use clothing_mods::{ModOutcome, ModReport, SewOffer};
 mod combat_tools;
 mod commerce;
 mod crafting;
@@ -30,12 +31,15 @@ mod flaming;
 mod food;
 mod found;
 mod gas_mask;
+mod gear_denial;
 mod haul;
 mod holsters;
+pub use holsters::SewSpec;
 mod liquids;
 mod loot;
 pub(in crate::world) use loot::{LootRule, Room};
 mod marks;
+pub use marks::item_letter_allowed;
 pub(in crate::world) mod modifications;
 mod native;
 pub(in crate::world) use native::split_wear;
@@ -75,6 +79,7 @@ pub use crafting::{Breakage, BrokenPart, PartFate};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
+pub use gear_denial::GearDenial;
 pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
@@ -1681,10 +1686,10 @@ impl World<'_> {
                     self.armor_stats(item)?
                         .covers(crate::BodyPart::Torso)
                         .then_some(())?;
-                    Some(
-                        self.armor_profile(item)?
-                            .resistance(crate::DamageType::Bash, self.armor_damage(id)?),
-                    )
+                    let bash = self
+                        .armor_profile(item)?
+                        .resistance(crate::DamageType::Bash, self.armor_damage(id)?);
+                    Some(self.modded_resistance(id, crate::DamageType::Bash, bash))
                 })
                 .fold(0, u16::saturating_add);
         }

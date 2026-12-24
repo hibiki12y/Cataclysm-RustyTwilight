@@ -71,6 +71,9 @@ pub struct ItemMenu {
     /// An empty amount means all available charge or space. Zero is an unfinished input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount: Option<u32>,
+    /// The next key is an item letter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter: Option<super::letters::LetterPrompt>,
     /// Persist the action key only. Recompute its script and physical id on resume.
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +123,8 @@ impl ItemMenu {
                     && self.pour_from.is_none()
                     && self.filter.is_empty()
                     && self.sort == Sort::Id))
+            && (self.letter.is_none()
+                || (!self.editing && !self.aiming && !self.gun_mods && self.pour_from.is_none()))
             && self.filter.len() <= 64
             && self
                 .filter
@@ -418,7 +423,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    fn record_item_work(&mut self, id: u64, keys: &str) {
+    pub(super) fn record_item_work(&mut self, id: u64, keys: &str) {
         let list = if self.mode == Mode::Carried { ';' } else { ',' };
         self.cancel();
         self.legacy_pickup = None;
@@ -529,6 +534,9 @@ impl Session<'_> {
             bail!("select a fitted part and use G to remove it");
         }
         match (key, self.menu.pour_from) {
+            ('=' | '\'', None) if !self.menu.gun_mods && world.item_letters_enabled() => {
+                return self.begin_letter(key, selected().ok().map(|it| it.id));
+            }
             ('g' | '.', None) if self.menu.gun_mods => {
                 self.act('g', Action::RemoveGunMod(selected()?.id));
             }

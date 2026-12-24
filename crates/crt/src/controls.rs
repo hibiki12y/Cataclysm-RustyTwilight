@@ -16,6 +16,9 @@ pub use crafting::CraftMenu;
 mod diary;
 mod dormant;
 pub(crate) mod extraction;
+pub(crate) mod gear;
+#[cfg(test)]
+pub(crate) mod gear_testing;
 #[cfg(test)]
 mod gun_power_tests;
 mod homestead;
@@ -24,6 +27,7 @@ pub use homestead::{
 };
 mod items;
 mod layers;
+pub(crate) mod letters;
 mod levels;
 pub(crate) mod look;
 pub(crate) mod messages;
@@ -838,6 +842,7 @@ impl<'a> Session<'a> {
 
     pub fn editing(&self) -> bool {
         self.menu.editing
+            || self.menu.letter.is_some()
             || self.crafting.editing
             || self.homestead.editing
             || self.vehicle.editing
@@ -936,6 +941,10 @@ impl<'a> Session<'a> {
         }
         if self.text_field().is_some() {
             return self.panel_key(key);
+        }
+        // BN tells `a` from `A`, so an item letter is read before the case goes.
+        if self.menu.letter.is_some() && self.mode.item_list() {
+            return self.letter_key(key);
         }
         let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]
