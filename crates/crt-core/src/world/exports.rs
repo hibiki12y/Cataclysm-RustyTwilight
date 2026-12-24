@@ -179,6 +179,7 @@ pub use super::mounts::RobotCard;
 pub use super::mounts::RobotReload;
 pub use super::mounts::RobotShutdown;
 pub use super::mutations::PurificationPreview;
+pub use super::mutations::SLIMESPRING_HEMMED_IN;
 pub use super::needs::NeedDeath;
 pub use super::needs::Needs;
 pub use super::parasites::Infestation;

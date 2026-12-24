@@ -401,6 +401,7 @@ pub use crate::world::ZoneType;
 pub use crate::world::MOVES_PER_TURN;
 pub use crate::world::PLAYER_DAMAGE;
 pub use crate::world::PLAYER_MAX_HP;
+pub use crate::world::SLIMESPRING_HEMMED_IN;
 pub use crate::world::YOUR_FOLLOWERS;
 pub use crate::world::ZONE_FILTER_LIMIT;
 pub use crate::world::ZONE_NAME_LIMIT;

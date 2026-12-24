@@ -216,6 +216,18 @@ const AFTER: &[Effect] = &[
         preview: None,
         moves: None,
     },
+    Effect {
+        gate: Some(gates::SM_MUTATION_SPAWN_POWERS),
+        attempt: None,
+        apply: |world, _| {
+            if let Some(n) = world.needs.as_ref() {
+                let (max_kcal, stored_kcal, thirst) = (n.healthy_kcal, n.stored_kcal, n.thirst);
+                world.slime_on_overeat(max_kcal, stored_kcal, thirst);
+            }
+        },
+        preview: None,
+        moves: None,
+    },
 ];
 
 impl World<'_> {

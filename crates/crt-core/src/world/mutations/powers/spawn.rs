@@ -1,1 +1,252 @@
-//! Planned for the package `sm-mutation-spawn-powers`.
+//! Spawn and ranged mutation powers (`gates::SM_MUTATION_SPAWN_POWERS`):
+//! - `BARBS`: fires a quill at a target within range 4 for 6 pierce damage.
+//! - `SLIMESPAWNER`: splits off a friendly `mon_player_blob` with a birth
+//!   record (`SLIMESPRING`) on activation, on heavy hits (`>= 10` damage),
+//!   and on overeating.
+//! - `M_FERTILE` / `M_PROVENANCE`: release fungal spores (reusing
+//!   `fungalize_monster`) and blossoms (`mutation_bloom`).
+//!
+//! `ARCANA_DRAGONFIRE` is parsed cleanly without error and stays unsupported.
+
+use super::super::super::{
+    death::KillCredit,
+    gates,
+    lifecycle::{BirthCause, Newborn, Side},
+    World,
+};
+use crate::{random::Random, FieldKind, Point};
+use anyhow::{ensure, Result};
+
+/// BN `mut_quills` (`data/json/items/gun/bio.json`).
+const BARB_RANGE: u16 = 4;
+const BARB_DAMAGE: u32 = 6;
+const BARB_KCAL: i32 = 60;
+const BARB_NOISE: u8 = 5;
+
+/// BN `SLIMESPAWNER` (`src/mutation.cpp:528-555`, `src/consumption.cpp:1308-1324`).
+const SLIME_ID: &str = "mon_player_blob";
+const SLIME_KCAL: i32 = 240;
+const SLIME_THIRST: i32 = 40;
+const SLIME_OVEREAT_KCAL: i32 = 400;
+const SLIME_OVEREAT_HEADROOM: i32 = 4000;
+const SLIME_OVEREAT_PAIN: i64 = 5;
+
+/// Message shown when `SLIMESPAWNER` has no free adjacent tile (BN wording).
+pub const SLIMESPRING_HEMMED_IN: &str =
+    "You focus, but are too hemmed in to birth a new slimespring!";
+
+/// Birth cause for a friendly slimespring spawned by `SLIMESPAWNER`.
+pub(in crate::world) static SLIMESPRING: BirthCause = BirthCause {
+    name: "slimespring",
+    wave: gates::SM_MUTATION_SPAWN_POWERS,
+    body_only: false,
+    allows: |data, birth| {
+        birth.maker.is_none()
+            && birth.side == Side::Friendly
+            && birth.kind == SLIME_ID
+            && data.monster_definition(SLIME_ID).is_some()
+    },
+    shape: |_, _| {},
+};
+
+fn distance(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+impl World<'_> {
+    /// Whether the spawn and barb mutation powers are active in this campaign.
+    pub(in crate::world) fn spawn_powers(&self) -> bool {
+        self.in_wave(gates::SM_MUTATION_SPAWN_POWERS)
+    }
+
+    /// BN `BARBS`: fire one quill at `target` within range 4 for 6 pierce
+    /// damage. Spends 60 kcal, emits volume-5 noise, and advances 100 moves.
+    /// Refuses out-of-range targets without spending kcal.
+    pub fn fire_barbs(&mut self, target: Point) -> Result<bool> {
+        ensure!(
+            self.spawn_powers() && self.hp > 0 && self.has_mutation("BARBS"),
+            "BARBS unavailable"
+        );
+        ensure!(self.map.at(target).is_some(), "target out of bounds");
+        ensure!(
+            target != self.player && distance(self.player, target) <= BARB_RANGE,
+            "target out of BARBS range"
+        );
+        if let Some(n) = &mut self.needs {
+            n.charge_needs(BARB_KCAL, 0, 0);
+            if n.death.is_some() {
+                self.die_from_needs();
+                return Ok(false);
+            }
+        }
+        self.noise(self.player, BARB_NOISE, self.elapsed_moves);
+        let hit = if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
+            self.apply_monster_hit(index, BARB_DAMAGE, KillCredit::Survivor);
+            true
+        } else {
+            false
+        };
+        if self.hp > 0 {
+            let _ = self.advance_time(100);
+        }
+        Ok(hit)
+    }
+
+    /// Choose the first open, passable, unoccupied adjacent square around the
+    /// survivor in deterministic `(y, x)` order.
+    fn open_slime_square(&self) -> Option<Point> {
+        let p = self.player;
+        let min_x = p.x.saturating_sub(1);
+        let max_x =
+            p.x.saturating_add(1)
+                .min(self.map.width().saturating_sub(1));
+        let min_y = p.y.saturating_sub(1);
+        let max_y =
+            p.y.saturating_add(1)
+                .min(self.map.height().saturating_sub(1));
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let candidate = Point { x, y };
+                if candidate == p {
+                    continue;
+                }
+                if self.map.standing_cost(candidate).is_none() {
+                    continue;
+                }
+                if self.monsters().iter().any(|m| m.position == candidate)
+                    || self.npcs().any(|n| {
+                        n.alive() && n.zone == self.active_zone() && n.position == candidate
+                    })
+                    || self.vehicle_at(candidate).is_some()
+                {
+                    continue;
+                }
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    fn birth_slime(&mut self) -> Result<Option<usize>> {
+        let Some(pos) = self.open_slime_square() else {
+            return Ok(None);
+        };
+        let slot = self.give_birth(
+            &SLIMESPRING,
+            Newborn {
+                kind: SLIME_ID,
+                maker: None,
+                side: Side::Friendly,
+                position: pos,
+            },
+        )?;
+        Ok(Some(slot))
+    }
+
+    /// BN `SLIMESPAWNER` activation: always charges 240 kcal and 40 thirst,
+    /// then spawns a friendly `mon_player_blob` with a permanent birth record
+    /// on an open adjacent square. If hemmed in, returns `Ok(None)` (caller
+    /// shows [`SLIMESPRING_HEMMED_IN`]).
+    pub fn spawn_slime(&mut self) -> Result<Option<usize>> {
+        ensure!(
+            self.spawn_powers() && self.hp > 0 && self.has_mutation("SLIMESPAWNER"),
+            "SLIMESPAWNER unavailable"
+        );
+        if let Some(n) = &mut self.needs {
+            n.charge_needs(SLIME_KCAL, SLIME_THIRST, 0);
+            if n.death.is_some() {
+                self.die_from_needs();
+                return Ok(None);
+            }
+        }
+        self.birth_slime()
+    }
+
+    /// BN `src/character.cpp:10332`: when `SLIMESPAWNER` takes a single hit
+    /// of `dam >= 10`, split off a friendly slime with probability
+    /// `one_in((20 - dam).max(1))`.
+    pub fn slime_on_damage(&mut self, dam: u16) -> Option<usize> {
+        if !self.spawn_powers() || !self.has_mutation("SLIMESPAWNER") || dam < 10 {
+            return None;
+        }
+        let odds = u64::from(20_u16.saturating_sub(dam).max(1));
+        let mut rng = Random(self.elapsed_moves ^ (u64::from(dam) << 16) ^ 0x736c_696d_655f_6869);
+        if odds > 1 && rng.below(odds) != 0 {
+            return None;
+        }
+        self.birth_slime().ok().flatten()
+    }
+
+    /// BN `src/consumption.cpp:1308-1324`: when `SLIMESPAWNER` overeats
+    /// (`max_kcal < stored_kcal + 4000 && thirst < 0`), split off a friendly
+    /// slime, charge 400 kcal and 40 thirst, and add 5 pain.
+    pub(in crate::world) fn slime_on_overeat(
+        &mut self,
+        max_kcal: i32,
+        stored_kcal: i32,
+        thirst: i32,
+    ) -> Option<usize> {
+        if !self.spawn_powers()
+            || !self.has_mutation("SLIMESPAWNER")
+            || max_kcal >= stored_kcal.saturating_add(SLIME_OVEREAT_HEADROOM)
+            || thirst >= 0
+        {
+            return None;
+        }
+        let slot = self.birth_slime().ok().flatten();
+        if let Some(n) = &mut self.needs {
+            n.charge_needs(SLIME_OVEREAT_KCAL, SLIME_THIRST, 0);
+        }
+        self.spell_pain(-SLIME_OVEREAT_PAIN);
+        slot
+    }
+
+    /// BN `M_FERTILE` (`Character::spores`): emit volume-50 noise and apply
+    /// fungal effects on every adjacent tile around the survivor, reusing
+    /// [`World::fungalize_monster`] for creatures.
+    pub fn mutation_spores(&mut self) -> Result<()> {
+        ensure!(
+            self.spawn_powers()
+                && self.hp > 0
+                && (self.has_mutation("M_FERTILE") || self.has_mutation("M_PROVENANCE")),
+            "spore mutation unavailable"
+        );
+        let p = self.player;
+        self.noise(p, 50, self.elapsed_moves);
+        let min_x = p.x.saturating_sub(1);
+        let max_x =
+            p.x.saturating_add(1)
+                .min(self.map.width().saturating_sub(1));
+        let min_y = p.y.saturating_sub(1);
+        let max_y =
+            p.y.saturating_add(1)
+                .min(self.map.height().saturating_sub(1));
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let tile = Point { x, y };
+                if tile == p {
+                    continue;
+                }
+                let hit_monster = self.fungal_monsters_enabled() && self.fungalize_monster(tile);
+                if !hit_monster && self.environment.is_some() {
+                    let _ = self.lay_field(tile, FieldKind::FungalHaze, 1);
+                }
+            }
+        }
+        self.invalidate_visibility();
+        Ok(())
+    }
+
+    /// BN `M_PROVENANCE`: release both spores and blossoms.
+    pub fn mutation_provenance(&mut self) -> Result<()> {
+        ensure!(
+            self.spawn_powers() && self.hp > 0 && self.has_mutation("M_PROVENANCE"),
+            "M_PROVENANCE unavailable"
+        );
+        self.mutation_spores()?;
+        if self.environment.is_some() {
+            self.mutation_bloom();
+        }
+        Ok(())
+    }
+}

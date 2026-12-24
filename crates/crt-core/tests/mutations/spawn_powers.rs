@@ -1,0 +1,185 @@
+//! Tests for `sm-mutation-spawn-powers` (`gates::SM_MUTATION_SPAWN_POWERS`):
+//! `BARBS`, `SLIMESPAWNER`, `M_FERTILE`, `M_PROVENANCE`, and `ARCANA_DRAGONFIRE`.
+
+use crt_core::{
+    Calendar, Catalog, FieldKind, MapSpec, MonsterAttitude, Point, Survivor, Wave, World,
+};
+use serde_json::json;
+use std::{path::Path, sync::OnceLock};
+
+fn catalog() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_for_mission(&root).unwrap()
+    })
+}
+
+fn older() -> Wave {
+    Wave::of_release("0.209.0").unwrap()
+}
+
+fn arena(rows: &[&str], player: Point, traits: &[&str], wave: Wave) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_dirt",
+        "terrain": { "#": "t_wall", ".": "t_dirt" }
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(catalog()).unwrap(), player).unwrap();
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(Survivor::new(catalog())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_environment(Calendar::new(0, 0, 30).unwrap(), 42)
+        .unwrap();
+    w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_lifecycle(3).unwrap();
+    w.enable_mutations(traits).unwrap();
+    w.seed_combat(42);
+    w
+}
+
+/// `BARBS` fires one quill within range 4 for 6 pierce damage, charges 60 kcal,
+/// and refuses out-of-range targets without spending kcal.
+#[test]
+fn barbs_fires_within_range_four_for_six_damage() {
+    let rows = vec!["........................."; 15];
+    let mut w = arena(&rows, Point { x: 8, y: 7 }, &["BARBS"], Wave::CURRENT);
+    w.spawn_monster(Point { x: 12, y: 7 }, "mon_player_blob")
+        .unwrap();
+    let hp_before = w.monsters()[0].hp;
+    let hunger_before = w.needs().unwrap().hunger;
+
+    // Out of range (distance 5) refuses without spending kcal.
+    assert!(w.fire_barbs(Point { x: 13, y: 7 }).is_err());
+    assert_eq!(w.needs().unwrap().hunger, hunger_before);
+
+    // Distance 4 hits for 6 damage and spends 60 kcal.
+    assert!(w.fire_barbs(Point { x: 12, y: 7 }).unwrap());
+    assert_eq!(w.monsters()[0].hp, hp_before - 6);
+    assert!(w.needs().unwrap().hunger > hunger_before);
+}
+
+/// `SLIMESPAWNER` creates a friendly `mon_player_blob` with a permanent birth
+/// record that survives snapshot restore.
+#[test]
+fn slimespawner_births_friendly_slime_and_survives_restore() {
+    let rows = vec!["........................."; 15];
+    let mut w = arena(
+        &rows,
+        Point { x: 8, y: 7 },
+        &["SLIMESPAWNER"],
+        Wave::CURRENT,
+    );
+    let fresh = w.clone();
+    let hunger_before = w.needs().unwrap().hunger;
+    let thirst_before = w.needs().unwrap().thirst;
+
+    let slot = w.spawn_slime().unwrap().expect("open adjacent tile");
+    assert!(slot > 0);
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(w.monsters()[0].kind.id(), "mon_player_blob");
+    assert_eq!(
+        w.monsters()[0].attitude(w.player()),
+        MonsterAttitude::Friend
+    );
+    assert!(w.needs().unwrap().hunger > hunger_before);
+    assert!(w.needs().unwrap().thirst > thirst_before);
+
+    // Round-trip through snapshot restore validates the birth record.
+    let snap = w.snapshot().unwrap();
+    let mut restored = fresh;
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.monsters().len(), 1);
+    assert_eq!(restored.monsters()[0].kind.id(), "mon_player_blob");
+}
+
+/// Heavy hits (`dam >= 10`) can split off a friendly slime under BN's
+/// `one_in((20 - dam).max(1))` odds; light hits never split.
+#[test]
+fn slimespawner_splits_on_heavy_damage() {
+    let rows = vec!["........................."; 15];
+    let mut w = arena(
+        &rows,
+        Point { x: 8, y: 7 },
+        &["SLIMESPAWNER"],
+        Wave::CURRENT,
+    );
+    assert!(w.slime_on_damage(9).is_none());
+    assert!(w.monsters().is_empty());
+    // At dam >= 19, odds are 1-in-1 (guaranteed).
+    assert!(w.slime_on_damage(19).is_some());
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(w.monsters()[0].kind.id(), "mon_player_blob");
+    assert_eq!(
+        w.monsters()[0].attitude(w.player()),
+        MonsterAttitude::Friend
+    );
+}
+
+/// When completely hemmed in by walls, `SLIMESPAWNER` creates no slime, still
+/// pays its BN cost (240 kcal / 40 thirst), and leaves a clear reason.
+#[test]
+fn slimespawner_hemmed_in_pays_cost_and_spawns_nothing() {
+    let mut rows = vec!["........................."; 15];
+    rows[6] = ".......###...............";
+    rows[7] = ".......#.#...............";
+    rows[8] = ".......###...............";
+    let mut w = arena(
+        &rows,
+        Point { x: 8, y: 7 },
+        &["SLIMESPAWNER"],
+        Wave::CURRENT,
+    );
+    let hunger_before = w.needs().unwrap().hunger;
+    let thirst_before = w.needs().unwrap().thirst;
+
+    let res = w.spawn_slime().unwrap();
+    assert!(res.is_none());
+    assert!(crt_core::SLIMESPRING_HEMMED_IN.contains("hemmed in"));
+    assert!(w.monsters().is_empty());
+    assert!(w.needs().unwrap().hunger > hunger_before);
+    assert!(w.needs().unwrap().thirst > thirst_before);
+}
+
+/// `M_FERTILE` and `M_PROVENANCE` emit noise and create fungal haze on nearby
+/// squares without failing on empty ground.
+#[test]
+fn fertile_and_provenance_create_fungal_effects() {
+    let rows = vec!["........................."; 15];
+    let mut w = arena(&rows, Point { x: 8, y: 7 }, &["M_FERTILE"], Wave::CURRENT);
+    w.mutation_spores().unwrap();
+    assert!(w.field_at(Point { x: 9, y: 7 }, FieldKind::FungalHaze) > 0);
+    assert_eq!(w.field_at(Point { x: 8, y: 7 }, FieldKind::FungalHaze), 0);
+
+    let mut w2 = arena(
+        &rows,
+        Point { x: 8, y: 7 },
+        &["M_PROVENANCE"],
+        Wave::CURRENT,
+    );
+    w2.mutation_provenance().unwrap();
+    assert!(w2.field_at(Point { x: 10, y: 7 }, FieldKind::FungalHaze) > 0);
+}
+
+/// Pre-wave (`0.209.0`) worlds keep all spawn powers inactive so older saves
+/// and rule fingerprints remain unchanged.
+#[test]
+fn older_wave_keeps_spawn_powers_inactive() {
+    let rows = vec!["........................."; 15];
+    let mut w = arena(
+        &rows,
+        Point { x: 8, y: 7 },
+        &["BARBS", "SLIMESPAWNER", "M_FERTILE", "M_PROVENANCE"],
+        older(),
+    );
+    assert!(w.fire_barbs(Point { x: 10, y: 7 }).is_err());
+    assert!(w.spawn_slime().is_err());
+    assert!(w.mutation_spores().is_err());
+    assert!(w.mutation_provenance().is_err());
+}

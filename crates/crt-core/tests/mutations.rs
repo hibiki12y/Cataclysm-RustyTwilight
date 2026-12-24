@@ -256,5 +256,7 @@ mod progression;
 mod natural;
 #[path = "mutations/purification.rs"]
 mod purification;
+#[path = "mutations/spawn_powers.rs"]
+mod spawn_powers;
 #[path = "mutations/traits.rs"]
 mod traits;
