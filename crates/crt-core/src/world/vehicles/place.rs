@@ -352,6 +352,22 @@ impl World<'_> {
             self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
         self.lock_vehicles(&pending_locks, seed);
+        if self.door_fittings_enabled() && !pending_locks.is_empty() {
+            let door_data = self.fleet.as_ref().expect("enabled").data.clone();
+            for &(id, status) in &pending_locks {
+                let mut rolls = Random(seed ^ super::access::DOOR_STREAM ^ u64::from(id));
+                let lock = match status {
+                    0 => true,
+                    -1 => rolls.below(100) < 67,
+                    1 => rolls.below(100) < 34,
+                    _ => false,
+                };
+                let mut open_rolls =
+                    Random(seed ^ super::access::DOOR_STREAM ^ ((u64::from(id)) << 32));
+                self.vehicle_mut(id)
+                    .init_door_fittings(&door_data, lock, &mut open_rolls);
+            }
+        }
         // Vehicles that collide are filled before the collisions, as in BN.
         let furnished = if collide {
             self.furnish_stocked_vehicles(&ids, seed)

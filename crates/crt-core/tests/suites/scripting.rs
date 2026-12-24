@@ -17,6 +17,8 @@ mod lua_devices;
 mod lua_drones;
 #[path = "../lua_ebook.rs"]
 mod lua_ebook;
+#[path = "../lua_examine.rs"]
+mod lua_examine;
 #[path = "../lua_hooks.rs"]
 mod lua_hooks;
 #[path = "../lua_item_use.rs"]

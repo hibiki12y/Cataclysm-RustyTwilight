@@ -349,6 +349,50 @@ impl World<'_> {
         self.items.batch(id).map_or(0, |(_, b)| b.damage)
     }
 
+    /// Physical `(weight_g, volume_ml)` of a ground or carried item.
+    pub(in crate::world) fn ground_item_dimensions(&self, id: u64) -> Option<(u64, u64)> {
+        let b = self.items.batches.get(&id)?;
+        Some(self.physical_dimensions(id, b.kind, b.count, b.contents))
+    }
+
+    /// Apply one step of non-destructive bash wear to a ground item.
+    pub(in crate::world) fn scoop_damage_item(&mut self, id: u64) {
+        let Some((kind, damage)) = self.items.batches.get(&id).map(|b| (b.kind, b.damage)) else {
+            return;
+        };
+        let max = self.damage_limit(kind);
+        if max > 0 && damage < max {
+            self.set_wear_units(id, damage + 1);
+        }
+    }
+
+    /// Consume one unit/charge from a cargo item. Returns `true` if the item
+    /// still has remaining units in cargo, or `false` if it was exhausted and removed.
+    pub(in crate::world) fn consume_cargo_portion(&mut self, id: u64) -> bool {
+        let Some(batch) = self.items.cargo.get_mut(&id) else {
+            return false;
+        };
+        let kind = batch.kind;
+        if batch.count > 1 {
+            batch.count -= 1;
+            self.items
+                .quantities
+                .get_mut(&kind)
+                .expect("live cargo item")
+                .total -= 1;
+            return true;
+        }
+        let removed = self.items.cargo.remove(&id).expect("cargo item");
+        self.items
+            .quantities
+            .get_mut(&removed.kind)
+            .expect("live cargo item")
+            .total -= u32::from(removed.count);
+        self.items.end_nested(id);
+        self.items.forget(id);
+        false
+    }
+
     /// Use one charge or portion of a thing that a resident carries, without
     /// asking for the access of the player. `food` names the portion of a
     /// meal. Returns whether the thing still exists.

@@ -72,6 +72,8 @@ const PLAYED: &[(&str, u16)] = &[
     ("venom_dmg", gates::COMBAT_CONTACT_ATTACKS),
     ("venom_weaken", gates::COMBAT_CONTACT_ATTACKS),
     ("grabbed", gates::COMBAT_CONTACT_ATTACKS),
+    ("got_checked", gates::ROBOT_NURSE),
+    ("assisted", gates::ROBOT_NURSE),
     ("glowy_led", gates::SM_BIONIC_SURVIVAL),
     ("attention", gates::COMBAT_CONTROL_ATTACKS),
     ("teleglow", gates::COMBAT_CONTROL_ATTACKS),

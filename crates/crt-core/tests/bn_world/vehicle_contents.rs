@@ -30,7 +30,8 @@ fn gun_cart() -> Value {
                 "id": "minireactor",
                 "base": {
                     "typeid": "minireactor",
-                    "contents": [{"typeid": "plut_cell", "charges": 1234}]
+                    "charges": 1234,
+                    "curammo": "plut_cell"
                 },
                 "mount_dx": 0,
                 "mount_dy": -1
@@ -45,7 +46,10 @@ fn gun_cart() -> Value {
                 "id": "m249",
                 "base": {
                     "typeid": "m249",
-                    "contents": [{"typeid": "223", "charges": 137}]
+                    "contents": [
+                        {"typeid": "bipod", "item_tags": ["IRREMOVABLE"]},
+                        {"typeid": "belt223", "contents": [{"typeid": "223", "charges": 137}]}
+                    ]
                 },
                 "mount_dx": 1,
                 "mount_dy": 0

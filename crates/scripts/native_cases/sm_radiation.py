@@ -24,6 +24,13 @@ STAGES = (
 )
 
 
+def avatar(stage):
+    """One world holds the three survivors of this scenario."""
+    if stage.startswith("rad"):
+        return "CRT Dosimeter"
+    return "CRT Badges" if stage == "badges" else "CRT Fallout"
+
+
 def verify(stage):
     check(stage.name in STAGES, f"unexpected sm_radiation stage: {stage.name}")
     checkpoint = json.loads(stage.slot.read_bytes())

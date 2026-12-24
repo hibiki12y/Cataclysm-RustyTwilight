@@ -2,7 +2,6 @@
 //! Omitted from `BnSave` when the avatar is not submerged, and rejected on
 //! waves before `gates::SM_DIVING` or when `oxygen` exceeds `30 + 2 * str`.
 
-use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -29,19 +28,19 @@ pub(in crate::world) fn read_for(
     underwater: bool,
     raw_oxygen: i64,
     strength: u8,
-) -> Result<Option<Underwater>> {
+) -> Option<Underwater> {
     if !underwater {
-        return Ok(None);
+        return None;
     }
     let max = i64::from(Underwater::max_oxygen(strength));
-    ensure!(raw_oxygen >= 0, "negative BN oxygen value");
-    let oxygen = raw_oxygen.min(max) as u8;
-    Ok(Some(Underwater { oxygen }))
+    // BN goes on counting below zero while the survivor drowns.
+    let oxygen = raw_oxygen.clamp(0, max) as u8;
+    Some(Underwater { oxygen })
 }
 
 /// Read `underwater` and `oxygen` from a BN `player` object.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(in crate::world) fn read(player: &Value, strength: u8) -> Result<Option<Underwater>> {
+pub(in crate::world) fn read(player: &Value, strength: u8) -> Option<Underwater> {
     let underwater = player
         .get("underwater")
         .and_then(Value::as_bool)

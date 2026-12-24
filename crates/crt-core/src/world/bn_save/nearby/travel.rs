@@ -75,7 +75,12 @@ struct Candidate {
     warnings: BTreeSet<String>,
 }
 impl Candidate {
-    fn read(source: &mut Source, [x, y, z]: Abs, inv: &mut Inventory) -> Result<Option<Self>> {
+    fn read(
+        source: &mut Source,
+        [x, y, z]: Abs,
+        inv: &mut Inventory,
+        terminals_enabled: bool,
+    ) -> Result<Option<Self>> {
         let mut warnings = BTreeSet::new();
         let mut probe = Inventory {
             turn: inv.turn,
@@ -84,6 +89,9 @@ impl Candidate {
             keep_resident_gear: inv.keep_resident_gear,
             vehicle_contents_enabled: inv.vehicle_contents_enabled,
             active_tools_enabled: inv.active_tools_enabled,
+            emitters_enabled: inv.emitters_enabled,
+            tailoring_enabled: inv.tailoring_enabled,
+            import_state: inv.import_state,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,
@@ -97,7 +105,13 @@ impl Candidate {
             carrier_path: Vec::new(),
             carried: Vec::new(),
         };
-        let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
+        let area = Nearby::read(
+            source,
+            [x + 48, y + 48, z],
+            &mut probe,
+            false,
+            terminals_enabled,
+        )?;
         // What was read stays in memory until the search ends.
         inv.read = probe.read;
         let Some(area) = area else {
@@ -140,6 +154,7 @@ impl Nearby {
         &self,
         source: &mut Source,
         inv: &mut Inventory,
+        terminals_enabled: bool,
     ) -> Result<Vec<Self>> {
         let links = self
             .map(inv.data, true)?
@@ -167,7 +182,7 @@ impl Nearby {
                 break;
             }
             if let std::collections::btree_map::Entry::Vacant(slot) = candidates.entry(to) {
-                slot.insert(Candidate::read(source, to, inv)?);
+                slot.insert(Candidate::read(source, to, inv, terminals_enabled)?);
             }
             let Some(candidate) = &candidates[&to] else {
                 if side < 2 {

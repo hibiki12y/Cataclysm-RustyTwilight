@@ -1,11 +1,15 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod access;
-pub use access::DoorRefusal;
+pub use access::{
+    DoorPickReport, DoorRefusal, MotorAction, MotorDoor, MotorRefusal, MotorReport,
+    DOOR_MOTOR_COST_J,
+};
 pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
 mod assembly;
 mod autodrive;
+pub use autodrive::{AutodriveAction, AutodriveStop, AUTODRIVE_MAX_NODES};
 mod autopilot;
 pub use autopilot::AutopilotMode;
 mod boarding;
@@ -60,6 +64,7 @@ mod security;
 pub(in crate::world) use security::HOTWIRE;
 pub use security::{Disarm, Hit, Security};
 mod shove;
+pub use shove::{ShoveRefusal, VehicleGrab};
 mod stains;
 mod systems;
 pub use systems::{PartSystems, VehicleSystems};
@@ -190,6 +195,9 @@ pub(super) struct State {
     passenger_only: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) passengers: BTreeMap<u32, [i16; 2]>,
+    /// Currently grabbed vehicle and part index for pushing/pulling by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) grab: Option<VehicleGrab>,
     populated: BTreeSet<String>,
 }
 
@@ -702,6 +710,64 @@ fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
     let capacity = u128::from(container.capacity_ml) * u128::from(liquid.stack_size)
         / liquid.volume_ml as u128;
     u32::try_from(capacity).unwrap_or(u32::MAX)
+}
+
+impl World<'_> {
+    /// Try to stow overflowing ground items `ids` into a working cargo hold
+    /// covering `at` under `gates::ROBOT_AMMO_OVERFLOW`.
+    ///
+    /// Loose liquids, conjured items, burning fuses, and equipped items are
+    /// refused so `refrigeration::validate_compartments` invariants hold.
+    /// CRT's `PartDefinition` models cargo volume (`size_ml`) without a
+    /// separate weight cap, so hold capacity is enforced on `used_ml + total_ml`.
+    pub(in crate::world) fn try_overflow_into_cargo(&mut self, at: Point, ids: &[u64]) -> bool {
+        if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW)
+            || !self.vehicle_refrigeration_enabled()
+            || ids.is_empty()
+        {
+            return false;
+        }
+        let mut total_ml: u64 = 0;
+        for &id in ids {
+            let Some(it) = self.instance(id) else {
+                return false;
+            };
+            if it.equipped
+                || self.conjured_seconds(id).is_some()
+                || self.fuse_burning(id)
+                || self.item_definition(it.kind).is_some_and(|d| d.liquid)
+            {
+                return false;
+            }
+            let Some(next) = total_ml.checked_add(self.dimensions(it).1) else {
+                return false;
+            };
+            total_ml = next;
+        }
+        let Some((vid, part)) = self
+            .vehicles()
+            .filter(|v| v.zone == self.active_zone() && v.folded_item.is_none())
+            .find_map(|v| {
+                self.cargo_holds(v.id).into_iter().find_map(|h| {
+                    let pos = v.position(v.parts.get(h.part)?.offset)?;
+                    (pos == at
+                        && h.working
+                        && h.capacity_ml > 0
+                        && h.used_ml
+                            .checked_add(total_ml)
+                            .is_some_and(|u| u <= h.capacity_ml))
+                    .then_some((v.id, h.part))
+                })
+            })
+        else {
+            return false;
+        };
+        for &id in ids {
+            self.shelve(id);
+            self.list_in_hold(id, vid, part);
+        }
+        true
+    }
 }
 
 #[cfg(feature = "lua")]

@@ -56,7 +56,7 @@ pub(super) struct RawMonster {
     underwater: bool,
     faction: Option<String>,
     fish_population: i32,
-    #[serde(deserialize_with = "crate::present")]
+    /// BN writes null for every monster that has no young on the way.
     baby_timer: Option<i64>,
     pub(super) unique_name: String,
     training_level: u16,
@@ -1530,6 +1530,9 @@ mod named_tests {
             keep_resident_gear: false,
             vehicle_contents_enabled: false,
             active_tools_enabled: false,
+            emitters_enabled: false,
+            tailoring_enabled: false,
+            import_state: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,

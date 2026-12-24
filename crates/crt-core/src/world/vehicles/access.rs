@@ -7,6 +7,12 @@
 //! shut to walkers.
 
 mod locks;
+pub(in crate::world) use locks::{
+    fitting_remove_reason, fitting_support_reason, DOOR_STREAM, LOCKS,
+};
+pub use locks::{
+    DoorPickReport, MotorAction, MotorDoor, MotorRefusal, MotorReport, DOOR_MOTOR_COST_J,
+};
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +42,8 @@ pub enum DoorRefusal {
     Occupied(Point),
     /// The animal cannot work a door.
     Riding,
+    /// The door lock is engaged and must be unlocked or picked.
+    Locked,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -241,6 +249,9 @@ impl Vehicle {
     fn set_door(&mut self, data: &VehicleCatalog, index: usize, open: bool) {
         for i in self.leaves(data, index) {
             self.parts[i].systems.set_open(open);
+            if open {
+                self.parts[i].systems.set_locked(false);
+            }
         }
     }
 
@@ -429,6 +440,12 @@ impl World<'_> {
             });
         };
         if open {
+            if self.door_fittings_enabled()
+                && v.parts[part].systems.is_locked()
+                && (actor != Walker::Player || !v.may_open_locked())
+            {
+                return Some(Locked);
+            }
             return None;
         }
         v.leaves(data, part)
@@ -499,7 +516,9 @@ impl World<'_> {
                 v.barrier(data, offset).is_some()
                     && v.decider(data, offset)
                         .is_some_and(|i| v.flag(data, i, "OPENABLE"))
-                    && v.next_door(data, offset, true, false).is_some()
+                    && v.next_door(data, offset, true, false).is_some_and(|i| {
+                        !self.door_fittings_enabled() || !v.parts[i].systems.is_locked()
+                    })
             })
     }
 
@@ -536,9 +555,24 @@ impl World<'_> {
                 let parked = v.speed == 0 && !v.engine_on && super::road(&self.map, at);
                 let shut = v.barrier(data, offset).is_some();
                 // From another part of the vehicle, then from outside.
-                let opens = [true, false].map(|inside| match actor {
-                    Walker::Player => v.next_door(data, offset, true, inside).is_some(),
-                    Walker::Npc => shut && v.next_door(data, offset, true, false).is_some(),
+                let opens = [true, false].map(|inside| {
+                    let Some(part) = v.next_door(data, offset, true, inside) else {
+                        return false;
+                    };
+                    if self.door_fittings_enabled() && v.parts[part].systems.is_locked() {
+                        match actor {
+                            Walker::Player => {
+                                if !v.may_open_locked() {
+                                    return false;
+                                }
+                            }
+                            Walker::Npc => return false,
+                        }
+                    }
+                    match actor {
+                        Walker::Player => true,
+                        Walker::Npc => shut,
+                    }
                 });
                 let mut leaves = Vec::new();
                 if opens.contains(&true) {

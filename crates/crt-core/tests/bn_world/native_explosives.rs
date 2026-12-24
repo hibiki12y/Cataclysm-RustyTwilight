@@ -190,12 +190,12 @@ fn a_slow_fuse_takes_several_turns_for_a_charge() {
 
 /// CRT has no gas or flash for these grenades, and `b-active-tools` has not
 /// resumed an imported burning Molotov yet. They must not stop the import,
-/// but the survivor has to learn that each one is now a dud. The four last
+/// but the survivor has to learn that each one is now a dud. The two last
 /// ones count with item_counter instead of charges.
 #[test]
 fn a_lit_grenade_without_a_blast_is_reported() {
     let duds = ["molotov_lit"];
-    let timers = ["gasbomb", "smokebomb", "gasbomb_act", "smokebomb_act"];
+    let timers = ["gasbomb", "smokebomb"];
     let charged = duds.map(|id| json!({"typeid":id,"active":true,"charges":1}));
     let counted = timers.map(|id| json!({"typeid":id,"active":true,"item_counter":4}));
     let pack: Vec<_> = charged.into_iter().chain(counted).collect();
@@ -212,6 +212,28 @@ fn a_lit_grenade_without_a_blast_is_reported() {
     }
     let mut warnings = save.warnings().iter();
     assert!(!warnings.any(|s| s.contains("not resumed") || s.contains("Lit explosives")));
+}
+
+/// An imported smoke or gas canister gives off its field for the time that BN
+/// left on it and is empty afterwards. BN saves the seconds left, and CRT
+/// keeps the seconds passed, so the import has to turn the count around.
+#[test]
+fn an_armed_canister_goes_on_for_its_remaining_time() {
+    for id in ["gasbomb_act", "smokebomb_act"] {
+        let bomb = json!({"typeid":id,"active":true,"item_counter":4});
+        let save = source(json!([bomb]), json!([]), &[]);
+        assert!(!save
+            .warnings()
+            .iter()
+            .any(|s| s.contains("will not go off")));
+        let mut w = resume(&save, &layered(&save));
+        w.advance_time(300).unwrap();
+        assert_eq!(ids(&w, id).len(), 1, "{id}");
+        assert!(w.fields_at(w.player()).next().is_some(), "{id}");
+        w.advance_time(100).unwrap();
+        assert!(ids(&w, id).is_empty(), "{id}");
+        assert_eq!(ids(&w, "canister_empty").len(), 1, "{id}");
+    }
 }
 
 /// An imported active incendiary grenade or single firecracker keeps its

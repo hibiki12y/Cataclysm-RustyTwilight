@@ -17,6 +17,8 @@ mod dialogue_topics;
 mod fluid_network;
 #[path = "../forage.rs"]
 mod forage;
+#[path = "../interior.rs"]
+mod interior;
 #[path = "../locks.rs"]
 mod locks;
 #[path = "../loot_sorting.rs"]
@@ -33,20 +35,32 @@ mod nested_moves;
 mod nested_use;
 #[path = "../npc_outfit.rs"]
 mod npc_outfit;
+#[path = "../robot_overflow.rs"]
+mod robot_overflow;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]
 mod vehicle_access;
 #[path = "../vehicle_animals.rs"]
 mod vehicle_animals;
+#[path = "../vehicle_autodrive.rs"]
+mod vehicle_autodrive;
 #[path = "../vehicle_autopilot.rs"]
 mod vehicle_autopilot;
+#[path = "../vehicle_comfort.rs"]
+mod vehicle_comfort;
+#[path = "../vehicle_farming.rs"]
+mod vehicle_farming;
 #[path = "../vehicle_generators.rs"]
 mod vehicle_generators;
+#[path = "../vehicle_harness.rs"]
+mod vehicle_harness;
 #[path = "../vehicle_ignition.rs"]
 mod vehicle_ignition;
 #[path = "../vehicle_leaks.rs"]
 mod vehicle_leaks;
+#[path = "../vehicle_locks.rs"]
+mod vehicle_locks;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
 #[path = "../vehicle_noise.rs"]
@@ -59,12 +73,16 @@ mod vehicle_rack;
 mod vehicle_refrigeration;
 #[path = "../vehicle_seats.rs"]
 mod vehicle_seats;
+#[path = "../vehicle_shove.rs"]
+mod vehicle_shove;
 #[path = "../vehicle_systems.rs"]
 mod vehicle_systems;
 #[path = "../vehicle_towing.rs"]
 mod vehicle_towing;
 #[path = "../vehicle_turrets.rs"]
 mod vehicle_turrets;
+#[path = "../vehicle_turrets_auto.rs"]
+mod vehicle_turrets_auto;
 #[path = "../vehicles.rs"]
 mod vehicles;
 #[path = "../work_helpers.rs"]

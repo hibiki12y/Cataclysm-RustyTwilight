@@ -55,6 +55,10 @@ pub(super) struct Inventory<'a> {
     pub(super) vehicle_contents_enabled: bool,
     /// Whether `gates::B_ACTIVE_TOOLS` imports running tools and non-food timers.
     pub(super) active_tools_enabled: bool,
+    /// Whether `gates::ITEMS_RUNNING_EFFECTS` lets an armed canister go on.
+    pub(super) emitters_enabled: bool,
+    /// Whether `gates::ITEMS_CLOTHING_MODS` keeps the mods sewn into a garment.
+    pub(super) tailoring_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
@@ -73,6 +77,8 @@ pub(super) struct Inventory<'a> {
     pub(super) owner: Option<&'a str>,
     /// Whether this import targets `npc-combat-shooting` (reads BN `recoil`).
     pub(super) shooting: bool,
+    /// Whether `gates::ITEMS_IMPORT_STATE` allows reading `I20` item extras.
+    pub(super) import_state: bool,
     /// Active location/path while walking profile or ground items.
     pub(super) carrier_scope: Option<CarrierScope>,
     pub(super) carrier_path: Vec<usize>,
@@ -314,6 +320,9 @@ impl Inventory<'_> {
             return Ok(gear);
         }
         self.read_burnt(&row, &mut gear)?;
+        if self.import_state {
+            super::item_state::read_item_extras(row.raw, row.id, &mut gear)?;
+        }
         self.read_wear(&row, &mut gear)?;
         if row.unfinished() {
             // The counter is progress and the tags come from an ingredient:

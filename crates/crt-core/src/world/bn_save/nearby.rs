@@ -209,14 +209,14 @@ impl Nearby {
         (z == oz && x < SIDE && y < SIDE).then_some(Point { x, y })
     }
 
-    fn validate_chunks(&self) -> Result<HashSet<Point>> {
+    fn validate_chunks(&self, terminals_enabled: bool) -> Result<HashSet<Point>> {
         ensure!(
             (1..=100).contains(&self.chunks.len()),
             "invalid BN submap count"
         );
         let mut seen = HashSet::new();
         for c in &self.chunks {
-            c.validate_consoles()?;
+            c.validate_consoles(terminals_enabled)?;
             ensure!(
                 c.sky.map_or(true, |rows| (0..10).contains(&self.origin[2])
                     && rows.into_iter().all(|r| r < 1 << SUB)),
@@ -263,7 +263,7 @@ impl Nearby {
         Ok(seen)
     }
 
-    fn validate(&self, player: Abs, starting: bool) -> Result<()> {
+    fn validate(&self, player: Abs, starting: bool, terminals_enabled: bool) -> Result<()> {
         let [x, y, z] = self.origin;
         let home = origin(player)?;
         ensure!(
@@ -278,7 +278,7 @@ impl Nearby {
             },
             "BN world origin mismatch"
         );
-        let seen = self.validate_chunks()?;
+        let seen = self.validate_chunks(terminals_enabled)?;
         let saved = |p: Point| {
             seen.contains(&Point {
                 x: p.x / SUB * SUB,
@@ -332,6 +332,7 @@ impl Nearby {
         player: Abs,
         inventory: &mut Inventory<'_>,
         starting: bool,
+        terminals_enabled: bool,
     ) -> Result<Option<Self>> {
         let [ox, oy, z] = origin(player)?;
         let mut area = Self {
@@ -396,7 +397,7 @@ impl Nearby {
                             Run::Repeated(id, n) => (id, n),
                         })
                         .collect();
-                    let consoles = consoles::read(&sm.computers)?;
+                    let consoles = consoles::read(&sm.computers, terminals_enabled)?;
                     area.chunks.push(Chunk {
                         sky: None,
                         consoles,
@@ -474,7 +475,7 @@ impl Nearby {
         }
         area.resolve_active_tiles(tiles, inventory)?;
         area.resolve_vehicle_cables(inventory)?;
-        area.validate(player, starting)?;
+        area.validate(player, starting, terminals_enabled)?;
         if area.chunks.len() < 100 {
             inventory
                 .warnings
@@ -641,6 +642,15 @@ impl BnSave {
             active_tools_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_ACTIVE_TOOLS)),
+            emitters_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_RUNNING_EFFECTS)),
+            tailoring_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_CLOTHING_MODS)),
+            import_state: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_IMPORT_STATE)),
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,
@@ -662,9 +672,12 @@ impl BnSave {
         let hordes = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_OVERMAP_HORDES));
-        let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
+        let terminals_enabled = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
+        let mut area = Nearby::read(&mut source, player, &mut inventory, true, terminals_enabled)?
             .context("missing BN starting floor")?;
-        let mut floors = area.connected_floors(&mut source, &mut inventory)?;
+        let mut floors = area.connected_floors(&mut source, &mut inventory, terminals_enabled)?;
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
             for entry in current.carried.drain(..) {
                 save.carried_animals.push(super::cages::Carried {

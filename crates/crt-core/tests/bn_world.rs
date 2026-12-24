@@ -88,6 +88,8 @@ mod native_items;
 mod native_labels;
 #[path = "bn_world/native_lua.rs"]
 mod native_lua;
+#[path = "bn_world/native_map_records.rs"]
+mod native_map_records;
 #[path = "bn_world/native_memory.rs"]
 mod native_memory;
 #[path = "bn_world/native_options.rs"]
@@ -120,6 +122,8 @@ mod native_work;
 mod native_zones;
 #[path = "bn_world/private_training.rs"]
 mod private_training;
+#[path = "bn_world/robot_containers.rs"]
+mod robot_containers;
 #[path = "bn_world/spell_teachers.rs"]
 mod spell_teachers;
 #[path = "bn_world/stat_range.rs"]
@@ -1248,6 +1252,55 @@ fn tactical(save: &BnSave) -> World<'static> {
         .unwrap();
     save.populate_nearby(&mut world).unwrap();
     world
+}
+
+/// BN writes null for the birth clock and the time limit of a monster that has
+/// neither. Every world with monsters has such records, so they must load.
+#[test]
+fn a_monster_without_birth_clock_or_time_limit_loads() {
+    let files = Files::new();
+    actors(
+        &files,
+        json!([{
+            "typeid":"mon_zombie","pos_abs":[-6,-6,0],"hp":41,
+            "reproduces":false,"baby_timer":null,"summon_time_limit":null
+        }]),
+    );
+    assert_eq!(tactical(&files.load().unwrap()).monsters().len(), 1);
+}
+
+/// BN saves the mods that are sewn into a garment as tags of the item. They
+/// must reach the new world and its save, or the garment loses protection.
+#[test]
+fn a_garment_keeps_the_mods_sewn_into_it() {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([
+            {"typeid":"backpack"},
+            {"typeid":"jeans","item_tags":["leather_padded","furred","FIT"]}
+        ]);
+    });
+    let mods = |w: &World<'_>| {
+        let id = |id: &str| {
+            w.instances()
+                .find(|it| w.item_id(it.kind) == id)
+                .unwrap()
+                .id
+        };
+        assert_eq!(w.clothing_mods_of(id("backpack")).len(), 0);
+        w.clothing_mods_of(id("jeans"))
+            .iter()
+            .map(|m| m.flag.clone())
+            .collect::<Vec<_>>()
+    };
+    let save = files.load().unwrap();
+    let w = layered(&save);
+    assert_eq!(mods(&w), ["furred", "leather_padded"]);
+    let mut again = layered(&save);
+    again
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(mods(&again), ["furred", "leather_padded"]);
 }
 
 /// A stopped zombie cannot spend its movement credit. Its attack deadlines
@@ -2714,8 +2767,8 @@ fn native_attack_clocks_without_a_rule_are_kept() {
         actors(
             &files,
             json!([
-                {"typeid":"mon_zombie_necro","pos_abs":[-6,-6,0],"hp":100,"special_attacks":{
-                    "RESURRECT":{"cooldown":eat,"enabled":true}}},
+                {"typeid":"mon_mutant_experimental","pos_abs":[-6,-6,0],"hp":150,"special_attacks":{
+                    "PARROT":{"cooldown":eat,"enabled":true}}},
                 {"typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,"special_attacks":{
                     "bite":{"cooldown":bite,"enabled":true}}}
             ]),
@@ -2731,7 +2784,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
     let save = load(92, -3);
     let (raw, text) = records(&save);
     assert!(
-        text.contains(r#""named":{"RESURRECT":{"cooldown":1}}"#),
+        text.contains(r#""named":{"PARROT":{"cooldown":80}}"#),
         "{text}"
     );
     assert!(save.warnings().iter().any(|w| w == record));
@@ -2747,7 +2800,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
 
     let (_, text) = records(&load(250, 0));
     assert!(
-        text.contains(r#""named":{"RESURRECT":{"cooldown":1}}"#),
+        text.contains(r#""named":{"PARROT":{"cooldown":80}}"#),
         "{text}"
     );
 

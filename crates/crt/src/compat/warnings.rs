@@ -414,7 +414,8 @@ mod tests {
     fn read(dir: &Path, sources: &mut Vec<String>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.is_dir() && !path.ends_with("tests") {
+            // The reasons of a terminal come in both languages already.
+            if path.is_dir() && !path.ends_with("tests") && !path.ends_with("consoles") {
                 read(&path, sources);
             } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
                 sources.push(fs::read_to_string(path).unwrap());

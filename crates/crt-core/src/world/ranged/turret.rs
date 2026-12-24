@@ -479,6 +479,23 @@ impl<'a> World<'a> {
         })
     }
 
+    /// Fire one automatic turret at `target` using the targeting computer.
+    /// Does not advance time or require the survivor to be aboard.
+    pub(in crate::world) fn fire_auto_turret(
+        &mut self,
+        at: TurretRef,
+        target: Point,
+    ) -> Option<TurretShot> {
+        let power = self.turret_power_left(at.vehicle);
+        let turret = self
+            .aim_turret(at, target, TurretPost::Controls, power)
+            .ok()?;
+        let mut strikes = Strikes::default();
+        let shot = self.shoot_turret(at, target, turret, &mut strikes).ok()?;
+        self.mark_grazed(strikes);
+        Some(shot)
+    }
+
     /// The turret still has the gun that started the burst.
     fn turret_state_alive(&self, at: TurretRef, gun: u64) -> Option<()> {
         (self.turret_gun(at).ok()?.item == Some(gun)

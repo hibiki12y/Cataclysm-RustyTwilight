@@ -24,20 +24,25 @@ const SYSTEMS: &[System] = &[
     super::animals::ROW,
     super::turrets::ROW,
     super::generators::ROW,
+    super::harness::ROW,
     WRECK,
     DOORS,
+    super::access::LOCKS,
     super::noise::NOISE,
     super::ignition::IGNITION,
     super::faults::ROW,
     super::seats::COAST,
     super::autopilot::ROW,
+    super::autodrive::ROW,
     STOWAWAYS,
     super::lamps::LIT,
+    super::comfort::COMFORT,
     super::stains::BLOOD,
     super::labels::LABEL,
     super::loot::ROW,
     super::rack::ROW,
     super::propulsion::ROW,
+    super::farming::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -131,6 +136,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) racked: Option<super::rack::RackMount>,
+    /// Destination-directed autodrive state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) autodrive: Option<super::autodrive::Autodrive>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -143,6 +155,10 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    /// A switched-on vehicle heater, cooler or camera (`veh-comfort`).
+    /// Curtains reuse `open` from `veh-access-doors`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) comfort_on: bool,
     /// The gun of a turret that was used, and its chosen liquid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turret: Option<super::turrets::TurretState>,
@@ -156,6 +172,9 @@ pub struct PartSystems {
     /// A door or curtain that stands open. Closed parts are left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
+    /// A door lock that is engaged. Unlocked parts are left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    locked: bool,
     /// This loudspeaker plays.
     #[serde(
         default,
@@ -188,6 +207,17 @@ pub struct PartSystems {
     pub(super) generator: super::generators::Generator,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(in crate::world) faults: std::collections::BTreeSet<String>,
+    /// `spawn_index` of the tame animal hitched to this harness part.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) harness: Option<usize>,
+    /// Enabled farming or street-sweeping attachment (`TRANSFORM_TERRAIN`,
+    /// `PLANTER`, `REAPER`, `SCOOP`). Disabled parts are omitted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) farming: bool,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
@@ -209,6 +239,11 @@ impl PartSystems {
         self.open
     }
 
+    /// Whether this door's lock is engaged.
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
     /// How bloody this part is.
     pub fn blood(&self) -> u32 {
         self.blood
@@ -221,6 +256,10 @@ impl PartSystems {
 
     pub(in crate::world) fn set_open(&mut self, open: bool) {
         self.open = open;
+    }
+
+    pub(in crate::world) fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
     }
 }
 

@@ -408,7 +408,7 @@ fn devices_without_a_rule_start_off() {
         .iter()
         .filter_map(|s| s.strip_prefix("This vehicle device starts switched off: "))
         .collect();
-    assert_eq!(notices, ["mountable_heater.", "plow."]);
+    assert_eq!(notices, ["mountable_heater."]);
     let w = game(&save, 1).unwrap();
     let playing = w.vehicle_speaker(1, crt_core::vehicles::Speaker::Stereo);
     assert!(playing.unwrap().on);

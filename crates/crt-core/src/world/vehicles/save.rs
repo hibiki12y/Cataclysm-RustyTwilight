@@ -52,6 +52,9 @@ impl World<'_> {
         self.validate_pet_leashes(&mut cargo)?;
         self.validate_pet_bags(&mut cargo)?;
         self.validate_pet_armor(&mut cargo)?;
+        if let Some(state) = saved {
+            self.validate_vehicle_grab(state)?;
+        }
         self.validate_mechs(&mut cargo)?;
         self.validate_stocked_items(&mut cargo)?;
         #[cfg(feature = "lua")]

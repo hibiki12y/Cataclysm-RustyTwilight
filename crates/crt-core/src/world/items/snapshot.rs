@@ -739,6 +739,8 @@ impl World<'_> {
                                 == Some(crate::catalog::ThrownTool::FirecrackerPack)
                             && state.fuse.is_some()))
                     && (!state.singed() || self.burns_fuel())
+                    && (!state.carries_import_state()
+                        || self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE))
                     && ((!state.heats_food && state.heated.is_none())
                         || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                     && (state.radio_channel.is_none() || self.in_wave(gates::ITEMS_RADIO_CONTROL))
@@ -883,6 +885,11 @@ impl World<'_> {
             ensure!(
                 !self.tool_running(child.object.id),
                 "a running tool cannot be inside another item"
+            );
+            ensure!(
+                child.object.robot.is_none() || self.in_wave(crate::gates::ROBOT_CONTAINED_ITEMS),
+                "robot item inside container needs wave {}",
+                crate::gates::ROBOT_CONTAINED_ITEMS
             );
             // A nested item is not in the pocket.
             self.items

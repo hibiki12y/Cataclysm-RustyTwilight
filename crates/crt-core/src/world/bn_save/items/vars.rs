@@ -8,7 +8,10 @@ use crate::Catalog;
 use anyhow::{ensure, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+};
 
 /// Limit for the records that one importer keeps, counted as JSON text. The
 /// survivor's own items and the world have one importer each. A checkpoint
@@ -155,10 +158,23 @@ impl Inventory<'_> {
         let keeps = row.unfinished()
             || row.conjured().is_some()
             || row.burnt()? > 0
+            || (self.import_state && super::super::item_state::has_item_extras(raw))
             // A stock count has no record for the fault "Dusty".
             || self.dusty_row(&row)
+            || !self.sewn_mods(&row).is_empty()
             || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
+    }
+
+    /// The clothing mods of this garment, which BN saves as tags of the item.
+    fn sewn_mods(&self, row: &Row<'_>) -> BTreeSet<String> {
+        row.tags
+            .iter()
+            .filter(|tag| {
+                self.tailoring_enabled && self.data.clothing_mods().iter().any(|m| m.flag == **tag)
+            })
+            .cloned()
+            .collect()
     }
 
     /// How far fire has damaged this item. A body keeps its own count.
@@ -192,6 +208,7 @@ impl Inventory<'_> {
         let state = NativeItemState {
             vars,
             conjured: row.conjured(),
+            clothing_mods: self.sewn_mods(row),
             ..Default::default()
         }
         .nonempty()?;
@@ -289,6 +306,9 @@ mod tests {
             keep_resident_gear: false,
             vehicle_contents_enabled: false,
             active_tools_enabled: false,
+            emitters_enabled: false,
+            tailoring_enabled: false,
+            import_state: false,
             cataclysm: 0,
             data,
             warnings: &mut warnings,
@@ -341,6 +361,9 @@ mod tests {
                 keep_resident_gear: false,
                 vehicle_contents_enabled: false,
                 active_tools_enabled: false,
+                emitters_enabled: false,
+                tailoring_enabled: false,
+                import_state: false,
                 cataclysm: 0,
                 data,
                 warnings: &mut warnings,

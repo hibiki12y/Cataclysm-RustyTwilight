@@ -1,5 +1,7 @@
 """Native capture scenario for `combat-self-destruct` (`combat_self_destruct_test.cpp`)."""
 
+import json
+
 GFX = True
 SEED = "317"
 
@@ -24,6 +26,17 @@ STAGES = tuple(
         for phase in ("before", "dropped", "ticking", "after")
     ]
 )
+
+
+def prepare(stage, avatar):
+    """A blast can kill the survivor, who stands beside it. CRT refuses a dead
+    survivor, so heal the copy."""
+    head, body = avatar.read_bytes().split(b"\n", 1)
+    save = json.loads(body)
+    for part in save["player"]["body"].values():
+        if "hp_max" in part:
+            part["hp_cur"] = part["hp_max"]
+    avatar.write_bytes(head + b"\n" + json.dumps(save).encode())
 
 
 def verify(stage):

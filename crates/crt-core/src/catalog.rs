@@ -116,7 +116,7 @@ pub use martial::{
 };
 pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
-pub(crate) use monsters::{Firearm, MonsterGuns, Round};
+pub(crate) use monsters::{Firearm, GunPayload, MonsterGuns, Round};
 pub(crate) use morale::EffectMood;
 pub use morale::MoraleType;
 pub use mutations::{
@@ -334,6 +334,7 @@ pub struct Catalog {
     achievements: std::sync::OnceLock<crate::AchievementsCatalog>,
     perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
+    monster_gun_payloads: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     fuel_explosions: std::sync::OnceLock<BTreeMap<String, crate::world::vehicles::FuelExplosion>>,
     terrain: Definitions,
@@ -368,6 +369,8 @@ pub struct Catalog {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    /// BN `speech` lines keyed by speaker monster id: `(text, volume)`.
+    speech: BTreeMap<String, Vec<(String, u8)>>,
     dreams: Vec<dreams::Dream>,
     npc_class_gear: BTreeMap<String, npc_classes::NpcClassGear>,
     mutations: BTreeMap<String, Mutation>,
@@ -403,6 +406,10 @@ impl Definitions {
 }
 
 impl Catalog {
+    /// BN `speech` lines for a speaker monster id (`(text, volume)`).
+    pub(crate) fn speech_for(&self, speaker: &str) -> &[(String, u8)] {
+        self.speech.get(speaker).map_or(&[], Vec::as_slice)
+    }
     /// Also used by the client to keep checkpoint files out of the catalog.
     pub fn is_data_file(path: &Path) -> bool {
         path.extension()
@@ -1047,6 +1054,8 @@ struct Sources {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    /// BN `speech` lines keyed by speaker monster id: `(text, volume)`.
+    speech: BTreeMap<String, Vec<(String, u8)>>,
     dreams: Vec<dreams::Dream>,
     npc_class_gear: BTreeMap<String, npc_classes::NpcClassGear>,
     mutations: BTreeMap<String, serde_json::Value>,
@@ -1172,6 +1181,28 @@ impl Sources {
                     let species = species.into_iter().flatten().filter_map(|v| v.as_str());
                     let species = species.map(str::to_owned).collect();
                     self.scent_types.insert(id.to_owned(), species);
+                }
+                return Ok(());
+            }
+            "speech" => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                if let (Some(sound), Some(volume)) = (
+                    row["sound"].as_str(),
+                    row["volume"].as_u64().map(|v| v.min(255) as u8),
+                ) {
+                    let speakers: Vec<&str> = match &row["speaker"] {
+                        serde_json::Value::String(s) => vec![s.as_str()],
+                        serde_json::Value::Array(arr) => {
+                            arr.iter().filter_map(|v| v.as_str()).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    for speaker in speakers {
+                        self.speech
+                            .entry(speaker.to_owned())
+                            .or_default()
+                            .push((sound.to_owned(), volume));
+                    }
                 }
                 return Ok(());
             }
@@ -1496,6 +1527,7 @@ impl Sources {
             achievements: Default::default(),
             perks: Default::default(),
             monster_guns: Default::default(),
+            monster_gun_payloads: Default::default(),
             descriptions: Default::default(),
             fuel_explosions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
@@ -1539,6 +1571,7 @@ impl Sources {
             implants: self.implants,
             mutation_categories: self.mutation_categories,
             scent_types: self.scent_types,
+            speech: self.speech,
             dreams: self.dreams,
             npc_class_gear: self.npc_class_gear,
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,

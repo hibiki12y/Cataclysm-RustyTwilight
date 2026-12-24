@@ -223,16 +223,17 @@ fn small_blob_health_is_bound_to_the_saved_split_speed() {
         ("mon_halfworm", 48, Some(48)),
         ("mon_blob", 81, Some(81)),
     ] {
-        let err = save(id, hp, speed).unwrap_err();
-        assert!(
-            err.root_cause().to_string()
-                == if hp == 0 {
-                    "invalid BN monster"
-                } else {
-                    "invalid BN monster health"
-                },
-            "{id} {hp} {speed:?}: {err:#}"
-        );
+        if hp == 0 {
+            let err = save(id, hp, speed).unwrap_err();
+            assert_eq!(err.root_cause().to_string(), "invalid BN monster");
+            continue;
+        }
+        // A blob that absorbed meat is above its maximum. It loads at the
+        // maximum.
+        let w = start(&save(id, hp, speed).unwrap());
+        let actor = &w.monsters()[0];
+        assert_eq!(actor.hp, actor.max_hp(), "{id} {hp} {speed:?}");
+        assert!(actor.hp < hp, "{id} {hp} {speed:?}");
     }
 }
 

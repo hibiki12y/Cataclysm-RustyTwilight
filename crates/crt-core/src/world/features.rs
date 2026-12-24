@@ -39,4 +39,5 @@ subsystems! {
     addictions: super::addiction::Addictions,
     processing: super::settlement::processing::Processing,
     source_missions: super::community::SourceMissions,
+    signs: super::worksite::interior::Signs,
 }

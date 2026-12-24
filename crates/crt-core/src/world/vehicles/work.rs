@@ -156,6 +156,13 @@ impl World<'_> {
                 );
                 let mut new = VehiclePart::new(part, offset, def.durability);
                 ensure!(v.supports(data, &new, true), "missing support");
+                if self.door_fittings_enabled() {
+                    if let Some(reason) =
+                        super::access::fitting_support_reason(&v, data, def, offset)
+                    {
+                        anyhow::bail!(reason);
+                    }
+                }
                 if let Some(kind) = def.cooler_for(self.tank_liquids_enabled()) {
                     if v.cooling_parts
                         .iter()
@@ -199,6 +206,11 @@ impl World<'_> {
                 }
             }
             Remove(i) => {
+                if self.door_fittings_enabled() {
+                    if let Some(reason) = super::access::fitting_remove_reason(&v, data, i) {
+                        anyhow::bail!(reason);
+                    }
+                }
                 self.systems().detach(&v, i)?;
                 ensure!(
                     !self.rack_part_occupied(v.id, i),

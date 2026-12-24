@@ -63,6 +63,8 @@ mod martial_buffs;
 mod martial_techniques;
 #[path = "../melee_wear.rs"]
 mod melee_wear;
+#[path = "../monster_gun_payloads.rs"]
+mod monster_gun_payloads;
 #[path = "../monster_gun_targets.rs"]
 mod monster_gun_targets;
 #[path = "../monster_spells.rs"]
@@ -85,6 +87,8 @@ mod ranged_catalog;
 mod reach;
 #[path = "../resident_targets.rs"]
 mod resident_targets;
+#[path = "../robot_speech.rs"]
+mod robot_speech;
 #[path = "../shot_grading.rs"]
 mod shot_grading;
 #[path = "../shot_paths.rs"]

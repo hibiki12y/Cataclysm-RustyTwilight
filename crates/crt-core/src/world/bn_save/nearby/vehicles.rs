@@ -253,8 +253,8 @@ impl RawVehicle {
                 } else {
                     ensure!(contents.is_empty(), "multiple BN vehicle fuels");
                 }
-            } else if !contents.is_empty() {
-                contents::read(&mut part, def, contents, inventory)?;
+            } else {
+                contents::read(&mut part, def, &p.base, contents, inventory)?;
             }
             let on = p.enabled;
             if parts::read(&mut part, def, on, p.open, p.blood) {

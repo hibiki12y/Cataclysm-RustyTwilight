@@ -15,7 +15,7 @@ mod robots;
 mod self_destruct;
 mod speech;
 mod spellcasting;
-mod support;
+pub(super) mod support;
 pub(in crate::world) mod swarm;
 mod trails;
 pub(in crate::world) mod uncanny;
@@ -25,6 +25,7 @@ pub(in crate::world) use effects::GOO_GLOW;
 pub(super) use named::AttackStates;
 pub(super) use named::{import_limit, NamedTurn};
 pub use named::{AttackNotice, AttackSupport, AttackText, NamedClock};
+pub use speech::{PhotoOutcome, SpeechLine};
 
 use super::{actor_state::ActorState, gates, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
@@ -475,6 +476,17 @@ impl Monster<'_> {
         let speed = self.spell_speed(data);
         let speed = if self.sap_until() > now && speed > 0 {
             speed.saturating_sub(25).max(1)
+        } else {
+            speed
+        };
+        let speed = if let Some(buff) = self
+            .timers
+            .state
+            .command_buff
+            .as_deref()
+            .filter(|b| b.until > now)
+        {
+            speed.saturating_add(buff.speed.max(0) as u16)
         } else {
             speed
         };

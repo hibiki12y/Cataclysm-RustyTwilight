@@ -266,7 +266,7 @@ fn damaged_tile_variables_in_a_checkpoint_are_rejected() {
         let found = format!("{:#}", save.validate().unwrap_err());
         assert!(found.contains(error), "{i}: {found}");
     }
-    for extras in [json!(null), json!({"graffiti":[]})] {
+    for extras in [json!(null), json!({"scribbles":[]})] {
         let mut raw = good.clone();
         raw["nearby"]["extras"] = extras;
         assert!(serde_json::from_value::<BnSave>(raw).is_err());

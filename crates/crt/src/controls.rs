@@ -1399,6 +1399,7 @@ fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
             "이 탈것에 탄 채로는 문을 다룰 수 없습니다.",
             "You can't use doors on this mount.",
         ),
+        DoorRefusal::Locked => ("문이 잠겨 있습니다.", "The door is locked."),
     };
     Some(Message::new(Tone::Warn, ko, en))
 }

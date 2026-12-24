@@ -410,6 +410,11 @@ impl World<'_> {
             (fire, 0, i32::from(fire) * 8 - cold)
         };
         let ambient = ambient + offset;
+        let ambient = if self.in_wave(crate::world::gates::VEH_COMFORT) {
+            ambient + (self.vehicle_cabin_temp_delta_c(self.player) * 100.).round() as i32
+        } else {
+            ambient
+        };
         let regulated = self.bionic_active("bio_climate");
         let climate_gear = self.in_wave(crate::world::gates::SM_CLIMATE_GEAR);
         // A legacy body-temperature unit is 2 mC. The lower adjustment

@@ -6,9 +6,9 @@
 mod dig;
 mod forage;
 mod hacking;
-mod interior;
+pub(in crate::world) mod interior;
 mod ledge;
-mod locks;
+pub(in crate::world) mod locks;
 mod logging;
 mod machines;
 mod marloss;
@@ -53,4 +53,7 @@ pub(super) const JOBS: &[&Job] = &[
     &temple::FSWITCH,
     &temple::PEDESTAL_TEMPLE,
     &temple::PEDESTAL_WYRM,
+    &interior::PEEPHOLE,
+    &interior::CURTAIN_PEEK,
+    &interior::CURTAIN_TEAR,
 ];
