@@ -146,10 +146,12 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
         "--melee",
         "10",
     ];
-    let bike = "aeddvawssssssssssssss1aaa$x3.$i1/horn_bi";
-    let garden = "aeddvawssssssssssssss|6t.|6s*2.|6";
+    // Residents fight at the shelter doorway, delaying the bicycle and garden
+    // walks and moving away from the player at the end of the errand.
+    let bike = "aeddvawssssssssssssssss1aaa$x3.$i1/horn_bi";
+    let garden = "aeddvawsssssssssssssssss|6t.|6s*2.|6";
     let bank = "\"a....222223666988888888777887788";
-    let errand = "2233333333333333333333333333333332233322222222144478888\"c.";
+    let errand = "2233333333333333333333333333333332233322222222144478888\"";
     let cases: [(&[&str], &str, &str); 14] = [
         (&["--campaign"], "aeddva g>>>>", ">>>>"),
         (&["--campaign"], "aeddva g>>>>>>>>d;2.", "ad"),

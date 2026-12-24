@@ -698,18 +698,103 @@ fn toxicflesh_envenoms_biting_monsters() {
     w.spawn_monster(p(3), "mon_zombie").unwrap();
     let mut poisoned = false;
     for _ in 0..30 {
-        w.advance_time(2 * SECOND).unwrap();
+        w.advance_time(SECOND).unwrap();
         let conds = w.monster_conditions(&w.monsters()[0]);
-        if conds.iter().any(|c| c.kind == MonsterCondition::Poisoned)
-            && conds
-                .iter()
-                .any(|c| c.kind == MonsterCondition::BadlyPoisoned)
-        {
+        let poison = conds.iter().find(|c| c.kind == MonsterCondition::Poisoned);
+        let bad = conds
+            .iter()
+            .find(|c| c.kind == MonsterCondition::BadlyPoisoned);
+        if let (Some(p), Some(b)) = (poison, bad) {
+            assert!(
+                p.remaining_moves > 290 * u64::from(SECOND)
+                    && p.remaining_moves <= 300 * u64::from(SECOND),
+                "poison left: {}",
+                p.remaining_moves
+            );
+            assert!(
+                b.remaining_moves > 290 * u64::from(SECOND)
+                    && b.remaining_moves <= 300 * u64::from(SECOND),
+                "badpoison left: {}",
+                b.remaining_moves
+            );
             poisoned = true;
             break;
         }
     }
     assert!(poisoned, "TOXICFLESH should poison the biting zombie");
+}
+
+/// POISONOUS and POISONOUS2 poison monsters for 6 turns on unarmed sharp
+/// (CLAWS) hits, and do not trigger on bash-only or weapon hits.
+#[test]
+fn poisonous_and_poisonous2_need_unarmed_sharp_damage() {
+    for (trait_id, expected, traits, weapon) in [
+        (
+            "POISONOUS",
+            Some(MonsterCondition::Poisoned),
+            vec!["POISONOUS", "CLAWS"],
+            None,
+        ),
+        (
+            "POISONOUS2",
+            Some(MonsterCondition::BadlyPoisoned),
+            vec!["POISONOUS2", "CLAWS"],
+            None,
+        ),
+        ("POISONOUS (bash)", None, vec!["POISONOUS"], None),
+        (
+            "POISONOUS (weapon)",
+            None,
+            vec!["POISONOUS", "CLAWS"],
+            Some("knife_combat"),
+        ),
+    ] {
+        let mut saw_hit = false;
+        let mut saw_condition = None;
+        for seed in 1..=40 {
+            let mut w = arena(Some(Wave::CURRENT), seed);
+            w.enable_weapon_attacks().unwrap();
+            w.enable_martial_arts(0, &[]).unwrap();
+            w.enable_martial_techniques().unwrap();
+            w.enable_martial_selection().unwrap();
+            w.enable_equipment_blocks().unwrap();
+            w.enable_martial_conditions().unwrap();
+            w.enable_mutations(&traits).unwrap();
+            w.enable_mutation_progression().unwrap();
+            if let Some(item_id) = weapon {
+                let id = w
+                    .give_starting_item(data().item_kind(item_id).unwrap())
+                    .unwrap();
+                assert!(matches!(
+                    w.apply(Action::ToggleInstance(id)),
+                    Outcome::Wielded(_)
+                ));
+            }
+            w.spawn_monster(p(3), "mon_zombie").unwrap();
+            if w.apply(Action::Step(Direction::East)) == Outcome::Hit {
+                saw_hit = true;
+                if let Some(m) = w.monsters().first() {
+                    let conds = w.monster_conditions(m);
+                    if let Some(c) = conds.iter().find(|c| {
+                        matches!(
+                            c.kind,
+                            MonsterCondition::Poisoned | MonsterCondition::BadlyPoisoned
+                        )
+                    }) {
+                        assert!(
+                            c.remaining_moves > 0 && c.remaining_moves <= 6 * u64::from(SECOND),
+                            "{trait_id}: left {}",
+                            c.remaining_moves
+                        );
+                        saw_condition = Some(c.kind);
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(saw_hit, "{trait_id}: expected a hit");
+        assert_eq!(saw_condition, expected, "{trait_id}");
+    }
 }
 
 /// One 10-second wait and ten 1-second waits next to a biting gator

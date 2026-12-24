@@ -100,6 +100,8 @@ impl World<'_> {
     }
 
     /// Hit and dodge modifiers of an active timed effect on the survivor.
+    /// Uses normal (unresisted) `Fight` values because `catalog/status.rs`
+    /// only stores the normal column today.
     pub fn modifier_fight(&self, effect: NativeModifier<'_>) -> [i32; 2] {
         if !self.contacts_enabled() {
             return [0, 0];

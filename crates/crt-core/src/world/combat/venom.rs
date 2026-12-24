@@ -158,7 +158,10 @@ impl World<'_> {
         }
         for (kind, seconds) in venoms(&def.flags) {
             let id = kind.effect();
-            if self.hp > 0 && self.contact_effect(id, None, seconds, now) {
+            if self.hp > 0
+                && self.contact_effect(id, None, seconds, now)
+                && !taken.iter().any(|e| e == id)
+            {
                 taken.push(id.into());
             }
         }
@@ -276,5 +279,46 @@ mod tests {
             got,
             [("poison", 180), ("badpoison", 240), ("paralyzepoison", 600)]
         );
+    }
+
+    /// When `attack_effs` and a venom flag apply the same effect id on one
+    /// blow, `AttackReport::effects` lists that id only once.
+    #[test]
+    fn venomous_blow_deduplicates_effect_ids() {
+        let data = crate::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
+                {"type":"effect_type","id":"paralyzepoison","name":["Slowed"],
+                 "base_mods":{"dex_mod":[-0.34],"speed_mod":[-5],"hit_mod":[-0.34],"dodge_mod":[-0.34]},
+                 "scaling_mods":{"dex_mod":[-0.34],"speed_mod":[-5],"hit_mod":[-0.34],"dodge_mod":[-0.34]},
+                 "max_duration":"30 m","max_intensity":20,"int_add_val":1},
+                {"type":"MONSTER","id":"dup_venom","hp":50,"speed":100,"vision_night":5,"aggression":100,
+                 "morale":100,"melee_skill":10,"melee_dice":1,"melee_dice_sides":4,"melee_cut":4,
+                 "flags":["SEES","PARALYZEVENOM"],
+                 "attack_effs":[{"id":"paralyzepoison","duration":33,"chance":100}]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["...."], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), crate::Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(crate::Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        let def = data.monster_definition("dup_venom").unwrap();
+        let taken = w.venomous_blow(def, Struck { total: 4, sharp: 4 }, BodyPart::Torso, 0);
+        assert_eq!(taken, ["paralyzepoison"]);
     }
 }

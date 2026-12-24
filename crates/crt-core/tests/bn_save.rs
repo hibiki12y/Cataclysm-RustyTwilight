@@ -761,16 +761,13 @@ fn native_inventory_ages_food_and_opens_actual_vessels() {
     assert_eq!(bytes(&reloaded), bytes(&resumed));
 }
 
-/// A poisoned or dirty item must never silently become a clean serving,
-/// even if it is nested. Old campaigns retain their previous seal semantics.
+/// Dirty gear and broken rot values are refused; tainted food is covered by
+/// bn_world/native_taint.rs. Old campaigns retain their seal semantics.
 #[test]
 fn native_inventory_hazards_and_legacy_seals_are_checked() {
     use crt_core::{Action, Outcome};
     for item in [
         json!({"typeid":"bandages","charges":3,"item_tags":["DIRTY"]}),
-        json!({"typeid":"apple","item_tags":["HIDDEN_POISON"]}),
-        json!({"typeid":"aspirin","charges":7,"poison":7}),
-        json!({"typeid":"bottle_plastic","contents":{"items":[{"typeid":"water","charges":1,"poison":9}]}}),
         json!({"typeid":"apple","rot":-1}),
         json!({"typeid":"apple","rot":2147483648_u64}),
     ] {

@@ -71,6 +71,8 @@ mod native_records;
 mod native_residents;
 #[path = "bn_world/native_spawns.rs"]
 mod native_spawns;
+#[path = "bn_world/native_taint.rs"]
+mod native_taint;
 #[path = "bn_world/native_tiles.rs"]
 mod native_tiles;
 #[path = "bn_world/native_tracker.rs"]
@@ -1475,7 +1477,19 @@ fn native_resident_equipment_drops_on_the_correct_floor() {
             w.advance_time(30000).unwrap();
             assert!(gear.ids().all(|id| w.instance(id).is_none()));
         } else {
-            assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Killed);
+            // Under npc-defense, a single strike can be dodged or hit a limb.
+            let mut killed = false;
+            for _ in 0..32 {
+                match w.apply(Action::Step(Direction::West)) {
+                    Outcome::Killed => {
+                        killed = true;
+                        break;
+                    }
+                    Outcome::Hit | Outcome::Missed => {}
+                    other => panic!("unexpected combat outcome: {other:?}"),
+                }
+            }
+            assert!(killed, "resident should fall");
         }
         assert!(w.npc(1).unwrap().gear.is_none());
         let mut copy = make();

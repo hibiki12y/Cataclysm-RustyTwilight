@@ -13,12 +13,14 @@ mod camp_upgrades;
 mod chains;
 mod collapse;
 mod combat;
+pub use combat::ResidentMood;
 mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;
 mod dave;
 pub use dave::{DaveDialogue, DaveReply};
 mod defense;
+pub(in crate::world) use defense::{bleeds, Swing};
 mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
@@ -103,6 +105,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
     turns::NEEDS,
+    defense::DEFENSE,
     turns::JOBS,
     save::WEBS,
     bile::BILE,
@@ -115,6 +118,7 @@ const FEATURES: &[features::Feature] = &[
     save::PROGRESS,
     #[cfg(test)]
     features::tests::DRILL,
+    combat::COMBAT,
     turns::BRAWL,
     turns::FORAGE,
     turns::WALK,
@@ -214,6 +218,8 @@ struct Features {
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    defense: Option<defense::Defense>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     restock: Option<restock::Restock>,
@@ -221,6 +227,8 @@ struct Features {
     talk: Option<talk::Talk>,
     #[serde(skip_serializing_if = "Option::is_none")]
     grudge: Option<aggression::Grudge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    combat: Option<combat::Combat>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fetched: Option<fetched::Fetched>,
     #[cfg(test)]

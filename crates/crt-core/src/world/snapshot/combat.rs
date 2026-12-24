@@ -305,6 +305,22 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.source == AttackSource::Melee
         && attack.trajectory.is_none()
         && attack.result == HitResult::Hit;
+    // Where residents defend, a melee attack on them rolls like any other.
+    let defends = world.residents_defend();
+    let melee = defends
+        && plain
+        && attack.source == AttackSource::Melee
+        && attack.trajectory.is_none()
+        && attack.dodge_roll >= 0
+        && attack.part.is_some() == struck
+        && (struck || attack.damage.is_empty())
+        && struck == (attack.attack_roll >= attack.dodge_roll)
+        && match attack.result {
+            HitResult::Hit => true,
+            HitResult::Critical => attack.attacker == Player,
+            HitResult::Dodge => attack.attack_roll >= 0,
+            HitResult::Miss => attack.attack_roll < 0,
+        };
     // A blast reaches residents from the rule that names it.
     let blast = plain
         && attack.source == AttackSource::Blast
@@ -312,15 +328,36 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.result == HitResult::Hit
         && attack.part.is_none()
         && world.blast_damage_enabled();
+    // Residents roll their blows from the rules of their combat on.
+    let rolled = world.in_wave(crate::gates::NPC_COMBAT_THREAT)
+        && attack.spell.is_none()
+        && attack.technique.is_none()
+        && attack.weapon_attack.is_none()
+        && !attack.retaliation
+        && attack.aimed_mount.is_none()
+        && attack.source == AttackSource::Melee
+        && attack.trajectory.is_none()
+        && attack.damage.is_empty() == matches!(attack.result, HitResult::Miss | HitResult::Dodge)
+        && match attack.result {
+            HitResult::Miss => attack.attack_roll < attack.dodge_roll.min(0),
+            HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
+            HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
+        };
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
+        (Resident(_), Player) if rolled => attack.part.is_some() == struck,
+        (Resident(_), Monster(_)) if rolled => {
+            attack.part.is_none() && attack.block.is_none() && !attack.unseen_attacker
+        }
         (Player | Monster(_), Resident(_)) if blast => true,
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => blow && attack.part.is_none() || survivor,
+        (Player, Resident(_)) => melee || !defends && blow && attack.part.is_none() || survivor,
         (Monster(_), Resident(_)) => {
-            shot || blow && attack.part.is_none()
+            melee
+                || shot
+                || !defends && blow && attack.part.is_none()
                 // A shot at a rider, see the check of the mount.
                 || lined
                     && unadorned

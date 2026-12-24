@@ -252,6 +252,25 @@ impl MonsterGroups {
             .with_context(|| format!("unknown monster group {id}"))
     }
 
+    /// BN's `GetMonstersFromGroup`: the default and then every monster in
+    /// data order. Frequencies and conditions count for nothing.
+    pub(crate) fn members(&self, id: &str) -> Result<Vec<&str>> {
+        let group = self.get(id)?;
+        let entries = group
+            .entries
+            .iter()
+            .filter_map(|member| match &member.target {
+                Target::Monster(id) => Some(id),
+                Target::Group(_) => None,
+            });
+        Ok(group
+            .fallback
+            .iter()
+            .chain(entries)
+            .map(String::as_str)
+            .collect())
+    }
+
     pub(super) fn contains(&self, id: &str) -> bool {
         self.0.contains_key(id)
     }

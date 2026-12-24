@@ -76,6 +76,7 @@ use serde_json::value::RawValue;
 pub(crate) use bionics::joules;
 pub(crate) use bionics::{added as added_kind, Kind};
 pub use bionics::{Bionic, Extras};
+pub(crate) use body::HitTable;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use emit::Emission;
@@ -327,6 +328,7 @@ pub struct Catalog {
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
+    hit_table: body::HitTable,
     injuries: InjuryRules,
     dressings: DressingRules,
     status: BTreeMap<String, ModifierRule>,
@@ -599,6 +601,10 @@ impl Catalog {
     /// Relative weights in hundredths, indexed in BodyPart::ALL order.
     pub fn hit_weights(&self) -> [u16; BodyPart::ALL.len()] {
         self.hit_weights
+    }
+
+    pub(crate) fn hit_table(&self) -> &HitTable {
+        &self.hit_table
     }
 
     /// Only missions with individual health pools include these rules in checkpoints.
@@ -1375,6 +1381,7 @@ impl Sources {
             damaged_soul: injuries.damaged_soul,
             relics: enchantments::resolve(&items.passives, &self.enchantments),
             items,
+            hit_table: self.hit_weights.table(),
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,

@@ -1805,7 +1805,21 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         start,
         crt.replay(&["--load", "opened.json", "--replay", "r"])
     );
+    // Since b-tainted-food, positive poison imports on milk as BN item::io stores it;
+    // negative rot is still rejected and leaves the existing save intact.
     raw["player"]["inv"][1]["contents"]["items"][0]["poison"] = json!(9);
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let tainted = crt.replay(&["--import-bn", file, "--replay", ""]);
+    assert_eq!(
+        tainted["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == "jar_glass_sealed" && it["position"].is_null())
+            .unwrap()["contents"]["poison"],
+        9
+    );
+    raw["player"]["inv"][1]["contents"]["items"][0]["rot"] = json!(-1);
     fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
     crt.reject(&["--import-bn", file, "--replay", "", "--save", SAVE]);
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));

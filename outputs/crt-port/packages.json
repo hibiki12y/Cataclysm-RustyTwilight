@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 3,
+ "merged_waves": 5,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -11838,7 +11838,7 @@
   },
   "npc-defense": {
    "title": "주민이 공격받을 때의 회피, 부위 방어구와 출혈",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N07"
@@ -14528,7 +14528,7 @@
   },
   "b-tainted-food": {
    "title": "독·방사능·오염 식품과 오염된 탱크",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B05"

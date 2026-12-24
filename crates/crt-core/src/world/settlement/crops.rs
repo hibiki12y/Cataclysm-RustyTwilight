@@ -128,7 +128,7 @@ pub(in crate::world) fn growable(data: &Catalog, furniture: &Definition) -> bool
     }
 }
 
-/// What a harvest inherits from its seed. No item of CRT can carry it yet.
+/// What a harvest inherits from its seed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Taint {
@@ -175,6 +175,9 @@ pub struct Crop {
         skip_serializing_if = "Option::is_none"
     )]
     pub before: Option<Before>,
+    /// The taint of a seed that was sown in this game.
+    #[serde(default, skip_serializing_if = "Taint::is_none")]
+    pub taint: Taint,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -320,6 +323,7 @@ impl World<'_> {
             .definition_for_item(item.kind)
             .context("unknown seed")?;
         let seed = def.seed.as_ref().context("item is not a seed")?;
+        let kind = item.kind;
         ensure!(
             cell.furniture.is_none()
                 && self.items_at(p).is_empty()
@@ -343,6 +347,7 @@ impl World<'_> {
         cell.furniture = data.furniture(CropStage::Seed.furniture());
         self.work(30 * MOVES_PER_TURN)?;
         if self.hp > 0 && self.work_site_clear(p) {
+            let taint = self.seed_taint(id, kind);
             self.spend_portion(id);
             let i = index(&self.map, p);
             let crop = Crop {
@@ -350,6 +355,7 @@ impl World<'_> {
                 planted_at: self.elapsed_moves,
                 stage: CropStage::Seed,
                 before: None,
+                taint,
                 fertilizer: None,
             };
             self.site_mut().crops.insert(i, crop);
@@ -431,6 +437,19 @@ impl World<'_> {
         for name in &seed.byproducts {
             add(name, 1)?;
         }
+        let from = crop.before.map_or(crop.taint, |before| before.taint);
+        // BN passes it to the fruit and the seeds, not to byproducts.
+        let heirs: Vec<_> = out
+            .iter()
+            .copied()
+            .filter(|&id| {
+                next.instance(id).is_some_and(|it| {
+                    let name = next.item_id(it.kind);
+                    name == seed.fruit || name == crop.seed
+                })
+            })
+            .collect();
+        next.inherit_harvest(seed, from, &heirs)?;
         let i = index(&self.map, p);
         next.site_mut().crops.remove(&i);
         cell.furniture = left;
@@ -464,6 +483,7 @@ impl World<'_> {
             planted_at: 0,
             stage,
             before: Some(Before { age, stage, taint }),
+            taint: Taint::default(),
             fertilizer,
         };
         site.crops.insert(index(map, at), crop);

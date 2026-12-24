@@ -259,9 +259,12 @@ impl World<'_> {
     /// Whether a saved monster may owe moves for uncanny dodges.
     pub(in crate::world) fn owes_for_uncanny(
         &self,
+        m: &super::super::Monster<'_>,
         def: Option<&crate::MonsterDefinition>,
     ) -> bool {
-        self.contacts_enabled() && def.is_some_and(|d| d.flags.contains("UNCANNY_DODGE"))
+        self.contacts_enabled()
+            && (def.is_some_and(|d| d.flags.contains("UNCANNY_DODGE"))
+                || m.has_monster_flag("UNCANNY_DODGE"))
     }
 }
 
@@ -305,5 +308,59 @@ mod tests {
         let hits = (0..n).filter(|_| infects(14, 4, &mut rolls)).count() as f64;
         let expected = f64::from(n) / 10.;
         assert!((hits - expected).abs() < 4. * expected.sqrt(), "{hits}");
+    }
+
+    /// A downed UNCANNY_DODGE monster has 0 dodge and never dodges. A runtime
+    /// UNCANNY_DODGE flag also allows move debt in `owes_for_uncanny`.
+    #[test]
+    fn downed_monster_never_uncanny_dodges_and_runtime_flag_allows_debt() {
+        let data = crate::catalog::checkout::data();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["......"], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), crate::Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.spawn_monster(crate::Point { x: 2, y: 0 }, "mon_hallu_hatman")
+            .unwrap();
+        assert_eq!(w.uncanny_chance(0, 0), Some(2.0));
+        w.zombies[0].timers.down_until = 5 * SECOND;
+        assert_eq!(w.uncanny_chance(0, 0), Some(0.0));
+        assert!(!w.uncanny_dodge(0, 0));
+        // A species without the flag gets debt allowance when imported with
+        // the runtime monster flag.
+        let native: crate::world::bn_save::monsters::NativeMonster =
+            serde_json::from_value(serde_json::json!({
+                "position": {"x": 3, "y": 0},
+                "kind": "mon_zombie",
+                "speed": null,
+                "credit": 0,
+                "mood": {"anger": null, "morale": null, "aggro_character": null, "player_anger": 0, "friendly": false},
+                "monster_flags": ["UNCANNY_DODGE"],
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "stunned": 0,
+                "downed": 0,
+                "cooldowns": {},
+                "disabled": [],
+                "no_extra_death_drops": false,
+                "items": []
+            }))
+            .unwrap();
+        // Plain mon_zombie without the flag may not owe uncanny debt.
+        w.spawn_monster(crate::Point { x: 3, y: 0 }, "mon_zombie")
+            .unwrap();
+        let def = w.monster_definition(w.zombies[1].kind);
+        assert!(!w.owes_for_uncanny(&w.zombies[1], def));
+        w.zombies[1].native = Some(std::sync::Arc::new(native));
+        let def = w.monster_definition(w.zombies[1].kind);
+        assert!(w.zombies[1].has_monster_flag("UNCANNY_DODGE"));
+        assert!(w.owes_for_uncanny(&w.zombies[1], def));
     }
 }
