@@ -169,3 +169,49 @@ fn unsupported_active_tool_preserves_state_and_warns_by_name() {
         "noise_emitter_on"
     );
 }
+
+/// Checks that a tampered snapshot carrying `native.counter` under an earlier
+/// release (`0.209.0`) is refused by `restore_snapshot`.
+#[test]
+fn earlier_wave_rejects_counter_snapshot() {
+    let save = save_with_pack(json!([{ "typeid": "towel_wet" }]));
+    let w = layered(&save);
+    let mut old_save = serde_json::to_value(&save).unwrap();
+    rewind(&mut old_save, "0.209.0");
+    let old_save: BnSave = serde_json::from_value(old_save).unwrap();
+
+    // A tampered 0.209.0 snapshot carrying `native.counter` must fail restore.
+    let mut tampered = snapshot_json(&w);
+    tampered["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    let mut injected = false;
+    fn inject(value: &mut Value, injected: &mut bool) {
+        if *injected {
+            return;
+        }
+        match value {
+            Value::Object(map) => {
+                if map.get("kind").and_then(Value::as_str) == Some("towel_wet") {
+                    map.insert("native".to_owned(), json!({ "counter": 10 }));
+                    *injected = true;
+                    return;
+                }
+                for v in map.values_mut() {
+                    inject(v, injected);
+                }
+            }
+            Value::Array(items) => {
+                for v in items {
+                    inject(v, injected);
+                }
+            }
+            _ => {}
+        }
+    }
+    inject(&mut tampered, &mut injected);
+    assert!(injected, "failed to locate towel_wet in snapshot");
+    let snapshot: crt_core::WorldSnapshot = serde_json::from_value(tampered).unwrap();
+    let mut fresh = layered(&old_save);
+    assert!(fresh
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .is_err());
+}
