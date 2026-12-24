@@ -2,7 +2,7 @@
 //! available to a later implementation without disabling the base monster.
 
 mod contact;
-mod deployers;
+pub(crate) mod deployers;
 mod effects;
 mod named;
 mod spellcasting;

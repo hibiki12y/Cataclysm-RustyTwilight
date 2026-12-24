@@ -514,14 +514,21 @@ impl World<'_> {
             && def.revert_to_itype.is_some();
         if !can_reload {
             // An armed creature without a reload menu can only have spent
-            // compatible ammunition. Keep unrelated cargo exactly as saved.
-            ensure!(!guns.is_empty(), "invalid robot ammo");
+            // compatible ammunition (or deployer ammo under COMBAT_DEPLOYERS).
+            let deploys = self.in_wave(crate::world::gates::COMBAT_DEPLOYERS);
+            let deployer_ammo = |id: &str| {
+                deploys && crate::catalog::tactics::deployers::is_deployable_ammo(def, id)
+            };
+            ensure!(
+                !guns.is_empty() || (deploys && base.keys().any(|id| deployer_ammo(id))),
+                "invalid robot ammo"
+            );
             ensure!(
                 ammo.iter()
                     .all(|(id, &n)| base.get(id).is_some_and(|&before| n <= before))
-                    && base
-                        .iter()
-                        .all(|(id, n)| consumes(id) || ammo.get(id) == Some(n)),
+                    && base.iter().all(|(id, n)| consumes(id)
+                        || deployer_ammo(id)
+                        || ammo.get(id) == Some(n)),
                 "invalid monster ammunition"
             );
             return Ok(());

@@ -19,6 +19,7 @@ mod support;
 mod swarm;
 mod trails;
 mod uncanny;
+pub(super) use deployers::DEPLOY_BIRTH;
 pub use effects::CombatCondition;
 pub(in crate::world) use effects::GOO_GLOW;
 pub(super) use named::AttackStates;
