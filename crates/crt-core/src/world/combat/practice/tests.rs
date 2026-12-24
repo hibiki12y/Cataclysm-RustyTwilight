@@ -748,6 +748,7 @@ fn residents_teach_and_are_taught() {
         serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
             .unwrap();
     let mut levels = std::collections::BTreeSet::new();
+    let mut hit = false;
     let mut saw_hit = false;
     let mut saw_dodge_xp = false;
     for seed in 0..16 {
@@ -777,9 +778,14 @@ fn residents_teach_and_are_taught() {
             .map_or(0, |s| s.teacher);
         w.npc_mut(id).hostile = true;
         let mut struck = w.clone();
-        struck.strike_npc(FOE);
-        assert!((3..=5).contains(&learned(&struck, "melee")));
-        assert!(learned(&struck, "unarmed") >= 4);
+        if struck.strike_npc(FOE, &mut 0) == Outcome::Missed {
+            assert!((1..=3).contains(&learned(&struck, "melee")));
+            assert!((2..=5).contains(&learned(&struck, "unarmed")));
+        } else {
+            hit = true;
+            assert!((3..=5).contains(&learned(&struck, "melee")));
+            assert!(learned(&struck, "unarmed") >= 4);
+        }
         w.advance_npc_turn();
         let blow = w
             .combat_report()
@@ -811,6 +817,7 @@ fn residents_teach_and_are_taught() {
         saw_dodge_xp |= gained > 0;
         levels.insert(level);
     }
+    assert!(hit);
     assert!(saw_hit, "expected at least one landed resident blow");
     assert!(saw_dodge_xp, "expected dodge XP from a resident blow");
     assert!(levels.iter().any(|&l| l > 0), "{levels:?}");

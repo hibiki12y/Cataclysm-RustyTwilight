@@ -38,6 +38,9 @@ pub struct StartingItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub water_poison: Option<u8>,
+    /// The taint flags of a liquid. Its vessel owns `native`.
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    pub water_marks: crate::Marks,
     /// Filter preparation and gas absorbed by this physical BN mask.
     #[serde(
         default,
@@ -145,9 +148,19 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub craft: Option<Box<super::UnfinishedCraft>>,
+    /// BN `item::poison` of a solid item. A liquid keeps its own.
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub poison: i32,
+    /// The flags that taint food.
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    pub marks: crate::Marks,
     /// The tool modifications inside a tool, in BN's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toolmods: Vec<FittedToolMod>,
+}
+
+fn is_zero_poison(n: &i32) -> bool {
+    *n == 0
 }
 
 /// A toolmod inside a tool. It has no id of its own while it is fitted.
@@ -165,6 +178,20 @@ pub struct FittedToolMod {
 }
 
 impl NativeItemState {
+    /// Whether the record holds nothing but poison and taint flags.
+    pub(crate) fn only_taint(&self) -> bool {
+        let taint = Self {
+            poison: self.poison,
+            marks: self.marks,
+            ..Self::default()
+        };
+        *self == taint
+    }
+
+    pub(crate) fn tainted(&self) -> bool {
+        self.poison != 0 || !self.marks.is_none()
+    }
+
     /// Photo collections and recipes are the longest variables in BN. The
     /// importer also limits the sum over all items. A rule that writes long
     /// text during play must do the same, or the game cannot be saved.

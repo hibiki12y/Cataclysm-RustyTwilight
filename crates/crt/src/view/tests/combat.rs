@@ -466,7 +466,8 @@ fn shield_wear_does_not_truncate_the_block_on_the_map() {
 /// A follower hits a zombie while the survivor only waits. The line under the
 /// map must name both of them, or it reads like a blow of the survivor. Import
 /// the three side by side, press the wait key and read the narrow and the
-/// common screen in both languages.
+/// common screen in both languages. The blow kills the zombie, or its own
+/// attack on the follower would be the last one.
 #[test]
 fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
     use crate::mission::Start;
@@ -481,7 +482,7 @@ fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
     let path = dir.join("test.sav");
     let native = json!({"turn":43200,"player":{"name":"Explorer","id":1,"abs_pos":[2,2,0],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
-        "active_monsters":[{"typeid":"mon_zombie","pos_abs":[4,3,0],"hp":80,"speed":100}]});
+        "active_monsters":[{"typeid":"mon_zombie","pos_abs":[4,3,0],"hp":1,"speed":100}]});
     fs::write(&path, format!("# version 30\n{native}")).unwrap();
     fs::write(
         dir.join("maps/0.0.0/0.0.0.map"),
@@ -504,9 +505,16 @@ fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
         ..Default::default()
     };
     let mut game = Session::new(start.build(data, Some(maps)).unwrap());
-    game.key('.').unwrap();
-    let report = game.mission.world.combat_report().unwrap();
-    let last = report.attacks.last().unwrap();
+    // The resident rolls to hit, so the 1 HP zombie may dodge or answer first.
+    let last = (0..10)
+        .find_map(|_| {
+            game.key('.').unwrap();
+            let last = game.mission.world.combat_report()?.attacks.last()?.clone();
+            (matches!(last.attacker, Combatant::Resident(_))
+                && matches!(last.defender, Combatant::Monster(_)))
+            .then_some(last)
+        })
+        .expect("resident hits the zombie");
     assert!(matches!(last.attacker, Combatant::Resident(_)), "{last:?}");
     assert!(matches!(last.defender, Combatant::Monster(_)), "{last:?}");
     for lang in [Language::Ko, Language::En] {

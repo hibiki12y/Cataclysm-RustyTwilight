@@ -65,11 +65,12 @@ fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
     line
 }
 
-/// Blows between people follow simple rules without an accuracy roll.
+/// The blows of a resident, and in older campaigns those at a resident, follow
+/// simple rules without an accuracy roll. A resident who can dodge is struck
+/// on a part, so a real roll of 0 against 0 shows its numbers.
 fn unrolled(attack: &AttackReport) -> bool {
-    [&attack.attacker, &attack.defender]
-        .iter()
-        .any(|who| matches!(who, Combatant::Resident(_)))
+    let resident = |who| matches!(who, &Combatant::Resident(_));
+    (resident(&attack.attacker) || resident(&attack.defender) && attack.part.is_none())
         && (attack.attack_roll, attack.dodge_roll) == (0, 0)
 }
 
@@ -197,6 +198,10 @@ impl View {
             }
         } else {
             let mut dealt = String::new();
+            let resident = matches!(attack.defender, Combatant::Resident(_));
+            if let Some(part) = attack.part.filter(|_| resident) {
+                dealt.push_str(&format!("   {}", self.language.body_part(part)));
+            }
             for row in &attack.damage {
                 dealt.push_str(&format!(
                     "   {} {}",
@@ -217,6 +222,10 @@ impl View {
                 let left = fit_name(left, room - right.width().min(room / 2));
                 let right = fit_name(right, room.saturating_sub(left.width()));
                 text.push_str(&format!("   {left} → {right}"));
+            }
+            // A resident can dodge the survivor.
+            if resident && dealt.is_empty() {
+                dealt = format!("   {}", self.language.hit_result(&attack.result));
             }
             text.push_str(&dealt);
         }

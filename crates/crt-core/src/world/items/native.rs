@@ -14,6 +14,8 @@
 
 mod labels;
 mod taint;
+pub(in crate::world) use taint::{inherited, serving_poison};
+pub use taint::{Marks, TaintTags};
 mod timers;
 mod wear;
 
@@ -79,7 +81,7 @@ impl NativeStates {
     }
 
     pub(super) fn same(&self, a: u64, b: u64) -> bool {
-        self.get(a) == self.get(b)
+        taint::stack_alike(self.get(a), self.get(b))
     }
 
     pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
@@ -346,15 +348,16 @@ impl World<'_> {
                 parts.find(|part| part.id == id).map(|part| part.batch.kind)
             })
             .context("state of a missing item")?;
-        ensure!(
-            !self
-                .item_definition(kind)
-                .is_some_and(|def| def.liquid && def.count_by_charges),
-            "a loose liquid has no state of its own"
-        );
+        let loose = self
+            .item_definition(kind)
+            .is_some_and(|def| def.liquid && def.count_by_charges);
         let mut state = self.item_state(id).cloned().unwrap_or_default();
         let running = state.running;
         change(&mut state);
+        ensure!(
+            !loose || state.only_taint(),
+            "a loose liquid has no state of its own"
+        );
         ensure!(state.running == running, "only a use switches a tool");
         let state = state.nonempty();
         ensure!(

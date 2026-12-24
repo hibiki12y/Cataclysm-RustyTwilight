@@ -17,6 +17,7 @@ mod reactions;
 mod strikes;
 mod targets;
 mod venom;
+pub(in crate::world) use armor::wear;
 pub(in crate::world) use line_of_fire::stray_miss;
 pub(in crate::world) use marksmanship::{grade, intact, Build, Grade, Marksman};
 pub(in crate::world) use practice::{Contact, Lesson};

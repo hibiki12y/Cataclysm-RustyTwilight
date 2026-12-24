@@ -20,6 +20,7 @@ mod data;
 mod dave;
 pub use dave::{DaveDialogue, DaveReply};
 mod defense;
+pub(in crate::world) use defense::{bleeds, Swing};
 mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
@@ -104,6 +105,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
     turns::NEEDS,
+    defense::DEFENSE,
     turns::JOBS,
     save::WEBS,
     bile::BILE,
@@ -215,6 +217,8 @@ pub struct NativeContact {
 struct Features {
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    defense: Option<defense::Defense>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
     #[serde(skip_serializing_if = "Option::is_none")]

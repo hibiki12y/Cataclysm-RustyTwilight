@@ -3,11 +3,17 @@
 use super::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, Impact,
 };
+use crate::world::community::Swing;
 use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side, World};
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
 /// chip a garment uses incoming damage, even when all of it was absorbed.
-fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit, reinforced: bool) -> u32 {
+pub(in crate::world) fn wear(
+    rolls: &mut Random,
+    armor: ArmorProfile,
+    unit: DamageUnit,
+    reinforced: bool,
+) -> u32 {
     if armor.unbreakable
         || armor.garment_resistance(unit.kind, reinforced) > 1000
         || rolls.below(u64::from(armor.covered_parts.max(1))) != 0
@@ -38,14 +44,14 @@ fn absorb(unit: &mut DamageUnit, resistance: u32, armor_percent: u16) {
 }
 
 impl World<'_> {
-    /// Damage rows of a projectile after the garments of a resident over this
-    /// part, outermost first. Their garments take no wear yet.
-    pub(in crate::world) fn resident_armor(
-        &mut self,
+    /// The garments of a resident over this part, in the order in which they
+    /// are worn, sorted by layer: id, coverage of the part and profile.
+    pub(in crate::world) fn garments_over(
+        &self,
         id: u32,
         part: BodyPart,
-        impact: &Impact<'_>,
-    ) -> Vec<DamageReport> {
+    ) -> Vec<(u64, u8, ArmorProfile)> {
+        let split = self.residents_defend();
         let gear = self.npc(id).and_then(|n| n.gear.as_ref());
         let mut layers: Vec<_> = gear
             .into_iter()
@@ -54,24 +60,75 @@ impl World<'_> {
                 let item = self.cargo_item(worn)?.kind;
                 let armor = self.armor_stats(item)?;
                 armor.covers_on(part, None).then_some(())?;
-                let damage = self.cargo_damage(worn).unwrap_or(0);
-                Some((armor.coverage, damage, self.armor_profile(item)?))
+                let coverage = if split {
+                    armor.coverage_on(part)
+                } else {
+                    armor.coverage
+                };
+                Some((worn, coverage, self.armor_profile(item)?))
             })
             .collect();
         layers.sort_by_key(|(_, _, profile)| profile.layer);
+        layers
+    }
+
+    /// One garment of a resident against one swing of a melee attack. BN
+    /// `Character::armor_absorb` draws the coverage first, also when nothing
+    /// is left, and a garment that stops all of a blow can still chip.
+    pub(in crate::world) fn garment_guard(
+        &mut self,
+        id: u32,
+        worn: u64,
+        coverage: u8,
+        profile: ArmorProfile,
+        swing: &mut Swing,
+    ) {
+        // A garment that fell apart earlier in this blow is gone.
+        let Some(damage) = self.cargo_damage(worn) else {
+            return;
+        };
+        if self.combat_state().armor.below(100) >= u64::from(coverage) || swing.amount <= 0.0 {
+            return;
+        }
+        let incoming = DamageUnit {
+            kind: swing.kind,
+            amount: (swing.amount * swing.multiplier.min(1.0)) as u16,
+            penetration: 0,
+        };
+        swing.stop(u32::from(profile.resistance(swing.kind, damage)));
+        self.wear_resident(id, worn, profile, incoming);
+    }
+
+    /// Damage rows of a projectile after the garments of a resident over this
+    /// part, outermost first. Their garments take wear where residents defend.
+    pub(in crate::world) fn resident_armor(
+        &mut self,
+        id: u32,
+        part: BodyPart,
+        impact: &Impact<'_>,
+    ) -> Vec<DamageReport> {
+        let defends = self.residents_defend();
+        let layers = self.garments_over(id, part);
         let mut rows = Vec::with_capacity(impact.units.len());
         for &source in impact.units {
             let mut unit = source;
             let percent = impact.shot.map_or(100, |s| s.armor_percent(unit.kind));
-            for &(coverage, damage, profile) in layers.iter().rev() {
-                if unit.amount == 0 {
+            for &(worn, coverage, profile) in layers.iter().rev() {
+                if unit.amount == 0 && !defends {
                     break;
                 }
-                if self.combat_state().armor.below(100) >= u64::from(coverage) {
+                let Some(damage) = self.cargo_damage(worn) else {
+                    continue;
+                };
+                if self.combat_state().armor.below(100) >= u64::from(coverage) || unit.amount == 0 {
                     continue;
                 }
+                let incoming = unit;
                 let resistance = u32::from(profile.resistance(unit.kind, damage));
                 absorb(&mut unit, resistance, percent);
+                if defends {
+                    self.wear_resident(id, worn, profile, incoming);
+                }
             }
             rows.push(DamageReport::mitigated(
                 unit.kind,

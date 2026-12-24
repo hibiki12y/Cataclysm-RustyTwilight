@@ -3,7 +3,7 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{Item, ItemInstance, Outcome, World};
+use super::{Item, ItemInstance, Marks, Outcome, World};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LiquidStack {
@@ -13,6 +13,8 @@ pub struct LiquidStack {
     pub charges: u16,
     /// BN's poison strength per serving, carried by the liquid, not its vessel.
     pub poison: u8,
+    /// The taint flags, which travel with the liquid.
+    pub marks: Marks,
 }
 
 struct Pour {
@@ -219,6 +221,7 @@ impl World<'_> {
                 kind,
                 charges: current + n,
                 poison: 0,
+                marks: Marks::default(),
             };
             let (w, v) =
                 self.physical_dimensions(host.id, host.kind, host.count, Some(prospective));
@@ -335,6 +338,7 @@ impl World<'_> {
             kind: liquid,
             charges,
             poison: 0,
+            marks: Marks::default(),
         });
         self.items.last_id = id;
         Ok(id)
@@ -389,7 +393,11 @@ impl World<'_> {
         let destination = match self.contents(to) {
             Some(mut existing) => {
                 existing.charges += 1;
-                existing.poison = existing.poison.max(stack.poison);
+                // As item::fill_with, the receiving liquid keeps its own
+                // poison and flags.
+                if !self.in_wave(crate::world::gates::B_TAINTED_FOOD) {
+                    existing.poison = existing.poison.max(stack.poison);
+                }
                 existing
             }
             None => LiquidStack {
@@ -403,6 +411,7 @@ impl World<'_> {
                 kind: stack.kind,
                 charges: 1,
                 poison: stack.poison,
+                marks: stack.marks,
             },
         };
         // An extra charge can make a wielded container a two-handed weapon.

@@ -13,6 +13,9 @@ const MAX_ROT: u64 = i32::MAX as u64;
 #[serde(deny_unknown_fields)]
 pub struct TankLiquid {
     pub poison: u8,
+    /// The taint flags, as of a liquid in a vessel.
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    pub marks: crate::Marks,
     pub rot_seconds: u64,
     pub last_rot_check: u64,
 }
@@ -26,22 +29,36 @@ impl TankLiquid {
     pub(in crate::world) fn fresh(data: &Catalog, name: &str, now: u64) -> Option<Self> {
         (shelf_life(data, name)? > 0).then_some(Self {
             poison: 0,
+            marks: Default::default(),
             rot_seconds: 0,
             last_rot_check: now,
         })
     }
 
-    pub(in crate::world) fn valid(&self, name: &str, now: u64) -> bool {
+    /// `taint` allows the flags and any poison of `b-tainted-food`.
+    pub(in crate::world) fn valid(&self, name: &str, now: u64, taint: bool) -> bool {
         let max_poison = crate::world::items::max_water_poison(name);
-        self.poison <= max_poison && self.rot_seconds <= MAX_ROT && self.last_rot_check <= now
+        (taint || self.poison <= max_poison && self.marks.is_none())
+            && self.rot_seconds <= MAX_ROT
+            && self.last_rot_check <= now
     }
 
     /// Sewage is a charge-counted AMMO item in BN. Like bottled sewage,
     /// it can retain poison even though it has no edible slot or food age.
-    pub(in crate::world) fn valid_source(&self, data: &Catalog, name: &str, now: u64) -> bool {
-        self.valid(name, now)
+    pub(in crate::world) fn valid_source(
+        &self,
+        data: &Catalog,
+        name: &str,
+        now: u64,
+        taint: bool,
+    ) -> bool {
+        // Water does not spoil, and only its taint needs a record.
+        let tainted = taint
+            && matches!(name, "water" | "water_clean" | "water_sewage")
+            && (self.poison > 0 || !self.marks.is_none());
+        self.valid(name, now, taint)
             && (shelf_life(data, name).is_some()
-                || (name == "water_sewage" && self.poison > 0 && self.rot_seconds == 0))
+                || (name == "water_sewage" && self.poison > 0 || tainted) && self.rot_seconds == 0)
     }
 
     /// Resolve one possibly overdue native check, then whole 601-second
@@ -211,7 +228,12 @@ impl World<'_> {
                         saved.tank_liquids
                             && p.hp > 0
                             && p.charges > 0
-                            && liquid.valid_source(self.map.catalog(), name, now),
+                            && liquid.valid_source(
+                                self.map.catalog(),
+                                name,
+                                now,
+                                self.in_wave(crate::world::gates::B_TAINTED_FOOD)
+                            ),
                         "invalid vehicle liquid state"
                     );
                     // An overdue native check runs on the first complete
@@ -247,6 +269,7 @@ mod tests {
     fn tank_rot_uses_full_seconds_and_truncates_each_check() {
         let mut milk = TankLiquid {
             poison: 0,
+            marks: Default::default(),
             rot_seconds: 90,
             last_rot_check: 0,
         };

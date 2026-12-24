@@ -1460,6 +1460,10 @@ impl View {
             Outcome::NotFood => tr("먹을 수 없는 물건입니다.", "You cannot consume that."),
             Outcome::TooFull => tr("배가 너무 부릅니다.", "Too full to eat or drink."),
             Outcome::Spoiled => tr("상해서 먹을 수 없습니다.", "Too spoiled to consume."),
+            Outcome::Dirty => tr(
+                "흙투성이라 먹을 수 없습니다.",
+                "Full of dirt. Nobody can eat this.",
+            ),
             Outcome::MealRefused(refusal) => {
                 let (ko, en) = needs::refusal_words(refusal);
                 tr(ko, en)

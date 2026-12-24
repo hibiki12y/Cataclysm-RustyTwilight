@@ -168,13 +168,15 @@ impl World<'_> {
         let now = self.tank_turn();
         let mut liquid = TankLiquid::fresh(self.map.catalog(), self.item_id(stack.kind), now)
             .or_else(|| {
-                (stack.poison > 0).then_some(TankLiquid {
+                (stack.poison > 0 || !stack.marks.is_none()).then_some(TankLiquid {
                     poison: 0,
+                    marks: Default::default(),
                     rot_seconds: 0,
                     last_rot_check: now,
                 })
             })?;
         liquid.poison = stack.poison;
+        liquid.marks = stack.marks;
         if let Some(food) = self.food(item).filter(|f| f.stats.spoils_seconds > 0) {
             liquid.rot_seconds = food.age_seconds.min(i32::MAX as u64);
         }
@@ -208,13 +210,17 @@ impl World<'_> {
                     .is_some_and(|stats| stats.spoils_seconds > 0)
             })
             .map_or(0, |l| l.rot_seconds);
+        let marks = tank
+            .liquid
+            .filter(|_| self.contents(option.item).is_none())
+            .map_or_else(Default::default, |liquid| liquid.marks);
         self.add_aged_liquid(
             option.item,
             kind,
             amount,
             i128::from(age) * i128::from(MOVES_PER_TURN),
         )?;
-        self.mix_water_poison(option.item, poison);
+        self.taint_liquid(option.item, poison, marks);
         self.validate_liquid_load(load)?;
         let tank = &mut self.vehicle_mut(id).parts[option.part];
         tank.remove_charges(u32::from(amount));

@@ -305,6 +305,22 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.source == AttackSource::Melee
         && attack.trajectory.is_none()
         && attack.result == HitResult::Hit;
+    // Where residents defend, a melee attack on them rolls like any other.
+    let defends = world.residents_defend();
+    let melee = defends
+        && plain
+        && attack.source == AttackSource::Melee
+        && attack.trajectory.is_none()
+        && attack.dodge_roll >= 0
+        && attack.part.is_some() == struck
+        && (struck || attack.damage.is_empty())
+        && struck == (attack.attack_roll >= attack.dodge_roll)
+        && match attack.result {
+            HitResult::Hit => true,
+            HitResult::Critical => attack.attacker == Player,
+            HitResult::Dodge => attack.attack_roll >= 0,
+            HitResult::Miss => attack.attack_roll < 0,
+        };
     // A blast reaches residents from the rule that names it.
     let blast = plain
         && attack.source == AttackSource::Blast
@@ -337,9 +353,11 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => blow && attack.part.is_none() || survivor,
+        (Player, Resident(_)) => melee || !defends && blow && attack.part.is_none() || survivor,
         (Monster(_), Resident(_)) => {
-            shot || blow && attack.part.is_none()
+            melee
+                || shot
+                || !defends && blow && attack.part.is_none()
                 // A shot at a rider, see the check of the mount.
                 || lined
                     && unadorned
