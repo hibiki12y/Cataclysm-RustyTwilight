@@ -13,7 +13,7 @@ use super::{
     named::{always, declared, AttackText, Handles, NamedAttack, Performed, Plan, Turn},
     World,
 };
-use crate::world::{gates, timed_events::TimedEventKind};
+use crate::world::{combat::Target, gates, timed_events::TimedEventKind, MOVES_PER_TURN};
 use std::borrow::Cow;
 
 /// Visual range of an eyebot (BN `within_visual_range( z, 6 )`).
@@ -113,10 +113,7 @@ pub(in crate::world) const PARROT_AT_DANGER: NamedAttack = NamedAttack {
     cooldown: declared,
     switches_off: false,
     memory: None,
-    prepare: |world, turn| {
-        turn.foe?;
-        world.monster_index(turn.slot).map(|_| Plan::default())
-    },
+    prepare: |world, turn| world.monster_index(turn.slot).map(|_| Plan::default()),
     perform: |world, turn, _| world.parrot(turn),
 };
 
@@ -132,6 +129,12 @@ pub(in crate::world) const PHOTOGRAPH: NamedAttack = NamedAttack {
     perform: |world, turn, _| world.photograph(turn),
 };
 
+/// `PARROT_AT_DANGER` needs an enemy. Without one it is not asked at all, so
+/// that it takes no dice for the order of the attacks.
+pub(super) fn may_talk(rule: &NamedAttack, foe: Option<Target>) -> bool {
+    foe.is_some() || rule.handles != Handles::Id("PARROT_AT_DANGER")
+}
+
 fn both((ko, en): (&'static str, &'static str)) -> AttackText {
     AttackText::new(ko, en)
 }
@@ -142,8 +145,12 @@ impl World<'_> {
         let Some(index) = self.monster_index(turn.slot) else {
             return Performed::No;
         };
+        // One try in a turn, however many parts its moves are paid in: after a
+        // failed one the attack rests until the next turn begins.
         if self.combat_state().rolls.below(20) != 0 {
-            return Performed::No;
+            let turn_moves = u64::from(MOVES_PER_TURN);
+            let next = turn.now.div_ceil(turn_moves) * turn_moves + 1;
+            return Performed::Rest(next);
         }
         let (at, kind) = {
             let actor = &self.zombies[index];
