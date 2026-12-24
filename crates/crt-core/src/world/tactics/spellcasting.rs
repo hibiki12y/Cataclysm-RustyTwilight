@@ -97,17 +97,7 @@ fn prepare_spell(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         }
         SpellEffect::Teleport | SpellEffect::Blink => {
             let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
-            let candidates: Vec<_> = world
-                .nearby_squares(mon_pos, max_dist)
-                .filter(|&p| p != mon_pos && distance(mon_pos, p) <= max_dist)
-                .filter(|&p| {
-                    world.map.at(p).is_some_and(|c| c.move_cost().is_some())
-                        && p != world.player
-                        && world.vehicle_at(p).is_none()
-                        && !world.zombies.iter().any(|m| m.position == p)
-                })
-                .collect();
-            if candidates.is_empty() {
+            if teleport_targets(world, mon_pos, max_dist).is_empty() {
                 return None;
             }
             Some(Plan {
@@ -168,16 +158,7 @@ fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perform
         }
         Some(SpellEffect::Teleport | SpellEffect::Blink) => {
             let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
-            let candidates: Vec<_> = world
-                .nearby_squares(mon_pos, max_dist)
-                .filter(|&p| p != mon_pos && distance(mon_pos, p) <= max_dist)
-                .filter(|&p| {
-                    world.map.at(p).is_some_and(|c| c.move_cost().is_some())
-                        && p != world.player
-                        && world.vehicle_at(p).is_none()
-                        && !world.zombies.iter().any(|m| m.position == p)
-                })
-                .collect();
+            let candidates = teleport_targets(world, mon_pos, max_dist);
             if candidates.is_empty() {
                 return Performed::No;
             }
@@ -191,6 +172,22 @@ fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perform
         }
         _ => Performed::No,
     }
+}
+
+/// Passable, unoccupied tiles within `max_dist` of `origin` that a teleporting
+/// monster may land on, excluding the player, vehicles, monsters and residents.
+fn teleport_targets(world: &World<'_>, origin: crate::Point, max_dist: u16) -> Vec<crate::Point> {
+    world
+        .nearby_squares(origin, max_dist)
+        .filter(|&p| p != origin && distance(origin, p) <= max_dist)
+        .filter(|&p| {
+            world.map.at(p).is_some_and(|c| c.move_cost().is_some())
+                && p != world.player
+                && world.vehicle_at(p).is_none()
+                && world.npc_at(p).is_none()
+                && !world.zombies.iter().any(|m| m.position == p)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -305,5 +302,34 @@ mod tests {
             .find(|(m, a, _)| *m == "mon_zombie_conjoiner" && *a == "spell")
             .map(|(_, _, s)| s);
         assert_eq!(conjoiner_spell, Some(AttackSupport::Missing));
+    }
+
+    /// Checks: `teleport_targets` excludes squares occupied by a resident.
+    /// Why: a teleporting monster must not land on top of an NPC. How: spawn a
+    /// resident on `(2, 0)` beside the player `(1, 0)` and assert `(2, 0)` is
+    /// excluded while empty `(3, 0)` stays available.
+    #[test]
+    fn teleport_targets_skip_residents() {
+        let cat = data();
+        let community = crate::community::CommunityCatalog::from_json(
+            &json!([
+                {"type":"npc_class","id":"bystander","name":"bystander","job_description":"test"},
+                {"type":"faction","id":"test_faction","name":"test","likes_u":0,"respects_u":0,"trusts_u":0,"known_by_u":true,"size":10,"power":10,"food_supply":{"rations":0},"wealth":0,"currency":"USD"},
+                {"type":"npc","id":"bystander","name_suffix":"bystander","class":"bystander","faction":"test_faction"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_community(&community).unwrap();
+        let npc_tile = Point { x: 2, y: 0 };
+        w.spawn_npc("bystander", npc_tile).unwrap();
+        let targets = teleport_targets(&w, Point { x: 3, y: 0 }, 1);
+        assert!(!targets.contains(&npc_tile), "{targets:?}");
+        assert!(targets.contains(&Point { x: 4, y: 0 }), "{targets:?}");
     }
 }
