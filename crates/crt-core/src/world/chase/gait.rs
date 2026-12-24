@@ -673,6 +673,14 @@ impl<'a> World<'a> {
                 return self.zombies[index].spend(MOVES_PER_TURN);
             }
             Step::Walk(p, cost) => {
+                let (mon, from) = (
+                    self.zombies[index].kind.id().to_owned(),
+                    self.zombies[index].position,
+                );
+                if !self.lua_allow_monster_move(&mon, from, p, false) {
+                    self.zombies[index].credit = 0;
+                    return false;
+                }
                 if self.shove_and_step(index, goal, p, now) {
                     return self.hp > 0;
                 }
@@ -896,6 +904,14 @@ impl<'a> World<'a> {
 
     /// The pusher steps into the square that it cleared and pays for both.
     fn shove_forward(&mut self, index: usize, to: Point, price: u32, now: u64) {
+        let (mon, from) = (
+            self.zombies[index].kind.id().to_owned(),
+            self.zombies[index].position,
+        );
+        if !self.lua_allow_monster_move(&mon, from, to, false) {
+            self.zombies[index].credit = 0;
+            return;
+        }
         let actor = &self.zombies[index];
         let cost = self.gait_cost(actor, actor.position, to, now).unwrap_or(0);
         let actor = &mut self.zombies[index];
@@ -908,13 +924,6 @@ impl<'a> World<'a> {
     /// Everything of monster::move_to after the payment. The actor may be
     /// gone afterwards.
     pub(in crate::world) fn arrive_monster(&mut self, index: usize, to: Point, now: u64) {
-        let (mon, from) = (
-            self.zombies[index].kind.id().to_owned(),
-            self.zombies[index].position,
-        );
-        if !self.lua_allow_monster_move(&mon, from, to, false) {
-            return;
-        }
         if !self.in_wave(gates::COMBAT_MONSTER_GAIT) {
             self.zombies[index].position = to;
             self.on_monster_trap(index, now);
@@ -1075,6 +1084,10 @@ impl<'a> World<'a> {
                     .gait_cost(&self.zombies[index], origin, p, now)
                     .is_none()
             {
+                continue;
+            }
+            let mon = self.zombies[index].kind.id().to_owned();
+            if !self.lua_allow_monster_move(&mon, origin, p, false) {
                 continue;
             }
             let crossing = self

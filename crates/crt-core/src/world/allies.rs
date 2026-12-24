@@ -110,6 +110,14 @@ impl World<'_> {
         self.zombies[index].last_seen = goal;
         if let Some((target, _)) = goal {
             if let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) {
+                let (mon, from) = (
+                    self.zombies[index].kind.id().to_owned(),
+                    self.zombies[index].position,
+                );
+                if !self.lua_allow_monster_move(&mon, from, next, false) {
+                    self.zombies[index].credit = 0;
+                    return false;
+                }
                 let cost = if leading {
                     self.led_step_cost(&self.zombies[index], next, cost)
                 } else {

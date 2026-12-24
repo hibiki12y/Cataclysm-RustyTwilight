@@ -1434,12 +1434,12 @@ impl<'a> World<'a> {
         };
         if report.result != HitResult::Hit {
             self.combat_state().record(report);
+            let source = self
+                .zombies
+                .get(index)
+                .map(|m| m.kind.id().to_owned())
+                .unwrap_or_default();
             if dodged {
-                let source = self
-                    .zombies
-                    .get(index)
-                    .map(|m| m.kind.id().to_owned())
-                    .unwrap_or_default();
                 self.lua_creature_dodged(&source, 0);
                 if event {
                     self.practice_dodge(contact.dodged(plain, trained));
@@ -1449,6 +1449,7 @@ impl<'a> World<'a> {
             if dodged && (!remote || bile) {
                 self.counterattack(index, now, true);
             }
+            self.lua_melee_attacked(&source, "avatar", false);
             return false;
         }
         // A tie, or bile that hit: BN dodges first and then goes on.
@@ -1617,6 +1618,12 @@ impl<'a> World<'a> {
         if teaches {
             self.practice_failed_dodge(contact.struck(trained));
         }
+        let source = self
+            .zombies
+            .get(index)
+            .map(|m| m.kind.id().to_owned())
+            .unwrap_or_default();
+        self.lua_melee_attacked(&source, "avatar", true);
         true
     }
 

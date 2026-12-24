@@ -22,6 +22,19 @@ impl Fixture {
             fs::create_dir(dir.join(id)).unwrap();
         }
         fs::write(
+            dir.join("base/spells.json"),
+            r#"[{"type":"SPELL","id":"test_spark","name":"spark","description":"spark",
+                "valid_targets":["self"],"effect":"recover_energy","effect_str":"MANA",
+                "min_damage":1,"max_damage":1,"base_casting_time":100,"base_energy_cost":0,
+                "energy_source":"MANA","difficulty":0,"max_level":1}]"#,
+        )
+        .unwrap();
+        fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/effects.json"),
+            dir.join("base/effects.json"),
+        )
+        .unwrap();
+        fs::write(
             dir.join("base/modinfo.json"),
             r#"[
             {"type":"MOD_INFO","id":"base","name":"base","core":true},
@@ -31,11 +44,7 @@ impl Fixture {
              "default_faction":"zombie","flags":["SEES"],"vision_day":40,"vision_night":40,
              "speed":100,"hp":10,"melee_dice":1,"melee_dice_sides":2,"aggression":100,"morale":100},
             {"type":"MONSTER","id":"mon_fragile","name":"fragile","flags":["IMMOBILE"],
-             "symbol":"f","speed":100,"hp":1,"melee_dice":0},
-            {"type":"SPELL","id":"test_spark","name":"spark","description":"spark",
-             "valid_targets":["self"],"effect":"attack","effect_str":"NONE",
-             "min_damage":0,"max_damage":0,"base_casting_time":100,"base_energy_cost":0,
-             "energy_source":"MANA","difficulty":0,"max_level":1}
+             "symbol":"f","speed":100,"hp":1,"melee_dice":0}
         ]"#,
         )
         .unwrap();
@@ -209,4 +218,138 @@ fn melee_attack_hooks_fire_and_survive_target_death() {
     let said = messages(&w);
     assert!(said.iter().any(|m| m.contains("melee:mon_fragile:")));
     assert!(said.iter().any(|m| m.contains("by_char:mon_fragile:")));
+}
+
+/// Checks: `on_spell_try_cast` can block a cast without spending mana, and
+/// `on_spell_cast` fires with `spell.id` and `target_pos` when allowed.
+/// Why: pre-cast refusal must abort before committing resources, while a
+/// completed cast notifies mods.
+/// How: cast `test_spark` once with a blocking hook and once with an allowing hook.
+#[test]
+fn spell_try_cast_blocks_and_spell_cast_fires() {
+    let f = Fixture::new();
+    f.script(
+        r#"
+        game.add_hook('on_spell_try_cast', function(p)
+            gapi.add_msg('info', 'try:' .. p.spell.id)
+            return false
+        end)
+        game.add_hook('on_spell_cast', function(p)
+            gapi.add_msg('info', 'cast:' .. p.spell.id)
+        end)
+        "#,
+    );
+    let mut data = f.data();
+    data.load_spells(&f.0.join("base")).unwrap();
+    let mut w = world(&data, Some(Wave::CURRENT));
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_magic(10, &[("test_spark", 0)]).unwrap();
+    w.enable_lua(&data.start_lua(&["test"]).unwrap()).unwrap();
+    assert!(w.cast_spell("test_spark", Point { x: 1, y: 0 }).is_err());
+    let said = messages(&w);
+    assert!(said.iter().any(|m| m.contains("try:test_spark")));
+    assert!(!said.iter().any(|m| m.contains("cast:test_spark")));
+
+    let f2 = Fixture::new();
+    f2.script(
+        r#"
+        game.add_hook('on_spell_try_cast', function(p)
+            gapi.add_msg('info', 'try:' .. p.spell.id)
+            return true
+        end)
+        game.add_hook('on_spell_cast', function(p)
+            gapi.add_msg('info', 'cast:' .. p.spell.id .. ':' .. tostring(p.target_pos.x))
+        end)
+        "#,
+    );
+    let mut data2 = f2.data();
+    data2.load_spells(&f2.0.join("base")).unwrap();
+    let mut w2 = world(&data2, Some(Wave::CURRENT));
+    w2.enable_injuries().unwrap();
+    w2.enable_combat().unwrap();
+    w2.enable_magic(10, &[("test_spark", 0)]).unwrap();
+    w2.enable_lua(&data2.start_lua(&["test"]).unwrap()).unwrap();
+    w2.cast_spell("test_spark", Point { x: 1, y: 0 }).unwrap();
+    let said2 = messages(&w2);
+    assert!(said2.iter().any(|m| m.contains("try:test_spark")));
+    assert!(said2.iter().any(|m| m.contains("cast:test_spark:1")));
+}
+
+/// Checks: `on_mon_effect_added`, `on_mon_effect`, and `on_mon_effect_removed`
+/// fire in BN order when a monster effect is added and later expires.
+/// Why: BN invokes both `on_mon_effect_added` and `on_mon_effect` on a new
+/// effect (`src/monster.cpp:4228-4240`), then `on_mon_effect_removed` on expiry.
+/// How: afflict a monster with 1-second `Slimed`, verify added before tick,
+/// then advance time past expiry and verify removal.
+#[test]
+fn monster_effect_added_tick_and_removed_fire_in_bn_order() {
+    let f = Fixture::new();
+    f.script(
+        r#"
+        game.add_hook('on_mon_effect_added', function(p)
+            gapi.add_msg('info', 'added:' .. p.mon:get_type():str() .. ':' .. p.effect.id)
+        end)
+        game.add_hook('on_mon_effect', function(p)
+            gapi.add_msg('info', 'tick:' .. p.mon:get_type():str() .. ':' .. p.effect.id)
+        end)
+        game.add_hook('on_mon_effect_removed', function(p)
+            gapi.add_msg('info', 'removed:' .. p.mon:get_type():str() .. ':' .. p.effect.id)
+        end)
+        "#,
+    );
+    let data = f.data();
+    let mut w = world(&data, Some(Wave::CURRENT));
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.spawn_monster(Point { x: 4, y: 0 }, "mon_walker").unwrap();
+    w.enable_lua(&data.start_lua(&["test"]).unwrap()).unwrap();
+    w.afflict_monster(0, crt_core::MonsterCondition::Blind, 1, 0)
+        .unwrap();
+    let said = messages(&w);
+    let added = said
+        .iter()
+        .position(|m| m.contains("added:mon_walker:blind"));
+    let tick = said
+        .iter()
+        .position(|m| m.contains("tick:mon_walker:blind"));
+    assert!(added.is_some() && tick.is_some(), "said={said:?}");
+    assert!(added.unwrap() < tick.unwrap(), "said={said:?}");
+
+    w.advance_time(500).unwrap();
+    let said = messages(&w);
+    assert!(
+        said.iter().any(|m| m.contains("removed:mon_walker:blind")),
+        "said={said:?}"
+    );
+}
+
+/// Checks: monster melee attacks against the survivor fire `on_creature_melee_attacked`.
+/// Why: BN triggers `on_creature_melee_attacked` for both character and monster
+/// attackers, with `char` set to the attacker and `target` set to the defender.
+/// How: place a hostile walker adjacent to the player, advance time until it
+/// swings, and assert the hook message shows `mon_walker` attacking the avatar.
+#[test]
+fn monster_melee_attack_on_avatar_fires_hook() {
+    let f = Fixture::new();
+    f.script(
+        r#"
+        game.add_hook('on_creature_melee_attacked', function(p)
+            gapi.add_msg('info', 'atk:' .. tostring(p.char:is_avatar()) .. '->' .. tostring(p.target:is_avatar()))
+        end)
+        "#,
+    );
+    let data = f.data();
+    let mut w = world(&data, Some(Wave::CURRENT));
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.spawn_monster(Point { x: 2, y: 0 }, "mon_walker").unwrap();
+    w.enable_lua(&data.start_lua(&["test"]).unwrap()).unwrap();
+    w.advance_time(300).unwrap();
+    let said = messages(&w);
+    assert!(
+        said.iter().any(|m| m.contains("atk:false->true")),
+        "said={said:?}"
+    );
 }

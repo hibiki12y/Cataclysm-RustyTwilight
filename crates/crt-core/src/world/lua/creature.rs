@@ -101,9 +101,8 @@ impl World<'_> {
         {
             if added {
                 self.lua_notify_creature(CreatureEvent::MonsterEffectAdded { monster, effect });
-            } else {
-                self.lua_notify_creature(CreatureEvent::MonsterEffect { monster, effect });
             }
+            self.lua_notify_creature(CreatureEvent::MonsterEffect { monster, effect });
         }
         #[cfg(not(feature = "lua"))]
         let _ = (monster, effect, added);
