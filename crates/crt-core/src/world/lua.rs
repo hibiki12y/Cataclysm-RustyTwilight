@@ -89,13 +89,13 @@ impl World<'_> {
             _ => anyhow::bail!("changed Lua storage modules"),
         }
     }
-    /// The RPG mod took its variables. The other saved values stay unrun,
-    /// each named in a message.
+    /// The RPG mod took its character variables. All saved mod tables stay
+    /// unrun/unrestored and are named in messages.
     fn settle_lua_import(&mut self) {
         let Some(mut state) = self.lua_import.take() else {
             return;
         };
-        state.retain(|id| !self.lua_session.as_ref().is_some_and(|s| s.restores(id)));
+        state.clear_variables();
         self.lua_import = (!state.is_empty()).then_some(state);
         let notices = self.lua_import_notices();
         if let Some(session) = self.lua_session.as_mut() {

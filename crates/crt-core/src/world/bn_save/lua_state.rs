@@ -65,12 +65,41 @@ impl LuaState {
         self.mods.keys().map(String::as_str)
     }
 
-    /// Only the mods that `keep` names stay. The variables go once the
-    /// mods that read them have started.
+    /// `state.mods` are never restored into `mod_storage` yet, so keep them
+    /// all and name each mod in a notice. Only the character variables are
+    /// cleared once `start_rpg` has read them.
     #[cfg(feature = "lua")]
-    pub(in crate::world) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        self.mods.retain(|id, _| keep(id));
+    pub(in crate::world) fn clear_variables(&mut self) {
         self.variables.clear();
+    }
+
+    /// Recheck bounds after deserializing a CRT checkpoint directly.
+    pub(super) fn validate(&self, in_wave: bool) -> Result<()> {
+        ensure!(
+            in_wave || self.is_empty(),
+            "earlier BN import cannot contain Lua state"
+        );
+        ensure!(
+            self.mods.len() <= MAX_MODS,
+            "too many mods in BN lua_state.json"
+        );
+        let mut nodes = 0;
+        for (id, rows) in &self.mods {
+            ensure!(name(id), "invalid mod name in BN lua_state.json");
+            validate_table(rows, 1, &mut nodes)
+                .with_context(|| format!("saved Lua values of the mod {id}"))?;
+        }
+        ensure!(
+            self.variables.len() <= MAX_VARIABLES,
+            "too many BN character variables"
+        );
+        for (key, text) in &self.variables {
+            ensure!(
+                !key.starts_with(DIALOGUE) && name(key) && text.len() <= MAX_VARIABLE_TEXT,
+                "invalid BN character variable"
+            );
+        }
+        Ok(())
     }
 
     /// The variables that a mod set on the character.
@@ -121,6 +150,34 @@ impl LuaState {
             }
         }
         Ok(())
+    }
+}
+
+fn validate_table(rows: &Table, depth: usize, nodes: &mut usize) -> Result<()> {
+    ensure!(depth <= MAX_DEPTH, "Lua table is nested too deep");
+    for (key, value) in rows {
+        *nodes = nodes
+            .checked_add(2)
+            .filter(|&n| n <= MAX_NODES)
+            .context("too many values in BN lua_state.json")?;
+        validate_value(key, depth, nodes)?;
+        validate_value(value, depth, nodes)?;
+    }
+    Ok(())
+}
+
+fn validate_value(value: &LuaValue, depth: usize, nodes: &mut usize) -> Result<()> {
+    match value {
+        LuaValue::Bool(_) | LuaValue::Int(_) => Ok(()),
+        LuaValue::Float(n) => {
+            ensure!(n.is_finite(), "invalid Lua float");
+            Ok(())
+        }
+        LuaValue::Text(text) => {
+            ensure!(text.len() <= MAX_TEXT, "oversize Lua string");
+            Ok(())
+        }
+        LuaValue::Table(rows) => validate_table(rows, depth + 1, nodes),
     }
 }
 

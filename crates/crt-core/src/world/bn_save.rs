@@ -738,6 +738,8 @@ impl BnSave {
                 && u32::from(speed) != crate::MOVES_PER_TURN),
             "invalid BN base speed"
         );
+        self.lua_state
+            .validate(self.in_wave(super::gates::B_LUA_STATE))?;
         if let Some(statistics) = &self.statistics {
             statistics.check()?;
         }

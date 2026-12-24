@@ -180,8 +180,14 @@ impl RpgProgress {
                     .checked_mul(2)
                     .and_then(|v| v.checked_add(u64::from(self.half_xp)))
                     .is_some_and(|xp| {
-                        let (low, high) = (self.base_xp2 + weight, self.base_xp2 + weight * 6553);
-                        (low..=high).contains(&xp)
+                        weight
+                            .checked_mul(6553)
+                            .and_then(|hi| {
+                                let low = self.base_xp2.checked_add(weight)?;
+                                let high = self.base_xp2.checked_add(hi)?;
+                                Some((low..=high).contains(&xp))
+                            })
+                            .unwrap_or(false)
                     })
                 && self.level == self.level_for()
                 && self.slots == 1 + self.level / 5
@@ -267,10 +273,6 @@ impl RpgProgress {
     }
 }
 impl Session {
-    /// Whether the saved values of the mod `id` went into this session.
-    pub(crate) fn restores(&self, id: &str) -> bool {
-        id == ID && self.rpg.is_some()
-    }
     pub(crate) fn notice(&mut self, line: String) {
         self.message(line);
     }

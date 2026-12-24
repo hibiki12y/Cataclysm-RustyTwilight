@@ -162,20 +162,53 @@ fn saved_values_of_a_mod_that_does_not_run_are_named() {
     assert!(notices[1].contains("zeta"));
 }
 
-/// What: an old rule wave reads none of it. Why: a save that an earlier
-/// release imported keeps its bytes. How: rewind the import before the gate.
+/// What: an earlier wave accepts an empty import without `lua_state` and
+/// rejects a non-empty `lua_state`. Also checks that `BnSave::validate()`
+/// rejects out-of-bounds `lua_state` deserialized directly from JSON.
+/// Why: released saves must stay unchanged, and checkpoint JSON bypasses the
+/// BN parser. How: rewind `wave` before `B_LUA_STATE`, then mutate `lua_state`.
 #[test]
 fn an_older_wave_ignores_the_state() {
     let files = native_column();
     put_state(&files, &json!({"m": mod_table(vec![int(1), int(2)])}));
     with_values(&files, rpg_values());
     let save = files.load().unwrap();
-    let mut old = serde_json::to_value(&save).unwrap();
-    old.as_object_mut().unwrap().remove("lua_state");
-    let old: BnSave = serde_json::from_value(old).unwrap();
-    let mut w = old.build_nearby(data()).unwrap();
-    w.import_bn_save(&old).unwrap();
+    let mut old_empty = serde_json::to_value(&save).unwrap();
+    old_empty.as_object_mut().unwrap().remove("lua_state");
+    let old_empty: BnSave = serde_json::from_value(old_empty).unwrap();
+    old_empty.validate().unwrap();
+    let mut w = old_empty.build_nearby(data()).unwrap();
+    w.import_bn_save(&old_empty).unwrap();
     assert!(w.lua_import_notices().is_empty());
+
+    // Earlier wave with non-empty lua_state must be rejected by validate().
+    let mut old_with_state = serde_json::to_value(&save).unwrap();
+    old_with_state.as_object_mut().unwrap().remove("wave");
+    let old_with_state: BnSave = serde_json::from_value(old_with_state).unwrap();
+    assert!(old_with_state
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("earlier BN import"));
+
+    // Current wave with tampered oversized variable or bad mod name is rejected.
+    let mut bad_var = serde_json::to_value(&save).unwrap();
+    bad_var["lua_state"]["variables"]["npctalk_var_bad"] = json!("x");
+    let bad_var: BnSave = serde_json::from_value(bad_var).unwrap();
+    assert!(bad_var
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("character variable"));
+
+    let mut bad_mod = serde_json::to_value(&save).unwrap();
+    bad_mod["lua_state"]["mods"][""] = json!([]);
+    let bad_mod: BnSave = serde_json::from_value(bad_mod).unwrap();
+    assert!(bad_mod
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("mod name"));
 }
 
 #[cfg(feature = "lua")]
@@ -273,9 +306,10 @@ mod run {
         }
     }
 
-    /// What: a mod that was not enabled keeps its values unrun and named.
-    /// Why: its script must never execute because a save mentions it. How:
-    /// start only the RPG mod with state for two other mods.
+    /// What: a disabled mod keeps its values unrun and named, and `rpg_system`
+    /// keeps its un-restored `mod_storage` values named as not restored.
+    /// Why: neither script state may be silently dropped or executed. How:
+    /// start only the RPG mod with saved tables for `rpg_system` and `not_enabled`.
     #[test]
     fn a_disabled_mod_is_named_and_not_executed() {
         let state = json!({
@@ -284,12 +318,38 @@ mod run {
         });
         let w = start(&files(rpg_values(), state), &[RPG]);
         let notices = w.lua_import_notices();
+        assert_eq!(notices.len(), 2);
         assert!(notices
             .iter()
             .any(|n| n.contains("not_enabled") && n.contains("not run")));
-        // The RPG mod took its values.
-        assert!(!notices.iter().any(|n| n.contains("rpg_system")));
-        assert_eq!(notices.len(), 1);
+        assert!(notices
+            .iter()
+            .any(|n| n.contains("rpg_system") && n.contains("not restored")));
         assert!(w.lua_messages().any(|m| m.contains("not_enabled")));
+        assert!(w.lua_messages().any(|m| m.contains("rpg_system")));
+    }
+
+    /// What: a tampered checkpoint with overflowing `base_xp2` returns an
+    /// error instead of panicking. Why: `validate_growth` must use checked
+    /// arithmetic. How: mutate `base_xp2` in a snapshot's `lua_storage` and
+    /// restore it.
+    #[test]
+    fn overflowing_base_xp2_returns_err() {
+        let files = files(rpg_values(), json!({}));
+        let w = start(&files, &[RPG]);
+        let mut snap_val = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let avatar_text = snap_val["lua_storage"]["rpg_system"]["avatar"]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut avatar: Value = serde_json::from_str(&avatar_text).unwrap();
+        avatar["base_xp2"] = json!(u64::MAX);
+        snap_val["lua_storage"]["rpg_system"]["avatar"]["text"] =
+            json!(serde_json::to_string(&avatar).unwrap());
+        let tampered: crt_core::WorldSnapshot = serde_json::from_value(snap_val).unwrap();
+        let mut next = start(&files, &[RPG]);
+        assert!(next
+            .restore_snapshot(&tampered, |_| unreachable!())
+            .is_err());
     }
 }
