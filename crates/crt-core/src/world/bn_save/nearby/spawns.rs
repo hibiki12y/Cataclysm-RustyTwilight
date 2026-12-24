@@ -23,6 +23,32 @@ pub(super) struct Marker {
 }
 
 impl Nearby {
+    /// Squares that a new creature may not take: residents, creatures,
+    /// the player and every vehicle part.
+    pub(super) fn occupied_squares(&self, player: Abs) -> Result<HashSet<Point>> {
+        let mut occupied: HashSet<Point> = self
+            .actors
+            .residents
+            .iter()
+            .map(|n| n.position)
+            .chain(self.actors.monsters.iter().map(|m| m.0))
+            .chain(self.local(player))
+            .collect();
+        for car in &self.fleet {
+            let chassis = car.chassis(0);
+            for part in &chassis.parts {
+                occupied.insert(
+                    chassis
+                        .position(part.offset)
+                        .context("invalid BN spawn vehicle")?,
+                );
+            }
+        }
+        Ok(occupied)
+    }
+}
+
+impl Nearby {
     pub(super) fn queue_spawns(&mut self, at: Point, rows: Vec<Marker>) -> Result<()> {
         if self.actors.pending.len() + rows.len() > MAX_MONSTERS {
             return Err(Budget::new(ImportLimit::Monsters).exceeded().into());
@@ -61,24 +87,7 @@ impl Nearby {
         rows.sort_by_key(|r| (r.y / SUB, r.x / SUB));
         let data = inventory.data;
         let map = self.map(data, true)?;
-        let mut occupied: HashSet<Point> = self
-            .actors
-            .residents
-            .iter()
-            .map(|n| n.position)
-            .chain(self.actors.monsters.iter().map(|m| m.0))
-            .chain(self.local(player))
-            .collect();
-        for car in &self.fleet {
-            let chassis = car.chassis(0);
-            for part in &chassis.parts {
-                occupied.insert(
-                    chassis
-                        .position(part.offset)
-                        .context("invalid BN spawn vehicle")?,
-                );
-            }
-        }
+        let mut occupied = self.occupied_squares(player)?;
         let [ox, oy, z] = self.origin;
         let mut rng = Random(
             (u64::from(ox as u32) << 32 | u64::from(oy as u32))

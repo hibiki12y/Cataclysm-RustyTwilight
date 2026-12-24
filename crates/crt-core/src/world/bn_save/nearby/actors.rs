@@ -24,6 +24,12 @@ pub(super) struct Actors {
     #[serde(skip)]
     pub aboard: std::collections::BTreeSet<i32>,
     pub labels: BTreeMap<u8, String>,
+    /// Hordes that met this map. A horde of a released save is not stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hordes: Vec<super::hordes::Horde>,
+    /// Import only. Hordes wait here until their squares are known.
+    #[serde(skip)]
+    pub pending_hordes: super::hordes::Queue,
 }
 
 #[derive(Deserialize)]
@@ -39,6 +45,8 @@ struct Region {
     cities: Vec<City>,
     #[serde(default)]
     monster_map: Vec<Value>,
+    #[serde(default)]
+    monster_groups: Vec<Value>,
     layers: Vec<Vec<(String, u32)>>,
     #[serde(default)]
     npcs: Vec<Value>,
@@ -169,6 +177,7 @@ impl Nearby {
         body: &Value,
         journal: &mut super::Journal,
         inventory: &mut Inventory<'_>,
+        hordes: bool,
     ) -> Result<crate::world::settlement::Wiring> {
         let start = self.origin;
         let mut areas = std::iter::once(self)
@@ -193,6 +202,9 @@ impl Nearby {
             };
             let region: Region = decode(&bytes)?;
             read_archive([mx, my], region.monster_map, &areas, &mut archived)?;
+            if hordes {
+                super::hordes::read(region.monster_groups, &mut areas)?;
+            }
             for city in region.cities {
                 journal.city([mx, my], [city.x, city.y], city.size)?;
             }
@@ -400,6 +412,9 @@ impl Actors {
                     && r.job.as_ref().map_or(true, |(id, _)| valid_id(id)),
                 "invalid BN resident"
             );
+        }
+        for horde in &self.hordes {
+            ensure!(horde.valid(&saved), "invalid BN horde");
         }
         for (pos, id, hp) in &self.monsters {
             ensure!(
