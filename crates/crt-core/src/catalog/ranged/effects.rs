@@ -90,11 +90,8 @@ fn spread(row: &Value, landing: bool) -> Result<(Option<Spread>, Vec<&'static st
     ensure!(min <= max, "invalid ammo_effect intensity range");
     let chance = small(row, "chance", 100)?;
     ensure!(chance <= 100, "invalid ammo_effect chance");
-    // BN's `size` is the width of the area where `radius` is missing.
-    let radius = match row.get("radius") {
-        Some(_) => small(row, "radius", 0)?,
-        None => small(row, "size", 0)? / 2,
-    };
+    // BN `aoe_radius` defaults to 1; `aoe_size` is unused by `apply_ammo_effects`.
+    let radius = small(row, "radius", 1)?;
     if landing && row.get("radius_z").and_then(Value::as_u64).unwrap_or(0) > 0 {
         unsupported.push("aoe.radius_z");
     }

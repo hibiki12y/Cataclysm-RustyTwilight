@@ -1158,11 +1158,11 @@ impl<'a> World<'a> {
         if combo.reports.is_empty() {
             return self.damage_monster_as(index, report, credit, blasts);
         }
-        let previous = self.zombies[index].burning_until();
-        let flared = self.flare_monster(index, report);
         let hp = self.zombies[index].hp;
         let left = hp - combo.damage.min(u32::from(hp)) as u16;
+        let previous = self.zombies[index].burning_until();
         // A target that fangs or horns have killed takes nothing from the blow.
+        let flared = left > 0 && self.flare_monster(index, report);
         let damage = combo
             .damage
             .saturating_add(if left > 0 { report.impact_damage() } else { 0 });

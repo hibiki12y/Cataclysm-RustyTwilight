@@ -322,3 +322,48 @@ fn a_burning_round_burns_webs_and_fuel_on_its_way() {
         assert_eq!(w.field_at(p(5), FieldKind::Fire) > 0, burns, "{ammo}");
     }
 }
+
+/// An `aoe` record without `radius` or `size` (such as `SMOKE`) uses BN's
+/// default radius of 1, laying its field across the 3x3 area around landing.
+#[test]
+fn an_aoe_without_radius_or_size_defaults_to_a_3x3_area() {
+    let data = fixture(&[("smoke", json!("SMOKE"))], json!([]));
+    let mut w = world(&data, Some(Wave::CURRENT), "smoke");
+    shoot(&mut w, 6);
+    let landed = w.ranged_report().unwrap().impact;
+    let smoke: Vec<_> = fields(&w)
+        .into_iter()
+        .filter(|f| f.1 == FieldKind::Smoke)
+        .collect();
+    // Row y=0 and y=1 of the 3x3 centered on landed (map has 2 rows: y=0, y=1).
+    let expected = (landed.x.saturating_sub(1)..=landed.x + 1)
+        .flat_map(|x| [0, 1].map(|y| Point { x, y }))
+        .count();
+    assert_eq!(smoke.len(), expected, "{smoke:?}");
+}
+
+/// An earlier-wave save cannot contain `flared: "lit"` or `flared: "tenfold"`
+/// on a damage report row.
+#[test]
+fn earlier_wave_restore_rejects_flared_damage_rows() {
+    let heat = json!({"type":"AMMO","id":"hot","ammo_type":"test","weight":"10 g","volume":"1 ml",
+        "count":20,"damage":{"damage_type":"heat","amount":30}});
+    let data = fixture(&[], json!([heat]));
+    let old_wave = Wave::of_release("0.209.0");
+    let mut w = world(&data, old_wave, "hot");
+    w.spawn_monster(p(4), "bomb").unwrap();
+    shoot(&mut w, 4);
+    let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for flared in ["lit", "tenfold"] {
+        let mut tampered = base.clone();
+        let row = &mut tampered["combat"]["report"]["attacks"][0]["damage"][0];
+        row["flared"] = json!(flared);
+        let mut fresh = bare(&data, old_wave);
+        fresh.spawn_monster(p(4), "bomb").unwrap();
+        let saved = serde_json::from_value(tampered).unwrap();
+        assert!(
+            fresh.restore_snapshot(&saved, |_| unreachable!()).is_err(),
+            "expected earlier-wave restore to reject flared={flared}"
+        );
+    }
+}
