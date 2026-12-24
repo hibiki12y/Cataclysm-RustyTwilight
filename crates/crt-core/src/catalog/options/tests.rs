@@ -321,8 +321,13 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
             assert!(!error.contains("duplicate"), "{error}");
         }
     }
-    // Earlier releases ignored this one, so a wrong row must not stop them.
-    let lenient = ["DISABLE_ROBOT_RESPONSE", "RESTOCK_DELAY_MULT"];
+    // Earlier releases ignored these, so a wrong row must not stop them.
+    let lenient = [
+        "DISABLE_ROBOT_RESPONSE",
+        "NO_NPC_FOOD",
+        "NPC_HEALING_RATE",
+        "RESTOCK_DELAY_MULT",
+    ];
     for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
         let loaded = small(&[row(name, "string", json!("fast"))]);
         if lenient.contains(name) {

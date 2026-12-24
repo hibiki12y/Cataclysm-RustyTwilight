@@ -74,14 +74,28 @@ fn attacks<'a>(w: &'a World<'_>) -> &'a [AttackReport] {
     w.combat_report().map_or(&[], |log| &log.attacks)
 }
 
-/// Everything but the reports, the number of the wave and the symptoms of
-/// timed effects, which only games of this wave count.
+/// Everything but the reports, the number of the wave, timed-effect
+/// symptoms, and resident pain state/rolls, which only games of this wave
+/// count.
 fn without_reports(w: &World<'_>) -> Value {
     let mut save = save(w);
     save["combat"]["report"] = Value::Null;
     save.as_object_mut().unwrap().remove("wave");
     if let Some(needs) = save["needs"].as_object_mut() {
         needs.remove("effect_symptoms");
+    }
+    if let Some(npcs) = save["community"]["npcs"].as_array_mut() {
+        for npc in npcs {
+            if let Some(needs) = npc["needs"].as_object_mut() {
+                needs.remove("rolls");
+            }
+            if let Some(features) = npc["features"].as_object_mut() {
+                features.remove("survival");
+                if features.is_empty() {
+                    npc["features"] = Value::Null;
+                }
+            }
+        }
     }
     save
 }

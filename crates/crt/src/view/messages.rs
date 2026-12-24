@@ -303,7 +303,7 @@ fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
 
 impl View {
     /// What BN prints when a resident the survivor sees looks after itself.
-    fn resident_deed(&self, game: &Mission, deed: &ResidentDeed) -> Option<String> {
+    pub(crate) fn resident_deed(&self, game: &Mission, deed: &ResidentDeed) -> Option<String> {
         let korean = self.language.korean();
         let name = |id: u32| game.world.npc(id).map(|npc| npc.name.clone());
         let item = |kind| self.item(game, kind).1;

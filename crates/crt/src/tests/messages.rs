@@ -989,11 +989,15 @@ fn a_meal_of_a_resident_reaches_the_messages() {
     for _ in 0..600 {
         before = world.clone();
         world.advance_time(tick).unwrap();
-        if !world.resident_deeds().is_empty() {
+        if world.resident_deeds().iter().any(|deed| deed.who == id) {
             break;
         }
     }
-    assert!(!world.resident_deeds().is_empty(), "no meal in two days");
+    assert!(
+        world.resident_deeds().iter().any(|deed| deed.who == id),
+        "no meal by {name} in two days: {:?}",
+        world.resident_deeds()
+    );
     let passed = before.elapsed_moves() % u64::from(tick);
     before
         .advance_time(tick - passed as u32 - MOVES_PER_TURN)
@@ -1007,10 +1011,151 @@ fn a_meal_of_a_resident_reaches_the_messages() {
         meal.unwrap_or_else(|| panic!("{:?}", texts(&game, language)))
             .0
     };
-    assert!(said(Language::En).contains(" eats a "), "{}", said(Language::En));
-    assert!(said(Language::Ko).ends_with("먹습니다."), "{}", said(Language::Ko));
+    assert!(
+        said(Language::En).contains(" eats a "),
+        "{}",
+        said(Language::En)
+    );
+    assert!(
+        said(Language::Ko).ends_with("먹습니다."),
+        "{}",
+        said(Language::Ko)
+    );
     table.done(open(), &mut game);
     for frame in frames(&game) {
         assert!(frame.contains(&name), "{frame}");
+    }
+}
+
+/// What: every resident deed variant renders in Korean and English with the
+/// expected tone, and the message list fits 56x21 and 80x24. Why: BN prints
+/// care, eating, painkillers and pickup lines for nearby residents. How: call
+/// the message formatter directly for each variant, including a real pickup
+/// with a long item name, and render the message list at both sizes.
+#[test]
+fn all_resident_deed_messages_render_in_both_languages() {
+    use crt_core::community::{Deed, ResidentDeed};
+    let mut game = campaign(CampaignRules::default(), None);
+    let data = game.mission.world.map().catalog();
+    let bandage = data.item_kind("bandages").unwrap();
+    let jerky = data.item_kind("jerky").unwrap();
+    let aspirin = data.item_kind("aspirin").unwrap();
+    let coin = data.item_kind("light_disposable_cell").unwrap();
+    let player = game.mission.world.player();
+    let mut placed = Direction::ALL
+        .into_iter()
+        .filter_map(|way| player.neighbor(way))
+        .filter_map(|at| game.mission.world.spawn_npc("survivor_camper", at).ok());
+    let first = placed.next().expect("a free square beside the player");
+    let second = placed
+        .next()
+        .expect("a second free square beside the player");
+    let who = game.mission.world.npc(first).unwrap().name.clone();
+    let other = game.mission.world.npc(second).unwrap().name.clone();
+    let cases = vec![
+        (
+            Deed::Treats {
+                patient: Some(first),
+                item: bandage,
+            },
+            Tone::Good,
+            format!("{who}: "),
+            format!("{who} applies a "),
+        ),
+        (
+            Deed::Treats {
+                patient: Some(second),
+                item: bandage,
+            },
+            Tone::Good,
+            format!("{who}이(가) {other}을(를) 치료합니다."),
+            format!("{who} heals {other}."),
+        ),
+        (
+            Deed::Treats {
+                patient: None,
+                item: bandage,
+            },
+            Tone::Good,
+            format!("{who}이(가) 당신을 치료합니다."),
+            format!("{who} heals you."),
+        ),
+        (
+            Deed::Coming {
+                patient: Some(second),
+            },
+            Tone::Good,
+            format!("{who}: \"가만히 있어, {other}. 지금 갈게.\""),
+            format!("{who}: \"Hold still {other}, I'm coming to help you.\""),
+        ),
+        (
+            Deed::Coming { patient: None },
+            Tone::Good,
+            format!("{who}: \"가만히 있어, 너. 지금 갈게.\""),
+            format!("{who}: \"Hold still you, I'm coming to help you.\""),
+        ),
+        (
+            Deed::Eats { item: jerky },
+            Tone::Plain,
+            format!("{who}이(가) "),
+            format!("{who} eats a "),
+        ),
+        (
+            Deed::Medicates { item: aspirin },
+            Tone::Plain,
+            format!("{who}이(가) "),
+            format!("{who} takes some "),
+        ),
+        (
+            Deed::Wants { item: coin },
+            Tone::Plain,
+            format!("{who}: \"잠깐, 저 "),
+            format!("{who}: \"Hold on, I want to pick up that "),
+        ),
+        (
+            Deed::Takes { items: vec![coin] },
+            Tone::Plain,
+            format!("{who}이(가) "),
+            format!("{who} picks up a "),
+        ),
+        (
+            Deed::Takes {
+                items: vec![coin, jerky],
+            },
+            Tone::Plain,
+            "과(와) ".to_string(),
+            " and a ".to_string(),
+        ),
+        (
+            Deed::Takes {
+                items: vec![coin, jerky, aspirin],
+            },
+            Tone::Plain,
+            format!("{who}이(가) 물품 여러 개를 줍습니다."),
+            format!("{who} picks up several items."),
+        ),
+    ];
+    for (act, tone, ko_part, en_part) in cases {
+        let view_ko = View {
+            language: Language::Ko,
+            color: false,
+        };
+        let view_en = View {
+            language: Language::En,
+            color: false,
+        };
+        let deed = ResidentDeed { who: first, act };
+        let ko = view_ko.resident_deed(&game.mission, &deed).unwrap();
+        let en = view_en.resident_deed(&game.mission, &deed).unwrap();
+        assert!(ko.contains(&ko_part), "{ko:?} missing {ko_part:?}");
+        assert!(en.contains(&en_part), "{en:?} missing {en_part:?}");
+        let msg = Message::new(tone, ko.trim(), en.trim());
+        assert_eq!(msg.tone(), tone);
+        game.history.push(game.mission.world.elapsed_moves(), msg);
+    }
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    for frame in frames(&game) {
+        assert!(frame.contains(&who), "{frame}");
     }
 }

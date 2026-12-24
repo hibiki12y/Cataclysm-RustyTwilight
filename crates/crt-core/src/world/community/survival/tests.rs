@@ -3,7 +3,10 @@
 use super::super::body::{Profile, Rules};
 use super::super::features::tests::{bytes, load, refusal};
 use super::super::*;
-use crate::{vehicles::VehicleCatalog, Action, Calendar, Catalog, MapSpec, Wave};
+use super::{choose_part, Limb};
+use crate::{
+    vehicles::VehicleCatalog, Action, BodyPart, Calendar, Catalog, MapSpec, UseRule, Wave,
+};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -162,7 +165,12 @@ fn a_hurt_resident_bandages_itself_with_one_charge() {
     assert_eq!(bytes(&loaded), bytes(&w));
     let reason = refusal(start(), &w, "/features/survival/opened/bandages", json!(3));
     assert_eq!(reason, "invalid resident survival state");
-    let reason = refusal(start(), &w, "/features/survival/dressings/0/bandage_wounds", json!(900));
+    let reason = refusal(
+        start(),
+        &w,
+        "/features/survival/dressings/0/bandage_wounds",
+        json!(900),
+    );
     assert_eq!(reason, "invalid resident survival state");
     let reason = refusal(start(), &w, "/features/survival/mended", json!(2));
     assert_eq!(reason, "invalid resident survival state");
@@ -257,8 +265,8 @@ fn pickup_needs_the_rule_for_allies_and_keeps_the_limits() {
         (false, Duty::Guard, true),
     ] {
         let mut w = pickers(allow, duty);
-        let [coin, pebble, anvil] = ["coin", "pebble", "anvil"]
-            .map(|kind| w.place_single_by_id(at(8, 1), kind).unwrap());
+        let [coin, pebble, anvil] =
+            ["coin", "pebble", "anvil"].map(|kind| w.place_single_by_id(at(8, 1), kind).unwrap());
         wait(&mut w, 20);
         let carried = &npc(&w, 1).gear.as_ref().unwrap().carried;
         assert_eq!(carried.contains(&coin), takes, "{allow} {duty:?}");
@@ -324,4 +332,79 @@ fn an_earlier_campaign_does_not_change() {
         assert_eq!(npc(&w, id).stock["aspirin"], 1);
         assert_eq!(npc(&w, id).hp, 44);
     }
+}
+
+/// What: a meal or medication on another floor never leaks a deed onto the
+/// active floor, even at coordinates that are visible here. Why: `live` runs
+/// for all floors and `can_see` only checks the active floor. How: put a
+/// hungry resident at the same coordinates in another zone and run a tick.
+#[test]
+fn deeds_from_another_floor_are_not_told() {
+    let mut w = camp(Some(Wave::CURRENT));
+    let id = add(&mut w, "cook", at(1, 1), Duty::Follow, &[]);
+    stock(&mut w, id, "ration", 2);
+    w.npc_mut(id).zone = "other_floor".to_owned();
+    w.npc_mut(id).needs.stored_kcal = 14_000;
+    w.npc_mut(id).needs.thirst = 200;
+    pass(&mut w, 300);
+    assert!(npc(&w, id).needs.thirst < 200, "{:?}", npc(&w, id).needs);
+    assert!(w.resident_deeds().is_empty(), "{:?}", w.resident_deeds());
+}
+
+/// What: part choice follows BN's head-first order and vital bonus, and
+/// damage spoils a bandage before carrying the remainder to disinfectant.
+/// Why: BN `heal_actor::use_healing_item` and `reduce_healing_effect`.
+/// How: call `choose_part` on tie cases and `resident_harmed` on dressed parts.
+#[test]
+fn care_part_priority_and_dressing_spoilage() {
+    let heal = data()
+        .0
+        .item_definition("bandages")
+        .unwrap()
+        .uses
+        .values()
+        .find_map(|a| match &a.rule {
+            UseRule::Heal(h) => Some(&**h),
+            _ => None,
+        })
+        .unwrap();
+    let limb = |part, hp| Limb {
+        part,
+        hp,
+        max: 84,
+        bleed: 0,
+        bite: 0,
+        infected: 0,
+        bandaged: false,
+        disinfected: false,
+    };
+    assert_eq!(
+        choose_part(&[limb(BodyPart::Torso, 10), limb(BodyPart::Head, 10)], heal),
+        Some(BodyPart::Head)
+    );
+    assert_eq!(
+        choose_part(&[limb(BodyPart::Torso, 20), limb(BodyPart::ArmL, 5)], heal),
+        Some(BodyPart::ArmL)
+    );
+    assert_eq!(
+        choose_part(&[limb(BodyPart::Torso, 20), limb(BodyPart::ArmL, 10)], heal),
+        Some(BodyPart::Torso)
+    );
+
+    let mut w = camp(Some(Wave::CURRENT));
+    let id = add(&mut w, "cook", at(5, 1), Duty::Follow, &[]);
+    w.npc_mut(id).hp = 60;
+    w.keep_dressing(id, BodyPart::Torso, false, 86_400);
+    w.resident_harmed(id, BodyPart::Torso, 10);
+    let left = npc(&w, id).features.survival.as_ref().unwrap().dressings[&0]
+        .left(false, w.elapsed_moves)
+        .unwrap();
+    assert_eq!(left, 43_200);
+
+    w.keep_dressing(id, BodyPart::Torso, false, 80_000);
+    w.keep_dressing(id, BodyPart::Torso, true, 86_400);
+    w.resident_harmed(id, BodyPart::Torso, 25);
+    let row = npc(&w, id).features.survival.as_ref().unwrap().dressings[&0];
+    assert_eq!(row.left(false, w.elapsed_moves), None);
+    assert_eq!(row.left(true, w.elapsed_moves), Some(64_800));
 }

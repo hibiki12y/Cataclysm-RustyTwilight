@@ -434,9 +434,8 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     let cured = npc.features.survival.as_ref().map(|s| s.cured());
     let expected = start.and_then(|p| {
         let mut p = p.clone();
-        p.afflictions.retain(|a| {
-            !cured.is_some_and(|c| c.contains(&(a.id.clone(), a.part.clone())))
-        });
+        p.afflictions
+            .retain(|a| !cured.is_some_and(|c| c.contains(&(a.id.clone(), a.part.clone()))));
         p.remaining(now)
     });
     let valid = match (saved, &expected) {
@@ -679,21 +678,19 @@ impl World<'_> {
                 rated: kind.rated,
             })
         });
-        let others = afflictions
-            .filter(|a| a.lasts(now))
-            .filter_map(|a| {
-                let kind = self.map.catalog().effect_kind(&a.id)?;
-                let level = a.level(kind, now);
-                Some(ResidentEffect {
-                    id: &a.id,
-                    part: &a.part,
-                    seconds: a.left(now),
-                    level,
-                    name: kind.name(level),
-                    single_name: kind.names.len() == 1,
-                    rated: kind.rated,
-                })
-            });
+        let others = afflictions.filter(|a| a.lasts(now)).filter_map(|a| {
+            let kind = self.map.catalog().effect_kind(&a.id)?;
+            let level = a.level(kind, now);
+            Some(ResidentEffect {
+                id: &a.id,
+                part: &a.part,
+                seconds: a.left(now),
+                level,
+                name: kind.name(level),
+                single_name: kind.names.len() == 1,
+                rated: kind.rated,
+            })
+        });
         dressings.chain(others).collect()
     }
 }

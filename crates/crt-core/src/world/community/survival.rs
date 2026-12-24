@@ -12,9 +12,7 @@ use super::super::{gates, vehicles::Walker};
 use super::features::{Actor, Case, Feature, Turn};
 use super::{distance, Duty, Npc, NpcGear, World, MAX_STOCK};
 use crate::{
-    community::AllyRule,
-    world::needs,
-    AttackReport, BodyPart, DamageType, Freshness, Heal, Item,
+    community::AllyRule, world::needs, AttackReport, BodyPart, DamageType, Freshness, Heal, Item,
     MonsterAttitude, MutationModifiers, Point, UseRule, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
@@ -134,12 +132,25 @@ pub struct ResidentDeed {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Deed {
     /// `patient` `None` is the survivor.
-    Treats { patient: Option<u32>, item: Item },
-    Coming { patient: Option<u32> },
-    Eats { item: Item },
-    Takes { items: Vec<Item> },
-    Wants { item: Item },
-    Medicates { item: Item },
+    Treats {
+        patient: Option<u32>,
+        item: Item,
+    },
+    Coming {
+        patient: Option<u32>,
+    },
+    Eats {
+        item: Item,
+    },
+    Takes {
+        items: Vec<Item>,
+    },
+    Wants {
+        item: Item,
+    },
+    Medicates {
+        item: Item,
+    },
 }
 
 /// Where a supply of a resident is.
@@ -449,7 +460,7 @@ impl<'a> World<'a> {
 
     /// Faction, companion and recruited residents follow the player.
     fn player_ally(&self, npc: &Npc) -> bool {
-        !npc.hostile && (npc.duty != Duty::Guard || npc.faction == "your_followers")
+        self.is_ally(npc) || npc.alive() && !npc.hostile && npc.duty == Duty::Follow
     }
 
     fn threatened(&self, npc: &Npc) -> bool {
@@ -555,7 +566,11 @@ impl<'a> World<'a> {
             return Some(at);
         }
         std::iter::once(at)
-            .chain(crate::Direction::ALL.into_iter().filter_map(|d| at.neighbor(d)))
+            .chain(
+                crate::Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| at.neighbor(d)),
+            )
             .find(|&p| self.can_walk(from, p))
     }
 
@@ -576,9 +591,7 @@ impl<'a> World<'a> {
             return Some(own);
         }
         let ally = self.player_ally(npc);
-        let here = |at: Point| {
-            self.sees(npc.position, at) && self.can_walk(npc.position, at)
-        };
+        let here = |at: Point| self.sees(npc.position, at) && self.can_walk(npc.position, at);
         let survivor = (ally && here(self.player))
             .then(|| plan(None, &self.survivor_limbs()))
             .flatten();
@@ -590,9 +603,7 @@ impl<'a> World<'a> {
                         && o.zone == npc.zone
                         && (o.faction == npc.faction || ally && self.player_ally(o))
                 })
-                .find_map(|o| {
-                    plan(Some(o.id), &self.limbs(o)).filter(|_| here(o.position))
-                })
+                .find_map(|o| plan(Some(o.id), &self.limbs(o)).filter(|_| here(o.position)))
         };
         let found = survivor.or_else(other)?;
         // Only the care for others asks for the skill, and it is asked last.
@@ -652,7 +663,7 @@ impl<'a> World<'a> {
             .worn
             .iter()
             .filter_map(|&id| self.item_definition(self.cargo_item(id)?.kind))
-            .map(|d| d.storage_ml.max(0) as i64)
+            .map(|d| d.storage_ml as i64)
             .sum();
         let mut weight = 0_u64;
         let mut volume = 0_u64;
@@ -741,10 +752,12 @@ impl<'a> World<'a> {
             }
         }
         let mut price = def.price_postapoc.unwrap_or(def.price).max(0);
-        price -= price * i64::from(crate::catalog::damage_level(
-            self.ground_damage(id),
-            def.max_damage,
-        )) / 10;
+        price -= price
+            * i64::from(crate::catalog::damage_level(
+                self.ground_damage(id),
+                def.max_damage,
+            ))
+            / 10;
         if def.count_by_charges && def.default_charges > 0 {
             price = price * i64::from(self.pack_charges(id).unwrap_or(1))
                 / i64::from(def.default_charges);
@@ -763,11 +776,8 @@ impl<'a> World<'a> {
     }
 
     /// Whether a resident may take what lies on a square.
-    fn open_square(&self, npc: &Npc, at: Point) -> bool {
-        let owned = self
-            .map
-            .faction_owner(at)
-            .is_some_and(|f| f != npc.faction);
+    fn pickup_square(&self, npc: &Npc, at: Point) -> bool {
+        let owned = self.map.faction_owner(at).is_some_and(|f| f != npc.faction);
         let sealed = self
             .map
             .at(at)
@@ -777,7 +787,7 @@ impl<'a> World<'a> {
 
     /// Things on a square that a resident may take, the oldest first.
     fn lying(&self, npc: &Npc, at: Point) -> Vec<u64> {
-        if !self.open_square(npc, at) {
+        if !self.pickup_square(npc, at) {
             return Vec::new();
         }
         let mut ids: Vec<_> = self
@@ -825,7 +835,7 @@ impl<'a> World<'a> {
         let mut best = 20;
         let mut wanted = None;
         for ((.., id), at, item) in near {
-            if !self.open_square(npc, at) || !self.sees(npc.position, at) {
+            if !self.pickup_square(npc, at) || !self.sees(npc.position, at) {
                 continue;
             }
             let Some(value) = self.ground_worth(npc, id, list.as_deref()) else {
@@ -844,11 +854,7 @@ impl<'a> World<'a> {
 
     /// What this resident would do now. It draws nothing.
     fn resident_plan(&self, npc: &Npc) -> Option<Plan> {
-        if !npc.alive()
-            || npc.hostile
-            || npc.zone != self.active_zone()
-            || self.threatened(npc)
-        {
+        if !npc.alive() || npc.hostile || npc.zone != self.active_zone() || self.threatened(npc) {
             return None;
         }
         let supplies = self.supplies(npc);
@@ -876,9 +882,19 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Tell an awake survivor who sees `at`.
+    /// Tell an awake survivor who sees `at` or the patient on the same floor.
     fn tell(&mut self, who: u32, at: Point, act: Deed) {
-        if self.asleep() || !self.can_see(at) {
+        let same_zone = self
+            .npc(who)
+            .is_some_and(|npc| npc.zone == self.active_zone());
+        let other = match &act {
+            Deed::Treats { patient, .. } | Deed::Coming { patient } => {
+                Some(patient.map_or(self.player, |p| self.npc(p).map_or(at, |n| n.position)))
+            }
+            _ => None,
+        };
+        let seen = self.can_see(at) || other.is_some_and(|p| self.can_see(p));
+        if self.asleep() || !same_zone || !seen {
             return;
         }
         let community = self.community.as_mut().expect("enabled");
@@ -899,7 +915,11 @@ impl<'a> World<'a> {
         let &Actor { id, at, .. } = actor;
         let npc = self.npc(id).expect("resident");
         let Some(plan) = self.resident_plan(npc) else {
-            self.community.as_mut().expect("enabled").errands.remove(&id);
+            self.community
+                .as_mut()
+                .expect("enabled")
+                .errands
+                .remove(&id);
             return None;
         };
         match plan {
@@ -909,9 +929,8 @@ impl<'a> World<'a> {
                 kind,
                 part,
             } => {
-                let target = patient.map_or(self.player, |p| {
-                    self.npc(p).expect("patient").position
-                });
+                let target =
+                    patient.map_or(self.player, |p| self.npc(p).expect("patient").position);
                 if patient != Some(id) && distance(at, target) > 1 {
                     if !self.npc_mut(id).needs.one_in(3) {
                         return None;
@@ -988,14 +1007,23 @@ impl<'a> World<'a> {
         let npc = self.npc_mut(id);
         npc.moves = npc.moves.saturating_sub(PICKUP_MOVES);
         let position = npc.position;
-        self.community.as_mut().expect("enabled").errands.remove(&id);
+        self.community
+            .as_mut()
+            .expect("enabled")
+            .errands
+            .remove(&id);
         if !kinds.is_empty() {
             self.tell(id, position, Deed::Takes { items: kinds });
         }
     }
 
     /// Spend one use of a supply. `food` names the portion of a meal.
-    fn spend_supply(&mut self, id: u32, supply: &Supply, food: Option<crate::world::items::FoodState>) {
+    fn spend_supply(
+        &mut self,
+        id: u32,
+        supply: &Supply,
+        food: Option<crate::world::items::FoodState>,
+    ) {
         match supply {
             Supply::Stock(name) => {
                 let kind = self.map.catalog().item_kind(name).expect("stock kind");
@@ -1082,8 +1110,19 @@ impl<'a> World<'a> {
         }
         self.tidy(healer);
         let at = self.npc(healer).expect("healer").position;
-        self.tell(healer, at, Deed::Treats { patient, item: kind });
-        self.community.as_mut().expect("enabled").errands.remove(&healer);
+        self.tell(
+            healer,
+            at,
+            Deed::Treats {
+                patient,
+                item: kind,
+            },
+        );
+        self.community
+            .as_mut()
+            .expect("enabled")
+            .errands
+            .remove(&healer);
     }
 
     fn dress_resident(&mut self, healer: u32, id: u32, heal: &Heal, part: BodyPart, level: u8) {
@@ -1124,7 +1163,11 @@ impl<'a> World<'a> {
             .find(|l| l.part == part)
             .map_or(0, |l| l.max - l.hp);
         for disinfect in [false, true] {
-            let strength = if disinfect { heal.disinfect } else { heal.bandage };
+            let strength = if disinfect {
+                heal.disinfect
+            } else {
+                heal.bandage
+            };
             let power = strength.at(level);
             let seconds = dressings.duration(power, disinfect);
             if power <= 0 || seconds == 0 {
@@ -1200,7 +1243,10 @@ impl<'a> World<'a> {
         npc: &Npc,
         supply: &Supply,
         kind: Item,
-    ) -> Option<(crate::world::consumption::Serving, Option<crate::world::items::FoodState>)> {
+    ) -> Option<(
+        crate::world::consumption::Serving,
+        Option<crate::world::items::FoodState>,
+    )> {
         match supply {
             Supply::Stock(_) => {
                 let stats = *self.map.catalog().food_stats(kind)?;
@@ -1640,13 +1686,7 @@ impl<'a> World<'a> {
 
     /// Dressings of a new resident from a save: seconds left and the healing
     /// still to do, `None` for one that BN did not write.
-    pub(super) fn keep_dressing(
-        &mut self,
-        id: u32,
-        part: BodyPart,
-        disinfect: bool,
-        seconds: u32,
-    ) {
+    pub(super) fn keep_dressing(&mut self, id: u32, part: BodyPart, disinfect: bool, seconds: u32) {
         let limbs = self.limbs(self.npc(id).expect("resident"));
         let Some(limb) = limbs.iter().find(|l| l.part == part) else {
             return;
