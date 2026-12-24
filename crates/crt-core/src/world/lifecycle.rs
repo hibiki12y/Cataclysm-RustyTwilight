@@ -5,7 +5,7 @@ mod births;
 pub(super) use births::SlotRange;
 #[cfg(test)]
 pub(super) use births::CHAR;
-pub(super) use births::{BirthCause, Newborn};
+pub(in crate::world) use births::{BirthCause, Newborn};
 pub(super) use offspring::Side;
 mod breeding;
 pub(super) use breeding::State as Breeding;

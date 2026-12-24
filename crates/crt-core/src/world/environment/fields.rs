@@ -709,6 +709,20 @@ impl World<'_> {
         }
     }
 
+    /// Remove a single field kind from `p` (e.g. fire/smoke suppressed by fungal haze).
+    pub(in crate::world) fn clear_field(&mut self, p: Point, kind: FieldKind) {
+        let i = index(&self.map, p);
+        if let Some(e) = &mut self.environment {
+            if let Some(row) = e.here.cells.get_mut(&i) {
+                row.remove(&kind);
+                if row.is_empty() {
+                    e.here.cells.remove(&i);
+                }
+                self.invalidate_visibility();
+            }
+        }
+    }
+
     /// BN's bash takes a web off the square before anything else breaks.
     pub(in crate::world) fn remove_web(&mut self, p: Point) {
         let i = index(&self.map, p);

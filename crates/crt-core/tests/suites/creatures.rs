@@ -17,6 +17,8 @@ mod encounter_items;
 mod encounter_maps;
 #[path = "../encounter_water.rs"]
 mod encounter_water;
+#[path = "../fungal_attacks.rs"]
+mod fungal_attacks;
 #[path = "../lifecycle.rs"]
 mod lifecycle;
 #[path = "../monster_gait.rs"]
