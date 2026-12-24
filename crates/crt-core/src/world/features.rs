@@ -35,4 +35,5 @@ subsystems! {
     recreation: super::recreation::Recreation,
     devices: super::devices::Devices,
     perks: super::perks::Perks,
+    pickup_rules: super::items::auto_pickup::Rules,
 }

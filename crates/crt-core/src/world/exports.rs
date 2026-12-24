@@ -119,6 +119,7 @@ pub use super::items::Item;
 pub use super::items::ItemInstance;
 pub use super::items::LiquidStack;
 pub use super::items::RadioReport;
+pub use super::items::PickupRule;
 pub use super::items::RangedWeaponState;
 pub use super::items::RcCarReport;
 pub use super::items::ResumeDenial;
