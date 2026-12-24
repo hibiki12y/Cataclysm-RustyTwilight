@@ -55,6 +55,7 @@ pub use super::console::TerminalView;
 pub use super::consumption::DoseDenial;
 pub use super::consumption::DoseNote;
 pub use super::consumption::DosePreview;
+pub use super::consumption::MarlossNote;
 pub use super::consumption::MealPreview;
 pub use super::consumption::MealRefusal;
 pub use super::consumption::MealWarning;

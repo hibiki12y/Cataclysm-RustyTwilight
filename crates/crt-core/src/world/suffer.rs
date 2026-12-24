@@ -31,6 +31,12 @@ pub(in crate::world) struct Suffering {
 
 /// Every rule, in the order in which BN checks them.
 const RULES: &[Suffering] = &[
+    Suffering {
+        name: "datura",
+        wave: super::gates::SM_MARLOSS,
+        applies: |w| w.ailments_enabled(),
+        act: |w, second, rolls| w.datura_second(second, rolls),
+    },
     // The implants, in the order of BN.
     bionics::SCRUBBER,
     bionics::SCRATCH,

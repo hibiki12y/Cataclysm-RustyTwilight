@@ -663,6 +663,14 @@ fn warning_label(warning: MealWarning) -> Option<(&'static str, &'static str)> {
 /// Why the survivor cannot eat this at all.
 pub(super) fn refusal_words(refusal: MealRefusal) -> (&'static str, &'static str) {
     match refusal {
+        MealRefusal::MarlossAvoided => (
+            "그 일을 겪고도요? 저 외계의 독은 먹지 않습니다.",
+            "After last time? You're not eating that alien poison.",
+        ),
+        MealRefusal::MarlossUnneeded => (
+            "우리에게 이 발판은 더 필요 없다.",
+            "We no longer require this scaffolding.",
+        ),
         MealRefusal::NotFood => (
             "먹을 수 있는 음식이 아닙니다.",
             "That does not look edible to you.",
@@ -845,6 +853,7 @@ pub(super) fn dose_denial_words(
 pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote) -> String {
     let tr = |ko, en| language.text(ko, en);
     match note {
+        DoseNote::Marloss(note) => tr(note.words().0, note.words().1).into(),
         DoseNote::TooMuch => tr(
             "니코틴이 과해 속이 메스껍습니다.",
             "Ugh, too much nicotine… you feel nasty.",

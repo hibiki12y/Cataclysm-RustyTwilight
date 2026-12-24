@@ -66,6 +66,7 @@ pub enum DoseDenial {
 /// Transient feedback produced by a dose, stimulant tick or burning smoke.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DoseNote {
+    Marloss(super::MarlossNote),
     TooMuch,
     Hollow,
     Shakes,

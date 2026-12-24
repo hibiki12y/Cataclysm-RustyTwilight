@@ -17,6 +17,7 @@ use anyhow::{ensure, Context, Result};
 use powers::BodyState;
 pub use powers::{BodyPower, Meal, NectarReport, ShellForm, SLIMESPRING_HEMMED_IN};
 use progression::DoseEvent;
+pub(in crate::world) use progression::MarlossOp;
 pub use purification::PurificationPreview;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -38,6 +39,8 @@ pub(super) struct Mutations {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     spell_classes: BTreeSet<String>,
     acquired: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marloss: Vec<progression::MarlossStep>,
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     appearance: std::collections::BTreeMap<String, String>,
@@ -118,6 +121,7 @@ impl Mutations {
             });
         }
         self.active.extend(self.imported.iter().cloned());
+        self.marloss_traits(true);
         self.body_powers.replaying(&mut self.active);
         for id in std::mem::take(&mut self.acquired) {
             let m = data.mutation(&id).context("unknown acquired trait")?;
@@ -128,6 +132,7 @@ impl Mutations {
             self.acquire(data, m);
             self.body_powers.replaying(&mut self.active);
         }
+        self.marloss_traits(false);
         #[cfg(feature = "lua")]
         for (kind, id) in &self.appearance {
             let def = data.mutation(id).context("missing appearance trait")?;
@@ -295,6 +300,7 @@ impl<'a> World<'a> {
             imported: BTreeSet::new(),
             spell_classes: BTreeSet::new(),
             acquired: Vec::new(),
+            marloss: Vec::new(),
             progression: None,
             powered: None,
             smart: false,
@@ -485,6 +491,10 @@ impl<'a> World<'a> {
                 && (saved.acquired.len() + initial.imported.len() - saved.imported.len()) as u64
                     <= self.elapsed_moves,
             "changed mutation rules"
+        );
+        ensure!(
+            saved.valid_marloss(self.elapsed_moves, self.in_wave(gates::SM_MARLOSS)),
+            "invalid marloss history"
         );
         #[cfg(feature = "lua")]
         ensure!(

@@ -135,6 +135,7 @@ static BIRTHS: &[&BirthCause] = &[
     &imported::RISEN[2],
     &imported::RISEN[3],
     &super::breeding::LITTER,
+    &crate::world::consumption::marloss::MARLOSS_SPORE,
     &crate::world::fishing::CATCH,
     &crate::world::tactics::DEPLOY_BIRTH,
     &crate::world::tactics::bosses::DARKMAN_SHADOW,

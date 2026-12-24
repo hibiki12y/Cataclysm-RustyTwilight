@@ -348,7 +348,11 @@ impl Mutations {
         let mut check = self.clone();
         let mut previous = None;
         let mut changes = saved.body_powers.changes().iter().copied().peekable();
+        let mut marloss = saved.marloss.iter().peekable();
         for event in events {
+            while let Some(step) = marloss.next_if(|step| step.at < event.at) {
+                check.marloss_step(data, step.clone(), unbalanced);
+            }
             ensure!(
                 event.at < elapsed && previous.map_or(true, |at| event.at > at),
                 "invalid mutation history time"
@@ -378,6 +382,9 @@ impl Mutations {
         for at in changes {
             check.change_shell(data, at)?;
         }
+        for step in marloss {
+            check.marloss_step(data, step.clone(), unbalanced);
+        }
         ensure!(
             check.body_powers.same_shell(&saved.body_powers)
                 && check.rolls == saved.rolls
@@ -386,6 +393,98 @@ impl Mutations {
             "inconsistent mutation history"
         );
         Ok(())
+    }
+}
+
+/// The traits that a marloss meal gives or takes. BN sets them directly.
+const MARLOSS_TRAITS: [&str; 6] = [
+    "MARLOSS",
+    "MARLOSS_BLUE",
+    "MARLOSS_YELLOW",
+    "MARLOSS_AVOID",
+    "THRESH_MARLOSS",
+    "THRESH_MYCUS",
+];
+
+/// One change of the mutations by marloss food. The history of doses cannot
+/// name these, so they are kept and replayed in their own list.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct MarlossStep {
+    at: u64,
+    op: MarlossOp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::world) enum MarlossOp {
+    /// BN `set_mutation`.
+    Grant(String),
+    /// BN `unset_mutation`.
+    Revoke(String),
+    /// BN `mutate` with `ANY`, and `mutate_category` with `MYCUS`.
+    Mutate(String),
+    /// BN `iuse::purifier` from inside a marloss meal.
+    Purify,
+}
+
+impl Mutations {
+    fn marloss_step(&mut self, data: &Catalog, step: MarlossStep, unbalanced: bool) {
+        match &step.op {
+            MarlossOp::Grant(id) => {
+                self.active.insert(id.clone());
+            }
+            MarlossOp::Revoke(id) => {
+                self.active.remove(id);
+            }
+            MarlossOp::Mutate(category) => self.mutate(data, category, unbalanced),
+            MarlossOp::Purify => {
+                if self.accepts_mutagen() {
+                    self.purify(data, false);
+                }
+            }
+        }
+        self.marloss.push(step);
+        self.update(data);
+    }
+
+    /// What the last grant or revoke of each trait left. The grants enter
+    /// before the acquired chain, because a trait can need a threshold, and
+    /// the revokes act after it.
+    pub(super) fn marloss_traits(&mut self, grants: bool) {
+        let mut held = std::collections::BTreeMap::new();
+        for step in &self.marloss {
+            match &step.op {
+                MarlossOp::Grant(id) => held.insert(id, true),
+                MarlossOp::Revoke(id) => held.insert(id, false),
+                _ => None,
+            };
+        }
+        for (id, keeps) in held {
+            if keeps && grants {
+                self.active.insert(id.clone());
+            } else if !keeps && !grants {
+                self.active.remove(id);
+            }
+        }
+    }
+
+    pub(super) fn valid_marloss(&self, elapsed: u64, open: bool) -> bool {
+        self.marloss.is_empty()
+            || open
+                && self.marloss.windows(2).all(|w| w[0].at <= w[1].at)
+                && self.marloss.iter().all(|step| {
+                    step.at <= elapsed
+                        && match &step.op {
+                            MarlossOp::Grant(id) | MarlossOp::Revoke(id) => {
+                                MARLOSS_TRAITS.contains(&id.as_str())
+                            }
+                            MarlossOp::Mutate(category) => {
+                                matches!(category.as_str(), "ANY" | "MYCUS")
+                            }
+                            MarlossOp::Purify => true,
+                        }
+                })
     }
 }
 
@@ -513,6 +612,21 @@ impl<'a> World<'a> {
         next.observe();
         *self = next;
         Ok(())
+    }
+
+    /// A change by marloss food. A campaign without mutations keeps none.
+    pub(in crate::world) fn marloss_mutation(&mut self, op: MarlossOp) {
+        let data = self.map.catalog();
+        let unbalanced = self.unbalanced_mutations_enabled();
+        let at = self.elapsed_moves;
+        let Some(state) = self.mutations.as_mut() else {
+            return;
+        };
+        state.marloss_step(data, MarlossStep { at, op }, unbalanced);
+        self.resize_mutation_health();
+        self.resize_reserve();
+        self.displace_mutation_gear();
+        self.invalidate_visibility();
     }
 
     /// Apply a mutation triggered by `spell_effect::mutate` (`sm-spell-body`),
