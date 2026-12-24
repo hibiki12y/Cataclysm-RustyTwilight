@@ -80,4 +80,8 @@ pub(super) const JOBS: &[&Job] = &[
     &machines::VAT_TAKE,
     &machines::EGG_SACK,
     &machines::GENOME,
+    &hacking::HACK,
+    &hacking::SWIPE,
+    &hacking::PRESS_MASK,
+    &hacking::LOCK_DOORS,
 ];

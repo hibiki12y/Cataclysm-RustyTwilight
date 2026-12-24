@@ -1574,6 +1574,8 @@ impl World<'_> {
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
         if self.expedition_badge(item)
             || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
+            // The mask reader of Foodplace asks for a worn mask.
+            || self.mask_token(item)
         {
             return Some(ArmorStats::badge());
         }

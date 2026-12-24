@@ -1,1 +1,660 @@
-//! Planned for the package `w-hacking`.
+//! Electronic locks: hacking with an electrohack or the fingerhack implant
+//! (BN `try_start_hacking`, `hacking_activity_actor`), the card readers that
+//! `settlement/access.rs` does not already serve (`iexamine::cardreader*`) and
+//! the mask reader of Foodplace. The science reader keeps its own command.
+
+use anyhow::{Context, Result};
+use serde_json::Value;
+
+use super::pry::{bare_order, blocked_refusal, check_work, only, riding_refusal, square};
+use crate::{
+    character::StartingItem,
+    gates,
+    random::Random,
+    world::{
+        work::{
+            Activity, Choice, Finish, Interruption, Job, Order, Plan, Resumed, Target, Words, Work,
+            Worker,
+        },
+        TimedEventKind, World,
+    },
+    Cell, Point,
+};
+
+const ELECTROHACK: &str = "electrohack";
+const FINGERHACK: &str = "bio_fingerhack";
+const BIONIC: &str = "bionic";
+/// Charges of an electrohack for one hack, and again for a short circuit.
+const CHARGES: u32 = 25;
+/// The same for the implant.
+const JOULES: u64 = 25_000;
+/// Five minutes of BN moves.
+const HACK_MOVES: u32 = 30_000;
+/// One second of BN moves.
+const SWIPE_MOVES: u32 = 100;
+const MASKS: [&str; 2] = ["foodperson_mask", "foodperson_mask_on"];
+
+/// BN `hack_attempt`: below zero is a short circuit, -5 and less ruins the
+/// tool, and 6 or more opens the lock.
+fn hack_roll(level: i32, rolls: &mut Random) -> i32 {
+    (f64::from(level) + rolls.normal_offset(5.0)).ceil() as i32
+}
+
+/// What hacking a square does when it works.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lock {
+    Reader,
+    Safe,
+    /// BN takes the hack of the mask reader, but has no effect for it.
+    MaskReader,
+}
+
+/// The examine action of the terrain, or else of the furniture.
+fn actions<'a>(cell: Cell<'a>) -> [Option<&'a str>; 2] {
+    [
+        cell.terrain.site.examine.as_deref(),
+        cell.furniture.and_then(|f| f.site.examine.as_deref()),
+    ]
+}
+
+fn has_action(cell: Cell<'_>, action: &str) -> bool {
+    actions(cell).contains(&Some(action))
+}
+
+impl World<'_> {
+    /// CRT has no armor values for the Foodperson mask. It is worn like a
+    /// badge, so that the mask reader can see it.
+    pub(in crate::world) fn mask_token(&self, item: crate::Item) -> bool {
+        self.in_wave(gates::W_HACKING) && MASKS.contains(&self.item_id(item))
+    }
+
+    fn hackable(&self, worker: Worker, target: &Target) -> Option<(Point, Lock)> {
+        let (at, cell) = square(self, worker, target)?;
+        if has_action(cell, "cardreader") {
+            (self.has_tile(false, "t_card_reader_broken")).then_some((at, Lock::Reader))
+        } else if has_action(cell, "gunsafe_el") {
+            self.has_tile(true, "f_gunsafe_o")
+                .then_some((at, Lock::Safe))
+        } else if has_action(cell, "cardreader_fp") && !self.carries_mask() {
+            Some((at, Lock::MaskReader))
+        } else {
+            None
+        }
+    }
+
+    fn carried_ids(&self, ids: &[&str]) -> Vec<u64> {
+        self.instances()
+            .filter(|it| it.position.is_none() && ids.contains(&self.item_id(it.kind)))
+            .map(|it| it.id)
+            .collect()
+    }
+
+    fn carries_mask(&self) -> bool {
+        !self.carried_ids(&MASKS).is_empty()
+    }
+
+    fn wears_mask(&self) -> bool {
+        self.worn_armor_ids().any(|id| {
+            self.instance(id)
+                .is_some_and(|it| MASKS.contains(&self.item_id(it.kind)))
+        })
+    }
+
+    fn charged_electrohack(&self) -> Option<u64> {
+        self.carried_ids(&[ELECTROHACK])
+            .into_iter()
+            .find(|&id| self.power(id).is_some_and(|(_, level)| level >= CHARGES))
+    }
+
+    /// BN `use_charges`: up to one use from whatever electrohacks have left.
+    fn drain_electrohacks(&mut self) {
+        let mut left = CHARGES;
+        for id in self.carried_ids(&[ELECTROHACK]) {
+            if let Some((holder, level)) = self.power(id) {
+                let take = left.min(level);
+                if take > 0 && self.drain(holder, take) {
+                    left -= take;
+                }
+            }
+        }
+    }
+
+    /// BN `hack_level`: four points of intelligence are one level of skill.
+    fn hack_level(&self) -> i32 {
+        let intelligence =
+            self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+        i32::from(self.skill("computer")) + (i32::from(intelligence) - 8) / 4
+    }
+
+    /// A siren, and above the ground a police search in 30 minutes.
+    fn hacking_alarm(&mut self) {
+        self.noise(self.player, 120, self.elapsed_moves);
+        if self.map.elevation() > 0 && !self.event_queued(TimedEventKind::Wanted) {
+            // A queue that is full only loses the police.
+            let _ = self.schedule_event(TimedEventKind::Wanted, 1800);
+        }
+    }
+
+    /// The effects of a short circuit, BN's roll below zero.
+    fn short_circuit(&mut self, work: &mut Work, roll: i32, said: &mut Vec<Words>) {
+        said.push(Words::new(
+            "합선을 일으켰습니다!",
+            "You cause a short circuit!",
+        ));
+        let bionic = work.order.pick == BIONIC;
+        if bionic {
+            self.change_implant_power(-(JOULES as i64));
+        } else {
+            self.drain_electrohacks();
+        }
+        if roll <= -5 {
+            if bionic {
+                said.push(Words::new("전력이 방전됩니다!", "Your power is drained!"));
+                // BN rng(25, kJ left), which also runs downwards.
+                let left = self.bionic_power_j() / 1000;
+                let (low, high) = (left.min(25), left.max(25));
+                let lost = low + work.rolls.below(high - low + 1);
+                self.change_implant_power(-i64::try_from(lost * 1000).unwrap_or(i64::MAX));
+            } else if let Some(&id) = self.carried_ids(&[ELECTROHACK]).first() {
+                said.push(Words::new(
+                    "전자 해킹 도구가 망가졌습니다!",
+                    "Your electrohack is ruined!",
+                ));
+                self.dismiss_item(id);
+            }
+        }
+        self.hacking_alarm();
+        said.push(Words::new("경보가 울립니다!", "You hear an alarm sound!"));
+    }
+}
+
+fn hack_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
+    world
+        .hackable(work.order.worker, &work.order.target)
+        .filter(|&(at, _)| world.work_square(at).is_ok())
+        .map(drop)
+        .ok_or_else(blocked_refusal)
+}
+
+fn plan_hack(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
+    if world.is_riding() {
+        return Err(riding_refusal());
+    }
+    world
+        .hackable(order.worker, &order.target)
+        .filter(|&(at, _)| world.work_square(at).is_ok())
+        .ok_or_else(blocked_refusal)?;
+    if world.has_mutation("ILLITERATE") {
+        return Err(Words::new("글을 읽을 수 없습니다!", "You cannot read!"));
+    }
+    let powered = if order.pick == BIONIC {
+        world.has_bionic(FINGERHACK) && world.bionic_power_j() >= JOULES
+    } else {
+        world.charged_electrohack().is_some()
+    };
+    if !powered {
+        return Err(Words::new(
+            "전력이 충분한 해킹 도구가 없습니다.",
+            "You don't have a hacking tool with enough charges!",
+        ));
+    }
+    Ok(Plan {
+        moves: HACK_MOVES,
+        note: Some(if order.pick == BIONIC {
+            Words::new("25 kJ", "25 kJ")
+        } else {
+            Words::new("전력 25", "25 charges")
+        }),
+    })
+}
+
+fn finish_hack(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
+    let Some((at, lock)) = world.hackable(work.order.worker, &work.order.target) else {
+        return Ok(Finish::default());
+    };
+    let level = world.hack_level();
+    world.practice("computer", 20, 99);
+    let roll = hack_roll(level, &mut work.rolls);
+    let mut said = Vec::new();
+    if roll < 0 {
+        world.short_circuit(work, roll, &mut said);
+    } else if roll < 6 {
+        said.push(Words::new(
+            "해킹에 실패했지만 경보는 울리지 않았습니다.",
+            "You fail the hack, but no alarms are triggered.",
+        ));
+    } else {
+        match lock {
+            Lock::Safe => {
+                world.reshape(at, true, "f_gunsafe_o")?;
+                said.push(Words::new(
+                    "금고 문이 활짝 열립니다.",
+                    "The door on the safe swings open.",
+                ));
+            }
+            Lock::Reader => {
+                world.reshape(at, false, "t_card_reader_broken")?;
+                world.unlock_door_rows(at)?;
+                said.push(Words::new(
+                    "패널을 작동시켰습니다!",
+                    "You activate the panel!",
+                ));
+                said.push(Words::new(
+                    "근처 문의 잠금이 풀립니다.",
+                    "The nearby doors unlock.",
+                ));
+            }
+            Lock::MaskReader => {}
+        }
+    }
+    Ok(Finish {
+        said,
+        ..Finish::default()
+    })
+}
+
+pub(super) const HACK: Job = Job {
+    id: "hack_lock",
+    wave: gates::W_HACKING,
+    name: ("전자 잠금 해킹", "Hack the lock"),
+    activities: &[Activity {
+        id: "ACT_HACKING",
+        read: |_, worker, saved| {
+            let at =
+                (saved.absolute)(&saved.row["placement"]).context("the lock is out of reach")?;
+            let mut order = bare_order(worker, at);
+            // An old save with no data used the tool.
+            if saved.row["actor"]["actor_data"]["using_bionic"] == true {
+                order.pick = BIONIC.into();
+            }
+            Ok(Resumed {
+                order,
+                notes: Value::Null,
+            })
+        },
+    }],
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| {
+        if world.hackable(worker, target).is_none() {
+            return Vec::new();
+        }
+        let implant = world.has_bionic(FINGERHACK);
+        let mut choices = Vec::new();
+        if !implant || !world.carried_ids(&[ELECTROHACK]).is_empty() {
+            choices.push(Choice {
+                label: Some(Words::new("전자 해킹 도구", "electrohack")),
+                ..Choice::default()
+            });
+        }
+        if implant {
+            choices.push(Choice {
+                pick: BIONIC.into(),
+                label: Some(Words::new("손가락 해킹 도구", "Fingerhack")),
+                ..Choice::default()
+            });
+        }
+        choices
+    },
+    plan: plan_hack,
+    start: |world, work| {
+        if work.order.pick == BIONIC {
+            world.change_implant_power(-(JOULES as i64));
+        } else {
+            let id = world
+                .charged_electrohack()
+                .context("no charged electrohack")?;
+            let (holder, _) = world.power(id).context("the electrohack has no power")?;
+            anyhow::ensure!(
+                world.drain(holder, CHARGES),
+                "the electrohack lacks charges"
+            );
+        }
+        Ok(())
+    },
+    ready: hack_ready,
+    pace: |world, work| world.activity_pace("ACT_HACKING", work.order.worker),
+    finish: finish_hack,
+    check: |_, work| {
+        anyhow::ensure!(
+            work.order.pick.is_empty() || work.order.pick == BIONIC,
+            "unknown hacking tool"
+        );
+        check_work(work, 1, HACK_MOVES)
+    },
+    ..Job::PLAIN
+};
+
+/// The readers that take something that the survivor shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Slot {
+    /// Unlocks door rows and disarms turrets.
+    Doors,
+    /// The Hub 01 reader, which a swipe only breaks.
+    Robofac,
+    /// A plutonium generator, which the card releases.
+    Generator,
+}
+
+/// The reader of a square and the card that it takes.
+fn card_slot(
+    world: &World<'_>,
+    worker: Worker,
+    target: &Target,
+) -> Option<(Point, Slot, &'static str)> {
+    let (at, cell) = square(world, worker, target)?;
+    if has_action(cell, "cardreader") {
+        match cell.terrain.id.as_str() {
+            // `World::use_science_id` is the command for this one.
+            "t_card_science" => None,
+            "t_card_military" => Some((at, Slot::Doors, "id_military")),
+            _ => Some((at, Slot::Doors, "id_industrial")),
+        }
+    } else if has_action(cell, "cardreader_robofac") {
+        world
+            .has_tile(false, "t_card_reader_broken")
+            .then_some((at, Slot::Robofac, "id_science"))
+    } else if has_action(cell, "cardreader_plutgen") {
+        world
+            .has_tile(false, "t_concrete")
+            .then_some((at, Slot::Generator, "id_military"))
+    } else {
+        None
+    }
+}
+
+fn carries_card(world: &World<'_>, card: &str) -> bool {
+    world
+        .map
+        .catalog()
+        .item_kind(card)
+        .is_some_and(|kind| world.count(kind) > 0)
+}
+
+fn swipe_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
+    let (_, slot, card) = card_slot(world, work.order.worker, &work.order.target)
+        .filter(|&(at, ..)| world.work_square(at).is_ok())
+        .ok_or_else(blocked_refusal)?;
+    if carries_card(world, card) {
+        return Ok(());
+    }
+    Err(if slot == Slot::Generator {
+        Words::new(
+            "보안 장치가 강력합니다. 맞는 신분증 없이는 손으로 떼어내야 합니다.",
+            "The generator has heavy security. Without the right ID you have to remove it by hand.",
+        )
+    } else {
+        Words::new("맞는 신분증이 없습니다.", "You have no matching ID card.")
+    })
+}
+
+fn finish_swipe(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
+    let Some((at, slot, card)) = card_slot(world, work.order.worker, &work.order.target) else {
+        return Ok(Finish::default());
+    };
+    let inserted = Words::new("신분증을 넣습니다.", "You insert your ID card.");
+    let said = match slot {
+        Slot::Doors => {
+            if world.swipe_card(at, card)? > 0 {
+                vec![
+                    inserted,
+                    Words::new("근처 문의 잠금이 풀립니다.", "The nearby doors unlock."),
+                ]
+            } else {
+                vec![Words::new(
+                    "근처 문은 이미 열려 있습니다.",
+                    "The nearby doors are already opened.",
+                )]
+            }
+        }
+        Slot::Robofac | Slot::Generator => {
+            let kind = world
+                .map
+                .catalog()
+                .item_kind(card)
+                .context("missing card")?;
+            anyhow::ensure!(world.consume(kind), "no unequipped ID card");
+            if slot == Slot::Robofac {
+                world.reshape(at, false, "t_card_reader_broken")?;
+                vec![Words::new(
+                    "카드 판독기가 합선됩니다!",
+                    "The card reader short circuits!",
+                )]
+            } else {
+                world.reshape(at, false, "t_concrete")?;
+                let generator = StartingItem {
+                    id: "plut_generator_item".into(),
+                    count: 1,
+                    ..StartingItem::default()
+                };
+                world.place_overflowing(at, &[generator], false)?;
+                vec![
+                    inserted,
+                    Words::new(
+                        "플루토늄 발전기가 두 번 삑 소리를 내고 배관에서 분리됩니다.",
+                        "The plutonium generator beeps twice, then disengages from the conduits.",
+                    ),
+                ]
+            }
+        }
+    };
+    Ok(Finish {
+        said,
+        ..Finish::default()
+    })
+}
+
+pub(super) const SWIPE: Job = Job {
+    id: "swipe_id",
+    wave: gates::W_HACKING,
+    name: ("신분증 긁기", "Swipe your ID card"),
+    interruption: Interruption::Ignore,
+    choices: |world, worker, target| only(card_slot(world, worker, target).is_some()),
+    plan: |world, order| {
+        if world.is_riding() {
+            return Err(riding_refusal());
+        }
+        let (at, ..) = card_slot(world, order.worker, &order.target).ok_or_else(blocked_refusal)?;
+        world.work_square(at).map_err(|_| blocked_refusal())?;
+        swipe_ready(
+            world,
+            &Work::new(world, &SWIPE, order.clone(), &Plan::default()),
+        )?;
+        Ok(Plan {
+            moves: SWIPE_MOVES,
+            note: None,
+        })
+    },
+    ready: swipe_ready,
+    finish: finish_swipe,
+    check: |_, work| check_work(work, SWIPE_MOVES, SWIPE_MOVES),
+    ..Job::PLAIN
+};
+
+/// The mask reader next to the survivor.
+fn mask_reader(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+    let (at, cell) = square(world, worker, target)?;
+    (has_action(cell, "cardreader_fp")
+        && ["t_door_metal_c", "t_door_metal_locked"]
+            .iter()
+            .all(|id| world.has_tile(false, id)))
+    .then_some(at)
+}
+
+/// The squares within three of `center` whose terrain is one of `ids`.
+fn doors_near(world: &World<'_>, center: Point, ids: &[&str]) -> Vec<Point> {
+    (center.y.saturating_sub(3)..=center.y.saturating_add(3))
+        .flat_map(|y| {
+            (center.x.saturating_sub(3)..=center.x.saturating_add(3)).map(move |x| Point { x, y })
+        })
+        .filter(|&p| {
+            world
+                .map
+                .at(p)
+                .is_some_and(|c| ids.contains(&c.terrain.id.as_str()))
+        })
+        .collect()
+}
+
+const LOCKED: &[&str] = &["t_door_metal_locked"];
+const UNLOCKED: &[&str] = &["t_door_metal_o", "t_door_metal_c"];
+
+fn mask_plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
+    if world.is_riding() {
+        return Err(riding_refusal());
+    }
+    mask_reader(world, order.worker, &order.target)
+        .filter(|&at| world.work_square(at).is_ok())
+        .ok_or_else(blocked_refusal)?;
+    if !world.wears_mask() {
+        return Err(Words::new(
+            "\"푸드퍼슨 감지. 단정한 모습을 갖춰 주십시오.\"",
+            "\"FOODPERSON DETECTED.  Please make yourself presentable.\"",
+        ));
+    }
+    Ok(Plan {
+        moves: SWIPE_MOVES,
+        note: None,
+    })
+}
+
+fn mask_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
+    mask_plan(world, &work.order).map(drop)
+}
+
+pub(super) const PRESS_MASK: Job =
+    Job {
+        id: "press_mask",
+        wave: gates::W_HACKING,
+        name: ("판독기에 가면 대기", "Press the mask on the reader"),
+        interruption: Interruption::Ignore,
+        choices: |world, worker, target| {
+            only(mask_reader(world, worker, target).is_some_and(|at| {
+                world.carries_mask() && !doors_near(world, at, LOCKED).is_empty()
+            }))
+        },
+        plan: mask_plan,
+        ready: mask_ready,
+        finish: |world, work| {
+            let Some(at) = mask_reader(world, work.order.worker, &work.order.target) else {
+                return Ok(Finish::default());
+            };
+            for p in doors_near(world, at, LOCKED) {
+                world.reshape(p, false, "t_door_metal_c")?;
+            }
+            world.noise(at, 50, world.elapsed_moves);
+            Ok(Finish {
+                said: vec![
+                    Words::new(
+                        "근처 문의 잠금이 풀립니다.",
+                        "The nearby doors are unlocked.",
+                    ),
+                    Words::new(
+                        "\"안녕하세요, 푸드퍼슨. 어서 오세요.\"",
+                        "\"Hello Foodperson.  Welcome home.\"",
+                    ),
+                ],
+                ..Finish::default()
+            })
+        },
+        check: |_, work| check_work(work, SWIPE_MOVES, SWIPE_MOVES),
+        ..Job::PLAIN
+    };
+
+pub(super) const LOCK_DOORS: Job = Job {
+    id: "lock_reader_doors",
+    wave: gates::W_HACKING,
+    name: ("근처 문 잠그기", "Lock the doors"),
+    interruption: Interruption::Ignore,
+    choices: |world, worker, target| {
+        only(mask_reader(world, worker, target).is_some_and(|at| {
+            world.wears_mask()
+                && doors_near(world, at, LOCKED).is_empty()
+                && !doors_near(world, at, UNLOCKED).is_empty()
+        }))
+    },
+    plan: mask_plan,
+    ready: mask_ready,
+    finish: |world, work| {
+        let Some(at) = mask_reader(world, work.order.worker, &work.order.target) else {
+            return Ok(Finish::default());
+        };
+        let mut said = Vec::new();
+        for p in doors_near(world, at, UNLOCKED) {
+            if p == world.player {
+                said.push(Words::new(
+                    "문간에 서 있습니다. 비켜선 뒤 다시 하십시오.",
+                    "You are in the way of the door, move before trying again.",
+                ));
+            } else {
+                world.reshape(p, false, "t_door_metal_locked")?;
+            }
+        }
+        said.push(Words::new("근처 문을 잠갔습니다.", "You lock the doors."));
+        Ok(Finish {
+            said,
+            ..Finish::default()
+        })
+    },
+    check: |_, work| check_work(work, SWIPE_MOVES, SWIPE_MOVES),
+    ..Job::PLAIN
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Wave};
+
+    /// What: the dice of a hack have BN's odds, `ceil(normal(level, 5))`.
+    /// Why: success, silence, alarm and ruin all come from this one roll.
+    /// How: 200 000 rolls of one stream against the areas of the normal curve.
+    #[test]
+    fn a_hack_has_the_odds_of_bn() {
+        // (level, ruined, short circuit, success)
+        for (level, ruined, short, success) in [
+            (0, 0.1587, 0.4207, 0.1587),
+            (5, 0.0228, 0.1151, 0.5000),
+            (10, 0.0013, 0.0139, 0.8413),
+        ] {
+            let mut rolls = Random(7);
+            let all: Vec<_> = (0..200_000).map(|_| hack_roll(level, &mut rolls)).collect();
+            let share = |test: fn(i32) -> bool| {
+                all.iter().filter(|&&r| test(r)).count() as f64 / all.len() as f64
+            };
+            assert!((share(|r| r <= -5) - ruined).abs() < 0.004, "{level}");
+            assert!((share(|r| r < 0) - short).abs() < 0.004, "{level}");
+            assert!((share(|r| r >= 6) - success).abs() < 0.004, "{level}");
+        }
+    }
+
+    /// What: an alarm calls the police in 30 minutes only above the ground.
+    /// Why: BN `examp.z() > 0`, and only one search waits at a time. How: one
+    /// flat map at both heights, with a second alarm.
+    #[test]
+    fn a_hacking_alarm_calls_the_police_above_the_ground() {
+        let data = Catalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        for (elevation, queued) in [(0, 0), (1, 1)] {
+            let spec: MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                    .unwrap();
+            let mut map = spec.build(&data).unwrap();
+            map.set_elevation(elevation);
+            let mut w = World::new(map, Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(crate::Survivor::new(&data)).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_lifecycle(5).unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            w.hacking_alarm();
+            w.hacking_alarm();
+            let police: Vec<_> = w
+                .timed_events()
+                .iter()
+                .filter(|e| e.kind == TimedEventKind::Wanted)
+                .collect();
+            assert_eq!(police.len(), queued, "elevation {elevation}");
+        }
+    }
+}
