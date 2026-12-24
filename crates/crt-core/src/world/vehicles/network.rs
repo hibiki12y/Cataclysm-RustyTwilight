@@ -324,7 +324,7 @@ impl Fleet {
                     if reserve == 0 && !loads.is_empty() && (made == 0 || made < short) {
                         for &id in component {
                             let v = &mut self.state.vehicles[id as usize - 1];
-                            darkened |= v.lights_on;
+                            darkened |= v.shines();
                             v.lights_on = false;
                             systems.dark(v);
                             if !v.cooling_parts.is_empty() {
@@ -483,7 +483,7 @@ impl Fleet {
                         return true;
                     }
                     let v = &mut pool.vehicles[*id as usize - 1];
-                    darkened |= v.lights_on;
+                    darkened |= v.shines();
                     v.lights_on = false;
                     systems.dark(v);
                     if !v.cooling_parts.is_empty() {

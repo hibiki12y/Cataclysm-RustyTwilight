@@ -20,6 +20,28 @@ impl Vehicle {
                 })
         })
     }
+    /// A floor or doorway on which somebody stands who has no seat: the mount
+    /// can be boarded, has no seat and nothing on it blocks.
+    pub(in crate::world) fn native_floor(&self, data: &VehicleCatalog, at: Point) -> bool {
+        let Some(offset) = self.mount_at(at) else {
+            return false;
+        };
+        let has = |flag| {
+            self.parts.iter().any(|p| {
+                p.offset == offset
+                    && data
+                        .parts()
+                        .get(&p.part)
+                        .is_some_and(|d| d.flags.contains(flag))
+            })
+        };
+        self.parts
+            .iter()
+            .all(|p| data.parts().contains_key(&p.part))
+            && has("BOARDABLE")
+            && !has("SEAT")
+            && self.tread(data, offset).is_some()
+    }
     pub(in crate::world) fn native_controls(&self, data: &VehicleCatalog, at: Point) -> bool {
         self.seat(data) == Some(at)
     }

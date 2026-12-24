@@ -1174,6 +1174,20 @@ impl View {
             }
             return format!("{text}{faded}{hit}");
         }
+        // BN tells the label on every step onto its mount.
+        if session.mode == Mode::Move
+            && !game.phase.finished()
+            && game.world.boarded_vehicle().is_none()
+            && matches!(game.last, Some((Outcome::Moved, _)))
+        {
+            if let Some(text) = game.world.vehicle_label(game.world.player()) {
+                let label = tr("여기 라벨", "Label here");
+                return fit_name(
+                    &format!("{label}: {text}"),
+                    usize::from(cols.saturating_sub(2)),
+                );
+            }
+        }
         if session.mode == Mode::Move
             && !game.phase.finished()
             && game.world.boarded_vehicle().is_some()
@@ -1834,7 +1848,12 @@ impl View {
                         Some(false) => '+',
                         None => 'V',
                     };
-                    row.push_str(&self.paint(WATER, symbol));
+                    let color = match game.world.vehicle_stain(pos) {
+                        0 => WATER,
+                        stain if stain > crt_core::vehicles::SOAKED => DANGER,
+                        _ => PINK,
+                    };
+                    row.push_str(&self.paint(color, symbol));
                 } else if body {
                     row.push_str(&self.paint(PINK, '%'));
                 } else if let Some(exit) = exit {

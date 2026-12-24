@@ -138,7 +138,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Local missions use CRT item, skill, time and kill checks. Some BN scripts, including map changes, traits and animal rewards, are unavailable.", "현지 의뢰는 CRT의 물품, 기술, 시간과 처치 판정을 씁니다. 지도 변경, 특성과 동물 보상을 비롯한 일부 BN 스크립트는 쓸 수 없습니다."),
     // Vehicles
     ("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.", "저장된 차량의 소유자를 표시합니다. 절도와 세력의 불이익은 계산하지 않습니다."),
-    ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
+    ("Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 운전자가 없는 차량은 주차합니다."),
+    ("This vehicle device starts switched off: {}.", "이 차량 장치는 꺼진 채 시작합니다: {}."),
+    ("A vehicle label without a part was omitted.", "부품이 없는 칸의 차량 라벨은 제외했습니다."),
     ("Vehicle cables to the stationary grid are inactive.", "고정 전력망에 이은 차량 케이블은 작동하지 않습니다."),
     ("Portals and links to other grids are kept as records only. They do not work.", "포털과 원격 전력망 연결은 기록으로만 보관합니다. 작동하지 않습니다."),
     ("A grid connector without its saved vehicle was left disconnected.", "저장된 차량을 찾지 못한 전력망 연결기는 끊긴 채로 두었습니다."),
@@ -158,6 +160,7 @@ const WARNINGS: &[(&str, &str)] = &[
 
 /// Warnings of earlier releases, which their saves still show.
 const RETIRED: &[(&str, &str)] = &[
+    ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
     ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
     (
         "Health was limited to the CRT integer range.",

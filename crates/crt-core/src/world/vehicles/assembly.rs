@@ -187,7 +187,7 @@ impl World<'_> {
                 && !v.locked()
                 && !v.engine_on
                 && v.speed == 0
-                && !v.lights_on
+                && !v.shines()
                 && v.cooling_parts.is_empty(),
             "park and leave the vehicle before folding"
         );

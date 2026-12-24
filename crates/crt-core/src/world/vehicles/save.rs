@@ -20,6 +20,19 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        // BN can save a switched-on lamp on an empty battery. It goes out at
+        // once, as on the next turn of BN.
+        let systems = self.systems();
+        let supplied: Vec<bool> = state
+            .vehicles
+            .iter()
+            .map(|v| self.vehicle_supplied(&state, v))
+            .collect();
+        for (v, supplied) in state.vehicles.iter_mut().zip(supplied) {
+            if !supplied {
+                systems.dark(v);
+            }
+        }
         if let Some(record) = boarding {
             self.seat_native_passengers(&mut state, record)?;
         }
@@ -347,7 +360,7 @@ impl World<'_> {
             saved
                 .vehicles
                 .iter()
-                .all(|v| !v.lights_on || self.vehicle_supplied(saved, v)),
+                .all(|v| !(v.lights_on || v.lamps_on_battery()) || self.vehicle_supplied(saved, v)),
             "unpowered vehicle lights"
         );
         ensure!(
