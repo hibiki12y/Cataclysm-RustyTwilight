@@ -40,9 +40,7 @@ fn stored(w: &World<'_>, tile: (i32, i32, i32)) -> Vec<(String, u64)> {
 }
 
 fn amounts(rows: &[(&str, u64)]) -> Vec<(String, u64)> {
-    rows.iter()
-        .map(|&(id, ml)| (id.to_owned(), ml))
-        .collect()
+    rows.iter().map(|&(id, ml)| (id.to_owned(), ml)).collect()
 }
 
 /// What: each liquid and millilitre of the record, mixed liquids too, and
@@ -59,7 +57,8 @@ fn native_fluid_grid_is_one_store_for_its_tiles() {
     assert_eq!(stored(&w, HERE_TILE), all);
     assert_eq!(w.fluid_storage_stats_at(HERE_TILE).capacity_ml, 600_000);
     assert_eq!(
-        w.fluid_drain_liquid_charges(HERE_TILE, "water", 12).unwrap(),
+        w.fluid_drain_liquid_charges(HERE_TILE, "water", 12)
+            .unwrap(),
         12
     );
     assert_eq!(
@@ -79,14 +78,21 @@ fn native_fluid_grid_resumes_after_use() {
         .unwrap();
     let value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let mut next = layered(&save);
-    next.restore_snapshot(&serde_json::from_value(value.clone()).unwrap(), |_| {
-        unreachable!()
-    })
+    next.restore_snapshot(
+        &serde_json::from_value(value.clone()).unwrap(),
+        |_| unreachable!(),
+    )
     .unwrap();
     assert_eq!(stored(&next, HERE_TILE), stored(&w, HERE_TILE));
-    assert_eq!(serde_json::to_value(next.snapshot().unwrap()).unwrap(), value);
+    assert_eq!(
+        serde_json::to_value(next.snapshot().unwrap()).unwrap(),
+        value
+    );
     let resumed: BnSave = serde_json::from_value(serde_json::to_value(&save).unwrap()).unwrap();
-    assert_eq!(stored(&layered(&resumed), HERE_TILE), stored(&layered(&save), HERE_TILE));
+    assert_eq!(
+        stored(&layered(&resumed), HERE_TILE),
+        stored(&layered(&save), HERE_TILE)
+    );
 }
 
 /// What: a record above the capacity is cut as BN cuts it, water first. Why:
@@ -94,8 +100,12 @@ fn native_fluid_grid_resumes_after_use() {
 /// some water in 600 L of tanks, with the order measured in BN.
 #[test]
 fn native_fluid_record_above_capacity_is_cut_as_bn_does() {
-    let liquids = json!([["water", 10000], ["water_clean", 2000], ["diesel", 900000],
-        ["gasoline", 100500]]);
+    let liquids = json!([
+        ["water", 10000],
+        ["water_clean", 2000],
+        ["diesel", 900000],
+        ["gasoline", 100500]
+    ]);
     let save = grid_files(liquids).load().unwrap();
     let w = layered(&save);
     assert_eq!(
@@ -109,8 +119,10 @@ fn native_fluid_record_above_capacity_is_cut_as_bn_does() {
 /// a tile outside the overmap and two records of one tile.
 #[test]
 fn native_fluid_records_that_bn_cannot_write_are_refused() {
-    let record = |pos: Value, capacity: Value, ml: Value| json!({"pos": pos,
-        "capacity_ml": capacity, "liquids": [["water", ml]]});
+    let record = |pos: Value, capacity: Value, ml: Value| {
+        json!({"pos": pos,
+        "capacity_ml": capacity, "liquids": [["water", ml]]})
+    };
     let good = record(json!([178, 179, 0]), json!(0), json!(1));
     for rows in [
         json!([record(json!([178, 179, 0]), json!(-1), json!(1))]),
