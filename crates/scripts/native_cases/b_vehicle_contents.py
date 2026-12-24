@@ -1,7 +1,7 @@
 """Native capture scenario for b-vehicle-contents (turret ammo and reactor fuel)."""
 
 GFX = True
-STAGES = ["loaded"]
+STAGES = ("loaded",)
 
 
 def verify(stage):

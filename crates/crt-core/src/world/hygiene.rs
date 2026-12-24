@@ -707,6 +707,7 @@ mod tests {
                 marks: Default::default(),
             }),
             systems: Default::default(),
+            contents: Vec::new(),
         };
         assert_eq!(drain_tank_part(&mut tank, 24), 24);
         assert_eq!(tank.charges, 0);
