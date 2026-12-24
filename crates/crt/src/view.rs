@@ -36,7 +36,6 @@ mod natural;
 mod needs;
 pub(crate) mod notices;
 pub(crate) mod panels;
-mod pickup_rules;
 mod powers;
 mod preview;
 pub(crate) mod question;

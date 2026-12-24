@@ -32,6 +32,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &extraction::PANEL,
     &diary::PANEL,
     &crate::safe_mode::PANEL,
+    &pickup_rules::PANEL,
     &layers::PANEL,
     &minirose::PANEL,
 ];

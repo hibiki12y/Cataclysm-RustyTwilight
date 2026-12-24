@@ -12,6 +12,8 @@ mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
 mod dormant;
+#[cfg(test)]
+pub(crate) mod gear_testing;
 pub(crate) mod extraction;
 mod homestead;
 pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
