@@ -1,0 +1,277 @@
+//! Two or three floors over the same ground: a ledge, a gap and a rope.
+use crate::{
+    work::{Order, Target, WorkEnd, Worker},
+    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+};
+use serde_json::json;
+use std::{path::Path, sync::OnceLock};
+
+const GROUND: &str = "frontier/1/0";
+const UPPER: &str = "level/1/0/1";
+const TOP: &str = "level/1/0/2";
+const HERE: Point = Point { x: 1, y: 1 };
+const EDGE: Point = Point { x: 2, y: 1 };
+const BEYOND: Point = Point { x: 3, y: 1 };
+const FLAT: [&str; 3] = [".....", ".....", "....."];
+const HOLE: [&str; 3] = [".....", "..a..", "....."];
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    })
+}
+
+fn floor(rows: [&str; 3], z: i8) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows, "fill_ter": "t_floor",
+        "terrain": {"a": "t_open_air", "w": "t_wall"},
+        "furniture": {"b": "f_sandbag_half"},
+    }))
+    .unwrap();
+    let mut map = spec.build(data()).unwrap();
+    map.set_elevation(z);
+    World::new(map, HERE).unwrap()
+}
+
+/// The survivor stands at `HERE` on the last floor of the list. Every floor
+/// below it has been visited.
+fn tower(wave: Wave, floors: &[[&str; 3]], survivor: Survivor) -> World<'static> {
+    let mut w = start(wave, survivor);
+    for (z, (rows, id)) in floors.iter().zip([GROUND, UPPER, TOP]).enumerate() {
+        w.enter_zone(id, Some(floor(*rows, z as i8))).unwrap();
+    }
+    w
+}
+
+fn start(wave: Wave, survivor: Survivor) -> World<'static> {
+    let mut w = floor(FLAT, 0);
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(survivor).unwrap();
+    w.seed_combat(7);
+    w.enable_injuries().unwrap();
+    w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    w
+}
+
+fn survivor() -> Survivor {
+    Survivor::new(data())
+}
+
+fn give(w: &mut World<'static>, id: &str) -> u64 {
+    let kind = data().item_kind(id).unwrap();
+    w.give_starting_item(kind).unwrap()
+}
+
+fn order(at: Point, pick: &str) -> Order {
+    Order {
+        worker: Worker::Survivor,
+        target: Target::Square(at),
+        pick: pick.into(),
+        tool: None,
+        answer: Default::default(),
+    }
+}
+
+fn run(w: &mut World<'static>, job: &str, at: Point, pick: &str) {
+    let report = w.start_work(job, order(at, pick), 100_000).unwrap();
+    assert_eq!(report.end, WorkEnd::Finished, "{job}: {report:?}");
+}
+
+/// The reason or the note of one menu line.
+fn line(w: &World<'_>, job: &str, at: Point, pick: &str) -> Option<Result<String, String>> {
+    w.work_offers(Worker::Survivor, &Target::Square(at))
+        .into_iter()
+        .find(|offer| offer.job.id == job && offer.order.pick == pick)
+        .map(|offer| match offer.plan {
+            Ok(plan) => Ok(plan.note.map_or_else(String::new, |w| w.en)),
+            Err(why) => Err(why.en),
+        })
+}
+
+fn health(w: &World<'_>) -> u32 {
+    let injuries = w.injuries().unwrap();
+    crate::BodyPart::MAIN
+        .iter()
+        .map(|&p| u32::from(injuries.part(p).hp))
+        .sum()
+}
+
+fn restored(w: &World<'static>, floors: &[[&str; 3]]) -> World<'static> {
+    let snapshot = w.snapshot().unwrap();
+    let mut fresh = start(Wave::CURRENT, survivor());
+    fresh
+        .restore_snapshot(&snapshot, |id| {
+            let z = [GROUND, UPPER, TOP].iter().position(|&zone| zone == id);
+            Ok(z.map_or_else(|| floor(FLAT, 0), |z| floor(floors[z], z as i8)))
+        })
+        .unwrap();
+    fresh
+}
+
+/// What: a one square gap is crossed, a weak or spent survivor is refused and
+/// a load costs more stamina. Why: BN `jump_over_tile` ties the leap to
+/// strength and carried weight. How: an open square between two floor squares.
+#[test]
+fn a_leap_crosses_a_gap_by_strength_and_load() {
+    let floors = [FLAT, HOLE];
+    let mut w = tower(Wave::CURRENT, &floors, survivor());
+    let light = w.leap_stamina();
+    let before = w.survivor().unwrap().stamina;
+    run(&mut w, "leap", EDGE, "");
+    assert_eq!((w.player(), w.active_zone()), (BEYOND, UPPER));
+    assert!(w.survivor().unwrap().stamina < before);
+
+    let mut loaded = tower(Wave::CURRENT, &floors, survivor());
+    give(&mut loaded, "anvil");
+    assert!(loaded.leap_stamina() > light);
+
+    let weak = Survivor {
+        strength: 3,
+        ..survivor()
+    };
+    let weak = tower(Wave::CURRENT, &floors, weak);
+    let why = line(&weak, "leap", EDGE, "").unwrap().unwrap_err();
+    assert!(why.contains("too weak"), "{why}");
+}
+
+/// What: a leap over a low obstacle can end on the ground, hurt. Why: BN rolls
+/// a stumble over furniture. How: try at successive moments until the dice of
+/// the job trip the survivor.
+#[test]
+fn a_leap_over_furniture_can_trip() {
+    let floors = [FLAT, [".....", "..b..", "....."]];
+    let clumsy = Survivor {
+        dexterity: 2,
+        ..survivor()
+    };
+    let mut w = tower(Wave::CURRENT, &floors, clumsy);
+    let full = health(&w);
+    let tripped = (0..40).any(|_| {
+        let mut next = w.clone();
+        run(&mut next, "leap", EDGE, "");
+        let hurt = health(&next) < full;
+        w.apply(crate::Action::Wait);
+        hurt
+    });
+    assert!(tripped);
+}
+
+/// What: a leap onto open air falls to the floor below. Why: BN allows it
+/// after a warning. How: two open squares in a row.
+#[test]
+fn a_leap_onto_air_falls() {
+    let floors = [FLAT, [".....", "..aa.", "....."]];
+    let mut w = tower(Wave::CURRENT, &floors, survivor());
+    let note = line(&w, "leap", EDGE, "").unwrap().unwrap();
+    assert!(note.contains("fall"), "{note}");
+    let at = w.elapsed_moves();
+    run(&mut w, "leap", EDGE, "");
+    assert_eq!((w.player(), w.active_zone()), (BEYOND, GROUND));
+    assert!(w.elapsed_moves() > at);
+}
+
+/// What: the menu says before the climb whether there is a way back, and the
+/// fall hurts as BN's. Why: BN asks before a one way drop. How: the same ledge
+/// over open ground, over walls and two storeys high.
+#[test]
+fn a_climb_down_warns_and_falls_by_the_height() {
+    let open = tower(Wave::CURRENT, &[FLAT, HOLE], survivor());
+    let note = line(&open, "climb_down", EDGE, "").unwrap().unwrap();
+    assert!(note.contains("probably won't"), "{note}");
+
+    let walled = [[".www.", ".....", ".www."], HOLE];
+    let mut w = tower(Wave::CURRENT, &walled, survivor());
+    let note = line(&w, "climb_down", EDGE, "").unwrap().unwrap();
+    assert!(!note.contains("probably"), "{note}");
+    let full = health(&w);
+    run(&mut w, "climb_down", EDGE, "");
+    assert_eq!((w.player(), w.active_zone()), (EDGE, GROUND));
+    assert_eq!(health(&w), full, "a climbable face breaks no bones");
+
+    let high = [FLAT, HOLE, HOLE];
+    let mut w = tower(Wave::CURRENT, &high, survivor());
+    let note = line(&w, "climb_down", EDGE, "").unwrap().unwrap();
+    assert!(note.contains("2 stories"), "{note}");
+    let full = health(&w);
+    run(&mut w, "climb_down", EDGE, "");
+    assert_eq!(w.active_zone(), GROUND);
+    assert!(health(&w) < full);
+}
+
+/// What: a grappling hook is hung on the way down, carries the survivor up
+/// again, also after a save, and is pulled up from above. Why: the hung rope
+/// is furniture of the lower floor. How: down, save, restore, up, pull.
+#[test]
+fn a_hook_hangs_carries_up_and_is_pulled_back() {
+    let floors = [FLAT, HOLE];
+    let mut w = tower(Wave::CURRENT, &floors, survivor());
+    give(&mut w, "grapnel");
+    let hooks = |w: &World<'_>| {
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "grapnel")
+            .count()
+    };
+    let full = health(&w);
+    run(&mut w, "climb_down", EDGE, "grapnel");
+    assert_eq!(health(&w), full);
+    assert_eq!(hooks(&w), 0);
+    let hung = |w: &World<'_>| {
+        let cell = w.zone_map(GROUND).unwrap().at(EDGE).unwrap();
+        cell.furniture.map(|f| f.id.clone())
+    };
+    assert_eq!(hung(&w).as_deref(), Some("f_rope_up"));
+
+    let mut w = restored(&w, &floors);
+    assert_eq!(hung(&w).as_deref(), Some("f_rope_up"));
+    run(&mut w, "climb_up", HERE, "");
+    assert_eq!((w.player(), w.active_zone()), (HERE, UPPER));
+
+    run(&mut w, "pull_up_rope", EDGE, "");
+    assert_eq!(hung(&w), None);
+    assert_eq!(hooks(&w), 1);
+    assert_eq!(hung(&restored(&w, &floors)), None);
+}
+
+/// What: a long rope stays as terrain. Why: BN leaves `t_rope_up`. How: climb
+/// down with it and read the landing.
+#[test]
+fn a_long_rope_stays_behind() {
+    let mut w = tower(Wave::CURRENT, &[FLAT, HOLE], survivor());
+    give(&mut w, "rope_30");
+    run(&mut w, "climb_down", EDGE, "rope_30");
+    assert_eq!(w.map().at(EDGE).unwrap().terrain.id, "t_rope_up");
+    assert!(w.instances().all(|it| w.item_id(it.kind) != "rope_30"));
+}
+
+/// What: an unknown floor below is refused with its reason and costs nothing.
+/// Why: a rule must not invent a floor. How: an upper floor alone.
+#[test]
+fn an_unseen_floor_below_is_refused_with_a_reason() {
+    let mut w = floor(FLAT, 0);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(survivor()).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enter_zone(UPPER, Some(floor(HOLE, 1))).unwrap();
+    let why = line(&w, "climb_down", EDGE, "").unwrap().unwrap_err();
+    assert!(why.contains("never seen"), "{why}");
+    let before = w.snapshot().unwrap();
+    assert!(w.start_work("climb_down", order(EDGE, ""), 1000).is_err());
+    assert_eq!(
+        serde_json::to_value(w.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(before).unwrap()
+    );
+}
+
+/// What: an older campaign has none of these jobs. Why: released saves replay
+/// unchanged. How: the same tower in wave 0.209.0.
+#[test]
+fn an_older_campaign_has_no_ledge_jobs() {
+    let old = Wave::of_release("0.209.0").unwrap();
+    let mut w = tower(old, &[FLAT, HOLE], survivor());
+    for job in ["leap", "climb_down"] {
+        assert!(line(&w, job, EDGE, "").is_none(), "{job}");
+        assert!(w.start_work(job, order(EDGE, ""), 1000).is_err(), "{job}");
+    }
+}

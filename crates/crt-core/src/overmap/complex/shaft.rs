@@ -125,8 +125,10 @@ impl<'a> Building<'a> {
         let mut next = w.clone();
         // BN stops the haul on the open ledge, so the items stay above.
         let hauled = next.abandon_haul();
+        let climbable = next.in_wave(crate::world::gates::W_LEDGES)
+            && next.climbing_moves(&coord.zone_id(), at).is_some();
         next.enter_zone_at(&coord.zone_id(), None, at)?;
-        next.land_from_ledge(height)?;
+        next.climb_off_ledge(height, climbable)?;
         if hauled {
             next.tell_haul_stopped();
         }
