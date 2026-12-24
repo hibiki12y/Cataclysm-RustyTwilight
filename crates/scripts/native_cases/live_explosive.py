@@ -80,6 +80,19 @@ def zombie_health(report):
     )
 
 
+def dealt(attack):
+    return sum(unit["dealt"] for unit in attack["damage"])
+
+
+def pressure(report):
+    """What the blast itself took from each creature."""
+    return sorted(
+        dealt(a)
+        for a in report["combat_report"]["attacks"]
+        if a.get("source") == "blast" and a["defender"] != "player"
+    )
+
+
 def continue_explosives(play, initial, say):
     """Burn each imported fuse down without BN and compare it with BN's blast."""
     for stage, keys, end in (
@@ -117,9 +130,16 @@ def continue_explosives(play, initial, say):
             and "dynamite_act" not in after["inventory"]
             and not crt_ground(after)
             # BN's capture holds the zombies still; here they stumble until the
-            # blast, so only the wounds are compared.
-            and sorted(m["hp"] for m in after["monsters"])
-            == sorted(m["hp"] for m in native["monsters"]),
+            # blast, so only its wounds are compared. A nearer zombie is also
+            # thrown against something, which costs it more.
+            and pressure(after)
+            == sorted(80 - m["hp"] for m in native["monsters"] if m["hp"] < 80)
+            and sum(80 - m["hp"] for m in after["monsters"])
+            == sum(
+                dealt(a)
+                for a in after["combat_report"]["attacks"]
+                if a["defender"] != "player"
+            ),
             f"{stage} blast differs from BN or changes across a save",
         )
         rest = play("rest", ["--load", "after"], "...")

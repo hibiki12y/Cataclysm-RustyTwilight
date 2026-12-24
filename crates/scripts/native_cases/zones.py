@@ -7,7 +7,7 @@ from native_shared.common import check
 # The zones that each save has switched off, from the full list to the last one.
 OFF = {
     "zoned": (),
-    "second": ("Fruit", "Woodpile", "Morgue", "Cooler"),
+    "second": ("Fruit", "Woodpile", "Morgue", "Cooler", "Cart"),
     "third": ("Bar", "Planks", "Shed", "Rocks"),
     "food": ("Cellar",),
     "dump": ("Kitchen",),
@@ -46,7 +46,7 @@ def options(row):
 
 
 def bn_zones(world):
-    """The zones that BN keeps beside the save, without the one on the cart."""
+    """The zones that BN keeps beside the save. The cart keeps its own zone."""
     files = list(world.glob("*.zones.json"))
     if not files:
         return []
@@ -56,29 +56,31 @@ def bn_zones(world):
         not any(row["is_vehicle"] or row["invert"] or row["dimension"] for row in rows),
         "a kind of BN zone that this scenario does not compare",
     )
-    return [
-        {
-            "name": row["name"],
-            "kind": row["type"],
-            **{key: row[key] for key in ("faction", "enabled", "start", "end")},
-            **options(row),
-        }
-        for row in rows
-    ]
+    return [as_crt(row) for row in rows]
+
+
+def as_crt(row):
+    return {
+        "name": row["name"],
+        "kind": row["type"],
+        **{key: row[key] for key in ("faction", "enabled", "start", "end")},
+        **options(row),
+    }
 
 
 def verify(stage):
-    actual, expected = zones(stage.slot), bn_zones(stage.world)
-    check(actual == expected, f"{stage.name} zones: {actual}, BN {expected}")
-    count = {"empty": 0, "edited": 13, "straight": 15, "turned": 15}
-    check(len(actual) == count.get(stage.name, 14), f"{stage.name} number of zones")
-    # BN keeps the zone of the cart in the vehicle, and CRT does not import it yet.
-    carts = [
-        (row["zone"]["name"], row["zone"]["enabled"])
+    # BN keeps the zone of the cart in the vehicle. CRT lists it after the others.
+    carried = [
+        as_crt(row["zone"])
         for cell in stage.cells
         for vehicle in cell["vehicles"]
         for row in vehicle["zones"]
     ]
+    actual, expected = zones(stage.slot), bn_zones(stage.world) + carried
+    check(actual == expected, f"{stage.name} zones: {actual}, BN {expected}")
+    count = {"empty": 0, "edited": 13, "straight": 15, "turned": 15}
+    check(len(actual) == count.get(stage.name, 15), f"{stage.name} number of zones")
+    carts = [(row["name"], row["enabled"]) for row in carried]
     gone = stage.name in ("empty", "edited", "straight", "turned")
     check(
         carts == ([] if gone else [("Cart", stage.name == "zoned")]),
@@ -114,6 +116,7 @@ def resume(run):
             ("Rocks", "u"),
             ("Morgue", f"@{x + 2}.{y - 3}-{x + 3}.{y - 3}"),
             ("Dump", "x"),
+            ("Cart", "x"),
         )
     )
     actual, expected = change("zoned", keys, "changed"), zones(run.folder / "edited")

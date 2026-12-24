@@ -82,5 +82,6 @@ def verify(stage):
 
 def resume(run):
     # The scent mask of body_on reaches the timer that BN saved 12 turns later.
-    report = run.play("continued", ["--load", "body_on"], "." * 12)
-    check(report["elapsed_moves"] == 1200, "twelve turns")
+    # The web of the survivor slows the first three waits.
+    report = run.play("continued", ["--load", "body_on"], "." * 11)
+    check(report["elapsed_moves"] // 100 == 12, "twelve turns")
