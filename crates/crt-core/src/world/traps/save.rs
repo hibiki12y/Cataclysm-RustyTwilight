@@ -226,9 +226,19 @@ impl World<'_> {
                         && e.id == "tr_sprinkler"
                         && (1..=50).contains(&charges)
                 }
+                // The flood removes the trap that started it.
+                Some(Flooding) => {
+                    trap.action == "temple_flood"
+                        && e.monster.is_none()
+                        && area.removed.binary_search(&key).is_ok()
+                }
+                Some(RockShift) => trap.action == "temple_toggle" && e.monster.is_none(),
                 None => {
                     !fired
-                        || !matches!(trap.action.as_str(), "telepad" | "lua")
+                        || !matches!(
+                            trap.action.as_str(),
+                            "telepad" | "lua" | "temple_flood" | "temple_toggle"
+                        )
                         || e.outcome == TrapOutcome::Misfire && trap.action == "lua"
                 }
             };
@@ -248,7 +258,7 @@ impl World<'_> {
                             .at(e.position)
                             .and_then(|cell| cell.terrain.trap.as_deref())
                             == Some(&e.id))
-                    && !trap.always_invisible
+                    && (!trap.always_invisible || e.effect == Some(RockShift))
                     && (if e.outcome == TrapOutcome::Disarmed {
                         (self.trap_removable(trap) || taken_down)
                             && area.removed.binary_search(&key).is_ok()

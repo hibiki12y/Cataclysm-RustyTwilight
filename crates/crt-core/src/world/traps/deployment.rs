@@ -281,7 +281,8 @@ impl<'a> World<'a> {
         for at in touched {
             if let Some(other) = area.active(&self.map, at) {
                 ensure!(
-                    self.trap_active(other) && !other.always_invisible,
+                    self.trap_active(other)
+                        && (!other.always_invisible || super::temple::from_temple(other)),
                     "cannot place trap here"
                 );
                 next.trigger_trap(at, other, None, false, self.elapsed_moves);

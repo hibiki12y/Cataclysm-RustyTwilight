@@ -431,6 +431,14 @@ impl<'a> World<'a> {
         self.refresh_senses();
     }
 
+    /// Change many tiles of the active floor and look around once.
+    pub(super) fn edit_sites(&mut self, cells: impl IntoIterator<Item = (Point, Cell<'a>)>) {
+        for (p, cell) in cells {
+            self.set_site_tile(p, cell);
+        }
+        self.refresh_senses();
+    }
+
     /// Edit only the map to which a smart remote was bound. Parked maps
     /// may be shared with previews and snapshots, so copy before editing.
     #[cfg(feature = "lua")]

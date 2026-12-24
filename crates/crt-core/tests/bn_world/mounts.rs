@@ -594,6 +594,49 @@ mod push;
 #[path = "mounts/companions.rs"]
 mod companions;
 
+/// BN sets the temple traps off for the survivor on foot only. The same trap
+/// is stepped on once on foot, so that the mounted case cannot pass because
+/// the rule is off, and then on the horse with and without mounted travel.
+#[test]
+fn a_rider_does_not_set_off_the_temple_traps() {
+    let temple_world = |id: &str, rides: bool, travel: bool| {
+        let mut raw = rider();
+        if !rides {
+            raw["active_monsters"] = json!([]);
+        }
+        let files = Files::new();
+        fs::remove_file(files.0.join("master.gsav")).unwrap();
+        fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+        // The survivor is at 5,5; a rider first moves onto the horse at 6,5.
+        files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+            "terrain":[["t_floor",144]],"traps":[[if rides { 7 } else { 6 },5,id]]}]));
+        files.write("test.sav", raw);
+        let save = files.load().unwrap();
+        let mut w = mounted_world(&save, rides);
+        if travel {
+            w.enable_animal_care().unwrap();
+            w.enable_mounted_travel().unwrap();
+        }
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_settlement(save.calendar()).unwrap();
+        w.enable_traps(8).unwrap();
+        w
+    };
+    for id in ["tr_temple_flood", "tr_temple_toggle"] {
+        let mut walker = temple_world(id, false, false);
+        assert_eq!(walker.apply(Action::Step(East)), Outcome::Moved);
+        assert!(walker.trap_event().unwrap().effect.is_some(), "{id}");
+        for travel in [false, true] {
+            let mut w = temple_world(id, true, travel);
+            w.mount_animal(East).unwrap();
+            assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+            assert!(w.is_riding());
+            assert!(w.trap_event().map_or(true, |e| e.effect.is_none()), "{id}");
+            assert!(w.timed_events().is_empty());
+        }
+    }
+}
+
 /// A rider cannot use a carrier. A saddled horse fits only the carrier of DinoMod. The save with the horse
 /// inside opens again, and the horse comes out with its saddle.
 #[test]

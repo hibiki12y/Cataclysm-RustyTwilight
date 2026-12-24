@@ -57,6 +57,8 @@ pub enum TrapEffect {
     Shock,
     NoPower,
     Spray { acid: bool, charges: u16 },
+    Flooding,
+    RockShift,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -553,7 +555,7 @@ impl<'a> World<'a> {
         let Some(trap) = self.trap_area().and_then(|area| area.active(&self.map, p)) else {
             return;
         };
-        if trap.benign || !self.trap_active(trap) {
+        if trap.benign || !self.trap_active(trap) || temple::from_temple(trap) && self.is_riding() {
             return;
         }
         let dex = self.survivor.map_or(8, |s| s.dexterity);
@@ -592,7 +594,7 @@ impl<'a> World<'a> {
         let Some(trap) = self.trap_area().and_then(|area| area.active(&self.map, p)) else {
             return;
         };
-        if !self.trap_active(trap) {
+        if !self.trap_active(trap) || temple::from_temple(trap) {
             return;
         }
         let def = actor

@@ -352,8 +352,7 @@ impl World<'_> {
             self.rust_inventory();
         }
         self.enter_water();
-        self.on_player_trap();
-        self.search_traps();
+        self.meet_traps();
     }
 
     /// Crossing a thin obstacle ends on the next free square so a survivor

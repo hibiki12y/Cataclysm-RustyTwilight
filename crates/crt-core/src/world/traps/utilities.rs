@@ -79,6 +79,7 @@ impl World<'_> {
     pub(super) fn trap_active(&self, t: &Trap) -> bool {
         effects::active(t)
             || self.strange_active(t)
+            || super::temple::from_temple(t) && self.temple_traps_enabled()
             || (t.action == "map_regen"
                 && self.settlement_enabled()
                 && self.map.shift.as_ref().is_some_and(|s| s.trap == t.id))
