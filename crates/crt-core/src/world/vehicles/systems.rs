@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::animals::ROW,
     super::turrets::ROW,
     super::generators::ROW,
     WRECK,
@@ -135,6 +136,13 @@ pub struct PartSystems {
     /// The gun of a turret that was used, and its chosen liquid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turret: Option<super::turrets::TurretState>,
+    /// The cargo item id holding a creature captured in this part.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) animal: Option<u64>,
     /// A door or curtain that stands open. Closed parts are left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,

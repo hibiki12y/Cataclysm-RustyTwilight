@@ -33,6 +33,8 @@ mod nested_use;
 mod settlement;
 #[path = "../vehicle_access.rs"]
 mod vehicle_access;
+#[path = "../vehicle_animals.rs"]
+mod vehicle_animals;
 #[path = "../vehicle_autopilot.rs"]
 mod vehicle_autopilot;
 #[path = "../vehicle_generators.rs"]

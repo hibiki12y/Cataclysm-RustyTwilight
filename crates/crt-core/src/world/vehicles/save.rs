@@ -350,6 +350,13 @@ impl World<'_> {
                     .all(|t| cargo.insert(t.gun) && self.items.cargo.contains_key(&t.gun)),
                 "invalid turret gun"
             );
+            ensure!(
+                v.parts
+                    .iter()
+                    .filter_map(|p| p.systems.animal)
+                    .all(|id| cargo.insert(id) && self.items.cargo.contains_key(&id)),
+                "invalid animal carrier"
+            );
         }
         ensure!(
             saved.vehicles.iter().filter(|v| v.is_remote()).count() <= 1,
