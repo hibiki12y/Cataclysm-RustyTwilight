@@ -517,6 +517,11 @@ impl World<'_> {
             }
             *self.vehicle_mut(id) = next;
         }
+        // BN `lockpick_activity_actor::finish`: a noisy attempt sets off a
+        // working alarm, whether or not the door opened.
+        if picked.loud {
+            self.set_off_alarm(id);
+        }
         self.advance_time(moves.max(1))?;
         Ok(DoorPickReport {
             unlocked: picked.open,
@@ -691,5 +696,49 @@ mod tests {
             "expected ~1/4 open, got {opened}/80"
         );
         assert!(locked_seen > 0, "expected closed eligible doors to lock");
+    }
+
+    /// Picking a car door rings the alarm in BN only when the attempt is
+    /// loud (`lock + 1d30 > pick roll`): some seeds ring, some do not.
+    #[test]
+    fn a_loud_pick_sets_off_the_car_alarm() {
+        let map = json!({"rows": vec![".".repeat(30); 30], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(catalog()).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.set_survivor(Survivor::new(catalog())).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_vehicles(catalog().vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        let id = w
+            .spawn_vehicle("car", Point { x: 12, y: 12 }, Direction::East, 50)
+            .unwrap();
+        let data = w.parts_data().clone();
+        let v = w.vehicle(id).unwrap();
+        let (door, at) = v
+            .parts
+            .iter()
+            .enumerate()
+            .find_map(|(i, p)| {
+                let def = &data.parts()[&p.part];
+                (def.flags.contains("OPENABLE") && !def.flags.contains("CURTAIN"))
+                    .then(|| (i, v.position(p.offset).unwrap()))
+            })
+            .unwrap();
+        w.vehicle_mut(id).parts[door].systems.set_locked(true);
+        w.player = Direction::ALL
+            .into_iter()
+            .filter_map(|d| at.neighbor(d))
+            .find(|&p| w.vehicle_at(p).is_none())
+            .unwrap();
+        let pick = catalog().item_kind("picklocks").unwrap();
+        let tool = w.give_starting_item(pick).unwrap();
+        let rang: Vec<bool> = (0..40)
+            .map(|seed| {
+                let mut tried = w.clone();
+                tried.pick_vehicle_door(at, Some(tool), seed).unwrap();
+                tried.vehicle(id).unwrap().alarm()
+            })
+            .collect();
+        assert!(rang.contains(&true) && rang.contains(&false), "{rang:?}");
     }
 }
