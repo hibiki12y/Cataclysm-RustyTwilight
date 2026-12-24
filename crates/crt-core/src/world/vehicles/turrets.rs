@@ -25,6 +25,9 @@ pub struct TurretState {
     /// The chosen liquid of a turret that draws from tanks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) liquid: Option<String>,
+    /// Whether automatic targeting is enabled for this turret.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) auto_fire: bool,
 }
 
 /// One turret part of one vehicle.
@@ -440,8 +443,11 @@ impl<'a> World<'a> {
     }
 
     fn set_turret_gun(&mut self, at: TurretRef, gun: u64) {
-        self.vehicle_mut(at.vehicle).parts[at.part].systems.turret =
-            Some(TurretState { gun, liquid: None });
+        self.vehicle_mut(at.vehicle).parts[at.part].systems.turret = Some(TurretState {
+            gun,
+            liquid: None,
+            auto_fire: false,
+        });
     }
 
     /// Put a carried gun into an unused turret, with whatever it holds.
@@ -677,6 +683,18 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 "wrong turret liquid"
             );
         }
+        ensure!(
+            !state.auto_fire || world.in_wave(gates::VEH_TURRET_AUTO),
+            "auto turret needs the rules of VEH_TURRET_AUTO"
+        );
+        let manual = vehicle
+            .parts
+            .iter()
+            .any(|p| p.offset == part.offset && data.parts()[&p.part].flags.contains("MANUAL"));
+        ensure!(
+            !state.auto_fire || !manual,
+            "manual turret cannot use automatic targeting"
+        );
     }
     Ok(())
 }
@@ -694,6 +712,7 @@ pub(super) const ROW: System = System {
     wave: gates::VEH_TURRET_MANUAL,
     reads: &["default_ammo"],
     check: Some(check),
+    pass: auto::pass,
     broken,
     ..System::NONE
 };
