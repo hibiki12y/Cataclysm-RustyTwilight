@@ -13,7 +13,7 @@ pub use bags::{
 };
 pub(super) use bags::{StashRules, StashSource};
 pub(super) use feeding::{BondChange, FeedingRules};
-pub use feeding::{PetBond, PetFeeding, PetFeedingOutcome};
+pub use feeding::{PetBond, PetFeeding, PetFeedingOutcome, ResidentFeedingOutcome};
 mod leash;
 mod orders;
 mod play;

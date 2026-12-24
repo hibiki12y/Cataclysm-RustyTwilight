@@ -1,7 +1,20 @@
 //! Nearby allies can intercept a threat. Only companions follow the
 //! survivor or use a leash. The temporary side has no owner.
-use super::{Monster, World, MOVES_PER_TURN};
-use crate::{Distance, MonsterAttitude, Point};
+use super::{gates, Monster, World, MOVES_PER_TURN};
+use crate::{random::Random, Distance, FieldKind, MonsterAttitude, Point};
+
+/// Hazards that an idle wandering pet will not walk into on its own.
+const DANGEROUS_FIELDS: &[FieldKind] = &[
+    FieldKind::Fire,
+    FieldKind::Smoke,
+    FieldKind::ToxicGas,
+    FieldKind::NuclearGas,
+    FieldKind::Acid,
+    FieldKind::Electricity,
+    FieldKind::TearGas,
+    FieldKind::FlameBurst,
+    FieldKind::AcidWater,
+];
 
 impl Monster<'_> {
     /// A turret can shoot before this check, but cannot walk towards a
@@ -123,7 +136,194 @@ impl World<'_> {
             }
         }
         self.zombies[index].last_seen = None;
+        if self.in_wave(gates::PET_HABITS) && !temporary {
+            let ally = &self.zombies[index];
+            if ally.leash_pet()
+                && !ally.is_docile()
+                && !ally.leash_state().tied
+                && self.wander_pet(index, now)
+            {
+                return true;
+            }
+        }
         self.zombies[index].credit = 0;
         false
+    }
+
+    fn has_dangerous_field(&self, at: Point) -> bool {
+        DANGEROUS_FIELDS
+            .iter()
+            .any(|&kind| self.field_at(at, kind) > 0)
+    }
+
+    fn pet_wander_safe(&self, at: Point) -> bool {
+        let Some(cell) = self.map.at(at) else {
+            return false;
+        };
+        cell.move_cost().is_some()
+            && !cell.terrain.flags.contains("DEEP_WATER")
+            && at != self.player
+            && self.npc_at(at).is_none()
+            && !self.zombies.iter().any(|m| m.hp > 0 && m.position == at)
+            && self.vehicle_at(at).is_none()
+            && self.traps_on(at).next().is_none()
+            && !self.has_dangerous_field(at)
+    }
+
+    /// Deterministic neighbor stroll for an idle, untied, non-docile tame pet.
+    fn wander_pet(&mut self, index: usize, now: u64) -> bool {
+        let at = self.zombies[index].position;
+        let slot = self.zombies[index].slot() as u64;
+        let mut candidates = Vec::with_capacity(8);
+        for dy in [-1_i32, 0, 1] {
+            for dx in [-1_i32, 0, 1] {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let (Some(x), Some(y)) = (
+                    i32::from(at.x)
+                        .checked_add(dx)
+                        .and_then(|v| u16::try_from(v).ok()),
+                    i32::from(at.y)
+                        .checked_add(dy)
+                        .and_then(|v| u16::try_from(v).ok()),
+                ) else {
+                    continue;
+                };
+                let next = Point { x, y };
+                if self.pet_wander_safe(next) {
+                    candidates.push(next);
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return false;
+        }
+        let mut rng = Random(
+            self.combat.0 ^ now ^ slot.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x7065_745f_7761_6e64,
+        );
+        let next = candidates[rng.below(candidates.len() as u64) as usize];
+        let Some(cost) = self.map.step_cost(at, next, self.distance) else {
+            return false;
+        };
+        if !self.zombies[index].spend(cost.max(1)) {
+            return false;
+        }
+        self.arrive_monster(index, next, now);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Cell, Map, Wave};
+
+    fn yard(rows: &[&str]) -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let height = rows.len() as u16;
+        let width = rows[0].len() as u16;
+        let mut cells = Vec::with_capacity(usize::from(width * height));
+        for row in rows {
+            for ch in row.bytes() {
+                let ter = match ch {
+                    b'~' => "t_water_dp",
+                    _ => "t_dirt",
+                };
+                cells.push(Cell {
+                    terrain: data.terrain(ter).unwrap(),
+                    furniture: None,
+                });
+            }
+        }
+        let mut w = World::new(
+            Map::from_cells(data, width, height, cells),
+            Point { x: 0, y: 0 },
+        )
+        .unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w
+    }
+
+    fn spawn_tame_dog(w: &mut World<'static>, at: Point) -> usize {
+        w.spawn_monster(at, "mon_dog").unwrap();
+        let i = w.zombies.len() - 1;
+        w.zombies[i].accept_food(0);
+        i
+    }
+
+    /// Checks: an idle untied tame pet wanders to a neighboring safe tile,
+    /// while tied or docile pets stay put.
+    /// Why: matches `pet-habits` (`A08`) acceptance criteria.
+    #[test]
+    fn idle_pet_wanders_unless_tied_or_docile() {
+        let mut w = yard(&["...", "...", "..."]);
+        let start = Point { x: 1, y: 1 };
+        let i = spawn_tame_dog(&mut w, start);
+        w.zombies[i].credit = 1_000_000;
+        assert!(w.advance_ally(i, 100));
+        let after = w.zombies[i].position;
+        assert_ne!(after, start);
+        assert!(after.x.abs_diff(start.x) <= 1 && after.y.abs_diff(start.y) <= 1);
+
+        // Tied pet does not wander.
+        let mut tied = yard(&["...", "...", "..."]);
+        let i = spawn_tame_dog(&mut tied, start);
+        tied.zombies[i].timers.work_tie = true;
+        tied.zombies[i].credit = 1_000_000;
+        assert!(!tied.advance_ally(i, 100));
+        assert_eq!(tied.zombies[i].position, start);
+
+        // Docile/waiting pet does not wander.
+        let mut docile = yard(&["...", "...", "..."]);
+        let i = spawn_tame_dog(&mut docile, start);
+        docile.zombies[i].timers.docile = true;
+        docile.zombies[i].credit = 1_000_000;
+        assert!(!docile.advance_ally(i, 100));
+        assert_eq!(docile.zombies[i].position, start);
+
+        // Older wave before PET_HABITS does not wander.
+        let mut legacy = yard(&["...", "...", "..."]);
+        legacy.wave = Some(Wave::of_release("0.209.0").unwrap());
+        let i = spawn_tame_dog(&mut legacy, start);
+        legacy.zombies[i].credit = 1_000_000;
+        assert!(!legacy.advance_ally(i, 100));
+        assert_eq!(legacy.zombies[i].position, start);
+    }
+
+    /// Checks: wandering pets never step into deep water or dangerous fields.
+    /// Why: matches `pet-habits` (`A08`) danger-avoidance acceptance criteria.
+    #[test]
+    fn wandering_pet_avoids_deep_water_and_fire() {
+        let mut w = yard(&["~~~", "~.~", "~~~"]);
+        let start = Point { x: 1, y: 1 };
+        let i = spawn_tame_dog(&mut w, start);
+        w.zombies[i].credit = 1_000_000;
+        assert!(!w.advance_ally(i, 100));
+        assert_eq!(w.zombies[i].position, start);
+
+        // Surrounded by fire fields on land.
+        let mut fire = yard(&["...", "...", "..."]);
+        fire.set_survivor(crate::Survivor::new(crate::catalog::checkout::data()))
+            .unwrap();
+        fire.enable_injuries().unwrap();
+        fire.enable_combat().unwrap();
+        fire.enable_environment(Calendar::default(), 8).unwrap();
+        fire.enable_thermoregulation().unwrap();
+        fire.enable_hazard_fields().unwrap();
+        let i = spawn_tame_dog(&mut fire, start);
+        for y in 0..3 {
+            for x in 0..3 {
+                let p = Point { x, y };
+                if p != start {
+                    fire.add_field(p, FieldKind::Fire, 1).unwrap();
+                }
+            }
+        }
+        fire.zombies[i].credit = 1_000_000;
+        assert!(!fire.advance_ally(i, 100));
+        assert_eq!(fire.zombies[i].position, start);
     }
 }

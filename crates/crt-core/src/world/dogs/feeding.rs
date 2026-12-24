@@ -2,7 +2,7 @@
 //! serving only disappears when it is eaten, including by a dog thing.
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{
-    fingerprint::Fingerprint, random::Random, BodyPart, DamageType, DamageUnit, Direction,
+    fingerprint::Fingerprint, gates, random::Random, BodyPart, DamageType, DamageUnit, Direction,
     InjuryKind, ItemDefinition, ItemInstance, Outcome, Side,
 };
 use anyhow::{ensure, Context, Result};
@@ -40,6 +40,15 @@ pub struct PetBond {
     pub bond_level: u8,
     pub bonding_seconds: u64,
     pub bonded_character_id: Option<i32>,
+}
+
+/// Outcome of offering pet food to a resident (`iuse::petfood`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResidentFeedingOutcome {
+    Declined,
+    Tolerated,
+    Angered,
 }
 
 /// A dog thing can steal a serving without becoming a pet.
@@ -340,6 +349,52 @@ impl World<'_> {
         } else {
             Refused
         };
+        self.advance_clock(Outcome::Waited, MOVES_PER_TURN, elapsed, load);
+        Ok(outcome)
+    }
+
+    /// Offer carried pet food to an adjacent resident (`iuse::petfood`).
+    /// Without `confirm`, nothing is consumed and no time is spent.
+    /// Allies always tolerate it; other residents tolerate it 90% of the time
+    /// and become angry 10% of the time.
+    pub fn offer_resident_pet_food(
+        &mut self,
+        dir: Direction,
+        id: u64,
+        confirm: bool,
+    ) -> Result<ResidentFeedingOutcome> {
+        ensure!(
+            self.in_wave(gates::PET_HABITS) && self.hp > 0 && !self.is_riding(),
+            "resident pet feeding unavailable"
+        );
+        let _food = self
+            .instance(id)
+            .and_then(|it| self.offered_food(it))
+            .context("no carried pet food")?;
+        let at = self.player.neighbor(dir).context("no adjacent square")?;
+        let npc = self.npc_at(at).context("no resident there")?;
+        let resident_id = npc.id;
+        let ally = self.is_ally(npc);
+        if !confirm {
+            return Ok(ResidentFeedingOutcome::Declined);
+        }
+        let mut rng = Random(
+            self.combat.0
+                ^ self.elapsed_moves
+                ^ (u64::from(resident_id) << 16)
+                ^ 0x7065_745f_6e70_6321,
+        );
+        let outcome = if ally || rng.below(10) < 9 {
+            ResidentFeedingOutcome::Tolerated
+        } else {
+            self.anger(resident_id);
+            ResidentFeedingOutcome::Angered
+        };
+        self.consume_pet_food(id);
+        let load = self.load();
+        let elapsed = self.elapsed_cost(MOVES_PER_TURN);
+        self.clear_action_feedback();
+        self.reset_aim();
         self.advance_clock(Outcome::Waited, MOVES_PER_TURN, elapsed, load);
         Ok(outcome)
     }
