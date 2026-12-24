@@ -325,6 +325,8 @@ pub struct SiteRules {
 pub(crate) struct Plant {
     /// `None` for `f_null`.
     pub next: Option<String>,
+    /// `None` for `f_null` or omitted.
+    pub base: Option<String>,
     /// A growth or harvest multiplier other than 1.0, which CRT cannot play.
     pub scaled: bool,
 }
@@ -333,6 +335,10 @@ impl Plant {
     fn read(v: &Value) -> Self {
         Self {
             next: v["transform"]
+                .as_str()
+                .filter(|&id| id != "f_null")
+                .map(str::to_owned),
+            base: v["base"]
                 .as_str()
                 .filter(|&id| id != "f_null")
                 .map(str::to_owned),

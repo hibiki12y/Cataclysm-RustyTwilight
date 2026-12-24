@@ -459,6 +459,31 @@ impl World<'_> {
         Ok(out)
     }
 
+    /// Remove a planted crop and return its furniture to `plant_data.base`.
+    /// Leaves the crop record gone even when no base furniture remains.
+    pub(in crate::world) fn clear_crop(&mut self, p: Point) -> bool {
+        let Some(mut cell) = self.map.at(p) else {
+            return false;
+        };
+        let Some(furn) = cell.furniture.filter(|f| f.flags.contains("PLANT")) else {
+            return false;
+        };
+        let base = furn
+            .site
+            .plant
+            .as_ref()
+            .and_then(|pl| pl.base.as_deref())
+            .and_then(|id| self.map.catalog().furniture(id));
+        let i = index(&self.map, p);
+        let zone = self.zones.active.as_deref().unwrap_or("valley");
+        if let Some(site) = self.settlement.as_mut().and_then(|s| s.zones.get_mut(zone)) {
+            site.crops.remove(&i);
+        }
+        cell.furniture = base;
+        self.edit_site(p, cell);
+        true
+    }
+
     /// Give a square of an imported floor the record of its BN plant. The
     /// map already has the furniture of that moment.
     pub(in crate::world) fn plant_bn_crop(&mut self, plant: BnPlant<'_>) -> Result<()> {
