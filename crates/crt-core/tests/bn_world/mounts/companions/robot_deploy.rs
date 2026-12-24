@@ -795,3 +795,79 @@ fn record(saved: &mut Value) -> &mut Value {
     let zones = saved["lifecycle"]["zones"].as_object_mut().unwrap();
     &mut zones.values_mut().next().unwrap()["deployments"][0]["intelligence"]
 }
+
+/// A thrown robot item activates on the tile where it lands (surviving
+/// snapshot round-trip). When the landing tile and its neighbors are all
+/// blocked, the item remains untouched on the ground.
+#[test]
+fn thrown_robot_activates_on_landing_and_stays_when_blocked() {
+    let s = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot = ids(&w, "bot_haulerbot")[0];
+    let target = w.player();
+    let deployed = w.deploy_thrown_robot(bot, target).unwrap().unwrap();
+    // `throw_item` advances the clock after landing; mirror that here.
+    w.apply(Action::Wait);
+    assert!(w.instance(bot).is_none());
+    assert!(w
+        .monsters()
+        .iter()
+        .any(|m| m.position == deployed.position && m.deployed_robot()));
+    let mut resumed = reloading(&s);
+    resumed.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let snap: WorldSnapshot = serde_json::from_value(state(&w)).unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(resumed
+        .monsters()
+        .iter()
+        .any(|m| m.position == deployed.position && m.deployed_robot()));
+
+    // Surrounded by monsters on all 8 neighbors, the item stays intact.
+    let walled = yard(json!([{"typeid":"bot_haulerbot"}]), json!([]));
+    let mut w2 = reloading(&walled);
+    w2.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let bot2 = ids(&w2, "bot_haulerbot")[0];
+    let center = w2.player();
+    for d in crt_core::Direction::ALL {
+        w2.spawn_monster(center.neighbor(d).unwrap(), "mon_zombie")
+            .unwrap();
+    }
+    let res = w2.deploy_thrown_robot(bot2, center).unwrap();
+    assert_eq!(res, None);
+    assert!(w2.instance(bot2).is_some());
+}
+
+/// An artificial womb (`embryo`) carrying `place_monster_override` deploys
+/// the overridden creature even without `revert_to_itype`, persists across
+/// snapshot round-trip, and cannot be reverted back into an item.
+#[test]
+fn embryo_override_deploys_without_revert_to_itype() {
+    let s = yard(
+        json!([{"typeid":"embryo","item_vars":{"place_monster_override":"mon_zombie"}}]),
+        json!([]),
+    );
+    let mut w = reloading(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let id = ids(&w, "embryo")[0];
+    let preview = w.robot_deployment(id).unwrap();
+    assert_eq!(preview.monster, "mon_zombie");
+    let deployed = w.deploy_robot(id, Some(East)).unwrap().unwrap();
+    assert!(w.instance(id).is_none());
+    let mon = w
+        .monsters()
+        .iter()
+        .find(|m| m.position == deployed.position)
+        .expect("spawned override monster");
+    assert_eq!(mon.kind.id(), "mon_zombie");
+    assert!(!w.can_revert_robot(mon));
+
+    let mut resumed = reloading(&s);
+    resumed.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let snap: WorldSnapshot = serde_json::from_value(state(&w)).unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(resumed
+        .monsters()
+        .iter()
+        .any(|m| m.kind.id() == "mon_zombie" && m.deployed_robot()));
+}

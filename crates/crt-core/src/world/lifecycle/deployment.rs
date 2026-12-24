@@ -53,6 +53,22 @@ pub(in crate::world) struct RobotOrigin {
     source: u64,
 }
 
+/// How a robot deployment was triggered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DeployMode {
+    #[default]
+    Manual,
+    Thrown,
+    Radio,
+}
+
+impl DeployMode {
+    fn is_manual(&self) -> bool {
+        *self == Self::Manual
+    }
+}
+
 /// Enough to replay the programming check independently of combat rolls,
 /// later changes to the survivor's skills and the live actor's location.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -67,6 +83,10 @@ pub(super) struct Birth {
     skill: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state: Option<RobotItemState>,
+    #[serde(default, skip_serializing_if = "DeployMode::is_manual")]
+    mode: DeployMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    override_monster: Option<String>,
 }
 
 impl Population {
@@ -90,18 +110,29 @@ impl Monster<'_> {
 }
 
 /// Require both directions of the item/monster link. In particular the
-/// artificial womb's placeholder is not a robot the survivor can deploy.
+/// artificial womb's placeholder is not a robot the survivor can deploy
+/// without a `place_monster_override` var.
 fn robot<'a>(
     data: &'a Catalog,
     item: &'a ItemDefinition,
 ) -> Option<(&'a RobotUse, &'a MonsterDefinition)> {
+    robot_for(data, item, None, false)
+}
+
+fn robot_for<'a>(
+    data: &'a Catalog,
+    item: &'a ItemDefinition,
+    override_monster: Option<&str>,
+    allow_radio: bool,
+) -> Option<(&'a RobotUse, &'a MonsterDefinition)> {
     let rule = item.robot_use.as_deref()?.as_ref().ok()?;
-    let def = data.monster_definition(&rule.monster_id)?;
-    (def.revert_to_itype.as_deref() == Some(&item.id)
-        && !item.count_by_charges
-        && !item.flags.contains("RADIO_MOD")
-        && data.spawn_enabled(SpawnKind::Monster, &def.id))
-    .then_some((rule, def))
+    if item.count_by_charges || (item.flags.contains("RADIO_MOD") && !allow_radio) {
+        return None;
+    }
+    let monster_id = override_monster.unwrap_or(&rule.monster_id);
+    let def = data.monster_definition(monster_id)?;
+    let link_ok = override_monster.is_some() || def.revert_to_itype.as_deref() == Some(&item.id);
+    (link_ok && data.spawn_enabled(SpawnKind::Monster, &def.id)).then_some((rule, def))
 }
 
 impl Catalog {
@@ -169,7 +200,18 @@ impl Birth {
         let item = data
             .item_definition(&self.kind)
             .context("missing robot item")?;
-        let (rule, def) = robot(data, item).context("unknown robot deployment")?;
+        let (rule, def) = robot_for(
+            data,
+            item,
+            self.override_monster.as_deref(),
+            self.mode == DeployMode::Radio,
+        )
+        .context("unknown robot deployment")?;
+        let effective_diff = if self.override_monster.is_some() {
+            rule.difficulty.saturating_mul(999)
+        } else {
+            rule.difficulty
+        };
         ensure!(
             u64::from(self.skill) <= 10 * rule.skills.len() as u64
                 && self
@@ -189,7 +231,7 @@ impl Birth {
         let friendly = forced_friendship(item, &state).unwrap_or_else(|| {
             let mut rolls = Random(roll_seed);
             let programming = rolls.below(u64::from(self.intelligence) + 1) + u64::from(self.skill);
-            programming >= rolls.below(2 * u64::from(rule.difficulty) + 1)
+            programming >= rolls.below(2 * u64::from(effective_diff) + 1)
         });
         let mut actor = Monster::spawned(slot, self.position, def, data, roll_seed)?;
         actor.hp = initial_hp(def, &state);
@@ -220,6 +262,25 @@ impl<'a> World<'a> {
         state
     }
 
+    fn override_for(&self, id: u64) -> Option<String> {
+        if !self.in_wave(crate::world::gates::ROBOT_DEPLOY) {
+            return None;
+        }
+        self.item_state(id)?
+            .vars
+            .get("place_monster_override")
+            .cloned()
+    }
+
+    /// True if a deployed robot's monster type has a `revert_to_itype` item.
+    /// Artificial womb clones have none and cannot be turned back into items.
+    pub fn can_revert_robot(&self, m: &Monster<'_>) -> bool {
+        m.deployed.is_some()
+            && m.definition
+                .and_then(|d| d.revert_to_itype.as_deref())
+                .is_some()
+    }
+
     /// A loose item in the hand, pack or on an accessible adjacent square.
     /// Remote use is independent of the survivor's ability to lift the item.
     pub fn robot_deployment(&self, id: u64) -> Option<RobotDeployment<'a>> {
@@ -234,7 +295,13 @@ impl<'a> World<'a> {
         let it = self.instance(id)?;
         let data = self.map.catalog();
         let item = data.definition_for_item(it.kind)?;
-        let (rule, def) = robot(data, item)?;
+        let override_monster = self.override_for(id);
+        let (rule, def) = robot_for(data, item, override_monster.as_deref(), false)?;
+        let difficulty = if override_monster.is_some() {
+            rule.difficulty.saturating_mul(999)
+        } else {
+            rule.difficulty
+        };
         if it.count != 1
             || self.conjured_seconds(id).is_some()
             || self.contents(id).is_some()
@@ -261,9 +328,9 @@ impl<'a> World<'a> {
             loads_ammo: !def.starting_ammo.is_empty() && !def.flags.contains("INTERIOR_AMMO"),
             intelligence,
             skill,
-            difficulty: rule.difficulty,
+            difficulty,
             guaranteed_friendly: forced_friendship(item, &state)
-                .or_else(|| (skill >= 2 * u32::from(rule.difficulty)).then_some(true)),
+                .or_else(|| (skill >= 2 * u32::from(difficulty)).then_some(true)),
         })
     }
 
@@ -305,6 +372,7 @@ impl<'a> World<'a> {
         let Some(position) = position else {
             return Ok(None);
         };
+        let override_monster = self.override_for(id);
         let birth = Birth {
             at: self.elapsed_moves,
             item: id,
@@ -316,6 +384,8 @@ impl<'a> World<'a> {
             intelligence: plan.intelligence,
             skill: plan.skill,
             state: self.deployment_state(id).nonempty(),
+            mode: DeployMode::Manual,
+            override_monster,
         };
         let load = self.load();
         let elapsed = self.elapsed_cost(plan.moves);
@@ -350,6 +420,141 @@ impl<'a> World<'a> {
         Ok(Some(result))
     }
 
+    fn deploy_at_point(
+        &mut self,
+        id: u64,
+        center: Point,
+        mode: DeployMode,
+    ) -> Result<Option<DeployedRobot>> {
+        if !self.in_wave(crate::world::gates::ROBOT_DEPLOY)
+            || !self.native_robot_items_enabled()
+            || self.lifecycle.is_none()
+        {
+            return Ok(None);
+        }
+        let Some(it) = self.instance(id) else {
+            return Ok(None);
+        };
+        if it.count != 1 || self.conjured_seconds(id).is_some() || self.contents(id).is_some() {
+            return Ok(None);
+        }
+        let data = self.map.catalog();
+        let Some(item) = data.definition_for_item(it.kind) else {
+            return Ok(None);
+        };
+        let override_monster = self.override_for(id);
+        let Some((rule, def)) = robot_for(
+            data,
+            item,
+            override_monster.as_deref(),
+            mode == DeployMode::Radio,
+        ) else {
+            return Ok(None);
+        };
+        let state = self.deployment_state(id);
+        if state.unavailable {
+            return Ok(None);
+        }
+        let position = std::iter::once(center)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| center.neighbor(d)),
+            )
+            .find(|&p| {
+                self.free_square(p) && self.map.at(p).is_some_and(|c| def.allows_water_depth(c))
+            });
+        let Some(position) = position else {
+            return Ok(None);
+        };
+        let zone = self.active_zone();
+        let life = self.lifecycle.as_ref().expect("robot lifecycle");
+        let slot = FIRST + life.zones[zone].deployments.len();
+        let intelligence =
+            self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+        let skill = rule.skills.iter().map(|s| u32::from(self.skill(s))).sum();
+        let birth = Birth {
+            at: self.elapsed_moves,
+            item: id,
+            kind: self.item_id(it.kind).into(),
+            center,
+            position,
+            intelligence,
+            skill,
+            state: state.nonempty(),
+            mode,
+            override_monster: override_monster.clone(),
+        };
+        let mut next = self.clone();
+        next.dismiss_item(id);
+        let ammo = next.load_deployed_robot(def)?;
+        let mut actor = birth.template(data, zone, slot, life.seed)?;
+        actor.set_ammunition(ammo);
+        let result = DeployedRobot {
+            position,
+            friendly: actor.bn_friendly(),
+            pet: actor.bn_pet_effect(),
+            hp: actor.hp,
+            moves: rule.moves,
+        };
+        #[cfg(feature = "lua")]
+        next.lua_actor_event(crate::mods::Event::Monster(&def.id, false))?;
+        next.lifecycle
+            .as_mut()
+            .expect("lifecycle")
+            .zones
+            .get_mut(zone)
+            .expect("source population")
+            .deployments
+            .push(birth);
+        let row = next.zombies.partition_point(|m| m.spawn_index < slot);
+        next.zombies.insert(row, actor);
+        next.clear_action_feedback();
+        next.reset_aim();
+        *self = next;
+        Ok(Some(result))
+    }
+
+    /// Activate a thrown robot item where it landed. If no free tile exists at
+    /// or adjacent to `landing`, returns `Ok(None)` leaving the item untouched.
+    pub fn deploy_thrown_robot(
+        &mut self,
+        id: u64,
+        landing: Point,
+    ) -> Result<Option<DeployedRobot>> {
+        self.deploy_at_point(id, landing, DeployMode::Thrown)
+    }
+
+    /// Activate a `RADIO_MOD` robot remotely only when `signal_channel` matches
+    /// the item's `RADIO_CHANNEL` var.
+    pub fn trigger_radio_robot(
+        &mut self,
+        id: u64,
+        signal_channel: u32,
+    ) -> Result<Option<DeployedRobot>> {
+        if !self.in_wave(crate::world::gates::ROBOT_DEPLOY) {
+            return Ok(None);
+        }
+        let Some(it) = self.instance(id) else {
+            return Ok(None);
+        };
+        let Some(def) = self.item_definition(it.kind) else {
+            return Ok(None);
+        };
+        if !def.flags.contains("RADIO_MOD") {
+            return Ok(None);
+        }
+        let channel = self
+            .item_state(id)
+            .and_then(|s| s.vars.get("RADIO_CHANNEL"))
+            .and_then(|v| v.parse::<u32>().ok());
+        if channel != Some(signal_channel) {
+            return Ok(None);
+        }
+        let center = it.position.unwrap_or(self.player);
+        self.deploy_at_point(id, center, DeployMode::Radio)
+    }
+
     /// A creature may have moved or died and the original tile may have
     /// changed. Only map bounds, the original adjacency and the consumed
     /// id must still hold. Rebuild loot without firing spawn hooks again.
@@ -374,12 +579,19 @@ impl<'a> World<'a> {
             let zone = maps.get_mut(id.as_str()).context("unknown robot origin")?;
             let mut earliest = pop.arrived;
             for (i, birth) in pop.deployments.iter().enumerate() {
+                let allow_same_tile =
+                    birth.mode != DeployMode::Manual && birth.center == birth.position;
+                let dist_ok = super::distance(birth.center, birth.position) == 1 || allow_same_tile;
                 ensure!(
-                    (earliest..self.elapsed_moves).contains(&birth.at)
+                    (birth.mode == DeployMode::Manual
+                        || self.in_wave(crate::world::gates::ROBOT_DEPLOY))
+                        && (birth.override_monster.is_none()
+                            || self.in_wave(crate::world::gates::ROBOT_DEPLOY))
+                        && (earliest..self.elapsed_moves).contains(&birth.at)
                         && times.insert(birth.at)
                         && zone.map.at(birth.center).is_some()
                         && zone.map.at(birth.position).is_some()
-                        && super::distance(birth.center, birth.position) == 1
+                        && dist_ok
                         && self.stat_range().contains(&birth.intelligence),
                     "invalid robot origin"
                 );
