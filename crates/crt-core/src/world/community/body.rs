@@ -681,8 +681,9 @@ impl World<'_> {
         }
         check_values(&profile, data)?;
         // In games with resident recovery the two dressings are state of
-        // their own.
+        // their own for every part the resident keeps health for.
         let mut dressings = Vec::new();
+        let has_parts = profile.parts.is_some();
         if self.in_wave(gates::NPC_SURVIVAL) {
             profile.afflictions.retain(|a| {
                 let disinfect = match a.id.as_str() {
@@ -693,10 +694,13 @@ impl World<'_> {
                 let part = BodyPart::MAIN
                     .into_iter()
                     .find(|&p| PARTS[part_number(p)] == a.part);
-                if let Some(part) = part {
-                    dressings.push((part, disinfect, a.seconds));
+                match part.filter(|&p| has_parts || p == BodyPart::Torso) {
+                    Some(part) => {
+                        dressings.push((part, disinfect, a.seconds));
+                        false
+                    }
+                    None => true,
                 }
-                false
             });
         }
         if profile == Profile::default() {

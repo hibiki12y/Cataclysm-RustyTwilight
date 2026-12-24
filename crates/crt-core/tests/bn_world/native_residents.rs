@@ -161,10 +161,14 @@ fn native_residents_keep_parts_and_effects() {
         ])
     );
     assert_eq!(w.npc(1).unwrap().hp, 43);
+    let bandaged = seen(&w, "bandaged").unwrap();
+    assert_eq!(
+        (bandaged.part, bandaged.seconds, bandaged.level),
+        ("leg_l", Some(86400), 5)
+    );
     assert_eq!(
         p["afflictions"],
         json!([
-            {"id": "bandaged", "part": "leg_l", "start": 0, "seconds": 86400, "intensity": 5},
             {"id": "infected", "part": "arm_l", "start": 0, "seconds": 30000, "intensity": 2, "permanent": true},
             {"id": "shakes", "part": "num_bp", "start": 0, "seconds": 60, "intensity": 1},
         ])
@@ -334,11 +338,11 @@ fn native_residents_age_permanent_effects_in_coarse_steps() {
         n["effects"]["bandaged"]["8"]["duration"] = json!(86400);
     });
     let p = profile(&w);
-    assert_eq!(p["afflictions"][0]["seconds"], 82800);
-    assert_eq!(p["afflictions"][0]["intensity"], 4);
-    assert_eq!(p["afflictions"][1]["seconds"], 26700);
-    assert_eq!(p["afflictions"][1]["intensity"], 1);
-    assert_eq!(p["afflictions"].as_array().unwrap().len(), 2);
+    let bandaged = seen(&w, "bandaged").unwrap();
+    assert_eq!((bandaged.seconds, bandaged.level), (Some(82800), 4));
+    assert_eq!(p["afflictions"][0]["seconds"], 26700);
+    assert_eq!(p["afflictions"][0]["intensity"], 1);
+    assert_eq!(p["afflictions"].as_array().unwrap().len(), 1);
 }
 
 /// Without a past `last_updated` nothing is taken off and the saved level
