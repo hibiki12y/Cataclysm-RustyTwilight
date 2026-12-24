@@ -55,6 +55,8 @@ pub(super) struct Inventory<'a> {
     pub(super) vehicle_contents_enabled: bool,
     /// Whether `gates::B_ACTIVE_TOOLS` imports running tools and non-food timers.
     pub(super) active_tools_enabled: bool,
+    /// Whether `gates::ITEMS_RUNNING_EFFECTS` lets an armed canister go on.
+    pub(super) emitters_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,

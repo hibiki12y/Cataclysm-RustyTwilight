@@ -642,6 +642,9 @@ impl BnSave {
             active_tools_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_ACTIVE_TOOLS)),
+            emitters_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_RUNNING_EFFECTS)),
             import_state: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_IMPORT_STATE)),

@@ -43,7 +43,7 @@ def verify(stage):
     bn_flags = _bn_mod_flags(stage.player)
     crt_flags = _crt_mod_flags(stage.slot)
     check(
-        isinstance(stage.report.get("inventory", []), list),
+        isinstance(stage.report.get("inventory"), dict),
         f"{stage.name} missing report inventory",
     )
     if stage.name == "plain":
@@ -53,8 +53,7 @@ def verify(stage):
             "leather_padded" in bn_flags or "steel_padded" in bn_flags,
             f"changed BN save missing modded garment flags: {bn_flags}",
         )
-        if crt_flags:
-            check(
-                bn_flags.issubset(crt_flags),
-                f"CRT checkpoint missing BN clothing_mods: bn={bn_flags} crt={crt_flags}",
-            )
+        check(
+            bn_flags.issubset(crt_flags),
+            f"CRT checkpoint missing BN clothing_mods: bn={bn_flags} crt={crt_flags}",
+        )

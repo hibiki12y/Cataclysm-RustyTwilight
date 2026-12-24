@@ -21,6 +21,8 @@ SUPPORTED_RUNNING = {
     "electric_lantern_on",
 }
 TIMED_ITEMS = {"towel_wet", "cig_lit", "smokebomb_act"}
+# CRT counts the seconds that have passed of these countdown_interval values.
+CANISTERS = {"smokebomb_act": 100}
 UNSUPPORTED_TOOLS = {"radio_on", "noise_emitter_on"}
 
 
@@ -62,12 +64,15 @@ def verify(stage):
         for item in bn_items
         if item.get("typeid") in TIMED_ITEMS and item.get("item_counter", 0) > 0
     )
-    crt_timers = sorted(
-        (item["kind"], (item.get("native") or {}).get("counter"))
-        for item in crt_items
-        if item["kind"] in TIMED_ITEMS
-        and (item.get("native") or {}).get("counter") is not None
-    )
+    crt_timers = []
+    for item in crt_items:
+        state = item.get("native") or {}
+        kind = item["kind"]
+        if kind in CANISTERS and state.get("running") is not None:
+            crt_timers.append((kind, CANISTERS[kind] - state["running"]))
+        elif kind in TIMED_ITEMS and state.get("counter") is not None:
+            crt_timers.append((kind, state["counter"]))
+    crt_timers.sort()
     check(
         crt_timers == bn_timers,
         f"{stage.name}: timers CRT {crt_timers}, BN {bn_timers}",
