@@ -63,6 +63,13 @@ impl Devices {
             self.startup.remove(&b.id);
         }
     }
+    /// A device whose cost covers several seconds pays after the first of
+    /// these periods, not every second.
+    pub(super) fn wait_charge_time(&mut self, b: &Bionic) {
+        if b.time > 1 && !b.generator() {
+            self.timers.insert(b.id.clone(), b.time);
+        }
+    }
     /// Take the switches of the survival rules out of the free first second.
     /// Generators take themselves out when they generate.
     pub(super) fn take_free_switches(&mut self, data: &Catalog) -> Vec<String> {

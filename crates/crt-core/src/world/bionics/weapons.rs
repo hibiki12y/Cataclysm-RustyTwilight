@@ -110,7 +110,9 @@ impl World<'_> {
             "target is not in line of sight"
         );
         ensure!(
-            self.zombies.iter().any(|m| m.hp > 0 && m.position == target),
+            self.zombies
+                .iter()
+                .any(|m| m.hp > 0 && m.position == target),
             "nothing to shoot at"
         );
         let cost = data.bionic(id).map_or(0, |b| u64::from(b.activation_j));
@@ -275,9 +277,9 @@ impl World<'_> {
         self.combat_bionics()
             && self.bionic_active("bio_railgun")
             && self.throw_assist().is_none()
-            && self.item_definition(item).is_some_and(|d| {
-                ["iron", "steel"].iter().any(|m| d.materials.contains(*m))
-            })
+            && self
+                .item_definition(item)
+                .is_some_and(|d| ["iron", "steel"].iter().any(|m| d.materials.contains(*m)))
     }
 
     /// How far a throw reaches. The railgun doubles it, up to BN's cap.

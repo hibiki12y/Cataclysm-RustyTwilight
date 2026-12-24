@@ -154,7 +154,10 @@ impl World<'_> {
     /// cost, every whole kilojoule left becomes a move that takes no time.
     /// The strain can tear muscles and draws the attention of the other side.
     pub(super) fn activate_time_freeze(&mut self) -> Result<u32> {
-        ensure!(!self.is_riding(), "cannot activate time freeze while mounted");
+        ensure!(
+            !self.is_riding(),
+            "cannot activate time freeze while mounted"
+        );
         self.pay_activation("bio_time_freeze")?;
         let bonus = (self.bionic_power_j() / 1000).min(u64::from(u32::MAX)) as u32;
         if let Some(b) = &mut self.bionics {
@@ -270,7 +273,11 @@ impl World<'_> {
         if !self.combat_bionics() || !self.bionic_active(ID) {
             return false;
         }
-        let cost = self.map.catalog().bionic(ID).map_or(0, |b| u64::from(b.trigger_j));
+        let cost = self
+            .map
+            .catalog()
+            .bionic(ID)
+            .map_or(0, |b| u64::from(b.trigger_j));
         if self.bionic_power_j() < cost {
             return false;
         }

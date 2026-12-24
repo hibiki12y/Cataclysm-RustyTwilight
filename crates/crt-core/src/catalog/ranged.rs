@@ -148,7 +148,10 @@ impl GunStats {
             amount: d.amount.max(0.) as u16,
             penetration: d.penetration.max(0.) as u16,
         });
-        (self.projectile.range.clamp(0, i32::from(u16::MAX)) as u16, units.collect())
+        (
+            self.projectile.range.clamp(0, i32::from(u16::MAX)) as u16,
+            units.collect(),
+        )
     }
 
     /// Apply imported per-item ranged bonuses (`I20`).

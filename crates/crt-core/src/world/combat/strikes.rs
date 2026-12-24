@@ -464,8 +464,16 @@ impl<'a> World<'a> {
                 level: 0,
                 attack_skill: self.bio_cqb_skill("unarmed", unarmed),
                 bash_skill: self.bio_cqb_skill("unarmed", unarmed),
-                cut_skill: if current { self.cqb_skill("cutting") } else { 0 },
-                stab_skill: if current { self.cqb_skill("stabbing") } else { 0 },
+                cut_skill: if current {
+                    self.cqb_skill("cutting")
+                } else {
+                    0
+                },
+                stab_skill: if current {
+                    self.cqb_skill("stabbing")
+                } else {
+                    0
+                },
                 natural: if current {
                     self.natural_damage(false)
                 } else {

@@ -101,7 +101,10 @@ fn probability_travel_asks_for_a_direction() {
     assert_eq!(state(&s.mission.world), before);
     s.key('l').unwrap();
     screens(&s, |lang, screen| {
-        assert!(screen.contains(lang.text("목표 11,10", "Target 11,10")), "{screen}");
+        assert!(
+            screen.contains(lang.text("목표 11,10", "Target 11,10")),
+            "{screen}"
+        );
     });
     s.key('.').unwrap();
     assert_eq!(s.mission.world.player(), Point { x: 12, y: 10 });
@@ -121,7 +124,12 @@ fn bionic_guns_shoot_the_chosen_monster() {
         assert!(s.key('.').is_err(), "the survivor is not a target");
         s.key(';').unwrap();
         s.key('.').unwrap();
-        assert!(s.mission.world.monsters().first().map_or(true, |m| m.hp < hp));
+        assert!(s
+            .mission
+            .world
+            .monsters()
+            .first()
+            .map_or(true, |m| m.hp < hp));
         assert_eq!(s.mission.world.bionic_power_j(), 100_000 - cost);
         replayed(initial, &s);
     }
@@ -133,7 +141,12 @@ fn bionic_guns_shoot_the_chosen_monster() {
 #[test]
 fn area_devices_and_time_freeze_run_from_the_screen() {
     let initial = room(
-        &["bio_flashbang", "bio_shockwave", "bio_magnet", "bio_time_freeze"],
+        &[
+            "bio_flashbang",
+            "bio_shockwave",
+            "bio_magnet",
+            "bio_time_freeze",
+        ],
         900_000,
         &[9],
     );
@@ -157,9 +170,7 @@ fn area_devices_and_time_freeze_run_from_the_screen() {
 
     let saved = s.mission.world.snapshot().unwrap();
     let mut loaded = initial.world.clone();
-    loaded
-        .restore_snapshot(&saved, |_| unreachable!())
-        .unwrap();
+    loaded.restore_snapshot(&saved, |_| unreachable!()).unwrap();
     s.mission.world = loaded;
     let clock = s.mission.world.elapsed_moves();
     s.key('.').unwrap();

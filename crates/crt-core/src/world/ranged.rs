@@ -24,9 +24,7 @@ use anyhow::{ensure, Result};
 use serde::Serialize;
 
 use super::{Action, Item, ItemInstance, Outcome, World};
-use crate::{
-    random::Random, BodyPart, Distance, ExplosionStats, Point, ShotStats, Side,
-};
+use crate::{random::Random, BodyPart, Distance, ExplosionStats, Point, ShotStats, Side};
 
 const MAX_RECOIL: f64 = 3000.0;
 const RANGED_SEED: u64 = 0x7261_6e67_6564_726e;
