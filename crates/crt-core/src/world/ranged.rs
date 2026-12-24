@@ -7,6 +7,7 @@ mod disabling_ammo;
 mod explosion;
 pub(in crate::world) use explosion::{BlastQueue, Contact, Frame};
 mod flash;
+pub(in crate::world) use flash::Bomb;
 pub use flash::BombSource;
 pub(super) mod flight;
 mod imported;
