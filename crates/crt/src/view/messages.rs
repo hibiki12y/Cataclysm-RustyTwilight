@@ -67,7 +67,7 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
     }
     // A trap that goes off while another is laid ends that work at once.
     let laid = |r: &HomesteadReport| r.input == HomesteadInput::Deploy && !r.completed;
-    if !passed && fresh && game.homestead_report().is_some_and(|r| laid(&r)) {
+    if !passed && fresh && game.homestead_report().is_some_and(laid) {
         news.extend(both(Tone::Warn, |view| {
             view.trap_feedback(game, Place::Log)
         }));
