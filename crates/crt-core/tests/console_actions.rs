@@ -1,8 +1,8 @@
 //! The commands of BN's laboratories, bunkers and mines: what each one does to
 //! the map, what it takes from the menu and what a save keeps of it.
 use crt_core::{
-    overmap::SiteCatalog, Calendar, Catalog, CommandDenial, HackReport, MapLibrary, MissingCommand,
-    PageText, Point, TerminalReport, TimedEventKind, Wave, World,
+    Calendar, Catalog, CommandDenial, HackReport, MapLibrary, MissingCommand, PageText, Point,
+    TerminalReport, TimedEventKind, Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -13,7 +13,6 @@ const fn p(x: u16, y: u16) -> Point {
 struct Fixture {
     data: Catalog,
     maps: MapLibrary,
-    sites: SiteCatalog,
 }
 
 const AT: Point = p(12, 6);
@@ -94,9 +93,8 @@ fn secured(
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("source.json"), Value::from(content).to_string()).unwrap();
     let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
-    let sites = SiteCatalog::load(&root).unwrap();
     std::fs::remove_dir_all(root).unwrap();
-    Fixture { data, maps, sites }
+    Fixture { data, maps }
 }
 
 impl Fixture {
@@ -106,7 +104,6 @@ impl Fixture {
         world.enable_wave(wave).unwrap();
         world.seed_combat(42);
         world.enable_settlement(Calendar::default()).unwrap();
-        let _ = &self.sites;
         world
     }
 
