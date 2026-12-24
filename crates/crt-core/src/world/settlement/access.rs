@@ -188,6 +188,10 @@ impl World<'_> {
         Ok(opened)
     }
 
+    pub(in crate::world) fn retire_turrets(&mut self, slots: impl IntoIterator<Item = usize>) {
+        self.site_mut().retired.extend(slots);
+    }
+
     pub(in crate::world) fn retired_turrets(
         &self,
         id: &str,
@@ -196,10 +200,15 @@ impl World<'_> {
         let Some(site) = self.settlement.as_ref().and_then(|s| s.zones.get(id)) else {
             return Ok(0);
         };
+        let allow_console = self.in_wave(gates::LUA_CONSOLE_DESPAWN);
         ensure!(
-            site.retired
-                .iter()
-                .all(|&i| generated.get(i).is_some_and(controlled)),
+            site.retired.iter().all(|&i| {
+                generated.get(i).is_some_and(|m| {
+                    controlled(m)
+                        || (allow_console
+                            && crate::world::console_despawn::despawnable_by_console(m))
+                })
+            }),
             "invalid deactivated turret"
         );
         Ok(site.retired.len())

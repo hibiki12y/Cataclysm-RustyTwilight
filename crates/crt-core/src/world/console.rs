@@ -353,8 +353,8 @@ impl<'a> World<'a> {
                 Some(CommandDenial::Lockout)
             } else if security > 0 {
                 Some(CommandDenial::Login)
-            } else if let Effect::Todo(why) = effect {
-                Some(CommandDenial::Missing(*why))
+            } else if let Some(why) = self.missing_command(effect) {
+                Some(CommandDenial::Missing(why))
             } else {
                 // Once the alarm is tripped, BN asks for every command.
                 (password + i64::from(alerts) > 0).then_some(CommandDenial::Password)
@@ -387,7 +387,7 @@ impl<'a> World<'a> {
         let login = secured.then(|| {
             let idle = commands
                 .iter()
-                .filter(|c| matches!(commands::effect(c.action), Effect::Todo(_)))
+                .filter(|c| self.missing_command(commands::effect(c.action)).is_some())
                 .count();
             let block = if job {
                 Some(HackBlock::Job)
@@ -476,6 +476,18 @@ impl<'a> World<'a> {
         Ok(report)
     }
 
+    fn missing_command(&self, effect: &Effect) -> Option<Missing> {
+        match effect {
+            Effect::Todo(why) => Some(*why),
+            Effect::DisarmDoors { .. } | Effect::ReleaseDisarm
+                if !self.in_wave(gates::LUA_CONSOLE_DESPAWN) =>
+            {
+                Some(Missing::Turrets)
+            }
+            _ => None,
+        }
+    }
+
     fn console_record(&self, at: Point) -> Result<&Console> {
         self.annotated_map()
             .and_then(|map| map.console_at(at))
@@ -496,6 +508,27 @@ impl<'a> World<'a> {
             &Effect::Doors { from, to, radius } => TerminalReport::Doors {
                 changed: self.turn_doors(from, to, radius)?,
             },
+            &Effect::DisarmDoors {
+                from,
+                to,
+                radius,
+                labpass,
+            } => {
+                if labpass {
+                    self.consume_labpass()?;
+                }
+                self.remove_submap_turrets();
+                TerminalReport::Doors {
+                    changed: self.turn_doors(from, to, radius)?,
+                }
+            }
+            Effect::ReleaseDisarm => {
+                self.remove_submap_turrets();
+                self.noise(self.player, 80, self.elapsed_moves);
+                TerminalReport::Doors {
+                    changed: self.turn_doors("t_reinforced_glass", "t_thconc_floor", 3)?,
+                }
+            }
             Effect::Toll => {
                 self.noise(self.player, 130, self.elapsed_moves);
                 TerminalReport::Tolled

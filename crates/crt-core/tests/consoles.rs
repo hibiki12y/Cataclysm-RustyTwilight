@@ -446,11 +446,11 @@ fn a_toll_rings_at_the_survivor() {
     );
 }
 
-/// Nine of BN's 49 commands run. Each other one is listed with its reason, and
+/// Thirteen of BN's 49 commands run. Each other one is listed with its reason, and
 /// trying to run it changes nothing.
 #[test]
 fn every_missing_command_says_why() {
-    use MissingCommand::{Laboratory, Maps, Mission, RefugeeCenter, Turrets, Unknown};
+    use MissingCommand::{Laboratory, Maps, Mission, RefugeeCenter, Unknown};
     let commands: [(&str, Option<MissingCommand>); 50] = [
         ("amigara_log", Some(Laboratory)),
         ("amigara_start", Some(Laboratory)),
@@ -475,12 +475,12 @@ fn every_missing_command_says_why() {
         ("maps", Some(Maps)),
         ("miss_disarm", Some(Laboratory)),
         ("open", None),
-        ("open_disarm", Some(Turrets)),
+        ("open_disarm", None),
         ("portal", Some(Laboratory)),
         ("radio_archive", None),
         ("release", Some(Laboratory)),
         ("release_bionics", Some(Laboratory)),
-        ("release_disarm", Some(Turrets)),
+        ("release_disarm", None),
         ("repeater_mod", Some(Mission)),
         ("research", None),
         ("sample", Some(Laboratory)),
@@ -499,8 +499,8 @@ fn every_missing_command_says_why() {
         ("toll", None),
         ("tower_unresponsive", None),
         ("unlock", None),
-        ("unlock_disarm", Some(Turrets)),
-        ("unlock_labpass", Some(Turrets)),
+        ("unlock_disarm", None),
+        ("unlock_labpass", None),
         ("launch", Some(Unknown)),
     ];
     let options: Vec<_> = commands.iter().map(|&(action, _)| (action, 0)).collect();
@@ -812,4 +812,192 @@ fn eyes_and_traits_decide_who_reads_a_screen() {
     assert_eq!(denial(&world, at), Some(Farsighted));
     world.apply(Action::ToggleInstance(glasses));
     assert_eq!(denial(&world, at), None);
+}
+
+fn despawn_fixture(name: &str, record: Value) -> Fixture {
+    let mut rows = vec![vec!['.'; 48]; 24];
+    rows[10][10] = '6'; // console at (10,10)
+    rows[10][15] = 'L'; // locked door inside radius 8 (dist 6 from player at 9,10)
+    rows[10][22] = 'L'; // locked door outside radius 8 but inside radius 25 (dist 13)
+    rows[10][11] = 'G'; // glass inside radius 3 (dist 2 from player at 9,10)
+    rows[10][14] = 'G'; // glass outside radius 3 (dist 5)
+    let rows: Vec<String> = rows.into_iter().map(String::from_iter).collect();
+    let terrain = |id: &str, cost: u16, flags: &[&str]| json!({"type":"terrain","id":id,"name":id,"symbol":"x","move_cost":cost,"flags":flags});
+    let content = vec![
+        terrain("floor", 2, &["TRANSPARENT"]),
+        terrain("t_floor", 2, &["TRANSPARENT"]),
+        terrain("t_thconc_floor", 2, &["TRANSPARENT"]),
+        terrain("t_console", 0, &["TRANSPARENT", "CONSOLE"]),
+        terrain("t_door_metal_locked", 0, &[]),
+        terrain("t_door_metal_c", 0, &[]),
+        terrain("t_reinforced_glass", 0, &["TRANSPARENT"]),
+        json!({"type":"GENERIC","id":"labpass","name":"labpass","symbol":";","weight":"5 g","volume":"4 ml"}),
+        json!({"type":"MONSTER","id":"dummy","speed":0,"hp":1,"flags":["IMMOBILE"]}),
+        json!({
+            "type":"MONSTER",
+            "id":"mon_console_turret",
+            "speed":0,
+            "hp":10,
+            "aggression":100,
+            "morale":100,
+            "flags":["IMMOBILE","CONSOLE_DESPAWN"]
+        }),
+        json!({
+            "type":"mapgen",
+            "method":"json",
+            "om_terrain":[["a","b"]],
+            "object":{
+                "fill_ter":"floor",
+                "rows":rows,
+                "computers":{"6":record},
+                "terrain":{
+                    "L":"t_door_metal_locked",
+                    "G":"t_reinforced_glass"
+                },
+                "place_monster":[
+                    {"monster":"mon_console_turret","x":12,"y":12},
+                    {"monster":"dummy","x":13,"y":12},
+                    {"monster":"mon_console_turret","x":26,"y":12}
+                ]
+            }
+        }),
+        json!({"type":"city_building","id":"both","overmaps":[
+            {"point":[0,0,0],"overmap":"a_north"},{"point":[1,0,0],"overmap":"b_north"}]}),
+    ];
+    let root = std::env::temp_dir().join(format!("crt-consoles-{}-{name}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("source.json"), Value::from(content).to_string()).unwrap();
+    let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+    let sites = SiteCatalog::load(&root).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    Fixture { data, maps, sites }
+}
+
+fn reload_lifecycle<'a>(
+    fixture: &'a Fixture,
+    at: Point,
+    world: &World<'a>,
+    senses: bool,
+) -> World<'a> {
+    let saved = save(world);
+    let mut fresh = fixture.world(at);
+    fresh.enable_lifecycle(42).unwrap();
+    if senses {
+        fresh.enable_senses(Calendar::default()).unwrap();
+    }
+    let snapshot = serde_json::from_value(saved.clone()).unwrap();
+    fresh
+        .restore_snapshot(&snapshot, |_| Ok(fixture.open_ground()))
+        .unwrap();
+    assert_eq!(save(&fresh), saved);
+    fresh
+}
+
+/// Checks that `open_disarm`, `unlock_disarm`, and `release_disarm` remove only
+/// hostile `CONSOLE_DESPAWN` monsters in the survivor's sector without corpses,
+/// loot, or kills, keep neighboring-sector turrets and non-flagged monsters,
+/// apply their door/glass/alarm effects, and survive save/reload.
+#[test]
+fn disarm_commands_remove_only_same_sector_console_despawn_turrets() {
+    let console = p(10, 10);
+    let me = p(9, 10);
+    let record = record(
+        0,
+        &[
+            ("open_disarm", 0),
+            ("unlock_disarm", 0),
+            ("release_disarm", 0),
+        ],
+    );
+    let data = despawn_fixture("disarm", record);
+
+    let check_survivors = |world: &World<'_>| {
+        let positions: Vec<_> = world
+            .monsters()
+            .iter()
+            .map(|m| (m.definition.unwrap().id.as_str(), m.position))
+            .collect();
+        assert_eq!(
+            positions.len(),
+            2,
+            "expected dummy + neighbor turret: {positions:?}"
+        );
+        assert!(positions.contains(&("dummy", p(13, 12))));
+        assert!(positions.contains(&("mon_console_turret", p(26, 12))));
+        assert_eq!(world.kills(), 0);
+        assert_eq!(world.corpses().count(), 0);
+        assert!(world.items_at(p(12, 12)).is_empty());
+    };
+
+    // open_disarm: locked doors -> t_floor in radius 25.
+    let mut world = data.world(me);
+    world.enable_lifecycle(42).unwrap();
+    let report = world.run_terminal(console, 0).unwrap();
+    assert_eq!(report, TerminalReport::Doors { changed: 2 });
+    assert_eq!(terrain(&world, p(15, 10)), "t_floor");
+    assert_eq!(terrain(&world, p(22, 10)), "t_floor");
+    check_survivors(&world);
+    let again = reload_lifecycle(&data, me, &world, false);
+    check_survivors(&again);
+
+    // unlock_disarm: locked doors -> t_door_metal_c in radius 8.
+    let mut world = data.world(me);
+    world.enable_lifecycle(42).unwrap();
+    let report = world.run_terminal(console, 1).unwrap();
+    assert_eq!(report, TerminalReport::Doors { changed: 1 });
+    assert_eq!(terrain(&world, p(15, 10)), "t_door_metal_c");
+    assert_eq!(terrain(&world, p(22, 10)), "t_door_metal_locked");
+    check_survivors(&world);
+    let again = reload_lifecycle(&data, me, &world, false);
+    check_survivors(&again);
+
+    // release_disarm: alarm volume 80 + t_reinforced_glass -> t_thconc_floor in radius 3.
+    let mut world = data.world(me);
+    world.enable_lifecycle(42).unwrap();
+    world.enable_senses(Calendar::default()).unwrap();
+    let before = world.elapsed_moves();
+    let report = world.run_terminal(console, 2).unwrap();
+    assert_eq!(report, TerminalReport::Doors { changed: 1 });
+    assert_eq!(terrain(&world, p(11, 10)), "t_thconc_floor");
+    assert_eq!(terrain(&world, p(14, 10)), "t_reinforced_glass");
+    let senses = save(&world)["senses"].to_string();
+    let sound = format!("\"at\":{before},\"position\":{},\"volume\":80", json!(me));
+    let other = format!("\"position\":{},\"volume\":80,\"at\":{before}", json!(me));
+    assert!(
+        senses.contains(&sound) || senses.contains(&other),
+        "{senses}"
+    );
+    check_survivors(&world);
+    let again = reload_lifecycle(&data, me, &world, true);
+    check_survivors(&again);
+}
+
+/// Checks that `unlock_labpass` refuses without altering state when the player
+/// has no `labpass`, and consumes one `labpass`, removes same-sector turrets,
+/// and unlocks radius-8 doors when carrying one.
+#[test]
+fn unlock_labpass_requires_and_consumes_one_labpass() {
+    let console = p(10, 10);
+    let me = p(9, 10);
+    let data = despawn_fixture("labpass", record(0, &[("unlock_labpass", 0)]));
+    let mut world = data.world(me);
+    world.enable_lifecycle(42).unwrap();
+    let before = save(&world);
+    assert!(world.run_terminal(console, 0).is_err());
+    assert_eq!(save(&world), before);
+
+    let pass = data.data.item_kind("labpass").unwrap();
+    world.give_starting_item(pass).unwrap();
+    assert_eq!(world.count(pass), 1);
+    let report = world.run_terminal(console, 0).unwrap();
+    assert_eq!(report, TerminalReport::Doors { changed: 1 });
+    assert_eq!(world.count(pass), 0);
+    assert_eq!(terrain(&world, p(15, 10)), "t_door_metal_c");
+    assert_eq!(terrain(&world, p(22, 10)), "t_door_metal_locked");
+    assert_eq!(world.monsters().len(), 2);
+    assert_eq!(world.kills(), 0);
+    assert_eq!(world.corpses().count(), 0);
+    let again = reload_lifecycle(&data, me, &world, false);
+    assert_eq!(again.monsters().len(), 2);
+    assert_eq!(again.count(pass), 0);
 }
