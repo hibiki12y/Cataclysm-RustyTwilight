@@ -617,7 +617,18 @@ impl World<'_> {
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);
         let penalty = ((100.0 / dex).trunc() * dodge * if distance == 1 { 5. } else { 1. }) as u64;
         let eyes = self.clothing_encumbrance(BodyPart::Eyes).saturating_sub(8) * 10;
-        let dispersion = difficulty / 2 + penalty + u64::from(eyes);
+        let dispersion = if self.in_wave(crate::gates::COMBAT_SHOT_PATHS) {
+            let blind = !self.can_see(target);
+            spread::throw_dispersion(
+                self.skill("throw"),
+                difficulty,
+                penalty,
+                u64::from(eyes),
+                blind,
+            )
+        } else {
+            difficulty / 2 + penalty + u64::from(eyes)
+        };
         Ok(RangedPreview {
             shots: 1,
             burst_penalty: 0,

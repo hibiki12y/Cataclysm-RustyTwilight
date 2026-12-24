@@ -12,8 +12,8 @@ use crate::{
         },
         gates,
     },
-    AttackReport, AttackSource, Combatant, DamageUnit, HitResult, MonsterAttitude, Outcome, Point,
-    ShotStats, Side, World,
+    AttackReport, AttackSource, Combatant, DamageType, DamageUnit, HitResult, MonsterAttitude,
+    Outcome, Point, ShotStats, Side, World,
 };
 
 impl Dispersion {
@@ -1257,6 +1257,82 @@ impl World<'_> {
         }
     }
 
+    fn fire_cone(
+        &mut self,
+        target: Point,
+        shot: &super::Shot,
+        cone: crate::catalog::ConeShape,
+        first: bool,
+        strikes: &mut Strikes,
+    ) -> bool {
+        let origin = self.player;
+        let tiles = super::cone::cone_tiles(
+            origin,
+            target,
+            cone,
+            |p| self.map.at(p).is_some(),
+            |p| self.shot_solid(p),
+        );
+        let mut hit = false;
+        let mut rolls = self.ranged_state().rolls;
+        let load = self.gun_load(shot.ammo);
+
+        for &p in &tiles {
+            let close = p.x.abs_diff(origin.x).max(p.y.abs_diff(origin.y)) <= 1;
+            let targets: Vec<Target> = self
+                .zombies
+                .iter()
+                .filter(|m| {
+                    m.position == p
+                        && !(close && m.attitude(self.player) == MonsterAttitude::Friend)
+                })
+                .map(|m| Target::Monster(m.spawn_index))
+                .chain(
+                    self.npc_at(p)
+                        .filter(|n| !(close && self.is_ally(n)))
+                        .map(|n| Target::Resident(n.id)),
+                )
+                .collect();
+
+            for actor in targets {
+                // BN ranged_aoe.cpp:150: atk.missed_by = rng_float( 0.15, 0.45 );
+                let missed_by = 0.15 + rolls.uniform() * 0.30;
+                let contact = Contact {
+                    actor,
+                    result: HitResult::Hit,
+                    size: 500,
+                    error: (500.0 * missed_by) as i32,
+                    total: missed_by,
+                    grade: None,
+                    goodhit: missed_by,
+                };
+                self.ranged_state().rolls = rolls;
+                self.projectile_hit(&contact, &shot.stats.damage, Some(&shot.stats), load);
+                rolls = self.ranged_state().rolls;
+                strikes.count(&contact);
+                hit = true;
+            }
+        }
+        self.ranged_state().rolls = rolls;
+
+        if first {
+            let impact = tiles.last().copied().unwrap_or(origin);
+            self.ranged_state().report = Some(RangedReport {
+                target,
+                impact,
+                projectile: self.item_id(shot.ammo).to_owned(),
+                path: tiles,
+                pellets: 1,
+                explosion_radius: shot.stats.explosion.map_or(0, |e| e.radius),
+                thrown: None,
+                burst: None,
+                cover: None,
+                grazed: false,
+            });
+        }
+        hit
+    }
+
     fn fire_shell(
         &mut self,
         target: Point,
@@ -1264,6 +1340,11 @@ impl World<'_> {
         first: bool,
         strikes: &mut Strikes,
     ) -> bool {
+        if self.in_wave(gates::COMBAT_SHOT_PATHS) {
+            if let Some(cone) = shot.stats.cone {
+                return self.fire_cone(target, shot, cone, first, strikes);
+            }
+        }
         let mut hit = false;
         let catalog = self.map.catalog();
         let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
@@ -1394,14 +1475,26 @@ impl World<'_> {
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
-        let stamina = u32::try_from(weight / 16_000 + u64::from(arms) * 2 + 50).unwrap_or(u32::MAX);
+        let shot_paths = self.in_wave(gates::COMBAT_SHOT_PATHS);
+        let throw_skill = self.skill("throw");
+        let stamina = if shot_paths {
+            super::spread::throw_stamina_cost(weight, arms, throw_skill)
+        } else {
+            u32::try_from(weight / 16_000 + u64::from(arms) * 2 + 50).unwrap_or(u32::MAX)
+        };
         let survivor = self.survivor.expect("ranged survivor");
         let assist = self.throw_assist();
         let strength = assist.unwrap_or(survivor.strength);
-        let damage = self
+        let mut damage = self
             .map
             .catalog()
             .throw_damage_with_weight(item.kind, strength, weight);
+        if shot_paths {
+            let bonus = super::spread::throw_bash_bonus(weight, throw_skill, strength);
+            if let Some(unit) = damage.iter_mut().find(|u| u.kind == DamageType::Bash) {
+                unit.amount = unit.amount.saturating_add(bonus);
+            }
+        }
         let dispersion = Dispersion {
             weapon: f64::from(preview.dispersion),
             linear: [0.0; 5],
@@ -1431,10 +1524,32 @@ impl World<'_> {
             Load::default()
         };
         let mut rolls = self.ranged_state().rolls;
-        let speed = strength.ilog2() as u16;
+        let speed = if shot_paths {
+            super::spread::throw_speed(throw_skill, strength)
+        } else {
+            strength.ilog2() as u16
+        };
         let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
         let delta = dispersion.roll(&mut rolls);
-        let line = self.aim_line(target, delta);
+        let aim_target = if shot_paths && delta.abs() >= 1.0 && preview.distance > 0 {
+            let missed_by_tiles = f64::from(preview.distance) * delta.abs().to_radians().tan();
+            if missed_by_tiles >= 1.0 {
+                super::spread::wild_miss_target(
+                    self.player,
+                    target,
+                    delta.abs() * 60.0,
+                    missed_by_tiles,
+                    preview.range,
+                    false,
+                    &mut rolls,
+                )
+            } else {
+                target
+            }
+        } else {
+            target
+        };
+        let line = self.aim_line(aim_target, delta);
         let flight = if cover {
             let def = self.item_definition(item.kind);
             let tags = FlightTags {
