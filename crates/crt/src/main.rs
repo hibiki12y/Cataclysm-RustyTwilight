@@ -86,6 +86,7 @@ const HELP: &str =
                    Screen text is in Korean or English, and files translate item names
                    In the terminal press F1 for actions. Browse with arrows,
                    choose with Enter and close with Esc.
+                   Esc on the map opens the main menu to save or quit.
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
   --wandering-hordes   Enable wandering zombie hordes in a new --campaign.

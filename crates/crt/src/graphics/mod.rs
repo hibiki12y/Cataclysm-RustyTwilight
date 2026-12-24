@@ -69,6 +69,8 @@ enum Command {
     Select(usize),
     Actions,
     Settings,
+    /// Open the main menu or move its cursor.
+    Menu(usize),
     Language,
     /// Move the cursor of the language page.
     Browse(usize),
@@ -200,6 +202,8 @@ struct Client {
     languages: Languages,
     /// The cursor of the open language page.
     tongue: Option<usize>,
+    /// The cursor of the open main menu.
+    menu: Option<usize>,
     camera: Camera,
     cursor: (i32, i32),
     settings: bool,
@@ -237,6 +241,7 @@ impl Client {
             language,
             languages,
             tongue: None,
+            menu: None,
             camera: Camera::default(),
             cursor: (-1, -1),
             settings: false,
@@ -283,7 +288,9 @@ impl Client {
             index: u8::try_from(index).ok(),
         };
         Request::Game(match cmd {
-            Command::Back if self.tongue.is_some() => return Request::Window(cmd),
+            Command::Back if self.tongue.is_some() || self.menu.is_some() => {
+                return Request::Window(cmd)
+            }
             Command::Back
                 if self.slots.selected.is_none() && (self.binding.is_some() || self.settings) =>
             {
@@ -299,6 +306,7 @@ impl Client {
             Command::Select(index) => slot(index),
             Command::Actions
             | Command::Settings
+            | Command::Menu(_)
             | Command::Language
             | Command::Browse(_)
             | Command::Speak(_)
@@ -339,6 +347,23 @@ impl Client {
                 _ => return None,
             };
             return Some(Request::Window(Browse(cursor)));
+        }
+        if let Some(cursor) = self.menu {
+            let entries = main_menu(self.language);
+            let last = entries.len() - 1;
+            let cursor = match key {
+                Keycode::UP => cursor.checked_sub(1).unwrap_or(last),
+                Keycode::DOWN => (cursor + 1) % entries.len(),
+                Keycode::RETURN | Keycode::KP_ENTER => {
+                    return Some(self.request(entries[cursor].pick.clone()))
+                }
+                Keycode::Q => return Some(Request::Game(client::Command::Quit {})),
+                _ => {
+                    let entry = entries.iter().find(|entry| entry.key == Some(key))?;
+                    return Some(self.request(entry.pick.clone()));
+                }
+            };
+            return Some(Request::Window(Menu(cursor)));
         }
         let press = |key| Some(Request::Game(client::Command::Press { key }));
         if self.walk.is_some()
@@ -416,6 +441,8 @@ impl Client {
         storage: &mut Storage<'a, '_>,
         shown: &mut Snapshot,
     ) -> bool {
+        // Whatever is chosen, the main menu closes.
+        self.menu = None;
         match request {
             Request::Window(cmd) => {
                 let spoken = matches!(cmd, Command::Speak(_));
@@ -431,6 +458,7 @@ impl Client {
             Request::Game(cmd) => match self.send(cmd, game, storage) {
                 Reply::Quit => return false,
                 Reply::Ignored => {}
+                Reply::Menu => self.menu = Some(0),
                 reply => *shown = Snapshot::new(game, self.status(Some(&reply)), self.language),
             },
         }
@@ -464,7 +492,7 @@ impl Client {
         let reply = client::apply(cmd, game, desk);
         let mut silent = false;
         match &reply {
-            Reply::Quit => return reply,
+            Reply::Quit | Reply::Menu => return reply,
             Reply::Ignored => {
                 if secondary {
                     self.adjust(Command::Center, game);
@@ -532,6 +560,7 @@ impl Client {
             Command::Back if self.tongue.is_some() => self.tongue = None,
             Command::Back if self.binding.is_some() => self.binding = None,
             Command::Back => self.settings = false,
+            Command::Menu(cursor) => self.menu = Some(cursor),
             Command::Settings => {
                 self.settings = !self.settings;
                 self.binding = None;
@@ -597,6 +626,7 @@ impl Client {
     fn square(&self, point: (i32, i32), shown: &Snapshot, display: &Display) -> Option<Point> {
         let covered = self.settings
             || self.tongue.is_some()
+            || self.menu.is_some()
             || shown.status.slots.selected.is_some()
             || !shown.map
             || display.buttons.iter().any(|(r, _)| r.contains_point(point));
@@ -652,7 +682,11 @@ impl Client {
                 repeat,
                 ..
             } => self.key_down(k, keymod, repeat, session),
-            Event::MouseWheel { .. } if shown.question.is_some() || self.tongue.is_some() => None,
+            Event::MouseWheel { .. }
+                if shown.question.is_some() || self.tongue.is_some() || self.menu.is_some() =>
+            {
+                None
+            }
             Event::MouseButtonDown {
                 mouse_btn, x, y, ..
             } if shown.question.is_some() => {
@@ -703,6 +737,7 @@ impl Client {
                 }
                 if self.settings
                     || self.tongue.is_some()
+                    || self.menu.is_some()
                     || self.slots.selected.is_some()
                     || session.mode != Mode::Move
                     || session.stair_push.is_some()
@@ -739,6 +774,7 @@ impl Client {
             } => {
                 if !self.settings
                     && self.tongue.is_none()
+                    && self.menu.is_none()
                     && self.slots.selected.is_none()
                     && shown.map
                     && map_rect().contains_point((x, y))
@@ -855,7 +891,7 @@ impl Window<'_, '_, '_> {
         let mut shown = Snapshot::new(session, client.status(None), client.language);
         let text_input = display.canvas.window().subsystem().text_input();
         loop {
-            let covered = client.settings || client.tongue.is_some();
+            let covered = client.settings || client.tongue.is_some() || client.menu.is_some();
             let naming = composing(session) && !covered && client.slots.selected.is_none();
             if naming != text_input.is_active() {
                 if naming {
@@ -941,6 +977,43 @@ fn paint(
 
 /// The sound belongs to this command alone. The notice of an earlier failed
 /// save stays on screen, because opening a slot or a route sends no key.
+/// A row of the main menu. F1, F2, F3 and P work outside it as well.
+struct MenuEntry {
+    key: Option<Keycode>,
+    label: &'static str,
+    pick: Command,
+}
+
+/// The menu that BN opens with Esc on the map, with the entries that exist
+/// here.
+fn main_menu(language: Language) -> [MenuEntry; 5] {
+    let entry = |key, label, pick| MenuEntry { key, label, pick };
+    let tr = |ko, en| language.text(ko, en);
+    [
+        entry(
+            Some(Keycode::F1),
+            tr("F1  설정", "F1  Settings"),
+            Command::Settings,
+        ),
+        entry(
+            Some(Keycode::F2),
+            tr("F2  언어", "F2  Language"),
+            Command::Language,
+        ),
+        entry(
+            Some(Keycode::F3),
+            tr("F3  저장 슬롯", "F3  Save slots"),
+            Command::Slots,
+        ),
+        entry(Some(Keycode::P), tr("P  저장", "P  Save"), Command::Save),
+        entry(
+            None,
+            tr("저장하고 종료", "Save and quit"),
+            Command::Send(client::Command::SaveQuit {}),
+        ),
+    ]
+}
+
 fn accepted(reply: &Reply) -> bool {
     matches!(reply, Reply::Done | Reply::Confirm)
 }
@@ -1026,6 +1099,7 @@ mod keyboard_tests {
             language: Language::Ko,
             languages: Languages::new(Path::new("no/such/data"), None),
             tongue: None,
+            menu: None,
             camera: Camera::default(),
             cursor: (-1, -1),
             settings: false,
@@ -1194,6 +1268,60 @@ mod keyboard_tests {
             assert!(sound(client::Command::Back {}));
         });
         assert_eq!(session.notice, Some(Notice::SaveFailed));
+    }
+
+    /// Esc on the map opens the main menu of the window and closes it again.
+    /// The arrows move its cursor around, its keys and Enter open the pages of
+    /// the window, and only the last row saves and ends the game.
+    #[test]
+    fn esc_opens_the_main_menu_of_the_window() {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&session);
+        let before = encode(&session);
+        client.slots = Slots::new(&table.slots.paths[0]);
+        // False when the game has ended.
+        let mut press = |client: &mut Client, session: &mut Session<'static>, key| {
+            let request = client.key_down(key, Mod::empty(), false, session);
+            table.with_storage(|_, _, storage| {
+                let mut shown = Snapshot::new(session, client.status(None), client.language);
+                request.map_or(true, |r| client.handle(r, session, storage, &mut shown))
+            })
+        };
+        for (keys, menu, settings, tongue, slot) in [
+            (vec![], Some(0), false, false, None),
+            (vec![Keycode::W], Some(0), false, false, None),
+            (vec![Keycode::ESCAPE], None, false, false, None),
+            (vec![Keycode::UP], Some(4), false, false, None),
+            (
+                vec![Keycode::UP, Keycode::DOWN],
+                Some(0),
+                false,
+                false,
+                None,
+            ),
+            (vec![Keycode::RETURN], None, true, false, None),
+            (vec![Keycode::F2], None, false, true, None),
+            (vec![Keycode::F3], None, false, false, Some(0)),
+        ] {
+            client.settings = false;
+            client.tongue = None;
+            client.slots.selected = None;
+            for key in std::iter::once(Keycode::ESCAPE).chain(keys.clone()) {
+                assert!(press(&mut client, &mut session, key), "{keys:?}");
+            }
+            assert_eq!(client.menu, menu, "{keys:?}");
+            assert_eq!(client.settings, settings, "{keys:?}");
+            assert_eq!(client.tongue.is_some(), tongue, "{keys:?}");
+            assert_eq!(client.slots.selected, slot, "{keys:?}");
+            client.menu = None;
+        }
+        client.slots.selected = None;
+        assert!(encode(&session) == before && !client.slots.paths[0].exists());
+        press(&mut client, &mut session, Keycode::ESCAPE);
+        press(&mut client, &mut session, Keycode::UP);
+        assert!(!press(&mut client, &mut session, Keycode::RETURN));
+        assert!(client.slots.paths[0].exists());
     }
 
     /// Press real SDL keys. R asks, a repeated or held key and a lone Shift
@@ -1585,13 +1713,20 @@ mod keyboard_tests {
         assert!(lost.error.is_some());
     }
 
-    /// The window draws the page over the game with a button for each
-    /// language and one to close it, and draws the side panel with a very
+    /// The window draws the main menu and the language page over the game with
+    /// a button for each entry and one to close them, and draws the side panel with a very
     /// long translated name. SDL allows one thread, so another test calls it.
     pub(in crate::graphics) fn the_language_page_is_drawn(display: &mut Display) {
         let mut client = client();
         let mut session = campaign(CampaignRules::default(), None);
         let shown = Snapshot::new(&session, client.status(None), client.language);
+        client.menu = Some(0);
+        paint(&session, &client, display, &shown).unwrap();
+        let commands: Vec<_> = display.buttons.iter().map(|(_, c)| c.clone()).collect();
+        let mut expected = main_menu(client.language).map(|e| e.pick).to_vec();
+        expected.push(Command::Back);
+        assert_eq!(commands, expected);
+        client.menu = None;
         client.tongue = Some(0);
         paint(&session, &client, display, &shown).unwrap();
         let commands: Vec<_> = display.buttons.iter().map(|(_, c)| c.clone()).collect();
